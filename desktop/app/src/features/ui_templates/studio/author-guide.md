@@ -1,14 +1,30 @@
 # PuppyOne Rust 风格工作区
 
-每个目录都是一个独立的风格。新增风格从原生默认布局开始，可只覆盖需要的区域。只预览你信任的源码，静态扩展会在本机运行导出工具。分享时提供应用导出的成品目录。动态包中包含受限的 Wasm 模块，安装者无需 Rust。
+官方窗口只用内置风格。在官方窗口的设置中选择这个目录，确认信任后再打开开发者窗口。直到停止或退出，保存会触发本地编译并启动新窗口。原生 Rust 可以读写文件、访问网络，代码错误会使开发者窗口退出。请在授权前审阅修改。不要加入构建脚本或 Cargo 项目。
 
-在 Agent 界面用 ⌘⌥⇧0（其他平台 Ctrl+Alt+Shift+0）停止预览并恢复内置布局。源码和会话保留。
+## 直接使用 GPUI
+
+只改一个区域时不需要根文件。要完全控制 Agent 界面，在此目录新建 `native.rs`，下面的例子增加一条横幅，保留侧栏、聊天工作台和右侧抽屉。每个原生组件只能取一次。两侧栏沿用窗口宽度，可写 `ui.sidebar().map(|pane| pane.w(px(240.)))` 指定宽度。`native.rs` 优先于 `main.rs` 的根布局。
+
+```rust
+use po_ui_templates::native::prelude::*;
+
+pub fn view(ui: &mut Ui) -> impl IntoElement {
+    let accent = if ui.is_dark() { 0x35ddbf } else { 0xb0f2dd };
+    div().flex().flex_col().size_full()
+        .child(div().p_3().bg(rgb(accent)).text_color(rgb(0x101010)).child("My workspace"))
+        .child(div().flex().flex_1().min_h_0()
+            .children(ui.sidebar())
+            .child(div().flex_1().min_w_0().child(ui.workbench()))
+            .children(ui.context_drawer()))
+}
+```
 
 ## 从一个文件开始
 
 - `../default/` 和其余风格是同级目录。只修改此目录下的文件，其他目录不会参与当前预览。
 - 新对话头像可在 `agent_bench/launcher.rs` 里写 `launcher().child(portrait("assets/images/face.png")).child(speech_bubble("Hi")).child(launcher_body())`。把透明 PNG 放在本目录的 `assets/images/`。
-- 用 Rust 函数和链式布局。只有本目录下的文件参与构建，无需 Cargo.toml、构建脚本或配置语言。动态入口使用 `puppyone_ui::prelude::*`。工具链需要 `wasm32-unknown-unknown`。
+- 用 Rust 函数和链式布局。只有本目录下的文件参与构建，无需 Cargo.toml、构建脚本或配置语言。动态入口使用 `puppyone_ui::prelude::*`。使用与安装包匹配的 Rust 工具链。
 - 只给输入框加光晕时，把下面的内容存成 `chat/composer.rs`。`official::composer` 复用原生输入框，`cx.composer` 会再次调用当前覆盖。
 
 ```rust
@@ -70,8 +86,8 @@ pub fn view() -> Widget {
 - 组件用 Rust 函数和 GPUI Styled 编写。例子有 `.font_family("Georgia")`、`.italic()`、`.border_l(px(2.))`。保留原生控件和唯一视口。输入法、编辑、滚动、终端、发送与权限检查由应用维护。
 - 新草稿默认继承官方布局。可以从 `../default/` 或 `../paper/` 等目录复制同名文件。复制带壁纸的布局时一并复制图片。删除不需要的覆盖文件即可继承内置布局。两个模式应提供相同的区域、面板和左栏视图名。
 - 使用 `wallpaper("wallpaper.jpg")` 时在对应目录放置 JPEG，也可分为 `wallpaper.light.jpg` 与 `wallpaper.dark.jpg`。每张最多 1 MiB，两种模式的不同图片共用 2 MiB。
-- 预览期间保存会触发编译。构建失败时保留上一版，在设置中查看诊断。无需编辑编译缓存或生成的 manifest.json。
+- 预览期间保存会触发编译。构建失败时保留上一版，在设置中查看诊断。不需要导出或安装风格包。
 
 ## For agents
 
-Edit trusted Rust files in this directory. For a new root or a dynamic chat override, import `puppyone_ui::prelude::*`. Set colours and document metrics in `theme.rs` with `fn theme(t: &mut Theme)`. Read resolved colour roles from `cx.colors()` in dynamic views. Use GPUI Styled functions in each region for composition. Preserve the native viewports and actions. References in `../default/` and sibling styles are never compiled as part of the local draft. Share only the exported package.
+Edit trusted Rust files in this directory. For a new root or a dynamic chat override, import `puppyone_ui::prelude::*`. Set colours and document metrics in `theme.rs` with `fn theme(t: &mut Theme)`. Read resolved colour roles from `cx.colors()` in dynamic views. Use GPUI Styled functions in each region for composition. Preserve the native viewports and actions. References in `../default/` and sibling styles are never compiled as part of the local draft. For direct GPUI, use native.rs and po_ui_templates::native::prelude. A developer session runs native code with the user’s permissions. Never change files outside the chosen source directory.

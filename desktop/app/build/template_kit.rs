@@ -6,22 +6,57 @@ use tar::{Builder, Header};
 
 pub fn pack() -> io::Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    // These are exporter outputs. The app only decodes data, even for our
-    // own presets. The editable sources travel separately in the author kit.
+    // Explicit allowlist. The product registry must not depend on a legacy
+    // package manifest or pick up local drafts.
+    let names = [
+        "board", "celadon", "default", "headline", "metro", "paper", "phosphor", "poster",
+        "receipt", "soda", "studio", "wall",
+    ];
     let presets = root.join("assets/ui-templates/presets");
-    println!("cargo:rerun-if-changed={}", presets.display());
-    let mut names = vec!["default".to_owned()];
-    for entry in fs::read_dir(&presets)? {
-        let path = entry?.path();
-        if path.join("manifest.json").is_file() {
-            names.push(path.file_name().unwrap().to_string_lossy().into_owned());
+    let out = env::var_os("OUT_DIR").unwrap();
+    let mut sources = Builder::new(GzEncoder::new(
+        fs::File::create(Path::new(&out).join("reference-styles.tar.gz"))?,
+        Compression::fast(),
+    ));
+    let mut previews = Builder::new(GzEncoder::new(
+        fs::File::create(Path::new(&out).join("previews.tar.gz"))?,
+        Compression::fast(),
+    ));
+    for id in &names {
+        collect(&mut sources, &root, &Path::new("styles").join(id))?;
+        for name in ["preview-light.jpg", "preview-dark.jpg"] {
+            let path = Path::new(id).join(name);
+            if presets.join(&path).is_file() {
+                collect(&mut previews, &presets, &path)?;
+            }
         }
     }
-    names.sort();
+    sources.into_inner()?.finish()?;
+    previews.into_inner()?.finish()?;
+    let mut modules = String::new();
+    let mut list = String::new();
+    for name in &names {
+        let dir = root.join("styles").join(name).canonicalize()?;
+        let src = super::style_source::generate(&dir, name).map_err(io::Error::other)?;
+        let key = format!("preset_{}", name.replace('-', "_"));
+        modules.push_str(&format!(
+            "#[allow(dead_code,unused_imports)] mod {key} {{ {src} }}\n"
+        ));
+        list.push_str(&format!("{key}::style(),"));
+    }
+    modules.push_str(&format!(
+        "fn definitions()->Vec<po_ui_templates::native::Style>{{vec![{list}]}}"
+    ));
+    fs::write(
+        Path::new(&env::var_os("OUT_DIR").unwrap()).join("native_styles.rs"),
+        modules,
+    )?;
     println!(
         "cargo:rustc-env=PUPPYONE_BUNDLED_STYLES={}",
         names.join(",")
     );
+    // These two archives are included only by the regression fixtures.
+    println!("cargo:rerun-if-changed={}", presets.display());
     let out = Path::new(&env::var_os("OUT_DIR").unwrap()).join("style-presets.tar.gz");
     let mut packages = Builder::new(GzEncoder::new(fs::File::create(out)?, Compression::fast()));
     collect(&mut packages, &presets, Path::new(""))?;

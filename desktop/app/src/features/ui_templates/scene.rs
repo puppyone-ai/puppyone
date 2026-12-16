@@ -1,8 +1,10 @@
+#[cfg(test)]
 pub(crate) fn worker() -> Result<std::process::Command, String> {
     let mut cmd = crate::platform::process::command(worker_path()?);
     crate::platform::process::hide_console_std(&mut cmd);
     Ok(cmd)
 }
+#[cfg(test)]
 fn worker_path() -> Result<std::path::PathBuf, String> {
     #[cfg(test)]
     if let Some(path) = std::env::var_os("PO_TEMPLATE_WORKER") {

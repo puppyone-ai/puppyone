@@ -2,6 +2,9 @@
 #[cfg(test)]
 use super::{Catalog, load};
 use std::{collections::BTreeMap, io::Read};
+#[cfg(not(test))]
+const PACKAGES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/previews.tar.gz"));
+#[cfg(test)]
 const PACKAGES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/style-presets.tar.gz"));
 
 pub(super) fn files() -> Result<BTreeMap<std::path::PathBuf, Vec<u8>>, String> {
@@ -55,6 +58,7 @@ pub(super) fn catalog() -> Result<Catalog, String> {
 
 // Only byte-identical, already verified shipped modules skip worker startup.
 // The module is always hashed and checked against the manifest first.
+#[cfg(test)]
 pub(super) fn preflighted(digest: &str) -> bool {
     static DIGESTS: std::sync::LazyLock<std::collections::BTreeSet<String>> =
         std::sync::LazyLock::new(|| {

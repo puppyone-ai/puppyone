@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Export every shipped style with the public author tool and compare the data."""
+"""Verify the native registry. Historical exporter fixtures are opt-in."""
 import argparse
 import json
 import os
@@ -29,7 +29,12 @@ def files(root):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--write", action="store_true", help="refresh generated manifests and images")
+    parser.add_argument("--legacy", action="store_true", help="check the historical package fixtures")
     args = parser.parse_args()
+    if not args.legacy and not args.write:
+        subprocess.run(["cargo", "test", "--locked", "-p", "po-app", "--bin", "puppy-one-rust",
+                        "--features", "dev-capture", "ui_templates::native::"], cwd=ROOT, check=True)
+        return
     with tempfile.TemporaryDirectory() as temp:
         out = Path(temp)
         export(STYLES / "default", out / "official", False)
@@ -39,8 +44,7 @@ def main():
             checked.write_bytes(official)
         if checked.read_bytes() != official:
             raise SystemExit("Official's exported workbench is stale")
-        # The native startup fallback embeds each sidebar separately. Export
-        # those from the same snapshot, including the machine header metrics.
+        # Retain the historical sidecar fixtures for migration tests.
         for name, view in json.loads(official)["sidebar"].items():
             path = BUILTINS / "official/agent_sidebar" / f"{name}.json"
             if not path.exists() or json.loads(path.read_bytes()) != view:

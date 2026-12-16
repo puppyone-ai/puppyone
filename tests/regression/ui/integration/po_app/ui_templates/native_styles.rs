@@ -1,0 +1,114 @@
+use super::*;
+use po_ui_templates::ui::{Input, Scene, Session, SessionId, State};
+
+#[test]
+fn twelve_native_styles_reuse_the_host_without_a_worker() {
+    let c = catalog().unwrap();
+    assert_eq!(c.bundles.len(), 12);
+    let default = default_bundle().unwrap();
+    assert_eq!(default.sidebar.len(), 5);
+    assert_eq!(default.templates.len(), 32);
+    for (id, b) in c.bundles {
+        for dark in [false, true] {
+            let skin = b.appearance(dark);
+            assert!(skin.program.is_none(), "{id}");
+            assert_eq!(
+                skin.layouts.keys().collect::<Vec<_>>(),
+                default.templates.keys().collect::<Vec<_>>(),
+                "{id}"
+            );
+            if let Some(native) = skin.native {
+                for width in [450, 1280] {
+                    for count in [0, 3, 160] {
+                        let input = Input {
+                            dark,
+                            width,
+                            active: (count > 0).then_some(SessionId(1)),
+                            sessions: (1..=count)
+                                .map(|i| Session::new(i, "Test", "Demo", State::Idle))
+                                .collect(),
+                            ..Default::default()
+                        };
+                        Scene::render(&input, native.views)
+                            .validate(&input)
+                            .unwrap_or_else(|e| panic!("{id} {width} {count}: {e}"));
+                    }
+                }
+            }
+        }
+    }
+}
+#[test]
+fn one_rust_file_inherits_real_default_and_handles_zero_radius() {
+    use gpui_kit::{Styled, px};
+    use po_ui_templates::surface::*;
+    let s = Style::new("mine", |b| {
+        po_ui_templates::native::region(
+            b,
+            "chat",
+            "user_message",
+            user_message()
+                .child(message_body().rounded(px(0.)))
+                .child(message_actions()),
+        )
+    });
+    let mut c = Catalog::default();
+    install(&mut c, &s, &Default::default()).unwrap();
+    let skin = &c.bundles["mine"].skin;
+    assert_eq!(
+        skin.layout(Region::Composer),
+        super::super::official().layout(Region::Composer)
+    );
+    assert_ne!(
+        skin.root(Region::UserMessage).find(Slot::Body),
+        super::super::official()
+            .root(Region::UserMessage)
+            .find(Slot::Body)
+    );
+}
+
+#[test]
+fn local_reference_edits_never_publish_or_replace_official_styles() {
+    use super::super::distribution::{prepare_sources, restore_source};
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    prepare_sources(root).unwrap();
+    assert!(!root.join("ui-templates").exists());
+    let source = root.join("styles/default/theme.rs");
+    let official = fs::read(&source).unwrap();
+    fs::write(&source, b"compile_error!(\"must never be run\")").unwrap();
+    let package = root.join("ui-templates/default/manifest.json");
+    fs::create_dir_all(package.parent().unwrap()).unwrap();
+    fs::write(&package, "not a real package").unwrap();
+    prepare_sources(root).unwrap();
+    assert_ne!(fs::read(&source).unwrap(), official);
+    assert!(restore_source(root, "../default").is_err());
+    restore_source(root, "default").unwrap();
+    assert_eq!(fs::read(source).unwrap(), official);
+    assert_eq!(fs::read_to_string(package).unwrap(), "not a real package");
+    let backup = fs::read_dir(root.join("backups"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    assert!(
+        fs::read_to_string(backup.join("styles/theme.rs"))
+            .unwrap()
+            .contains("compile_error!")
+    );
+}
+
+#[test]
+fn native_appearance_rejects_missing_artwork_without_altering_previous_layout() {
+    let mut c = catalog().unwrap();
+    let before = c.clone();
+    let mut bad = definitions()
+        .into_iter()
+        .find(|s| !s.files.is_empty())
+        .unwrap();
+    bad.files.clear();
+    assert!(install(&mut c, &bad, &Default::default()).is_err());
+    assert!(c == before);
+}

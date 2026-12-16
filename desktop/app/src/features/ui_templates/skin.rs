@@ -1,10 +1,7 @@
 //! A window chooses a skin independently of the user's installed panel catalog.
 use super::{Artwork, TemplateStore};
 use gpui::{prelude::*, *};
-use po_ui_templates::{
-    bundle::Bundle,
-    surface::{Layout, Node, Region, Slot},
-};
+use po_ui_templates::surface::{Layout, Node, Region, Slot};
 use std::{
     collections::BTreeMap,
     sync::{Arc, LazyLock},
@@ -17,6 +14,7 @@ pub(crate) struct Program {
 }
 #[derive(Debug, Default, PartialEq, Clone)]
 pub struct Skin {
+    pub(crate) native: Option<super::native::Functions>,
     pub(crate) program: Option<Arc<Program>>,
     pub(crate) scene: Option<Arc<po_ui_templates::ui::Scene>>,
     pub(crate) activity: Option<Arc<po_ui_templates::ui::ActivityLayouts>>,
@@ -49,14 +47,8 @@ pub fn official_preview(dark: bool) -> Option<Arc<gpui::RenderImage>> {
 }
 pub fn official() -> Arc<Skin> {
     static DEFAULT: LazyLock<Arc<Skin>> = LazyLock::new(|| {
-        let b = Bundle::parse(
-            include_bytes!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../../assets/ui-templates/official/workbench.json"
-            )),
-            "official",
-        )
-        .expect("embedded official layouts");
+        let b = po_ui_templates::for_appearance(false, || super::native::default_bundle())
+            .expect("compiled Default");
         Arc::new(Skin {
             layouts: b.templates,
             activity: b.activity.map(Arc::new),
@@ -426,6 +418,9 @@ impl TemplateStore {
         let skin = self.skin(choice);
         // Select the Default grid by its source, not by its grouping policy.
         // Legacy standalone sidebars retain their original card spacing.
+        if super::native::DEVELOPER.get().is_some() {
+            return skin;
+        }
         if Arc::ptr_eq(&skin, &official()) || self.workbench_choice(choice) == Some("default") {
             let bundled = super::builtin("computer_grid");
             let installed = self.views("default").and_then(|v| v.get("computer_grid"));
@@ -467,7 +462,7 @@ pub(super) struct Installed {
     pub dark: Option<(super::Views, Arc<Skin>)>,
 }
 impl Installed {
-    fn appearance(&self, dark: bool) -> &Arc<Skin> {
+    pub(super) fn appearance(&self, dark: bool) -> &Arc<Skin> {
         if dark && let Some((_, skin)) = &self.dark {
             skin
         } else {

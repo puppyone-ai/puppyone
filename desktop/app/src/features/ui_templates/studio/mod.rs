@@ -1,18 +1,19 @@
 //! Local authoring is started explicitly, never by the package watcher.
-//! Only the immutable, validated result goes back through the normal loader.
+//! Every session launches independent GPUI windows. The official catalog stays intact.
+mod developer;
+pub(crate) use developer::inspect_native;
 #[cfg(all(test, feature = "native-probes"))]
 #[path = "../../../../../../tests/regression/ui/native/po_app/ui_templates/studio/e2e_native_tests.rs"]
 mod e2e_native_tests;
 #[cfg(test)]
 #[path = "../../../../../../tests/regression/ui/integration/po_app/ui_templates/studio/integration_tests.rs"]
 mod integration_tests;
+#[cfg(feature = "dev-capture")]
+pub(crate) use developer::capture as capture_native;
 pub(super) mod workspace;
-use super::{Catalog, distribution, Preferences, SidebarView, TemplateStore, official_id};
-use crate::{
-    features::settings::PreferencesStore,
-    platform::{desktop, template_tools},
-};
-use gpui::{AppContext as _, Context, Entity, Task};
+use super::{Catalog, Preferences, SidebarView, TemplateStore, distribution, official_id};
+use crate::platform::{desktop, template_tools};
+use gpui::{AppContext as _, Context, Task};
 use std::{
     sync::{
         Arc,
@@ -40,6 +41,7 @@ pub(super) struct Studio {
     status: Status,
     preview: bool,
     base: Option<Catalog>,
+    #[cfg(test)]
     trial: Option<workspace::Trial>,
     error: Option<String>,
     session: Option<Session>,
@@ -149,8 +151,9 @@ impl TemplateStore {
 
     pub(crate) fn restore_style(&mut self, id: String, cx: &mut Context<Self>) {
         self.select_author(Some(id.clone()), cx);
-        let task = cx
-            .background_spawn(async move { distribution::restore(&super::appearance_dir(), &id) });
+        let task = cx.background_spawn(async move {
+            distribution::restore_source(&super::appearance_dir(), &id)
+        });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |store, cx| {
@@ -161,10 +164,12 @@ impl TemplateStore {
         .detach();
     }
 
+    #[cfg(test)]
     pub(super) fn installed(&self) -> &Catalog {
         self.studio.base.as_ref().unwrap_or(&self.catalog)
     }
 
+    #[cfg(test)]
     pub(super) fn replace_installed(&mut self, mut next: Catalog) {
         if let Some(trial) = &self.studio.trial {
             self.studio.base = Some(next.clone());
@@ -178,10 +183,10 @@ impl TemplateStore {
         self.register_themes();
     }
 
-    /// Preview the same combination that Apply persists. A previous root
-    /// can hide a sidebar-only draft. Standalone panels own neither selector.
+    /// A developer session always starts from Default, including when the
+    /// draft is empty and another style is selected in the official window.
     pub(super) fn previewing_layout(&self) -> bool {
-        self.studio.previewing()
+        (super::native::DEVELOPER.get().is_some() || self.studio.previewing())
             && (self
                 .catalog
                 .bundles
@@ -250,65 +255,6 @@ impl TemplateStore {
         cx.notify();
     }
 
-    pub(crate) fn save_preview(
-        &mut self,
-        prefs: &Entity<PreferencesStore>,
-        cx: &mut Context<Self>,
-    ) {
-        if self.studio.status != Status::Live {
-            return;
-        }
-        let Some(trial) = self.studio.trial.take() else {
-            return;
-        };
-        let id = self.target().to_string();
-        let workbench = self.catalog.bundles.get(&id).is_some_and(|b| b.themed);
-        let sidebar = self
-            .draft_sidebar(&prefs.read(cx).state)
-            .map(|(name, _)| (id.clone(), name.clone()));
-        let prefs = prefs.clone();
-        self.studio.session.take();
-        let folder = Workspace::current(&id);
-        let cancel = Arc::new(AtomicBool::new(false));
-        let flag = cancel.clone();
-        self.studio.status = Status::Building;
-        let job = cx.spawn(async move |this, cx| {
-            let (result, trial) = cx
-                .background_spawn(async move { (folder.apply(&trial, &flag), trial) })
-                .await;
-            let _ = this.update(cx, |store, cx| {
-                store.studio.session = None;
-                if let Err(error) = result {
-                    store.stop_preview(cx);
-                    store.studio.error = Some(error);
-                    store.studio.status = Status::Failed;
-                    return;
-                }
-                let mut next = store.installed().clone();
-                next.packages.remove(&id);
-                next.errors.remove(&id);
-                next.bundles.extend(trial.catalog.bundles);
-                next.packages.extend(trial.catalog.packages);
-                store.studio = Studio::default();
-                store.replace_installed(next);
-                prefs.update(cx, |p, cx| {
-                    p.change(
-                        |p| {
-                            if workbench || sidebar.is_some() {
-                                p.experimental.workbench_template = workbench.then(|| id.clone());
-                                p.experimental.left_sidebar_template = sidebar;
-                            }
-                        },
-                        cx,
-                    )
-                });
-                cx.notify();
-            });
-        });
-        self.studio.session = Some(Session { cancel, _job: job });
-        cx.notify();
-    }
-
     pub(crate) fn install_tools(&mut self, cx: &mut Context<Self>) {
         if self.studio.status != Status::Missing {
             return;
@@ -318,7 +264,11 @@ impl TemplateStore {
         let job = cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
-                    template_tools::install(&Workspace::current("default").cache, &flag)
+                    template_tools::install(
+                        &Workspace::current("default").cache,
+                        &developer::compiler()?,
+                        &flag,
+                    )
                 })
                 .await;
             let _ = this.update(cx, |store, cx| {
@@ -341,7 +291,9 @@ impl TemplateStore {
     }
 
     pub(crate) fn start_preview(&mut self, cx: &mut Context<Self>) {
-        self.start_in(Workspace::current(self.target()), cx);
+        if super::native::DEVELOPER.get().is_none() {
+            self.start_in(Workspace::current(self.target()), cx);
+        }
     }
 
     fn start_in(&mut self, folder: Workspace, cx: &mut Context<Self>) {
@@ -356,7 +308,11 @@ impl TemplateStore {
             let ready = cx
                 .background_spawn(async move {
                     init.prepare()?;
-                    Ok::<_, String>(template_tools::available(&init.cache, &probe))
+                    Ok::<_, String>(template_tools::available(
+                        &init.cache,
+                        developer::compiler()?.as_bytes(),
+                        &probe,
+                    ))
                 })
                 .await;
             if !matches!(ready, Ok(true)) {
@@ -374,7 +330,19 @@ impl TemplateStore {
             }
             let mut previous = None;
             let mut pending = None;
+            let mut window: Option<developer::Window> = None;
             while !flag.load(Ordering::Acquire) {
+                if let Some(result) = window.as_mut().and_then(|w| w.exited()) {
+                    let _ = this.update(cx, |s, cx| {
+                        s.studio = Studio::default();
+                        if let Err(e) = result {
+                            s.studio.status = Status::Failed;
+                            s.studio.error = Some(e);
+                        }
+                        cx.notify();
+                    });
+                    return;
+                }
                 let src = folder.clone();
                 let result = cx.background_spawn(async move { src.signature() }).await;
                 // Wait for two matching scans so multi-file saves build once.
@@ -396,8 +364,10 @@ impl TemplateStore {
                                 break;
                             }
                             let (src, token) = (folder.clone(), flag.clone());
-                            cx.background_spawn(async move { src.preview(digest, &token) })
-                                .await
+                            cx.background_spawn(
+                                async move { developer::build(&src, digest, &token) },
+                            )
+                            .await
                         }
                     };
                     if flag.load(Ordering::Acquire) {
@@ -410,13 +380,10 @@ impl TemplateStore {
                     if this
                         .update(cx, |store, cx| {
                             match outcome {
-                                Ok(Some(trial)) => {
-                                    let base = store.installed().clone();
-                                    store.studio.trial = Some(trial);
-                                    store.studio.preview = true;
+                                Ok(Some(next)) => {
+                                    window = Some(next);
                                     store.studio.status = Status::Live;
                                     store.studio.error = None;
-                                    store.replace_installed(base);
                                 }
                                 Err(error) => {
                                     store.studio.status = Status::Failed;

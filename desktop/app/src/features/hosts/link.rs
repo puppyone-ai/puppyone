@@ -406,9 +406,8 @@ impl HostLink {
             });
         }
     }
-    /// Finds this computer's Host (starting it when `start`, and replacing
-    /// one of another build), lends it the signed-in person, tells it its
-    /// Cloud, and from then on when the App's model connections change.
+    /// Attach to the shared Host and lend it this client's sign-in.
+    /// Only the official app starts the service or replaces a legacy Host.
     pub fn ensure(&mut self, start: bool, cx: &mut Context<Self>) {
         if self.peer.as_ref().is_some_and(|p| !p.is_closed()) || self.connecting {
             return;
@@ -419,6 +418,9 @@ impl HostLink {
         if !start {
             return;
         }
+        // Temporary UI executables attach to the installed Host. Only the
+        // official application may start or replace it.
+        let manage_host = !crate::features::ui_templates::developer_mode();
         self.sync_account(cx);
         self.connecting = true;
         let state = self.dir.clone();
@@ -460,7 +462,7 @@ impl HostLink {
                 let found = match connect().await {
                     // Never terminate another UI's compatible Host for a build
                     // number difference, or downgrade a newer protocol.
-                    Ok(peer) if start && !cfg!(test) => {
+                    Ok(peer) if manage_host && !cfg!(test) => {
                         let status = peer.call("status", json!({})).await?;
                         if let Some(protocol) = status.get("hostProtocol") {
                             if protocol.as_u64() != Some(control::HOST_PROTOCOL) {
@@ -482,7 +484,7 @@ impl HostLink {
                 };
                 let peer = match found {
                     Ok(peer) => peer,
-                    Err(_) if start && !cfg!(test) => {
+                    Err(_) if manage_host && !cfg!(test) => {
                         let program = std::env::current_exe().map_err(|e| e.to_string())?;
                         let mut command = crate::platform::process::command(program);
                         command
@@ -1055,6 +1057,9 @@ impl HostLink {
     /// `host:autostart`: this installation's login entry, where the
     /// system has one.
     pub fn autostart() -> Option<crate::workspace::hosts::process::Autostart> {
+        if crate::features::ui_templates::developer_mode() {
+            return None;
+        }
         let program = std::env::current_exe().ok()?;
         let home = crate::platform::paths::home_dir();
         Some(crate::workspace::hosts::process::Autostart::new(

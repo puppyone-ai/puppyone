@@ -7,7 +7,6 @@ use std::{
     collections::BTreeMap,
     path::PathBuf,
     sync::{Arc, LazyLock},
-    time::Duration,
 };
 
 #[cfg(test)]
@@ -17,16 +16,27 @@ mod integration_tests;
 pub(crate) use integration_tests::{afterglow_skin, install_afterglow, soda_skin, studio_skin};
 mod distribution;
 mod load;
+mod native;
+pub(crate) use native::{DEVELOPER, reject as reject_developer_style};
+pub(crate) fn developer_mode() -> bool {
+    DEVELOPER.get().is_some()
+}
 mod parts;
 mod presets;
 pub(crate) use parts::{children, controls, decorate, group, label, viewport};
 mod skin;
 pub(crate) use skin::Program;
 mod scene;
-pub(crate) use scene::{ActionHandler, draw as draw_scene, worker as template_worker};
+#[cfg(test)]
+pub(crate) use scene::worker as template_worker;
+pub(crate) use scene::{ActionHandler, draw as draw_scene};
 pub(crate) use skin::{Skin, Style, background, official, official_preview};
 mod studio;
 pub(crate) use studio::Status as AuthorStatus;
+#[cfg(feature = "dev-capture")]
+pub(crate) use studio::capture_native;
+pub(crate) use studio::inspect_native;
+#[cfg(test)]
 mod watch;
 
 /// The image and its layout travel in the same snapshot, also during drag.
@@ -79,31 +89,20 @@ type Views = BTreeMap<String, Arc<SidebarView>>;
 
 fn builtin(id: &str) -> Option<&'static Arc<SidebarView>> {
     static VIEWS: LazyLock<Views> = LazyLock::new(|| {
-        macro_rules! view {
-            ($name:literal) => {{
-                let bytes = include_bytes!(concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/../../assets/ui-templates/official/agent_sidebar/",
-                    $name,
-                    ".json"
-                ));
+        native::default_bundle()
+            .expect("compiled Default sidebar")
+            .sidebar
+            .into_iter()
+            .map(|(id, spec)| {
                 (
-                    $name.to_owned(),
+                    id,
                     Arc::new(SidebarView {
-                        spec: po_ui_templates::package::decode(bytes, None)
-                            .expect("invalid embedded sidebar data"),
+                        spec,
                         artwork: None,
                     }),
                 )
-            }};
-        }
-        BTreeMap::from([
-            view!("computer_grid"),
-            view!("computer_rail"),
-            view!("tree"),
-            view!("machine_sections"),
-            view!("two_line"),
-        ])
+            })
+            .collect()
     });
     VIEWS.get(id)
 }
@@ -195,7 +194,24 @@ pub fn global(cx: &mut App) -> Entity<TemplateStore> {
     });
     cx.set_global(Handle(store.clone()));
     if !cfg!(test) {
-        store.update(cx, |store, cx| store.watch_directory(directory(), cx));
+        store.update(cx, |store, cx| {
+            // Resolve the installed binary's own functions, never a package
+            // with the same id in a user-writable directory.
+            match native::catalog() {
+                Ok(catalog) => {
+                    store.catalog = catalog;
+                    store.register_themes();
+                }
+                Err(e) if native::DEVELOPER.get().is_some() => native::reject(&e),
+                Err(e) => store.error = Some(e),
+            }
+            store.scanned = true;
+            if let Some(style) = native::DEVELOPER.get() {
+                store.author = Some(style.id.into());
+            } else {
+                store.refresh_sources(cx);
+            }
+        });
     }
     store
 }
@@ -216,10 +232,6 @@ pub(crate) fn sync_appearance(cx: &mut App) {
 }
 
 use crate::platform::paths::appearance_dir;
-
-fn directory() -> PathBuf {
-    appearance_dir().join("ui-templates")
-}
 
 impl TemplateStore {
     fn register_themes(&self) {
@@ -265,7 +277,8 @@ impl TemplateStore {
         let builtin = builtin(official)
             .or_else(|| builtin("computer_grid"))
             .expect("embedded grid");
-        if builtin.groups_by_path()
+        if native::DEVELOPER.get().is_none()
+            && builtin.groups_by_path()
             && (self.previewing_layout()
                 || exp
                     .left_sidebar_template
@@ -319,9 +332,6 @@ impl TemplateStore {
     pub fn open_directory(&mut self, cx: &mut Context<Self>) {
         self.open_folder(appearance_dir().join("styles"), cx);
     }
-    pub fn open_packages(&mut self, cx: &mut Context<Self>) {
-        self.open_folder(directory(), cx);
-    }
     fn open_folder(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let task = cx.background_spawn(async move {
             load::root_dir(&path)?;
@@ -338,6 +348,25 @@ impl TemplateStore {
         .detach();
     }
 
+    fn refresh_sources(&mut self, cx: &mut Context<Self>) {
+        let root = appearance_dir();
+        self._monitor = Some(cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    distribution::prepare_sources(&root)?;
+                    Ok::<_, std::io::Error>(distribution::names(&root.join("styles")))
+                })
+                .await;
+            let _ = this.update(cx, |store, cx| {
+                match result {
+                    Ok(ids) => store.sources.extend(ids),
+                    Err(e) => store.error = Some(e.to_string()),
+                }
+                cx.notify();
+            });
+        }));
+    }
+    #[cfg(test)]
     pub(crate) fn watch_directory(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self._monitor = Some(cx.spawn(async move |this, cx| {
             let mut revision = watch::Revision::default();
@@ -415,7 +444,7 @@ impl TemplateStore {
                     }
                 }
                 cx.background_executor()
-                    .timer(Duration::from_millis(900))
+                    .timer(std::time::Duration::from_millis(900))
                     .await;
             }
         }));

@@ -325,6 +325,8 @@ def package(args):
         policy,
         require_pdfium=args.channel in identity.PUBLISHED_CHANNELS,
     )
+    import native_ui
+    native_ui.stage(target, stamps, stage_dir, skip_build=args.skip_build)
     if signing['signing']:
         sign_binary(stage_dir / EXECUTABLE, signing['signing'])
 

@@ -51,3 +51,11 @@ gpui-base = { path = "vendor/gpui-base" }
 russh = { path = "vendor/russh" }
 # OSC 8 hyperlinks and row places; see vendor/vt100/PUPPYONE_PATCH.md.
 vt100 = { path = "vendor/vt100" }
+
+# Rust metadata must survive in the developer runtime. The signed main
+# executable retains the normal release LTO and symbol stripping settings.
+[profile.native-sdk]
+inherits = "release"
+lto = false
+strip = false
+codegen-units = 16

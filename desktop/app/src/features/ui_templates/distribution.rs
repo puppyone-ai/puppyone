@@ -1,15 +1,19 @@
-//! Seed editable Rust folders and ready-to-use, validated packages together.
+//! Seed editable reference sources without modifying existing drafts.
 //! Reading the catalog never compiles or executes the editable Rust.
-use super::{presets, studio::workspace::KIT};
+#[cfg(test)]
+use super::presets;
+use super::studio::workspace::KIT;
+#[cfg(test)]
+use std::io::Read;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
-    io::{self, Read},
+    fs, io,
     path::{Path, PathBuf},
 };
 
-type Files = BTreeMap<PathBuf, Vec<u8>>;
+pub(super) type Files = BTreeMap<PathBuf, Vec<u8>>;
 #[derive(Default)]
+#[cfg(test)]
 struct Seed {
     source: Files,
     package: Files,
@@ -19,6 +23,7 @@ pub(super) fn valid(id: &str) -> bool {
     po_ui_templates::package::valid_id(id) && id != "official"
 }
 
+#[cfg(test)]
 fn seeds() -> io::Result<BTreeMap<String, Seed>> {
     let mut all = BTreeMap::<String, Seed>::new();
     let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(KIT));
@@ -119,6 +124,7 @@ pub(super) fn names(root: &Path) -> BTreeSet<String> {
 
 // Refuse links and oversized trees during migration and update checks.
 // Unknown files count as local edits, including files ignored by the compiler.
+#[cfg(test)]
 fn snapshot(root: &Path) -> io::Result<Files> {
     let mut pending = vec![PathBuf::new()];
     let mut files = Files::new();
@@ -157,6 +163,7 @@ fn snapshot(root: &Path) -> io::Result<Files> {
     Ok(files)
 }
 
+#[cfg(test)]
 fn fingerprint(source: &Files, package: &Files) -> String {
     let mut hash = blake3::Hasher::new();
     for files in [source, package] {
@@ -172,6 +179,7 @@ fn fingerprint(source: &Files, package: &Files) -> String {
     hash.finalize().to_hex().to_string()
 }
 
+#[cfg(test)]
 fn stage(parent: &Path, files: &Files) -> io::Result<tempfile::TempDir> {
     let tmp = tempfile::tempdir_in(parent)?;
     for (name, data) in files {
@@ -186,6 +194,7 @@ fn exists(path: &Path) -> bool {
     path.symlink_metadata().is_ok()
 }
 
+#[cfg(test)]
 fn migrate(from: &Path, target: &Path, sources: bool) -> io::Result<()> {
     for id in names(from) {
         if sources && matches!(id.as_str(), "presets" | "static-examples") {
@@ -204,6 +213,7 @@ fn migrate(from: &Path, target: &Path, sources: bool) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
 fn seed(root: &Path, id: &str, seed: &Seed, restore: bool) -> io::Result<()> {
     let source = root.join("styles").join(id);
     let package = root.join("ui-templates").join(id);
@@ -277,6 +287,7 @@ fn seed(root: &Path, id: &str, seed: &Seed, restore: bool) -> io::Result<()> {
     result
 }
 
+#[cfg(test)]
 fn setup(root: &Path) -> io::Result<()> {
     directory(root)?;
     for name in ["styles", "ui-templates", ".installed", "backups"] {
@@ -285,6 +296,95 @@ fn setup(root: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Restore just the selected editable source. Official functions remain immutable.
+pub(super) fn restore_source(root: &Path, id: &str) -> io::Result<()> {
+    if !valid(id) || !env!("PUPPYONE_BUNDLED_STYLES").split(',').any(|v| v == id) {
+        return Err(io::Error::other("No bundled original"));
+    }
+    directory(root)?;
+    let styles = root.join("styles");
+    directory(&styles)?;
+    let backups = root.join("backups");
+    directory(&backups)?;
+    let stage = tempfile::tempdir_in(&styles)?;
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(KIT));
+    let prefix = Path::new("styles").join(id);
+    for entry in archive.entries()? {
+        let mut file = entry?;
+        let path = file.path()?.into_owned();
+        let Ok(name) = path.strip_prefix(&prefix) else {
+            continue;
+        };
+        let dest = stage.path().join(name);
+        fs::create_dir_all(dest.parent().unwrap())?;
+        file.unpack(&dest)?;
+    }
+    if stage.path().read_dir()?.next().is_none() {
+        return Err(io::Error::other("Missing bundled source"));
+    }
+    fs::write(
+        stage.path().join("AGENTS.md"),
+        include_bytes!("studio/author-guide.md"),
+    )?;
+    let source = styles.join(id);
+    let mut saved = None;
+    if exists(&source) {
+        let dir = tempfile::Builder::new()
+            .prefix(&format!("{id}-"))
+            .tempdir_in(backups)?;
+        let dest = dir.keep().join("styles");
+        fs::rename(&source, &dest)?;
+        saved = Some(dest);
+    }
+    if let Err(error) = fs::rename(stage.path(), &source) {
+        if let Some(original) = saved {
+            let _ = fs::rename(original, &source);
+        }
+        return Err(error);
+    }
+    Ok(())
+}
+
+/// Copy only missing examples. Never replace edits, or materialize
+/// executable packages in a writable directory during normal startup.
+pub(super) fn prepare_sources(root: &Path) -> io::Result<()> {
+    directory(root)?;
+    let styles = root.join("styles");
+    directory(&styles)?;
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(KIT));
+    let mut fresh = BTreeMap::new();
+    for entry in archive.entries()? {
+        let mut file = entry?;
+        let path = file.path()?.into_owned();
+        let Some((id, name)) = path.strip_prefix("styles").ok().and_then(split) else {
+            continue;
+        };
+        if exists(&styles.join(id)) {
+            continue;
+        }
+        let dir = match fresh.entry(id.to_string()) {
+            std::collections::btree_map::Entry::Vacant(e) => {
+                e.insert(tempfile::tempdir_in(&styles)?)
+            }
+            std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+        };
+        let dest = dir.path().join(name);
+        fs::create_dir_all(dest.parent().unwrap())?;
+        file.unpack(&dest)?;
+    }
+    for (id, dir) in fresh {
+        fs::write(
+            dir.path().join("AGENTS.md"),
+            include_bytes!("studio/author-guide.md"),
+        )?;
+        if !exists(&styles.join(&id)) {
+            fs::rename(dir.path(), styles.join(id))?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
 pub(super) fn install(root: &Path, legacy: Option<&Path>) -> io::Result<()> {
     setup(root)?;
     let flag = root.join(".installed/legacy-v1.done");
@@ -301,6 +401,7 @@ pub(super) fn install(root: &Path, legacy: Option<&Path>) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
 pub(super) fn restore(root: &Path, id: &str) -> io::Result<()> {
     setup(root)?;
     let files = seeds()?

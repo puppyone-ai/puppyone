@@ -9,7 +9,6 @@ use std::{
     time::Duration,
 };
 
-const RUST: &str = "1.97.1";
 const MAX_DOWNLOAD: usize = 32 * 1024 * 1024;
 fn binary(name: &str) -> String {
     format!("{name}{}", env::consts::EXE_SUFFIX)
@@ -51,6 +50,18 @@ impl Tools {
         seconds: u64,
         cancel: &AtomicBool,
     ) -> Result<(), String> {
+        self.output(executable, args, cwd, extra, seconds, cancel)
+            .map(|_| ())
+    }
+    fn output(
+        &self,
+        executable: &Path,
+        args: &[&str],
+        cwd: &Path,
+        extra: &[(&str, &str)],
+        seconds: u64,
+        cancel: &AtomicBool,
+    ) -> Result<process::Output, String> {
         let mut vars = vec![];
         for key in [
             "HOME",
@@ -114,29 +125,18 @@ impl Tools {
             cancel,
             &fields,
         )
-        .map(|_| ())
         .map_err(|err| err.chars().take(6000).collect())
     }
 }
 
-pub fn available(cache: &Path, cancel: &AtomicBool) -> bool {
+pub fn available(cache: &Path, expected: &[u8], cancel: &AtomicBool) -> bool {
     let Some(tools) = Tools::discover(cache) else {
         return false;
     };
-    // A rustup proxy alone is not a working toolchain.
+    let compiler = tools.cargo.with_file_name(binary("rustc"));
     tools
-        .run(&tools.cargo, &["--version"], cache, &[], 15, cancel)
-        .is_ok()
-        && tools
-            .run(
-                Path::new(&binary("rustc")),
-                &["--version"],
-                cache,
-                &[],
-                15,
-                cancel,
-            )
-            .is_ok()
+        .output(&compiler, &["-vV"], cache, &[], 15, cancel)
+        .is_ok_and(|out| out.stdout == expected)
 }
 
 #[cfg(target_os = "macos")]
@@ -235,7 +235,14 @@ fn verify(bytes: &[u8], expected: &str) -> Result<(), String> {
 }
 
 /// Called only by the distinct Install Rust action, never by the watcher.
-pub fn install(cache: &Path, cancel: &AtomicBool) -> Result<(), String> {
+pub fn install(cache: &Path, compiler: &str, cancel: &AtomicBool) -> Result<(), String> {
+    let version = compiler
+        .lines()
+        .find_map(|v| v.strip_prefix("release: "))
+        .ok_or("Missing SDK compiler version")?;
+    if version.split('.').count() != 3 || !version.split('.').all(|n| n.parse::<u32>().is_ok()) {
+        return Err("Install the SDK's exact compiler manually".into());
+    }
     use futures_util::StreamExt;
     let (host, checksum) = installer().ok_or("Install Rust for this platform")?;
     let name = binary("rustup-init");
@@ -287,9 +294,7 @@ pub fn install(cache: &Path, cancel: &AtomicBool) -> Result<(), String> {
             "--profile",
             "minimal",
             "--default-toolchain",
-            RUST,
-            "--target",
-            "wasm32-unknown-unknown",
+            version,
         ],
         root,
         &[("RUSTUP_INIT_SKIP_PATH_CHECK", "yes")],
@@ -297,7 +302,7 @@ pub fn install(cache: &Path, cancel: &AtomicBool) -> Result<(), String> {
         cancel,
     )?;
     tools.run(&tools.cargo, &["--version"], root, &[], 30, cancel)?;
-    fs::write(root.join("ready"), RUST).map_err(|e| e.to_string())
+    fs::write(root.join("ready"), version).map_err(|e| e.to_string())
 }
 
 /// Build the portable library from the shipped workspace only. The user's
@@ -403,3 +408,127 @@ pub fn build_view(
 #[cfg(test)]
 #[path = "../../../../tests/regression/platform/integration/po_platform/template_tools.rs"]
 mod integration_tests;
+
+/// Compile an application-owned entry point against a matching Rust runtime.
+/// No dependency resolution or Cargo hooks run in the user's style directory.
+pub fn native_window(
+    cache: &Path,
+    kit: &Path,
+    stage: &Path,
+    cancel: &AtomicBool,
+) -> Result<PathBuf, String> {
+    let tools = Tools::discover(cache).ok_or("Rust is missing")?;
+    let compiler = tools.cargo.with_file_name(binary("rustc"));
+    let query = |args: &[&str]| {
+        tools
+            .output(&compiler, args, stage, &[], 15, cancel)
+            .map(|o| o.stdout)
+    };
+    let expected = fs::read(kit.join("rustc.txt")).map_err(|e| e.to_string())?;
+    if query(&["-vV"])? != expected {
+        return Err(format!(
+            "The UI SDK needs {}. Install its matching Rust toolchain.",
+            String::from_utf8_lossy(&expected)
+                .lines()
+                .next()
+                .unwrap_or("the packaged compiler")
+        ));
+    }
+    let std =
+        String::from_utf8(query(&["--print", "target-libdir"])?).map_err(|e| e.to_string())?;
+    let std = std.trim();
+    let target = stage.join(binary("puppyone-developer"));
+    let mut fields = vec![
+        "--edition=2024".to_string(),
+        "-Cprefer-dynamic".into(),
+        "-Cdebuginfo=0".into(),
+        format!("-Ldependency={}", kit.display()),
+    ];
+    for entry in fs::read_to_string(kit.join("externs.txt"))
+        .map_err(|e| e.to_string())?
+        .lines()
+    {
+        let (name, file) = entry.split_once('=').ok_or("Missing SDK dependency")?;
+        if !matches!(
+            name,
+            "puppyone_ui" | "gpui_kit" | "po_ui_templates" | "puppyone_desktop"
+        ) || Path::new(file).file_name() != Some(file.as_ref())
+        {
+            return Err("Invalid SDK entry".into());
+        }
+        fields.extend([
+            "--extern".into(),
+            format!("{name}={}", kit.join(file).display()),
+        ]);
+    }
+    #[cfg(unix)]
+    for path in [kit, Path::new(std)] {
+        fields.push("-Clink-arg=-Wl,-rpath".into());
+        fields.push(format!("-Clink-arg={}", path.display()));
+    }
+    #[cfg(windows)]
+    fs::write(stage.join("stdlib.path"), std).map_err(|e| e.to_string())?;
+    fields.extend(["entry.rs".into(), "-o".into(), target.display().to_string()]);
+    tools.run(
+        &compiler,
+        &fields.iter().map(String::as_str).collect::<Vec<_>>(),
+        stage,
+        &[],
+        180,
+        cancel,
+    )?;
+    Ok(target)
+}
+
+pub fn native_resources() -> Result<PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let dir = exe.parent().ok_or("Missing app resources")?;
+    #[cfg(target_os = "macos")]
+    if dir.ends_with("MacOS") {
+        return Ok(dir.parent().unwrap().join("Resources"));
+    }
+    Ok(dir.to_owned())
+}
+
+pub fn developer_command(
+    exe: PathBuf,
+    stage: &Path,
+    kit: &Path,
+) -> Result<std::process::Command, String> {
+    #[cfg(not(windows))]
+    let _ = (stage, kit);
+    #[cfg(windows)]
+    let mut cmd = process::command(exe);
+    #[cfg(windows)]
+    {
+        let std = fs::read_to_string(stage.join("stdlib.path")).map_err(|e| e.to_string())?;
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        cmd.env(
+            "PATH",
+            std::env::join_paths(
+                [kit.to_owned(), PathBuf::from(std)]
+                    .into_iter()
+                    .chain(std::env::split_paths(&path)),
+            )
+            .map_err(|e| e.to_string())?,
+        );
+    }
+    #[cfg(not(windows))]
+    let cmd = process::command(exe);
+    Ok(cmd)
+}
+
+/// Parse only the staged source, with the same bounded child I/O as rustc.
+/// This invocation cannot load a style or start a window.
+pub fn native_registration(stage: &Path, id: &str, cancel: &AtomicBool) -> Result<String, String> {
+    let exe = env::current_exe().map_err(|e| e.to_string())?;
+    let output = process::run_clean(
+        &exe,
+        &["--inspect-native-ui", id],
+        stage,
+        Duration::from_secs(20),
+        cancel,
+        &[],
+    )?;
+    String::from_utf8(output.stdout).map_err(|e| e.to_string())
+}

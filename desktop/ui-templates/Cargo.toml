@@ -8,10 +8,15 @@ publish = false
 [[bin]]
 name = "puppyone-template"
 path = "cli/main.rs"
+required-features = ["legacy-packages"]
+
+[features]
+default = ["legacy-packages"]
+legacy-packages = ["dep:wasmi"]
 
 [dependencies]
 puppyone-ui = { path = "../puppyone-ui" }
-wasmi = { version = "0.46", default-features = false, features = ["std"] }
+wasmi = { optional = true, version = "0.46", default-features = false, features = ["std"] }
 syn = { version = "2", features = ["full", "parsing"] }
 po-theme = { path = "../../core/theme" }
 blake3 = "1.8"
