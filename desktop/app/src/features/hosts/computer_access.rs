@@ -1,17 +1,14 @@
-//! `OtherComputersSettings.tsx` as data: what Settings › Computer access
-//! says of this computer's sharing and of the owner's other computers.
-//! The page is behind `HOST_DEVICES_AVAILABLE`.
+//! Permissions are per folder. Online status belongs to the computer.
 use super::link::HostStatus;
 use crate::localization::{self, TimeUnit, t, tf};
-use crate::workspace::hosts::remote::Device;
+use crate::workspace::hosts::{access::FolderAccess, remote::Device};
 
 /// A folder this computer shares; `manageable` ones open their settings.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SharedRow {
     pub id: String,
     pub name: String,
-    pub writable: bool,
-    pub agent: bool,
+    pub access: FolderAccess,
     pub path: Option<std::path::PathBuf>,
     pub manageable: bool,
 }
@@ -30,8 +27,15 @@ pub fn shared_rows(sharing: Option<&HostStatus>, mine: Option<&Device>) -> Optio
                 .map(|f| SharedRow {
                     id: f.folder_id.clone(),
                     name: f.name.clone(),
-                    writable: f.writable,
-                    agent: f.writable && f.execution.agent,
+                    access: FolderAccess {
+                        read: true,
+                        write: f.writable,
+                        execution: if f.writable {
+                            f.execution
+                        } else {
+                            Default::default()
+                        },
+                    },
                     path: Some(f.root_path.clone()),
                     manageable: manageable(&f.folder_id),
                 })
@@ -40,12 +44,11 @@ pub fn shared_rows(sharing: Option<&HostStatus>, mine: Option<&Device>) -> Optio
         (None, Some(mine)) => Some(
             mine.folders
                 .iter()
-                .filter(|f| f.state == "active")
+                .filter(|f| f.state == "active" && f.access().read)
                 .map(|f| SharedRow {
                     id: f.id.clone(),
                     name: f.name.clone(),
-                    writable: f.writable(),
-                    agent: f.agent(),
+                    access: f.access(),
                     path: None,
                     manageable: manageable(&f.id),
                 })
@@ -65,29 +68,62 @@ pub fn no_folders(
         || (sharing.is_some_and(|s| s.state == "off") && this_device.is_none())
 }
 
-/// `SharingStatus`: the words under this computer's name.
-pub fn sharing_status(sharing: Option<&HostStatus>, count: Option<usize>) -> String {
-    let Some(sharing) = sharing else {
-        return t("common.status.loading").into();
+/// A screen-only computer can be online even with no folders.
+pub fn connection_status(sharing: Option<&HostStatus>) -> &'static str {
+    let Some(status) = sharing else {
+        return t("common.status.loading");
     };
-    let key = match sharing.state.as_str() {
+    t(match status.state.as_str() {
         "outdated" => "hosts.sharing.outdated",
-        _ if sharing.paused => "hosts.sharing.paused",
-        "off" => "hosts.settings.sharingOff",
+        _ if status.paused => "hosts.sharing.paused",
+        "off" => "hosts.settings.accessOff",
         "connecting" => "hosts.sharing.connecting",
         "offline" => "hosts.sharing.reconnecting",
-        _ => match count {
-            Some(0) if sharing.registered.is_some() => {
-                return format!("{} · {}", t("hosts.catalog.online"), t("hosts.paths.none"));
-            }
-            Some(0) => "hosts.settings.sharingOff",
-            Some(count) => {
-                return tf("hosts.settings.folderCount", &[("count", count.into())]);
-            }
-            None => "hosts.settings.sharingOn",
-        },
-    };
-    t(key).into()
+        "online" => "hosts.catalog.online",
+        _ => "hosts.settings.statusUnavailable",
+    })
+}
+
+/// Count grants separately. With mixed permissions a count in parentheses
+/// tells how many of the listed folders allow that operation.
+pub fn permission_labels(folders: impl IntoIterator<Item = FolderAccess>) -> String {
+    let mut counts = [0usize; 4];
+    let mut total = 0;
+    for folder in folders.into_iter().filter(|f| f.read) {
+        total += 1;
+        let run = folder.execution;
+        for (n, granted) in counts
+            .iter_mut()
+            .zip([folder.write, run.agent, run.terminal, run.git])
+        {
+            *n += usize::from(folder.write && granted);
+        }
+    }
+    if total == 0 {
+        return String::new();
+    }
+    if counts[0] == 0 {
+        return t("hosts.catalog.readOnly").into();
+    }
+    [
+        "hosts.catalog.editable",
+        "hosts.tools.agent",
+        "hosts.tools.terminal",
+        "settings.sidebar.git",
+    ]
+    .into_iter()
+    .zip(counts)
+    .filter(|(_, count)| *count != 0)
+    .map(|(key, count)| {
+        let label = t(key);
+        if count == total {
+            label.to_owned()
+        } else {
+            format!("{label} ({count})")
+        }
+    })
+    .collect::<Vec<_>>()
+    .join(" · ")
 }
 
 /// `ComputerPresence`: online, or when it was last seen (`now` in seconds).
@@ -101,7 +137,7 @@ pub fn presence(online: bool, last_seen_at: Option<&str>, now: i64) -> String {
     else {
         return t("hosts.catalog.offline").into();
     };
-    let minutes = ((now - seen) as f64 / 60.).round() as i64;
+    let minutes = (now.saturating_sub(seen).max(0) as f64 / 60.).round() as i64;
     let time = if minutes.abs() < 60 {
         if minutes == 0 {
             localization::relative_now().to_owned()
