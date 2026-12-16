@@ -157,15 +157,20 @@ fn the_metadata_reconcile_names_what_changed_and_ends_with_its_folder() {
     std::fs::write(temp.path().join("docs/a.md"), "a").unwrap();
     std::fs::create_dir(temp.path().join(".git")).unwrap();
     let dir = Dir::open_ambient_dir(temp.path(), ambient_authority()).unwrap();
-    let before = snapshot(&dir).unwrap();
+    let home = snapshot(&dir, false).unwrap();
+    assert!(home.contains_key("docs") && !home.contains_key("docs/a.md"));
+    let before = snapshot(&dir, true).unwrap();
     assert_eq!(before.len(), 2, "{before:?}");
     std::fs::write(temp.path().join("docs/a.md"), "changed").unwrap();
     std::fs::write(temp.path().join("b.md"), "b").unwrap();
     std::fs::write(temp.path().join(format!("{TEMP_PREFIX}x")), "t").unwrap();
-    let after = snapshot(&dir).unwrap();
+    let after = snapshot(&dir, true).unwrap();
     assert_eq!(differences(&before, &after), ["b.md", "docs/a.md"]);
     std::fs::remove_file(temp.path().join("b.md")).unwrap();
-    assert_eq!(differences(&after, &snapshot(&dir).unwrap()), ["b.md"]);
+    assert_eq!(
+        differences(&after, &snapshot(&dir, true).unwrap()),
+        ["b.md"]
+    );
 
     let root = crate::platform::paths::canonical_user_path(temp.path())
         .unwrap()
@@ -221,8 +226,19 @@ fn a_root_is_read_without_git_or_links_and_names_behind_a_link_say_nothing() {
         .map(|e| e["name"].as_str().unwrap().to_owned())
         .collect();
     assert_eq!(names, ["sub", "note.md"]);
-    assert!(listed["display_path"].as_str().unwrap().ends_with("/shared"));
-    assert!(files.list("f", "sub").unwrap().get("display_path").is_none());
+    assert!(
+        listed["display_path"]
+            .as_str()
+            .unwrap()
+            .ends_with("/shared")
+    );
+    assert!(
+        files
+            .list("f", "sub")
+            .unwrap()
+            .get("display_path")
+            .is_none()
+    );
     assert!(service(&root, vec![]).list("f", "").is_err());
     let note = &listed["entries"][1];
     assert_eq!(note["size"], 7);

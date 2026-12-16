@@ -49,6 +49,8 @@ pub struct HostStatus {
     pub sandbox: Option<String>,
     #[serde(default)]
     pub personal_owner: bool,
+    #[serde(default)]
+    pub home_pending: bool,
     pub deployment: Option<String>,
     #[serde(default)]
     pub supported: Option<crate::workspace::hosts::access::FolderAccess>,
@@ -348,7 +350,8 @@ impl HostLink {
             return;
         }
         if self.status.as_ref().is_some_and(|status| {
-            status.deployment.as_deref() == Some(&api)
+            (!status.home_pending || status.paused)
+                && status.deployment.as_deref() == Some(&api)
                 && status
                     .registered
                     .as_ref()
@@ -360,7 +363,7 @@ impl HostLink {
         self.announcing = true;
         let generation = format!("{}:{}", binding.instance, binding.epoch);
         let params =
-            json!({"accountId": binding.user, "generation": generation, "name": hostname()});
+            json!({"accountId": binding.user, "generation": generation, "name": hostname(), "personalHome": true});
         if self.status.as_ref().and_then(|s| s.deployment.as_deref()) != Some(api.as_str()) {
             self.call(
                 "configure",
@@ -387,7 +390,10 @@ impl HostLink {
             if scope != s.lent {
                 return;
             }
-            if let Some(status) = reply.ok().and_then(|r| serde_json::from_value(r).ok()) {
+            if let Some(status) = reply.ok().and_then(|r| serde_json::from_value::<HostStatus>(r).ok()) {
+                if status.home_pending {
+                    s.presence_retry = Some(std::time::Instant::now());
+                }
                 if since == s.status_events {
                     s.status = Some(status);
                 }

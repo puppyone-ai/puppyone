@@ -374,7 +374,11 @@ impl ContextDrawer {
                     && let Some(device) = catalog.other_device(device_id)
                     && let Some(folder) = device.shared_paths().find(|p| p.id == *folder_id)
                 {
-                    let label = format!("{machine} {sep} {}", device.path_label(folder));
+                    let label = if folder.is_home {
+                        machine.clone()
+                    } else {
+                        format!("{machine} {sep} {}", device.path_label(folder))
+                    };
                     let hint = catalog
                         .path_hint(device_id, folder_id)
                         .unwrap_or_else(|| label.clone());
@@ -606,7 +610,7 @@ impl Render for ContextDrawer {
         // never paint over the visible vertical divider on macOS or Windows.
         let seam_inset = px(metric::PEER_DIVIDER_WIDTH);
         if let Some(sessions) = self.sessions.as_ref().and_then(WeakEntity::upgrade)
-            && let Machine::Remote(id) = sessions.read(cx).active_machine()
+            && let Machine::Remote(_) = sessions.read(cx).active_machine()
             && sessions.read(cx).context().workspace().is_none()
         {
             let computer = self.resolve_computer(cx);
@@ -621,7 +625,7 @@ impl Render for ContextDrawer {
                     div()
                         .text_sm()
                         .text_color(cx.palette().muted)
-                        .child(tr(crate::features::hosts::machine_notice(&id, cx)).to_owned()),
+                        .child(tr("puppytwo.inspector.files").to_owned()),
                 )
                 .into_any_element();
         }

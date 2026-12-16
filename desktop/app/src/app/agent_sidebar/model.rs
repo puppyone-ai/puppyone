@@ -32,6 +32,11 @@ pub(super) struct MachineDescriptor {
 }
 
 impl MachineDescriptor {
+    pub(super) fn needs_attention(&self) -> bool {
+        self.remote_online != Some(false)
+            && (self.summary.unread > 0 || self.summary.waiting > 0 || self.summary.failed > 0)
+    }
+
     pub(super) fn is_local(&self) -> bool {
         matches!(self.machine, Machine::Local)
     }

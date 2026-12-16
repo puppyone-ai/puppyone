@@ -41,6 +41,10 @@ pub struct Grant {
 /// The host's registry: `None` for a folder it does not serve.
 pub trait Folders: Send + Sync {
     fn resolve(&self, folder: &str) -> Option<Grant>;
+    /// Ordinary, guest and bridged grants never authorize an Agent at home.
+    fn is_personal_home(&self, _folder: &str, _root: &Path) -> bool {
+        false
+    }
 }
 
 pub type Outcome = Result<Value, &'static str>;
@@ -177,7 +181,7 @@ fn admit_root(
 /// `snapshot`: each file and directory's metadata, `.git`, write
 /// temporaries and links left out, never the contents; at most
 /// [`MAX_DIRECTORY_ENTRIES`] entries.
-fn snapshot(dir: &Dir) -> Result<HashMap<String, String>, &'static str> {
+fn snapshot(dir: &Dir, recursive: bool) -> Result<HashMap<String, String>, &'static str> {
     let mut state = HashMap::new();
     let mut pending = vec![String::new()];
     while let Some(name) = pending.pop() {
@@ -205,7 +209,7 @@ fn snapshot(dir: &Dir) -> Result<HashMap<String, String>, &'static str> {
                 continue;
             }
             state.insert(path.clone(), version(&metadata));
-            if metadata.is_dir() {
+            if recursive && metadata.is_dir() {
                 pending.push(path);
             }
         }
@@ -401,10 +405,13 @@ impl FileService {
         // Only an admitted root listing, inside the encrypted files channel,
         // carries this optional presentation hint. It never enters GET /hosts.
         if name.is_empty() {
-            let home = crate::platform::paths::home_dir();
-            let shown = root.strip_prefix(&home)
-                .map(|suffix| Path::new("~").join(suffix))
-                .unwrap_or(root);
+            let shown = if self.folders.is_personal_home(folder, &root) {
+                PathBuf::from("~")
+            } else {
+                root.strip_prefix(crate::platform::paths::home_dir())
+                    .map(|suffix| Path::new("~").join(suffix))
+                    .unwrap_or(root)
+            };
             result["display_path"] = json!(shown.to_string_lossy());
         }
         Ok(result)
@@ -562,12 +569,15 @@ impl FileService {
         use notify::Watcher;
         let grant = self.folders.resolve(folder).ok_or("folder_unavailable")?;
         self.admit(folder, Capability::Read)?;
+        // Do not traverse Downloads, personal libraries, caches and every
+        // repository on the machine merely to open the user's home.
+        let recursive = !self.folders.is_personal_home(folder, &grant.root);
         let root = grant.root;
         let folders = self.folders.clone();
         let folder = folder.to_owned();
         // The baseline is taken before the watch answers.
         let mut previous = admit(folders.as_ref(), &folder, Capability::Read)
-            .and_then(|dir| snapshot(&dir))
+            .and_then(|dir| snapshot(&dir, recursive))
             .ok();
         let (tx, rx) = std::sync::mpsc::channel::<Option<String>>();
         let events = tx.clone();
@@ -589,7 +599,14 @@ impl FileService {
             })
             .map_err(|_| "file_operation_failed")?;
         watcher
-            .watch(&root, notify::RecursiveMode::Recursive)
+            .watch(
+                &root,
+                if recursive {
+                    notify::RecursiveMode::Recursive
+                } else {
+                    notify::RecursiveMode::NonRecursive
+                },
+            )
             .map_err(|_| "file_operation_failed")?;
         on_event(Vec::new(), true);
         std::thread::Builder::new()
@@ -604,7 +621,7 @@ impl FileService {
                         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                             reconcile_at = std::time::Instant::now() + RECONCILE;
                             let current = admit(folders.as_ref(), &folder, Capability::Read)
-                                .and_then(|dir| snapshot(&dir));
+                                .and_then(|dir| snapshot(&dir, recursive));
                             match current {
                                 Err("folder_unavailable" | "root_changed") => {
                                     on_event(Vec::new(), true);

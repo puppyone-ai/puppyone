@@ -306,3 +306,33 @@ fn relay_epochs_belong_to_one_machine_and_unknown_transports_fail_closed() {
     assert_ne!(a[0].routes, b[0].routes);
     assert!(!parse_catalog(&snapshot("unknown")).unwrap()[0].online);
 }
+
+#[test]
+fn only_one_explicit_home_is_preferred_and_never_replaces_a_remembered_path() {
+    use super::super::testing::DEVICE;
+    let home = "81470e89-f28e-46de-a978-60e7b9938c64";
+    let mut data = json!({"devices":[{
+        "id":DEVICE, "name":"CNM", "state":"active", "online":true, "folders":[
+            {"id":FOLDER,"name":"Home","state":"active","capabilities":["folder.read"]},
+            {"id":home,"name":"Home","state":"active","is_home":true,
+             "capabilities":["folder.read","folder.write","folder.agent"]}
+        ]
+    }]});
+    let device = parse_catalog(&data).unwrap().pop().unwrap();
+    assert_eq!(device.entry_project(None).unwrap().id, home);
+    assert_eq!(device.entry_project(Some(FOLDER)).unwrap().id, FOLDER);
+    assert!(device.entry_project(Some("withdrawn")).is_none());
+    data["devices"][0]["managed_by"] = json!("cloud");
+    assert!(
+        parse_catalog(&data).unwrap()[0]
+            .entry_project(None)
+            .is_none()
+    );
+    data["devices"][0]["managed_by"] = Value::Null;
+    data["devices"][0]["folders"][0]["is_home"] = json!(true);
+    assert!(
+        parse_catalog(&data).unwrap()[0]
+            .entry_project(None)
+            .is_none()
+    );
+}

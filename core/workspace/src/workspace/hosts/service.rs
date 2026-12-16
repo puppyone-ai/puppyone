@@ -140,7 +140,8 @@ struct Services {
     deployment: String,
     identity: Arc<DeviceIdentity>,
     registry: Arc<Registry>,
-    // A login alone may announce the machine, never restore old path grants.
+    // A presence lease remains available when home registration is unavailable.
+    home_pending: std::sync::atomic::AtomicBool,
     // Unlike active sharing, this is not resumed by the daemon on its own.
     presence: Mutex<Option<Owner>>,
     owner: Arc<Mutex<Option<Owner>>>,
@@ -153,8 +154,7 @@ pub type Notify = Arc<dyn Fn(&str, Value) + Send + Sync>;
 /// Control-channel methods the Host process adds beside the host's own
 /// (`modelConnectionsChanged`, `sessionStatuses`): `None` for a method it
 /// does not answer.
-pub type ProcessMethods =
-    Arc<dyn Fn(&str, &Value) -> Option<Result<Value, String>> + Send + Sync>;
+pub type ProcessMethods = Arc<dyn Fn(&str, &Value) -> Option<Result<Value, String>> + Send + Sync>;
 /// What the host answers about sharing where this build does not offer it.
 pub const SHARING_UNAVAILABLE: &str = "Other computers is unavailable in this build.";
 pub type Gateways = Arc<dyn Fn(&str) -> Arc<dyn Gateway> + Send + Sync>;
@@ -170,6 +170,7 @@ pub struct HostService {
     sandbox: Option<Arc<FolderSandbox>>,
     supported: FolderAccess,
     authority: super::access::AgentAuthority,
+    personal_home: Option<PathBuf>,
     channel1: Mutex<Option<Arc<dyn super::agent_session::Channel1Handler>>>,
     app_version: String,
     instance_id: uuid::Uuid,
@@ -245,6 +246,11 @@ impl HostService {
             sandbox,
             supported,
             authority,
+            personal_home: (authority == super::access::AgentAuthority::PersonalOwner
+                && supported.allows(super::protocol::Capability::Agent)
+                && !crate::platform::paths::isolated_host()
+                && !cfg!(test))
+            .then(crate::platform::paths::home_dir),
             channel1: Mutex::new(None),
             app_version: app_version.to_owned(),
             notify: Mutex::new(None),
@@ -365,10 +371,11 @@ impl HostService {
             (self.keys)(),
             deployment,
         ));
-        let registry = Arc::new(Registry::new(
-            self.dir.join("host-folder-registry.json"),
-            deployment,
-        ));
+        let mut registry = Registry::new(self.dir.join("host-folder-registry.json"), deployment);
+        if let Some(home) = &self.personal_home {
+            registry = registry.with_home(home);
+        }
+        let registry = Arc::new(registry);
         let (status, revoked) = (Arc::downgrade(self), Arc::downgrade(self));
         let connector = Connector::new(
             gateway.clone(),
@@ -391,6 +398,7 @@ impl HostService {
             deployment: deployment.to_owned(),
             identity,
             registry,
+            home_pending: Default::default(),
             presence: Mutex::default(),
             owner: Arc::default(),
             connector,
@@ -404,7 +412,9 @@ impl HostService {
     /// Deny locally first, then drop the key: a later share registers anew.
     fn forget_revoked(&self, owner: &Owner) {
         let _serial = self.serial.lock().unwrap();
-        let Ok(services) = self.services() else { return };
+        let Ok(services) = self.services() else {
+            return;
+        };
         let active = self.sharing().active.as_ref() == Some(owner);
         let announced = services.presence.lock().unwrap().as_ref() == Some(owner);
         if active || announced {
@@ -540,6 +550,7 @@ impl HostService {
                 .and_then(|s| s.ssh.lock().unwrap().as_ref().map(HostSsh::running))
                 .unwrap_or_default(),
             "paused": sharing.paused, "active": sharing.active, "deployment": sharing.deployment,
+            "homePending": services.as_ref().is_some_and(|s| s.home_pending.load(std::sync::atomic::Ordering::Acquire)),
             "registered": services.as_ref().and_then(|s| s.presence.lock().unwrap().clone()),
             "supported": self.supported,
             "personalOwner": self.authority == super::access::AgentAuthority::PersonalOwner
@@ -644,6 +655,7 @@ impl HostService {
         account: &str,
         generation: &str,
         name: &str,
+        offer_home: bool,
     ) -> Result<Value, String> {
         if self.authority != super::access::AgentAuthority::PersonalOwner {
             return Err(SHARING_UNAVAILABLE.into());
@@ -674,9 +686,80 @@ impl HostService {
         if owner.account_id != account {
             return Err("The sign-in changed.".into());
         }
+        let mut retry = false;
+        if offer_home && self.personal_home.is_some() {
+            if self.sharing().paused {
+                retry = true;
+            } else {
+                let registration = self.register_personal_home(&services, &owner, true);
+                check()?;
+                match registration {
+                    Ok(Some(_)) if self.sharing().active.as_ref() != Some(&owner) => {
+                        // Promote an existing presence-only lease to a serving one.
+                        self.save(|s| s.active = Some(owner.clone()))?;
+                        services.connector.stop();
+                    }
+                    Err(_) => retry = true,
+                    _ => {}
+                }
+            }
+        }
+        services
+            .home_pending
+            .store(retry, std::sync::atomic::Ordering::Release);
         *services.presence.lock().unwrap() = Some(owner);
         self.connect_active(&services);
         Ok(self.status())
+    }
+
+    /// The path never leaves this computer. Sign the operation and its exact
+    /// scope so a visitor cannot turn first use into an explicit re-grant.
+    fn register_personal_home(
+        &self,
+        services: &Services,
+        owner: &Owner,
+        initial: bool,
+    ) -> Result<Option<(String, PathBuf)>, String> {
+        let (person, session) = self.session(services)?;
+        if self.authority != super::access::AgentAuthority::PersonalOwner
+            || !self.sharing_available()
+            || self.sharing().paused
+            || session.user_id != owner.account_id
+            || !self.supported.allows(super::protocol::Capability::Agent)
+        {
+            return Err(SHARING_UNAVAILABLE.into());
+        }
+        let device = &owner.device_id;
+        let mode = if initial { "initial" } else { "selected" };
+        services.registry.register_home(owner, initial, |folder| {
+            let timestamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_err(|e| e.to_string())?
+                .as_secs();
+            let proof = services.identity.sign(
+                owner,
+                &format!(
+                    "puppyone-personal-home-v1\n{}\n{device}\n{folder}\n{mode}\n{timestamp}",
+                    owner.account_id
+                ),
+            )?;
+            let reply = person.api(
+                "POST",
+                &format!("/hosts/devices/{device}/folders"),
+                Some(json!({"folder_id":folder, "name":"Home", "writable":true,
+                    "personal_home":mode, "timestamp":timestamp, "signature":proof})),
+            )?;
+            if person.session().as_ref() != Some(&session) {
+                return Err("The sign-in changed.".into());
+            }
+            if initial && reply["skipped"] == true {
+                return Ok(false);
+            }
+            if reply["is_home"] != true || reply["folder_id"] != folder {
+                return Err("Folder registration returned a different identity.".into());
+            }
+            Ok(true)
+        })
     }
 
     fn disconnect(&self, services: &Services) {
@@ -742,10 +825,20 @@ impl HostService {
             account_id: session.user_id,
             device_id: device.to_owned(),
         };
-        if self.authority == super::access::AgentAuthority::PersonalOwner
-            && (root.parent().is_none() || super::agent_session::is_home_directory(root))
-        {
-            return Err("folder_unavailable".into());
+        if self.authority == super::access::AgentAuthority::PersonalOwner {
+            if root.parent().is_none() {
+                return Err("folder_unavailable".into());
+            }
+            if super::agent_session::is_home_directory(root) {
+                if !writable {
+                    return Err("folder_unavailable".into());
+                }
+                let _serial = self.serial.lock().unwrap();
+                let (folder, home) = self
+                    .register_personal_home(&services, &owner, false)?
+                    .ok_or("folder_unavailable")?;
+                return Ok(json!({"folderId":folder, "rootPath":home}));
+            }
         }
         if !self.supported.read || (writable && !self.supported.write) {
             return Err(SHARING_UNAVAILABLE.into());
@@ -964,9 +1057,12 @@ impl HostService {
         match method {
             "configure" => self.configure(&text("apiBase")),
             "status" => Ok(self.status()),
-            "ensurePresence" => {
-                self.ensure_presence(&text("accountId"), &text("generation"), &text("name"))
-            }
+            "ensurePresence" => self.ensure_presence(
+                &text("accountId"),
+                &text("generation"),
+                &text("name"),
+                params["personalHome"] == true,
+            ),
             "rotateDeviceKey" => self.rotate_device_key(&text("deviceId")),
             "identityExisting" => value(self.identity_existing(&text("accountId"))),
             "identityRegister" => value(self.identity_register(&text("name"), &text("platform"))),

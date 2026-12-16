@@ -278,3 +278,64 @@ fn personal_access_keeps_identity_and_cannot_grant_a_sibling_or_revoked_folder()
     std::fs::remove_dir(dir.path().join("notes")).unwrap();
     assert!(reg.enable_owner_path(&user, &notes).is_err());
 }
+
+#[test]
+fn home_retries_one_id_and_respects_partial_and_removed_folders() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
+    let file = root.join("registry.json");
+    let registry = || Registry::new(file.clone(), "cloud").with_home(&root);
+    let owner = owner();
+    let mut pending = String::new();
+    assert!(
+        registry()
+            .register_home(&owner, true, |id| {
+                pending = id.to_string();
+                Err("lost reply".into())
+            })
+            .is_err()
+    );
+    assert!(registry().list(&owner).is_empty());
+    let (id, _) = registry()
+        .register_home(&owner, true, |id| Ok(id == pending))
+        .unwrap()
+        .unwrap();
+    assert_eq!(id, pending);
+    registry().remove(&owner, &id, || Ok(())).unwrap();
+    assert!(
+        registry()
+            .register_home(&owner, true, |_| panic!())
+            .unwrap()
+            .is_none()
+    );
+    let (next, _) = registry()
+        .register_home(&owner, false, |_| Ok(true))
+        .unwrap()
+        .unwrap();
+    assert_ne!(id, next);
+
+    let scoped = Registry::new(root.join("scoped.json"), "cloud").with_home(&root);
+    let site = root.join("site");
+    std::fs::create_dir(&site).unwrap();
+    let (id, _) = scoped
+        .register(&owner, &site, "Home", false, |id, _, _| Ok(id.into()))
+        .unwrap();
+    assert!(
+        scoped
+            .register_home(&owner, true, |_| panic!())
+            .unwrap()
+            .is_none()
+    );
+    scoped.remove(&owner, &id, || Ok(())).unwrap();
+    assert!(
+        scoped
+            .register_home(&owner, true, |_| panic!())
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        Registry::new(root.join("guest.json"), "cloud")
+            .register_home(&owner, true, |_| panic!())
+            .is_err()
+    );
+}
