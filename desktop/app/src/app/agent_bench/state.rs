@@ -15,7 +15,7 @@ use crate::localization::{Arg, bidi_isolate, t as tr, tf};
 use crate::ui::form_input::TextInput;
 use gpui::{Bounds, Entity, FocusHandle, ImageFormat, Pixels, ScrollHandle, SharedString};
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -424,10 +424,8 @@ pub(super) struct LauncherPageState {
     pub place_trigger_bounds: Rc<Cell<Bounds<Pixels>>>,
     /// Focus target for the open place menu (Escape dismissal).
     pub place_menu_focus: FocusHandle,
-    /// Scroll state of the place menu's computer/folder tree list.
+    /// Scroll state of the place menu's computer/folder list.
     pub place_menu_scroll: ScrollHandle,
-    /// Local folders currently expanded in this tab's place picker tree.
-    pub place_expanded: HashSet<PathBuf>,
     /// Whether the ADE Cloud livery tray's collaborating-members popover is open.
     pub members_popover_open: bool,
     /// Measured screen bounds of the tray's collaborating-members pill.
@@ -460,7 +458,6 @@ impl LauncherPageState {
             place_trigger_bounds: Rc::new(Cell::new(Bounds::default())),
             place_menu_focus,
             place_menu_scroll: ScrollHandle::new(),
-            place_expanded: HashSet::new(),
             members_popover_open: false,
             members_trigger_bounds: Rc::new(Cell::new(Bounds::default())),
             last_members: Vec::new(),

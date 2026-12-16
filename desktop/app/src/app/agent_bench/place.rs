@@ -1,14 +1,11 @@
 //! Where a new chat works, directly above the ADE homepage's prompt composer:
-//! `This Mac` and `Cloud computer`, each heading its own folder tree with
-//! connector guides (`v2.1`: only computers and folders). Clicking a computer
-//! works on the whole computer; clicking a folder works at that exact folder
-//! level; folders containing subfolders reveal a trailing `›` caret on hover
-//! (or while expanded) to expand inline.
+//! `This Mac` (with its flat list of registered folders added via `Add folder…`),
+//! reachable peer computers, and `Cloud computer` entries. Clicking `This Mac`
+//! works on the whole computer; clicking a registered folder works in that
+//! folder directly — subdirectories are never expanded or picked inline here.
 //!
-//! When closed, the trigger above the composer reads as a path breadcrumb
-//! (`This Mac`, `This Mac / puppyone-qubits / puppy-one-rust`, or
-//! `Cloud computer • / puppyone`), where clicking any ancestor folder segment
-//! widens directly to that folder.
+//! When closed, the trigger above the composer reads `This Mac`,
+//! `This Mac › puppyone-qubits`, or the active Cloud Computer.
 use super::*;
 use crate::app::cloud_members_ui::{
     member_faces_bare, member_faces_bare_exiting, member_presence_popover,
@@ -29,7 +26,7 @@ use crate::workspace::cloud::livery::{
 use crate::workspace::cloud::machines::CloudMachine;
 use gpui_kit::base::{POPUP_PRIORITY, Positioner, h_flex, v_flex};
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::Path;
 
 /// Parts returned by [`AgentBenchLauncher::place_trigger_and_menu`] for the
@@ -47,10 +44,8 @@ pub(super) struct PlaceBarParts {
     pub activity_buckets: Vec<f32>,
 }
 
-/// Recent top-level local folders the menu offers under `This Mac`.
+/// Registered local folders the menu offers under `This Mac`.
 const RECENT_FOLDERS: usize = 8;
-/// Cap per-folder immediate subdirectories so huge directories stay snappy.
-const MAX_SUBDIRS_PER_FOLDER: usize = 64;
 /// Menu geometry (`v2.1.html`).
 const PLACE_MENU_WIDTH: f32 = 304.;
 const PLACE_MENU_MAX_HEIGHT: f32 = 460.;
@@ -58,28 +53,11 @@ const ROW_HEIGHT: f32 = 30.;
 const MACHINE_ROW_HEIGHT: f32 = 32.;
 const GUIDE_WIDTH: f32 = 18.;
 
-/// One immediate child folder cached off the UI thread for the place tree.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct SubfolderEntry {
-    pub path: PathBuf,
-    pub name: String,
-    pub has_children: bool,
-}
-
 /// Tree connector cell drawn in an 18px column to the left of each folder row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Guide {
-    Blank,
-    Pipe,
     Tee,
     Elbow,
-}
-
-/// One visible slot in the collapsed breadcrumb trigger.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum BreadcrumbSlot {
-    Segment(usize),
-    Ellipsis,
 }
 
 /// The machine's name as the user's computer calls itself.
@@ -96,160 +74,27 @@ fn cloud_computer_label() -> &'static str {
     tr("puppytwo.machine.cloudComputer")
 }
 
-fn is_skipped_dir_name(name: &str, show_hidden: bool) -> bool {
-    if name.is_empty() || name == "." || name == ".." {
-        return true;
-    }
-    if !show_hidden && (name.starts_with('.') || name == "node_modules") {
-        return true;
-    }
-    false
-}
-
-/// Shallow peek: whether `dir` contains at least one visible immediate child
-/// directory (uses `DirEntry::file_type` so symlinks never recurse into loops).
-fn dir_has_visible_subdir(dir: &Path, show_hidden: bool) -> bool {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return false;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if is_skipped_dir_name(&name, show_hidden) {
-            continue;
-        }
-        if entry.file_type().is_ok_and(|ft| ft.is_dir()) {
-            return true;
-        }
-    }
-    false
-}
-
-/// Immediate visible subdirectories of `dir`, sorted case-insensitively.
-pub(super) fn list_immediate_subdirs(dir: &Path, show_hidden: bool) -> Vec<SubfolderEntry> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut dirs: Vec<(PathBuf, String)> = Vec::new();
-    for entry in entries.flatten() {
-        let raw_name = entry.file_name();
-        let name = raw_name.to_string_lossy().into_owned();
-        if is_skipped_dir_name(&name, show_hidden) {
-            continue;
-        }
-        if entry.file_type().is_ok_and(|ft| ft.is_dir()) {
-            dirs.push((entry.path(), name));
-        }
-    }
-    dirs.sort_by(|a, b| {
-        a.1.to_lowercase()
-            .cmp(&b.1.to_lowercase())
-            .then_with(|| a.1.cmp(&b.1))
-    });
-    dirs.truncate(MAX_SUBDIRS_PER_FOLDER);
-    dirs.into_iter()
-        .map(|(path, name)| {
-            let has_children = dir_has_visible_subdir(&path, show_hidden);
-            SubfolderEntry {
-                path,
-                name,
-                has_children,
-            }
-        })
-        .collect()
-}
-
-/// Deduplicates top-level local roots so a subfolder of another recent root
-/// stays nested inside that root rather than appearing twice at depth 1, and
-/// ensures `current` (if non-home) is always represented by some root.
-fn dedup_local_roots(
+/// Builds the flat list of registered local folders shown under `This Mac`.
+/// Skips `home` and exact duplicates without collapsing an explicitly added
+/// subfolder into an ancestor, and ensures `current` (if non-home) is listed.
+fn local_place_folders(
     recent: Vec<(PathBuf, String)>,
     current: Option<&Path>,
     home: &Path,
 ) -> Vec<(PathBuf, String)> {
-    let mut unique: Vec<(PathBuf, String)> = Vec::new();
+    let mut folders: Vec<(PathBuf, String)> = Vec::new();
     for (path, name) in recent {
-        if path == home || unique.iter().any(|(existing, _)| existing == &path) {
+        if path == home || folders.iter().any(|(existing, _)| existing == &path) {
             continue;
         }
-        unique.push((path, name));
+        folders.push((path, name));
     }
-    let snapshot: Vec<PathBuf> = unique.iter().map(|(p, _)| p.clone()).collect();
-    let mut roots: Vec<(PathBuf, String)> = unique
-        .into_iter()
-        .filter(|(path, _)| {
-            !snapshot
-                .iter()
-                .any(|other| other != path && path.starts_with(other))
-        })
-        .collect();
-    if let Some(cur) = current.filter(|p| *p != home) {
-        let covered = roots
-            .iter()
-            .any(|(root, _)| cur == root.as_path() || cur.starts_with(root));
-        if !covered {
-            roots.insert(0, (cur.to_path_buf(), folder_name(cur)));
-        }
+    if let Some(cur) = current.filter(|p| *p != home)
+        && !folders.iter().any(|(existing, _)| existing == cur)
+    {
+        folders.insert(0, (cur.to_path_buf(), folder_name(cur)));
     }
-    roots
-}
-
-/// Finds the top-level local root covering `current` (exact match or ancestor).
-fn find_root_for<'a>(
-    current: &Path,
-    roots: &'a [(PathBuf, String)],
-) -> Option<&'a (PathBuf, String)> {
-    roots
-        .iter()
-        .filter(|(root, _)| current == root.as_path() || current.starts_with(root))
-        .max_by_key(|(root, _)| root.components().count())
-}
-
-/// Decomposes `current` into breadcrumb `(label, full_path)` segments starting
-/// from its top-level root folder (e.g. `[("puppyone-qubits", ...), ("puppy-one-rust", ...)]`).
-fn breadcrumb_segments(current: &Path, roots: &[(PathBuf, String)]) -> Vec<(String, PathBuf)> {
-    let Some((root_path, root_name)) = find_root_for(current, roots) else {
-        return vec![(folder_name(current), current.to_path_buf())];
-    };
-    let mut segments = vec![(root_name.clone(), root_path.clone())];
-    if let Ok(rel) = current.strip_prefix(root_path) {
-        let mut acc = root_path.clone();
-        for comp in rel.components() {
-            if let std::path::Component::Normal(part) = comp {
-                acc.push(part);
-                segments.push((part.to_string_lossy().into_owned(), acc.clone()));
-            }
-        }
-    }
-    segments
-}
-
-/// Collapses deep breadcrumb trails (`len > 3`) to `[first, …, parent, current]`
-/// (`proto/common.js`).
-fn visible_breadcrumb_slots(len: usize) -> Vec<BreadcrumbSlot> {
-    if len > 3 {
-        vec![
-            BreadcrumbSlot::Segment(0),
-            BreadcrumbSlot::Ellipsis,
-            BreadcrumbSlot::Segment(len - 2),
-            BreadcrumbSlot::Segment(len - 1),
-        ]
-    } else {
-        (0..len).map(BreadcrumbSlot::Segment).collect()
-    }
-}
-
-/// Ancestor directories between a top-level root and `current` that should
-/// auto-expand when the place menu opens so the selected folder is visible.
-fn ancestors_to_expand(current: &Path, roots: &[(PathBuf, String)]) -> Vec<PathBuf> {
-    let segments = breadcrumb_segments(current, roots);
-    if segments.len() <= 1 {
-        return Vec::new();
-    }
-    segments[..segments.len() - 1]
-        .iter()
-        .map(|(_, path)| path.clone())
-        .collect()
+    folders
 }
 
 fn render_guides(guides: &[Guide], line_color: Rgba) -> impl IntoElement {
@@ -259,18 +104,6 @@ fn render_guides(guides: &[Guide], line_color: Rgba) -> impl IntoElement {
         .children(guides.iter().copied().map(|g| {
             let mut cell = div().w(px(GUIDE_WIDTH)).h_full().relative().flex_none();
             match g {
-                Guide::Blank => {}
-                Guide::Pipe => {
-                    cell = cell.child(
-                        div()
-                            .absolute()
-                            .left(px(7.5))
-                            .top_0()
-                            .bottom_0()
-                            .w(px(1.))
-                            .bg(line_color),
-                    );
-                }
                 Guide::Tee => {
                     cell = cell
                         .child(
@@ -460,10 +293,11 @@ impl AgentBenchLauncher {
         self.ensure_recent_watch(cx);
     }
 
-    /// Records `root` in recent folders (if it is a subfolder of an already
-    /// tracked recent root, touches that ancestor root instead of duplicating
-    /// the subfolder as a new top-level entry).
-    fn remember_local_folder(&self, root: &Path, cx: &mut Context<Self>) {
+    /// Records `root` directly among the registered local folders (never
+    /// collapsing an explicitly added folder into an ancestor). When `promote`
+    /// is true (explicit `Add folder…`), moves it to the top so it is
+    /// immediately visible in the list; otherwise preserves existing ordering.
+    fn remember_local_folder(&self, root: &Path, promote: bool, cx: &mut Context<Self>) {
         let home = crate::platform::paths::home_dir();
         if root == home.as_path() {
             return;
@@ -471,17 +305,19 @@ impl AgentBenchLauncher {
         let Some(store) = self.preferences.clone() else {
             return;
         };
-        let recent = self.recent_folders(cx);
-        let roots = dedup_local_roots(recent, None, &home);
-        let to_remember = find_root_for(root, &roots)
-            .map(|(ancestor, _)| ancestor.clone())
-            .unwrap_or_else(|| root.to_path_buf());
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
+        let path = root.to_path_buf();
         store.update(cx, |store, cx| {
             store.change(
-                |p| p.add_recent_projects(std::slice::from_ref(&to_remember), now),
+                |p| {
+                    if promote {
+                        p.remember_project(&path, now);
+                    } else {
+                        p.add_recent_projects(std::slice::from_ref(&path), now);
+                    }
+                },
                 cx,
             )
         });
@@ -495,6 +331,20 @@ impl AgentBenchLauncher {
         group: Id,
         tab: Id,
         root: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.set_draft_folder_inner(slot, group, tab, root, false, window, cx)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn set_draft_folder_inner(
+        &mut self,
+        slot: LauncherSlot,
+        group: Id,
+        tab: Id,
+        root: PathBuf,
+        promote: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -513,7 +363,7 @@ impl AgentBenchLauncher {
             self.follow_root(root.clone(), cx);
             self.sync_placeholders(cx);
         }
-        self.remember_local_folder(&root, cx);
+        self.remember_local_folder(&root, promote, cx);
         self.focus_page(slot, group, Some(tab), window, cx);
         cx.notify();
         moved
@@ -542,13 +392,13 @@ impl AgentBenchLauncher {
             };
             let root = crate::platform::paths::canonical_user_path_or_self(&path);
             let _ = this.update_in(cx, |s, window, cx| {
-                s.select_local_place(slot, group, tab, root, window, cx);
+                s.select_local_place(slot, group, tab, root, true, window, cx);
             });
         })
         .detach();
     }
 
-    /// Folders the user opened before, newest first, that still exist.
+    /// Folders the user registered/opened before, newest first, that still exist.
     fn recent_folders(&self, cx: &App) -> Vec<(PathBuf, String)> {
         let home = crate::platform::paths::home_dir();
         let Some(store) = self.preferences.as_ref() else {
@@ -571,9 +421,9 @@ impl AgentBenchLauncher {
             .collect()
     }
 
-    fn local_tree_roots(&self, current: Option<&Path>, cx: &App) -> Vec<(PathBuf, String)> {
+    fn local_folders(&self, current: Option<&Path>, cx: &App) -> Vec<(PathBuf, String)> {
         let home = crate::platform::paths::home_dir();
-        dedup_local_roots(self.recent_folders(cx), current, &home)
+        local_place_folders(self.recent_folders(cx), current, &home)
     }
 
     /// Cloud Projects from the shared `CloudCatalog`, matching `AgentSidebar`'s
@@ -624,68 +474,13 @@ impl AgentBenchLauncher {
         entries
     }
 
-    /// Loads (or refreshes) immediate child directories of `dirs` on the
-    /// background executor (zero filesystem I/O during `render()`).
-    fn ensure_place_dirs(&mut self, dirs: Vec<PathBuf>, refresh: bool, cx: &mut Context<Self>) {
-        let show_hidden = self
-            .preferences
-            .as_ref()
-            .is_some_and(|p| p.read(cx).state.files.show_hidden_files);
-        let to_load: Vec<PathBuf> = dirs
-            .into_iter()
-            .filter(|d| {
-                (refresh || !self.place_dirs.contains_key(d))
-                    && self.place_dirs_loading.insert(d.clone())
-            })
-            .collect();
-        if to_load.is_empty() {
-            return;
-        }
-        let task = cx.background_executor().spawn(async move {
-            to_load
-                .into_iter()
-                .map(|dir| {
-                    let children = list_immediate_subdirs(&dir, show_hidden);
-                    (dir, children)
-                })
-                .collect::<Vec<_>>()
-        });
-        cx.spawn(async move |this, cx| {
-            let loaded = task.await;
-            let _ = this.update(cx, |s, cx| {
-                for (dir, children) in loaded {
-                    s.place_dirs_loading.remove(&dir);
-                    s.place_dirs.insert(dir, children);
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    fn open_place_menu(
-        &mut self,
-        slot: LauncherSlot,
-        current_local: Option<&Path>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn open_place_menu(&mut self, slot: LauncherSlot, window: &mut Window, cx: &mut Context<Self>) {
         self.set_picker_open(slot, false, cx);
-        let roots = self.local_tree_roots(current_local, cx);
-        let ancestors = current_local
-            .map(|cur| ancestors_to_expand(cur, &roots))
-            .unwrap_or_default();
-        let (focus, dirs_to_load) = {
+        let focus = {
             let page = self.page_mut(slot, cx);
             page.place_menu_open = true;
-            for ancestor in ancestors {
-                page.place_expanded.insert(ancestor);
-            }
-            let mut dirs: Vec<PathBuf> = roots.iter().map(|(p, _)| p.clone()).collect();
-            dirs.extend(page.place_expanded.iter().cloned());
-            (page.place_menu_focus.clone(), dirs)
+            page.place_menu_focus.clone()
         };
-        self.ensure_place_dirs(dirs_to_load, true, cx);
         focus.focus(window, cx);
         cx.notify();
     }
@@ -699,28 +494,14 @@ impl AgentBenchLauncher {
         }
     }
 
-    fn toggle_place_expanded(&mut self, slot: LauncherSlot, path: PathBuf, cx: &mut Context<Self>) {
-        let now_open = {
-            let page = self.page_mut(slot, cx);
-            if page.place_expanded.remove(&path) {
-                false
-            } else {
-                page.place_expanded.insert(path.clone());
-                true
-            }
-        };
-        if now_open {
-            self.ensure_place_dirs(vec![path], false, cx);
-        }
-        cx.notify();
-    }
-
-    fn select_local_place(
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn select_local_place(
         &mut self,
         slot: LauncherSlot,
         group: Id,
         tab: Option<Id>,
         root: PathBuf,
+        promote: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -729,10 +510,10 @@ impl AgentBenchLauncher {
             || self.is_cloud_target();
         self.close_place_menu(slot, cx);
         if let Some(tab) = tab {
-            self.set_draft_folder(slot, group, tab, root.clone(), window, cx);
+            self.set_draft_folder_inner(slot, group, tab, root.clone(), promote, window, cx);
         }
         if switching {
-            self.remember_local_folder(&root, cx);
+            self.remember_local_folder(&root, promote, cx);
             cx.emit(LauncherEvent::SelectLocalFolder { root });
         }
     }
@@ -857,7 +638,7 @@ impl AgentBenchLauncher {
             .then_some(root)
             .flatten()
             .filter(|r| *r != home.as_path());
-        let local_roots = self.local_tree_roots(current_local, cx);
+        let local_folders = self.local_folders(current_local, cx);
         let cloud_projects = self.cloud_projects(cx);
         let identities = self.resolve_computer_identities(&cloud_projects, cx);
         let local_identity = identities
@@ -879,14 +660,13 @@ impl AgentBenchLauncher {
             self.space_for_cloud_project(pid, &cloud_projects, cx)
         });
 
-        let (open, trigger_bounds, menu_focus, menu_scroll, expanded, members_open, members_bounds) = {
+        let (open, trigger_bounds, menu_focus, menu_scroll, members_open, members_bounds) = {
             let page = self.page_mut(slot, cx);
             (
                 page.place_menu_open,
                 page.place_trigger_bounds.clone(),
                 page.place_menu_focus.clone(),
                 page.place_menu_scroll.clone(),
-                page.place_expanded.clone(),
                 page.members_popover_open,
                 page.members_trigger_bounds.clone(),
             )
@@ -925,11 +705,6 @@ impl AgentBenchLauncher {
             .map(|(_, fg)| fg.hover_bg)
             .or_else(|| banner_surface.map(|s| s.hover_bg))
             .unwrap_or_else(|| theme::alpha(t.hover, 0.9));
-        let underline_color = if let Some((_, fg)) = livery_tone {
-            fg.muted
-        } else {
-            theme::mix(t.border_strong, t.subtle, 0.5)
-        };
         let local_ink = if livery_tone.is_some() || open {
             ink
         } else {
@@ -952,9 +727,13 @@ impl AgentBenchLauncher {
             .or_else(|| active_cloud_name.clone().filter(|n| !n.trim().is_empty()))
             .unwrap_or_else(|| hosted_org_label.clone());
 
-        let segments = current_local
-            .map(|cur| breadcrumb_segments(cur, &local_roots))
-            .unwrap_or_default();
+        let selected_folder_label = current_local.map(|cur| {
+            local_folders
+                .iter()
+                .find(|(path, _)| path == cur)
+                .map(|(_, name)| name.clone())
+                .unwrap_or_else(|| folder_name(cur))
+        });
 
         let mut icon = ComputerMark::from_identity(active_identity)
         .size(f32::from(button.icon_px))
@@ -1038,83 +817,31 @@ impl AgentBenchLauncher {
             )
             .children(cloud_status);
 
-        if !hosted && !segments.is_empty() {
-            let slots = visible_breadcrumb_slots(segments.len());
-            let last_idx = segments.len() - 1;
-            for bslot in slots {
-                trigger = trigger.child(
+        if !hosted && let Some(folder_label) = selected_folder_label {
+            trigger = trigger
+                .child(
                     div()
                         .flex_shrink_0()
                         .text_color(slash)
                         .child(if button.chevron_separator { "›" } else { "/" }),
+                )
+                .child(
+                    Icon::product(ProductIcon::Folder)
+                        .with_size(px(15.))
+                        .stroke(1.7)
+                        .color(local_ink)
+                        .group_hover_color(trigger_group.clone(), local_hover_ink),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .max_w(px(220.))
+                        .truncate()
+                        .child(folder_label),
                 );
-                match bslot {
-                    BreadcrumbSlot::Ellipsis => {
-                        trigger = trigger.child(div().flex_shrink_0().text_color(muted).child("…"));
-                    }
-                    BreadcrumbSlot::Segment(idx) => {
-                        let (label, target_path) = &segments[idx];
-                        if idx == 0 {
-                            trigger = trigger.child(
-                                Icon::product(ProductIcon::Folder)
-                                    .with_size(px(15.))
-                                    .stroke(1.7)
-                                    .color(local_ink)
-                                    .group_hover_color(trigger_group.clone(), local_hover_ink),
-                            );
-                        }
-                        if idx == last_idx {
-                            trigger = trigger.child(
-                                div()
-                                    .min_w_0()
-                                    .max_w(px(220.))
-                                    .truncate()
-                                    .child(label.clone()),
-                            );
-                        } else {
-                            let widen_path = target_path.clone();
-                            trigger = trigger.child(
-                                div()
-                                    .id(("launcher-place-up", slot.element_key() * 32 + idx as u64))
-                                    .debug_selector(move || format!("launcher-place-up-{idx}"))
-                                    .min_w_0()
-                                    .max_w(px(180.))
-                                    .truncate()
-                                    .px(px(visuals::spacing().micro))
-                                    .py(px(visuals::spacing().stroke))
-                                    .mx(px(-visuals::spacing().micro))
-                                    .rounded(px(visuals::corners().chip))
-                                    .text_color(muted)
-                                    .cursor(theme::clickable_cursor())
-                                    .hover(move |s| {
-                                        s.text_color(ink)
-                                            .underline()
-                                            .text_decoration_color(underline_color)
-                                    })
-                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                        cx.stop_propagation()
-                                    })
-                                    .on_click(cx.listener(move |s, _, window, cx| {
-                                        cx.stop_propagation();
-                                        s.select_local_place(
-                                            slot,
-                                            group,
-                                            tab,
-                                            widen_path.clone(),
-                                            window,
-                                            cx,
-                                        );
-                                    }))
-                                    .child(label.clone()),
-                            );
-                        }
-                    }
-                }
-            }
         }
 
         let bounds_writer = trigger_bounds.clone();
-        let current_for_click = current_local.map(Path::to_path_buf);
         let trigger = trigger
             .child(
                 Icon::new("chevron-down")
@@ -1141,7 +868,7 @@ impl AgentBenchLauncher {
                 if is_open {
                     s.close_place_menu(slot, cx);
                 } else {
-                    s.open_place_menu(slot, current_for_click.as_deref(), window, cx);
+                    s.open_place_menu(slot, window, cx);
                 }
             }))
             .into_any_element();
@@ -1289,11 +1016,10 @@ impl AgentBenchLauncher {
                 group,
                 tab,
                 current_local.map(Path::to_path_buf),
-                &local_roots,
+                &local_folders,
                 &cloud_projects,
                 &identities,
                 active_cloud_id.as_deref(),
-                &expanded,
                 trigger_bounds,
                 menu_focus,
                 menu_scroll,
@@ -1318,11 +1044,10 @@ impl AgentBenchLauncher {
         group: Id,
         tab: Option<Id>,
         current_local: Option<PathBuf>,
-        local_roots: &[(PathBuf, String)],
+        local_folders: &[(PathBuf, String)],
         cloud_projects: &[CloudEntry],
         identities: &HashMap<String, ComputerIdentity>,
         active_cloud_id: Option<&str>,
-        expanded: &HashSet<PathBuf>,
         trigger_bounds: Rc<Cell<Bounds<Pixels>>>,
         menu_focus: FocusHandle,
         menu_scroll: ScrollHandle,
@@ -1359,32 +1084,18 @@ impl AgentBenchLauncher {
         } else {
             theme::alpha(t.hover, 0.94)
         };
-        let caret_hover_bg = if t.dark {
-            theme::alpha(t.text, 0.12)
-        } else {
-            theme::mix(t.hover, t.border, 0.45)
-        };
 
         let mut row_counter: usize = 0;
-        let colors = (
-            ink,
-            muted,
-            subtle,
-            line_color,
-            row_hover_bg,
-            selected_bg,
-            caret_hover_bg,
-        );
+        let colors = (ink, muted, subtle, line_color, row_hover_bg, selected_bg);
 
         let local_group = self.render_local_place_group(
             slot,
             group,
             tab,
             current_local.as_deref(),
-            local_roots,
+            local_folders,
             identities,
             hosted,
-            expanded,
             &mut row_counter,
             colors,
             cx,
@@ -1469,7 +1180,7 @@ impl AgentBenchLauncher {
     fn remote_place_groups(
         &self,
         slot: LauncherSlot,
-        (ink, muted, subtle, line, hover, _, _): (Rgba, Rgba, Rgba, Rgba, Rgba, Rgba, Rgba),
+        (ink, muted, subtle, line, hover, _): (Rgba, Rgba, Rgba, Rgba, Rgba, Rgba),
         cx: &Context<Self>,
     ) -> Vec<Div> {
         use crate::ui::components::tooltip;
@@ -1590,16 +1301,15 @@ impl AgentBenchLauncher {
         group: Id,
         tab: Option<Id>,
         current_local: Option<&Path>,
-        local_roots: &[(PathBuf, String)],
+        local_folders: &[(PathBuf, String)],
         identities: &HashMap<String, ComputerIdentity>,
         hosted: bool,
-        expanded: &HashSet<PathBuf>,
         row_counter: &mut usize,
-        colors: (Rgba, Rgba, Rgba, Rgba, Rgba, Rgba, Rgba),
+        colors: (Rgba, Rgba, Rgba, Rgba, Rgba, Rgba),
         cx: &mut Context<Self>,
     ) -> Div {
         let m = theme::ty();
-        let (ink, muted, subtle, line_color, row_hover_bg, selected_bg, _) = colors;
+        let (ink, muted, subtle, line_color, row_hover_bg, selected_bg) = colors;
         let local_identity = identities
             .get("local")
             .cloned()
@@ -1653,47 +1363,23 @@ impl AgentBenchLauncher {
                     .child(Icon::new("check").with_size(px(15.)).stroke(1.9).color(ink)),
             )
             .on_click(cx.listener(move |s, _, window, cx| {
-                s.select_local_place(slot, group, tab, home.clone(), window, cx);
+                s.select_local_place(slot, group, tab, home.clone(), false, window, cx);
             }));
 
         let mut local_group = v_flex().w_full().child(local_machine_row);
-        for (root_path, root_name) in local_roots {
-            let children = self.place_dirs.get(root_path);
-            let has_children = children.is_some_and(|list| !list.is_empty());
-            let is_open = expanded.contains(root_path);
+        for (folder_path, folder_name) in local_folders {
             let row = self.render_local_folder_row(
                 slot,
                 group,
                 tab,
-                root_path,
-                root_name,
-                1,
-                &[Guide::Tee],
-                has_children,
-                is_open,
-                !hosted && current_local == Some(root_path.as_path()),
+                folder_path,
+                folder_name,
+                !hosted && current_local == Some(folder_path.as_path()),
                 row_counter,
                 colors,
                 cx,
             );
             local_group = local_group.child(row);
-            if is_open && let Some(kids) = children {
-                let branch_rows = self.render_local_branch(
-                    slot,
-                    group,
-                    tab,
-                    kids,
-                    2,
-                    &[Guide::Pipe],
-                    current_local,
-                    hosted,
-                    expanded,
-                    row_counter,
-                    colors,
-                    cx,
-                );
-                local_group = local_group.children(branch_rows);
-            }
         }
         let add_local_row = h_flex()
             .id(("place-local-add", slot.element_key()))
@@ -2075,69 +1761,6 @@ impl AgentBenchLauncher {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn render_local_branch(
-        &self,
-        slot: LauncherSlot,
-        group: Id,
-        tab: Option<Id>,
-        entries: &[SubfolderEntry],
-        depth: usize,
-        prefix_guides: &[Guide],
-        current_local: Option<&Path>,
-        hosted: bool,
-        expanded: &HashSet<PathBuf>,
-        row_counter: &mut usize,
-        colors: (Rgba, Rgba, Rgba, Rgba, Rgba, Rgba, Rgba),
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let mut out = Vec::new();
-        let len = entries.len();
-        for (i, entry) in entries.iter().enumerate() {
-            let last = i + 1 == len;
-            let mut row_guides = prefix_guides.to_vec();
-            row_guides.push(if last { Guide::Elbow } else { Guide::Tee });
-            let children = self.place_dirs.get(&entry.path);
-            let has_children = children.map_or(entry.has_children, |list| !list.is_empty());
-            let is_open = expanded.contains(&entry.path);
-            let selected = !hosted && current_local == Some(entry.path.as_path());
-            out.push(self.render_local_folder_row(
-                slot,
-                group,
-                tab,
-                &entry.path,
-                &entry.name,
-                depth,
-                &row_guides,
-                has_children,
-                is_open,
-                selected,
-                row_counter,
-                colors,
-                cx,
-            ));
-            if is_open && let Some(kids) = children {
-                let mut child_prefix = prefix_guides.to_vec();
-                child_prefix.push(if last { Guide::Blank } else { Guide::Pipe });
-                out.extend(self.render_local_branch(
-                    slot,
-                    group,
-                    tab,
-                    kids,
-                    depth + 1,
-                    &child_prefix,
-                    current_local,
-                    hosted,
-                    expanded,
-                    row_counter,
-                    colors,
-                    cx,
-                ));
-            }
-        }
-        out
-    }
-
-    #[allow(clippy::too_many_arguments)]
     fn render_local_folder_row(
         &self,
         slot: LauncherSlot,
@@ -2145,14 +1768,9 @@ impl AgentBenchLauncher {
         tab: Option<Id>,
         path: &Path,
         name: &str,
-        depth: usize,
-        guides: &[Guide],
-        has_children: bool,
-        is_open: bool,
         selected: bool,
         row_counter: &mut usize,
-        (ink, muted, subtle, line_color, row_hover_bg, selected_bg, caret_hover_bg): (
-            Rgba,
+        (ink, muted, _, line_color, row_hover_bg, selected_bg): (
             Rgba,
             Rgba,
             Rgba,
@@ -2165,63 +1783,13 @@ impl AgentBenchLauncher {
         let m = theme::ty();
         let idx = *row_counter;
         *row_counter += 1;
-        let row_group = SharedString::from(format!("place-row-{}-{idx}", slot.element_key()));
         let row_selector = format!("place-local-folder:{}", path.display());
-        let caret_selector = format!("place-local-caret:{}", path.display());
         let pick_path = path.to_path_buf();
-        let toggle_path = path.to_path_buf();
-        let show_down = is_open
-            && self
-                .place_dirs
-                .get(path)
-                .is_some_and(|kids| !kids.is_empty());
-
-        let caret: AnyElement = if has_children {
-            let icon = Icon::new("chevron-right")
-                .with_size(px(13.))
-                .stroke(1.8)
-                .color(subtle)
-                .when(is_open, |i| i.rotate(std::f32::consts::FRAC_PI_2));
-            let mut button = div()
-                .id(("place-caret", slot.element_key() * 4096 + idx as u64))
-                .debug_selector(move || caret_selector.clone())
-                .w(px(20.))
-                .h(px(20.))
-                .ml(px(visuals::spacing().tight))
-                .mr(px(-visuals::spacing().tight))
-                .rounded(px(visuals::corners().control))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor(theme::clickable_cursor())
-                .hover(move |s| s.bg(caret_hover_bg))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |s, _, _, cx| {
-                    cx.stop_propagation();
-                    s.toggle_place_expanded(slot, toggle_path.clone(), cx);
-                }))
-                .child(icon);
-            if !is_open {
-                button = button
-                    .invisible()
-                    .group_hover(row_group.clone(), |s| s.visible());
-            }
-            button.into_any_element()
-        } else {
-            div()
-                .w(px(20.))
-                .h(px(20.))
-                .ml(px(visuals::spacing().tight))
-                .mr(px(-visuals::spacing().tight))
-                .flex_none()
-                .into_any_element()
-        };
+        let hint = crate::app::home::path_for_display(path);
 
         h_flex()
             .id(("place-local-row", slot.element_key() * 4096 + idx as u64))
             .debug_selector(move || row_selector.clone())
-            .group(row_group)
             .relative()
             .w_full()
             .h(px(ROW_HEIGHT))
@@ -2231,13 +1799,11 @@ impl AgentBenchLauncher {
             .text_size(px(m.left.content))
             .line_height(px(m.left.line_height))
             .text_color(ink)
+            .tooltip(crate::ui::components::tooltip(hint))
             .when(selected, |d| d.bg(selected_bg))
             .cursor(theme::clickable_cursor())
             .hover(move |s| s.bg(if selected { selected_bg } else { row_hover_bg }))
-            .when(show_down, |d| {
-                d.child(down_stub(depth, ROW_HEIGHT, line_color))
-            })
-            .child(render_guides(guides, line_color))
+            .child(render_guides(&[Guide::Tee], line_color))
             .child(icon_slot(
                 Icon::product(ProductIcon::Folder)
                     .with_size(px(15.))
@@ -2252,9 +1818,8 @@ impl AgentBenchLauncher {
                     .when(!selected, |d| d.invisible())
                     .child(Icon::new("check").with_size(px(15.)).stroke(1.9).color(ink)),
             )
-            .child(caret)
             .on_click(cx.listener(move |s, _, window, cx| {
-                s.select_local_place(slot, group, tab, pick_path.clone(), window, cx);
+                s.select_local_place(slot, group, tab, pick_path.clone(), false, window, cx);
             }))
             .into_any_element()
     }
@@ -2270,7 +1835,3 @@ fn folder_name(path: &Path) -> String {
 #[cfg(test)]
 #[path = "../../../../../tests/regression/workbench/unit/po_app/app/agent_bench/place.rs"]
 mod unit_tests;
-
-#[cfg(test)]
-#[path = "../../../../../tests/regression/workbench/integration/po_app/app/agent_bench/place.rs"]
-mod integration_tests;

@@ -2672,6 +2672,8 @@ fn ade_place_picker_opens_tree_expands_subfolders_and_widens_via_breadcrumb(
 
     let repo_row_sel: &'static str =
         Box::leak(format!("place-local-folder:{}", repo.display()).into_boxed_str());
+    let downloads_row_sel: &'static str =
+        Box::leak(format!("place-local-folder:{}", downloads.display()).into_boxed_str());
     let repo_caret_sel: &'static str =
         Box::leak(format!("place-local-caret:{}", repo.display()).into_boxed_str());
     let sub_rust_sel: &'static str =
@@ -2681,44 +2683,68 @@ fn ade_place_picker_opens_tree_expands_subfolders_and_widens_via_breadcrumb(
 
     let repo_row = cx
         .debug_bounds(repo_row_sel)
-        .expect("recent root folder renders under This Mac");
+        .expect("registered folder renders under This Mac");
     assert!(
-        cx.debug_bounds(sub_rust_sel).is_none(),
-        "subfolders start collapsed"
+        cx.debug_bounds(downloads_row_sel).is_some(),
+        "second registered folder renders flat under This Mac"
+    );
+    assert!(
+        cx.debug_bounds(sub_rust_sel).is_none() && cx.debug_bounds(sub_electron_sel).is_none(),
+        "unregistered subfolders never appear in the place menu"
     );
 
-    // 3. Hovering and clicking the caret expands subfolders inline without closing menu.
+    // 3. Hovering a registered folder reveals no expand caret and never expands subfolders.
     cx.simulate_mouse_move(repo_row.center(), None, Modifiers::none());
     draw(cx);
-    let caret = cx
-        .debug_bounds(repo_caret_sel)
-        .expect("expandable folder reveals caret");
-    cx.simulate_click(caret.center(), Modifiers::none());
-    draw(cx);
     assert!(
-        cx.debug_bounds("launcher-folder-menu").is_some(),
-        "clicking caret keeps menu open"
+        cx.debug_bounds(repo_caret_sel).is_none(),
+        "registered folders must not offer an inline expand caret"
     );
-    let rust_row = cx
-        .debug_bounds(sub_rust_sel)
-        .expect("puppy-one-rust child renders after expand");
-    assert!(cx.debug_bounds(sub_electron_sel).is_some());
+    assert!(
+        cx.debug_bounds(sub_rust_sel).is_none() && cx.debug_bounds(sub_electron_sel).is_none(),
+        "subdirectories cannot be expanded or selected from the menu"
+    );
 
-    // 4. Clicking a subfolder selects that exact folder, closes menu, and shows
-    //    the clickable parent breadcrumb segment without duplicating recent roots.
-    cx.simulate_click(rust_row.center(), Modifiers::none());
+    // 4. Clicking a registered folder selects it directly, closes the menu, and
+    //    never renders clickable nested breadcrumb segments.
+    cx.simulate_click(repo_row.center(), Modifiers::none());
     draw(cx);
     assert!(cx.debug_bounds("launcher-folder-menu").is_none());
     workbench.read_with(cx, |w, _| {
-        assert_eq!(
-            w.tab_root(tab).map(PathBuf::as_path),
-            Some(sub_rust.as_path())
-        );
+        assert_eq!(w.tab_root(tab).map(PathBuf::as_path), Some(repo.as_path()));
     });
     assert!(
-        cx.debug_bounds("launcher-place-up-0").is_some(),
-        "parent root segment is clickable in breadcrumb"
+        cx.debug_bounds("launcher-place-up-0").is_none(),
+        "flat registered folders do not expose nested ancestor breadcrumbs"
     );
+
+    // 5. Reopening the menu still keeps unregistered subfolders hidden; Escape dismisses cleanly.
+    let trigger = cx.debug_bounds("launcher-folder").unwrap();
+    cx.simulate_click(trigger.center(), Modifiers::none());
+    draw(cx);
+    assert!(cx.debug_bounds(repo_row_sel).is_some());
+    assert!(cx.debug_bounds(sub_rust_sel).is_none());
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(
+        cx.debug_bounds("launcher-folder-menu").is_none(),
+        "Escape dismisses the place menu"
+    );
+
+    // 6. Explicitly registering a subfolder via `Add folder…` adds it directly
+    //    as its own selectable entry without collapsing it into its ancestor.
+    launcher.update_in(cx, |l, window, cx| {
+        l.select_local_place(
+            LauncherSlot::of(0, Some(tab)),
+            0,
+            Some(tab),
+            sub_rust.clone(),
+            true,
+            window,
+            cx,
+        );
+    });
+    draw(cx);
     let recent_paths: Vec<PathBuf> = prefs.read_with(cx, |p, _| {
         p.state
             .recent_projects
@@ -2727,43 +2753,22 @@ fn ade_place_picker_opens_tree_expands_subfolders_and_widens_via_breadcrumb(
             .collect()
     });
     assert!(
-        !recent_paths.contains(&sub_rust),
-        "selecting subfolder touches ancestor root rather than duplicating subfolder at top level"
+        recent_paths.contains(&sub_rust) && recent_paths.contains(&repo),
+        "explicitly adding a subfolder registers it directly alongside its ancestor"
     );
-
-    // 5. Reopening the menu (clicking the current leaf / chevron, not the
-    //    ancestor breadcrumb) auto-expands the ancestor root so the selected
-    //    subfolder is immediately visible; Escape dismisses it cleanly.
-    let trigger = cx.debug_bounds("launcher-folder").unwrap();
-    cx.simulate_click(
-        point(trigger.right() - px(12.), trigger.center().y),
-        Modifiers::none(),
-    );
-    draw(cx);
-    draw(cx);
-    assert!(cx.debug_bounds(sub_rust_sel).is_some());
-    cx.simulate_keystrokes("escape");
-    draw(cx);
-    assert!(
-        cx.debug_bounds("launcher-folder-menu").is_none(),
-        "Escape dismisses the place menu"
-    );
-
-    // 6. Clicking the parent breadcrumb segment widens directly to the parent root.
-    let up = cx
-        .debug_bounds("launcher-place-up-0")
-        .expect("parent breadcrumb segment");
-    cx.simulate_click(up.center(), Modifiers::none());
-    draw(cx);
-    assert!(cx.debug_bounds("launcher-folder-menu").is_none());
-    workbench.read_with(cx, |w, _| {
-        assert_eq!(w.tab_root(tab).map(PathBuf::as_path), Some(repo.as_path()));
-    });
-
-    // 7. Clicking This Mac returns to the whole machine (home directory).
     let trigger = cx.debug_bounds("launcher-folder").unwrap();
     cx.simulate_click(trigger.center(), Modifiers::none());
     draw(cx);
+    assert!(
+        cx.debug_bounds(sub_rust_sel).is_some() && cx.debug_bounds(repo_row_sel).is_some(),
+        "both explicitly registered folders appear flat under This Mac"
+    );
+    assert!(
+        cx.debug_bounds(sub_electron_sel).is_none(),
+        "unregistered sibling subfolders still never appear"
+    );
+
+    // 7. Clicking This Mac returns to the whole machine (home directory).
     let this_mac = cx
         .debug_bounds("place-machine-local")
         .expect("This Mac row");

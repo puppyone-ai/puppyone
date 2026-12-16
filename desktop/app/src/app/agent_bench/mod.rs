@@ -183,12 +183,6 @@ pub(crate) struct AgentBenchLauncher {
     /// Weak handle to the ADE `Sessions` store so the place picker shares the
     /// exact same computer identities (name, shape, color) as the left sidebar.
     sessions: Option<WeakEntity<crate::app::sessions::Sessions>>,
-    /// Cached immediate subdirectories of local folders shown in the ADE place
-    /// picker tree (populated off the UI thread).
-    place_dirs: HashMap<PathBuf, Vec<place::SubfolderEntry>>,
-    /// Local directories currently being listed off the UI thread for the ADE
-    /// place picker tree.
-    place_dirs_loading: HashSet<PathBuf>,
     /// The launcher's `LocalAgentSetupSection` (created with the preferences).
     setup: Option<Entity<crate::features::local_agents::SetupSection>>,
     /// This window (`agent_presence::owner`).
@@ -328,8 +322,6 @@ impl AgentBenchLauncher {
             auto_synced_cloud_projects: HashSet::new(),
             cloud_presence: None,
             sessions: None,
-            place_dirs: HashMap::new(),
-            place_dirs_loading: HashSet::new(),
             setup: None,
             owner: crate::features::agent_presence::owner(window),
             cloud_published: Default::default(),
