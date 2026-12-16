@@ -6,10 +6,10 @@ use super::super::elements::{
 };
 use super::super::theme::AgentTheme;
 use super::super::tool_group_presentation::AgentTranscriptRow;
-use super::activity::STEP_BOTTOM;
-use super::assistant_message::ANSWER_TOP;
+use crate::theme::visuals;
+
 use super::turn_header::TURN_LIVE_KIND;
-use super::view::{CONTENT_INSET, PAD_BOTTOM, PAD_TOP, TranscriptModel, TranscriptView};
+use super::view::{TranscriptModel, TranscriptView};
 use crate::agent::contract::dto::Part;
 use crate::features::chat_session::domain::activity_presentation::format_agent_duration;
 use crate::features::chat_session::domain::turn_timeline::{
@@ -25,15 +25,6 @@ use std::sync::Arc;
 
 /// `desktop-agent-part-in`'s duration.
 const ENTRANCE: std::time::Duration = std::time::Duration::from_millis(140);
-
-/// Space between the boxes of an answer's text and the agent's work beside
-/// it in one turn (steps, thinking), the same above the work and below it.
-/// A text line carries ~4px of leading and a 26px step row ~6px, so this
-/// reads as ~16px ink to ink: a paragraph meeting a code block.
-const WORK_GAP: f32 = 6.;
-/// Breathing space under a tool group that no answer text follows (the
-/// live `Working` pulse, the next turn).
-const TOOL_GROUP_TRAILING: f32 = 8.;
 
 /// Rows that draw as quiet step lines: a tool group, or one step, thought or
 /// plan on its own.
@@ -80,15 +71,19 @@ impl TranscriptModel {
         let raw_gap = self.gaps.get(index).copied().unwrap_or(0.);
         if self.answer_follows_steps(index) {
             // A lone step keeps its own bottom margin; a group has none.
-            let own = if row.tool_group { 0. } else { STEP_BOTTOM };
-            return (WORK_GAP - ANSWER_TOP - own).max(0.);
+            let own = if row.tool_group {
+                0.
+            } else {
+                visuals::tools().step_bottom
+            };
+            return (visuals::tools().step_gap - visuals::chat().answer_top - own).max(0.);
         }
         if self.reply_continues_after(index) {
-            return WORK_GAP;
+            return visuals::tools().step_gap;
         }
         match row.row.kind.as_str() {
             "user" | "assistant" => (raw_gap - 14.).max(4.),
-            _ if row.tool_group => raw_gap + TOOL_GROUP_TRAILING,
+            _ if row.tool_group => raw_gap + visuals::tools().group_trailing,
             _ => raw_gap,
         }
     }
@@ -170,7 +165,9 @@ impl TranscriptModel {
         div()
             .w_full()
             .min_w_0()
-            .when(index == 0 && !self.compact_stream(), |d| d.pt(px(PAD_TOP)))
+            .when(index == 0 && !self.compact_stream(), |d| {
+                d.pt(px(visuals::chat().top))
+            })
             .child(turn)
             .into_any_element()
     }
@@ -268,13 +265,13 @@ impl TranscriptModel {
             .pl(px(self.skin.gutter()))
             .pr(px(self.skin.gutter()))
             .when(index == 0 && !composed && !self.compact_stream(), |d| {
-                d.pt(px(PAD_TOP))
+                d.pt(px(visuals::chat().top))
             })
             .children(notice)
             .pb(px(gap
                 + tail_padding
                 + if last && !self.compact_stream() {
-                    PAD_BOTTOM
+                    visuals::chat().bottom
                 } else {
                     0.
                 }))
@@ -575,7 +572,7 @@ impl TranscriptModel {
             t("agent.part.update").into()
         };
         div()
-            .px(px(CONTENT_INSET))
+            .px(px(visuals::chat().content_inset))
             .text_size(px(theme::ty().left.meta))
             .text_color(a.text_subtle)
             .child(label)

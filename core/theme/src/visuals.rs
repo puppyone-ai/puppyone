@@ -87,6 +87,8 @@ pub struct Visuals {
     pub terminal: Terminal,
     pub controls: Controls,
     pub indicators: Indicators,
+    pub tints: Tints,
+    pub lanes: Lanes,
 }
 
 impl Default for Visuals {
@@ -105,6 +107,7 @@ impl Visuals {
         self.lines.validate()?;
         self.chat.validate()?;
         self.tools.validate()?;
+        self.tints.validate()?;
         self.sidebar.validate()?;
         self.bench.validate()?;
         self.files.validate()?;
@@ -167,7 +170,7 @@ measurements! {
 }
 measurements! {
     Corners, 0.0..=1024.,
-    hairline, track, marker, small, chip, control, button, field, card, menu, panel, dialog, hero, portrait
+    hairline, track, marker, small, chip, control, button, field, card, menu, panel, dialog, hero, portrait, screen
 }
 measurements! {
     Labels, 1.0..=256.,
@@ -183,7 +186,7 @@ measurements! {
 }
 measurements! {
     Tools, 0.0..=1024.,
-    icon, row_padding, outer_margin, group_indent, card_radius, row_radius, step_font, step_line, detail_font, detail_line, step_bottom, step_gap, ribbon_width, ribbon_height, ribbon_gap, lane_label, lane_height, track_height, card_inset, icon_stroke, row_height, nested_height, detail_height
+    icon, row_padding, outer_margin, group_indent, card_radius, row_radius, step_font, step_line, detail_font, detail_line, step_bottom, step_gap, ribbon_width, ribbon_height, ribbon_gap, lane_label, lane_height, track_height, card_inset, icon_stroke, row_height, nested_height, detail_height, group_gap, group_trailing
 }
 measurements! {
     Sidebar, 0.0..=1024.,
@@ -195,10 +198,33 @@ measurements! {
 }
 measurements! {
     Files, 0.0..=1024.,
-    date_width, size_width, list_height, icon, grid_inset, grid_top, grid_bottom, tile_width, column_gap, row_height
+    date_width, size_width, list_height, icon, grid_inset, grid_top, grid_bottom, tile_width, column_gap, row_height, tile_icon
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Screen {
+    pub flash: u32,
+    pub curtain: u32,
+    pub toolbar: u32,
+    pub toolbar_border: u32,
+    pub toolbar_text: u32,
+    pub toolbar_disabled: u32,
+    pub toolbar_divider: u32,
+    pub toolbar_ink: u32,
+    pub toolbar_button: u32,
+    pub toolbar_hover: u32,
+    pub hint: u32,
+    pub hint_hover: u32,
+    pub frame_border: u32,
+    pub modal_shadow: u32,
+    pub backdrop: u32,
+    pub close_fill: u32,
+    pub action_border: u32,
+    pub close_border_hover: u32,
+    pub close_ink: u32,
+    pub caption: u32,
+    pub action_fill: u32,
+    pub action_disabled: u32,
+    pub action_ink: u32,
     pub led_on: u32,
     pub led_sleep: u32,
     pub shadow: u32,
@@ -223,7 +249,7 @@ measurements! {
 }
 measurements! {
     Controls, 0.0..=1024.,
-    large, mini, micro, roomy, compact, small, tight
+    large, mini, micro, roomy, compact, small, tight, screen_menu, screen_button, screen_modal, screen_bar
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Indicators {
@@ -235,4 +261,19 @@ pub struct Indicators {
     pub running: u32,
     pub shadow: u32,
     pub history_tag: u32,
+}
+
+measurements! { Tints, 0.0..=1.,
+    code_header, diff_added, diff_removed, approval_border, approval_backdrop, approval_icon, disabled_text, disabled_surface, hover, placeholder, focus, lane_track, grid, now_line, code_tint, dark_sidebar, sidebar_threshold
+}
+/// Timeline lane colours, in RGB order.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lanes {
+    pub think: u32,
+    pub explore: u32,
+    pub run: u32,
+    pub edit: u32,
+    pub waiting: u32,
+    pub output: u32,
+    pub critical: u32,
 }

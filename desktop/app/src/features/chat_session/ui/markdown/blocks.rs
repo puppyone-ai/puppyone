@@ -11,6 +11,7 @@ use super::{
     reference::FILE_TARGET_PREFIX,
     table::table,
 };
+use crate::theme::visuals;
 use crate::{theme, theme::Theme, ui::rich_text::RichText};
 use gpui::{prelude::*, *};
 use std::rc::Rc;
@@ -278,7 +279,12 @@ pub(super) fn rich(
     // Keep the neighboring text in normal, selectable Markdown paragraphs.
     let display = |i: &Inline| matches!(i, Inline::Math { display: true, .. });
     if inlines.len() > 1 && inlines.iter().any(display) {
-        let mut column = div().flex().flex_col().w_full().min_w_0().gap(px(6.));
+        let mut column = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .min_w_0()
+            .gap(px(visuals::spacing().inline));
         let chunks = inlines.chunk_by(|a, b| !display(a) && !display(b));
         for (index, mut chunk) in chunks.enumerate() {
             if matches!(chunk.first(), Some(Inline::SoftBreak | Inline::HardBreak)) {
@@ -564,7 +570,7 @@ fn native_block(
             cx.width = outer;
             cx.ink_override = prev_ink;
             div()
-                .pl(px(12.))
+                .pl(px(visuals::spacing().section))
                 .border_l_2()
                 .border_color(a.border_subtle)
                 .child(content)
@@ -617,7 +623,7 @@ fn native_block(
                 .debug_selector(|| "agent-markdown-footnotes".into())
                 .w_full()
                 .min_w_0()
-                .pt(px(8.))
+                .pt(px(visuals::spacing().normal))
                 .border_t_1()
                 .border_color(a.border_subtle)
                 .child(render_block(&list, cx, path, false))
@@ -660,7 +666,7 @@ fn render_list(
             div()
                 .flex()
                 .items_start()
-                .gap(px(7.))
+                .gap(px(visuals::spacing().control))
                 .child(checkbox(checked, &t).mt(px(em(0.28) + top)))
                 .child(div().flex_1().min_w_0().child(content))
         } else {
@@ -721,7 +727,7 @@ fn checkbox(checked: bool, t: &Theme) -> Div {
     div()
         .size(px(14.))
         .flex_shrink_0()
-        .rounded(px(3.))
+        .rounded(px(visuals::corners().small))
         .border_1()
         .border_color(t.border_strong)
         .when(checked, |d| d.bg(t.accent).border_color(t.accent))

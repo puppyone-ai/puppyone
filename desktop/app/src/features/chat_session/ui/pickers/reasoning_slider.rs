@@ -10,6 +10,7 @@
 //! - No caption and no reset; a model without efforts has no bar at all.
 use super::super::elements::effort_label;
 use crate::theme;
+use crate::theme::visuals;
 use crate::ui::appearance::ActiveAppearance;
 use gpui::{prelude::*, *};
 use gpui_kit::base::{h_flex, v_flex};
@@ -200,13 +201,14 @@ impl RenderOnce for ReasoningFooter {
             .gap(px(SEGMENT_GAP))
             .when(disabled, |d| d.opacity(0.45))
             .when(focused, |d| {
-                d.rounded(px(3.)).shadow(vec![BoxShadow {
-                    color: theme::alpha(pal.accent, 0.45).into(),
-                    offset: point(px(0.), px(0.)),
-                    blur_radius: px(0.),
-                    spread_radius: px(2.),
-                    inset: false,
-                }])
+                d.rounded(px(visuals::corners().small))
+                    .shadow(vec![BoxShadow {
+                        color: theme::alpha(pal.accent, 0.45).into(),
+                        offset: point(px(0.), px(0.)),
+                        blur_radius: px(0.),
+                        spread_radius: px(2.),
+                        inset: false,
+                    }])
             })
             .when(!disabled, |d| {
                 d.on_key_down(move |e: &KeyDownEvent, window, cx| {
@@ -234,9 +236,9 @@ impl RenderOnce for ReasoningFooter {
             .flex_shrink_0()
             .border_t_1()
             .border_color(pal.divider)
-            .pt(px(10.))
-            .px(px(16.))
-            .pb(px(12.))
+            .pt(px(visuals::spacing().content))
+            .px(px(visuals::spacing().panel))
+            .pb(px(visuals::spacing().section))
             .child(label)
             .child(bar)
             .into_any_element()

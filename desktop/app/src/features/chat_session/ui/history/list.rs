@@ -1,6 +1,7 @@
 //! The History body: the discovery permission, its messages, and the
 //! conversations by runtime with Load more.
 use super::*;
+use crate::theme::visuals;
 
 impl HistoryBrowser {
     pub(super) fn permission(&mut self, a: AgentTheme, t: Theme, cx: &mut Context<Self>) -> Div {
@@ -16,19 +17,19 @@ impl HistoryBrowser {
                 div()
                     .flex_1()
                     .min_h_0()
-                    .p(px(30.))
+                    .p(px(visuals::spacing().stage))
                     .flex()
                     .flex_col()
                     .items_center()
                     .justify_center()
-                    .gap(px(20.))
+                    .gap(px(visuals::spacing().wide))
                     .child(
                         div()
                             .w_full()
                             .text_center()
                             .text_color(a.text_muted)
-                            .text_size(px(14.))
-                            .line_height(px(22.4))
+                            .text_size(px(visuals::labels().heading))
+                            .line_height(px(visuals::lines().rich))
                             .child(question),
                     )
                     .child(
@@ -36,17 +37,17 @@ impl HistoryBrowser {
                             .accessibility_label(tr("agent.history.permission.allowAria"))
                             .debug_selector(|| "history-permission-allow".into())
                             .h(px(theme::control()))
-                            .px(px(14.))
+                            .px(px(visuals::spacing().group))
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded(px(6.))
+                            .rounded(px(visuals::corners().button))
                             .border_1()
                             .border_color(a.text)
                             .bg(a.text)
                             .text_color(t.canvas)
-                            .text_size(px(14.))
-                            .line_height(px(14.))
+                            .text_size(px(visuals::labels().heading))
+                            .line_height(px(visuals::lines().tag))
                             .font_weight(FontWeight::SEMIBOLD)
                             .hover(move |s| s.border_color(selected).bg(selected))
                             .on_click(
@@ -63,12 +64,12 @@ impl HistoryBrowser {
         div()
             .debug_selector(move || format!("history-message:{label}"))
             .min_h(px(theme::control_large()))
-            .px(px(8.))
-            .py(px(3.))
+            .px(px(visuals::spacing().normal))
+            .py(px(visuals::spacing().mark))
             .flex()
             .items_center()
             .justify_center()
-            .gap(px(6.))
+            .gap(px(visuals::spacing().inline))
             .text_color(a.text_subtle)
             .text_size(px(theme::ty().right.caption))
             .line_height(px(theme::ty().right.caption_line_height))
@@ -113,7 +114,7 @@ impl HistoryBrowser {
             .paint;
         let text = a.text;
         div()
-            .py(px(1.))
+            .py(px(visuals::spacing().stroke))
             .child(
                 div()
                     .id(("history-option", index))
@@ -208,9 +209,9 @@ impl HistoryBrowser {
                 .size_full()
                 .overflow_y_scroll()
                 .track_scroll(&self.list_scroll)
-                .pl(px(12.))
-                .pr(px(12.))
-                .pb(px(8.))
+                .pl(px(visuals::spacing().section))
+                .pr(px(visuals::spacing().section))
+                .pb(px(visuals::spacing().normal))
                 .flex()
                 .flex_col()
                 .children(rows)
@@ -249,7 +250,7 @@ impl HistoryBrowser {
             .flex()
             .flex_col()
             .items_center()
-            .gap(px(3.))
+            .gap(px(visuals::spacing().mark))
             .map(|d| {
                 self.layout
                     .root
@@ -280,7 +281,7 @@ impl HistoryBrowser {
                         .id("history-source-summary")
                         .debug_selector(|| "history-source-summary".into())
                         .flex()
-                        .gap(px(4.))
+                        .gap(px(visuals::spacing().tight))
                         .child(if open { "▾" } else { "▸" })
                         .child(
                             div()
@@ -316,9 +317,9 @@ impl HistoryBrowser {
                 div()
                     .id("history-more")
                     .debug_selector(|| "history-more".into())
-                    .px(px(8.))
-                    .py(px(2.))
-                    .rounded(px(4.))
+                    .px(px(visuals::spacing().normal))
+                    .py(px(visuals::spacing().micro))
+                    .rounded(px(visuals::corners().chip))
                     .text_color(a.text_subtle)
                     .text_size(px(theme::ty().right.micro))
                     .line_height(px(theme::ty().right.micro_line_height))

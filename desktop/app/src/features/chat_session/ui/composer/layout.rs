@@ -1,6 +1,7 @@
 //! Reorder host controls without recreating the editor or rebinding commands.
 use super::composer_toolbar;
 use crate::features::ui_templates::Skin;
+use crate::theme::visuals;
 use gpui::{prelude::*, *};
 use po_ui_templates::surface::{Region, Slot};
 
@@ -41,7 +42,7 @@ impl ComposerSlots {
                     }
                     if inline {
                         row = row
-                            .px(px(0.))
+                            .px_0()
                             .flex_wrap()
                             .child(div().flex_1().min_w(px(110.)).children(editor.take()));
                     }
@@ -79,7 +80,7 @@ impl ComposerSlots {
                                             .items_center()
                                             .min_w_0()
                                             .flex_shrink_1()
-                                            .gap(px(6.))
+                                            .gap(px(visuals::spacing().inline))
                                             .children(group),
                                     ),
                                 }

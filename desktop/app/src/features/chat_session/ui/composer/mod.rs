@@ -7,6 +7,7 @@
 mod attachments;
 mod commands;
 mod layout;
+use crate::theme::visuals;
 pub(crate) use layout::ComposerSlots;
 mod thumbnail;
 pub use thumbnail::attachment_thumbnail;
@@ -229,8 +230,8 @@ fn failed_mention(
             .role(Role::Button)
             .aria_label(label)
             .size(px(16.))
-            .ml(px(2.))
-            .rounded(px(3.))
+            .ml(px(visuals::spacing().micro))
+            .rounded(px(visuals::corners().small))
             .flex()
             .items_center()
             .justify_center()
@@ -606,7 +607,7 @@ impl ComposerView {
                     .when(fill, |d| d.h_full().min_h_0())
                     .max_w(px(self.skin.composer_width()))
                     .mx_auto()
-                    .children(commands.map(|c| div().mb(px(6.)).child(c)))
+                    .children(commands.map(|c| div().mb(px(visuals::spacing().inline)).child(c)))
                     .child(
                         slots
                             .mount(composer_frame(&a, focused), &self.skin)
@@ -634,7 +635,7 @@ impl ComposerView {
                             d.child(
                                 div()
                                     .debug_selector(|| "slack-private-hint".into())
-                                    .mt(px(5.))
+                                    .mt(px(visuals::spacing().compact))
                                     .text_xs()
                                     .text_color(a.text_muted)
                                     .child(crate::localization::t("native.chatApps.privateSlack")),

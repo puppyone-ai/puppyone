@@ -185,7 +185,7 @@ pub const fn sidebar_machine_mark(dark: bool) -> u32 {
 }
 /// Busy phosphor LED colour on headless `ComputerMark` silhouettes.
 pub fn computer_mark_led() -> Rgba {
-    rgb(0x8EF0A8)
+    rgba(visuals::indicators().computer_led)
 }
 /// Secondary labels shared by the selected machine, path groups and conversation title.
 pub fn location_ink(t: &Theme) -> Rgba {
@@ -194,16 +194,16 @@ pub fn location_ink(t: &Theme) -> Rgba {
 
 /// Unread activity elsewhere in the computer switcher.
 pub fn sidebar_unread() -> Rgba {
-    rgb(0x3b82f6)
+    rgba(visuals::indicators().unread)
 }
 
 /// The left sidebar's waiting indicator.
 pub fn sidebar_status_waiting(dark: bool) -> Rgba {
-    if dark { rgb(0xE2A538) } else { rgb(0xCF8A14) }
+    visuals::in_mode(dark, |v| rgba(v.indicators.waiting))
 }
 /// Red of the left sidebar's `Failed` dot.
 pub fn sidebar_status_failed(dark: bool) -> Rgba {
-    if dark { rgb(0xE26464) } else { rgb(0xD24A44) }
+    visuals::in_mode(dark, |v| rgba(v.indicators.failed))
 }
 fn composite_over(fg: Rgba, bg: Rgba) -> Rgba {
     let a = fg.a.clamp(0., 1.);
@@ -377,7 +377,7 @@ pub fn agent_creature_eyes() -> Rgba {
 }
 /// `.desktop-cloud-history-ref-badge.tag`: the graph's tag yellow.
 pub fn history_tag() -> Rgba {
-    rgb(0xffd21f)
+    rgba(visuals::indicators().history_tag)
 }
 /// `CLOUD_GRAPH_COLORS`: the Cloud History lanes, by index.
 pub fn cloud_graph(index: usize) -> Rgba {
@@ -389,80 +389,71 @@ pub fn cloud_graph(index: usize) -> Rgba {
 /// `.cloud-screen-sidebar-thumb.is-live` (`src/styles/cloud-computer-screen.css`):
 /// warm twilight desktop gradient inside the miniature sidebar screen preview.
 pub fn screen_thumb_wallpaper() -> (Rgba, Rgba) {
-    (rgb(0x47528c), rgb(0xac715c))
+    let v = visuals::screen();
+    (rgba(v.thumb_start), rgba(v.thumb_end))
 }
 /// `.cloud-screen-sidebar-thumb-window` (`src/styles/cloud-computer-screen.css`).
 pub fn screen_thumb_window(live: bool) -> Rgba {
-    if live {
-        rgba(0xffffffeb)
-    } else {
-        rgba(0xffffff2e)
-    }
+    let v = visuals::screen();
+    rgba(if live { v.thumb_live } else { v.thumb_idle })
 }
 /// `.project-computer-led` (`computer-mode.css`): a miniature computer's chin
 /// light while it runs (`#22c55e`) or starts its desktop (`#f59e0b`).
 pub fn computer_led(starting: bool) -> Rgba {
-    if starting {
-        rgb(0xf59e0b)
-    } else {
-        rgb(0x22c55e)
-    }
+    let v = visuals::indicators();
+    rgba(if starting { v.starting } else { v.running })
 }
 /// `.project-computer-svg`'s `drop-shadow(0 3px 8px #000 8%)`.
 pub fn computer_shadow() -> Rgba {
-    rgba(0x00000014)
+    rgba(visuals::indicators().shadow)
 }
 /// `.pill` (`workbench-redesign-v4.html`): dark translucent glass controls
 /// over the live desktop picture regardless of shell theme.
 pub fn screen_overlay_surface() -> Rgba {
-    rgba(0x161618de)
+    rgba(visuals::screen().overlay)
 }
 pub fn screen_overlay_hover() -> Rgba {
-    rgba(0x222226f5)
+    rgba(visuals::screen().hover)
 }
 pub fn screen_overlay_ink() -> Rgba {
-    rgba(0xfffffffa)
+    rgba(visuals::screen().ink)
 }
 pub fn screen_overlay_muted() -> Rgba {
-    rgba(0xffffff99)
+    rgba(visuals::screen().muted)
 }
 pub fn screen_overlay_border() -> Rgba {
-    rgba(0xffffff24)
+    rgba(visuals::screen().border)
 }
 /// The Cloud Computer's screen itself, behind a picture of another shape.
 pub fn screen_surface() -> Rgba {
-    rgb(0x0c0c0c)
+    rgba(visuals::screen().surface)
 }
 /// Mac-style pure black outer display bezel filling the sidebar padding around the screen.
 pub fn screen_bezel_surface() -> Rgba {
-    rgb(0x000000)
+    rgba(visuals::screen().bezel)
 }
 /// Powered-off matte black monitor glass while the display is asleep.
 pub fn screen_sleep_glass() -> Rgba {
-    rgb(0x070709)
+    rgba(visuals::screen().sleep)
 }
 /// Hardware monitor status LED: Apple green while awake, warm amber while asleep.
 pub fn screen_led_on() -> Rgba {
-    rgb(0x30d158)
+    rgba(visuals::screen().led_on)
 }
 pub fn screen_led_sleep() -> Rgba {
-    rgb(0xff9f0a)
+    rgba(visuals::screen().led_sleep)
 }
 /// The open screen's shadow on the main area.
 pub fn screen_stage_shadow(dark: bool) -> Rgba {
-    if dark {
-        rgba(0x00000073)
-    } else {
-        rgba(0x0000002e)
-    }
+    visuals::in_mode(dark, |v| rgba(v.screen.shadow))
 }
 /// `.pill`'s `0 10px 30px rgba(0, 0, 0, .35)`.
 pub fn screen_pill_shadow() -> Rgba {
-    rgba(0x00000059)
+    rgba(visuals::screen().pill_shadow)
 }
 /// `.veil` on hover: the open screen dims under `Take control`.
 pub fn screen_veil() -> Rgba {
-    rgba(0x00000024)
+    rgba(visuals::screen().veil)
 }
 /// `--po-control-size-large`.
 pub fn control_large() -> f32 {
@@ -491,7 +482,7 @@ pub fn control_tight() -> f32 {
 }
 /// `--desktop-sidebar-virtual-row-size`: row height plus its 1px block margins.
 pub fn sidebar_stride() -> f32 {
-    control() + 2.
+    control() + visuals::sidebar().stride_extra
 }
 /// App.tsx's `sidebarFooterVisible`: macOS uses the application menu and
 /// reserves no footer space. Elsewhere `--desktop-sidebar-navigation-height`

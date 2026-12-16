@@ -8,6 +8,7 @@
 use super::highlight::normalize_language_tag;
 use super::*;
 use crate::file_bench::viewers::code::highlight::SyntaxColors;
+use crate::theme::visuals;
 use gpui_kit::base::h_flex;
 
 /// Returns the display language when it carries signal; suppresses empty or
@@ -95,7 +96,7 @@ fn diff_body(
         rows = rows.child(
             div()
                 .w_full()
-                .px(px(14.))
+                .px(px(visuals::spacing().group))
                 .when_some(bg, |d, fill| d.bg(fill))
                 .child(line_el),
         );
@@ -294,9 +295,9 @@ pub(super) fn code_block(
         // A skin's code header lays out its own Copy pill.
         copy_btn
             .h(px(24.))
-            .px(px(8.))
-            .gap(px(5.))
-            .rounded(px(6.))
+            .px(px(visuals::spacing().normal))
+            .gap(px(visuals::spacing().compact))
+            .rounded(px(visuals::corners().button))
             .border_1()
             .shadow(pill_shadow)
             .text_size(px((code - 0.5).max(11.)))
@@ -325,7 +326,7 @@ pub(super) fn code_block(
         copy_btn
             .size(px(22.))
             .flex_none()
-            .rounded(px(6.))
+            .rounded(px(visuals::corners().button))
             .flex()
             .items_center()
             .justify_center()
@@ -392,7 +393,7 @@ pub(super) fn code_block(
             .id(SharedString::from(format!("{}:{path}:lang", cx.key)))
             .debug_selector(move || selector)
             .text_size(px((code - 1.).max(11.)))
-            .line_height(px(22.))
+            .line_height(px(visuals::lines().title))
             .text_color(if outer_fill {
                 theme::alpha(code_ink, 0.67)
             } else {
@@ -406,7 +407,7 @@ pub(super) fn code_block(
             .absolute()
             .top(px(5.))
             .right(px(6.))
-            .gap(px(4.))
+            .gap(px(visuals::spacing().tight))
             .items_center()
             .children(lang_el)
             .children(copy_btn.take())
@@ -455,8 +456,11 @@ pub(super) fn code_block(
                             .left(px(-offset_x))
                             .min_w_full()
                             .flex_none()
-                            .when(is_diff, |d| d.py(px(8.)))
-                            .when(!is_diff, |d| d.px(px(14.)).py(px(10.)))
+                            .when(is_diff, |d| d.py(px(visuals::spacing().normal)))
+                            .when(!is_diff, |d| {
+                                d.px(px(visuals::spacing().group))
+                                    .py(px(visuals::spacing().content))
+                            })
                             .child(body)
                             .child(crate::ui::scroll_axis::content_width_probe(
                                 scroll_state.clone(),

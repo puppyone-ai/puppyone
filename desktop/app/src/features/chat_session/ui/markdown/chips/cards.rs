@@ -17,6 +17,7 @@ use crate::agent::contract::session_port::{
     ArtifactPolicy, ChatBlockPresentation, extract_csv_preview, extract_html_title_fast,
     normalize_artifact_rel_path,
 };
+use crate::theme::visuals;
 use crate::ui::components::tooltip;
 use crate::ui::loading;
 use gpui_kit::base::{h_flex, v_flex};
@@ -121,11 +122,11 @@ fn render_artifact_card(
             .w_full()
             .max_w(px(ARTIFACT_CARD_MAX_WIDTH))
             .min_w_0()
-            .px(px(12.))
-            .py(px(10.))
-            .gap(px(11.))
+            .px(px(visuals::spacing().section))
+            .py(px(visuals::spacing().content))
+            .gap(px(visuals::spacing().block))
             .items_center()
-            .rounded(px(10.))
+            .rounded(px(visuals::corners().panel))
             .border_1()
             .border_color(a.border_subtle)
             .bg(a.code_surface)
@@ -142,7 +143,7 @@ fn render_artifact_card(
                     .w(px(ICON_TILE_SIZE))
                     .h(px(ICON_TILE_SIZE))
                     .flex_shrink_0()
-                    .rounded(px(8.))
+                    .rounded(px(visuals::corners().card))
                     .border_1()
                     .border_color(a.border_subtle)
                     .bg(a.canvas)
@@ -160,7 +161,7 @@ fn render_artifact_card(
                 v_flex()
                     .min_w_0()
                     .flex_1()
-                    .gap(px(2.))
+                    .gap(px(visuals::spacing().micro))
                     .child(
                         div()
                             .min_w_0()
@@ -269,7 +270,7 @@ fn render_image_link_card(
             .overflow_hidden()
             .border_1()
             .border_color(a.border_subtle)
-            .rounded(px(10.))
+            .rounded(px(visuals::corners().panel))
             .cursor(CursorStyle::PointingHand)
             .hover(|s| s.opacity(0.95))
             .tooltip(tooltip(tip))

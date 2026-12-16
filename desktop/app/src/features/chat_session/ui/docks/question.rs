@@ -7,6 +7,7 @@ use crate::agent::contract::dto::Question;
 use crate::features::chat_session::domain::session_controls::QuestionResolution;
 use crate::localization::{Arg, t, tf};
 use crate::theme;
+use crate::theme::visuals;
 use crate::ui::appearance::ActiveAppearance;
 use crate::ui::components::Icon;
 use crate::ui::form_input::{InputEvent, TextInput};
@@ -62,7 +63,7 @@ impl DocksView {
             .dock_card(&a, "agent-question-dock", &self.question_scroll)
             .child(
                 h_flex()
-                    .gap(px(8.))
+                    .gap(px(visuals::spacing().normal))
                     .child(
                         Icon::new("circle-help")
                             .with_size(px(15.))
@@ -108,8 +109,8 @@ impl DocksView {
             let custom = question.custom;
             let selected = answers.get(&index).cloned().unwrap_or_default();
             let mut fieldset = v_flex()
-                .mt(px(10.))
-                .gap(px(4.))
+                .mt(px(visuals::spacing().content))
+                .gap(px(visuals::spacing().tight))
                 .child(
                     div()
                         .font_weight(FontWeight::MEDIUM)
@@ -135,10 +136,10 @@ impl DocksView {
                         )))
                         .debug_selector(move || format!("agent-question:{index}:{option_index}"))
                         .items_start()
-                        .gap(px(9.))
-                        .px(px(9.))
-                        .py(px(7.))
-                        .rounded(px(8.))
+                        .gap(px(visuals::spacing().field))
+                        .px(px(visuals::spacing().field))
+                        .py(px(visuals::spacing().control))
+                        .rounded(px(visuals::corners().card))
                         .when(checked, |d| d.bg(a.user_message_surface))
                         .when(!resolving, |d| {
                             d.cursor(theme::clickable_cursor())
@@ -243,7 +244,7 @@ impl DocksView {
                 fieldset = fieldset.child(
                     div()
                         .debug_selector(move || format!("agent-question:input:{index}"))
-                        .mt(px(4.))
+                        .mt(px(visuals::spacing().tight))
                         .child(input),
                 );
             }
@@ -255,8 +256,8 @@ impl DocksView {
         card.child(
             h_flex()
                 .justify_end()
-                .gap(px(4.))
-                .mt(px(10.))
+                .gap(px(visuals::spacing().tight))
+                .mt(px(visuals::spacing().content))
                 .child(
                     agent_button(
                         "question-skip",

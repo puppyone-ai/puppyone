@@ -6,6 +6,7 @@ use super::{ComposerEvent, ComposerView};
 use crate::agent::contract::dto::{DraftReference, ReferenceStatus};
 use crate::localization::{Arg, t, tf};
 use crate::theme;
+use crate::theme::visuals;
 use crate::ui::appearance::ActiveAppearance;
 use crate::ui::components::{Icon, tooltip};
 use gpui::{prelude::*, *};
@@ -91,10 +92,10 @@ impl ComposerView {
             .min_w_0()
             .flex_wrap()
             .items_start()
-            .gap(px(12.))
-            .pt(px(10.))
-            .pb(px(2.))
-            .px(px(13.));
+            .gap(px(visuals::spacing().section))
+            .pt(px(visuals::spacing().content))
+            .pb(px(visuals::spacing().micro))
+            .px(px(visuals::spacing().body));
         for reference in media {
             let id = reference.id.clone();
             let name = reference.display_name.clone();
@@ -148,7 +149,7 @@ impl ComposerView {
                     .relative()
                     .size(px(CARD))
                     .flex_shrink_0()
-                    .rounded(px(6.))
+                    .rounded(px(visuals::corners().button))
                     .border_1()
                     .border_color(if failed { t_.danger } else { a.border_subtle })
                     .bg(a.row_hover)
@@ -161,7 +162,7 @@ impl ComposerView {
                     .child(
                         div()
                             .size_full()
-                            .rounded(px(5.))
+                            .rounded(px(visuals::corners().control))
                             .overflow_hidden()
                             .flex()
                             .items_center()

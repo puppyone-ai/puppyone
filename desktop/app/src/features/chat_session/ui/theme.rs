@@ -79,6 +79,7 @@ pub struct AgentTheme {
 
 impl AgentTheme {
     pub fn new(t: &Theme) -> Self {
+        let (tint, lanes) = crate::theme::visuals::in_mode(t.dark, |v| (v.tints, v.lanes));
         let canvas = t.agent();
         let text = t.text;
         let text_muted = t.ink_secondary();
@@ -94,7 +95,7 @@ impl AgentTheme {
             border: t.border_strong,
             border_subtle,
             control_surface,
-            code_header_surface: crate::theme::alpha(control_surface, 0.3),
+            code_header_surface: crate::theme::alpha(control_surface, tint.code_header),
             // The composer shares the chat session's own ground (`canvas`) inside
             // its border across both light and dark themes.
             composer_surface: canvas,
@@ -130,34 +131,34 @@ impl AgentTheme {
             tool_bad: t.chat_tool_bad,
             code_surface: Self::chat_tint(t, canvas, text),
             empty_brand: t.ink_tertiary(),
-            diff_added_text: mix(t.success, text, 0.74),
-            diff_removed_text: mix(t.danger, text, 0.72),
+            diff_added_text: mix(t.success, text, tint.diff_added),
+            diff_removed_text: mix(t.danger, text, tint.diff_removed),
             // Asks & approvals: the one cleanly framed surface in a conversation,
             // because it waits for the user's decision.
             blocking_surface: t.panel_raised,
-            blocking_border: alpha(text, if t.dark { 0.16 } else { 0.13 }),
-            blocking_icon_surface: alpha(t.warning, 0.1),
-            blocking_icon: mix(t.warning, text_muted, 0.62),
+            blocking_border: alpha(text, tint.approval_border),
+            blocking_icon_surface: alpha(t.warning, tint.approval_backdrop),
+            blocking_icon: mix(t.warning, text_muted, tint.approval_icon),
             accent: t.accent,
-            action_disabled_text: mix(text_muted, t.subtle, if t.dark { 0.55 } else { 0.58 }),
-            action_disabled_surface: alpha(text, if t.dark { 0.13 } else { 0.12 }),
-            primary_hover: mix(text, canvas, 0.88),
+            action_disabled_text: mix(text_muted, t.subtle, tint.disabled_text),
+            action_disabled_surface: alpha(text, tint.disabled_surface),
+            primary_hover: mix(text, canvas, tint.hover),
             loader: t.muted,
-            launcher_placeholder_surface: alpha(control_surface, 0.64),
+            launcher_placeholder_surface: alpha(control_surface, tint.placeholder),
             launcher_placeholder_text: t.ink_faint(),
-            launcher_focus_border: mix(t.focus_ring, border_subtle, 0.58),
+            launcher_focus_border: mix(t.focus_ring, border_subtle, tint.focus),
             timeline: TurnTimelinePalette {
                 surface: Self::chat_tint(t, canvas, text),
-                lane_track: alpha(text, if t.dark { 0.055 } else { 0.045 }),
-                grid: alpha(text, 0.065),
-                think: rgb(if t.dark { 0x5E5D59 } else { 0xB9B7B2 }),
-                explore: rgb(if t.dark { 0x3987E5 } else { 0x2A78D6 }),
-                run: rgb(if t.dark { 0xD95926 } else { 0xEB6834 }),
-                edit: rgb(if t.dark { 0x199E70 } else { 0x1BAF7A }),
-                waiting: rgb(if t.dark { 0xE2A538 } else { 0xD9941E }),
-                output: rgb(if t.dark { 0x9A7AE6 } else { 0x7E57C2 }),
-                critical: rgb(if t.dark { 0xE66767 } else { 0xC9473F }),
-                now_line: alpha(text, 0.50),
+                lane_track: alpha(text, tint.lane_track),
+                grid: alpha(text, tint.grid),
+                think: rgb(lanes.think),
+                explore: rgb(lanes.explore),
+                run: rgb(lanes.run),
+                edit: rgb(lanes.edit),
+                waiting: rgb(lanes.waiting),
+                output: rgb(lanes.output),
+                critical: rgb(lanes.critical),
+                now_line: alpha(text, tint.now_line),
             },
         }
     }
@@ -176,26 +177,27 @@ impl AgentTheme {
     /// blocks, inline code, and tool cards sit gently on the chat canvas
     /// without jumping out.
     fn chat_tint(t: &Theme, canvas: Rgba, text: Rgba) -> Rgba {
+        let tint = crate::theme::visuals::in_mode(t.dark, |v| v.tints);
         let sidebar_step = ((t.sidebar.r - canvas.r).abs()
             + (t.sidebar.g - canvas.g).abs()
             + (t.sidebar.b - canvas.b).abs())
             / 3.;
-        if t.agent_stage && !t.dark && sidebar_step >= 0.016 {
+        if t.agent_stage && !t.dark && sidebar_step >= tint.sidebar_threshold {
             // Light ADE sidebar is already softened by `with_agent_stage`
             // (`#F4F4F4` on Neutral, 6/255 below `#FAFAFA`), so reusing
             // `t.sidebar` gives one cohesive whisper-soft gray across the
             // whole window with zero darker/muddier shades.
             t.sidebar
-        } else if t.agent_stage && t.dark && sidebar_step >= 0.030 {
+        } else if t.agent_stage && t.dark && sidebar_step >= tint.sidebar_threshold {
             // Dark ADE sidebar sits ~10/255 above canvas (`#202020` on
             // `#161616`); pull gently toward canvas (`#1D1D1D`) so chat
             // surfaces sit slightly quieter than the sidebar.
-            mix(t.sidebar, canvas, 0.68)
+            mix(t.sidebar, canvas, tint.dark_sidebar)
         } else {
             // Flat themes (`github` light, `newspaper`, warm/graphite dark) and
             // IDE side-chat (where `canvas == sidebar`): derive the same
             // whisper-soft ~6/255 neutral step from canvas and text.
-            mix(text, canvas, if t.dark { 0.032 } else { 0.028 })
+            mix(text, canvas, tint.code_tint)
         }
     }
 }

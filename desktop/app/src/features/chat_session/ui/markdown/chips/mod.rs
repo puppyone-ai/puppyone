@@ -7,6 +7,7 @@ use super::ast::{Inline, plain};
 use super::reference::{ReferenceChip, Target, classify_inline_code_path, classify_link};
 use super::*;
 use crate::agent::contract::session_port::{policy_for_path, policy_for_url};
+use crate::theme::visuals;
 use crate::ui::components::tooltip;
 use gpui_kit::base::h_flex;
 
@@ -97,7 +98,7 @@ fn render_chip_tokens(
             RowToken::Separator(sep) => {
                 row = row.child(
                     div()
-                        .px(px(1.))
+                        .px(px(visuals::spacing().stroke))
                         .text_size(px(size))
                         .line_height(px(size * 1.4))
                         .text_color(a.text_subtle)
@@ -123,10 +124,10 @@ fn render_chip_tokens(
                         .group(group.clone())
                         .debug_selector(move || selector)
                         .items_center()
-                        .gap(px(6.5))
-                        .px(px(7.5))
-                        .py(px(2.5))
-                        .rounded(px(6.))
+                        .gap(px(visuals::spacing().label))
+                        .px(px(visuals::spacing().tool))
+                        .py(px(visuals::spacing().small_mark))
+                        .rounded(px(visuals::corners().button))
                         .cursor(CursorStyle::PointingHand)
                         .hover(move |s| s.bg(chip_hover_bg))
                         .tooltip(tooltip(tip))

@@ -8,7 +8,8 @@ use super::detail_surface::{
     MAX_COLLAPSED_DETAIL_LINES, ToggleLines, clipped_mono_block, detail_copy_button,
     detail_line_count, detail_mono_font, show_all_lines_button, tool_detail_surface,
 };
-use super::{TOOL_DETAIL_FONT_SIZE, TOOL_DETAIL_LINE_HEIGHT};
+use crate::theme::visuals;
+
 use crate::features::chat_session::domain::command_summary::format_compact_step_duration;
 use crate::localization::{Arg, format_number, t, tf};
 use crate::theme;
@@ -63,8 +64,8 @@ pub fn command_card(
         card = card.child(
             div()
                 .min_w_0()
-                .pl(px(28.))
-                .pr(px(12.))
+                .pl(px(visuals::spacing().deep))
+                .pr(px(visuals::spacing().section))
                 .pb(px(
                     if detail.exit_code.is_some()
                         || detail.failed
@@ -111,8 +112,8 @@ fn command_header(
             SharedString::from(format!("{id}-term-command-text")),
             command.to_string(),
             font,
-            TOOL_DETAIL_FONT_SIZE,
-            TOOL_DETAIL_LINE_HEIGHT,
+            visuals::tools().detail_font,
+            visuals::tools().detail_line,
             a.tool_action,
             WhiteSpace::Normal,
         )
@@ -121,8 +122,8 @@ fn command_header(
         .into_any_element(),
         None => div()
             .font_family(theme::mono())
-            .text_size(px(TOOL_DETAIL_FONT_SIZE))
-            .line_height(px(TOOL_DETAIL_LINE_HEIGHT))
+            .text_size(px(visuals::tools().detail_font))
+            .line_height(px(visuals::tools().detail_line))
             .text_color(a.tool_action)
             .whitespace_normal()
             .child(command.to_string())
@@ -131,16 +132,16 @@ fn command_header(
 
     h_flex()
         .items_start()
-        .gap(px(8.))
-        .px(px(12.))
-        .pt(px(9.))
-        .pb(px(6.))
+        .gap(px(visuals::spacing().normal))
+        .px(px(visuals::spacing().section))
+        .pt(px(visuals::spacing().field))
+        .pb(px(visuals::spacing().inline))
         .child(
             div()
                 .flex_none()
                 .font_family(theme::mono())
-                .text_size(px(TOOL_DETAIL_FONT_SIZE))
-                .line_height(px(TOOL_DETAIL_LINE_HEIGHT))
+                .text_size(px(visuals::tools().detail_font))
+                .line_height(px(visuals::tools().detail_line))
                 .text_color(a.text_subtle)
                 .child("$"),
         )
@@ -156,8 +157,8 @@ fn command_header(
                 on_copy,
                 a,
             )
-            .mt(px(-2.))
-            .mr(px(-4.))
+            .mt(px(-visuals::spacing().micro))
+            .mr(px(-visuals::spacing().tight))
         })
 }
 
@@ -212,13 +213,13 @@ fn command_footer(
 
     h_flex()
         .items_center()
-        .gap(px(10.))
-        .pl(px(28.))
-        .pr(px(12.))
-        .pt(px(4.))
-        .pb(px(8.))
-        .text_size(px(TOOL_DETAIL_FONT_SIZE))
-        .line_height(px(16.))
+        .gap(px(visuals::spacing().content))
+        .pl(px(visuals::spacing().deep))
+        .pr(px(visuals::spacing().section))
+        .pt(px(visuals::spacing().tight))
+        .pb(px(visuals::spacing().normal))
+        .text_size(px(visuals::tools().detail_font))
+        .line_height(px(visuals::lines().dense))
         .text_color(a.text_subtle)
         .children(exit_label)
         .children(duration_label)

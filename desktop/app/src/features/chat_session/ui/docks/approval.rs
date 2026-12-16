@@ -6,6 +6,7 @@ use super::{DockEvent, DocksView};
 use crate::agent::contract::dto::{Approval, RecordRef};
 use crate::localization::{Arg, bidi_isolate, t, tf};
 use crate::theme;
+use crate::theme::visuals;
 use crate::ui::appearance::ActiveAppearance;
 use crate::ui::components::Icon;
 use gpui::{prelude::*, *};
@@ -106,9 +107,9 @@ impl DocksView {
             let selector = format!("agent-approval-detail:{text}");
             div()
                 .debug_selector(move || selector)
-                .px(px(10.))
-                .py(px(7.))
-                .rounded(px(7.))
+                .px(px(visuals::spacing().content))
+                .py(px(visuals::spacing().control))
+                .rounded(px(visuals::corners().field))
                 .bg(a.code_surface)
                 .font_family(theme::mono())
                 .text_size(px(m.right.code))
@@ -124,7 +125,11 @@ impl DocksView {
             || !actions.is_empty()
             || reason.is_some()
             || policy;
-        let mut details = v_flex().gap(px(6.)).mt(px(8.)).pl(px(32.)).min_w_0();
+        let mut details = v_flex()
+            .gap(px(visuals::spacing().inline))
+            .mt(px(visuals::spacing().normal))
+            .pl(px(visuals::spacing().rail))
+            .min_w_0();
         if let Some(command) = command {
             details = details.child(code(command));
         }
@@ -166,7 +171,11 @@ impl DocksView {
                 });
             })
         };
-        let mut footer = h_flex().justify_end().flex_wrap().gap(px(4.)).mt(px(10.));
+        let mut footer = h_flex()
+            .justify_end()
+            .flex_wrap()
+            .gap(px(visuals::spacing().tight))
+            .mt(px(visuals::spacing().content));
         footer = footer.child(
             agent_button(
                 "approval-deny",
@@ -205,13 +214,13 @@ impl DocksView {
         self.dock_card(&a, "agent-approval-dock", &self.approval_scroll)
             .child(
                 h_flex()
-                    .gap(px(8.))
+                    .gap(px(visuals::spacing().normal))
                     .min_w_0()
                     .child(
                         div()
                             .size(px(24.))
                             .flex_shrink_0()
-                            .rounded(px(6.))
+                            .rounded(px(visuals::corners().button))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -251,8 +260,8 @@ impl DocksView {
                 d.child(
                     div()
                         .debug_selector(|| "agent-approval-slack-hint".into())
-                        .mt(px(3.))
-                        .pl(px(32.))
+                        .mt(px(visuals::spacing().mark))
+                        .pl(px(visuals::spacing().rail))
                         .text_size(px(m.left.meta))
                         .line_height(px(m.left.meta * 1.45))
                         .text_color(a.text_muted)

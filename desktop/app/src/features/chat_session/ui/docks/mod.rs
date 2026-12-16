@@ -7,6 +7,7 @@ use crate::agent::contract::dto::{Approval, Question};
 use crate::agent::contract::session_port::AgentControllerState;
 use crate::features::chat_session::domain::session_controls::QuestionResolution;
 use crate::features::chat_session::domain::view_model::AgentChatViewModel;
+use crate::theme::visuals;
 use std::collections::HashMap;
 
 mod approval;
@@ -129,9 +130,9 @@ impl DocksView {
             .overflow_y_scroll()
             .track_scroll(scroll)
             .flex_shrink_0()
-            .px(px(14.))
-            .py(px(12.))
-            .rounded(px(12.))
+            .px(px(visuals::spacing().group))
+            .py(px(visuals::spacing().section))
+            .rounded(px(visuals::corners().dialog))
             .border_1()
             .border_color(a.blocking_border)
             .bg(a.blocking_surface)
@@ -155,7 +156,7 @@ impl Render for DocksView {
             .map(|question| self.render_question_dock(question, data.questions, window, cx));
         v_flex()
             .w_full()
-            .gap(px(8.))
+            .gap(px(visuals::spacing().normal))
             .children(approval)
             .children(question)
     }

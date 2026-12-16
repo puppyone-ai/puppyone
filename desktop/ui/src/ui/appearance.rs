@@ -94,7 +94,7 @@ impl Appearance {
                     self.palette.group_by_path,
                 )
         });
-        theme::visuals::activate(self.visuals.clone());
+        theme::visuals::activate(self.dark, self.visuals.clone());
         theme::set_scale(self.scale);
         // Every Agent layout, the Default one included, keeps the ADE View's
         // compact type table (0.6.0).

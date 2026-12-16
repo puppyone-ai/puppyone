@@ -11,6 +11,7 @@ use crate::features::chat_session::{
 };
 use crate::localization::{Arg, bidi_isolate, t, tf};
 use crate::theme::metric;
+use crate::theme::visuals;
 use crate::ui::appearance::ActiveAppearance;
 use crate::ui::components::{Icon, IconButton};
 use gpui::{prelude::*, *};
@@ -194,9 +195,9 @@ impl ComposerView {
         let mut controls = h_flex()
             .w_full()
             .min_w_0()
-            .mt(px(5.))
-            .pl(px(2.))
-            .gap(px(4.))
+            .mt(px(visuals::spacing().compact))
+            .pl(px(visuals::spacing().micro))
+            .gap(px(visuals::spacing().tight))
             .overflow_hidden();
         for control in &view.session_controls {
             let width = match control.id {

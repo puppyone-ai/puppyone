@@ -18,6 +18,7 @@ use crate::features::chat_session::domain::session_controls::{
     AgentSessionControl, AgentSessionControlId, AgentSessionControlOption,
 };
 use crate::localization::t;
+use crate::theme::visuals;
 use crate::theme::{self, metric};
 use crate::ui::agent_brand_mark::{LauncherIdentity, launcher_icon, launcher_icon_at};
 use crate::ui::appearance::ActiveAppearance;
@@ -255,7 +256,7 @@ fn trigger_button(
         .h(px(COMPOSER_ACTION))
         .min_w_0()
         .px(px(metric::MENU_ITEM_PADDING_INLINE))
-        .gap(px(6.))
+        .gap(px(visuals::spacing().inline))
         .rounded(px(metric::CONTROL_RADIUS))
         .text_size(px(m.left.content))
         .line_height(px(m.left.line_height))
@@ -366,8 +367,8 @@ pub fn attention_badge(ring: Rgba, cx: &App) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .text_size(px(8.))
-        .line_height(px(9.))
+        .text_size(px(visuals::labels().tiny))
+        .line_height(px(visuals::lines().badge))
         .font_weight(FontWeight::BOLD)
         .text_color(gpui::white())
         .child("!")
@@ -802,12 +803,12 @@ fn render_footnote(prefix: &'static str, note: SharedString, cx: &App) -> AnyEle
         .debug_selector(move || selector.clone())
         .flex_shrink_0()
         .mx(px(metric::MENU_ITEM_PADDING_INLINE - 1.))
-        .mt(px(6.))
-        .pt(px(8.))
+        .mt(px(visuals::spacing().inline))
+        .pt(px(visuals::spacing().normal))
         .border_t_1()
         .border_color(pal.divider)
         .text_size(px(m.ui.caption))
-        .line_height(px(17.))
+        .line_height(px(visuals::lines().compact))
         .text_color(pal.subtle)
         .child(note)
         .into_any_element()
@@ -827,7 +828,7 @@ fn caption_with_badge(
         .w_full()
         .items_center()
         .justify_between()
-        .gap(px(8.))
+        .gap(px(visuals::spacing().normal))
         .px(px(inset))
         .child(
             div()
@@ -843,12 +844,12 @@ fn caption_with_badge(
             row.child(
                 div()
                     .flex_shrink_0()
-                    .px(px(6.))
-                    .py(px(1.))
-                    .rounded(px(999.))
+                    .px(px(visuals::spacing().inline))
+                    .py(px(visuals::spacing().stroke))
+                    .rounded_full()
                     .bg(pal.hover)
-                    .text_size(px(10.5))
-                    .line_height(px(14.))
+                    .text_size(px(visuals::labels().detail))
+                    .line_height(px(visuals::lines().tag))
                     .text_color(pal.muted)
                     .child(badge),
             )
@@ -864,26 +865,31 @@ fn render_notice_panel(prefix: &'static str, notice: &SessionMenuNotice, cx: &Ap
         .id(SharedString::from(format!("{prefix}-{selector}")))
         .debug_selector(move || selector.into())
         .w_full()
-        .px(px(12.))
-        .py(px(10.))
+        .px(px(visuals::spacing().section))
+        .py(px(visuals::spacing().content))
         .child(
             h_flex()
                 .w_full()
                 .items_start()
-                .gap(px(8.))
+                .gap(px(visuals::spacing().normal))
                 .when(notice.loading, |row| {
-                    row.child(div().mt(px(2.)).flex_shrink_0().child(Spinner::new(
-                        SharedString::from(format!("{prefix}-notice-spinner")),
-                        pal.border,
-                        pal.subtle,
-                    )))
+                    row.child(
+                        div()
+                            .mt(px(visuals::spacing().micro))
+                            .flex_shrink_0()
+                            .child(Spinner::new(
+                                SharedString::from(format!("{prefix}-notice-spinner")),
+                                pal.border,
+                                pal.subtle,
+                            )),
+                    )
                 })
                 .child(
                     div()
                         .min_w_0()
                         .flex_1()
                         .text_size(px(m.ui.caption))
-                        .line_height(px(17.))
+                        .line_height(px(visuals::lines().compact))
                         .text_color(if notice.is_error {
                             pal.danger
                         } else {
@@ -933,8 +939,8 @@ fn render_setup_card(
                 d.child(
                     attention_badge(pal.menu_bg, cx)
                         .size(px(13.))
-                        .text_size(px(9.))
-                        .line_height(px(11.))
+                        .text_size(px(visuals::labels().badge))
+                        .line_height(px(visuals::lines().small))
                         .absolute()
                         .top(px(-3.))
                         .right(px(-5.)),
@@ -946,10 +952,10 @@ fn render_setup_card(
         let rest = theme::alpha(pal.text, 0.12);
         h_flex()
             .debug_selector(|| "setup-steps".into())
-            .mt(px(16.))
+            .mt(px(visuals::spacing().panel))
             .w(px(180.))
             .h(px(6.))
-            .gap(px(2.))
+            .gap(px(visuals::spacing().micro))
             .children(steps.iter().enumerate().map(move |(index, step)| {
                 div()
                     .flex_1()
@@ -965,7 +971,7 @@ fn render_setup_card(
     });
     let body = (!setup.body.is_empty()).then(|| {
         div()
-            .mt(px(4.))
+            .mt(px(visuals::spacing().tight))
             .w_full()
             .text_size(px(caption))
             .line_height(px(caption * 1.5))
@@ -978,11 +984,11 @@ fn render_setup_card(
         gpui_kit::base::Button::new(SharedString::from(action_selector.clone()))
             .debug_selector(move || action_selector.clone())
             .accessibility_label(label.clone())
-            .mt(px(16.))
+            .mt(px(visuals::spacing().panel))
             .h(px(28.))
             .min_w(px(132.))
-            .px(px(18.))
-            .rounded(px(7.))
+            .px(px(visuals::spacing().dialog))
+            .rounded(px(visuals::corners().field))
             .bg(a.text)
             .text_size(px(caption))
             .font_weight(FontWeight::MEDIUM)
@@ -1014,11 +1020,11 @@ fn render_setup_card(
             .debug_selector(move || link_selector.clone())
             .accessibility_label(link.label.clone())
             .group(group.clone())
-            .mt(px(10.))
+            .mt(px(visuals::spacing().content))
             .h(px(16.))
-            .gap(px(3.))
+            .gap(px(visuals::spacing().mark))
             .text_size(px(caption))
-            .line_height(px(16.))
+            .line_height(px(visuals::lines().dense))
             .text_color(rest)
             .disabled(off)
             .when(off, |b| b.opacity(0.5))
@@ -1054,15 +1060,15 @@ fn render_setup_card(
         .flex_shrink_0()
         .items_center()
         .justify_center()
-        .px(px(22.))
-        .pb(px(6.))
+        .px(px(visuals::spacing().indent))
+        .pb(px(visuals::spacing().inline))
         .children(mark)
         .child(
             div()
-                .when(has_mark, |d| d.mt(px(14.)))
+                .when(has_mark, |d| d.mt(px(visuals::spacing().group)))
                 .w_full()
                 .text_size(px(m.ui.body))
-                .line_height(px(20.))
+                .line_height(px(visuals::lines().heading))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(pal.text)
                 .text_center()
@@ -1097,11 +1103,11 @@ fn render_account_footer(
         .flex_shrink_0()
         .items_center()
         .justify_between()
-        .gap(px(8.))
+        .gap(px(visuals::spacing().normal))
         .border_t_1()
         .border_color(pal.divider)
-        .px(px(16.))
-        .py(px(8.))
+        .px(px(visuals::spacing().panel))
+        .py(px(visuals::spacing().normal))
         .child(
             div()
                 .min_w_0()
@@ -1126,8 +1132,8 @@ fn render_account_footer(
                         .debug_selector(move || sel.clone())
                         .accessibility_label(label.clone())
                         .h(px(22.))
-                        .px(px(8.))
-                        .rounded(px(6.))
+                        .px(px(visuals::spacing().normal))
+                        .rounded(px(visuals::corners().button))
                         .text_size(px(m.ui.caption))
                         .text_color(pal.muted)
                         .disabled(disabled)

@@ -4,13 +4,14 @@
 mod reasoning_slider;
 pub mod session_menu;
 mod unified;
-use super::theme::AgentTheme;
 use super::elements::effort_label;
+use super::theme::AgentTheme;
 use crate::features::chat_session::domain::session_controls::{
     AgentSessionControl, AgentSessionControlId,
 };
 use crate::localization::{Arg, t, tf};
 use crate::theme;
+use crate::theme::visuals;
 use crate::ui::appearance::ActiveAppearance;
 use crate::ui::components::{Icon, Menu, MenuItem, MenuVariant};
 use crate::ui::form_input::TextInput;
@@ -129,12 +130,12 @@ impl SessionPickers {
             .id(SharedString::from(format!("agent-picker-{id:?}")))
             .debug_selector(move || trigger_selector)
             .h(px(22.))
-            .px(px(6.))
-            .gap(px(3.))
+            .px(px(visuals::spacing().inline))
+            .gap(px(visuals::spacing().mark))
             .min_w_0()
             .max_w(px(width))
             .overflow_hidden()
-            .rounded(px(6.))
+            .rounded(px(visuals::corners().button))
             .text_color(a.text_muted)
             .when(disabled, |d| d.opacity(0.45))
             .when(!disabled, |d| {
@@ -162,7 +163,7 @@ impl SessionPickers {
                     .min_w_0()
                     .truncate()
                     .text_size(px(theme::ty().right.caption))
-                    .line_height(px(16.))
+                    .line_height(px(visuals::lines().dense))
                     .child(label),
             )
             .child(
@@ -284,8 +285,8 @@ impl SessionPickers {
             menu = menu.header(
                 h_flex()
                     .min_h(px(36.))
-                    .px(px(8.))
-                    .gap(px(7.))
+                    .px(px(visuals::spacing().normal))
+                    .gap(px(visuals::spacing().control))
                     .border_b_1()
                     .border_color(t_.divider)
                     .child(
@@ -325,8 +326,8 @@ impl SessionPickers {
         if count == 0 {
             menu = menu.child_element(
                 div()
-                    .px(px(12.))
-                    .py(px(22.))
+                    .px(px(visuals::spacing().section))
+                    .py(px(visuals::spacing().indent))
                     .text_center()
                     .text_color(t_.muted)
                     .text_size(px(m.right.meta))
@@ -346,7 +347,7 @@ impl SessionPickers {
                 div()
                     .debug_selector(move || selector)
                     .min_h(px(theme::control()))
-                    .px(px(8.))
+                    .px(px(visuals::spacing().normal))
                     .flex()
                     .items_center()
                     .border_t_1()

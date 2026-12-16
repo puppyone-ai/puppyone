@@ -13,7 +13,16 @@ pub fn default_values(dark: bool) -> Arc<Visuals> {
 }
 
 thread_local! {static ACTIVE: RefCell<Arc<Visuals>> = RefCell::new(default_values(false));}
-pub(crate) fn activate(values: Arc<Visuals>) {
+thread_local! {static DARK: std::cell::Cell<bool> = const {std::cell::Cell::new(false)}; }
+pub fn in_mode<R>(dark: bool, read: impl FnOnce(&Visuals) -> R) -> R {
+    if DARK.get() == dark {
+        ACTIVE.with_borrow(|v| read(v))
+    } else {
+        read(&default_values(dark))
+    }
+}
+pub(crate) fn activate(dark: bool, values: Arc<Visuals>) {
+    DARK.set(dark);
     ACTIVE.set(values);
 }
 pub(super) fn typography() -> &'static [Metrics; 3] {
