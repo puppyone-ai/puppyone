@@ -73,7 +73,7 @@ pub struct SettingsWorkspaceSurface {
     pub(super) create_new_menu: Option<super::main::CreateNewMenu>,
     /// Computer access: the computer whose actions are open (id, name,
     /// this computer, where), and the catalog and host it follows.
-    pub(super) computer_menu: Option<(String, String, bool, Point<Pixels>)>,
+    pub(super) computer_menu: Option<(String, String, Point<Pixels>)>,
     pub(super) computers: Vec<Subscription>,
     /// Host Server draft of `.puppyone/config.json`, the saved document it
     /// was derived from, and its branch fields.

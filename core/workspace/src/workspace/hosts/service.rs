@@ -49,6 +49,15 @@ pub trait Person: Send + Sync {
     fn session(&self) -> Option<PersonSession>;
     /// One host route (`isHostServiceRoute`), as that person.
     fn api(&self, method: &str, route: &str, body: Option<Value>) -> Result<Value, String>;
+    /// The desktop checks a fresh owner catalog without lending the Host a
+    /// credential or exposing the other computers in the catalog.
+    fn verify_recovery(
+        &self,
+        _expected: &PersonSession,
+        _device: Option<&str>,
+    ) -> Result<bool, String> {
+        Err("Sign in again to reconnect this computer.".to_owned())
+    }
     /// Registration must be scoped to the session that owns the key.
     fn register_device(&self, expected: &PersonSession, body: Value) -> Result<Value, String> {
         if self.session().as_ref() != Some(expected) {
@@ -148,6 +157,7 @@ struct Services {
     presence: Mutex<Option<Owner>>,
     // Bound to the exact current registration, never to a hostname.
     previous: Mutex<Option<(Owner, Owner)>>,
+    recovery: Mutex<Option<super::identity::Recovery>>,
     owner: Arc<Mutex<Option<Owner>>>,
     connector: Connector,
     authorities: Arc<CachedAuthorities>,
@@ -177,6 +187,7 @@ pub struct HostService {
     personal_home: Option<PathBuf>,
     channel1: Mutex<Option<Arc<dyn super::agent_session::Channel1Handler>>>,
     app_version: String,
+    machine_id: Option<uuid::Uuid>,
     instance_id: uuid::Uuid,
     /// `status` and `revoked`, for whoever watches the host.
     notify: Mutex<Option<Notify>>,
@@ -235,7 +246,17 @@ impl HostService {
             sandbox.mechanism = Some(mechanism);
             Arc::new(sandbox)
         });
+        let machine_id = (authority == super::access::AgentAuthority::PersonalOwner)
+            .then(|| {
+                let root = dir
+                    .parent()
+                    .filter(|p| super::process::state_dir(p) == dir)
+                    .unwrap_or(&dir);
+                crate::platform::paths::local_machine_id(root).ok()
+            })
+            .flatten();
         Arc::new(Self {
+            machine_id,
             dir,
             keys,
             gateways: gateways.unwrap_or_else(|| {
@@ -423,6 +444,7 @@ impl HostService {
             home_pending: Default::default(),
             presence: Mutex::default(),
             previous: Mutex::default(),
+            recovery: Mutex::default(),
             owner: Arc::default(),
             connector,
             authorities: Arc::new(CachedAuthorities {
@@ -438,10 +460,14 @@ impl HostService {
         let Ok(services) = self.services() else {
             return;
         };
+        self.retire_registration(&services, owner);
+    }
+
+    fn retire_registration(&self, services: &Services, owner: &Owner) {
         let active = self.sharing().active.as_ref() == Some(owner);
         let announced = services.presence.lock().unwrap().as_ref() == Some(owner);
         if active || announced {
-            self.disconnect(&services);
+            self.disconnect(services);
         }
         if active
             || self
@@ -461,6 +487,14 @@ impl HostService {
         }
         let roots = services.registry.forget_device(owner);
         services.identity.forget(owner);
+        if active || announced {
+            services
+                .home_pending
+                .store(false, std::sync::atomic::Ordering::Release);
+            *services.recovery.lock().unwrap() =
+                services.identity.recovery(&owner.account_id).ok().flatten();
+            *services.previous.lock().unwrap() = None;
+        }
         self.emit(
             "revoked",
             json!({"accountId": owner.account_id, "deviceId": owner.device_id, "roots": roots}),
@@ -612,6 +646,9 @@ impl HostService {
         let registered = services
             .as_ref()
             .and_then(|s| s.presence.lock().unwrap().clone());
+        let recovery = services
+            .as_ref()
+            .and_then(|s| s.recovery.lock().unwrap().clone());
         let previous = services.as_ref().and_then(|s| {
             let proof = s.previous.lock().unwrap();
             let (current, old) = proof.as_ref()?;
@@ -633,7 +670,9 @@ impl HostService {
             "hostProtocol": super::control::HOST_PROTOCOL,
             "screenMode": screen_mode,
             "screenViewing": services.as_ref().is_some_and(|s|s.connector.viewing()),
+            "machineId": self.machine_id,
             "instanceId": self.instance_id,
+            "reconnectAccount": recovery.as_ref().map(|r| &r.account),
             "state": state.as_str(), "deviceId": device, "activeRequests": 0, "watching": 0,
             "tunnels": tunnels, "lastAccessAt": last_access,
             "running": services
@@ -642,7 +681,7 @@ impl HostService {
                 .unwrap_or_default(),
             "paused": sharing.paused, "active": sharing.active, "deployment": sharing.deployment,
             "homePending": services.as_ref().is_some_and(|s| s.home_pending.load(std::sync::atomic::Ordering::Acquire)),
-            "registered": registered, "previousRegistration": previous,
+            "registered": registered, "previousRegistration": previous.or_else(|| recovery.and_then(|r| r.previous)),
             "supported": self.supported,
             "personalOwner": self.authority == super::access::AgentAuthority::PersonalOwner
                 && self.sharing_available() && self.supported.allows(super::protocol::Capability::Agent),
@@ -671,12 +710,21 @@ impl HostService {
     }
     /// Registers this computer for the signed-in person (`POST /hosts/devices`).
     pub fn identity_register(&self, name: &str, platform: &str) -> Result<Owner, String> {
-        self.register_device(name, platform, true)
+        self.register_device(name, platform, true, None)
     }
 
-    fn register_device(&self, name: &str, platform: &str, explicit: bool) -> Result<Owner, String> {
+    fn register_device(
+        &self,
+        name: &str,
+        platform: &str,
+        explicit: bool,
+        expected: Option<&PersonSession>,
+    ) -> Result<Owner, String> {
         let services = self.services()?;
         let (person, session) = self.session(&services)?;
+        if expected.is_some_and(|s| s != &session) {
+            return Err("The sign-in changed.".into());
+        }
         let name: String = name.chars().take(120).collect();
         let request = |body| {
             let reply = person.register_device(&session, body)?;
@@ -739,6 +787,48 @@ impl HostService {
         self.emit("status", self.status_value(false));
         result.map(|_| json!({"deviceId":device}))
     }
+    /// A deliberate local action only. A revoked session cannot authorize even
+    /// an existing profile. Never fall back to creating a duplicate on error.
+    fn reconnect(&self, account: &str, generation: &str, name: &str) -> Result<Value, String> {
+        if self.authority != super::access::AgentAuthority::PersonalOwner {
+            return Err(SHARING_UNAVAILABLE.into());
+        }
+        let _guard = self.serial.lock().unwrap();
+        let services = self.services()?;
+        let (person, session) = self.session(&services)?;
+        let changed = "The sign-in changed.";
+        if session.user_id != account
+            || session.session_generation != generation
+            || self.sharing().active.is_some()
+            || services.presence.lock().unwrap().is_some()
+        {
+            return Err(changed.into());
+        }
+        let recovery = services.identity.recovery(account)?.ok_or(changed)?;
+        let prior = recovery.previous.as_ref();
+        let valid = person.verify_recovery(&session, prior.map(|o| o.device_id.as_str()))?;
+        if person.session().as_ref() != Some(&session) || self.session(&services)?.1 != session {
+            return Err(changed.into());
+        }
+        if let Some(owner) = prior.filter(|_| valid) {
+            let machine = self.machine_id.ok_or("Missing machine identity.")?;
+            services.identity.recover_previous(owner, machine)?;
+            return Ok(json!({"restart": true}));
+        }
+        if valid {
+            return Err("Check the previous registration before reconnecting.".into());
+        }
+        let owner = self.register_device(name, platform(), true, Some(&session))?;
+        if owner.account_id != account || person.session().as_ref() != Some(&session) {
+            return Err(changed.into());
+        }
+        *services.recovery.lock().unwrap() = None;
+        *services.presence.lock().unwrap() = Some(owner);
+        self.connect_active(&services);
+        self.emit("status", self.status_value(false));
+        Ok(json!({"restart": false}))
+    }
+
     /// Authenticate the personal desktop independently of its shared paths.
     /// The App's API broker and the lease each prove their own identity.
     fn ensure_presence(
@@ -775,7 +865,27 @@ impl HostService {
                 s.screen = None;
             })?;
         }
-        let owner = self.register_device(name, platform(), false)?;
+        if let Some(stale) = sharing.active.as_ref().or(previous.as_ref())
+            && stale.account_id == account
+            && services.identity.retired(account)
+        {
+            self.retire_registration(&services, stale);
+        }
+        let recovery = services.identity.recovery(account)?;
+        let needs_reconnect = recovery.is_some();
+        let changed = {
+            let mut current = services.recovery.lock().unwrap();
+            let changed = *current != recovery;
+            *current = recovery;
+            changed
+        };
+        if needs_reconnect {
+            if changed {
+                self.emit("status", self.status_value(false));
+            }
+            return Err("Reconnect this computer first.".into());
+        }
+        let owner = self.register_device(name, platform(), false, None)?;
         check()?;
         if owner.account_id != account {
             return Err("The sign-in changed.".into());
@@ -786,7 +896,10 @@ impl HostService {
             *services.previous.lock().unwrap() = historical.map(|old| (owner.clone(), old));
         }
         let mut retry = false;
-        if offer_home && self.personal_home.is_some() {
+        if offer_home
+            && self.personal_home.is_some()
+            && services.identity.allow_initial_home(&owner)
+        {
             if self.sharing().paused {
                 retry = true;
             } else {
@@ -1171,6 +1284,7 @@ impl HostService {
                 &text("name"),
                 params["personalHome"] == true,
             ),
+            "reconnect" => self.reconnect(&text("accountId"), &text("generation"), &text("name")),
             "rotateDeviceKey" => self.rotate_device_key(&text("deviceId")),
             "identityExisting" => value(self.identity_existing(&text("accountId"))),
             "identityRegister" => value(self.identity_register(&text("name"), &text("platform"))),

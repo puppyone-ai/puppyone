@@ -104,8 +104,95 @@ fn previous_profile(root: &Path) -> Option<PathBuf> {
     (file.is_file() && !super::fs::is_redirect(&file)).then_some(previous)
 }
 
+/// One opaque installation identity per OS user, independent of Cloud logins,
+/// UI channels and device keys. Only a verified recovery can change the choice
+/// between the two built-in Host roots. Never accept a path from the file.
+#[derive(serde::Deserialize, serde::Serialize)]
+struct PersonalMachine {
+    id: uuid::Uuid,
+    #[serde(default)]
+    previous: bool,
+}
+
+fn machine_root(root: &Path) -> PathBuf {
+    let default = imp::data_dir();
+    if !isolated_host()
+        && explicit_host_root().is_none()
+        && (root == default || previous_profile(&default).as_deref() == Some(root))
+    {
+        default
+    } else {
+        root.to_owned()
+    }
+}
+
+fn read_machine(root: &Path) -> std::io::Result<PersonalMachine> {
+    let path = root.join("host-machine.json");
+    let meta = std::fs::symlink_metadata(&path)?;
+    if !meta.is_file() || meta.len() > 256 || super::fs::is_redirect(&meta) {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    serde_json::from_slice(&std::fs::read(path)?).map_err(Into::into)
+}
+
+fn machine_record(root: &Path, select_previous: Option<uuid::Uuid>) -> std::io::Result<uuid::Uuid> {
+    use std::io::{ErrorKind, Write};
+    super::fs::create_private_dir_all(root)?;
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(root.join("host-machine.lock"))?;
+    lock.lock()?;
+    let machine = match read_machine(root) {
+        Ok(m) if select_previous.is_none() => return Ok(m.id),
+        Ok(mut m) if select_previous == Some(m.id) && previous_profile(root).is_some() => {
+            m.previous = true;
+            m
+        }
+        Ok(_) => return Err(ErrorKind::InvalidInput.into()),
+        Err(e) if e.kind() == ErrorKind::NotFound && select_previous.is_none() => PersonalMachine {
+            id: uuid::Uuid::new_v4(),
+            previous: false,
+        },
+        Err(e) => return Err(e),
+    };
+    let tmp = root.join(format!(".host-machine-{}.tmp", uuid::Uuid::new_v4()));
+    let mut file = super::fs::open_private_create_new(&tmp)?;
+    let result = (|| {
+        file.write_all(&serde_json::to_vec(&machine)?)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&tmp, root.join("host-machine.json"))?;
+        Ok(machine.id)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(tmp);
+    }
+    result
+}
+
+/// Local IPC identity only. It never signs requests or leaves the computer.
+pub fn local_machine_id(host_root: &Path) -> std::io::Result<uuid::Uuid> {
+    machine_record(&machine_root(host_root), None)
+}
+
+/// A completed, owner-confirmed recovery takes effect on next launch so the
+/// engine, socket, grants and caller signer all move at the same boundary.
+pub fn select_previous_host(current: &Path, id: uuid::Uuid) -> std::io::Result<()> {
+    previous_host_profile(current).ok_or(std::io::ErrorKind::NotFound)?;
+    machine_record(current, Some(id)).map(|_| ())
+}
+
 fn personal_host_root(root: PathBuf) -> PathBuf {
-    // Once a Host has state here (including a pause or revocation), it
+    if let Ok(machine) = read_machine(&root)
+        && machine.previous
+        && let Some(previous) = previous_profile(&root)
+    {
+        return previous;
+    }
+    // Without explicit recovery, existing state (including a pause or revocation)
     // always wins. Never fall back on a permissions or I/O error.
     if matches!(std::fs::symlink_metadata(root.join("host-service")),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound)

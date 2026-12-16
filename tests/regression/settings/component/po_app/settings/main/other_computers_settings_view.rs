@@ -200,6 +200,16 @@ fn this_computer_and_the_others_read_as_the_host_and_the_catalog_say() {
         ..Default::default()
     }));
     assert!(f.said("Paused") && f.said("Resume"));
+    f.cx.update(|_, cx| hosts::global(cx).update(cx, |c, _| c.reauth = true));
+    f.draw();
+    assert!(f.cx.debug_bounds("sharing-sign-in").is_some());
+    assert!(f.cx.debug_bounds("sharing-pause").is_none());
+    assert!(f.cx.debug_bounds("sharing-add-folder").is_none());
+    assert!(f.cx.debug_bounds("computer-this-computer").is_some());
+    assert!(
+        f.cx.debug_bounds("computer-dddddddd-dddd-4ddd-8ddd-dddddddddddd")
+            .is_none()
+    );
 }
 
 /// Signed out it keeps its purpose and offers signing in.

@@ -209,7 +209,13 @@ fn history_requires_both_local_keys_and_preserves_active_identity_and_grants() {
     identity.previous = Some(old_file.clone());
     // A passive caller must not create another identity across roots.
     assert!(identity.register_for(ACCOUNT, false, |_| panic!()).is_err());
+    assert_eq!(
+        identity.recovery(ACCOUNT).unwrap().unwrap().previous,
+        Some(old.clone())
+    );
     let current = identity.register(ACCOUNT, |_| Ok(DEVICE.into())).unwrap();
+    assert!(identity.recovery(ACCOUNT).unwrap().is_none());
+    assert!(!identity.allow_initial_home(&current));
     let active = std::fs::read(&file).unwrap();
     assert_eq!(identity.previous_registration(&current), Some(old.clone()));
     assert_eq!(identity.existing_for(ACCOUNT), Some(current.clone()));
@@ -252,4 +258,34 @@ fn history_requires_both_local_keys_and_preserves_active_identity_and_grants() {
     assert!(identity.sign(&current, "test").is_ok());
     assert!(identity.forget(&current));
     assert!(identity.register_for(ACCOUNT, false, |_| panic!()).is_err());
+}
+
+#[test]
+fn an_interrupted_rejoin_reuses_its_key_only_after_an_explicit_retry() {
+    let temp = tempfile::tempdir().unwrap();
+    let id = DeviceIdentity::new(
+        temp.path().join("device.json"),
+        Box::<MemoryKeys>::default(),
+        "api",
+    );
+    let owner = id.register(ACCOUNT, |_| Ok(DEVICE.into())).unwrap();
+    assert!(id.forget(&owner));
+    let mut pending = String::new();
+    assert!(
+        id.register(ACCOUNT, |key| {
+            pending = key.to_owned();
+            Err("lost reply".to_owned())
+        })
+        .is_err()
+    );
+    assert!(id.recovery(ACCOUNT).unwrap().is_some());
+    assert!(id.register_for(ACCOUNT, false, |_| panic!()).is_err());
+    let next = id
+        .register(ACCOUNT, |key| {
+            assert_eq!(key, pending);
+            Ok(OTHER.into())
+        })
+        .unwrap();
+    assert!(!id.allow_initial_home(&next));
+    assert!(id.recovery(ACCOUNT).unwrap().is_none());
 }

@@ -23,11 +23,10 @@ impl Gateway for Cloud {
         let revoke = self.revoke;
         Box::pin(async move {
             if revoke {
-                return Err(Refused {
-                    status: 403,
-                    code: Some("device_revoked".into()),
-                    server_time: None,
-                });
+                return Err(Refused::from_response(
+                    403,
+                    &json!({"data":{"code":"device_revoked"}}),
+                ));
             }
             let payload = challenge_payload(ACCOUNT, DEVICE, body["timestamp"].as_i64().unwrap());
             assert!(verify(
@@ -711,4 +710,48 @@ fn discovery_renews_a_lease_but_cannot_serve_even_an_old_registered_folder() {
     assert_eq!(rig.connector.status().tunnels, 0);
     assert_eq!(rig.connector.status().state, State::Online);
     rig.connector.stop();
+}
+
+#[test]
+fn challenge_reads_both_error_envelopes_and_ignores_ambiguous_refusals() {
+    for key in ["detail", "data"] {
+        let value = json!({(key): {"code":"clock_skew", "server_time":1234}});
+        let refusal = Refused::from_response(403, &value);
+        assert_eq!(refusal.code.as_deref(), Some("clock_skew"));
+        assert_eq!(refusal.server_time, Some(1234));
+    }
+    for value in [
+        json!({"message":"device_revoked"}),
+        json!({"data":{"code":"device_revoked"},"detail":{"code":"different"}}),
+    ] {
+        assert!(Refused::from_response(403, &value).code.is_none());
+    }
+}
+
+#[test]
+fn a_terminal_close_before_ready_must_not_be_retried() {
+    for (code, expected) in [
+        (CLOSE_REVOKED, State::Off),
+        (CLOSE_UNSUPPORTED, State::Outdated),
+    ] {
+        let rig = rig(Duration::from_secs(5));
+        rig.connect();
+        let end = rig.ends.recv_timeout(Duration::from_secs(10)).unwrap();
+        runtime().block_on(async move {
+            let mut cloud = tokio_tungstenite::accept_async(end).await.unwrap();
+            let _hello = next(&mut cloud).await;
+            cloud
+                .send(Message::Close(Some(
+                    tokio_tungstenite::tungstenite::protocol::CloseFrame {
+                        code: CloseCode::from(code),
+                        reason: "".into(),
+                    },
+                )))
+                .await
+                .unwrap();
+        });
+        rig.until("terminal close", |s| s.state == expected);
+        assert!(!rig.connector.is_active());
+        assert_eq!(rig.challenges(), 1);
+    }
 }

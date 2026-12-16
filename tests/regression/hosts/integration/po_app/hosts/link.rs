@@ -177,3 +177,18 @@ fn only_the_bound_local_host_can_identify_this_computer(cx: &mut gpui::TestAppCo
         assert_eq!(l.local_machine(&binding), Default::default());
     });
 }
+
+#[test]
+fn recovery_requires_a_unique_personal_registration_or_verified_absence() {
+    let id = json!("ABCD");
+    let row = json!({"id":"abcd", "state":"active"});
+    let check = |value: Value| verified_registration(&value, &id);
+    assert_eq!(check(json!({"devices":[row]})), Ok(true));
+    assert_eq!(check(json!({"devices":[]})), Ok(false));
+    assert!(check(json!({"devices":[row,row]})).is_err());
+    assert!(
+        check(json!({"devices":[{"id":"abcd","state":"active","managed_by":"cloud"}]})).is_err()
+    );
+    assert!(check(json!({"devices":[{}]})).is_err());
+    assert!(check(json!({})).is_err());
+}
