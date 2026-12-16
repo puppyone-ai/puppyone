@@ -68,10 +68,60 @@ pub fn host_data_dir() -> PathBuf {
     if isolated_host() {
         return data_dir();
     }
+    if let Some(root) = explicit_host_root() {
+        return root;
+    }
+    // All clients, the daemon and the status signer must choose the same
+    // socket, lock, keys, pause state and grants. Never split or copy them.
+    static PERSONAL: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    PERSONAL
+        .get_or_init(|| personal_host_root(imp::data_dir()))
+        .clone()
+}
+
+fn explicit_host_root() -> Option<PathBuf> {
     std::env::var_os("PUPPYONE_HOST_DATA_DIR")
         .filter(|s| !s.is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(imp::data_dir)
+}
+
+/// Only the former built-in profile is eligible. A UI override may point
+/// at a fixture, a different installation or an untrusted directory.
+fn previous_profile(root: &Path) -> Option<PathBuf> {
+    let previous = root.with_file_name(if cfg!(target_os = "linux") {
+        "puppyone-gpui-qubits"
+    } else {
+        "PuppyOne GPUI Qubits"
+    });
+    let service = previous.join("host-service");
+    for path in [&previous, &service] {
+        let meta = std::fs::symlink_metadata(path).ok()?;
+        if !meta.is_dir() || super::fs::is_redirect(&meta) {
+            return None;
+        }
+    }
+    let file = std::fs::symlink_metadata(service.join("host-device-identity.json")).ok()?;
+    (file.is_file() && !super::fs::is_redirect(&file)).then_some(previous)
+}
+
+fn personal_host_root(root: PathBuf) -> PathBuf {
+    // Once a Host has state here (including a pause or revocation), it
+    // always wins. Never fall back on a permissions or I/O error.
+    if matches!(std::fs::symlink_metadata(root.join("host-service")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+        && let Some(previous) = previous_profile(&root)
+    {
+        return previous;
+    }
+    root
+}
+
+/// Read-only evidence for an earlier registration on the same desktop.
+pub fn previous_host_profile(current: &Path) -> Option<PathBuf> {
+    if isolated_host() || explicit_host_root().is_some() || current != imp::data_dir() {
+        return None;
+    }
+    previous_profile(current)
 }
 
 /// Per-user configuration directory.

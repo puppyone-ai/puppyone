@@ -115,26 +115,14 @@ pub enum HostStatusStreamEvent {
     },
 }
 
-fn host_platform() -> &'static str {
-    match std::env::consts::OS {
-        "macos" => "darwin",
-        "windows" => "win32",
-        _ => "linux",
-    }
-}
-
 fn identity_for_binding(binding: &Binding) -> DeviceIdentity {
     let dir = state_dir(&crate::platform::paths::host_data_dir());
-    DeviceIdentity::new(
-        dir.join("host-device-identity.json"),
-        Box::new(Keychain),
-        binding.environment.api(),
-    )
+    DeviceIdentity::personal(&dir, Box::new(Keychain), binding.environment.api())
 }
 
-/// Ensures this computer has a registered device identity for `binding` (once
-/// per account/deployment, even if it has not shared any folder yet) and signs
-/// caller-identity headers for `scope` + `target`.
+/// Sign caller headers for this account and deployment. Presence is
+/// registered by the Host. Only an explicit outgoing connection can also
+/// request a caller credential on an access-only installation.
 ///
 /// Once the Cloud has said this computer was removed from the account
 /// (`device_revoked`) or its sign-in was retired with it (`session_revoked`),
@@ -152,6 +140,14 @@ pub fn caller_headers_for_account(
         return Err(removed_error("session_revoked"));
     }
     let identity = identity_for_binding(binding);
+    if !matches!(scope, "ssh-certificate" | "tunnel" | "screen") {
+        let owner = identity
+            .existing_for(&binding.user)
+            .ok_or(AuthError::Unavailable)?;
+        return identity
+            .caller_proof_headers(&owner, scope, target)
+            .map_err(|_| AuthError::Unavailable);
+    }
     let refused: std::cell::RefCell<Option<AuthError>> = std::cell::RefCell::new(None);
     let owner = identity.register_for(&binding.user, false, |public_key| {
         let name = crate::platform::environment::hostname();
@@ -163,7 +159,7 @@ pub fn caller_headers_for_account(
             body: Some(json!({
                 "public_key": public_key,
                 "name": if name.trim().is_empty() { "PuppyOne".to_owned() } else { name },
-                "platform": host_platform(),
+                "platform": super::service::platform(),
             })),
         };
         let body = broker
@@ -882,6 +878,20 @@ impl RemoteStatusStore {
     pub fn mark_seen(&mut self, device_id: &str, session_id: &str) {
         self.unread
             .remove(&(device_id.to_lowercase(), session_id.to_owned()));
+    }
+
+    /// Late local identity discovery must also remove any early snapshot.
+    pub fn remove_device(&mut self, device: &str) -> bool {
+        let id = device.to_ascii_lowercase();
+        self.unread.retain(|(device, _)| device != &id);
+        if self
+            .active_session
+            .as_ref()
+            .is_some_and(|(device, _)| device == &id)
+        {
+            self.active_session = None;
+        }
+        self.devices.remove(&id).is_some()
     }
 
     pub fn clear(&mut self) {

@@ -98,3 +98,28 @@ fn canonical_user_path_and_process_cwd_never_emit_short_verbatim_prefix() {
         canonical_identity_key(dir.path().canonicalize().unwrap().as_path())
     );
 }
+
+#[test]
+fn one_host_root_preserves_the_entire_old_profile_until_a_primary_host_exists() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("default");
+    let old = temp.path().join(if cfg!(target_os = "linux") {
+        "puppyone-gpui-qubits"
+    } else {
+        "PuppyOne GPUI Qubits"
+    });
+    let service = old.join("host-service");
+    std::fs::create_dir_all(&service).unwrap();
+    assert_eq!(personal_host_root(root.clone()), root);
+    let record = service.join("host-device-identity.json");
+    std::fs::write(&record, "[]").unwrap();
+    assert_eq!(personal_host_root(root.clone()), old);
+    std::fs::create_dir_all(root.join("host-service")).unwrap();
+    assert_eq!(personal_host_root(root.clone()), root);
+    #[cfg(unix)]
+    {
+        std::fs::remove_file(&record).unwrap();
+        std::os::unix::fs::symlink("other.json", &record).unwrap();
+        assert_eq!(previous_profile(&root), None);
+    }
+}

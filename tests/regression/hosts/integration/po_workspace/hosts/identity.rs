@@ -196,3 +196,60 @@ fn lost_rotation_reply_reuses_the_verified_successor_and_keeps_the_machine() {
             .is_err()
     );
 }
+
+#[test]
+fn history_requires_both_local_keys_and_preserves_active_identity_and_grants() {
+    let dir = tempfile::tempdir().unwrap();
+    let old_file = dir.path().join("previous.json");
+    let file = dir.path().join("current.json");
+    let mut identity = DeviceIdentity::new(old_file.clone(), Box::<MemoryKeys>::default(), "api/");
+    let old = identity.register(ACCOUNT, |_| Ok(OTHER.into())).unwrap();
+    let saved = std::fs::read(&old_file).unwrap();
+    identity.file = file.clone();
+    identity.previous = Some(old_file.clone());
+    // A passive caller must not create another identity across roots.
+    assert!(identity.register_for(ACCOUNT, false, |_| panic!()).is_err());
+    let current = identity.register(ACCOUNT, |_| Ok(DEVICE.into())).unwrap();
+    let active = std::fs::read(&file).unwrap();
+    assert_eq!(identity.previous_registration(&current), Some(old.clone()));
+    assert_eq!(identity.existing_for(ACCOUNT), Some(current.clone()));
+    assert!(identity.sign(&old, "test").is_err());
+    assert_eq!(std::fs::read(&old_file).unwrap(), saved);
+    assert_eq!(std::fs::read(&file).unwrap(), active);
+
+    let records: Vec<Record> = serde_json::from_slice(&saved).unwrap();
+    let original = &records[0];
+    for change in [
+        "account",
+        "deployment",
+        "public key",
+        "revoked",
+        "same",
+        "ambiguous",
+    ] {
+        let mut other = original.clone();
+        match change {
+            "account" => other.account_id = OTHER.into(),
+            "deployment" => other.deployment = "staging".into(),
+            "public key" => other.public_key = "invalid".into(),
+            "revoked" => other.removed = true,
+            "same" => other.device_id = Some(DEVICE.to_ascii_uppercase()),
+            _ => {}
+        }
+        let mut rows = vec![other];
+        if change == "ambiguous" {
+            rows.push(original.clone());
+        }
+        std::fs::write(&old_file, serde_json::to_vec(&rows).unwrap()).unwrap();
+        assert!(
+            identity.previous_registration(&current).is_none(),
+            "{change}"
+        );
+    }
+    std::fs::write(&old_file, saved).unwrap();
+    identity.keys.delete(&original.key_item).unwrap();
+    assert!(identity.previous_registration(&current).is_none());
+    assert!(identity.sign(&current, "test").is_ok());
+    assert!(identity.forget(&current));
+    assert!(identity.register_for(ACCOUNT, false, |_| panic!()).is_err());
+}

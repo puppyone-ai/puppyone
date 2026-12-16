@@ -146,6 +146,8 @@ struct Services {
     home_pending: std::sync::atomic::AtomicBool,
     // Unlike active sharing, this is not resumed by the daemon on its own.
     presence: Mutex<Option<Owner>>,
+    // Bound to the exact current registration, never to a hostname.
+    previous: Mutex<Option<(Owner, Owner)>>,
     owner: Arc<Mutex<Option<Owner>>>,
     connector: Connector,
     authorities: Arc<CachedAuthorities>,
@@ -368,11 +370,17 @@ impl HostService {
     }
     fn build(self: &Arc<Self>, deployment: &str) -> Arc<Services> {
         let gateway = (self.gateways)(deployment);
-        let identity = Arc::new(DeviceIdentity::new(
-            self.dir.join("host-device-identity.json"),
-            (self.keys)(),
-            deployment,
-        ));
+        let identity = Arc::new(
+            if self.authority == super::access::AgentAuthority::PersonalOwner {
+                DeviceIdentity::personal(&self.dir, (self.keys)(), deployment)
+            } else {
+                DeviceIdentity::new(
+                    self.dir.join("host-device-identity.json"),
+                    (self.keys)(),
+                    deployment,
+                )
+            },
+        );
         let mut registry = Registry::new(self.dir.join("host-folder-registry.json"), deployment);
         if let Some(home) = &self.personal_home {
             registry = registry.with_home(home);
@@ -414,6 +422,7 @@ impl HostService {
             registry,
             home_pending: Default::default(),
             presence: Mutex::default(),
+            previous: Mutex::default(),
             owner: Arc::default(),
             connector,
             authorities: Arc::new(CachedAuthorities {
@@ -603,6 +612,11 @@ impl HostService {
         let registered = services
             .as_ref()
             .and_then(|s| s.presence.lock().unwrap().clone());
+        let previous = services.as_ref().and_then(|s| {
+            let proof = s.previous.lock().unwrap();
+            let (current, old) = proof.as_ref()?;
+            (Some(current) == registered.as_ref()).then(|| old.clone())
+        });
         let screen_mode = self.screen_available().then(|| {
             let owner = registered.as_ref().or(sharing.active.as_ref());
             match sharing
@@ -628,7 +642,7 @@ impl HostService {
                 .unwrap_or_default(),
             "paused": sharing.paused, "active": sharing.active, "deployment": sharing.deployment,
             "homePending": services.as_ref().is_some_and(|s| s.home_pending.load(std::sync::atomic::Ordering::Acquire)),
-            "registered": registered,
+            "registered": registered, "previousRegistration": previous,
             "supported": self.supported,
             "personalOwner": self.authority == super::access::AgentAuthority::PersonalOwner
                 && self.sharing_available() && self.supported.allows(super::protocol::Capability::Agent),
@@ -765,6 +779,11 @@ impl HostService {
         check()?;
         if owner.account_id != account {
             return Err("The sign-in changed.".into());
+        }
+        if previous.as_ref() != Some(&owner) {
+            let historical = services.identity.previous_registration(&owner);
+            check()?;
+            *services.previous.lock().unwrap() = historical.map(|old| (owner.clone(), old));
         }
         let mut retry = false;
         if offer_home && self.personal_home.is_some() {

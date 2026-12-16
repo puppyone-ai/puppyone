@@ -652,3 +652,33 @@ fn remote_status_store_reconciles_by_revision_keeps_offline_unknown_and_respects
     assert!(store.session("dev-a", "s1").is_none());
     assert!(!store.is_unread("dev-a", "s1"));
 }
+
+#[test]
+fn late_identity_resolution_drops_only_the_loopback_and_its_unread_status() {
+    let mut store = RemoteStatusStore::new();
+    for device in ["here", "away"] {
+        for (revision, state) in [
+            (1, RemoteSessionState::Running),
+            (2, RemoteSessionState::Finished),
+        ] {
+            store.apply_stream_event(
+                None,
+                HostStatusStreamEvent::Status {
+                    device_id: device.into(),
+                    folder_id: "folder".into(),
+                    session_id: "same-session".into(),
+                    state,
+                    generation: 1,
+                    revision,
+                    occurred_at: String::new(),
+                },
+            );
+        }
+        assert!(store.is_unread(device, "same-session"));
+    }
+    assert!(store.remove_device("HERE"));
+    assert!(!store.remove_device("here"));
+    assert!(!store.is_unread("here", "same-session"));
+    assert!(store.is_unread("away", "same-session"));
+    assert!(store.device("away").is_some());
+}

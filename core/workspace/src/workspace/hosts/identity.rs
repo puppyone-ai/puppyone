@@ -106,6 +106,7 @@ fn uuid(value: &str) -> bool {
 
 pub struct DeviceIdentity {
     file: PathBuf,
+    previous: Option<PathBuf>,
     keys: Box<dyn KeyStore>,
     deployment: String,
     serial: Mutex<()>,
@@ -114,11 +115,57 @@ impl DeviceIdentity {
     pub fn new(file: PathBuf, keys: Box<dyn KeyStore>, deployment: &str) -> Self {
         Self {
             file,
+            previous: None,
             keys,
             deployment: deployment.trim_end_matches('/').to_owned(),
             serial: Mutex::new(()),
         }
     }
+    /// Discovery and caller proofs must use the same personal identity.
+    /// Explicit roots, headless enrollments and disposable profiles stay isolated.
+    pub(super) fn personal(dir: &Path, keys: Box<dyn KeyStore>, deployment: &str) -> Self {
+        let file = "host-device-identity.json";
+        let mut identity = Self::new(dir.join(file), keys, deployment);
+        identity.previous = dir
+            .parent()
+            .filter(|root| super::process::state_dir(root) == dir)
+            .and_then(crate::platform::paths::previous_host_profile)
+            .map(|root| super::process::state_dir(&root).join(file));
+        identity
+    }
+
+    /// A previous registration is evidence only for excluding a loopback.
+    /// It must never supply a route, an active credential or a folder grant.
+    pub(super) fn previous_registration(&self, current: &Owner) -> Option<Owner> {
+        let path = self.previous.as_ref()?;
+        let records = Self::records(path).ok()?;
+        let mut matches = records
+            .iter()
+            .filter(|r| r.deployment == self.deployment && r.account_id == current.account_id);
+        let old = matches.next()?;
+        let device = old.device_id.as_deref()?;
+        if matches.next().is_some()
+            || old.removed
+            || old.pending.is_some()
+            || !uuid(device)
+            || device.eq_ignore_ascii_case(&current.device_id)
+            || !old
+                .key_item
+                .starts_with(&format!("{}|{}|", self.deployment, current.account_id))
+        {
+            return None;
+        }
+        let primary_key = self.key(current).ok()?;
+        let previous_key = self.read_key(&old.key_item, &old.public_key).ok()?;
+        if primary_key.public_key() == previous_key.public_key() {
+            return None;
+        }
+        Some(Owner {
+            account_id: current.account_id.clone(),
+            device_id: device.to_ascii_lowercase(),
+        })
+    }
+
     /// App and Host are different processes. Lock a stable sibling because
     /// the identity file itself is atomically replaced on each update.
     fn writer(&self) -> Result<std::fs::File, String> {
@@ -136,7 +183,10 @@ impl DeviceIdentity {
         Ok(lock)
     }
     fn load(&self) -> Result<Vec<Record>, String> {
-        match std::fs::read(&self.file) {
+        Self::records(&self.file)
+    }
+    fn records(file: &Path) -> Result<Vec<Record>, String> {
+        match std::fs::read(file) {
             Ok(bytes) => {
                 let records: Vec<Record> =
                     serde_json::from_slice(&bytes).map_err(|_| "Invalid device identities.")?;
@@ -161,7 +211,7 @@ impl DeviceIdentity {
             return None;
         }
         self.load().ok()?.into_iter().find_map(|r| {
-            (r.deployment == self.deployment && r.account_id == account)
+            (!r.removed && r.deployment == self.deployment && r.account_id == account)
                 .then_some(r.device_id)
                 .flatten()
                 .filter(|d| uuid(d))
@@ -205,6 +255,17 @@ impl DeviceIdentity {
         let _writer = self.writer()?;
         let mut records = self.load()?;
         let mine = |r: &Record| r.deployment == self.deployment && r.account_id == account;
+        // Two populated profiles can contain different accounts. An absent
+        // current record must not silently replace an older grant or tombstone.
+        if !explicit
+            && !records.iter().any(mine)
+            && let Some(path) = &self.previous
+            && Self::records(path)?.iter().any(mine)
+        {
+            return Err(
+                "Previous Host registration found. Confirm sharing on this computer.".into(),
+            );
+        }
         if records.iter().any(|r| mine(r) && r.removed) {
             if !explicit {
                 return Err(
