@@ -259,6 +259,7 @@ impl ContextDrawer {
         let can_install_screen =
             hosted && self.context.cloud_screen.read(cx).can_install_screen(cx);
         let installing_screen = hosted && self.context.cloud_screen.read(cx).is_installing_screen();
+        let show_hidden_files = self.preferences.read(cx).state.files.show_hidden_files;
         let host = cx.weak_entity();
         let history_title = history_label.clone();
         let actions_menu = PopoverMenu::new("inspector-computer-more-menu")
@@ -318,6 +319,21 @@ impl ContextDrawer {
                             }),
                     );
                 }
+                menu = menu.item({
+                    let host = host.clone();
+                    MenuItem::new(tr("settings.files.showHidden"))
+                        .selector("inspector-menu-show-hidden")
+                        .icon("eye")
+                        .checked(show_hidden_files)
+                        .on_click(move |_, cx| {
+                            let _ = host.update(cx, |s, cx| {
+                                s.actions_menu_open = false;
+                                s.preferences.update(cx, |p, cx| {
+                                    p.change(|p| p.files.show_hidden_files = !show_hidden_files, cx)
+                                });
+                            });
+                        })
+                });
                 menu = menu.separator();
                 let open_history = {
                     let host = host.clone();

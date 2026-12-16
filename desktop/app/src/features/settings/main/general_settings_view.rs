@@ -8,7 +8,7 @@ use crate::{
     theme::{self, Theme},
     ui::components::{
         Button, ButtonVariant, Icon, Select, SelectOption, SettingRow, SettingsList,
-        SettingsSection, Switch,
+        SettingsSection, SettingsSubsection, Switch,
     },
 };
 use gpui::{prelude::*, *};
@@ -142,6 +142,11 @@ impl SettingsWorkspaceSurface {
                     .child(SettingRow::new(tr("settings.general.version")).control(version_value))
                     .child(auto_download)
                     .children(updates),
+            )
+            .child(
+                SettingsSubsection::new()
+                    .title(tr(Page::Privacy.title()))
+                    .child(self.privacy_row(t, cx)),
             )
             .into_any_element()
     }

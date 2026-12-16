@@ -106,29 +106,30 @@ fn account_follows_the_build_without_a_scope() {
     // No account in this build: the foot is empty.
     assert!(foot(Visibility::default()).items.is_empty());
 }
-/// Agents first and untitled, then Computers, App, and Files & Git with
-/// the open project's pages; an empty group is left out.
+/// Agents first and untitled, then Computers and App; Privacy lives on
+/// General, Typography lives on Appearance, Integrations is hidden, and
+/// Files & Git shows only in IDE view (`ide_view`).
 #[test]
-fn the_directory_puts_agents_first_and_files_and_git_last() {
-    let none = Visibility::default();
-    assert!(!available(Page::Git, none));
-    assert!(!available(Page::OtherAppImports, none));
-    assert!(!available(Page::OtherComputers, none));
-    assert!(
-        available(Page::Files, none),
-        "Files is the app's, not the project's"
-    );
-    assert_eq!(
-        headings(none),
-        [
-            None,
-            Some("settings.nav.app"),
-            Some("settings.nav.filesGit")
-        ]
-    );
-    let all = Visibility {
+fn the_directory_puts_agents_first_and_scopes_files_and_git_to_ide_view() {
+    let ade = Visibility::default();
+    assert!(!available(Page::Git, ade));
+    assert!(!available(Page::Files, ade));
+    assert!(!available(Page::CreateNew, ade));
+    assert!(!available(Page::Project, ade));
+    assert!(!available(Page::Host, ade));
+    assert!(!available(Page::Privacy, ade));
+    assert!(!available(Page::Typography, ade));
+    assert!(!available(Page::Integrations, ade));
+    assert!(!available(Page::OtherAppImports, ade));
+    assert!(!available(Page::OtherComputers, ade));
+    assert_eq!(fallback(Page::Privacy, ade), Page::General);
+    assert_eq!(fallback(Page::Typography, ade), Page::Appearance);
+    assert_eq!(headings(ade), [None, Some("settings.nav.app")]);
+
+    let ade_all = Visibility {
+        ide_view: false,
         local_workspace: true,
-        other_app_imports: true,
+        other_app_imports: false,
         host_devices: true,
         cloud_enabled: true,
         payments_enabled: true,
@@ -136,37 +137,49 @@ fn the_directory_puts_agents_first_and_files_and_git_last() {
         scope: Some(Scope::Team { owner: true }),
         cloud_computer_available: true,
     };
-    let groups = groups(all);
+    let ade_groups = groups(ade_all);
     assert_eq!(
-        groups.iter().map(|g| g.key).collect::<Vec<_>>(),
+        ade_groups.iter().map(|g| g.key).collect::<Vec<_>>(),
         [
             None,
             Some("settings.nav.computers"),
             Some("settings.nav.app"),
-            Some("settings.nav.filesGit")
         ]
     );
     assert_eq!(
-        pages(&groups[0].items),
+        pages(&ade_groups[0].items),
         [Page::LocalAgents, Page::ModelConnections]
     );
     assert_eq!(
-        pages(&groups[1].items),
+        pages(&ade_groups[1].items),
         [Page::OtherComputers, Page::CloudComputer]
     );
     assert_eq!(
-        pages(&groups[2].items),
+        pages(&ade_groups[2].items),
+        [Page::General, Page::Appearance, Page::Experimental]
+    );
+
+    let ide_all = Visibility {
+        ide_view: true,
+        other_app_imports: true,
+        ..ade_all
+    };
+    let ide_groups = groups(ide_all);
+    assert_eq!(
+        ide_groups.iter().map(|g| g.key).collect::<Vec<_>>(),
         [
-            Page::General,
-            Page::Appearance,
-            Page::Typography,
-            Page::Privacy,
-            Page::Experimental,
-            Page::Integrations,
+            None,
+            Some("settings.nav.computers"),
+            Some("settings.nav.app"),
+            Some("settings.nav.filesGit"),
         ]
     );
     assert_eq!(
-        pages(&groups[3].items),
+        pages(&ide_groups[2].items),
+        [Page::General, Page::Appearance, Page::Experimental]
+    );
+    assert_eq!(
+        pages(&ide_groups[3].items),
         [
             Page::CreateNew,
             Page::Files,
