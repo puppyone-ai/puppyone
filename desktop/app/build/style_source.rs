@@ -10,6 +10,7 @@ pub fn generate(dir: &Path, id: &str) -> Result<String, String> {
     let mut modules = String::new();
     let mut build = String::new();
     let mut live = String::new();
+    let mut board = String::new();
     let mut init = String::new();
     let mut next = 0usize;
     let mut pending = vec![dir.to_owned()];
@@ -42,7 +43,10 @@ pub fn generate(dir: &Path, id: &str) -> Result<String, String> {
             }
             let (area, file) = name.rsplit_once('/').unwrap_or(("", &name));
             if !areas::AREAS.contains(&area)
-                && !matches!(file, "visuals.rs" | "theme.rs" | "main.rs" | "native.rs")
+                && !matches!(
+                    file,
+                    "canvas.rs" | "visuals.rs" | "theme.rs" | "main.rs" | "native.rs"
+                )
             {
                 continue;
             }
@@ -53,7 +57,11 @@ pub fn generate(dir: &Path, id: &str) -> Result<String, String> {
             next += 1;
             let m = format!("part_{next}");
             modules.push_str(&format!("#[path={path:?}] mod {m};\n"));
-            if name == "visuals.rs" {
+            if name == "canvas.rs" {
+                board = format!(
+                    "b.theme.get_or_insert_with(Default::default).apply_swatches(if po_ui_templates::is_dark() {{ {m}::DARK }} else {{ {m}::LIGHT }})?;"
+                );
+            } else if name == "visuals.rs" {
                 init.push_str(&format!("s.visuals=Some({m}::visuals);\n"));
             } else if name == "native.rs" {
                 init.push_str(&format!(
@@ -95,6 +103,7 @@ pub fn generate(dir: &Path, id: &str) -> Result<String, String> {
         let mut s=po_ui_templates::native::Style::new({id:?}, |b| {{
             let _=&b;
             {build}
+            {board}
             Ok(())
         }});
         {init}

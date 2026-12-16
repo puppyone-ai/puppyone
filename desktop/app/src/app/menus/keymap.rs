@@ -22,6 +22,16 @@ pub fn bind_keys_for_conventions(
     cx: &mut App,
 ) {
     crate::app::home::import_sources::bind_keys(cx);
+    let shortcut = if conventions.has_macos_app_visibility_shortcuts {
+        "ctrl-cmd-e"
+    } else {
+        "ctrl-alt-e"
+    };
+    cx.bind_keys([KeyBinding::new(
+        shortcut,
+        crate::features::sub_theme_catalog::OpenCreative,
+        None,
+    )]);
     cx.bind_keys([
         KeyBinding::new("secondary-,", OpenSettings, None),
         KeyBinding::new("secondary-alt-shift-0", RestoreOfficialTemplate, None),
@@ -73,7 +83,18 @@ pub fn on_app_actions(cx: &mut App) {
     cx.on_action(|_: &HideOtherApps, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAllApps, cx| cx.unhide_other_apps());
     use crate::features::sub_theme_catalog::{self, OpenThemesFolder, SelectSubTheme};
+    use crate::features::{
+        sub_theme_catalog::{NewCreative, OpenCreative, WearStyle},
+        ui_templates::creative,
+    };
     use crate::ui::appearance::ActiveAppearance as _;
+    cx.on_action(|_: &OpenCreative, cx| open_creative(false, cx));
+    cx.on_action(|_: &NewCreative, cx| open_creative(true, cx));
+    cx.on_action(|a: &WearStyle, cx| {
+        if let Some(prefs) = crate::app::windows::preferences(cx) {
+            creative::wear(&a.id, &prefs, cx);
+        }
+    });
     cx.on_action(|_: &OpenThemesFolder, cx| sub_theme_catalog::open_directory(cx));
     cx.on_action(|action: &SelectSubTheme, cx| {
         let Some(store) = crate::app::windows::preferences(cx) else {
@@ -81,5 +102,25 @@ pub fn on_app_actions(cx: &mut App) {
         };
         let (dark, id) = (cx.is_dark(), action.id.clone());
         store.update(cx, |p, cx| p.change(|p| p.sub_theme_ids.set(dark, id), cx));
+    });
+}
+
+fn open_creative(fresh: bool, cx: &mut App) {
+    cx.defer(move |cx| {
+        if let Some(prefs) = crate::app::windows::preferences(cx) {
+            let height = cx
+                .primary_display()
+                .map(|d| d.bounds().size.height - px(95.))
+                .unwrap_or(px(780.))
+                .clamp(px(505.), px(780.));
+            let bounds = Bounds::centered(None, size(px(460.), height), cx);
+            let mut options = crate::app::windows::window_options(bounds, true);
+            options.kind = WindowKind::Floating;
+            options.window_min_size = Some(size(px(380.), px(505.)));
+            if let Some(bar) = &mut options.titlebar {
+                bar.title = Some(crate::localization::t("creative.title").into());
+            }
+            crate::features::ui_templates::creative::open(prefs, fresh, options, cx);
+        }
     });
 }

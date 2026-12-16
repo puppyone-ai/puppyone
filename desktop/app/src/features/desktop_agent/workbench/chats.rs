@@ -496,6 +496,26 @@ impl AgentChats {
             .with_commit_close(Some(local_commit_close(close_client))))
     }
 
+    /// Dedicated window, no project tab and no entry in the user's session library.
+    pub(crate) fn creative_chat(
+        &mut self,
+        root: &Path,
+        runtime: Option<&str>,
+        session: Option<String>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Result<UnifiedChatItem, String> {
+        if let Some(runtime) = runtime {
+            return self.prepare(root, runtime, session, window, cx);
+        }
+        // With no prior selection the ordinary discovery/routing flow picks an
+        // available provider. Avoid binding a new user to an uninstalled CLI.
+        let client = self.new_panel_client(root, cx)?;
+        let panel = self.panel_for(root, client.clone(), window, cx);
+        Ok(UnifiedChatItem::new(panel, root.to_owned())
+            .with_commit_close(Some(local_commit_close(client))))
+    }
+
     /// Keeps a new chat for `runtime_id` in `root` prepared ahead of its
     /// first prompt; one for another Agent or folder is released first.
     pub fn reserve(&mut self, root: &Path, runtime_id: &str, window: &mut Window, cx: &mut App) {

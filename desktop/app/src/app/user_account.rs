@@ -28,8 +28,7 @@ pub(in crate::app) enum UserAccountState {
 
 /// Resolves the current user account state for any view shell.
 pub(in crate::app) fn state(cx: &App) -> UserAccountState {
-    let available =
-        flags::account_available(cx) && auth::status(cx) != Some(Status::Restoring);
+    let available = flags::account_available(cx) && auth::status(cx) != Some(Status::Restoring);
     if !available {
         return UserAccountState::Unavailable;
     }
@@ -83,6 +82,12 @@ pub(in crate::app) fn fill_account_menu(
         .separator()
         .items([
             MenuItem::new(tr("settings.sidebar.account")).on_click(on_account),
+            MenuItem::new(tr("creative.title")).on_click(|window, cx| {
+                window.dispatch_action(
+                    Box::new(crate::features::sub_theme_catalog::OpenCreative),
+                    cx,
+                )
+            }),
             MenuItem::new(tr("shell.navigation.settings")).on_click(on_settings),
         ])
         .separator()

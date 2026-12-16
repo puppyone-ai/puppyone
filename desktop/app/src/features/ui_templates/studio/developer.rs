@@ -54,6 +54,7 @@ pub(super) fn unpack(resources: &Path, cache: &Path) -> Result<PathBuf, String> 
 pub(super) struct Window {
     process: Option<(Child, tempfile::TempDir)>,
     ready: bool,
+    pub sample: Option<super::super::creative::Sample>,
 }
 
 impl Drop for Window {
@@ -166,6 +167,7 @@ pub(super) fn start(
     let mut running = Window {
         process: Some((child, temp)),
         ready: false,
+        sample: None,
     };
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
@@ -187,6 +189,9 @@ pub(super) fn start(
     if folder.signature()? != before {
         return Ok(None);
     }
+    running.sample = bounded_read(&ready, 640)
+        .ok()
+        .and_then(|bytes| super::super::creative::Sample::decode(&bytes));
     running.ready = true;
     Ok(Some(running))
 }

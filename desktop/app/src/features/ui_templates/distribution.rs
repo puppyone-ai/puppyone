@@ -2,7 +2,6 @@
 //! Reading the catalog never compiles or executes the editable Rust.
 #[cfg(test)]
 use super::presets;
-#[cfg(test)]
 use std::io::Read;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -97,7 +96,7 @@ fn split(path: &Path) -> Option<(&str, &Path)> {
     (valid(id) && !rest.as_os_str().is_empty()).then_some((id, rest))
 }
 
-fn directory(path: &Path) -> io::Result<()> {
+pub(super) fn directory(path: &Path) -> io::Result<()> {
     fs::create_dir_all(path)?;
     if !path.symlink_metadata()?.is_dir() {
         return Err(io::Error::other(format!(
@@ -125,8 +124,7 @@ pub(super) fn names(root: &Path) -> BTreeSet<String> {
 
 // Refuse links and oversized trees during migration and update checks.
 // Unknown files count as local edits, including files ignored by the compiler.
-#[cfg(test)]
-fn snapshot(root: &Path) -> io::Result<Files> {
+pub(super) fn snapshot(root: &Path) -> io::Result<Files> {
     let mut pending = vec![PathBuf::new()];
     let mut files = Files::new();
     let mut left = 16 * 1024 * 1024u64;
@@ -180,8 +178,7 @@ fn fingerprint(source: &Files, package: &Files) -> String {
     hash.finalize().to_hex().to_string()
 }
 
-#[cfg(test)]
-fn stage(parent: &Path, files: &Files) -> io::Result<tempfile::TempDir> {
+pub(super) fn stage(parent: &Path, files: &Files) -> io::Result<tempfile::TempDir> {
     let tmp = tempfile::tempdir_in(parent)?;
     for (name, data) in files {
         let path = tmp.path().join(name);
@@ -297,17 +294,12 @@ fn setup(root: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Restore just the selected editable source. Official functions remain immutable.
-pub(super) fn restore_source(root: &Path, id: &str) -> io::Result<()> {
-    if !valid(id) || !env!("PUPPYONE_BUNDLED_STYLES").split(',').any(|v| v == id) {
-        return Err(io::Error::other("No bundled original"));
+/// Copy the trusted reference even if the user's editable sample has diverged.
+pub(super) fn original(styles: &Path, id: &str) -> io::Result<tempfile::TempDir> {
+    if !super::TemplateStore::bundled_ids().any(|v| v == id) {
+        return Err(io::Error::other("Unknown built-in style"));
     }
-    directory(root)?;
-    let styles = root.join("styles");
-    directory(&styles)?;
-    let backups = root.join("backups");
-    directory(&backups)?;
-    let stage = tempfile::tempdir_in(&styles)?;
+    let stage = tempfile::tempdir_in(styles)?;
     let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(KIT));
     let prefix = Path::new("styles").join(id);
     for entry in archive.entries()? {
@@ -327,6 +319,20 @@ pub(super) fn restore_source(root: &Path, id: &str) -> io::Result<()> {
         stage.path().join("AGENTS.md"),
         include_bytes!("studio/author-guide.md"),
     )?;
+    Ok(stage)
+}
+
+/// Restore just the selected editable source. Official functions remain immutable.
+pub(super) fn restore_source(root: &Path, id: &str) -> io::Result<()> {
+    if !valid(id) || !env!("PUPPYONE_BUNDLED_STYLES").split(',').any(|v| v == id) {
+        return Err(io::Error::other("No bundled original"));
+    }
+    directory(root)?;
+    let styles = root.join("styles");
+    directory(&styles)?;
+    let backups = root.join("backups");
+    directory(&backups)?;
+    let stage = original(&styles, id)?;
     let source = styles.join(id);
     let mut saved = None;
     if exists(&source) {

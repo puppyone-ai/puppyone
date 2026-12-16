@@ -248,12 +248,7 @@ fn preview_picture(image: std::sync::Arc<RenderImage>, height: f32, t: Theme) ->
 /// Fallback for custom packages that supply a raw wallpaper texture without a
 /// rendered preview screenshot: paint the wallpaper with a translucent
 /// miniature ADE workspace overlay so the card never looks like an empty tile.
-fn wallpaper_picture(
-    image: std::sync::Arc<RenderImage>,
-    height: f32,
-    dark: bool,
-    t: Theme,
-) -> Div {
+fn wallpaper_picture(image: std::sync::Arc<RenderImage>, height: f32, dark: bool, t: Theme) -> Div {
     let base = theme::pack_theme(theme::DEFAULT_PACK, dark);
     let scrim = if dark {
         theme::alpha(base.canvas, 0.42)
@@ -551,7 +546,14 @@ impl SettingsWorkspaceSurface {
             let reset = templates.clone();
             choice_card(
                 format!("style-{}", style.id),
-                Caption::new(display_name(&style.id)).tag(tag),
+                Caption::new(
+                    templates
+                        .read(cx)
+                        .creative_name(&style.id)
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| display_name(&style.id)),
+                )
+                .tag(tag),
                 selected.as_deref() == Some(style.id.as_str()),
                 None,
                 picture,
@@ -595,7 +597,6 @@ impl SettingsWorkspaceSurface {
             }))
         });
 
-        let add = templates.clone();
         let new_style = choice_card(
             "style-new",
             Caption::new(tr("settings.appearance.style.new")),
@@ -606,9 +607,9 @@ impl SettingsWorkspaceSurface {
                 .child(Icon::new("plus").with_size(px(26.)).color(t.accent)),
             t,
         )
-        .on_click(cx.listener(move |surface, _, _, cx| {
+        .on_click(cx.listener(move |surface, _, window, cx| {
             surface.styles_expanded = false;
-            add.update(cx, |store, cx| store.new_style(cx));
+            window.dispatch_action(Box::new(sub_theme_catalog::NewCreative), cx);
             cx.notify();
         }));
 
@@ -658,17 +659,18 @@ impl SettingsWorkspaceSurface {
             .child(grid)
             .children(missing)
             .children(problem)
-            .child(self.template_settings(cx))
+            .when(!ui_templates::developer_mode(), |el| {
+                el.child(self.creative_settings(cx))
+            })
+            .when(
+                ui_templates::developer_mode() || self.style_tools_expanded,
+                |el| el.child(self.template_settings(cx)),
+            )
             .children(variants)
     }
 
     /// Standalone Colors subsection for IDE View (where ADE's Style picker is hidden).
-    pub(super) fn ide_colors(
-        &self,
-        state: &Preferences,
-        t: Theme,
-        cx: &App,
-    ) -> SettingsSubsection {
+    pub(super) fn ide_colors(&self, state: &Preferences, t: Theme, cx: &App) -> SettingsSubsection {
         let dark = cx.is_dark();
         let pack = sub_theme_catalog::effective(state.sub_theme_ids.get(dark));
         SettingsSubsection::new()

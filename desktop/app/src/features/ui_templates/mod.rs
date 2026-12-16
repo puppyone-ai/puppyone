@@ -14,6 +14,7 @@ use std::{
 mod integration_tests;
 #[cfg(test)]
 pub(crate) use integration_tests::{afterglow_skin, install_afterglow, soda_skin, studio_skin};
+pub(crate) mod creative;
 mod distribution;
 #[cfg(test)]
 #[path = "../../../../../tests/regression/ui/integration/po_app/ui_templates/legacy.rs"]
@@ -114,6 +115,7 @@ struct Catalog {
 #[derive(Default)]
 pub struct TemplateStore {
     catalog: Catalog,
+    creative: creative::Library,
     sources: std::collections::BTreeSet<String>,
     author: Option<String>,
     dark: bool,
@@ -180,6 +182,9 @@ pub(crate) fn selected_theme(prefs: &Preferences, cx: &App) -> Option<String> {
         return None;
     }
     let store = cx.try_global::<Handle>()?.0.read(cx);
+    if let Some(family) = &store.creative.preview {
+        return Some(family.id.clone());
+    }
     let id = store.workbench_choice(prefs.experimental.workbench_template.as_deref())?;
     store
         .catalog
@@ -246,6 +251,7 @@ impl TemplateStore {
             .bundles
             .values()
             .filter_map(|b| b.family.clone())
+            .chain(self.creative.preview.clone())
             .collect();
         crate::theme::set_installed(families);
     }
@@ -351,12 +357,21 @@ impl TemplateStore {
             let result = cx
                 .background_spawn(async move {
                     distribution::prepare_sources(&root)?;
-                    Ok::<_, std::io::Error>(distribution::names(&root.join("styles")))
+                    Ok::<_, std::io::Error>((
+                        distribution::names(&root.join("styles")),
+                        creative::read_saved(&root),
+                    ))
                 })
                 .await;
             let _ = this.update(cx, |store, cx| {
                 match result {
-                    Ok(ids) => store.sources.extend(ids),
+                    Ok((ids, styles)) => {
+                        store.sources.extend(ids);
+                        for item in styles {
+                            store.keep_creative(item);
+                        }
+                        store.register_themes();
+                    }
                     Err(e) => store.error = Some(e.to_string()),
                 }
                 cx.notify();

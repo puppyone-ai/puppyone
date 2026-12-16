@@ -379,7 +379,30 @@ pub(crate) fn run() {
             })
             .detach();
         }
-        if !launched {
+        #[cfg(feature = "dev-capture")]
+        let creative_capture =
+            background && std::env::var_os("PUPPYONE_CAPTURE_CREATIVE").is_some();
+        #[cfg(not(feature = "dev-capture"))]
+        let creative_capture = false;
+        #[cfg(feature = "dev-capture")]
+        if creative_capture {
+            if let Ok(code) = std::env::var("PUPPYONE_CAPTURE_LOCALE") {
+                crate::localization::set_current(crate::localization::resolve_preference(
+                    &code,
+                    &[],
+                ));
+            }
+            crate::ui::appearance::Appearance::default()
+                .with_dark(std::env::var("PUPPYONE_THEME").as_deref() != Ok("light"))
+                .apply(None, cx);
+            let prefs = cx.new(|_| features::settings::PreferencesStore::memory());
+            let bounds =
+                gpui::Bounds::centered(None, gpui::size(gpui::px(460.), gpui::px(780.)), cx);
+            let mut options = app::windows::window_options(bounds, false);
+            options.focus = false;
+            features::ui_templates::creative::open(prefs, false, options, cx);
+        }
+        if !launched && !creative_capture {
             let mut options = app::windows::window_options(bounds, !background);
             if background {
                 options.focus = false;
@@ -399,9 +422,14 @@ pub(crate) fn run() {
             let _ = window;
             if developer {
                 let _ = window.update(cx, |_, window, _| {
-                    window.on_next_frame(|_, _| {
+                    window.on_next_frame(|_, cx| {
                         if let Some(path) = std::env::var_os("PUPPYONE_NATIVE_READY") {
-                            let _ = std::fs::write(path, b"ready");
+                            let path = std::path::PathBuf::from(path);
+                            let pending = path.with_extension("pending");
+                            let bytes = features::ui_templates::creative::first_frame(cx);
+                            if std::fs::write(&pending, bytes).is_ok() {
+                                let _ = std::fs::rename(pending, path);
+                            }
                         }
                     });
                     window.refresh();

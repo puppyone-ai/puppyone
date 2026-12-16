@@ -45,6 +45,7 @@ pub(super) struct Studio {
     trial: Option<workspace::Trial>,
     error: Option<String>,
     session: Option<Session>,
+    pub(super) sample: Option<(blake3::Hash, super::creative::Sample)>,
 }
 impl Studio {
     pub(super) fn previewing(&self) -> bool {
@@ -53,6 +54,7 @@ impl Studio {
 }
 struct Session {
     cancel: Arc<AtomicBool>,
+    frozen: Arc<AtomicBool>,
     _job: Task<()>,
 }
 impl Drop for Session {
@@ -107,45 +109,6 @@ impl TemplateStore {
         }
         self.stop_preview(cx);
         self.author = id;
-        cx.notify();
-    }
-
-    pub(crate) fn new_style(&mut self, cx: &mut Context<Self>) {
-        self.stop_preview(cx);
-        let task = cx.background_spawn(async move {
-            for n in 1..=1000 {
-                let id = if n == 1 {
-                    "my-style".into()
-                } else {
-                    format!("my-style-{n}")
-                };
-                let w = Workspace::current(&id);
-                if w.source().symlink_metadata().is_err() && w.output().symlink_metadata().is_err()
-                {
-                    w.create()?;
-                    return Ok(id);
-                }
-            }
-            Err("Too many styles".to_string())
-        });
-        self.studio.status = Status::Preparing;
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |store, cx| {
-                match result {
-                    Ok(id) => {
-                        store.sources.insert(id.clone());
-                        store.select_author(Some(id), cx);
-                    }
-                    Err(error) => {
-                        store.studio.error = Some(error);
-                        store.studio.status = Status::Failed;
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
         cx.notify();
     }
 
@@ -232,6 +195,13 @@ impl TemplateStore {
         .detach();
     }
 
+    /// Saving keeps an approved, visible instance open. The session ends its
+    /// file watch immediately. Future edits require a new grant.
+    pub(super) fn finish_creative(&self) {
+        if let Some(session) = &self.studio.session {
+            session.frozen.store(true, Ordering::Release);
+        }
+    }
     pub(crate) fn stop_preview(&mut self, cx: &mut Context<Self>) {
         if let Some(base) = self.studio.base.take() {
             self.catalog = base;
@@ -246,6 +216,7 @@ impl TemplateStore {
             return;
         }
         let cancel = Arc::new(AtomicBool::new(false));
+        let frozen = Arc::new(AtomicBool::new(false));
         let flag = cancel.clone();
         let job = cx.spawn(async move |this, cx| {
             let result = cx
@@ -270,7 +241,11 @@ impl TemplateStore {
         });
         self.studio = Studio {
             status: Status::Installing,
-            session: Some(Session { cancel, _job: job }),
+            session: Some(Session {
+                cancel,
+                frozen,
+                _job: job,
+            }),
             ..Default::default()
         };
         cx.notify();
@@ -287,6 +262,8 @@ impl TemplateStore {
             return;
         }
         let cancel = Arc::new(AtomicBool::new(false));
+        let frozen = Arc::new(AtomicBool::new(false));
+        let keep_window = frozen.clone();
         let flag = cancel.clone();
         let job = cx.spawn(async move |this, cx| {
             let init = folder.clone();
@@ -329,6 +306,12 @@ impl TemplateStore {
                     });
                     return;
                 }
+                if keep_window.load(Ordering::Acquire) {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(550))
+                        .await;
+                    continue;
+                }
                 let src = folder.clone();
                 let result = cx.background_spawn(async move { src.signature() }).await;
                 // Wait for two matching scans so multi-file saves build once.
@@ -336,6 +319,7 @@ impl TemplateStore {
                     pending = Some(result);
                 } else if previous.as_ref() != Some(&result) {
                     previous = Some(result.clone());
+                    let signature = result.as_ref().ok().copied();
                     let outcome = match result {
                         Err(e) => Err(e),
                         Ok(digest) => {
@@ -367,6 +351,7 @@ impl TemplateStore {
                         .update(cx, |store, cx| {
                             match outcome {
                                 Ok(Some(next)) => {
+                                    store.studio.sample = signature.zip(next.sample.clone());
                                     window = Some(next);
                                     store.studio.status = Status::Live;
                                     store.studio.error = None;
@@ -391,7 +376,11 @@ impl TemplateStore {
         });
         self.studio = Studio {
             status: Status::Preparing,
-            session: Some(Session { cancel, _job: job }),
+            session: Some(Session {
+                cancel,
+                frozen,
+                _job: job,
+            }),
             ..Default::default()
         };
         cx.notify();

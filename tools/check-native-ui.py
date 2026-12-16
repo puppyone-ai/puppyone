@@ -94,6 +94,14 @@ def check(binary, output, profile):
     entry = draft / 'native.rs'
     entry.write_text(BANNER)
     capture('single-file', 'my-style')
+    picker = draft / 'canvas.rs'
+    picker.write_text('use po_ui_templates::theme::Swatches;\n'
+                      'pub const LIGHT: Swatches = [Some(0xfff0faff), None, None, None, None, None];\n'
+                      'pub const DARK: Swatches = [Some(0x240038ff), None, None, None, None, None];\n')
+    capture('creative-swatches', 'my-style')
+    if (output / 'creative-swatches.png').read_bytes() == (output / 'single-file.png').read_bytes():
+        raise RuntimeError('Creative colour override did not affect the rendered native window')
+    picker.unlink()
     # Default was deliberately pre-populated above and must remain untouched.
     guide = (styles / 'board/AGENTS.md').read_text()
     entry.write_text(guide.split(chr(96) * 3 + 'rust', 1)[1].split(chr(96) * 3, 1)[0])

@@ -131,6 +131,7 @@ pub struct UnifiedChatConversation {
     loading_reveal_ready: bool,
     // Presentation only. The port remains bound to the grant, never this label.
     place_prompt: Option<String>,
+    creative: bool,
     before_submit: Option<BeforeSubmitHook>,
     pub(in crate::features::chat_session) draft_runtime_override: Option<DraftRuntimeOverride>,
     /// What the chat keeps beside its session and the work it drives for it.
@@ -273,6 +274,7 @@ impl UnifiedChatConversation {
             loading_reveal_task: None,
             loading_reveal_ready: false,
             place_prompt: None,
+            creative: false,
             before_submit: None,
             draft_runtime_override: None,
             setup: ChatSetup {
@@ -380,6 +382,13 @@ impl UnifiedChatConversation {
     ) {
         self.composer
             .update(cx, |c, cx| c.set_custom_picker(picker, cx));
+    }
+
+    /// The small Creative Mode window already has a board above the conversation.
+    pub(crate) fn present_creative(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.creative = true;
+        self.place_prompt = Some(crate::localization::t("creative.prompt").to_string());
+        self.set_presentation(true, true, window, cx);
     }
 
     pub fn set_before_submit_hook(&mut self, hook: Option<BeforeSubmitHook>) {
@@ -525,7 +534,7 @@ impl Render for UnifiedChatConversation {
                 .overflow_hidden()
                 .into_any_element()
         });
-        let empty = chat.view.show_ready_empty_state.then(|| {
+        let empty = (chat.view.show_ready_empty_state && !self.creative).then(|| {
             use po_ui_templates::surface::{Region, Slot};
             let mut empty = div().debug_selector(|| "agent-empty-state".into());
             if let Some(node) = self.skin.root(Region::Layout).find(Slot::EmptyState) {

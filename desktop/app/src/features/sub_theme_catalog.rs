@@ -3,7 +3,15 @@
 use super::{settings::Preferences, ui_templates};
 use gpui::{Action, App, Menu, MenuItem, actions};
 
-actions!(themes, [OpenThemesFolder]);
+actions!(themes, [OpenThemesFolder, OpenCreative, NewCreative]);
+#[derive(Clone, PartialEq, serde::Deserialize, Action)]
+#[action(no_json)]
+pub struct WearStyle {
+    pub id: String,
+}
+thread_local! {
+    static STYLES: std::cell::RefCell<Vec<(String, String,bool)>> = const {std::cell::RefCell::new(Vec::new())};
+}
 /// Theme → Visual Variant → a theme (`theme.pack.<id>`).
 #[derive(Clone, PartialEq, serde::Deserialize, Action)]
 #[action(no_json)]
@@ -42,8 +50,14 @@ pub fn sync_menu(prefs: &Preferences, dark: bool, cx: &App) -> bool {
             .collect(),
         worn(prefs, dark, cx),
     );
+    let styles = ui_templates::creative::menu(prefs, cx);
+    let updated = STYLES.with(|slot| {
+        let changed = *slot.borrow() != styles;
+        *slot.borrow_mut() = styles;
+        changed
+    });
     MENU.with(|m| {
-        let changed = *m.borrow() != state;
+        let changed = updated || *m.borrow() != state;
         *m.borrow_mut() = state;
         changed
     })
@@ -73,22 +87,33 @@ pub fn theme_menu(label: impl Fn(&str) -> gpui::SharedString) -> Menu {
             .collect();
         (items, false)
     });
+    let mut actions = vec![
+        MenuItem::submenu(Menu {
+            name: title,
+            // A package that supplies colours owns them as a unit.
+            disabled: custom,
+            items,
+        }),
+        MenuItem::separator(),
+        MenuItem::action(
+            label("settings.appearance.style.openSource"),
+            OpenThemesFolder,
+        ),
+    ];
+    if !ui_templates::developer_mode() {
+        actions.push(MenuItem::separator());
+        STYLES.with(|slot| {
+            actions.extend(slot.borrow().iter().map(|(id, name, selected)| {
+                MenuItem::action(name.clone(), WearStyle { id: id.clone() }).checked(*selected)
+            }));
+        });
+        actions.push(MenuItem::separator());
+        actions.push(MenuItem::action(label("creative.title"), OpenCreative));
+    }
     Menu {
         name: label("native.menu.theme"),
         disabled: false,
-        items: vec![
-            MenuItem::submenu(Menu {
-                name: title,
-                // A package that supplies colours owns them as a unit.
-                disabled: custom,
-                items,
-            }),
-            MenuItem::separator(),
-            MenuItem::action(
-                label("settings.appearance.style.openSource"),
-                OpenThemesFolder,
-            ),
-        ],
+        items: actions,
     }
 }
 

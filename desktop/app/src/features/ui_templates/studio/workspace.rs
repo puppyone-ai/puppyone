@@ -4,6 +4,7 @@ use super::super::{Catalog, load, watch};
 use crate::platform::paths;
 #[cfg(test)]
 use crate::platform::template_tools;
+#[cfg(test)]
 use po_ui_templates::areas::AREAS;
 #[cfg(test)]
 use po_ui_templates::{
@@ -57,6 +58,7 @@ impl Workspace {
     pub fn source(&self) -> PathBuf {
         self.config.join("styles").join(&self.id)
     }
+    #[cfg(test)]
     pub fn output(&self) -> PathBuf {
         self.config.join("ui-templates").join(&self.id)
     }
@@ -99,6 +101,7 @@ impl Workspace {
         Ok(source)
     }
 
+    #[cfg(test)]
     pub fn create(&self) -> Result<PathBuf, String> {
         if !super::super::distribution::valid(&self.id) {
             return Err("Invalid style id".into());
@@ -317,7 +320,10 @@ impl Workspace {
         Ok(blake3::hash(&bytes))
     }
 }
-pub(super) fn bounded_read(path: &Path, max: u64) -> Result<Vec<u8>, String> {
+pub(in crate::features::ui_templates) fn bounded_read(
+    path: &Path,
+    max: u64,
+) -> Result<Vec<u8>, String> {
     if !path.symlink_metadata().map_err(err)?.is_file() {
         return Err("Expected a regular file".into());
     }
@@ -343,6 +349,7 @@ fn regular_dir(path: &Path) -> Result<(), String> {
         Err(format!("Expected local directory: {}", path.display()))
     }
 }
+#[cfg(test)]
 fn subdir(parent: &Path, area: &str) -> Result<PathBuf, String> {
     let mut path = parent.to_owned();
     for name in area.split('/') {
@@ -360,15 +367,18 @@ fn create_once(path: &Path, bytes: &[u8]) -> Result<(), String> {
         Err(e) => Err(err(e.error)),
     }
 }
-#[cfg(test)]
-fn atomic_write(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
+pub(in crate::features::ui_templates) fn atomic_write(
+    dir: &Path,
+    name: &str,
+    bytes: &[u8],
+) -> Result<(), String> {
     let mut file = NamedTempFile::new_in(dir).map_err(err)?;
     file.write_all(bytes).map_err(err)?;
     file.persist(dir.join(name)).map_err(|e| err(e.error))?;
     Ok(())
 }
 
-pub(super) fn inputs(root: &Path) -> Result<Vec<PathBuf>, String> {
+pub(in crate::features::ui_templates) fn inputs(root: &Path) -> Result<Vec<PathBuf>, String> {
     let mut files = vec![];
     let mut queue = vec![(root.to_path_buf(), 0usize)];
     let mut total = 0u64;

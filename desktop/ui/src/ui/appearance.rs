@@ -116,15 +116,88 @@ pub trait ActiveAppearance {
 }
 impl ActiveAppearance for App {
     fn palette(&self) -> Theme {
+        if NEUTRAL.get() {
+            return theme::pack_theme(theme::DEFAULT_PACK, false);
+        }
         self.try_global::<Appearance>()
             .map(|a| a.palette)
             .unwrap_or_else(|| theme::pack_theme(theme::DEFAULT_PACK, true))
     }
     fn is_dark(&self) -> bool {
-        self.try_global::<Appearance>().is_none_or(|a| a.dark)
+        !NEUTRAL.get() && self.try_global::<Appearance>().is_none_or(|a| a.dark)
     }
 }
 
 #[cfg(test)]
 #[path = "../../../../tests/regression/ui/component/po_ui/appearance.rs"]
 mod component_tests;
+
+thread_local! { static NEUTRAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+
+/// Resolve palette reads inside this subtree using Default Light. This never
+/// changes the shared theme or publishes a change to other windows.
+pub fn neutral(child: impl gpui::IntoElement) -> impl gpui::IntoElement {
+    Neutral(child.into_any_element())
+}
+
+struct Neutral(gpui::AnyElement);
+impl Neutral {
+    fn scoped<R>(f: impl FnOnce() -> R) -> R {
+        struct Reset(bool);
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                NEUTRAL.set(self.0);
+            }
+        }
+        let _reset = Reset(NEUTRAL.replace(true));
+        f()
+    }
+}
+impl gpui::IntoElement for Neutral {
+    type Element = Self;
+    fn into_element(self) -> Self {
+        self
+    }
+}
+impl gpui::Element for Neutral {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+    fn id(&self) -> Option<gpui::ElementId> {
+        None
+    }
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+    fn request_layout(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        w: &mut Window,
+        cx: &mut App,
+    ) -> (gpui::LayoutId, ()) {
+        (Self::scoped(|| self.0.request_layout(w, cx)), ())
+    }
+    fn prepaint(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        _: gpui::Bounds<gpui::Pixels>,
+        _: &mut (),
+        w: &mut Window,
+        cx: &mut App,
+    ) {
+        Self::scoped(|| self.0.prepaint(w, cx));
+    }
+    fn paint(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        _: gpui::Bounds<gpui::Pixels>,
+        _: &mut (),
+        _: &mut (),
+        w: &mut Window,
+        cx: &mut App,
+    ) {
+        Self::scoped(|| self.0.paint(w, cx));
+    }
+}
