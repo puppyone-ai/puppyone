@@ -2529,6 +2529,8 @@ fn agent_view_shared_user_account_footer_signs_in_and_opens_account_menu(
     assert!(cx.debug_bounds(email_row).is_some());
     assert!(cx.debug_bounds(account_item).is_some());
     assert!(cx.debug_bounds(settings_item).is_some());
+    let creative_item = format!("menu-item:{}", crate::localization::t("creative.title"));
+    assert!(cx.debug_bounds(Box::leak(creative_item.into_boxed_str())).is_none());
     let sign_out_bounds = cx
         .debug_bounds(sign_out_item)
         .expect("shared Account menu offers Sign out");

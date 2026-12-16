@@ -659,13 +659,6 @@ impl SettingsWorkspaceSurface {
             .child(grid)
             .children(missing)
             .children(problem)
-            .when(!ui_templates::developer_mode(), |el| {
-                el.child(self.creative_settings(cx))
-            })
-            .when(
-                ui_templates::developer_mode() || self.style_tools_expanded,
-                |el| el.child(self.template_settings(cx)),
-            )
             .children(variants)
     }
 

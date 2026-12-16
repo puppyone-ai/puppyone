@@ -82,12 +82,6 @@ pub(in crate::app) fn fill_account_menu(
         .separator()
         .items([
             MenuItem::new(tr("settings.sidebar.account")).on_click(on_account),
-            MenuItem::new(tr("creative.title")).on_click(|window, cx| {
-                window.dispatch_action(
-                    Box::new(crate::features::sub_theme_catalog::OpenCreative),
-                    cx,
-                )
-            }),
             MenuItem::new(tr("shell.navigation.settings")).on_click(on_settings),
         ])
         .separator()

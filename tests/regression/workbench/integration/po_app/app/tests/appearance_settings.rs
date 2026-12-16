@@ -287,8 +287,7 @@ fn the_appearance_page_offers_icon_and_theme_choices_like_the_product(cx: &mut T
         );
     });
 
-    // Switch to IDE View: IDE window & Colors appear; ADE Style, sidebar, and
-    // template preview disappear.
+    // The shared Creative Mode entry stays when switching from ADE to IDE.
     view.update(cx, |s, cx| {
         s.prefs.store.update(cx, |p, cx| {
             p.change(
@@ -315,6 +314,7 @@ fn the_appearance_page_offers_icon_and_theme_choices_like_the_product(cx: &mut T
                 .any(|s| s.path().contains(&ElementId::from(id)))
         };
         assert!(has("workspace-view-Files") && has("workspace-view-Agent"));
+        assert!(has("enter-creative-mode"));
         assert!(
             has("style-colors-default.neutral"),
             "IDE View retains built-in Colors"
