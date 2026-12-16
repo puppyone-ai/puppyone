@@ -7,13 +7,15 @@ use gpui::{prelude::*, *};
 
 #[test]
 fn block_margins_collapse_like_the_product_document() {
-    // p → ul: paragraph's 10px wins over list's 8px;
-    // ul → table: table's 12px wins.
-    let blocks = parse("Two follow-ups:\n\n- one\n- two\n\n| A | B |\n| - | - |\n| c | d |");
-    assert_eq!(blocks.len(), 3);
-    let gap = |a: &Block, b: &Block| edge_bottom(a).max(edge_top(b));
-    assert!((gap(&blocks[0], &blocks[1]) - 10.).abs() < 0.01);
-    assert!((gap(&blocks[1], &blocks[2]) - 12.).abs() < 0.01);
+    // p → ul: lead-in paragraph couples tightly to its top-level list (4px);
+    // ul → p: exiting a list restores the full paragraph break (14px);
+    // ul → table: structured block's 16px wins.
+    let blocks =
+        parse("Two follow-ups:\n\n- one\n- two\n\nNext paragraph.\n\n| A | B |\n| - | - |\n| c | d |");
+    assert_eq!(blocks.len(), 4);
+    assert!((block_gap(&blocks[0], &blocks[1]) - LEAD_IN_LIST_GAP).abs() < 0.01);
+    assert!((block_gap(&blocks[1], &blocks[2]) - 14.).abs() < 0.01);
+    assert!((block_gap(&blocks[2], &blocks[3]) - 16.).abs() < 0.01);
     let Block::List { items, .. } = &blocks[1] else {
         panic!("list")
     };
@@ -22,8 +24,9 @@ fn block_margins_collapse_like_the_product_document() {
         items[0].blocks[0],
         Block::Paragraph { tight: true, .. }
     ));
-    // A leading list keeps its first item's margin inside the answer.
+    // A tight list adds no extra inner top margin; items stay at wrapped-line cadence.
     assert!((inner_top(&parse("- a")[0]) - em(ITEM_MARGIN)).abs() < 0.01);
+    assert!((ITEM_MARGIN).abs() < 0.01);
 }
 
 #[test]
@@ -31,8 +34,8 @@ fn headings_keep_their_level_and_stand_clear_of_the_text_before() {
     let blocks = parse("Intro\n\n# Title\n\nBody\n\n### Part");
     assert!(matches!(blocks[1], Block::Heading(1, _)));
     assert!(matches!(blocks[3], Block::Heading(3, _)));
-    let gap = |a: &Block, b: &Block| edge_bottom(a).max(edge_top(b));
-    assert!((gap(&blocks[0], &blocks[1]) - 20.).abs() < 0.01);
+    assert!((block_gap(&blocks[0], &blocks[1]) - 24.).abs() < 0.01);
+    assert!((block_gap(&blocks[1], &blocks[2]) - 4.).abs() < 0.01);
     assert!((edge_bottom(&blocks[1]) - 4.).abs() < 0.01);
 }
 

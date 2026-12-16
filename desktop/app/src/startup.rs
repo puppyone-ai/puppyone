@@ -168,7 +168,7 @@ pub(crate) fn run() {
             });
             cx.spawn(async move |cx| {
                 let _ = parent.recv().await;
-                let _ = cx.update(app::windows::quit_all);
+                cx.update(app::windows::quit_all);
             })
             .detach();
         }

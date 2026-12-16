@@ -44,23 +44,23 @@ pub struct TurnTimelineProps<'a> {
     pub on_toggle_table: Handler,
 }
 
-/// Renders one turn's top summary line (`Worked for 12.4 s` / `Working for 7 s`,
-/// a 120×6px color ribbon and a hover-revealed chevron) and, when expanded or
-/// smoothly retracting, its dynamic swimlane chart or tabular breakdown.
+/// Renders one turn's top summary line (`Thinking •••` / `Working · 6s •••`
+/// while live, settling to `Worked for 12s` on the exact same left edge) and,
+/// when expanded or smoothly retracting, its summary ribbon and dynamic
+/// swimlane chart or tabular breakdown.
 pub fn turn_timeline_row(props: TurnTimelineProps<'_>, a: &AgentTheme) -> AnyElement {
-    let tl = &a.timeline;
     let row_id = props.row_id;
     let on_toggle = props.on_toggle_expand.clone();
     let selector = props.selector;
     let hover_bg = a.row_hover;
     let text_hover = a.text_muted;
 
-    let head_icon: Option<AnyElement> = props.model.live.then(|| {
-        Icon::new("loader-circle")
-            .with_size(px(12.))
-            .stroke(1.9)
+    let live_dots: Option<AnyElement> = props.model.live.then(|| {
+        crate::ui::loading::LoadingMark::new(SharedString::from(format!("turn-live-dots:{row_id}")))
+            .size(crate::ui::loading::LoaderSize::Xs)
+            .bounce()
             .color(a.text_meta)
-            .spinning(SharedString::from(format!("turn-live-spin:{row_id}")))
+            .silent()
             .into_any_element()
     });
 
@@ -70,20 +70,19 @@ pub fn turn_timeline_row(props: TurnTimelineProps<'_>, a: &AgentTheme) -> AnyEle
         use po_ui_templates::ui::{ActivityPart, Kind};
         crate::features::ui_templates::draw_scene(view, None, |slot| match slot {
             Kind::ActivityPart(ActivityPart::Title) => Some(title(props.header_label.clone())),
-            Kind::ActivityPart(ActivityPart::Ribbon) => Some(render_ribbon(
-                props.model,
-                tl,
-                view.find(slot).map(|v| &v.style),
-            )),
+            // The header stays compact until the user opens the timeline,
+            // including when the inherited Default supplies a ribbon slot.
+            Kind::ActivityPart(ActivityPart::Ribbon) if props.expanded => {
+                Some(render_ribbon(
+                    props.model,
+                    &a.timeline,
+                    view.find(slot).map(|v| &v.style),
+                ))
+            }
             _ => None,
         })
     } else {
-        h_flex()
-            .gap(px(visuals::spacing().content))
-            .min_w_0()
-            .child(title(props.header_label))
-            .child(render_ribbon(props.model, tl, None))
-            .into_any_element()
+        title(props.header_label)
     };
     let chevron_visible = props.expanded || props.disclosure.animating;
     let chevron_angle = props.disclosure.openness * FRAC_PI_2;
@@ -113,7 +112,7 @@ pub fn turn_timeline_row(props: TurnTimelineProps<'_>, a: &AgentTheme) -> AnyEle
         .mx(px(visuals::tools().outer_margin))
         .min_h(px(28.))
         .px(px(visuals::tools().row_padding))
-        .gap(px(visuals::spacing().content))
+        .gap(px(visuals::spacing().control))
         .items_center()
         .rounded(px(visuals::tools().row_radius))
         .text_size(px(theme::ty().right.code))
@@ -122,17 +121,24 @@ pub fn turn_timeline_row(props: TurnTimelineProps<'_>, a: &AgentTheme) -> AnyEle
         .cursor(theme::navigation_cursor())
         .hover(move |s| s.bg(hover_bg).text_color(text_hover))
         .on_click(move |_, window, cx| on_toggle(window, cx))
-        .children(head_icon)
         .child(summary)
+        .children(live_dots)
         .child(div().flex_1().min_w_0())
         .child(chevron);
 
     let mut column = v_flex().w_full().min_w_0().child(header);
     if props.disclosure.visible(props.expanded) {
+        use po_ui_templates::ui::{ActivityPart, Kind};
+        // Keep the native ribbon inside the card unless the template already
+        // mounted it in the summary.
+        let header_has_ribbon = props
+            .layout
+            .is_some_and(|v| v.has(&Kind::ActivityPart(ActivityPart::Ribbon)));
         let card = render_expanded_card(
             row_id,
             props.model,
             props.table_mode,
+            !header_has_ribbon,
             props.lane_disclosures,
             props.on_toggle_table,
             a,
@@ -183,6 +189,7 @@ fn render_ribbon(
     let run_count = model.ribbon.len() + usize::from(model.pending_ms > 0.);
     if run_count == 0 {
         return div()
+            .debug_selector(|| "agent-turn-timeline-ribbon".into())
             .w(px(width))
             .h(px(height))
             .flex_none()
@@ -196,6 +203,7 @@ fn render_ribbon(
         (model.ribbon.iter().map(|r| r.duration_ms).sum::<f64>() + model.pending_ms).max(1.);
 
     let mut bar = h_flex()
+        .debug_selector(|| "agent-turn-timeline-ribbon".into())
         .w(px(width))
         .h(px(height))
         .flex_none()
@@ -232,6 +240,7 @@ fn render_expanded_card(
     row_id: &str,
     model: &TurnTimelineModel,
     table_mode: bool,
+    show_ribbon: bool,
     lane_disclosures: &HashMap<TimelineLane, (DisclosureFrame, MeasuredHeight)>,
     on_toggle_table: Handler,
     a: &AgentTheme,
@@ -257,6 +266,7 @@ fn render_expanded_card(
     let top_bar = h_flex()
         .w_full()
         .mb(px(visuals::spacing().inline))
+        .gap(px(visuals::spacing().content))
         .items_center()
         .child(
             div()
@@ -264,6 +274,7 @@ fn render_expanded_card(
                 .text_color(a.text_subtle)
                 .child(title),
         )
+        .when(show_ribbon, |bar| bar.child(render_ribbon(model, tl, None)))
         .child(div().flex_1())
         .child(
             div()

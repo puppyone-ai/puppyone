@@ -173,6 +173,7 @@ impl<'a> AdeChrome<'a> {
         };
         Some(
             h_flex()
+                .debug_selector(|| "ade-trailing-chrome".into())
                 .h_full()
                 .flex_shrink_0()
                 .items_center()

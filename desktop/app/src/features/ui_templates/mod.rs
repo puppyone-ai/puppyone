@@ -288,15 +288,16 @@ impl TemplateStore {
             .is_some_and(|p| p.style == creative::current(prefs) && p.base != p.style);
         if !self.previewing_layout()
             && !trying_preset
-            && let Some((package, id)) = &exp.left_sidebar_template
+            && let Some(view) = exp
+                .left_sidebar_template
+                .as_ref()
+                .and_then(|(package, id)| {
+                    self.views(package)
+                        .and_then(|views| views.get(id))
+                        .or_else(|| builtin(id))
+                })
         {
-            if let Some(view) = self
-                .views(package)
-                .and_then(|views| views.get(id))
-                .or_else(|| builtin(id))
-            {
-                return view.clone();
-            }
+            return view.clone();
         }
         let layout = official_id(exp.left_sidebar_layout);
         if let Some(views) = selected.and_then(|id| self.views(id)) {

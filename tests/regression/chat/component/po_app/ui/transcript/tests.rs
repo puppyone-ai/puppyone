@@ -1949,8 +1949,8 @@ fn work_inside_a_reply_sits_in_even_space_and_only_the_answer_has_a_footer(
         "the folded work sits in the same space above ({above}) as below ({below})"
     );
     assert!(
-        (5.5..=6.5).contains(&above),
-        "text and work keep the work gap, not a hidden footer's height: {above}"
+        (15.5..=16.5).contains(&above),
+        "text and work keep the expanded work gap (above a paragraph break): {above}"
     );
 
     // Opened, it shows each step, and the answer keeps the same gap.
@@ -2047,4 +2047,217 @@ fn turn_template_preserves_both_native_rows_through_streaming_and_revert(cx: &mu
     let original = positions(cx);
     assert_eq!(original[0].left(), original[1].left());
     assert!(original[1].top() > original[0].top());
+}
+
+/// Cross-turn breaks (previous turn's answer -> next user bubble) sit clearly
+/// wider than same-turn prompt-to-answer spacing (user bubble -> its answer),
+/// so every Q&A pair visually groups together instead of inverting hierarchy.
+#[gpui::test]
+fn cross_turn_break_is_wider_than_same_turn_prompt_to_answer(cx: &mut TestAppContext) {
+    use po_agent::agent::domain::agent_session_actor::EventInput;
+    cx.update(gpui_kit::init);
+    crate::localization::set_current("en");
+    let (view, cx) = cx.add_window_view(|_, cx| TranscriptView::new(cx));
+    view.update(cx, |v, _| v.model.borrow_mut().reduce_motion = true);
+    cx.update(|window, cx| {
+        window.resize(size(px(900.), px(800.)));
+        window.bounds_changed(cx);
+    });
+    let actor = SessionActor::new(ActorOptions::default()).unwrap();
+    for event in [
+        json!({"type": "turn.started", "turnId": "t1", "payload": {"prompt": "First question"}}),
+        json!({"type": "assistant.completed", "turnId": "t1", "itemId": "a1",
+            "payload": {"text": "First answer."}}),
+        json!({"type": "turn.completed", "turnId": "t1", "payload": {"durationMs": 500}}),
+        json!({"type": "turn.started", "turnId": "t2", "payload": {"prompt": "Second question"}}),
+        json!({"type": "assistant.completed", "turnId": "t2", "itemId": "a2",
+            "payload": {"text": "Second answer."}}),
+    ] {
+        actor
+            .append_event(EventInput {
+                session_id: "s".into(),
+                runtime_id: "codex".into(),
+                provider_session_id: Some("native".into()),
+                event,
+            })
+            .unwrap();
+    }
+    // Settled turn 2 without timing/summary (as in restored native history):
+    // no `turn-live` or `turn-summary` row sits between `u2` and `a2`.
+    let mut projection = AgentProjection::project(&actor.snapshot().display, None).unwrap();
+    projection.running_turn_id = None;
+    show(&view, projection, cx);
+
+    let (u1_id, t1_summary_row, a1_id, u2_id, a2_id) = view.read_with(cx, |v, _| {
+        let m = v.model.borrow();
+        let find = |kind: &str, needle: &str| {
+            m.parts
+                .values()
+                .find(|p| p.kind == kind && p.text.contains(needle))
+                .unwrap_or_else(|| panic!("part {kind}:{needle}"))
+                .id
+                .clone()
+        };
+        let t1_summary = m
+            .rows
+            .iter()
+            .find(|r| r.row.kind == "turn-summary" && r.row.turn_id.as_deref() == Some("t1"))
+            .expect("t1 hoisted turn-summary row")
+            .row
+            .id
+            .clone();
+        (
+            find("user", "First question"),
+            t1_summary,
+            find("assistant", "First answer"),
+            find("user", "Second question"),
+            find("assistant", "Second answer"),
+        )
+    });
+    fn bounds(cx: &mut VisualTestContext, selector: String) -> Bounds<Pixels> {
+        cx.debug_bounds(Box::leak(selector.clone().into_boxed_str()))
+            .unwrap_or_else(|| panic!("{selector} is drawn"))
+    }
+    let u1 = bounds(cx, format!("agent-user-message:{u1_id}"));
+    let t1_summary = bounds(cx, format!("agent-row:{t1_summary_row}"));
+    let a1 = bounds(cx, format!("agent-assistant-body:{a1_id}"));
+    let u2 = bounds(cx, format!("agent-user-message:{u2_id}"));
+    let a2 = bounds(cx, format!("agent-assistant-body:{a2_id}"));
+    let cross_turn = f32::from(u2.top() - a1.bottom());
+    let same_turn_with_summary = f32::from(t1_summary.top() - u1.bottom());
+    let same_turn_direct = f32::from(a2.top() - u2.bottom());
+    assert!(
+        cross_turn >= same_turn_direct + 16.,
+        "cross-turn gap ({cross_turn}) must sit clearly wider than direct same-turn Q&A gap ({same_turn_direct})"
+    );
+    assert!(
+        cross_turn >= same_turn_with_summary + 16.,
+        "cross-turn gap ({cross_turn}) must sit clearly wider than same-turn prompt-to-summary gap ({same_turn_with_summary})"
+    );
+}
+
+/// The collapsed `Working for ...` / `Worked for ...` header keeps the first
+/// screen quiet: the timeline ribbon only appears once expanded, and a
+/// streaming reply waiting on its first paragraph never paints a stray `…` line.
+#[gpui::test]
+fn collapsed_working_header_hides_ribbon_and_empty_stream_draws_no_ellipsis(
+    cx: &mut TestAppContext,
+) {
+    use po_agent::agent::domain::agent_session_actor::EventInput;
+    cx.update(gpui_kit::init);
+    crate::localization::set_current("en");
+    let (view, cx) = cx.add_window_view(|_, cx| TranscriptView::new(cx));
+    view.update(cx, |v, _| v.model.borrow_mut().reduce_motion = true);
+    cx.update(|window, cx| {
+        window.resize(size(px(900.), px(600.)));
+        window.bounds_changed(cx);
+    });
+    let actor = SessionActor::new(ActorOptions::default()).unwrap();
+    for event in [
+        json!({"type": "turn.started", "turnId": "t0", "payload": {"prompt": "Hi"}}),
+        json!({"type": "assistant.completed", "turnId": "t0", "itemId": "a0", "payload": {"text": "Hello!"}}),
+        json!({"type": "turn.completed", "turnId": "t0", "payload": {"durationMs": 500}}),
+    ] {
+        actor
+            .append_event(EventInput {
+                session_id: "s".into(),
+                runtime_id: "codex".into(),
+                provider_session_id: Some("native".into()),
+                event,
+            })
+            .unwrap();
+    }
+    present(&view, &actor, cx);
+    draw(cx);
+
+    // Second turn starts streaming an unfinished first paragraph (gated to `""`).
+    for event in [
+        json!({"type": "turn.started", "turnId": "t1", "payload": {"prompt": "Explain Fibonacci"}}),
+        json!({"type": "assistant.delta", "turnId": "t1", "itemId": "a1", "payload": {"delta": "斐波那契数列还在生成中"}}),
+    ] {
+        actor
+            .append_event(EventInput {
+                session_id: "s".into(),
+                runtime_id: "codex".into(),
+                provider_session_id: Some("native".into()),
+                event,
+            })
+            .unwrap();
+    }
+    present(&view, &actor, cx);
+    draw(cx);
+
+    // Collapsed: no ribbon bar on the first screen, and no duplicate live-tail row.
+    assert!(
+        cx.debug_bounds("agent-turn-timeline-ribbon").is_none(),
+        "timeline ribbon must stay hidden while collapsed"
+    );
+    assert!(
+        cx.debug_bounds("agent-row:live-tail").is_none(),
+        "live-tail must not duplicate the active top-of-turn live status row"
+    );
+
+    // Streaming reply waiting for its first paragraph has zero body and row height
+    // (no `…` line and no phantom footer/gap void).
+    let (streaming_id, streaming_row_id) = view.read_with(cx, |v, _| {
+        let m = v.model.borrow();
+        let part_id = m
+            .parts
+            .values()
+            .find(|p| p.kind == "assistant" && p.streaming)
+            .expect("streaming assistant part")
+            .id
+            .clone();
+        let row_id = m
+            .rows
+            .iter()
+            .find(|r| r.part_ids.contains(&part_id))
+            .expect("streaming assistant row")
+            .row
+            .id
+            .clone();
+        (part_id, row_id)
+    });
+    let body_sel: &'static str =
+        Box::leak(format!("agent-assistant-body:{streaming_id}").into_boxed_str());
+    let body_bounds = cx.debug_bounds(body_sel).expect("assistant body container");
+    assert_eq!(
+        f32::from(body_bounds.size.height),
+        0.,
+        "an empty gated streaming reply must not draw a `…` placeholder line"
+    );
+    let row_sel: &'static str =
+        Box::leak(format!("agent-row:{streaming_row_id}").into_boxed_str());
+    let row_bounds = cx.debug_bounds(row_sel).expect("assistant row container");
+    assert!(
+        f32::from(row_bounds.size.height) <= 24.5,
+        "empty streaming assistant row must not reserve a 26px footer or phantom gap (only trailing PAD_BOTTOM=24 if last): {row_bounds:?}"
+    );
+
+    // Expanding the live header reveals the ribbon and timeline card inside.
+    let live_row = view.read_with(cx, |v, _| {
+        v.model
+            .borrow()
+            .rows
+            .iter()
+            .find(|r| r.row.kind == "turn-live")
+            .expect("live turn header row")
+            .row
+            .id
+            .clone()
+    });
+    view.update(cx, |v, cx| {
+        v.model.borrow_mut().open_turn_timelines.insert(live_row.clone());
+        v.splice_row(&live_row, cx);
+        cx.notify();
+    });
+    draw(cx);
+    assert!(
+        cx.debug_bounds("agent-turn-timeline-ribbon").is_some(),
+        "expanding Working reveals the timeline ribbon inside the card"
+    );
+    assert!(
+        cx.debug_bounds("agent-turn-timeline-card").is_some(),
+        "expanding Working reveals the swimlane timeline card"
+    );
 }

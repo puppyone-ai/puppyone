@@ -37,9 +37,11 @@ impl PartialEq for RegionViews {
     }
 }
 
+type InstallStyle = dyn Fn(&mut Catalog) -> Result<(), String> + Send + Sync;
+
 pub(crate) struct Developer {
     pub(super) id: &'static str,
-    install: Box<dyn Fn(&mut Catalog) -> Result<(), String> + Send + Sync>,
+    install: Box<InstallStyle>,
 }
 
 #[cfg(feature = "native-ui-sdk")]
