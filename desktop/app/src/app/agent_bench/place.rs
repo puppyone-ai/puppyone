@@ -1183,7 +1183,6 @@ impl AgentBenchLauncher {
         (ink, muted, subtle, line, hover, _): (Rgba, Rgba, Rgba, Rgba, Rgba, Rgba),
         cx: &Context<Self>,
     ) -> Vec<Div> {
-        use crate::ui::components::tooltip;
         let mut groups = Vec::new();
         if !self
             .preferences
@@ -1241,9 +1240,6 @@ impl AgentBenchLauncher {
                 let authority = account.clone();
                 let selector = format!("place-path-{device}-{folder}");
                 let name = host.path_label(path);
-                let hint = catalog
-                    .path_hint(&device, &folder)
-                    .unwrap_or_else(|| name.clone());
                 let guide = if i + 1 == count {
                     Guide::Elbow
                 } else {
@@ -1260,7 +1256,6 @@ impl AgentBenchLauncher {
                     .rounded(px(visuals::corners().field))
                     .text_size(px(m.left.content))
                     .text_color(if path.agent() { ink } else { muted })
-                    .tooltip(tooltip(hint))
                     .child(render_guides(&[guide], line))
                     .child(icon_slot(
                         Icon::product(ProductIcon::Folder)
@@ -1785,7 +1780,6 @@ impl AgentBenchLauncher {
         *row_counter += 1;
         let row_selector = format!("place-local-folder:{}", path.display());
         let pick_path = path.to_path_buf();
-        let hint = crate::app::home::path_for_display(path);
 
         h_flex()
             .id(("place-local-row", slot.element_key() * 4096 + idx as u64))
@@ -1799,7 +1793,6 @@ impl AgentBenchLauncher {
             .text_size(px(m.left.content))
             .line_height(px(m.left.line_height))
             .text_color(ink)
-            .tooltip(crate::ui::components::tooltip(hint))
             .when(selected, |d| d.bg(selected_bg))
             .cursor(theme::clickable_cursor())
             .hover(move |s| s.bg(if selected { selected_bg } else { row_hover_bg }))
