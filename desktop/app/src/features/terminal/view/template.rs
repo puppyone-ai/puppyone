@@ -2,6 +2,7 @@
 //! input and the process. A wallpaper sits below the cell paint pass.
 use super::*;
 use crate::features::ui_templates as parts;
+use crate::theme::visuals;
 use crate::ui::components::Icon;
 use gpui_kit::component::Sizable as _;
 use po_ui_templates::surface::Slot;
@@ -97,7 +98,11 @@ impl TerminalView {
                 Slot::ShellIcon => parts::decorate(
                     n,
                     Icon::new("terminal")
-                        .with_size(px(n.paint.width_px().map(f32::from).unwrap_or(16.)))
+                        .with_size(px(n
+                            .paint
+                            .width_px()
+                            .map(f32::from)
+                            .unwrap_or(visuals::terminal().icon)))
                         .color(n.paint.ink().map(rgba).unwrap_or(t.terminal_fg))
                         .into_any_element(),
                 ),
@@ -110,7 +115,7 @@ impl TerminalView {
                     let add = gpui_kit::base::Button::new("template-add-terminal")
                         .debug_selector(|| "template-add-terminal".into())
                         .accessibility_label(tr("terminal.launcher.shell.name"))
-                        .size(px(24.))
+                        .size(px(visuals::terminal().add_button))
                         .flex()
                         .items_center()
                         .justify_center()

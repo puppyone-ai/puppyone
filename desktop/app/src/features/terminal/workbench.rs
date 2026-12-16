@@ -10,6 +10,7 @@ use crate::features::agent_bench::{
     RetainedItem,
 };
 use crate::localization::{t as tr, tf};
+use crate::theme::visuals;
 use crate::ui::agent_brand_mark::{LauncherIdentity, launcher_icon};
 use crate::ui::appearance::ActiveAppearance;
 use crate::ui::motion::{Loop, LoopExt};
@@ -191,7 +192,7 @@ impl AgentBenchItem for TerminalItem {
         // `[data-status="exited"] .desktop-terminal-tab-status { opacity: 0.42 }`
         Some(
             div()
-                .size(px(14.))
+                .size(px(visuals::terminal().tab_icon))
                 .flex()
                 .items_center()
                 .justify_center()

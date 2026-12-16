@@ -1,5 +1,6 @@
 //! `TerminalView`: one PTY session as a GPUI view.
 use super::*;
+use crate::theme::visuals;
 mod input;
 mod template;
 use crate::features::ui_templates::{self, Skin};
@@ -828,7 +829,7 @@ impl Render for TerminalView {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .gap(px(8.))
+                        .gap(px(visuals::terminal().status_gap))
                         .child(crate::ui::components::Spinner::new(
                             "terminal-startup-spinner",
                             t.border,
