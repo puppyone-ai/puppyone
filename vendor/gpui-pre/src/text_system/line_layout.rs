@@ -229,13 +229,28 @@ impl LineLayout {
 
             // Here is very similar to `LineWrapper::wrap_line` to determine text wrapping,
             // but there are some differences, so we have to duplicate the code here.
+            // Keep CJK kinsoku rules in sync with `LineWrapper::wrap_line` (PuppyOne patch):
+            // a closing mark never starts a line, an opening bracket/quote never ends one,
+            // and a trailing thin space (`\u{2009}`) padding an inline code pill or chip
+            // never splits from its span or orphans following punctuation onto the next line.
+            let next_ch = glyphs.peek().map(|(_, c, _)| *c);
+            let thin_space_trailing = ch == '\u{2009}'
+                && (prev_ch == '\u{2009}'
+                    || LineWrapper::is_word_char(prev_ch)
+                    || matches!(next_ch, None | Some(' ' | '\u{2009}'))
+                    || next_ch.is_some_and(LineWrapper::is_no_line_start));
             if LineWrapper::is_word_char(ch) {
                 if prev_ch == ' ' && ch != ' ' && first_non_whitespace_ix.is_some() {
                     last_candidate_ix = Some(boundary);
                     last_candidate_x = x;
                 }
             } else {
-                if ch != ' ' && first_non_whitespace_ix.is_some() {
+                if ch != ' '
+                    && !thin_space_trailing
+                    && first_non_whitespace_ix.is_some()
+                    && !LineWrapper::is_no_line_start(ch)
+                    && !LineWrapper::is_no_line_end(prev_ch)
+                {
                     last_candidate_ix = Some(boundary);
                     last_candidate_x = x;
                 }

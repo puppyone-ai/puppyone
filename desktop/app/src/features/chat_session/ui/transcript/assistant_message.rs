@@ -41,11 +41,16 @@ impl TranscriptModel {
         } else {
             initial_window_cow(&text)
         };
-        let body: &str = if text.is_empty() && streaming {
-            "…"
-        } else {
-            shown.as_ref()
-        };
+        // While the first streaming paragraph is still buffered or before the
+        // first token arrives, collapse the entire placeholder row to 0px (no
+        // `…`, no top padding, no reserved 26px footer) so no phantom gap opens
+        // underneath the live status header.
+        let body: &str = shown.as_ref();
+        if body.is_empty() && streaming && part.terminal_state.is_none() {
+            return div()
+                .debug_selector(move || format!("agent-assistant-body:{id}"))
+                .into_any_element();
+        }
         let language = self.resolved_language(&id, &part.text);
         let terminal = part
             .terminal_state

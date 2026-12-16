@@ -49,10 +49,12 @@ pub fn context_divider(label: SharedString, a: &AgentTheme) -> AnyElement {
         .into_any_element()
 }
 
-/// The same `LoadingMark size="xs"` as `AgentRunFeedback` in the product.
+/// The same `LoadingMark size="xs"` as `AgentRunFeedback` in the product:
+/// three calm bouncing dots rather than a mechanical spinner.
 pub fn dots(id: impl Into<SharedString>, color: Rgba) -> crate::ui::loading::LoadingMark {
     crate::ui::loading::LoadingMark::new(ElementId::Name(id.into()))
         .size(crate::ui::loading::LoaderSize::Xs)
+        .bounce()
         .color(color)
 }
 

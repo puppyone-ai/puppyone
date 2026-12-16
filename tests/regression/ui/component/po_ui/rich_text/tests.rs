@@ -1,6 +1,6 @@
 use super::boundary::{CapturedBoundary, RowTextProvider, append_run_text, stitch_offscreen_span};
 use core::prelude::v1::test;
-use gpui::{IndentAdjustment, LineFragment, TestAppContext, font, px};
+use gpui::{IndentAdjustment, LineFragment, SharedString, TestAppContext, TextRun, black, font, px};
 use std::rc::Rc;
 
 /// Chinese answers wrap as Chinese text does: closing punctuation never
@@ -33,6 +33,79 @@ fn chinese_punctuation_stays_off_line_edges(cx: &mut TestAppContext) {
         }
     }
     assert!(wrapped > 0, "the sentence wrapped");
+}
+
+/// Multi-run shaped rich text (`compute_wrap_boundaries`, used by chat
+/// messages with inline code pills and file chips) obeys the same Chinese
+/// kinsoku rules so `，` / `。` / `、` never orphan at line start.
+#[gpui::test]
+fn shaped_chinese_text_and_pills_keep_punctuation_off_line_edges(cx: &mut TestAppContext) {
+    let closing = ['，', '。', '、', '）', '？', '！', '”'];
+    let opening = ['（', '“'];
+    let segments = [
+        ("你把 \u{2009}", false),
+        ("I", true),
+        ("\u{2009} 发给朋友。它从 \u{2009}", false),
+        ("A", true),
+        ("\u{2009} 向右走了 \u{2009}", false),
+        ("3", true),
+        ("\u{2009} 步，又向右走了 \u{2009}", false),
+        ("5", true),
+        ("\u{2009} 步。每一轮的\u{2009}", false),
+        ("a", true),
+        ("\u{2009}、\u{2009}", false),
+        ("b", true),
+        ("\u{2009}和（“往左退 8 步”）！", false),
+    ];
+    let text: String = segments.iter().map(|(s, _)| *s).collect();
+    let sans = font(crate::theme::sans());
+    let mono = font(crate::theme::mono());
+    let runs: Vec<TextRun> = segments
+        .iter()
+        .map(|(s, is_mono)| TextRun {
+            len: s.len(),
+            font: if *is_mono { mono.clone() } else { sans.clone() },
+            color: black(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        })
+        .collect();
+    let mut wrapped = 0;
+    let (_, cx) = cx.add_window_view(|_, _| gpui::Empty);
+    cx.update(|window, _| {
+        for width in (90..460).step_by(5) {
+            let lines = window
+                .text_system()
+                .shape_text(
+                    SharedString::from(text.clone()),
+                    px(14.),
+                    &runs,
+                    Some(px(width as f32)),
+                    None,
+                )
+                .expect("shape_text");
+            for line in lines {
+                for boundary in &line.wrap_boundaries {
+                    wrapped += 1;
+                    let ix = line.unwrapped_layout.runs[boundary.run_ix].glyphs[boundary.glyph_ix]
+                        .index;
+                    let after = text[ix..].trim_start_matches('\u{2009}');
+                    let next = after.chars().next().unwrap();
+                    let previous = text[..ix].chars().next_back().unwrap();
+                    assert!(
+                        !closing.contains(&next),
+                        "shaped line starts with {next:?} (at byte {ix}) for width {width}px"
+                    );
+                    assert!(
+                        !opening.contains(&previous),
+                        "shaped line ends with {previous:?} (at byte {ix}) for width {width}px"
+                    );
+                }
+            }
+        }
+    });
+    assert!(wrapped > 0, "the rich text wrapped");
 }
 
 #[test]
