@@ -730,9 +730,15 @@ fn a_terminal_asks_before_closing_only_while_it_starts_or_runs(cx: &mut TestAppC
             input_shell: "/bin/zsh".into(),
         },
     );
-    send(0, Event::Data(b"\x1b[?1049h".to_vec()));
+    // A burst of output goes idle after 700 ms. Report a real busy title
+    // so the close decision is stable even when drawing takes longer.
+    send(
+        0,
+        Event::Data(b"\x1b[?1049h\x1b]2;Agent - Working\x07".to_vec()),
+    );
     cx.run_until_parked();
     assert_eq!(status(cx, 0), SessionStatus::Running);
+    assert!(terminals[0].read_with(cx, |terminal, _| terminal.busy()));
     assert!(asks(cx, exits));
     send(0, Event::Exit(0));
     send(1, Event::Error("Agent is unavailable".into()));
