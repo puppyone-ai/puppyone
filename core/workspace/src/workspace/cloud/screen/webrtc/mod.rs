@@ -7,10 +7,7 @@ pub mod h264_depacketizer;
 mod signaling;
 
 use super::{H264Decoder, H264Sink, ScreenCommand, TransportError};
-use crate::{
-    cloud::auth::ScreenSocket,
-    workspace::cloud::sandbox::IceServerSpec,
-};
+use crate::{cloud::auth::ScreenSocket, workspace::cloud::sandbox::IceServerSpec};
 use h264_depacketizer::H264Depacketizer;
 use signaling::{ClientSignal, ServerSignal, parse_server_signal, send_signal};
 use std::{
@@ -23,25 +20,18 @@ use std::{
 use tokio::runtime::Runtime;
 use webrtc::{
     api::{
-        APIBuilder,
-        interceptor_registry::register_default_interceptors,
-        media_engine::MediaEngine,
+        APIBuilder, interceptor_registry::register_default_interceptors, media_engine::MediaEngine,
         setting_engine::SettingEngine,
     },
-    ice_transport::{
-        ice_candidate::RTCIceCandidateInit,
-        ice_server::RTCIceServer,
-    },
+    ice_transport::{ice_candidate::RTCIceCandidateInit, ice_server::RTCIceServer},
     interceptor::registry::Registry,
     peer_connection::{
-        configuration::RTCConfiguration,
-        peer_connection_state::RTCPeerConnectionState,
+        configuration::RTCConfiguration, peer_connection_state::RTCPeerConnectionState,
         sdp::session_description::RTCSessionDescription,
     },
     rtcp::payload_feedbacks::picture_loss_indication::PictureLossIndication,
     rtp_transceiver::{
-        RTCRtpTransceiverInit,
-        rtp_codec::RTPCodecType,
+        RTCRtpTransceiverInit, rtp_codec::RTPCodecType,
         rtp_transceiver_direction::RTCRtpTransceiverDirection,
     },
 };
@@ -60,6 +50,7 @@ pub fn webrtc_runtime() -> &'static Runtime {
 
 fn encode_input_command(cmd: ScreenCommand) -> String {
     match cmd {
+        ScreenCommand::Control(enabled) => format!(r#"{{"t":"control","enabled":{enabled}}}"#),
         ScreenCommand::Pointer { mask, x, y } => {
             format!(r#"{{"t":"p","m":{mask},"x":{x},"y":{y}}}"#)
         }
@@ -107,6 +98,7 @@ where
     F: FnOnce() + Send + 'static,
     S: H264Sink,
 {
+    let personal = signal.requires_live_signaling();
     let (sig_tx, sig_rx) = signal.into_split();
 
     let mut m = MediaEngine::default();
@@ -173,17 +165,26 @@ where
         .create_data_channel("input", None)
         .await
         .map_err(|_| TransportError::Protocol)?;
-    let dc_for_open = Arc::clone(&dc);
+    let (opened, mut ready) = tokio::sync::watch::channel(false);
+    let dc_for_open = Arc::downgrade(&dc);
     let resize_for_open = Arc::clone(&pending_resize);
     dc.on_open(Box::new(move || {
-        let dc_for_open = Arc::clone(&dc_for_open);
+        let dc_for_open = dc_for_open.clone();
+        let opened = opened.clone();
         let resize_for_open = Arc::clone(&resize_for_open);
         Box::pin(async move {
+            let Some(dc_for_open) = dc_for_open.upgrade() else {
+                return;
+            };
+            let _ = opened.send(true);
             // Flush any resolution queued before SCTP opened, then request an immediate IDR.
             let queued = resize_for_open.lock().unwrap().take();
             if let Some((width, height)) = queued {
                 let _ = dc_for_open
-                    .send_text(encode_input_command(ScreenCommand::Resize { width, height }))
+                    .send_text(encode_input_command(ScreenCommand::Resize {
+                        width,
+                        height,
+                    }))
                     .await;
             }
             let _ = dc_for_open.send_text(r#"{"t":"pli"}"#).await;
@@ -347,8 +348,7 @@ where
                     rx_lost = 0;
                 }
 
-                if let Some(au) =
-                    depkt.push(&pkt.payload, pkt.header.timestamp, pkt.header.marker)
+                if let Some(au) = depkt.push(&pkt.payload, pkt.header.timestamp, pkt.header.marker)
                 {
                     if decoder.decode_annex_b(&au) {
                         if !track_conn_flag.swap(true, Ordering::AcqRel)
@@ -442,7 +442,7 @@ where
             }
         }
         // Signaling WebSocket closed before media established -> fail fast for VNC fallback.
-        if !remote_set {
+        if personal || !remote_set {
             let _ = sig_end_tx.try_send(Err(TransportError::Closed));
         }
     });
@@ -456,10 +456,15 @@ where
             if let ScreenCommand::Resize { width, height } = cmd {
                 *resize_for_cmd.lock().unwrap() = Some((width, height));
             }
+            if personal && ready.wait_for(|v| *v).await.is_err() {
+                break;
+            }
             let payload = encode_input_command(cmd);
-            if dc_for_cmd.send_text(payload).await.is_ok()
-                && matches!(cmd, ScreenCommand::Resize { .. })
-            {
+            let sent = dc_for_cmd.send_text(payload).await.is_ok();
+            if personal && !sent {
+                break;
+            }
+            if sent && matches!(cmd, ScreenCommand::Resize { .. }) {
                 *resize_for_cmd.lock().unwrap() = None;
             }
         }
@@ -472,11 +477,13 @@ where
     let watchdog_flag = Arc::clone(&connected_once);
     let watchdog_end_tx = end_tx.clone();
     let watchdog_task = tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(12)).await;
+        // A portal may be waiting on the target user to choose a monitor.
+        let seconds = if personal { 60 } else { 12 };
+        tokio::time::sleep(Duration::from_secs(seconds)).await;
         if !watchdog_flag.load(Ordering::Acquire) {
             crate::platform::diagnostics::note(
                 "[cloud-screen][webrtc] first-frame watchdog expired",
-                &[("timeout_s", "12")],
+                &[("timeout_s", if personal { "60" } else { "12" })],
             );
             let _ = watchdog_end_tx.try_send(Err(TransportError::Protocol));
         }
