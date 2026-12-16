@@ -144,6 +144,10 @@ pub(super) fn configuration(
     // apply incognito when given a configuration; set the ephemeral store here.
     unsafe {
         config.setWebsiteDataStore(&WKWebsiteDataStore::nonPersistentDataStore(mtm));
+        // A community page must never register the local document handlers.
+        if state.content.locked && state.content.entry.is_live_url() {
+            return Ok((config, Owner(state)));
+        }
         for (scheme, local) in [(SCHEME, false), (LOCAL_SCHEME, true)] {
             let handler = Handler::new(mtm, &state, local);
             config.setURLSchemeHandler_forURLScheme(

@@ -37,6 +37,7 @@ pub(in crate::web_host) enum HostEngine {
 /// Shared visibility state of one live engine (main thread only).
 pub(in crate::web_host) struct HostState {
     pub(in crate::web_host) window: u64,
+    live_url: bool,
     pub(in crate::web_host) painted: Cell<bool>,
     pub(in crate::web_host) engine: HostEngine,
     pub(in crate::web_host) visible: Cell<bool>,
@@ -137,7 +138,7 @@ thread_local! {
     static USE_CLOCK: Cell<u64> = const { Cell::new(0) };
     static WINDOW_SEQ: RefCell<HashMap<u64, u64>> = RefCell::new(Default::default());
     static PAINTED_IN_SEQ: RefCell<HashSet<u64>> = RefCell::new(Default::default());
-    static OVERLAY: RefCell<HashMap<u64, bool>> = RefCell::new(Default::default());
+    static OVERLAY: RefCell<HashMap<u64, Overlay>> = RefCell::new(Default::default());
     static SCHEDULED: RefCell<HashSet<u64>> = RefCell::new(Default::default());
 }
 
@@ -182,6 +183,32 @@ pub(in crate::web_host) fn window_key(window: &gpui::Window) -> u64 {
 /// Number of currently live `WebHost` instances in `window`.
 pub fn live_host_count(window: &gpui::Window) -> usize {
     live_host_count_for_key(window_key(window))
+}
+
+/// Replaying a cached GPUI tree skips the paint callback that places a
+/// native browser. Keep its containing pane painting while the host exists.
+pub fn has_live_page(window: &gpui::Window) -> bool {
+    let key = window_key(window);
+    HOSTS.with(|hosts| {
+        hosts
+            .borrow()
+            .iter()
+            .filter_map(Weak::upgrade)
+            .any(|state| state.window == key && state.live_url)
+    })
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn visible_host_count(window: &gpui::Window) -> usize {
+    let key = window_key(window);
+    HOSTS.with(|hosts| {
+        hosts
+            .borrow()
+            .iter()
+            .filter_map(Weak::upgrade)
+            .filter(|state| state.window == key && state.visible.get())
+            .count()
+    })
 }
 
 fn live_host_count_for_key(key: u64) -> usize {
@@ -273,10 +300,12 @@ impl WebHost {
         content: Content,
         dark: bool,
     ) -> Result<Self, String> {
+        let live_url = content.entry.is_live_url();
         let engine =
             HostEngine::Native(Box::new(NativeBackend::build(window, key, content, dark)?));
         let state = Rc::new(HostState {
             window: key,
+            live_url,
             painted: Cell::new(false),
             engine,
             visible: Cell::new(false),
@@ -306,6 +335,14 @@ impl WebHost {
         let key = window_key(window);
         let seq = begin_render_for_window(key);
         enforce_window_cap(key);
+        let live_url = content.entry.is_live_url();
+        // Do not allocate extra community browsers when every slot is in use.
+        if content.locked
+            && live_url
+            && live_host_count_for_key(key) >= MAX_LIVE_WEBVIEWS_PER_WINDOW
+        {
+            return Err(crate::localization::t("native.web.limitReached").to_owned());
+        }
 
         let engine = if NativeBackend::is_supported() {
             match NativeBackend::build(window, key, content, dark) {
@@ -337,6 +374,7 @@ impl WebHost {
 
         let state = Rc::new(HostState {
             window: key,
+            live_url,
             painted: Cell::new(false),
             engine,
             visible: Cell::new(false),
@@ -533,9 +571,17 @@ impl WebHost {
     }
 }
 
-/// Shell overlays (menus, dialogs) over this window hide its web content.
-pub fn set_overlay(window: &gpui::Window, open: bool) {
-    OVERLAY.with(|o| o.borrow_mut().insert(window_key(window), open));
+/// Closing the document preview must not hide a separate browser pane.
+#[derive(Clone, Copy, Default)]
+pub enum Overlay {
+    #[default]
+    None,
+    Documents,
+    All,
+}
+
+pub fn set_overlay(window: &gpui::Window, overlay: Overlay) {
+    OVERLAY.with(|o| o.borrow_mut().insert(window_key(window), overlay));
 }
 
 /// Called once per drawn frame by the window's shell: after the frame, hosts
@@ -566,15 +612,20 @@ fn reconcile(key: u64) {
     PAINTED_IN_SEQ.with(|p| {
         p.borrow_mut().remove(&key);
     });
-    let overlay = OVERLAY.with(|o| o.borrow().get(&key).copied().unwrap_or(false));
+    let overlay = OVERLAY.with(|o| o.borrow().get(&key).copied().unwrap_or_default());
     let occlusion = crate::ui::native_surface::take_frame(key);
     HOSTS.with(|h| {
         for state in h.borrow().iter().filter_map(Weak::upgrade) {
             if state.window != key {
                 continue;
             }
+            let covered = match overlay {
+                Overlay::None => false,
+                Overlay::Documents => !state.live_url,
+                Overlay::All => true,
+            };
             let show =
-                state.painted.replace(false) && !overlay && state.apply_frame_occlusion(&occlusion);
+                state.painted.replace(false) && !covered && state.apply_frame_occlusion(&occlusion);
             if state.visible.get() != show {
                 state.visible.set(show);
                 state.set_visible(show);

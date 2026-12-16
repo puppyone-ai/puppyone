@@ -55,6 +55,7 @@ fn native_mouse_down_ignores_cutout_passthrough_and_drag_shield() {
     let (_reg, rx) = register_reveal_zone_for_key(key, bounds, 1. / 3.);
 
     let state = Rc::new(HostState {
+        live_url: false,
         window: key,
         painted: Cell::new(true),
         engine: HostEngine::Headless {

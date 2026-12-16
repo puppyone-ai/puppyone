@@ -106,6 +106,23 @@ pub fn view() -> Widget {
 - 使用 `wallpaper("wallpaper.jpg")` 时在对应目录放置 JPEG，也可分为 `wallpaper.light.jpg` 与 `wallpaper.dark.jpg`。每张最多 1 MiB，两种模式的不同图片共用 2 MiB。
 - 预览期间保存会触发编译。构建失败时保留上一版，在设置中查看诊断。不需要导出或安装风格包。
 
+## 在聊天旁边打开网页
+
+在风格目录中新建 `panels/reader.rs`。把下面的网址替换成你信任的 HTTPS 网站。网页自己负责内容、播放和滚动。
+
+```rust
+use gpui_kit::Styled;
+use po_ui_templates::surface::*;
+
+pub fn view() -> Widget {
+    panel().size_full().child(webview("https://example.com/").flex_1())
+}
+```
+
+在已信任的开发者窗口里，等风格编译成功后，在聊天窗格向右分屏。到右侧新建页点「添加面板」，选择你的风格下的 `reader`。核对站点后点「允许并加载网页」。网页会在分栏里打开，焦点切回左侧聊天时继续保留。
+
+每个独立面板最多放一个 `webview()`，不能放进折叠区、消息或侧栏。只支持 HTTPS 域名。同一站点内可以翻页，跨域跳转、弹窗和下载受限，依赖外部登录或跨域播放器的网页可能无法正常工作。网页不能调用应用接口或读取聊天。关闭网页、切走整个面板或模板更换地址后需重新允许。网页仍可请求外部资源。不要把密码或令牌写入网址，分享风格源码时也会分享网址。
+
 ## For agents
 
 Edit trusted Rust files in this directory. For a new root or a dynamic chat override, import `puppyone_ui::prelude::*`. Set colours and document metrics in `theme.rs` with `fn theme(t: &mut Theme)`. Read resolved colour roles from `cx.colors()` in dynamic views. Use GPUI Styled functions in each region for composition. Preserve the native viewports and actions. References in `../default/` and sibling styles are never compiled as part of the local draft. For direct GPUI, use native.rs and po_ui_templates::native::prelude. A developer session runs native code with the user’s permissions. Never change files outside the chosen source directory.
