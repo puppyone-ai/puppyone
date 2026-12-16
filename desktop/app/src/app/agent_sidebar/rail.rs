@@ -671,7 +671,6 @@ impl AgentSidebar {
             role + half_px.map_or(-0.5, |v| f32::from(v) / 2. - reference)
         };
         let title_size = size(header.title_size_half_px, left.content, medium.content);
-        let count_size = size(header.count_size_half_px, left.meta, medium.meta);
         let new_shortcut =
             crate::platform::conventions::Conventions::current().format_primary_shortcut("T");
         let new_btn_group: SharedString = format!("agent-sidebar-rail-new-btn-{}", m.key).into();
@@ -726,16 +725,6 @@ impl AgentSidebar {
                     s.open_menu(menu_target.clone(), e.position(), cx);
                 })),
             );
-        let count_el = (!offline && m.summary.count > 0).then(|| {
-            let count_sel = format!("agent-sidebar-rail-header-count-{}", m.key);
-            div()
-                .debug_selector(move || count_sel.clone())
-                .flex_shrink_0()
-                .ml(px(visuals::spacing().tight))
-                .text_size(px(count_size))
-                .text_color(t.ink_tertiary())
-                .child(m.summary.count.to_string())
-        });
         // Each slot takes its existing bound element at most once. No event
         // handler or machine id ever comes from the template.
         let inactive = |icon: &'static str| {
@@ -830,19 +819,22 @@ impl AgentSidebar {
                             .child(title),
                     )
                     .when_some(os.filter(|_| details), |row, icon| {
+                        let os_sel = format!("agent-sidebar-rail-header-os-{}", m.key);
                         row.child(
                             div()
+                                .debug_selector(move || os_sel.clone())
                                 .flex_none()
+                                .flex()
+                                .items_center()
                                 .ml(px(visuals::spacing().tight))
                                 .opacity(if offline { 0.5 } else { 1. })
                                 .child(
                                     Icon::new(icon)
-                                        .with_size(px(visuals::sidebar().detail_icon))
+                                        .with_size(px(visuals::sidebar().rail_icon))
                                         .color(t.ink_tertiary()),
                                 ),
                         )
                     })
-                    .children(count_el)
                     .children(after_title),
             )
             .child(

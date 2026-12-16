@@ -5284,9 +5284,18 @@ fn left_sidebar_layout_routes_between_grid_tree_rail_sections_and_two_line_via_e
     let grid_title = cx
         .debug_bounds("agent-sidebar-rail-header-title")
         .expect("Selected computer title renders inside header");
-    let grid_count = cx
-        .debug_bounds("agent-sidebar-rail-header-count-local")
-        .expect("Selected computer chat count renders next to title");
+    assert!(
+        cx.debug_bounds("agent-sidebar-rail-header-count-local")
+            .is_none(),
+        "Computer header omits the chat count number"
+    );
+    let grid_os = cx.debug_bounds("agent-sidebar-rail-header-os-local");
+    if let Some(os_bounds) = grid_os {
+        assert!(
+            os_bounds.size.width >= px(14.) && os_bounds.size.height >= px(14.),
+            "OS logo uses the unified larger header icon size: os={os_bounds:?}"
+        );
+    }
     let grid_more = cx
         .debug_bounds("agent-sidebar-rail-more-wrap-local")
         .expect("Three-dot menu renders inside header");
@@ -5315,12 +5324,13 @@ fn left_sidebar_layout_routes_between_grid_tree_rail_sections_and_two_line_via_e
             && grid_header.bottom() <= grid_card_mark.top() + px(12.),
         "Vertical order is Grid -> This Mac header -> chats immediately below: grid={grid_bounds:?}, header={grid_header:?}, card={grid_card_mark:?}"
     );
+    let after_anchor = grid_os.map_or(grid_title.right(), |b| b.right());
     assert!(
-        grid_count.left() >= grid_title.right()
-            && grid_more.left() >= grid_count.right() - px(1.)
-            && grid_more.left() - grid_count.right() <= px(8.)
+        after_anchor >= grid_title.right()
+            && grid_more.left() >= after_anchor - px(1.)
+            && grid_more.left() - after_anchor <= px(10.)
             && grid_more.right() + px(10.) < grid_new.left(),
-        "Header order is Title -> count -> adjacent ⋮ ... far-right ✎: title={grid_title:?}, count={grid_count:?}, more={grid_more:?}, new={grid_new:?}"
+        "Header order is Title -> (OS mark) -> adjacent ⋯ ... far-right ✎: title={grid_title:?}, os={grid_os:?}, more={grid_more:?}, new={grid_new:?}"
     );
     switch_layout(&view, cx, "experimental-left-sidebar-grid-row-two-line");
     assert!(
@@ -5695,15 +5705,19 @@ fn a_grouped_grid_can_restyle_the_launcher_and_machine_type_without_losing_navig
             })
         });
         assert_eq!(painted, custom);
-        let width = |cx: &mut VisualTestContext, key| cx.debug_bounds(key).unwrap().size.width;
-        (
-            width(cx, "agent-sidebar-rail-header-title"),
-            width(cx, "agent-sidebar-rail-header-count-local"),
-        )
+        assert!(
+            cx.debug_bounds("agent-sidebar-rail-header-count-local")
+                .is_none(),
+            "Machine header omits the chat count"
+        );
+        cx.debug_bounds("agent-sidebar-rail-header-title")
+            .unwrap()
+            .size
+            .width
     };
     let original = measure(cx, false);
     let larger = measure(cx, true);
-    assert!(larger.0 > original.0 && larger.1 > original.1);
+    assert!(larger > original);
     let trigger = cx.debug_bounds("launcher-folder").unwrap();
     cx.simulate_click(trigger.center(), Modifiers::none());
     draw(cx);
