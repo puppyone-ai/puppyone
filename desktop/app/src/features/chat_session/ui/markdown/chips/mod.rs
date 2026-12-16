@@ -89,8 +89,8 @@ fn render_chip_tokens(
         .min_w_0()
         .flex_wrap()
         .items_center()
-        .gap_x(px(4.))
-        .gap_y(px(5.));
+        .gap_x(px(visuals::spacing().tight))
+        .gap_y(px(visuals::spacing().compact));
 
     let mut chip_index = 0usize;
     for token in tokens {

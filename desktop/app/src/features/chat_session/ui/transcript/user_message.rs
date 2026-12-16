@@ -155,7 +155,7 @@ impl TranscriptModel {
                 .max_w_full()
                 .flex_wrap()
                 .items_baseline()
-                .gap_y(px(2.));
+                .gap_y(px(visuals::spacing().micro));
             for (seg_idx, segment) in segments.into_iter().enumerate() {
                 row = match segment {
                     PromptPart::Text(piece) if !piece.is_empty() => row.child(

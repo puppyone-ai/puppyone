@@ -68,7 +68,13 @@ def capture(options, task, *, appearance=None, developer=False):
         command = [options.binary]
         if developer:
             command.extend(["--capture-trusted-ui", name])
+        if developer:
+            cache = appearance.parent / "cache"
+            if cache.exists():
+                cache.rename(profile / "cache")
         run = subprocess.run(command, cwd=profile, env=env, capture_output=True, timeout=240)
+        if developer and (profile / "cache").is_dir():
+            (profile / "cache").rename(cache)
         metadata = screenshot.with_suffix(".json")
         if run.returncode or not screenshot.is_file() or not metadata.is_file():
             raise RuntimeError(f"Capture failed for {base}. Check the dev-capture build. "
@@ -110,9 +116,10 @@ def compare(options, tasks):
         # compiler cache, never the author's live appearance directory.
         for name, mode in tasks:
             args = options, (name, mode)
-            left, a = capture(*args, appearance=Path(tmp))
-            right, b = capture(*args, appearance=Path(tmp), developer=True)
-            keys = ("header", "editor", "auxiliary", "palette", "displayedModule", "dark")
+            left, a = capture(*args, appearance=Path(tmp) / "appearance")
+            right, b = capture(*args, appearance=Path(tmp) / "appearance", developer=True)
+            keys = ("header", "explorer", "editor", "auxiliary", "footer",
+                    "pixelsPerPoint", "palette", "displayedModule", "dark")
             same = all(a[key] == b[key] for key in keys)
             with Image.open(left) as x, Image.open(right) as y:
                 if x.size != y.size:

@@ -20,6 +20,29 @@ errors = []
 def check_style_ownership():
     app = real_root / "desktop/app/src"
     chat = app / "features/chat_session/ui"
+    # Keep the guard narrower than a ban on numbers. Real viewport
+    # constraints, interaction targets and animation math stay in the host.
+    visual_literal = re.compile(
+        r"\.(?:rounded|gap(?:_[xy])?|[pm][trblxy]?|text_size|line_height)"
+        r"\s*\(\s*px\s*\(\s*[+-]?\s*\d"
+        r"|\.(?:gap|[pm][trblxy]?)_[1-9]\d*\s*\("
+        r"|\brgba?\s*\(\s*0x"
+    )
+    for folder in (chat, app / "app/agent_sidebar", app / "app/agent_bench",
+                   app / "features/agent_bench", app / "app/right_sidebar",
+                   app / "features/cloud/screen/ui", app / "features/terminal"):
+        paths = sorted(folder.rglob("*.rs"))
+        if not paths:
+            errors.append(f"{folder.relative_to(real_root)}: missing style ownership scope")
+        for path in paths:
+            text = path.read_text(encoding="utf-8")
+            code = re.sub(r"//[^\n]*", "", text)
+            for found in visual_literal.finditer(code):
+                line = code.count("\n", 0, found.start()) + 1
+                errors.append(f"{path.relative_to(real_root)}:{line}: declare visual defaults in styles/default")
+    for path in (app / "features/ui_templates").rglob("*.rs"):
+        if re.search(r"\bclassic(?:_grid)?\s*\(", path.read_text(encoding="utf-8")):
+            errors.append(f"{path.relative_to(real_root)}: inherit the compiled Default")
     literal = r"\.(?:rounded|p[trblxy]?|gap)\s*\(\s*px\s*\(\s*\d|\.border_[124]\("
     for path, start, end in [
         (chat / "transcript/user_message.rs", "let bubble = v_flex()", ".bg(if is_teammate"),
