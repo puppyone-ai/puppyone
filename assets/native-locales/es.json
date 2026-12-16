@@ -306,6 +306,7 @@
   "hosts.screen.share": "Compartir pantalla con mis otros equipos",
   "hosts.screen.stop": "Dejar de compartir pantalla",
   "hosts.screen.viewing": "Se está compartiendo la pantalla. Desactiva la opción para detenerla.",
+  "hosts.settings.previousRegistration": "Registro anterior de este equipo",
   "hosts.paths.offline": "Sin conexión",
   "hosts.paths.none": "No hay carpetas disponibles",
   "hosts.paths.shareHere": "Revisa el acceso en el otro equipo y comprueba que PuppyOne esté actualizado.",

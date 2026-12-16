@@ -142,3 +142,35 @@ fn only_a_signed_in_personal_desktop_can_upgrade_its_registration() {
     status.sandbox = Some("seatbelt".into());
     assert!(!status.owner_matches(api, "me"));
 }
+
+#[gpui::test]
+fn only_the_bound_local_host_can_identify_this_computer(cx: &mut gpui::TestAppContext) {
+    let (broker, _) = crate::cloud::auth::responding_account_fixture(Arc::new(|_| panic!()));
+    let binding = broker.signed_in_binding().unwrap();
+    let link = cx.update(global);
+    link.update(cx, |l, _| {
+        *l.account.lock().unwrap() = Some((broker, binding.clone()));
+        let status = |api: &str, user: &str| {
+            serde_json::from_value::<HostStatus>(json!({
+                "deployment": api, "deviceId":"live-transport", "paused":true,
+                "registered":{"accountId":user, "deviceId":"Here"},
+                "previousRegistration":{"accountId":user, "deviceId":"Older"}
+            }))
+            .unwrap()
+        };
+        let api = binding.environment.api();
+        l.status = Some(status(api, "another"));
+        assert_eq!(l.local_machine(), Default::default());
+        l.status = Some(status("another-environment", &binding.user));
+        assert_eq!(l.local_machine(), Default::default());
+        l.status = Some(status(api, &binding.user));
+        let local = l.local_machine();
+        assert!(local.contains("HERE") && local.contains("older"));
+        assert!(!local.contains("live-transport"));
+        let s = l.status.as_mut().unwrap();
+        s.previous_registration.as_mut().unwrap().account_id = "another".into();
+        assert!(!l.local_machine().contains("older"));
+        *l.account.lock().unwrap() = None;
+        assert_eq!(l.local_machine(), Default::default());
+    });
+}

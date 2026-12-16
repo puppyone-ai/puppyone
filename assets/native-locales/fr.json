@@ -306,6 +306,7 @@
   "hosts.screen.share": "Partager mon écran avec mes autres ordinateurs",
   "hosts.screen.stop": "Arrêter le partage",
   "hosts.screen.viewing": "Écran partagé. Désactivez le partage pour arrêter.",
+  "hosts.settings.previousRegistration": "Ancien enregistrement de cet ordinateur",
   "hosts.paths.offline": "Hors ligne",
   "hosts.paths.none": "Aucun dossier disponible",
   "hosts.paths.shareHere": "Vérifiez les réglages d’accès à l’autre ordinateur et mettez PuppyOne à jour.",

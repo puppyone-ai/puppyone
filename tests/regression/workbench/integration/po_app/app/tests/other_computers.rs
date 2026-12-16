@@ -704,17 +704,23 @@ fn restoring_sign_in_announces_this_mac_once_without_ever_sharing_a_path(cx: &mu
     // notification to trigger the same startup path as a restored account.
     view.update(cx, |s, cx| s.prefs.store.update(cx, |_, cx| cx.notify()));
     settle_cloud(&view, cx, "machine registration", &|_, cx| {
-        crate::features::hosts::read_link(cx)
-            .and_then(|l| l.device_for(USER))
-            .as_deref()
-            == Some(DEVICE)
+        crate::features::hosts::read(cx).and_then(|c| c.this_device()) == Some(DEVICE)
     });
     view.read_with(cx, |_, cx| {
         let link = crate::features::hosts::read_link(cx).unwrap();
-        assert!(link.device_for("somebody-else").is_none());
+        assert_eq!(
+            link.status
+                .as_ref()
+                .unwrap()
+                .registered
+                .as_ref()
+                .unwrap()
+                .account_id,
+            USER
+        );
         assert!(link.status.as_ref().unwrap().active.is_none());
         let catalog = crate::features::hosts::read(cx).unwrap();
-        assert_eq!(catalog.this_device.as_deref(), Some(DEVICE));
+        assert_eq!(catalog.this_device(), Some(DEVICE));
         assert!(catalog.others().next().is_none());
     });
     (here.sign_in_again)();

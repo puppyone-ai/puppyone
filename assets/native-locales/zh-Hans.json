@@ -306,6 +306,7 @@
   "hosts.screen.share": "与我的其他电脑共享屏幕",
   "hosts.screen.stop": "停止共享屏幕",
   "hosts.screen.viewing": "正在共享屏幕。关闭共享即可停止。",
+  "hosts.settings.previousRegistration": "本机的旧登记",
   "hosts.paths.offline": "离线",
   "hosts.paths.none": "暂无可用目录",
   "hosts.paths.shareHere": "请在那台电脑上检查「电脑访问」，并确认 PuppyOne 已更新。",

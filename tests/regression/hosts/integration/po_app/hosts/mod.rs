@@ -70,8 +70,14 @@ fn the_catalog_keeps_what_it_knew_and_removes_through_one_request(cx: &mut TestA
         catalog.read_with(cx, |c, _| c.loaded && !c.reading && !c.pending)
     };
     catalog.update(cx, |c, cx| {
-        c.this_device = Some(THIS.into());
-        c.ensure(true, true, true, cx)
+        c.ensure(true, true, true, cx);
+        c.set_local(
+            LocalMachine {
+                current: Some(THIS.into()),
+                ..Default::default()
+            },
+            cx,
+        );
     });
     settle(cx, idle);
     catalog.read_with(cx, |c, _| assert!(c.error() && c.devices().is_empty()));
@@ -116,5 +122,73 @@ fn the_catalog_keeps_what_it_knew_and_removes_through_one_request(cx: &mut TestA
             crate::localization::t(failure),
             "Unable to remove this computer."
         );
+    });
+}
+
+#[gpui::test]
+fn local_resolution_excludes_loopback_without_merging_names_or_paths(cx: &mut TestAppContext) {
+    let catalog = cx.update(global);
+    let previous = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let cloud = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    let folder = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    let row = |id: &str| {
+        serde_json::json!({
+            "id":id, "name":"Steve", "platform":"darwin","state":"active","online":true,
+            "folders":[{"id":folder,"name":"notes","state":"active","capabilities":["folder.read"]}]
+        })
+    };
+    let mut managed = row(cloud);
+    managed["managed_by"] = "cloud".into();
+    catalog.update(cx, |c, cx| {
+        c.devices = crate::workspace::hosts::remote::parse_catalog(
+            &serde_json::json!({"devices":[row(THIS), row(previous), row(OFFICE), managed]}),
+        )
+        .unwrap();
+        c.loaded = true;
+        c.set_local(
+            LocalMachine {
+                resolving: true,
+                ..Default::default()
+            },
+            cx,
+        );
+        assert!(!c.loaded());
+        assert_eq!(c.others().count(), 0);
+        c.set_local(
+            LocalMachine {
+                current: Some(THIS.to_ascii_uppercase()),
+                previous: Some(previous.into()),
+                resolving: false,
+            },
+            cx,
+        );
+        assert!(c.loaded());
+        assert_eq!(c.this_registration().unwrap().id, THIS);
+        assert_eq!(c.previous_registration().unwrap().id, previous);
+        assert_eq!(
+            c.others().map(|d| d.id.as_str()).collect::<Vec<_>>(),
+            [OFFICE]
+        );
+        for id in [THIS, previous, cloud] {
+            assert!(c.other_device(id).is_none());
+            assert!(c.remote_agent_for(id, Some(folder)).is_none());
+            assert!(c.remote_folder_for(id, Some(folder)).is_none());
+        }
+        assert!(c.remote_folder_for(OFFICE, Some(folder)).is_some());
+        c.set_local(
+            LocalMachine {
+                resolving: true,
+                ..Default::default()
+            },
+            cx,
+        );
+        assert_eq!(
+            c.others().count(),
+            1,
+            "reconnect keeps the last scoped identity"
+        );
+        c.reset();
+        assert_eq!(c.this_device(), None);
+        assert_eq!(c.local, LocalMachine::default());
     });
 }

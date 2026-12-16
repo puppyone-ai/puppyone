@@ -306,6 +306,7 @@
   "hosts.screen.share": "Bildschirm mit meinen anderen Computern teilen",
   "hosts.screen.stop": "Freigabe beenden",
   "hosts.screen.viewing": "Bildschirm wird geteilt. Zum Beenden die Freigabe ausschalten.",
+  "hosts.settings.previousRegistration": "Frühere Registrierung dieses Computers",
   "hosts.paths.offline": "Offline",
   "hosts.paths.none": "Keine Ordner verfügbar",
   "hosts.paths.shareHere": "Prüfe auf dem anderen Computer den Computerzugriff und aktualisiere PuppyOne.",
