@@ -17,6 +17,24 @@ use std::{f32::consts::PI, time::Duration};
 
 pub use crate::workspace::computer_identity::*;
 
+/// Use the target machine's hardware mark consistently across surfaces.
+pub fn peer_identity(platform: &str, name: &str) -> ComputerIdentity {
+    let mut identity = ComputerIdentity::local_default();
+    identity.name = Some(name.to_owned());
+    match platform {
+        "win32" | "windows" => {
+            identity.shape = ComputerShape::ThinkPad;
+            identity.color = theme::visuals::marks().windows_rgb;
+        }
+        "linux" => {
+            identity.shape = ComputerShape::IMacG4;
+            identity.color = theme::visuals::marks().linux_rgb;
+        }
+        _ => {}
+    }
+    identity
+}
+
 /// Crisp vector icon for a computer in the unified flat retro family (`v1.html` B).
 #[derive(IntoElement)]
 pub struct ComputerMark {
