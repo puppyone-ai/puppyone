@@ -662,11 +662,16 @@ impl HostLink {
     }
     /// The IPC answer is meaningful only for the current environment and
     /// account. A connection's deviceId or a display name is never identity.
-    pub(super) fn local_machine(&self) -> super::LocalMachine {
-        let account = self.account.lock().unwrap();
-        let Some((_, binding)) = account.as_ref() else {
+    pub(super) fn local_machine(&self, binding: &Binding) -> super::LocalMachine {
+        if !self
+            .account
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|(_, lent)| lent == binding)
+        {
             return Default::default();
-        };
+        }
         let status = self.status.as_ref().filter(|s| {
             s.deployment.as_deref() == Some(binding.environment.api().trim_end_matches('/'))
         });

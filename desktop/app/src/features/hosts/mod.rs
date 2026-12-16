@@ -137,9 +137,20 @@ pub fn discover(enabled: bool, retry: bool, cx: &mut App) {
     if catalog.read(cx).is_fixture() {
         return;
     }
-    let link = host_link(cx);
-    link.update(cx, |link, cx| link.ensure_presence(enabled, cx));
-    let local = link.read(cx).local_machine();
+    host_link(cx).update(cx, |link, cx| link.ensure_presence(enabled, cx));
+    refresh_catalog(enabled, retry, cx);
+}
+
+/// Settings may inspect or revoke registrations even with discovery off.
+/// Reading the list alone must not announce a device or offer its home.
+pub fn refresh_catalog(enabled: bool, retry: bool, cx: &mut App) {
+    let catalog = global(cx);
+    if catalog.read(cx).is_fixture() {
+        return;
+    }
+    let local = crate::features::cloud::account::broker_and_binding(cx)
+        .and_then(|(_, binding)| read_link(cx).map(|link| link.local_machine(&binding)))
+        .unwrap_or_default();
     catalog.update(cx, |c, cx| {
         c.ensure(enabled, enabled, retry, cx);
         if c.authority.is_some() {

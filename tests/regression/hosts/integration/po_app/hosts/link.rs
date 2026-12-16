@@ -160,17 +160,20 @@ fn only_the_bound_local_host_can_identify_this_computer(cx: &mut gpui::TestAppCo
         };
         let api = binding.environment.api();
         l.status = Some(status(api, "another"));
-        assert_eq!(l.local_machine(), Default::default());
+        assert_eq!(l.local_machine(&binding), Default::default());
         l.status = Some(status("another-environment", &binding.user));
-        assert_eq!(l.local_machine(), Default::default());
+        assert_eq!(l.local_machine(&binding), Default::default());
         l.status = Some(status(api, &binding.user));
-        let local = l.local_machine();
+        let local = l.local_machine(&binding);
         assert!(local.contains("HERE") && local.contains("older"));
         assert!(!local.contains("live-transport"));
+        let mut next = binding.clone();
+        next.epoch += 1;
+        assert_eq!(l.local_machine(&next), Default::default());
         let s = l.status.as_mut().unwrap();
         s.previous_registration.as_mut().unwrap().account_id = "another".into();
-        assert!(!l.local_machine().contains("older"));
+        assert!(!l.local_machine(&binding).contains("older"));
         *l.account.lock().unwrap() = None;
-        assert_eq!(l.local_machine(), Default::default());
+        assert_eq!(l.local_machine(&binding), Default::default());
     });
 }

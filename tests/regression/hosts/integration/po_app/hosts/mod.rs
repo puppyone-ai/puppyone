@@ -134,7 +134,7 @@ fn local_resolution_excludes_loopback_without_merging_names_or_paths(cx: &mut Te
     let row = |id: &str| {
         serde_json::json!({
             "id":id, "name":"Steve", "platform":"darwin","state":"active","online":true,
-            "folders":[{"id":folder,"name":"notes","state":"active","capabilities":["folder.read"]}]
+            "folders":[{"id":folder,"name":"notes","state":"active","capabilities":["folder.read","folder.write","folder.agent"]}]
         })
     };
     let mut managed = row(cloud);
@@ -187,6 +187,21 @@ fn local_resolution_excludes_loopback_without_merging_names_or_paths(cx: &mut Te
             1,
             "reconnect keeps the last scoped identity"
         );
+        // The same catalog on the other computer reverses the route.
+        // Nothing on this client authorizes a rewrite of the old machine's paths.
+        c.set_local(
+            LocalMachine {
+                current: Some(OFFICE.into()),
+                ..Default::default()
+            },
+            cx,
+        );
+        assert_eq!(c.this_registration().unwrap().id, OFFICE);
+        assert!(c.other_device(OFFICE).is_none());
+        assert!(c.remote_folder_for(THIS, Some(folder)).is_some());
+        assert!(c.remote_agent_for(THIS, Some(folder)).is_some());
+        assert!(c.remote_agent_for(OFFICE, Some(folder)).is_none());
+        assert!(c.previous_registration().is_none());
         c.reset();
         assert_eq!(c.this_device(), None);
         assert_eq!(c.local, LocalMachine::default());
