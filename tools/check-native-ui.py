@@ -51,17 +51,27 @@ def check_card_and_tile(png, scale, edge, centre):
     from PIL import Image
     with Image.open(png) as image:
         sidebar = image.convert("RGB").crop((0, 0, round(255 * scale), round(240 * scale)))
-    ink = [(x, y) for y in range(sidebar.height) for x in range(sidebar.width)
-           if (lambda r, g, b: r > 205 and g < 60 and b > 205)(*sidebar.getpixel((x, y)))]
-    if len(ink) < 25 or max(x for x, _ in ink) - min(x for x, _ in ink) < 35 * scale:
+    def pixels(region, matches):
+        for y in range(region.height):
+            for x in range(region.width):
+                if matches(*region.getpixel((x, y))):
+                    yield x, y
+
+    ink = [x for x, _ in pixels(sidebar, lambda r, g, b: r > 205 and g < 60 and b > 205)]
+    if len(ink) < 25 or max(ink) - min(ink) < 35 * scale:
         raise RuntimeError(f'{png.name}: selected title colour did not reach the native glyphs')
-    fill = [x for y in range(int(95 * scale)) for x in range(int(80 * scale))
-            if (lambda r, g, b: r < 40 and g > 220 and b < 40)(*sidebar.getpixel((x, y)))]
+    # Only the selected computer has this fill. The adjacent add button
+    # reuses the same tile frame and must stay unselected.
+    grid = sidebar.crop((0, 0, sidebar.width, round(105 * scale)))
+    fill = list(pixels(grid, lambda r, g, b: r < 40 and g > 220 and b < 40))
     if not fill:
-        raise RuntimeError(f'{png.name}: missing tile paint')
-    width, left = (max(fill) + 1 - min(fill)) / scale, min(fill) / scale
-    if abs(width - edge) > 1 or abs(left + width / 2 - centre) > 1:
-        raise RuntimeError(f'{png.name}: wrong tile width or centre: {width}, {left + width / 2}')
+        raise RuntimeError(f'{png.name}: missing selected tile paint')
+    xs, ys = zip(*fill)
+    width = (max(xs) + 1 - min(xs)) / scale
+    height = (max(ys) + 1 - min(ys)) / scale
+    middle = min(xs) / scale + width / 2
+    if max(abs(width - edge), abs(height - edge), abs(middle - centre)) > 1:
+        raise RuntimeError(f'{png.name}: wrong tile dimensions or centre: {width}×{height}, {middle}')
 
 
 def check(binary, output, profile, verify_pixels):
@@ -105,7 +115,8 @@ def check(binary, output, profile, verify_pixels):
                 raise RuntimeError(f'Drawer was not opened: {bounds}')
             for path in (png, meta):
                 shutil.copy2(path, output / path.name)
-        print('PASS', name, flush=True)
+        if name not in ('native-card', 'split-card'):
+            print('PASS', name, flush=True)
         if not failure:
             return png, bounds['pixelsPerPoint']
 
@@ -166,10 +177,11 @@ pub fn view() -> Widget {
             ('split-card', 'light', 32, '.child(agent_icon()).child(chat_title())', '.size(px(32.))'),
         ]:
             tile.write_text(head + 'computer_tile()' + size +
-                            '.selected_bg(rgb(0x00ff00)).bg(rgb(0x00ff00)).child(computer_icon())\n}')
+                            '.selected_bg(rgb(0x00ff00)).child(computer_icon())\n}')
             card.write_text(head + 'chat_card().selected_text_color(rgb(0xff00ff))' + body + '\n}')
             png, scale = capture(layout, 'my-style', mode=mode)
             check_card_and_tile(png, scale, width, 42)
+            print('PASS', layout, flush=True)
         for path in (card, tile, metrics):
             path.unlink()
     roles.write_text(roles.read_text().replace('60.', 'if dark { 60. } else { f32::NAN }'))
