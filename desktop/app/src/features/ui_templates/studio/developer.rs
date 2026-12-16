@@ -126,7 +126,7 @@ fn snapshot(
     let code = template_tools::native_registration(stage, &folder.id, cancel)?;
     fs::write(
         stage.join("entry.rs"),
-        format!("{code}\nfn main(){{puppyone_desktop::launch(style())}}\n"),
+        format!("{code}\nfn main(){{puppyone_desktop::launch_with_regions(style(), regions)}}\n"),
     )
     .map_err(err)?;
     Ok(true)

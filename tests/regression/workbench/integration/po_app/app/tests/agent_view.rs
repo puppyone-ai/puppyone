@@ -7222,6 +7222,216 @@ fn community_panel_webview_requires_consent_and_follows_split_visibility(cx: &mu
 }
 
 #[gpui::test]
+fn native_region_views_compose_real_controls_and_unmount_with_the_style(cx: &mut TestAppContext) {
+    use crate::features::{settings::LeftSidebarLayout, ui_templates::install_regions_for_test};
+    use po_ui_templates::native::Regions;
+    let (view, cx) = setup_agent_view(cx);
+    cx.simulate_resize(size(px(1280.), px(840.)));
+    let regions = Regions {
+        sidebar: Some(|ui| {
+            div()
+                .flex()
+                .flex_col()
+                .size_full()
+                .debug_selector(|| "native-sidebar".into())
+                .children(ui.computers.take())
+                .children(ui.heading.take())
+                .children(ui.list.take())
+                .children(ui.account.take())
+                .into_any_element()
+        }),
+        computer_tile: Some(|ui| {
+            let mark = ui.mark.take().unwrap();
+            assert!(ui.mark.is_none());
+            div()
+                .debug_selector(|| "native-tile".into())
+                .child(mark)
+                .into_any_element()
+        }),
+        machine_header: Some(|ui| {
+            div()
+                .flex()
+                .debug_selector(|| "native-machine".into())
+                .children(ui.new_chat.take())
+                .children(ui.identity.take())
+                .children(ui.more.take())
+                .into_any_element()
+        }),
+        launcher: Some(|ui| {
+            div()
+                .w_full()
+                .debug_selector(|| "native-launcher".into())
+                .children(ui.location.take())
+                .children(ui.composer.take())
+                .into_any_element()
+        }),
+        composer: Some(|ui| {
+            // Deliberately leave the editor and primary action to the host.
+            div()
+                .debug_selector(|| "native-toolbar".into())
+                .children(ui.picker.take())
+                .into_any_element()
+        }),
+        ..Default::default()
+    };
+    cx.update(|_, cx| install_regions_for_test(cx, "regions", regions));
+    let switch = |cx: &mut VisualTestContext, on: bool| {
+        view.update(cx, |s, cx| {
+            s.prefs.store.update(cx, |p, cx| {
+                p.change(
+                    |p| {
+                        p.experimental.left_sidebar_layout = LeftSidebarLayout::ComputerGrid;
+                        p.experimental.workbench_template = on.then(|| "regions".to_string());
+                    },
+                    cx,
+                )
+            })
+        });
+        cx.run_until_parked();
+        draw(cx);
+    };
+    let hooks = [
+        "native-sidebar",
+        "native-machine",
+        "native-tile",
+        "native-launcher",
+        "native-toolbar",
+    ];
+    for on in [true, false] {
+        switch(cx, on);
+        for selector in hooks {
+            assert_eq!(cx.debug_bounds(selector).is_some(), on, "{selector}");
+        }
+        for selector in [
+            "launcher-send",
+            "launcher-composer-input",
+            "launcher-agent-picker",
+            "agent-sidebar-rail-header-title",
+        ] {
+            assert!(cx.debug_bounds(selector).is_some(), "{selector}");
+        }
+        if on {
+            let picker = cx.debug_bounds("launcher-agent-picker").unwrap();
+            cx.simulate_click(picker.center(), Modifiers::none());
+            cx.run_until_parked();
+            draw(cx);
+            assert!(cx.debug_bounds("launcher-agent-popover").is_some());
+            cx.simulate_keystrokes("escape");
+        }
+    }
+}
+
+#[gpui::test]
+fn native_pane_header_preserves_drag_context_split_and_close(cx: &mut TestAppContext) {
+    use crate::features::ui_templates::install_regions_for_test;
+    use po_ui_templates::native::Regions;
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_resize(size(px(1320.), px(840.)));
+    let sessions = view.read_with(cx, |s, _| s.agent.sessions.clone());
+    let bench = view.read_with(cx, |s, _| s.agent.bench.clone());
+    let card = sessions.update(cx, |s, cx| {
+        let id = s.add_saved_session_for_test("Region view", None);
+        cx.notify();
+        id
+    });
+    sessions.update_in(cx, |s, w, cx| s.show_for_test(&card, w, cx));
+    let regions = Regions {
+        chat_card: Some(|ui| {
+            div()
+                .debug_selector(|| "native-chat-card".into())
+                .h(px(ui.height))
+                .flex()
+                .w_full()
+                .children(ui.title.take())
+                .children(ui.mark.take())
+                .into_any_element()
+        }),
+        pane_header: Some(|ui| {
+            let title = ui.title_view.take().unwrap().text_color(ui.inks.muted);
+            let name = ui.caption(title);
+            let mark = ui.mark_with(ui.inks.primary);
+            assert!(ui.mark().is_none());
+            div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .items_center()
+                .debug_selector(|| "native-caption".into())
+                .children(name)
+                .children(ui.location.take())
+                .children(mark)
+                .into_any_element()
+        }),
+        ..Default::default()
+    };
+    cx.update(|_, cx| install_regions_for_test(cx, "header", regions));
+    let switch = |cx: &mut VisualTestContext, on: bool| {
+        view.update(cx, |s, cx| {
+            s.prefs.store.update(cx, |p, cx| {
+                p.change(
+                    |p| {
+                        p.experimental.workbench_template = on.then(|| "header".to_string());
+                    },
+                    cx,
+                )
+            })
+        });
+        cx.run_until_parked();
+        draw(cx);
+    };
+    switch(cx, true);
+    let tab = sessions.read_with(cx, |s, _| s.tabs_for_test(&card))[0];
+    let keys_for = |cx: &mut VisualTestContext, tab| {
+        let group = bench
+            .read_with(cx, |b, cx| b.global_tabs(cx))
+            .into_iter()
+            .find(|t| t.tab == tab)
+            .and_then(|t| t.group)
+            .expect("the original tab must still be visible after reflow");
+        move |name: &str| -> &'static str {
+            Box::leak(format!("workbench-pane-{name}-{group}").into_boxed_str())
+        }
+    };
+    let key = keys_for(cx, tab);
+    assert!(cx.debug_bounds("native-chat-card").is_some());
+    let bar = cx.debug_bounds(key("bar")).unwrap();
+    let grip = cx.debug_bounds(key("grip")).unwrap();
+    assert_eq!(bar.size.height, px(52.));
+    assert_eq!(grip.size.width, px(22.));
+    assert!(cx.debug_bounds(key("name")).unwrap().left() < grip.left());
+    let split = cx.debug_bounds(key("split-right")).unwrap();
+    assert!(split.left() >= grip.right());
+    cx.simulate_click(split.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    let tabs = sessions.read_with(cx, |s, _| s.tabs_for_test(&card));
+    assert_eq!(tabs.len(), 2);
+    let beside = *tabs.iter().find(|id| **id != tab).unwrap();
+    // Reflow assigns fresh group IDs, not new session identities.
+    let key = keys_for(cx, tab);
+    assert!(cx.debug_bounds(key("bar")).unwrap().size.width < bar.size.width);
+    assert!(cx.debug_bounds(key("close")).is_some());
+    let other = keys_for(cx, beside);
+    let close = cx.debug_bounds(other("close")).unwrap();
+    cx.simulate_click(close.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    assert_eq!(
+        sessions.read_with(cx, |s, _| s.tabs_for_test(&card)),
+        vec![tab]
+    );
+    switch(cx, false);
+    let key = keys_for(cx, tab);
+    assert!(cx.debug_bounds("native-caption").is_none());
+    assert!(cx.debug_bounds("native-chat-card").is_none());
+    assert!(
+        cx.debug_bounds(key("grip")).unwrap().left() < cx.debug_bounds(key("name")).unwrap().left()
+    );
+}
+
+#[gpui::test]
 fn user_width_survives_a_style_switch_even_at_the_old_default(cx: &mut TestAppContext) {
     use crate::features::settings::LeftSidebarLayout;
     let (view, cx) = setup_agent_view(cx);

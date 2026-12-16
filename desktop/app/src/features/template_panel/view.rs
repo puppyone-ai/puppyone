@@ -37,6 +37,21 @@ impl Render for PanelView {
         }
         let web = root.find(Slot::WebView).is_some();
         let content = self.draw_node(root, true, cx);
+        // The approval prompt and the OS webview stay on the supervised path.
+        let content = if !web && let Some(render) = skin.regions.panel {
+            let mut ui = po_ui_templates::native::PanelUi {
+                inks: ui_templates::inks(&cx.palette()),
+                id: self.panel.clone().into(),
+                running: self.counts.running,
+                waiting: self.counts.waiting,
+                details: self.details,
+                content: Some(content),
+                new_chat: self.new_chat.clone(),
+            };
+            render(&mut ui)
+        } else {
+            content
+        };
         base.children(ui_templates::background(root, skin.art.get("panels")))
             .child(
                 div()

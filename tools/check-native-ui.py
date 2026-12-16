@@ -164,6 +164,31 @@ def check(binary, output, profile, verify_pixels):
     entry.write_text(EXIT)
     capture('child-exit', 'my-style', failure='23')
     entry.unlink()
+    if verify_pixels:
+        # Native regions must work independently of a main.rs or native.rs root.
+        regions = draft / 'native'
+        regions.mkdir()
+        header = regions / 'pane_header.rs'
+        header.write_text('''use po_ui_templates::native::prelude::*;
+pub fn view(ui: &mut PaneHeaderUi) -> impl IntoElement {
+    let name = ui.title_view.take().unwrap().text_color(rgb(0xff00ff));
+    let mark = ui.mark_with(rgb(0x00ff00));
+    assert!(ui.mark().is_none());
+    div().flex().flex_1().min_w_0().h_full().items_center()
+        .children(ui.caption(name)).children(mark).children(ui.actions.take())
+}
+''')
+        for mode in ['light', 'dark']:
+            png, scale = capture('native-header-' + mode, 'my-style', mode=mode)
+            from PIL import Image
+            with Image.open(png) as image:
+                bar = image.convert('RGB').crop((round(294 * scale), 0, image.width, round(56 * scale)))
+            title = [i % bar.width for i, (r, g, b) in enumerate(bar.getdata()) if r > 210 and g < 55 and b > 210]
+            mark = [i % bar.width for i, (r, g, b) in enumerate(bar.getdata()) if r < 55 and g > 210 and b < 55]
+            if len(title) < 10 or len(mark) < 5 or max(title) >= min(mark):
+                raise RuntimeError(f'{mode}: native title/mark did not paint separately in reverse order: {len(title)}, {len(mark)}')
+        header.unlink()
+        regions.rmdir()
     metrics = draft / 'visuals.rs'
     metrics.write_text(VISUALS)
     capture('visuals-only', 'my-style')

@@ -70,6 +70,43 @@ impl TerminalView {
             .gap(px(root.gap_px() as f32))
             .bg(ground(t))
             .children(self.skin.background(Region::Terminal));
+        let new_terminal = |cx: &Context<Self>| {
+            gpui_kit::base::Button::new("template-add-terminal")
+                .debug_selector(|| "template-add-terminal".into())
+                .accessibility_label(tr("terminal.launcher.shell.name"))
+                .size(px(visuals::terminal().add_button))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child("+")
+                .cursor_pointer()
+                .on_click(cx.listener(|s, _, _, cx| {
+                    cx.stop_propagation();
+                    let view = cx.entity_id();
+                    if let Some(bench) = s.bench.as_ref() {
+                        let _ = bench.update(cx, |b, cx| b.request_terminal_beside(view, cx));
+                    }
+                }))
+        };
+        if let Some(render) = self.skin.regions.terminal {
+            let (rows, columns) = self.parser.screen().size();
+            let mut ui = po_ui_templates::native::TerminalUi {
+                inks: parts::inks(t),
+                rows,
+                columns,
+                title: if self.title.is_empty() {
+                    self.item_title.clone()
+                } else {
+                    self.title.clone()
+                }
+                .into(),
+                status: tr(self.status().label_key()).into(),
+                grid: Some(surface),
+                new_terminal: (self.allow_new && self.bench.is_some())
+                    .then(|| new_terminal(cx).into_any_element()),
+            };
+            return frame.child(render(&mut ui)).children(ui.grid);
+        }
         let mut grid = Some(surface);
         let children = parts::children(root, |n| {
             Some(match n.slot {
@@ -112,23 +149,7 @@ impl TerminalView {
                     parts::label(n, format!("{cols} × {rows}"))
                 }
                 Slot::NewTerminal if self.allow_new && self.bench.is_some() => {
-                    let add = gpui_kit::base::Button::new("template-add-terminal")
-                        .debug_selector(|| "template-add-terminal".into())
-                        .accessibility_label(tr("terminal.launcher.shell.name"))
-                        .size(px(visuals::terminal().add_button))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child("+")
-                        .cursor_pointer()
-                        .on_click(cx.listener(|s, _, _, cx| {
-                            cx.stop_propagation();
-                            let view = cx.entity_id();
-                            if let Some(bench) = s.bench.as_ref() {
-                                let _ =
-                                    bench.update(cx, |b, cx| b.request_terminal_beside(view, cx));
-                            }
-                        }));
+                    let add = new_terminal(cx);
                     n.paint.apply(add, false).into_any_element()
                 }
                 _ => return None,

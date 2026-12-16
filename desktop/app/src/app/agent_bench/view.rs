@@ -863,7 +863,7 @@ impl AgentBenchLauncher {
                 .children(parts.members_popover)
                 .into_any_element()
         });
-        let hero_card = if place_mode {
+        let hero_card = if place_mode && skin.regions.launcher.is_none() {
             div()
                 .relative()
                 .mt(px(-visuals::spacing().content))
@@ -926,6 +926,39 @@ impl AgentBenchLauncher {
                     _ => None,
                 }
             }));
+        let (stage, recent_section) = if let Some(render) = skin.regions.launcher {
+            let mut ui = po_ui_templates::native::LauncherUi {
+                inks: crate::features::ui_templates::inks(&t),
+                width: (width - 2. * skin.gutter()).max(0.),
+                cloud,
+                remote,
+                heading: Some(heading),
+                location: place_bar,
+                composer: Some(card.into_any_element()),
+                recent: recent_section,
+            };
+            let custom = render(&mut ui);
+            (
+                v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .child(custom)
+                    .children(ui.location)
+                    .children(ui.composer),
+                ui.recent,
+            )
+        } else {
+            (
+                v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .max_w(px(skin.width()))
+                    .child(heading)
+                    .children(place_bar)
+                    .child(card),
+                recent_section,
+            )
+        };
         div()
             .relative()
             .size_full()
@@ -963,15 +996,9 @@ impl AgentBenchLauncher {
                                 // hang in the lower half, so they never move it.
                                 .child(div().flex_1().min_h(px(context.skin.gutter())))
                                 .child(
-                                    v_flex()
+                                    stage
                                         .debug_selector(|| "launcher-stage".into())
                                         .relative()
-                                        .w_full()
-                                        .min_w_0()
-                                        .max_w(px(context.skin.width()))
-                                        .child(heading)
-                                        .children(place_bar)
-                                        .child(card)
                                         .child(availability),
                                 )
                                 .child(
