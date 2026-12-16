@@ -117,10 +117,8 @@ impl UnifiedChatConversation {
         let teammate = snapshot.is_teammate_readonly();
         if !view.running && !view.read_only && !teammate {
             use crate::agent::contract::session_port::MachineKind;
-            if let Some(name) = &self.folder_label {
-                composer.placeholder = crate::localization::tf(
-                    "hosts.paths.askIn", &[("folder", name.clone().into())],
-                );
+            if let Some(prompt) = &self.place_prompt {
+                composer.placeholder = prompt.clone();
             } else if caps.machine_kind == MachineKind::Local
                 && let Some(root) = self.session.workspace_root()
                 && let Some(text) = super::super::local_prompt(std::path::Path::new(&root))

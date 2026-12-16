@@ -73,7 +73,11 @@ fn serve_cli(outcome: async_channel::Sender<bool>, cx: &mut App) {
     .detach();
 }
 
+mod screen_helper;
 fn main() {
+    if screen_helper::dispatch() {
+        return;
+    }
     // Stamp the executable only. Repackaging a second version should not
     // invalidate po-platform and every crate that depends on it.
     platform::build_identity::install_coordinates(platform::build_identity::BuildCoordinates {

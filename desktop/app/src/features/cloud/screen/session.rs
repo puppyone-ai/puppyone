@@ -7,10 +7,10 @@ use super::{
     video::ScreenSurface,
 };
 use crate::{
-    cloud::auth::{Cancellation, ScreenSocket},
-    workspace::cloud::sandbox::{
-        CLOUD_SCREEN_RECONNECTS, ConnectedScreen, SandboxSettings, SandboxTarget,
-        ScreenConnectError,
+    cloud::auth::Cancellation,
+    workspace::cloud::sandbox::{CLOUD_SCREEN_RECONNECTS, ConnectedScreen, SandboxSettings},
+    workspace::screen::{
+        ScreenFailure as ScreenConnectError, ScreenPort, ScreenTarget as Connector,
     },
 };
 use gpui::{
@@ -24,36 +24,6 @@ use std::{
     },
     time::{Duration, Instant},
 };
-
-/// Where a session's display comes from: a Cloud Computer's screen
-/// session, or the loopback VNC port of a computer on this computer.
-#[derive(Clone)]
-enum Connector {
-    Cloud(SandboxTarget),
-    Local(u16),
-}
-impl Connector {
-    fn connect(
-        &self,
-        prefer_webrtc: bool,
-        cancel: &Cancellation,
-    ) -> Result<ConnectedScreen, ScreenConnectError> {
-        match self {
-            Self::Cloud(target) if prefer_webrtc => target.connect_screen_auto(cancel),
-            Self::Cloud(target) => target.connect_screen(cancel).map(ConnectedScreen::Vnc),
-            Self::Local(port) => {
-                cancel.check().map_err(|_| ScreenConnectError::Failed)?;
-                let address = std::net::SocketAddr::from(([127, 0, 0, 1], *port));
-                let stream = std::net::TcpStream::connect_timeout(&address, Duration::from_secs(3))
-                    .map_err(|_| ScreenConnectError::Failed)?;
-                let _ = stream.set_nodelay(true);
-                ScreenSocket::tcp(stream)
-                    .map(ConnectedScreen::Vnc)
-                    .map_err(|_| ScreenConnectError::Failed)
-            }
-        }
-    }
-}
 
 impl CloudScreen {
     pub(super) fn apply_setting(&mut self, patch: SandboxSettings, cx: &mut Context<Self>) {
@@ -95,11 +65,27 @@ impl CloudScreen {
     }
 
     pub(super) fn start_stream(&mut self, cx: &mut Context<Self>) {
-        let target = match (self.local_port(cx), self.target.clone()) {
-            (Some(port), _) => Connector::Local(port),
-            (None, Some(target)) if !self.is_local() => Connector::Cloud(target),
-            _ => return,
+        let target = if let Some((device, expected)) = &self.personal {
+            let Some((broker, binding)) = crate::features::cloud::account::broker_and_binding(cx)
+                .filter(|(_, b)| b == expected)
+            else {
+                return;
+            };
+            Connector::Personal {
+                broker,
+                binding,
+                device: device.clone(),
+                display: self.display_id.clone(),
+            }
+        } else {
+            match (self.local_port(cx), self.target.clone()) {
+                (Some(port), _) => Connector::Local(port),
+                (None, Some(target)) if !self.is_local() => Connector::Cloud(target),
+                _ => return,
+            }
         };
+        let personal = matches!(target, Connector::Personal { .. });
+        self.failure = None;
         self.teardown_session(cx);
         self.generation = self.generation.wrapping_add(1);
         let generation = self.generation;
@@ -108,7 +94,7 @@ impl CloudScreen {
 
         self.session_task = Some(cx.spawn(async move |this, cx| {
             let mut drops: u32 = 0;
-            let mut prefer_webrtc = cfg!(target_os = "macos");
+            let mut prefer_webrtc = true;
             loop {
                 let stream_cancel = Cancellation::default();
                 let current = this
@@ -133,7 +119,27 @@ impl CloudScreen {
                     .spawn(async move { connect_target.connect(try_webrtc, &connect_cancel) })
                     .await;
                 let connected_screen = match opened {
-                    Ok(screen) => screen,
+                    Ok(session) => {
+                        let active = this
+                            .update(cx, |s, _| {
+                                if s.generation != generation {
+                                    return false;
+                                }
+                                if let Some(caps) = session.capabilities {
+                                    if s.display_id.is_none() {
+                                        s.display_id = caps.select(None).map(|d| d.id.clone());
+                                    }
+                                    s.capabilities = Some(caps);
+                                }
+                                true
+                            })
+                            .unwrap_or(false);
+                        if !active {
+                            stream_cancel.cancel();
+                            return;
+                        }
+                        session.transport
+                    }
                     Err(ScreenConnectError::PlanRequired) => {
                         let _ = this.update(cx, |s, cx| {
                             if s.generation == generation {
@@ -160,10 +166,18 @@ impl CloudScreen {
                         });
                         return;
                     }
-                    Err(ScreenConnectError::Failed) => {
+                    Err(ScreenConnectError::Busy) if personal && drops < 2 => {
+                        drops += 1;
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_millis(450))
+                            .await;
+                        continue;
+                    }
+                    Err(error) => {
                         let _ = this.update(cx, |s, cx| {
                             if s.generation == generation {
                                 s.teardown_active_handles(cx);
+                                s.failure = Some(error);
                                 s.phase = StreamPhase::Failed;
                                 cx.notify();
                             }
@@ -186,7 +200,7 @@ impl CloudScreen {
                     })
                     .ok()
                     .flatten();
-                if let Some((w, h)) = initial_size {
+                if !personal && let Some((w, h)) = initial_size {
                     let _ = cmd_tx.try_send(ScreenCommand::Resize {
                         width: w,
                         height: h,
@@ -311,7 +325,16 @@ impl CloudScreen {
                 if !still_current {
                     return;
                 }
-                if is_webrtc && !connected_flag.load(Ordering::Acquire) {
+                if personal {
+                    let _ = this.update(cx, |s, cx| {
+                        if s.generation == generation {
+                            s.teardown_active_handles(cx);
+                            s.phase = StreamPhase::Connecting;
+                            cx.notify();
+                        }
+                    });
+                }
+                if !personal && is_webrtc && !connected_flag.load(Ordering::Acquire) {
                     // WebRTC failed before first frame (e.g. legacy image or blocked UDP
                     // without TURN): seamlessly fall back to accelerated RFB immediately.
                     crate::platform::diagnostics::note(
@@ -336,7 +359,7 @@ impl CloudScreen {
                     // upgraded a legacy VM in place), re-probe WebRTC on reconnect so
                     // the live viewer automatically upgrades to WebRTC H.264.
                     if !is_webrtc {
-                        prefer_webrtc = cfg!(target_os = "macos");
+                        prefer_webrtc = true;
                     }
                 }
                 if drops < CLOUD_SCREEN_RECONNECTS {
@@ -456,8 +479,19 @@ impl CloudScreen {
     }
 
     pub(super) fn send_cmd(&self, cmd: ScreenCommand) {
-        if let Some(tx) = &self.command_tx {
-            let _ = tx.try_send(cmd);
+        if self.personal.is_some() && matches!(cmd, ScreenCommand::Resize { .. }) {
+            return;
+        }
+        let Some(tx) = &self.command_tx else {
+            return;
+        };
+        if tx.try_send(cmd).is_err() && self.personal.is_some() {
+            // Losing a key-up or release under backpressure could leave
+            // the remote user with a stuck key. End the lease instead.
+            if let Some(cancel) = &self.stream_cancel {
+                cancel.cancel()
+            }
+            tx.close();
         }
     }
 

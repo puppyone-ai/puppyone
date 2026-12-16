@@ -435,7 +435,13 @@ impl server::Handler for Connection {
             else {
                 return session.channel_failure(id);
             };
-            if super::agent_session::is_home_directory(&grant.root) {
+            if super::agent_session::is_home_directory(&grant.root)
+                && (self.host.agent_bridge_dir.is_some()
+                    || !self
+                        .host
+                        .folders
+                        .is_personal_home(&self.folder, &grant.root))
+            {
                 return session.channel_failure(id);
             }
             let (host, folder) = (self.host.clone(), self.folder.clone());
@@ -485,7 +491,8 @@ impl server::Handler for Connection {
                         .filter(|g| {
                             g.active
                                 && g.capabilities.contains(&Capability::Agent)
-                                && !super::agent_session::is_home_directory(&g.root)
+                                && (!super::agent_session::is_home_directory(&g.root)
+                                    || folders.is_personal_home(fid, &g.root))
                         })
                         .map(|g| g.root)
                 })

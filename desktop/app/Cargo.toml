@@ -19,6 +19,7 @@ po-client = { path = "../../core/client" }
 po-agent = { path = "../../core/agent" }
 po-providers = { path = "../../core/providers" }
 puppyone-host = { path = "../../host/app" }
+puppyone-stream = { path = "../../vendor/puppyone-stream" }
 po-ui = { path = "../ui" }
 po-ui-templates = { path = "../ui-templates" }
 po-file-bench = { path = "../file-bench" }
@@ -84,6 +85,9 @@ encoding_rs = "=0.8.42"
 flate2 = "1.1"
 tar = { version = "=0.4.46", default-features = false }
 
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+openh264 = "0.9"
+
 [target.'cfg(windows)'.build-dependencies]
 embed-resource = "3"
 
@@ -99,6 +103,7 @@ objc2-core-video = { version = "=0.3.2", default-features = false, features = ["
 gpui-pre-apple = { version = "=0.3.9", features = ["font-kit"] }
 
 [dev-dependencies]
+openh264 = "0.9"
 puppyone-host = { path = "../../host/app", features = ["test-support"] }
 gpui-kit = { version = "=0.8.0", features = ["test-support"] }
 # The window's tests drive the Agent host's and the Workspace's test doubles.

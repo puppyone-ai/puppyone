@@ -160,6 +160,8 @@ enum Ended {
 }
 
 struct Shared {
+    screen_policy: super::screen::Policy,
+    viewing: std::sync::atomic::AtomicBool,
     gateway: Arc<dyn Gateway>,
     identity: Arc<DeviceIdentity>,
     registry: Arc<Registry>,
@@ -206,6 +208,8 @@ impl Connector {
             })
             .unwrap_or("unknown");
         Self(Arc::new(Shared {
+            screen_policy: Arc::new(|_| None),
+            viewing: Default::default(),
             gateway,
             identity,
             registry,
@@ -220,6 +224,15 @@ impl Connector {
             next: Default::default(),
             power: tokio::sync::watch::channel(Power::default()).0,
         }))
+    }
+    pub(super) fn with_screen(mut self, policy: super::screen::Policy) -> Self {
+        Arc::get_mut(&mut self.0)
+            .expect("unpublished connector")
+            .screen_policy = policy;
+        self
+    }
+    pub(super) fn viewing(&self) -> bool {
+        self.0.viewing.load(std::sync::atomic::Ordering::Acquire)
     }
     pub(super) fn with_instance(mut self, boot_id: uuid::Uuid) -> Self {
         Arc::get_mut(&mut self.0)
@@ -542,6 +555,7 @@ async fn serve(
     let online = Ended::Lost { was_online: true };
     let (mut sink, mut source) = socket.split();
     let (out, mut outgoing) = tokio::sync::mpsc::unbounded_channel::<Value>();
+    let mut screens = super::screen::Sessions::default();
     let mut tunnels: HashMap<String, Tunnel> = HashMap::new();
     let (ended_tx, mut ended_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
     let mut heard = Instant::now();
@@ -590,6 +604,13 @@ async fn serve(
                 };
                 match frame["type"].as_str() {
                     Some("heartbeat_ack") => {}
+                    Some("screen") => {
+                        let state=shared.clone();
+                        screens.receive(owner,frame,&out,&shared.screen_policy,Arc::new(move |viewing| {
+                            state.viewing.store(viewing,std::sync::atomic::Ordering::Release);
+                            state.update(|_| {});
+                        }));
+                    }
                     Some("tunnel_open") => {
                         let stream = frame["stream"].as_str().unwrap_or_default().to_owned();
                         let folder = frame["folder_id"].as_str().unwrap_or_default().to_owned();
@@ -681,6 +702,7 @@ async fn serve(
             }
         }
     };
+    drop(screens);
     tunnels.clear();
     let _ = sink
         .send(Message::Close(Some(

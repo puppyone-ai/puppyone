@@ -1,12 +1,12 @@
-//! Transport abstraction for Cloud Computer Screen streaming.
+//! Transport abstraction for personal and virtual machine screens.
 //!
 //! Keeps session lifecycle, input mapping, and UI presentation decoupled from
 //! wire protocols so accelerated RFB (`transport::rfb`) and WebRTC H.264
 //! (`transport::webrtc`, backed by `po-workspace` + macOS VideoToolbox) share
 //! one clean command & frame boundary.
 /// Both wire-level transports (RFB and WebRTC) and the frame/input types live
-/// in core, shared with the phone apps; desktop adds only the macOS
-/// VideoToolbox hardware-decode sink.
+/// in core and are shared with phone apps. The desktop supplies VideoToolbox
+/// on macOS and the portable OpenH264 decoder on Linux and Windows.
 pub(super) use crate::workspace::cloud::screen::{
     ScreenCommand, ScreenFrame, StreamStats, TransportError, rfb,
 };
@@ -112,8 +112,55 @@ impl crate::workspace::cloud::screen::H264Sink for FrameSlot {
     }
 }
 
-/// Thin desktop adapter over core's WebRTC transport, binding macOS VideoToolbox
-/// on macOS and returning `Protocol` (for RFB fallback) on other desktops.
+#[cfg(any(test, not(target_os = "macos")))]
+pub(super) struct CpuDecoder {
+    slot: FrameSlot,
+    decoder: Option<openh264::decoder::Decoder>,
+}
+#[cfg(any(test, not(target_os = "macos")))]
+impl crate::workspace::cloud::screen::H264Decoder for CpuDecoder {
+    fn decode_annex_b(&mut self, data: &[u8]) -> bool {
+        use openh264::formats::YUVSource;
+        let Some(decoder) = self.decoder.as_mut() else {
+            return false;
+        };
+        let Ok(Some(image)) = decoder.decode(data) else {
+            return false;
+        };
+        let (width, height) = image.dimensions();
+        if width.saturating_mul(height) > 33_554_432 {
+            return false;
+        }
+        let mut bgra = vec![0; width * height * 4];
+        image.write_rgba8(&mut bgra);
+        for p in bgra.chunks_exact_mut(4) {
+            p.swap(0, 2);
+        }
+        self.slot.publish(ScreenFrame {
+            width: width as u32,
+            height: height as u32,
+            bgra,
+        });
+        true
+    }
+}
+#[cfg(not(target_os = "macos"))]
+impl crate::workspace::cloud::screen::H264Sink for FrameSlot {
+    type Decoder = CpuDecoder;
+    fn create_decoder(&self) -> Self::Decoder {
+        CpuDecoder {
+            slot: self.clone(),
+            decoder: openh264::decoder::Decoder::new().ok(),
+        }
+    }
+    fn stats(&self) -> StreamStats {
+        FrameSlot::stats(self)
+    }
+    fn update_stats(&self, stats: StreamStats) {
+        FrameSlot::update_stats(self, stats)
+    }
+}
+
 pub(super) mod webrtc {
     use super::{FrameSlot, ScreenCommand, TransportError};
     use crate::{cloud::auth::ScreenSocket, workspace::cloud::sandbox::IceServerSpec};
@@ -128,13 +175,6 @@ pub(super) mod webrtc {
     where
         F: FnOnce() + Send + 'static,
     {
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = (signal, ice_servers, cmd_rx, on_connected, slot);
-            Err(TransportError::Protocol)
-        }
-
-        #[cfg(target_os = "macos")]
         {
             crate::workspace::cloud::screen::webrtc::run_session(
                 signal,
@@ -151,3 +191,7 @@ pub(super) mod webrtc {
 #[cfg(all(test, target_os = "macos", feature = "live-tests"))]
 #[path = "../../../../../../../tests/regression/cloud/live/po_app/cloud/screen/transport/mod.rs"]
 mod e2e_live_tests;
+
+#[cfg(test)]
+#[path = "../../../../../../../tests/regression/cloud/integration/po_app/cloud/screen/transport/machine_screen.rs"]
+mod integration_tests;

@@ -2981,7 +2981,13 @@ impl AgentBenchLauncher {
         hosts
             .bind_folder(device_id, folder_id)
             .map_err(|_| denied())?;
-        Ok((hosts, catalog.device_label(device), device.path_label(folder)))
+        let name = catalog.device_label(device);
+        let prompt = if folder.is_home {
+            crate::localization::tf("hosts.paths.askMachine", &[("machine", name.clone().into())])
+        } else {
+            crate::localization::tf("hosts.paths.askIn", &[("folder", device.path_label(folder).into())])
+        };
+        Ok((hosts, name, prompt))
     }
 
     /// The History of the other computer's folder `folder_id`.
@@ -3007,14 +3013,14 @@ impl AgentBenchLauncher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Rc<dyn AgentBenchItem>, String> {
-        let (hosts, device_name, folder_name) = Self::remote_host(device_id, folder_id, cx)?;
+        let (hosts, device_name, prompt) = Self::remote_host(device_id, folder_id, cx)?;
         let current_user =
             crate::features::cloud::account::broker_and_binding(cx).map(|(_, b)| b.user);
         let item = self.pool.remote_host_chat(
             hosts,
             folder_id,
             &device_name,
-            folder_name,
+            prompt,
             tab_root,
             session_id,
             current_user,

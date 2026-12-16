@@ -38,10 +38,13 @@ impl AgentBenchLauncher {
                 let share = host.shared_paths().find(|p| p.id == folder)?;
                 let name = catalog.device_label(host);
                 let path = catalog.path_hint(&device, folder);
-                let segments = path
-                    .as_deref()
-                    .map(|p| display_segments(p, false))
-                    .unwrap_or_else(|| vec![host.path_label(share)]);
+                let segments = if share.is_home {
+                    Vec::new()
+                } else {
+                    path.as_deref()
+                        .map(|p| display_segments(p, false))
+                        .unwrap_or_else(|| vec![host.path_label(share)])
+                };
                 let identity = crate::app::agent_sidebar::peer_identity(&host.platform, &name);
                 (identity, name, path, segments)
             }

@@ -14,6 +14,7 @@ mod file_window;
 mod local;
 pub mod ports;
 mod preview;
+pub mod screen;
 pub use preview::PreviewReader;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;

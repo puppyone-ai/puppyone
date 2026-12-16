@@ -116,10 +116,20 @@ impl AgentSidebar {
                 }
             }
             let mut paths: Vec<_> = host.shared_paths().collect();
-            paths.sort_by_cached_key(|p| (p.name.to_lowercase(), p.id.clone()));
+            paths.sort_by_cached_key(|p| (!p.is_home, p.name.to_lowercase(), p.id.clone()));
             for path in paths {
                 let cards = groups.remove(path.id.as_str()).unwrap_or_default();
                 if query.is_some() && (cards.is_empty() || !path.agent()) {
+                    continue;
+                }
+                // Home chats belong directly under the computer title in
+                // the default view. A custom layout retains its path rows.
+                if flat && path.is_home {
+                    if path.agent() {
+                        for card in cards {
+                            push_card(builder, card, false);
+                        }
+                    }
                     continue;
                 }
                 builder.push_row(

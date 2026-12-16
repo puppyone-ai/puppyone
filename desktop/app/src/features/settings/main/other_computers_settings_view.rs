@@ -90,6 +90,8 @@ impl SettingsWorkspaceSurface {
                 .find(|d| Some(&d.id) == this_device.as_ref())
         });
         let rows = hosts::shared_rows(sharing.as_ref(), mine);
+        let home_access =
+            mine.is_some_and(|device| device.shared_paths().any(|f| f.is_home && f.agent()));
         let local_name = mine.map_or_else(
             || tr("hosts.settings.thisComputer").to_owned(),
             |d| d.name.clone(),
@@ -123,8 +125,12 @@ impl SettingsWorkspaceSurface {
         let mut list = SettingsSubsection::new()
             .title(tr("hosts.settings.localSharing"))
             .child(device);
-        if no_folders {
+        if !paused && sharing.as_ref().is_some_and(|status| status.home_pending) {
+            list = list.child(MutedRow::new(tr("hosts.paths.homePending")));
+        } else if no_folders {
             list = list.child(MutedRow::new(tr("hosts.settings.emptyFolders")));
+        } else if home_access {
+            list = list.child(MutedRow::new(tr("hosts.paths.homeAccess")));
         }
         for row in rows.into_iter().flatten() {
             list = list.child(self.folder_row(t, row, pending, cx));
@@ -140,9 +146,45 @@ impl SettingsWorkspaceSurface {
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::AddSharedFolder))),
             );
         }
-        if let Some(autostart) =
-            HostLink::autostart().filter(|_| this_device.is_some() && !no_folders)
+        if let Some(status) = sharing.as_ref()
+            && let Some(mode) = status.screen_mode.as_deref()
         {
+            if status.screen_viewing {
+                list = list.child(MutedRow::new(tr("hosts.screen.viewing")));
+            }
+            list = list.child(
+                SettingRow::new(tr("hosts.screen.share")).control(
+                    Switch::new("host-share-screen", tr("hosts.screen.share"))
+                        .checked(mode != "off")
+                        .disabled(paused && mode == "off")
+                        .on_change(|on, _, cx| {
+                            hosts::host_link(cx).update(cx, |l, cx| {
+                                l.set_screen_access(if on { "view" } else { "off" }, cx)
+                            })
+                        }),
+                ),
+            );
+            if mode != "off" {
+                list = list.child(
+                    SettingRow::new(tr("hosts.screen.control")).control(
+                        Switch::new("host-control-screen", tr("hosts.screen.control"))
+                            .checked(mode == "control")
+                            .on_change(|on, _, cx| {
+                                hosts::host_link(cx).update(cx, |l, cx| {
+                                    l.set_screen_access(if on { "control" } else { "view" }, cx)
+                                })
+                            }),
+                    ),
+                );
+            }
+        }
+        if let Some(autostart) = HostLink::autostart().filter(|_| {
+            this_device.is_some()
+                && (!no_folders
+                    || sharing.as_ref().is_some_and(|s| {
+                        matches!(s.screen_mode.as_deref(), Some("view" | "control"))
+                    }))
+        }) {
             let surface = cx.weak_entity();
             let on = autostart.enabled();
             list = list.child(

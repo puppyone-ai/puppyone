@@ -183,8 +183,7 @@ pub fn read(cx: &App) -> Option<&HostCatalog> {
     cx.try_global::<Service>().map(|s| s.0.read(cx))
 }
 
-/// Machine-level state only. A path must be explicitly entered before
-/// mounting a workspace, even if a grant arrives while this view is open.
+/// Machine-level state until a verified home or explicitly chosen path opens.
 pub fn machine_notice(device: &str, cx: &App) -> &'static str {
     let Some(catalog) = current(cx) else { return "hosts.folder.denied" };
     let Some(host) = catalog.other_device(device) else { return "hosts.folder.denied" };

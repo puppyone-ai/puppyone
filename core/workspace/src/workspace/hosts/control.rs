@@ -97,13 +97,10 @@ where
     };
     let (reader_done, mut finish) = oneshot::channel();
     tokio::spawn(async move {
-        loop {
-            let Some(mut line) = (tokio::select! {
-                _ = &mut finish => None,
-                line = lines.recv() => line,
-            }) else {
-                break;
-            };
+        while let Some(mut line) = tokio::select! {
+            _ = &mut finish => None,
+            line = lines.recv() => line,
+        } {
             line.push('\n');
             if write.write_all(line.as_bytes()).await.is_err() {
                 break;
