@@ -20,8 +20,9 @@ fn a_preference_applies_only_to_its_session_less_runtime() {
             ..Default::default()
         };
     let models = state.inspection.as_ref().unwrap().models.clone();
-    let routing = AgentRouting {
+    let mut routing = AgentRouting {
         preferred_runtime_id: Some("codex".into()),
+        restore_session_id: None,
         preferred_route: AgentRoutePreference {
             model_id: Some("codex/b".into()),
             effort: Some("high".into()),
@@ -39,15 +40,17 @@ fn a_preference_applies_only_to_its_session_less_runtime() {
         ..routing.clone()
     };
     let elsewhere = pending_preferences(&state, &models, &other);
-    assert!(
-        !elsewhere.model && !elsewhere.mode,
-        "another runtime's route is not applied"
-    );
+    assert!(elsewhere.ready(), "another runtime's route is not applied");
     state.session = Some(SessionMetadata {
         id: "s".into(),
         ..Default::default()
     });
     assert!(pending_preferences(&state, &models, &routing).ready());
+    routing.restore_session_id = Some("other".into());
+    assert!(pending_preferences(&state, &models, &routing).ready());
+    routing.restore_session_id = Some("s".into());
+    let restored = pending_preferences(&state, &models, &routing);
+    assert!(restored.mode && restored.effort);
 }
 
 fn model(connection: &str, id: &str) -> Model {

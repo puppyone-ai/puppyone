@@ -33,7 +33,16 @@ pub enum PickerEvent {
 }
 impl EventEmitter<PickerEvent> for SessionPickers {}
 
+/// Only a host that can open a separate conversation for another Agent supplies a rail.
+#[derive(Clone, Default)]
+struct AgentRail {
+    agents: Vec<session_menu::AgentChoice>,
+    current: Option<String>,
+    choose: Option<session_menu::ChooseAgent>,
+}
+
 pub struct SessionPickers {
+    rail: AgentRail,
     open: Option<AgentSessionControlId>,
     /// The option the keyboard moved to.
     active: Option<usize>,
@@ -59,6 +68,7 @@ impl SessionPickers {
         })
         .detach();
         Self {
+            rail: AgentRail::default(),
             open: None,
             active: None,
             anchor_below: false,
@@ -66,6 +76,27 @@ impl SessionPickers {
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
         }
+    }
+    pub(in crate::features::chat_session) fn set_agent_rail(
+        &mut self,
+        agents: Vec<session_menu::AgentChoice>,
+        current: Option<String>,
+        choose: session_menu::ChooseAgent,
+        keep_open: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.rail = AgentRail {
+            agents,
+            current,
+            choose: Some(choose),
+        };
+        if keep_open {
+            self.open = Some(AgentSessionControlId::Model);
+        }
+        cx.notify();
+    }
+    pub(super) fn has_agent_rail(&self) -> bool {
+        self.rail.choose.is_some()
     }
     /// Controls whether dropdown popovers open below the trigger chip.
     pub fn set_anchor_below(&mut self, below: bool) {

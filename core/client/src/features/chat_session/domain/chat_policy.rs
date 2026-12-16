@@ -44,9 +44,12 @@ pub struct ComputeSnapshot {
 pub struct AgentRouting {
     pub preferred_runtime_id: Option<String>,
     pub preferred_route: AgentRoutePreference,
+    /// Only a route saved with this exact conversation may be restored on
+    /// it. Ordinary new-chat defaults never override an existing session.
+    pub restore_session_id: Option<String>,
 }
 
-/// The preferences not yet applied to a session-less controller.
+/// The preferences not yet applied to the controller.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PendingPreferences {
     pub preferred_model_id: Option<String>,
@@ -78,23 +81,24 @@ pub fn pending_preferences(
     let selected_runtime = state.selected_runtime_id.as_deref();
     let inspection = state.inspection.as_ref();
     let same_runtime = selected_runtime.is_some() && selected_runtime == preferred_runtime;
+    let applies = same_runtime
+        && state
+            .session
+            .as_ref()
+            .is_none_or(|session| some(&routing.restore_session_id) == Some(session.id.as_str()));
     let preferred_model_id = some(&route.model_id).map(str::to_string);
     let model_available = preferred_model_id.as_deref().is_some_and(|model| {
-        same_runtime
-            && inspection.is_some_and(|i| {
-                i.selected_runtime_id.as_deref() == selected_runtime
-                    && i.models.iter().any(|m| m.model == model)
-            })
+        inspection.is_some_and(|i| {
+            i.selected_runtime_id.as_deref() == selected_runtime
+                && i.models.iter().any(|m| m.model == model)
+        })
     });
-    let model = state.session.is_none()
+    let model = applies
         && model_available
         && state.selected_model.as_deref() != preferred_model_id.as_deref();
-    let mode_available = some(&route.mode).is_some_and(|mode| {
-        same_runtime && inspection.is_some_and(|i| i.mode_list().iter().any(|m| m.id == mode))
-    });
-    let mode = state.session.is_none()
-        && mode_available
-        && state.selected_mode.as_deref() != some(&route.mode);
+    let mode_available = some(&route.mode)
+        .is_some_and(|mode| inspection.is_some_and(|i| i.mode_list().iter().any(|m| m.id == mode)));
+    let mode = applies && mode_available && state.selected_mode.as_deref() != some(&route.mode);
     let selected_profile = runtime_models
         .iter()
         .find(|m| state.selected_model.as_deref() == Some(m.model.as_str()));
@@ -109,7 +113,7 @@ pub fn pending_preferences(
                 .is_some_and(|variants| variants.iter().any(|v| v == effort))
         })
     });
-    let effort = state.session.is_none()
+    let effort = applies
         && effort_available
         && state.selected_effort.as_deref() != preferred_effort.as_deref();
     PendingPreferences {

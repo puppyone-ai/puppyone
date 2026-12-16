@@ -9,6 +9,16 @@ use po_agent::agent::host::agent_host::{
 };
 use std::rc::Rc;
 
+impl AgentChats {
+    /// Exercise the real per-folder client against a controlled Channel 1 host.
+    pub(crate) fn with_test_host(host: std::sync::Arc<dyn super::Channel1Handler>) -> Self {
+        Self {
+            link: Some(super::WindowLink::InProcess(host)),
+            ..Self::new(1)
+        }
+    }
+}
+
 fn start_host() -> AgentHostHandle {
     AgentHostHandle::start(Box::new(|roots| {
         let harness = create_service_harness(HarnessOptions::default());

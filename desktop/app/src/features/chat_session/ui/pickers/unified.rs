@@ -1,7 +1,6 @@
 //! The open conversation's session trigger and menu: the shared
-//! [`super::session_menu`] without the Agent rail (a conversation keeps its
-//! Agent to the end), its models and reasoning under the Agent's name. A
-//! choice leaves as [`PickerEvent::Select`].
+//! [`super::session_menu`]. Model and reasoning choices leave as
+//! [`PickerEvent::Select`]. An optional Agent rail belongs to the host.
 use super::session_menu::{SessionMenu, session_trigger, trigger_summary};
 use super::{PickerEvent, SessionPickers};
 use crate::features::chat_session::domain::session_controls::AgentSessionControl;
@@ -42,7 +41,7 @@ impl SessionPickers {
         let toggle = cx.weak_entity();
         let host = cx.weak_entity();
         let controls = controls.to_vec();
-        // A conversation keeps its Agent to the end: no rail, just its models.
+        let rail = self.rail.clone();
         PopoverMenu::new("agent-unified-popover-menu")
             // The trigger sits beside send at the composer's right edge, so
             // the menu hangs from the trigger's right edge.
@@ -66,9 +65,9 @@ impl SessionPickers {
             .menu(move |menu, _, cx| {
                 SessionMenu {
                     prefix: "agent-unified",
-                    agents: Vec::new(),
-                    current_agent: None,
-                    on_agent: None,
+                    agents: rail.agents,
+                    current_agent: rail.current,
+                    on_agent: rail.choose,
                     controls,
                     loading: false,
                     on_control: Rc::new(move |id, value, _, cx| {

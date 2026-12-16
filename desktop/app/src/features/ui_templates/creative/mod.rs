@@ -6,6 +6,7 @@ use draft::{Saved, Swatches};
 use std::collections::BTreeMap;
 
 mod board;
+mod chat;
 mod draft;
 pub(super) use board::Sample;
 pub(crate) use board::first_frame;
