@@ -90,6 +90,7 @@ impl SettingsWorkspaceSurface {
                 .find(|d| Some(&d.id) == this_device.as_ref())
         });
         let rows = hosts::shared_rows(sharing.as_ref(), mine);
+        let home_access = mine.is_some_and(|device| device.shared_paths().any(|f| f.is_home && f.agent()));
         let local_name = mine.map_or_else(
             || tr("hosts.settings.thisComputer").to_owned(),
             |d| d.name.clone(),
@@ -123,8 +124,12 @@ impl SettingsWorkspaceSurface {
         let mut list = SettingsSubsection::new()
             .title(tr("hosts.settings.localSharing"))
             .child(device);
-        if no_folders {
+        if !paused && sharing.as_ref().is_some_and(|status| status.home_pending) {
+            list = list.child(MutedRow::new(tr("hosts.paths.homePending")));
+        } else if no_folders {
             list = list.child(MutedRow::new(tr("hosts.settings.emptyFolders")));
+        } else if home_access {
+            list = list.child(MutedRow::new(tr("hosts.paths.homeAccess")));
         }
         for row in rows.into_iter().flatten() {
             list = list.child(self.folder_row(t, row, pending, cx));

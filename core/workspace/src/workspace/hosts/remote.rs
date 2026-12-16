@@ -80,6 +80,9 @@ pub struct Device {
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Folder {
     pub id: String,
+    /// Presentation only. Every access still resolves the exact folder ID.
+    #[serde(default)]
+    pub is_home: bool,
     pub name: String,
     #[serde(default)]
     pub state: String,
@@ -117,9 +120,9 @@ impl Device {
     /// Offline path groups can still show known chats. This metadata must not
     /// be used to open a channel. resolve_folder rechecks liveness and consent.
     pub fn shared_paths(&self) -> impl Iterator<Item = &Folder> {
-        self.folders.iter().filter(|f| {
-            self.state == "active" && f.state == "active" && f.access().read
-        })
+        self.folders
+            .iter()
+            .filter(|f| self.state == "active" && f.state == "active" && f.access().read)
     }
 
     /// Native paths are optional and may be unavailable until the first
@@ -160,6 +163,9 @@ impl Device {
     pub fn entry_project(&self, remembered: Option<&str>) -> Option<&Folder> {
         if let Some(id) = remembered {
             return self.resolve_folder(Some(id), Capability::Read);
+        }
+        if let Some(home) = self.readable_projects().find(|p| p.is_home) {
+            return Some(home);
         }
         let mut projects = self.readable_projects();
         let only = projects.next()?;
@@ -221,7 +227,10 @@ pub fn parse_catalog(value: &Value) -> Result<Vec<Device>, HostError> {
             d.name = d.name.trim().chars().take(120).collect();
             d.folders
                 .retain(|f| uuid(&f.id) && !f.name.trim().is_empty());
+            let personal_home =
+                d.managed_by.is_none() && d.folders.iter().filter(|f| f.is_home).count() == 1;
             for folder in &mut d.folders {
+                folder.is_home &= personal_home;
                 folder.id = folder.id.to_lowercase();
                 folder.name = folder.name.trim().chars().take(120).collect();
             }
@@ -704,7 +713,10 @@ impl Hosts {
 
     /// Ends the folder's connection; the next use makes a new one.
     pub fn close(&self, folder: &str) {
-        self.display_paths.lock().unwrap().remove(&folder.to_ascii_lowercase());
+        self.display_paths
+            .lock()
+            .unwrap()
+            .remove(&folder.to_ascii_lowercase());
         let slot = self.slots.lock().unwrap().remove(&folder.to_lowercase());
         if let Some(slot) = slot {
             runtime().spawn(async move {
@@ -741,7 +753,8 @@ impl Hosts {
                         let mut paths = self.display_paths.lock().unwrap();
                         let id = folder.to_ascii_lowercase();
                         if let Some(label) = value["display_path"].as_str().filter(|label| {
-                            !label.trim().is_empty() && label.len() <= 4096
+                            !label.trim().is_empty()
+                                && label.len() <= 4096
                                 && !label.chars().any(char::is_control)
                         }) {
                             paths.insert(id, label.to_owned());

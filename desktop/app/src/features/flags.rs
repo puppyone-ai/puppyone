@@ -58,8 +58,8 @@ pub fn computer_mode_enabled(preferences: &Entity<PreferencesStore>, cx: &App) -
 pub fn host_devices_available(cx: &App) -> bool {
     account_available(cx) && rollout(cx)
 }
-/// `useHostDevicesEnabled`: shows the owner's other computers and per-folder
-/// sharing controls; it grants no folder access.
+/// Enable personal discovery and ask this desktop's Host to offer home on
+/// first use. Existing path choices and withdrawals stay authoritative.
 pub fn host_devices_enabled(preferences: &Entity<PreferencesStore>, cx: &App) -> bool {
     host_devices_available(cx) && preferences.read(cx).state.experimental.host_devices
 }

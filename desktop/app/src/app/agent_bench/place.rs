@@ -1486,7 +1486,7 @@ impl AgentBenchLauncher {
             if paths.is_empty() {
                 continue;
             }
-            paths.sort_by_cached_key(|p| (p.name.to_lowercase(), p.id.clone()));
+            paths.sort_by_cached_key(|p| (!p.is_home, p.name.to_lowercase(), p.id.clone()));
             let mut section = v_flex().w_full().child(
                 h_flex()
                     .relative()

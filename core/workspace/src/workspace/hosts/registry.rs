@@ -38,6 +38,9 @@ pub struct Row {
     pub state: String,
     #[serde(default)]
     pub execution: Execution,
+    /// A target-signed personal home, never derived from the folder name.
+    #[serde(default)]
+    pub personal_home: bool,
 }
 impl Row {
     /// `capabilitiesOf`: what this computer itself grants for the folder.
@@ -55,6 +58,7 @@ pub struct Registry {
     file: PathBuf,
     deployment: String,
     serial: Mutex<()>,
+    personal_home: Option<PathBuf>,
 }
 /// Preflight before publishing an upgrade, checked again under the registry
 /// lock. Removed directories, redirects, home and volume roots are ineligible.
@@ -73,8 +77,91 @@ impl Registry {
             file,
             deployment: deployment.to_owned(),
             serial: Mutex::new(()),
+            personal_home: None,
         }
     }
+    /// Set once by a native personal Host, never by the visiting computer.
+    pub(super) fn with_home(mut self, root: &Path) -> Self {
+        if root.is_absolute()
+            && root.parent().is_some()
+            && std::fs::symlink_metadata(root)
+                .is_ok_and(|m| m.is_dir() && !crate::platform::fs::is_redirect(&m))
+        {
+            self.personal_home = crate::platform::paths::canonical_user_path(root)
+                .ok()
+                .filter(|path| path.parent().is_some());
+        }
+        self
+    }
+
+    /// Called after verifying the local sign-in. Pending IDs survive a lost
+    /// reply. An explicit grant or tombstone always wins over first use.
+    pub(super) fn register_home(
+        &self,
+        owner: &Owner,
+        initial: bool,
+        confirm: impl FnOnce(&str) -> Result<bool, String>,
+    ) -> Result<Option<(String, PathBuf)>, String> {
+        let _serial = self.serial.lock().unwrap();
+        let root = self.personal_home.as_ref().ok_or("folder_unavailable")?;
+        if !std::fs::symlink_metadata(root)
+            .is_ok_and(|m| m.is_dir() && !crate::platform::fs::is_redirect(&m))
+            || !crate::platform::paths::canonical_user_path(root).is_ok_and(|p| p == *root)
+        {
+            return Err("root_changed".into());
+        }
+        let mut rows = self.load()?;
+        let mine = |r: &&Row| self.mine(r, owner);
+        if let Some(row) = rows
+            .iter()
+            .filter(mine)
+            .find(|r| r.personal_home && r.state == "active")
+        {
+            // Reconnect the existing grant only, preserving any narrower access.
+            return Ok((row.root_path == *root).then(|| (row.folder_id.clone(), root.clone())));
+        }
+        if initial
+            && rows
+                .iter()
+                .filter(mine)
+                .any(|r| !r.personal_home || r.state != "pending")
+        {
+            return Ok(None);
+        }
+        let index = match rows.iter().position(|r| {
+            self.mine(r, owner) && r.personal_home && r.state == "pending" && r.root_path == *root
+        }) {
+            Some(index) => index,
+            None => {
+                if rows.len() >= 1024 {
+                    return Err("Invalid host folder registry.".into());
+                }
+                rows.push(Row {
+                    deployment: self.deployment.clone(),
+                    account_id: owner.account_id.clone(),
+                    device_id: owner.device_id.clone(),
+                    folder_id: uuid::Uuid::new_v4().to_string(),
+                    root_path: root.clone(),
+                    name: "Home".into(),
+                    writable: true,
+                    state: "pending".into(),
+                    execution: Execution {
+                        agent: true,
+                        ..Default::default()
+                    },
+                    personal_home: true,
+                });
+                self.save(&rows)?;
+                rows.len() - 1
+            }
+        };
+        let folder = rows[index].folder_id.clone();
+        let accepted = confirm(&folder)?;
+        rows[index].state = if accepted { "active" } else { "removed" }.into();
+        self.save(&rows)?;
+        Ok(accepted.then(|| (folder, root.clone())))
+    }
+
     fn load(&self) -> Result<Vec<Row>, String> {
         match std::fs::read(&self.file) {
             Ok(bytes) => {
@@ -169,6 +256,7 @@ impl Registry {
                     writable,
                     state: "pending".into(),
                     execution: Execution::default(),
+                    personal_home: false,
                 });
                 self.save(&rows)?;
                 rows.len() - 1
@@ -220,6 +308,7 @@ impl Registry {
             writable: true,
             state: "active".into(),
             execution,
+            personal_home: false,
         });
         self.save(&rows)?;
         Ok(root)
@@ -345,9 +434,20 @@ pub struct Shared {
     pub owner: std::sync::Arc<Mutex<Option<Owner>>>,
 }
 impl Folders for Shared {
+    fn is_personal_home(&self, folder: &str, root: &Path) -> bool {
+        self.registry.personal_home.as_deref() == Some(root)
+            && self.owner.lock().unwrap().as_ref().is_some_and(|owner| {
+                self.registry
+                    .resolve(owner, folder)
+                    .is_some_and(|row| row.personal_home && row.root_path == root)
+            })
+    }
     fn resolve(&self, folder: &str) -> Option<Grant> {
         let owner = self.owner.lock().unwrap().clone()?;
         let row = self.registry.resolve(&owner, folder)?;
+        if row.personal_home && self.registry.personal_home.as_ref() != Some(&row.root_path) {
+            return None;
+        }
         let mut capabilities = row.capabilities();
         capabilities.retain(|cap| self.supported.allows(*cap));
         if !capabilities.contains(&Capability::Read) {

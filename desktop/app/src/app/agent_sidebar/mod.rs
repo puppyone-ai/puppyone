@@ -1021,7 +1021,10 @@ impl AgentSidebar {
                 .into_any_element(),
             UserAccountState::SignedIn { email } => {
                 let grouped = self.view.groups_by_path();
-                let display_label = if grouped {
+                let groups = &self.layout.computer_groups;
+                let display_label = if let Some(group) = groups.iter().find(|group| group.active) {
+                    group.name.clone()
+                } else if grouped {
                     // Email and Settings stay in the account popover.
                     use crate::features::cloud;
                     let team = match self.sessions.read(cx).active_machine() {
@@ -1061,6 +1064,9 @@ impl AgentSidebar {
                     })
                     .leading(avatar)
                     .label(display_label)
+                    .when(groups.iter().any(|g| !g.active && g.attention), |button| {
+                        button.child(div().size(px(7.)).rounded_full().bg(theme::sidebar_unread()))
+                    })
                     .child(
                         Icon::new("chevrons-up-down")
                             .with_size(px(visuals::sidebar().footer_icon))
@@ -1109,7 +1115,27 @@ impl AgentSidebar {
                             });
                         }
                     };
-                    popover = popover.menu(move |menu, _, _| {
+                    let groups = groups.clone();
+                    popover = popover.menu(move |mut menu, _, _| {
+                        if !groups.is_empty() {
+                            for group in groups {
+                                let host = host.clone();
+                                menu = menu.item(MenuItem::new(group.name)
+                                    .selected(group.active)
+                                    .on_click(move |window, cx| {
+                                        let _ = host.update(cx, |s, cx| {
+                                            s.account_menu_open = false;
+                                            if s.layout.computer_groups.iter().any(|g| {
+                                                !g.active && g.target == group.target
+                                            }) {
+                                                s.select_rail_machine(group.target.clone(), Point::default(), window, cx);
+                                            }
+                                            cx.notify();
+                                        });
+                                    }));
+                            }
+                            menu = menu.separator();
+                        }
                         user_account::fill_account_menu(menu, email, muted, on_account, on_settings)
                     });
                 }
