@@ -1,9 +1,9 @@
 import SwiftUI
 
-/// Home (v6, the look learnt from Codex): a greeting that says what needs you, the asks as a stacked card with
-/// Allow right on it, then all your computers (cloud and your own) in one rounded group, a line each. The box at the
-/// bottom searches. Your avatar (Settings) top left, a new chat top right. Tap a computer to go into it
-/// (`ComputerPage`); Back comes here.
+/// Home (v7): Codex's greeting and stacked asks card, with PuppyOne's computers standing big in a grid
+/// (their screens on, shadow underneath, an amber dot on the ones that need you) and a single New tile at
+/// the end. The box at the bottom searches. Your avatar (Settings) top left, a new chat top right. Tap a
+/// computer to go into it (`ComputerPage`); Back comes here.
 struct HomeView: View {
     @Environment(AppStore.self) private var store
     @State private var query = ""
@@ -25,8 +25,8 @@ struct HomeView: View {
                         } else {
                             AsksStack()
                             Text("Computers").font(PO.note.weight(.medium)).foregroundStyle(PO.subtle)
-                                .padding(.horizontal, 24).padding(.top, 22).padding(.bottom, 8)
-                            ComputersGroup().opacity(store.account?.state == .offline ? 0.55 : 1)
+                                .padding(.horizontal, 24).padding(.top, 22).padding(.bottom, 6)
+                            ComputersGrid().opacity(store.account?.state == .offline ? 0.55 : 1)
                         }
                     }
                     .padding(.bottom, 24)
@@ -97,7 +97,7 @@ private struct Greeting: View {
         }
         if case .failed = store.loadState { return String(localized: "Couldn’t load your computers.") }
         if store.loadState != .ready { return String(localized: "Getting your computers…") }
-        if computers.isEmpty { return String(localized: "Where should your Agents work?") }
+        if computers.isEmpty { return String(localized: "Get your Agents a computer.") }
         let asks = store.asks.count
         if asks > 0 { return asks == 1 ? String(localized: "1 thing needs you.") : String(localized: "\(asks) things need you.") }
         let working = store.directory.allChats.filter { $0.st == .working }.count
@@ -182,34 +182,51 @@ private struct AskCard: View {
     }
 }
 
-/// Every computer in one rounded group, a line each: the computer, its name, what it is doing.
-private struct ComputersGroup: View {
+/// Every computer standing in a grid, big, its screen on, on its own shadow; one New tile at the end.
+private struct ComputersGrid: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.dynamicTypeSize) private var typeSize
 
-    var body: some View {
-        let computers = store.directory.computers
-        VStack(spacing: 0) {
-            ForEach(Array(computers.enumerated()), id: \.element.id) { i, c in
-                if i > 0 { Rectangle().fill(PO.divider).frame(height: 1).padding(.leading, 64) }
-                ComputerLine(c: c)
-            }
-            if store.capabilities.createComputer {
-                Rectangle().fill(PO.divider).frame(height: 1).padding(.leading, 64)
-                AddLine(title: "New cloud computer", route: .newComputer, id: "home-new")
-            }
-            if !computers.contains(where: { !$0.isCloud }) {
-                Rectangle().fill(PO.divider).frame(height: 1).padding(.leading, 64)
-                AddLine(title: "Use your own computer", route: .useOwnComputer, id: "home-own")
+    private enum Cell: Identifiable {
+        case computer(Computer)
+        case add
+        case spacer(Int)
+
+        var id: String {
+            switch self {
+            case .computer(let c): c.id
+            case .add: "+new"
+            case .spacer(let i): "spacer-\(i)"
             }
         }
-        .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(PO.surface))
-        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(PO.edge, lineWidth: 1))
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .padding(.horizontal, 16)
+    }
+
+    var body: some View {
+        let cols = typeSize.isAccessibilitySize ? 2 : 3
+        let cells: [Cell] = store.directory.computers.map { .computer($0) } + [.add]
+        let rows = stride(from: 0, to: cells.count, by: cols).map { start -> [Cell] in
+            var slice = Array(cells[start..<min(start + cols, cells.count)])
+            while slice.count < cols { slice.append(.spacer(start + slice.count)) }
+            return slice
+        }
+        VStack(spacing: 4) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                HStack(alignment: .top, spacing: 4) {
+                    ForEach(row) { cell in
+                        switch cell {
+                        case .computer(let c): ComputerTile(c: c)
+                        case .add: NewTile()
+                        case .spacer: Color.clear.frame(maxWidth: .infinity)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 10)
     }
 }
 
-private struct ComputerLine: View {
+private struct ComputerTile: View {
     @Environment(AppStore.self) private var store
     var c: Computer
 
@@ -217,21 +234,28 @@ private struct ComputerLine: View {
         #if DEBUG
         let _ = RenderCount.tick("ComputerTile")
         #endif
+        let p = store.directory.presence[c.id] ?? .empty
         Button { store.navigator.openComputer(c.id) } label: {
-            HStack(spacing: 14) {
-                BigComputer(c, size: 34, badge: false)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(c.name).font(PO.text.weight(.semibold)).foregroundStyle(PO.ink).lineLimit(1)
-                    PresenceLine(p: store.directory.presence[c.id] ?? .empty, short: true).font(PO.note)
-                }
-                Spacer(minLength: 8)
-                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(PO.subtle)
+            VStack(spacing: 0) {
+                BigComputer(c, size: 72, face: .auto, badge: true)
+                    .allowsHitTesting(false)
+                Text(c.name)
+                    .font(PO.text.weight(.semibold))
+                    .foregroundStyle(PO.ink)
+                    .lineLimit(1)
+                    .padding(.top, 6)
+                PresenceLine(p: p, short: true)
+                    .font(PO.note)
+                    .foregroundStyle(PO.subtle)
+                    .padding(.top, 1)
             }
-            .padding(.horizontal, 16)
-            .frame(minHeight: 60)
-            .contentShape(Rectangle())
+            .padding(.horizontal, 4)
+            .padding(.top, 8)
+            .padding(.bottom, 10)
+            .frame(maxWidth: .infinity)
+            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
-        .buttonStyle(PressRowStyle())
+        .buttonStyle(TileStyle())
         .accessibilityIdentifier("computer-\(c.id)")
         .contextMenu {
             Button { store.navigator.startNewChat(c.id, folder: nil) } label: { Label("New Chat", systemImage: "square.and.pencil") }
@@ -243,32 +267,40 @@ private struct ComputerLine: View {
     }
 }
 
-/// The last lines of the group: a new cloud computer, or your own.
-private struct AddLine: View {
+/// The single way to add a computer on Home: opens the new-computer page (which offers a quiet line for
+/// your own Mac or PC, so Home never asks you to pick between two CTAs).
+private struct NewTile: View {
     @Environment(AppStore.self) private var store
-    var title: LocalizedStringKey
-    var route: Route
-    var id: String
 
     var body: some View {
+        let route: Route = store.capabilities.createComputer ? .newComputer : .useOwnComputer
         Button { store.navigator.path.append(route) } label: {
-            HStack(spacing: 14) {
-                NewComputerSlot(size: 34)
-                Text(title).font(PO.text).foregroundStyle(PO.muted)
-                Spacer(minLength: 8)
+            VStack(spacing: 0) {
+                NewComputerSlot(size: 72)
+                Text("New")
+                    .font(PO.text.weight(.medium))
+                    .foregroundStyle(PO.muted)
+                    .lineLimit(1)
+                    .padding(.top, 6)
+                Text(" ")
+                    .font(PO.note)
+                    .padding(.top, 1)
+                    .accessibilityHidden(true)
             }
-            .padding(.horizontal, 16)
-            .frame(minHeight: 56)
-            .contentShape(Rectangle())
+            .padding(.horizontal, 4)
+            .padding(.top, 8)
+            .padding(.bottom, 10)
+            .frame(maxWidth: .infinity)
+            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
-        .buttonStyle(PressRowStyle())
-        .accessibilityLabel(title)
-        .accessibilityIdentifier(id)
+        .buttonStyle(TileStyle())
+        .accessibilityLabel("New Computer")
+        .accessibilityIdentifier("home-new")
     }
 }
 
-/// No computers yet (the greeting asks where your Agents should work): two cards, a cloud computer or your own;
-/// while they load, a ring; if they couldn't load, why and Try Again.
+/// No computers yet: one card to get your first computer, plus a quiet line for your own Mac or PC;
+/// while they load, a six-tile grid skeleton; if they couldn't load, why and Try Again.
 private struct EmptyHome: View {
     @Environment(AppStore.self) private var store
 
@@ -276,40 +308,61 @@ private struct EmptyHome: View {
         if case .failed(let message) = store.loadState {
             Notice(title: nil, text: message, retry: { store.reload() })
         } else if store.loadState != .ready {
-            Ring(size: 18).frame(maxWidth: .infinity).padding(.top, 120)
-        } else {
-            VStack(spacing: 12) {
-                if store.capabilities.createComputer {
-                    choice(symbol: nil, title: "A cloud computer", note: "Keeps working while your phone is locked", go: "Get", route: .newComputer)
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Computers").font(PO.note.weight(.medium)).foregroundStyle(PO.subtle)
+                    .padding(.horizontal, 24).padding(.top, 22).padding(.bottom, 6)
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 3), spacing: 4) {
+                    ForEach(0..<6, id: \.self) { _ in
+                        VStack(spacing: 0) {
+                            RoundedRectangle(cornerRadius: 14, style: .continuous).fill(PO.surface2)
+                                .frame(width: 72, height: 62).padding(.top, 6)
+                            RoundedRectangle(cornerRadius: 6, style: .continuous).fill(PO.surface2)
+                                .frame(width: 70, height: 12).padding(.top, 10)
+                            RoundedRectangle(cornerRadius: 6, style: .continuous).fill(PO.surface2)
+                                .frame(width: 44, height: 12).padding(.top, 6)
+                        }
+                        .padding(.vertical, 10)
+                    }
                 }
-                choice(symbol: "laptopcomputer", title: "Your own computer", note: "Open PuppyOne on your Mac or PC", go: nil, route: .useOwnComputer)
+                .padding(.horizontal, 10)
+                .accessibilityHidden(true)
+            }
+        } else {
+            let route: Route = store.capabilities.createComputer ? .newComputer : .useOwnComputer
+            VStack(spacing: 16) {
+                Button { store.navigator.path.append(route) } label: {
+                    StackedCard {
+                        HStack(spacing: 14) {
+                            NewComputerSlot(size: 30)
+                                .frame(width: 46, height: 46)
+                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(PO.surface2))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Get your first computer").font(PO.text.weight(.bold)).foregroundStyle(PO.ink)
+                                Text("Keeps working while your phone is locked").font(PO.note).foregroundStyle(PO.muted).lineLimit(1)
+                            }
+                            Spacer(minLength: 0)
+                            Text("Get").font(PO.note.weight(.semibold)).foregroundStyle(PO.canvas)
+                                .padding(.horizontal, 16).frame(height: 36).background(Capsule().fill(PO.ink))
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("home-new")
+
+                Button { store.navigator.path.append(.useOwnComputer) } label: {
+                    Text("Your own Mac or PC shows up here once you sign in to PuppyOne on it.")
+                        .font(PO.note)
+                        .foregroundStyle(PO.subtle)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("home-own")
             }
             .padding(.horizontal, 16).padding(.top, 22)
         }
-    }
-
-    private func choice(symbol: String?, title: LocalizedStringKey, note: LocalizedStringKey, go: LocalizedStringKey?, route: Route) -> some View {
-        Button { store.navigator.path.append(route) } label: {
-            StackedCard {
-                HStack(spacing: 14) {
-                    Group {
-                        if let symbol { Image(systemName: symbol).font(.system(size: 20)).foregroundStyle(PO.ink) } else { NewComputerSlot(size: 30) }
-                    }
-                    .frame(width: 46, height: 46)
-                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(PO.surface2))
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(title).font(PO.text.weight(.bold)).foregroundStyle(PO.ink)
-                        Text(note).font(PO.note).foregroundStyle(PO.muted)
-                    }
-                    Spacer(minLength: 0)
-                    if let go {
-                        Text(go).font(PO.note.weight(.semibold)).foregroundStyle(PO.canvas)
-                            .padding(.horizontal, 16).frame(height: 36).background(Capsule().fill(PO.ink))
-                    }
-                }
-            }
-        }
-        .buttonStyle(.plain)
     }
 }
 
@@ -317,8 +370,7 @@ private struct EmptyHome: View {
 struct TileStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(PO.press).opacity(configuration.isPressed ? 1 : 0))
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(configuration.isPressed ? PO.press : .clear))
+            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 }

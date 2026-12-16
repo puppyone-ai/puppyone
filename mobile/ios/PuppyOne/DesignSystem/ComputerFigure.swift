@@ -54,10 +54,12 @@ struct ComputerFigure<Screen: View>: View {
                 Image("mark-\(c.shape)-white").resizable().renderingMode(.template).foregroundStyle(.white.opacity(0.95))
             }
             if badge && p.tone == .need {
-                let d = max(8, size / 16)
+                let d = max(9, size / 7.5)
+                let ring: CGFloat = 2
                 let at = scr.map { CGPoint(x: $0.maxX, y: $0.minY) } ?? CGPoint(x: 20, y: 3)
                 Circle().fill(PO.amber).frame(width: d, height: d)
-                    .overlay(Circle().strokeBorder(.white, lineWidth: max(1.5, d / 5)).padding(-max(1.5, d / 5)))
+                    .background(Circle().fill(PO.canvas).padding(-ring))
+                    .background(Circle().fill(PO.amber.opacity(0.22)).padding(-(ring + 2.5)))
                     .offset(x: at.x * k - d / 2, y: at.y * k - d / 2)
             }
         }
@@ -178,8 +180,8 @@ struct NewComputerSlot: View {
                 p.addLine(to: CGPoint(x: 15.7 * k, y: 18.2 * k))
                 p.addLine(to: CGPoint(x: 15 * k, y: 15.2 * k))
             }
-            .stroke(Color(.tertiaryLabel), style: StrokeStyle(lineWidth: 0.3 * k, dash: [0.7 * k, 0.55 * k]))
-            Image(systemName: "plus").font(.system(size: 5.4 * k, weight: .medium)).foregroundStyle(.secondary)
+            .stroke(PO.subtle.opacity(0.6), style: StrokeStyle(lineWidth: 0.35 * k, dash: [0.75 * k, 0.55 * k]))
+            Image(systemName: "plus").font(.system(size: 5.4 * k, weight: .medium)).foregroundStyle(PO.muted)
                 .frame(width: 17.2 * k, height: 12.2 * k).offset(x: 3.4 * k, y: 3 * k)
         }
         .frame(width: size, height: size, alignment: .topLeading)

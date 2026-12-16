@@ -14,7 +14,8 @@ final class ChatUITests: XCTestCase {
         app.launchArguments = ["-PuppyOneSampleData"]
         app.launch()
         // iOS sometimes starts the app ahead of time without the launch arguments (Sign In); launch it again.
-        for _ in 0..<3 where !app.navigationBars["Computers"].waitForExistence(timeout: 10) {
+        for _ in 0..<3 {
+            if app.navigationBars["Computers"].waitForExistence(timeout: 10) { break }
             app.terminate()
             app.launch()
         }

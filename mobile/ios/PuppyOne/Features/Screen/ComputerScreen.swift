@@ -1,32 +1,93 @@
 import SwiftUI
 
-/// A computer's Screen tab (cloud computers only): the screen as a picture on the page, who is using it and on
-/// what, then Take Over and full screen. The stream opens only while this tab shows. Asleep, the screen is dark
-/// with a breathing light.
+/// A computer's Screen tab (cloud computers only): opens with the same thin strip (Live status and Full screen,
+/// or Asleep), then the screen picture, who is using it, and a full-width Take Over button. The stream opens
+/// only while this tab shows. Asleep, the screen is dark with a breathing light.
 struct ComputerScreen: View {
     @Environment(AppStore.self) private var store
     var c: Computer
     /// The Agent the last word from the box went to.
     var sentTo: String?
-    @State private var full = false
+    var openFullScreen: () -> Void
+
+    private var showsLive: Bool {
+        store.capabilities.liveScreen || c.status.isUp
+    }
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Core's screen service owns its own wake/retry controls. A
-            // directory observation is not permission to fake a wake.
-            if store.capabilities.liveScreen {
-                live
+        VStack(alignment: .leading, spacing: 0) {
+            strip
+            VStack(spacing: 0) {
+                // Core's screen service owns its own wake/retry controls. A
+                // directory observation is not permission to fake a wake.
+                if store.capabilities.liveScreen {
+                    live
+                } else if c.status == .asleep {
+                    asleep
+                } else if !c.status.isUp {
+                    starting
+                } else {
+                    live
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+        }
+    }
+
+    private var strip: some View {
+        TabStrip {
+            if showsLive {
+                HStack(spacing: 7) {
+                    Circle().fill(Color(hex: "#E5484D")).frame(width: 7, height: 7)
+                        .background(Circle().fill(Color(hex: "#E5484D").opacity(0.22)).padding(-3))
+                        .padding(3)
+                    Text("Live").fontWeight(.semibold).foregroundStyle(PO.ink)
+                    if let res = resolutionText {
+                        Text("·").foregroundStyle(PO.subtle.opacity(0.6))
+                        Text(res).foregroundStyle(PO.subtle).monospacedDigit()
+                    }
+                }
+                .lineLimit(1)
             } else if c.status == .asleep {
-                asleep
-            } else if !c.status.isUp {
-                starting
+                HStack(spacing: 6) {
+                    Image(systemName: "moon.zzz.fill").font(.system(size: 12)).foregroundStyle(PO.subtle)
+                    Text("Asleep").fontWeight(.semibold).foregroundStyle(PO.ink)
+                    Text("·").foregroundStyle(PO.subtle.opacity(0.6))
+                    Text("wakes when you send").foregroundStyle(PO.subtle)
+                }
+                .lineLimit(1)
             } else {
-                live
+                HStack(spacing: 7) {
+                    Ring(size: 11, color: PO.muted)
+                    Text(c.status.label).fontWeight(.semibold).foregroundStyle(PO.ink)
+                }
+                .lineLimit(1)
+            }
+        } trailing: {
+            if showsLive {
+                Button(action: openFullScreen) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right").font(.system(size: 12, weight: .medium)).foregroundStyle(PO.subtle)
+                        Text("Full screen").foregroundStyle(PO.ink)
+                    }
+                    .frame(minHeight: 22)
+                    .padding(.vertical, 11)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.vertical, -11)
+                .accessibilityLabel("Full Screen")
+                .accessibilityIdentifier("screen-fullscreen")
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 10)
-        .fullScreenCover(isPresented: $full) { FullScreenView(cid: c.id) }
+    }
+
+    private var resolutionText: String? {
+        if let size = store.screenFeed(c.id)?.size, size.width > 0, size.height > 0 {
+            return "\(Int(size.width)) × \(Int(size.height))"
+        }
+        return store.capabilities.liveScreen ? nil : "1920 × 1200"
     }
 
     private var live: some View {
@@ -44,16 +105,8 @@ struct ComputerScreen: View {
                     .transition(.opacity)
                     .accessibilityIdentifier("screen-sent")
             }
-            HStack(spacing: 10) {
-                Button(mine ? "Give Back" : "Take Over") { store.navigator.toggleTakeOver(c.id) }
-                    .buttonStyle(InkButtonStyle(height: 50))
-                Button { full = true } label: {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right").font(.system(size: 16, weight: .medium))
-                }
-                .buttonStyle(QuietButtonStyle(height: 50, wide: true))
-                .frame(width: 50)
-                .accessibilityLabel("Full Screen")
-            }
+            Button(mine ? "Give Back" : "Take Over") { store.navigator.toggleTakeOver(c.id) }
+                .buttonStyle(InkButtonStyle(height: 50))
             if mine {
                 Text("You’re in control. Drag to move the pointer.").font(PO.text).foregroundStyle(PO.subtle)
                     .padding(.top, 4)

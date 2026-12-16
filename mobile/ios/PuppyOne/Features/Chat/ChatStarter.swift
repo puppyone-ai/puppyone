@@ -234,8 +234,8 @@ struct ChatStarter: View {
                 }
             }
         } label: {
-            // v6: a plain +, as Codex's box has; the placeholder says which Agent ("Ask Claude Code…").
-            Image(systemName: "plus").font(.system(size: 20, weight: .regular)).foregroundStyle(PO.ink)
+            // v7: the face of the Agent that will take this chat; tap to switch Agents.
+            AgentMark(kind: agent, size: 22)
         }
         .accessibilityLabel(pickerLabel)
         .accessibilityHint("Change the Agent")

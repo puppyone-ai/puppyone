@@ -58,7 +58,7 @@ struct NewComputerView: View {
     @Environment(AppStore.self) private var store
 
     var body: some View {
-        NewComputerPage { id in
+        NewComputerPage(made: { id in
             let nav = store.navigator
             nav.path.removeAll { $0 == .newComputer || $0 == .computers }
             if case .computer = nav.path.last {
@@ -66,7 +66,9 @@ struct NewComputerView: View {
             } else {
                 nav.path.append(.computer(id))
             }
-        }
+        }, useOwn: {
+            store.navigator.path.append(.useOwnComputer)
+        })
         .background(PO.canvas)
         .navigationTitle("New Cloud Computer")
         .navigationBarTitleDisplayMode(.inline)

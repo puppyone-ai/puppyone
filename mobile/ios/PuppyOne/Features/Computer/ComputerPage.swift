@@ -1,10 +1,9 @@
 import SwiftUI
 
-/// A computer, opened from Home (v6, the look learnt from Codex). The bar: Back (Home) with the count of what waits
-/// elsewhere, this computer's name in the middle (tap, or pull the page down, to see the others), its settings. The
-/// page: its chats, its files or (a cloud computer's) screen, chosen by the icon tabs at the bottom. Above the tabs
-/// one box, doing what the tab is for: a new chat on Chats, search on Files, and on Screen a word to the Agent that
-/// is using it (the keyboard beside it types straight into the computer, full screen).
+/// A computer, opened from Home (v7: Codex's structure, PuppyOne's look). The bar: Back (Home) with the count
+/// of what waits elsewhere, this computer's name in the middle (tap, or pull the page down, to see the others),
+/// its settings. Every tab opens with the same thin strip (what it shows, and one quiet action). At the bottom,
+/// one box doing what the tab is for (with the Agent's mark on Chats and Screen) above our minimal tab glyphs.
 struct ComputerPage: View {
     @Environment(AppStore.self) private var store
     let cid: String
@@ -39,9 +38,12 @@ struct ComputerPage: View {
                             .transition(.move(edge: .top).combined(with: .opacity))
                     }
                     switch tab {
-                    case .chats: ComputerChatList(c: c) { prefill = $0 }
+                    case .chats:
+                        ComputerChatList(c: c, folder: chatFolder(for: c), pickFolder: { store.navigator.chatFolder[c.id] = $0 }) {
+                            prefill = $0
+                        }
                     case .files: ComputerFiles(c: c, query: filesQuery)
-                    case .screen: ComputerScreen(c: c, sentTo: sentTo)
+                    case .screen: ComputerScreen(c: c, sentTo: sentTo, openFullScreen: { fullScreen = true })
                     }
                 }
                 .padding(.bottom, 24)
@@ -91,7 +93,7 @@ struct ComputerPage: View {
     private func box(_ c: Computer, _ tab: ComputerTab) -> some View {
         switch tab {
         case .chats:
-            ChatStarter(place: Place(cid: c.id, folder: c.folders.first), showPlace: false, editing: $typing, prefill: $prefill) { id in
+            ChatStarter(place: Place(cid: c.id, folder: chatFolder(for: c)), showPlace: false, editing: $typing, prefill: $prefill) { id in
                 store.navigator.path.append(.chat(id))
             }
         case .files:
@@ -99,8 +101,14 @@ struct ComputerPage: View {
                         typing: $boxFocus, identifier: "files-search", leading: icon("magnifyingglass", label: "Search"),
                         canSend: false, send: {}, sends: false) { EmptyView() }
         case .screen:
-            ComposerBar(text: $instruction, placeholder: String(localized: "Tell \(c.name) what to do…"),
-                        typing: $boxFocus, identifier: "screen-box", leading: icon("sparkles", label: "Tell the Agent"),
+            let active = activeChat(on: c)
+            let targetAgent = active?.agent ?? screenDefaultAgent(for: c)
+            let prompt = active.map { String(localized: "Tell \($0.agent.name) what to do…") }
+                ?? String(localized: "Tell \(c.name) what to do…")
+            ComposerBar(text: $instruction, placeholder: prompt,
+                        typing: $boxFocus, identifier: "screen-box",
+                        leading: Button { boxFocus = true } label: { AgentMark(kind: targetAgent, size: 22) }
+                            .accessibilityLabel(String(localized: "Tell \(targetAgent.name)")),
                         canSend: !instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, send: { tell(c) },
                         idle: AnyView(Button { fullScreen = true } label: {
                             Image(systemName: "keyboard").font(.system(size: 18)).foregroundStyle(PO.ink)
@@ -108,6 +116,20 @@ struct ComputerPage: View {
                         .accessibilityLabel("Type on \(c.name)")
                         .accessibilityIdentifier("screen-keyboard"))) { EmptyView() }
         }
+    }
+
+    private func chatFolder(for c: Computer) -> String? {
+        if let saved = store.navigator.chatFolder[c.id], c.folders.contains(saved) { return saved }
+        return c.folders.first
+    }
+
+    private func activeChat(on c: Computer) -> ChatModel? {
+        store.directory.chats(on: c.id).first(where: { $0.st == .working || $0.st == .approval })
+    }
+
+    private func screenDefaultAgent(for c: Computer) -> AgentKind {
+        let info = store.capabilities.personalAgents ? store.agentsInfo(for: c.id) : nil
+        return info?.selectedCli.map { AgentKind(agentId: $0) } ?? .puppy
     }
 
     /// The box's plain leading icon; it only puts the cursor in the box.
@@ -150,14 +172,14 @@ struct ComputerPage: View {
         guard !text.isEmpty else { return }
         instruction = ""
         boxFocus = false
-        if let on = store.directory.chats(on: c.id).first(where: { $0.st == .working || $0.st == .approval }) {
+        if let on = activeChat(on: c) {
             store.send(on.id, text: text)
             withAnimation(.snappy) { sentTo = on.agent.name }
             return
         }
         let info = store.capabilities.personalAgents ? store.agentsInfo(for: c.id) : nil
         let cli = info?.selectedCli.flatMap { sel in info?.clis.first { $0.id == sel } }
-        let id = store.newChat(on: c.id, folder: c.folders.first, agent: cli.map { AgentKind(agentId: $0.id) } ?? .puppy,
+        let id = store.newChat(on: c.id, folder: chatFolder(for: c), agent: cli.map { AgentKind(agentId: $0.id) } ?? .puppy,
                                model: cli?.selectedModel, effort: cli?.selectedEffort, text: text)
         store.navigator.path.append(.chat(id))
     }

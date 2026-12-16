@@ -10,6 +10,8 @@ final class Navigator {
     var newChatText = ""
     /// The tab each computer's page shows. A computer opened without one shows its chats.
     var computerTab: [String: ComputerTab] = [:]
+    /// The folder new chats on each computer's Chats tab open in (first folder if unset).
+    var chatFolder: [String: String] = [:]
     /// The folder each computer's Files tab is in, so it is still there after a chat or another tab.
     var filesPath: [String: [String]] = [:]
     var islandExpanded = false
@@ -82,6 +84,7 @@ final class Navigator {
         newChatPlace = nil
         newChatText = ""
         computerTab = [:]
+        chatFolder = [:]
         filesPath = [:]
         islandExpanded = false
         tookOver = []

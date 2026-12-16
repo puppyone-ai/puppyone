@@ -5,9 +5,17 @@ import SwiftUI
 // chats (two lines each), and what an empty computer says.
 
 extension ComputerTab {
+    var glyph: TabGlyphKind {
+        switch self {
+        case .chats: .chats
+        case .files: .files
+        case .screen: .screen
+        }
+    }
+
     var symbol: String {
         switch self {
-        case .chats: "bubble.left.and.bubble.right"
+        case .chats: "bubble.left"
         case .files: "folder"
         case .screen: "display"
         }
@@ -130,7 +138,8 @@ struct ComputerSwitcher: View {
     }
 }
 
-/// The computer's views as tabs at the bottom (v6): icons only, the one showing in a small pill; no bar around them.
+/// The computer's views as tabs at the bottom (v7): PuppyOne's minimal custom glyphs, outline at rest and
+/// filled in a small pill when chosen; no bar around them.
 struct ComputerTabBar: View {
     var tabs: [ComputerTab]
     var selection: ComputerTab
@@ -141,8 +150,7 @@ struct ComputerTabBar: View {
             ForEach(tabs, id: \.self) { t in
                 let on = t == selection
                 Button { select(t) } label: {
-                    Image(systemName: t.symbol).font(.system(size: 19, weight: on ? .semibold : .regular))
-                        .foregroundStyle(on ? PO.ink : PO.subtle)
+                    TabGlyph(kind: t.glyph, selected: on, size: 22)
                         .frame(width: 64, height: 32)
                         .background(Capsule().fill(on ? PO.selected : .clear))
                         .frame(height: 44)
@@ -171,11 +179,13 @@ struct AsksBadge: View {
     }
 }
 
-/// A computer's chats, flat: two lines each (the title; who and when, or what it is doing), no lines between them.
-/// None yet: a greeting and things to try.
+/// A computer's chats, opening with the thin strip (how many chats, and which folder a new chat lands in),
+/// then flat rows (two lines each, no dividers). None yet: the computer on the Hall of Fame stage.
 struct ComputerChatList: View {
     @Environment(AppStore.self) private var store
     var c: Computer
+    var folder: String?
+    var pickFolder: (String) -> Void
     var suggest: (String) -> Void
 
     var body: some View {
@@ -183,27 +193,84 @@ struct ComputerChatList: View {
         if chats.isEmpty {
             ComputerGreeting(c: c, suggest: suggest)
         } else {
-            LazyVStack(spacing: 0) {
-                ForEach(chats, id: \.id) { ch in
-                    NavigationLink(value: Route.chat(ch.id)) {
-                        ComputerChatRow(chat: ch, dim: c.status == .offline)
-                    }
-                    .buttonStyle(FlatRowStyle())
-                    .accessibilityIdentifier("chat-\(ch.id)")
-                    .contextMenu {
-                        if store.capabilities.chatEdits {
-                            Button(role: .destructive) { store.deleteChat(ch.id) } label: { Label("Delete", systemImage: "trash") }
+            VStack(alignment: .leading, spacing: 0) {
+                ChatsStrip(c: c, chats: chats, folder: folder, pickFolder: pickFolder)
+                LazyVStack(spacing: 0) {
+                    ForEach(chats, id: \.id) { ch in
+                        NavigationLink(value: Route.chat(ch.id)) {
+                            ComputerChatRow(chat: ch, dim: c.status == .offline)
+                        }
+                        .buttonStyle(FlatRowStyle())
+                        .accessibilityIdentifier("chat-\(ch.id)")
+                        .contextMenu {
+                            if store.capabilities.chatEdits {
+                                Button(role: .destructive) { store.deleteChat(ch.id) } label: { Label("Delete", systemImage: "trash") }
+                            }
                         }
                     }
                 }
             }
-            .padding(.top, 6)
+        }
+    }
+}
+
+/// The top strip on Chats: how many chats and what is active on the left; the folder new chats run in on the right.
+private struct ChatsStrip: View {
+    var c: Computer
+    var chats: [ChatModel]
+    var folder: String?
+    var pickFolder: (String) -> Void
+
+    var body: some View {
+        let working = chats.filter { $0.st == .working }.count
+        let waiting = chats.filter { $0.st == .approval }.count
+        TabStrip {
+            HStack(spacing: 6) {
+                Text(chats.count == 1 ? String(localized: "1 chat") : String(localized: "\(chats.count) chats"))
+                    .fontWeight(.semibold).foregroundStyle(PO.ink)
+                if working > 0 {
+                    Text("·").foregroundStyle(PO.subtle.opacity(0.6))
+                    Text(String(localized: "\(working) working")).foregroundStyle(PO.subtle)
+                }
+                if waiting > 0 {
+                    Text("·").foregroundStyle(PO.subtle.opacity(0.6))
+                    Text(String(localized: "\(waiting) needs you")).foregroundStyle(PO.amber)
+                }
+            }
+            .lineLimit(1)
+        } trailing: {
+            if let folder {
+                if c.folders.count > 1 {
+                    Menu {
+                        ForEach(c.folders, id: \.self) { name in
+                            Button { pickFolder(name) } label: {
+                                if name == folder { Label(name, systemImage: "checkmark") } else { Text(name) }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            FileTile(kind: "folder", size: 17)
+                            Text(folder).foregroundStyle(PO.ink).lineLimit(1)
+                            Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(PO.subtle)
+                        }
+                        .frame(minHeight: 22).padding(.vertical, 11).contentShape(Rectangle())
+                    }
+                    .padding(.vertical, -11)
+                    .accessibilityLabel("Folder \(folder)")
+                    .accessibilityIdentifier("chats-folder")
+                } else {
+                    HStack(spacing: 5) {
+                        FileTile(kind: "folder", size: 17)
+                        Text(folder).foregroundStyle(PO.ink).lineLimit(1)
+                    }
+                }
+            }
         }
     }
 }
 
 /// A chat on a computer's page: who works on it; its title (bold while it waits for you); under it, the Agent and
-/// when it last moved, "working", or in amber "needs you"; on the right a ring while it works, Review when it asks.
+/// desktop's status language ("is working" with rising dots, amber "needs you", or when it last moved).
 private struct ComputerChatRow: View {
     var chat: ChatModel
     var dim = false
@@ -220,6 +287,7 @@ private struct ComputerChatRow: View {
                 HStack(spacing: 6) {
                     if chat.st == .approval { WaitingDot(size: 6) }
                     Text(second).lineLimit(1)
+                    if chat.st == .working { RisingDots().padding(.leading, -2) }
                 }
                 .font(PO.note)
                 .foregroundStyle(chat.st == .approval ? PO.amber : PO.subtle)
@@ -241,16 +309,16 @@ private struct ComputerChatRow: View {
 
     private var second: String {
         switch chat.st {
-        case .working: String(localized: "\(chat.agent.name) · working")
-        case .approval: String(localized: "\(chat.agent.name) · needs you")
+        case .working: String(localized: "\(chat.agent.name) is working")
+        case .approval: String(localized: "\(chat.agent.name) needs you")
         case .queued: String(localized: "\(chat.agent.name) · waiting")
         default: chat.tm.isEmpty ? chat.agent.name : "\(chat.agent.name) · \(chat.tm)"
         }
     }
 }
 
-/// A computer without chats: the computer, a line in ink and one in grey, then things to try (Codex's stacked card;
-/// tap puts it in the box, swipe for the next).
+/// A computer without chats: standing on the Hall of Fame's dot-grid stage, a line in ink and one in grey, then
+/// things to try (stacked card; tap puts it in the box, swipe for the next).
 struct ComputerGreeting: View {
     var c: Computer
     var suggest: (String) -> Void
@@ -262,7 +330,10 @@ struct ComputerGreeting: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            BigComputer(c, size: 68).padding(.bottom, 18)
+            StageBackdrop {
+                BigComputer(c, size: 104, badge: false)
+            }
+            .padding(.bottom, 14)
             Text("\(c.name) is ready").foregroundStyle(PO.ink)
             Text("What should it work on?").foregroundStyle(PO.subtle)
             StackedCard(depth: Self.tries.count - 1) {
@@ -291,50 +362,6 @@ struct ComputerGreeting: View {
         .font(PO.hero)
         .multilineTextAlignment(.center)
         .padding(.horizontal, 16)
-        .padding(.top, 90)
-    }
-}
-
-/// Codex's card: a panel with a 1 pt edge; with `depth`, the next ones peek out under it.
-struct StackedCard<Content: View>: View {
-    var depth = 0
-    @ViewBuilder var content: Content
-
-    var body: some View {
-        content
-            .padding(.horizontal, 14).padding(.vertical, 12)
-            .frame(minHeight: 76)
-            .background(panel(0))
-            .background(alignment: .bottom) {
-                ZStack(alignment: .bottom) {
-                    if depth > 1 { panel(2).padding(.horizontal, 20).frame(height: 30).offset(y: 15) }
-                    if depth > 0 { panel(1).padding(.horizontal, 10).frame(height: 30).offset(y: 8) }
-                }
-            }
-            .padding(.bottom, depth > 1 ? 15 : depth > 0 ? 8 : 0)
-    }
-
-    private func panel(_ level: Int) -> some View {
-        RoundedRectangle(cornerRadius: 24, style: .continuous).fill(PO.surface)
-            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(PO.edge, lineWidth: 1))
-            .brightness(level == 0 ? 0 : level == 1 ? -0.04 : -0.08)
-    }
-}
-
-/// The place for a new computer: a plain plus, thinner than the computers beside it.
-struct PlusMark: View {
-    var size: CGFloat = 18
-    var weight: CGFloat = 1.6
-
-    var body: some View {
-        Path { p in
-            let a = size * 0.14, m = size / 2
-            p.move(to: CGPoint(x: m, y: a))
-            p.addLine(to: CGPoint(x: m, y: size - a))
-            p.move(to: CGPoint(x: a, y: m))
-            p.addLine(to: CGPoint(x: size - a, y: m))
-        }
-        .stroke(PO.muted, style: StrokeStyle(lineWidth: weight, lineCap: .round))
-        .frame(width: size, height: size)
+        .padding(.top, 52)
     }
 }

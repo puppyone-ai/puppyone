@@ -10,6 +10,8 @@ struct NewComputerPage: View {
     @Environment(\.accessibilityReduceMotion) private var still
     /// Opens the new computer's page.
     var made: (String) async -> Void
+    /// Quiet escape hatch for people who want to connect their own Mac or PC instead.
+    var useOwn: (() -> Void)? = nil
 
     @State private var turn = 0
     /// The computer the button stopped on (it stays through a failure, so Try Again makes the same one).
@@ -60,7 +62,22 @@ struct NewComputerPage: View {
                 .padding(.horizontal, 36).padding(.top, 12)
                 .opacity(failure == nil ? 0 : 1)
             Spacer(minLength: 8)
-            Spacer(minLength: 0)
+            if let useOwn, rise == nil && !full {
+                Button(action: useOwn) {
+                    HStack(spacing: 4) {
+                        Text("Have a Mac or PC?").foregroundStyle(PO.subtle)
+                        Text("Use it instead").foregroundStyle(PO.ink).fontWeight(.medium)
+                    }
+                    .font(PO.note)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.bottom, 16)
+                .accessibilityIdentifier("use-own-computer")
+            } else {
+                Spacer(minLength: 0)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: rise == nil && failure == nil && !still) { await takeTurns() }
@@ -78,7 +95,7 @@ struct NewComputerPage: View {
     private var stage: some View {
         let tint = Color(hex: color)
         return ZStack(alignment: .top) {
-            DotGrid().padding(.horizontal, 24)
+            HallDotGrid().padding(.horizontal, 24)
             Ellipse()
                 .fill(RadialGradient(colors: [rise == nil ? PO.ink.opacity(0.05) : tint.opacity(0.24), .clear],
                                      center: .center, startRadius: 0, endRadius: 150))
@@ -214,33 +231,5 @@ private struct StandbyFace: View {
         }
         .background(RadialGradient(colors: [Color(hex: "#262A31"), Color(hex: "#0F1114")], center: UnitPoint(x: 0.3, y: 0.2),
                                    startRadius: 0, endRadius: 120))
-    }
-}
-
-/// A fine dot grid under the stand, fading out from the middle.
-private struct DotGrid: View {
-    static let tick = Color(light: (0x2D2B26, 0.22), dark: (0xFFFFFF, 0.2))
-    var body: some View {
-        Canvas { ctx, size in
-            let step: CGFloat = 14
-            var y: CGFloat = 7
-            while y < size.height {
-                var x: CGFloat = 7
-                while x < size.width {
-                    ctx.fill(Path(ellipseIn: CGRect(x: x - 0.9, y: y - 0.9, width: 1.8, height: 1.8)), with: .color(Self.tick))
-                    x += step
-                }
-                y += step
-            }
-        }
-        .mask {
-            GeometryReader { g in
-                RadialGradient(stops: [.init(color: .black, location: 0.25), .init(color: .clear, location: 1)],
-                               center: UnitPoint(x: 0.5, y: 0.62), startRadius: 0, endRadius: g.size.width * 0.62)
-                    .scaleEffect(x: 1, y: 0.58 * g.size.height / (0.62 * g.size.width), anchor: UnitPoint(x: 0.5, y: 0.62))
-            }
-        }
-        .opacity(0.6)
-        .allowsHitTesting(false)
     }
 }

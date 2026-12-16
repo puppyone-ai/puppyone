@@ -93,6 +93,17 @@ struct HomeAndPlacesTests {
         }
     }
 
+    @Test func chatFolderRemembersChoiceAndFileTilesUseDesktopKinds() {
+        let nav = Navigator()
+        nav.chatFolder["todo"] = "notes"
+        #expect(nav.chatFolder["todo"] == "notes")
+        nav.reset()
+        #expect(nav.chatFolder.isEmpty)
+        for kind in ["folder", "markdown", "context-map", "spreadsheet", "code", "pdf"] {
+            #expect(FileTile.kinds.contains(kind))
+        }
+    }
+
     private func isolatedDefaults() throws -> (UserDefaults, () -> Void) {
         let suite = "ai.puppyone.mobile.tests.places.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
