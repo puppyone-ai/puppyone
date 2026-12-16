@@ -24,6 +24,11 @@ use std::time::Duration;
 
 struct OpenWindow(AnyWindowHandle);
 impl Global for OpenWindow {}
+pub(crate) fn creative_window(cx: &App) -> Option<AnyWindowHandle> {
+    cx.try_global::<OpenWindow>()
+        .map(|w| w.0)
+        .filter(|h| cx.windows().contains(h))
+}
 
 pub(crate) fn open(
     prefs: Entity<PreferencesStore>,
@@ -34,7 +39,7 @@ pub(crate) fn open(
     if templates::developer_mode() {
         return;
     }
-    if let Some(h) = cx.try_global::<OpenWindow>().map(|w| w.0)
+    if let Some(h) = creative_window(cx)
         && h.update(cx, |_, window, _| window.activate_window())
             .is_ok()
     {
@@ -48,9 +53,8 @@ pub(crate) fn open(
         });
         cx.new(|cx| gpui_kit::base::Root::new(view, window, cx))
     });
-    match result {
-        Ok(window) => cx.set_global(OpenWindow(window.into())),
-        Err(e) => eprintln!("Could not open Creative Mode: {e}"),
+    if let Err(e) = result {
+        eprintln!("Could not open Creative Mode: {e}")
     }
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -85,6 +89,7 @@ impl Creative {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        cx.set_global(OpenWindow(window.window_handle()));
         let templates = templates::global(cx);
         let initial = current(&prefs.read(cx).state).to_owned();
         let input = cx.new(|cx| {

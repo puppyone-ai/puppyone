@@ -16,7 +16,8 @@ mod integration_tests;
 pub(crate) use integration_tests::{afterglow_skin, install_afterglow, soda_skin, studio_skin};
 mod creative;
 pub(crate) use creative::{
-    first_frame as creative_frame, menu as style_menu, open as open_creative, wear as wear_style,
+    creative_window, first_frame as creative_frame, menu as style_menu, open as open_creative,
+    wear as wear_style,
 };
 mod distribution;
 #[cfg(test)]

@@ -209,7 +209,9 @@ fn editor_test(
     window.run_until_parked();
     window.update(|_, cx| {
         assert_eq!(editor.read(cx).colors(cx)[3], 0xef5193ff);
-        assert!(store.read(cx).creative.preview.is_some());
+        let overlay = store.read(cx).creative.preview.as_ref().unwrap();
+        let palette = crate::theme::pack_theme(&overlay.id, editor.read(cx).dark);
+        assert_eq!(u32::from(palette.accent), 0xef5193ff);
         assert_eq!(current(&prefs.read(cx).state), "default");
     });
     (editor, prefs, store, id)
@@ -219,11 +221,22 @@ fn closing_an_editor_releases_the_overlay_and_preserves_the_draft(cx: &mut gpui:
     let tmp = tempfile::tempdir().unwrap();
     let (editor, prefs, store, id) = editor_test(cx, tmp.path());
     drop(editor);
+    let other = cx.add_empty_window().update(|w, _| w.window_handle());
     cx.update(|cx| {
-        let w = cx.windows()[0];
-        w.update(cx, |_, win, _| win.remove_window()).unwrap();
+        use crate::app::{Command, windows::route_creative};
+        let active = super::super::creative_window(cx);
+        assert!(active.is_some());
+        assert_ne!(active, Some(other));
+        assert!(!route_creative(
+            Command::CloseEditorOrWindow,
+            Some(other),
+            cx
+        ));
+        assert!(route_creative(Command::Undo, active, cx));
+        assert!(route_creative(Command::CloseEditorOrWindow, active, cx));
     });
     cx.run_until_parked();
+    cx.update(|cx| assert_eq!(cx.windows(), vec![other]));
     cx.update(|cx| {
         assert!(store.read(cx).creative.preview.is_none());
         assert_eq!(current(&prefs.read(cx).state), "default");
@@ -267,4 +280,33 @@ fn done_wears_the_named_style_and_makes_it_available_in_the_menu(cx: &mut gpui::
         assert!(menu(state, cx).contains(&(id.clone(), "Sakura".into(), true)));
     });
     assert_eq!(saved(tmp.path())[0].name, "Sakura");
+}
+
+#[cfg(feature = "dev-capture")]
+#[gpui::test]
+fn suggestion_places_text_into_the_composer_without_sending_or_replacing_it(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let (chat, w) = cx.add_window_view(|win, cx| {
+        let mut chat =
+            crate::features::chat_session::UnifiedChatConversation::visual_fixture(false, win, cx);
+        chat.present_creative(win, cx);
+        chat
+    });
+    w.simulate_resize(gpui::size(gpui::px(460.), gpui::px(450.)));
+    w.run_until_parked();
+    for key in ["creative.tokyo", "creative.warm"] {
+        let pos = w
+            .debug_bounds(key)
+            .expect("suggested creative prompt")
+            .center();
+        w.simulate_click(pos, Default::default());
+        w.run_until_parked();
+        w.update(|_, cx| {
+            let snapshot = chat.read(cx).controller().snapshot();
+            assert_eq!(snapshot.draft, crate::localization::t("creative.tokyo"));
+            assert!(!snapshot.submitting && snapshot.is_empty_conversation());
+        });
+    }
 }

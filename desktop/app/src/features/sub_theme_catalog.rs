@@ -69,11 +69,23 @@ pub fn theme_menu(label: impl Fn(&str) -> gpui::SharedString) -> Menu {
         if let Some(id) = pack.strip_prefix("style:") {
             // The disabled submenu cannot be opened on macOS. Name the
             // active package on the visible row as well as inside it.
-            title = format!("{title} · {id}").into();
+            let displayed = if id.starts_with("preview-") {
+                label("creative.title").to_string()
+            } else if id.starts_with("creative-") {
+                STYLES.with(|s| {
+                    s.borrow()
+                        .iter()
+                        .find(|(key, _, _)| key == id)
+                        .map(|(_, name, _)| name.clone())
+                        .unwrap_or_else(|| label("creative.unsaved").to_string())
+                })
+            } else {
+                id.to_owned()
+            };
+            title = format!("{title} · {displayed}").into();
             return (
                 vec![
-                    MenuItem::action(id.to_owned(), SelectSubTheme { id: pack.clone() })
-                        .checked(true),
+                    MenuItem::action(displayed, SelectSubTheme { id: pack.clone() }).checked(true),
                 ],
                 true,
             );

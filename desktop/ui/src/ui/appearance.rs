@@ -117,7 +117,7 @@ pub trait ActiveAppearance {
 impl ActiveAppearance for App {
     fn palette(&self) -> Theme {
         if NEUTRAL.get() {
-            return theme::pack_theme(theme::DEFAULT_PACK, false);
+            return theme::pack_theme(theme::DEFAULT_PACK, false).with_agent_stage(true);
         }
         self.try_global::<Appearance>()
             .map(|a| a.palette)

@@ -534,18 +534,26 @@ impl Render for UnifiedChatConversation {
                 .overflow_hidden()
                 .into_any_element()
         });
-        let empty = (chat.view.show_ready_empty_state && !self.creative).then(|| {
-            use po_ui_templates::surface::{Region, Slot};
-            let mut empty = div().debug_selector(|| "agent-empty-state".into());
-            if let Some(node) = self.skin.root(Region::Layout).find(Slot::EmptyState) {
-                empty = node.paint.apply(empty, false);
-            }
-            empty
-                .absolute()
-                .inset_0()
-                .child(self.empty_state.clone())
-                .into_any_element()
-        });
+        let empty = if self.creative
+            && chat.session.is_empty_conversation()
+            && !chat.session.loading
+            && !chat.view.running
+        {
+            Some(self.creative_starters(cx))
+        } else {
+            (chat.view.show_ready_empty_state && !self.creative).then(|| {
+                use po_ui_templates::surface::{Region, Slot};
+                let mut empty = div().debug_selector(|| "agent-empty-state".into());
+                if let Some(node) = self.skin.root(Region::Layout).find(Slot::EmptyState) {
+                    empty = node.paint.apply(empty, false);
+                }
+                empty
+                    .absolute()
+                    .inset_0()
+                    .child(self.empty_state.clone())
+                    .into_any_element()
+            })
+        };
 
         ChatSessionShell::new(self.transcript.clone())
             .skin(self.skin.clone())

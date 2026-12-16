@@ -878,6 +878,7 @@ impl AgentSessionPort for FixtureSessionPort {
         SessionStatus {
             session_id: state.session.as_ref().map(|s| s.id.clone()),
             runtime_id: state.selected_runtime_id.clone(),
+            runs_empty:state.projection.turns.is_empty()&&state.projection.messages.is_empty(),
             running: state.running_turn_id().is_some(),
             waiting_approval: !state.projection.approvals.is_empty(),
             waiting_question: !state.projection.questions.is_empty(),

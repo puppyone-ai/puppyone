@@ -1,5 +1,5 @@
 //! Window ownership (`electron/main.mjs` `createWindow`, `windowStateById`,
-//! `createOrRevealWindow`). Every window hosts one `Shell`; process-wide
+//! `createOrRevealWindow`). Each project window hosts one `Shell`; process-wide
 //! owners (preferences, accounts) are shared, per-window state is not.
 //!
 //! - File/Dock → New Window opens a window on the Homepage.
@@ -172,6 +172,36 @@ pub(super) fn shell_of(handle: AnyWindowHandle, cx: &App) -> Option<Entity<Shell
         .into_iter()
         .find_map(|(h, shell)| (h == handle).then_some(shell))
 }
+/// Handle editor commands without sending them to a background project.
+pub(crate) fn route_creative(
+    command: super::Command,
+    active: Option<AnyWindowHandle>,
+    cx: &mut App,
+) -> bool {
+    // A floating editor is not a project shell. In particular, never
+    // let Cmd-W, Save or Undo fall through to an inactive project.
+    if let Some(editor) = crate::features::ui_templates::creative_window(cx)
+        && active == Some(editor)
+        && !matches!(
+            command,
+            super::Command::QuitApp
+                | super::Command::Settings
+                | super::Command::NewWindow
+                | super::Command::About
+                | super::Command::CheckForUpdates
+        )
+    {
+        let _ = editor.update(cx, |_, window, _| match command {
+            super::Command::CloseEditorOrWindow => window.remove_window(),
+            super::Command::Minimize => window.minimize_window(),
+            super::Command::Zoom => window.zoom_window(),
+            super::Command::ToggleFullScreen => window.toggle_fullscreen(),
+            _ => {}
+        });
+        return true;
+    }
+    false
+}
 /// The shell of the key window, else the most recently registered one.
 pub fn active(cx: &App) -> Option<(AnyWindowHandle, Entity<Shell>)> {
     let windows = live(cx);
@@ -203,6 +233,9 @@ pub fn last_close_quits(cx: &App) -> bool {
 }
 /// Quit: every window closes through its own barrier; the last close quits.
 pub fn quit_all(cx: &mut App) {
+    if let Some(editor) = crate::features::ui_templates::creative_window(cx) {
+        let _ = editor.update(cx, |_, window, _| window.remove_window());
+    }
     if !cx.has_global::<Registry>() {
         cx.quit();
         return;

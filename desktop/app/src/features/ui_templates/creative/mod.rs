@@ -124,7 +124,7 @@ mod view;
 mod window;
 use crate::features::settings::PreferencesStore;
 use gpui::{App, Entity};
-pub(crate) use window::open;
+pub(crate) use window::{creative_window, open};
 
 pub(crate) fn menu(p: &Preferences, cx: &App) -> Vec<(String, String, bool)> {
     let Some(handle) = cx.try_global::<super::Handle>() else {

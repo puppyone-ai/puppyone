@@ -441,6 +441,9 @@ pub(crate) fn run() {
         // active window's editor model. Every menu-bar action follows
         // the key window, not the first one opened.
         fn to_active(command: app::Command, cx: &mut App) {
+            if app::windows::route_creative(command, cx.active_window(), cx) {
+                return;
+            }
             if let Some((handle, shell)) = app::windows::active(cx) {
                 let _ = handle.update(cx, |_, w, cx| {
                     shell.update(cx, |s, cx| s.command(command, w, cx))

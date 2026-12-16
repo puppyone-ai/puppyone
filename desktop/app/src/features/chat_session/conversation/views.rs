@@ -124,7 +124,9 @@ impl UnifiedChatConversation {
         let teammate = snapshot.is_teammate_readonly();
         if !view.running && !view.read_only && !teammate {
             use crate::agent::contract::session_port::MachineKind;
-            if let Some(prompt) = &self.place_prompt {
+            if self.creative && snapshot.is_empty_conversation() {
+                composer.placeholder = crate::localization::t("creative.intro").to_string();
+            } else if let Some(prompt) = &self.place_prompt {
                 composer.placeholder = prompt.clone();
             } else if caps.machine_kind == MachineKind::Local
                 && let Some(root) = self.session.workspace_root()
@@ -202,5 +204,61 @@ impl UnifiedChatConversation {
         }
         self.transcript
             .update(cx, |t, cx| t.set_input(transcript, cx));
+    }
+}
+
+impl UnifiedChatConversation {
+    /// A suggestion seeds the local composer. Only the user's normal Send
+    /// action starts a turn, and existing input and attachments are retained.
+    pub(super) fn creative_starters(&self, cx: &Context<Self>) -> AnyElement {
+        use crate::{
+            localization::t,
+            theme::{creative as fixed, template_color},
+        };
+        use gpui_kit::base::{h_flex, v_flex};
+        v_flex()
+            .absolute()
+            .top(px(48.))
+            .left(px(12.))
+            .right(px(12.))
+            .items_center()
+            .gap(px(16.))
+            .text_color(template_color(fixed::INK))
+            .child(div().text_size(px(17.)).child(t("creative.question")))
+            .child(
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .justify_center()
+                    .gap(px(6.))
+                    .children(
+                        ["creative.tokyo", "creative.newspaper", "creative.warm"]
+                            .into_iter()
+                            .map(|key| {
+                                let suggestion = t(key);
+                                h_flex()
+                                    .id(key)
+                                    .debug_selector(move || key.to_string())
+                                    .role(Role::Button)
+                                    .aria_label(suggestion)
+                                    .cursor_pointer()
+                                    .h(px(28.))
+                                    .px(px(11.))
+                                    .rounded_full()
+                                    .border_1()
+                                    .border_color(template_color(fixed::POPUP_EDGE))
+                                    .text_size(px(12.))
+                                    .hover(|h| h.bg(template_color(fixed::HOVER)))
+                                    .child(suggestion)
+                                    .on_click(cx.listener(move |s, _, window, cx| {
+                                        if s.session.snapshot().draft.is_empty() {
+                                            s.session.set_draft(suggestion.to_owned());
+                                        }
+                                        s.focus_composer(window, cx);
+                                    }))
+                            }),
+                    ),
+            )
+            .into_any_element()
     }
 }
