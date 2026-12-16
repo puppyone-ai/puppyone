@@ -225,6 +225,9 @@ fn signed_out_it_keeps_its_purpose_and_offers_sign_in() {
 #[test]
 fn expired_cloud_login_does_not_hide_local_stop_controls_or_expose_paths() {
     let mut f = Fixture::mount(true);
+    f.cx.update(|_, cx| hosts::global(cx).update(cx, |c, _| c.reauth = true));
+    // Deliver an active IPC snapshot after the remote credential expired.
+    // It must still be possible to stop this share without disclosing its path.
     f.sharing(Some(HostStatus {
         state: "online".into(),
         device_id: Some(THIS.into()),
@@ -234,11 +237,7 @@ fn expired_cloud_login_does_not_hide_local_stop_controls_or_expose_paths() {
         }],
         ..Default::default()
     }));
-    f.cx.update(|_, cx| hosts::global(cx).update(cx, |c, _| c.reauth = true));
-    // The recorder accumulates text across draws. Check the new frame only.
-    assert!(f.said("Private path"));
-    f.text.0.lock().unwrap().clear();
-    f.draw();
+    assert!(f.cx.debug_bounds("sharing-pause").is_some());
     assert!(f.said("Pause") && f.said("Other computers"));
     assert!(f.cx.debug_bounds("sharing-sign-in").is_some());
     assert!(f.cx.debug_bounds("sharing-add-folder").is_none());
