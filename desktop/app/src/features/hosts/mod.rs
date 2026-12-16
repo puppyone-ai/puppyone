@@ -37,7 +37,7 @@ pub use host_engine::{
     LocalHostEndpoint, connect_window as connect_host_window, run as run_host_engine,
     start as start_host, stop_for_update as stop_host_for_update,
 };
-pub use computer_access::{SharedRow, no_folders, presence, shared_rows, sharing_status};
+pub use computer_access::{SharedRow, connection_status, no_folders, permission_labels, presence, shared_rows};
 #[cfg(test)]
 pub use link::HostStatus;
 pub use link::{HostLink, SharedFolder, global as host_link, read as read_link, start_at_login};

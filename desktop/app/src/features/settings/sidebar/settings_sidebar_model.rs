@@ -92,7 +92,7 @@ impl Page {
             Self::OtherAppImports => "settings.experimental.otherAppImports.title",
             Self::Integrations => "native.chatApps.integrations",
             Self::Privacy => "settings.privacy.title",
-            Self::OtherComputers => "hosts.settings.title",
+            Self::OtherComputers => "settings.sidebar.otherComputers",
             Self::Experimental => "settings.experimental.title",
             Self::LocalAgents => "settings.localAgents.title",
             Self::ModelConnections => "settings.modelConnections.title",

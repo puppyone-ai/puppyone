@@ -25,7 +25,7 @@ fn the_host_says_what_is_shared_and_the_catalog_says_what_opens_settings() {
     assert_eq!(shared_rows(None, None), None);
     let from_catalog = shared_rows(None, Some(&mine)).unwrap();
     assert_eq!(from_catalog.len(), 1, "only active folders");
-    assert!(from_catalog[0].writable && from_catalog[0].manageable);
+    assert!(from_catalog[0].access.write && from_catalog[0].manageable);
     let host = status(
         "online",
         false,
@@ -44,36 +44,54 @@ fn the_host_says_what_is_shared_and_the_catalog_says_what_opens_settings() {
 }
 
 #[test]
-fn sharing_status_and_presence_follow_the_page() {
-    assert_eq!(sharing_status(None, None), t("common.status.loading"));
-    let paused = status("online", true, vec![]);
+fn connections_are_independent_of_folders_and_screen_access() {
+    assert_eq!(connection_status(None), t("common.status.loading"));
+    for (state, paused, key) in [
+        ("online", true, "hosts.sharing.paused"),
+        ("outdated", true, "hosts.sharing.outdated"),
+        ("off", false, "hosts.settings.accessOff"),
+        ("online", false, "hosts.catalog.online"),
+        ("connecting", false, "hosts.sharing.connecting"),
+        ("offline", false, "hosts.sharing.reconnecting"),
+    ] {
+        assert_eq!(
+            connection_status(Some(&status(state, paused, vec![]))),
+            t(key)
+        );
+    }
+}
+
+#[test]
+fn counts_cover_only_folders_that_grant_each_operation() {
+    let rights = |caps: &str| {
+        let caps: Vec<_> = caps
+            .split_whitespace()
+            .map(|c| format!("folder.{c}"))
+            .collect();
+        device(serde_json::json!([{"id":"f", "name":"docs", "capabilities":caps}])).folders[0]
+            .access()
+    };
+    let view = rights("read agent");
+    assert_eq!(permission_labels([view]), t("hosts.catalog.readOnly"));
+    assert!(permission_labels([rights("write shell")]).is_empty());
     assert_eq!(
-        sharing_status(Some(&paused), Some(2)),
-        t("hosts.sharing.paused")
+        permission_labels([
+            view,
+            rights("read write agent shell git"),
+            rights("read write agent")
+        ]),
+        format!(
+            "{} (2) · {} (2) · {} (1) · {} (1)",
+            t("hosts.catalog.editable"),
+            t("hosts.tools.agent"),
+            t("hosts.tools.terminal"),
+            t("settings.sidebar.git")
+        )
     );
-    let outdated = status("outdated", true, vec![]);
-    assert_eq!(
-        sharing_status(Some(&outdated), None),
-        t("hosts.sharing.outdated")
-    );
-    let online = status("online", false, vec![]);
-    assert_eq!(
-        sharing_status(Some(&online), Some(0)),
-        t("hosts.settings.sharingOff")
-    );
-    assert_eq!(
-        sharing_status(Some(&online), Some(2)),
-        tf("hosts.settings.folderCount", &[("count", 2i64.into())])
-    );
-    let mut discovered = online.clone();
-    discovered.registered = Some(crate::workspace::hosts::identity::Owner {
-        account_id: "me".into(),
-        device_id: "here".into(),
-    });
-    assert_eq!(
-        sharing_status(Some(&discovered), Some(0)),
-        format!("{} · {}", t("hosts.catalog.online"), t("hosts.paths.none"))
-    );
+}
+
+#[test]
+fn presence_follows_last_seen_time() {
     let now = 1_800_000_000;
     assert_eq!(presence(true, None, now), t("hosts.catalog.online"));
     assert_eq!(presence(false, None, now), t("hosts.catalog.offline"));

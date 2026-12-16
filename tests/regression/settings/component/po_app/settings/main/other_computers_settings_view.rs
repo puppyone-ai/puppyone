@@ -122,12 +122,7 @@ fn device(id: &str, name: &str, online: bool, folders: serde_json::Value) -> ser
             "state": "active", "revision": 1, "folders": folders})
 }
 
-/// `OtherComputersSettings`: this computer reads as its host says — not
-/// sharing, with nothing to pause or start at login and a way to share
-/// from the Homepage; then its shared folders, by name and access, with
-/// Pause, and Resume while paused. The other computers are listed with
-/// their presence while this one never is among them; with none, it
-/// says so, and while the list loads this computer still shows.
+/// The two sections keep separate actions, permissions and device status.
 #[test]
 fn this_computer_and_the_others_read_as_the_host_and_the_catalog_say() {
     let mut f = Fixture::mount(true);
@@ -136,7 +131,10 @@ fn this_computer_and_the_others_read_as_the_host_and_the_catalog_say() {
         state: "off".into(),
         ..Default::default()
     }));
-    assert!(f.said("Not sharing") && f.said("Share a folder from Homepage."));
+    assert!(f.said("Computer access") && f.said("This computer"));
+    assert!(f.said("Access off") && f.said("Folders and agents"));
+    assert!(f.said("No folders available"));
+    assert!(!f.said("Sharing from") && !f.said("Homepage"));
     assert!(f.said("Loading"));
     assert!(f.cx.debug_bounds("sharing-pause").is_none());
     assert!(!f.said("Continue sharing at login"));
@@ -168,11 +166,12 @@ fn this_computer_and_the_others_read_as_the_host_and_the_catalog_say() {
     }));
     for said in [
         "MacBook Pro",
-        "1 folder shared",
+        "Online",
         "Notes",
         "View only",
         "Pause",
         "Office PC",
+        "Offline",
         "Last online 3 hours ago",
     ] {
         assert!(f.said(said), "{said}");
@@ -216,7 +215,9 @@ fn this_computer_and_the_others_read_as_the_host_and_the_catalog_say() {
 #[test]
 fn signed_out_it_keeps_its_purpose_and_offers_sign_in() {
     let mut f = Fixture::mount(false);
-    assert!(f.said("Open shared folders across your computers."));
+    assert!(f.said("Sign in to let your other computers access this one."));
+    assert!(f.said("Sign in to see your other computers and their status."));
+    assert!(!f.said("revoked"));
     assert!(f.said("Sign in"));
     assert!(f.cx.debug_bounds("computer-this-computer").is_some());
     assert!(f.cx.debug_bounds("sharing-add-folder").is_none());
@@ -231,6 +232,8 @@ fn expired_cloud_login_does_not_hide_local_stop_controls_or_expose_paths() {
     f.sharing(Some(HostStatus {
         state: "online".into(),
         device_id: Some(THIS.into()),
+        screen_mode: Some("view".into()),
+        screen_viewing: true,
         folders: vec![SharedFolder {
             name: "Private path".into(),
             ..Default::default()
@@ -242,4 +245,55 @@ fn expired_cloud_login_does_not_hide_local_stop_controls_or_expose_paths() {
     assert!(f.cx.debug_bounds("sharing-sign-in").is_some());
     assert!(f.cx.debug_bounds("sharing-add-folder").is_none());
     assert!(!f.said("Private path"));
+    assert!(f.said("Your screen is being shared"));
+    assert!(
+        f.cx.debug_bounds("switch:Allow screen viewing:on")
+            .is_some()
+    );
+}
+
+#[test]
+fn removed_computer_explains_recovery_and_keeps_both_permissions_visible() {
+    let mut f = Fixture::mount(true);
+    f.cx.update(|_, cx| hosts::global(cx).update(cx, |c, _| c.reauth = true));
+    f.sharing(Some(HostStatus {
+        state: "off".into(),
+        screen_mode: Some("off".into()),
+        ..Default::default()
+    }));
+    let local = f.cx.debug_bounds("computer-this-computer").unwrap();
+    let sign_in = f.cx.debug_bounds("sharing-sign-in").unwrap();
+    let view =
+        f.cx.debug_bounds("switch:Allow screen viewing:off")
+            .unwrap();
+    let control =
+        f.cx.debug_bounds("switch:Allow keyboard and mouse control:off")
+            .unwrap();
+    assert!(local.contains(&sign_in.center()));
+    assert!(view.origin.y > local.origin.y && control.origin.y > view.origin.y);
+    assert!(f.said("Access to this computer was revoked"));
+    assert!(f.said("Sign in again, then reconnect it."));
+    assert!(f.cx.debug_bounds("sharing-add-folder").is_none());
+    assert!(f.cx.debug_bounds("sharing-reconnect").is_none());
+}
+
+#[test]
+fn remote_status_and_permissions_describe_the_machine_without_opening_it() {
+    let mut f = Fixture::mount(true);
+    let folders = serde_json::json!([
+        {"id":"aa000000-1111-4444-8888-000000000001","name":"Work","state":"active","capabilities":["folder.read","folder.write","folder.agent"]},
+        {"id":"aa000000-1111-4444-8888-000000000002","name":"Notes","state":"active","capabilities":["folder.read"]},
+        {"id":"aa000000-1111-4444-8888-000000000003","name":"Old","state":"paused","capabilities":["folder.read","folder.write","folder.shell"]}
+    ]);
+    let mut remote = device(OFFICE, "CNM", true, folders);
+    remote["platform"] = "win32".into();
+    f.catalog(serde_json::json!([remote]), THIS);
+    assert!(f.said("Online") && f.said("CNM"));
+    assert!(f.said("Windows · 2 shared folders · Can edit (1) · Agent (1)"));
+    assert!(!f.said("Terminal") && !f.said("Notes") && !f.said("Last online"));
+    remote["state"] = "paused".into();
+    f.text.0.lock().unwrap().clear();
+    f.catalog(serde_json::json!([remote]), THIS);
+    assert!(f.said("Paused"));
+    assert!(!f.said("Can edit") && !f.said("Online"));
 }
