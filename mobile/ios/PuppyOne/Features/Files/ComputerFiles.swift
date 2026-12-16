@@ -83,26 +83,23 @@ struct ComputerFiles: View {
     var body: some View {
         let path = store.navigator.filesPath[c.id]
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .top, spacing: 8) {
+            TabStrip {
                 if let path, store.filesReady(c.id) {
-                    PathRow(parts: [c.name] + path) { n in go(Array(path.prefix(n))) }
-                } else {
-                    Spacer(minLength: 0)
+                    PathRow(parts: [c.name] + path, horizontalPadding: 0) { n in go(Array(path.prefix(n))) }
                 }
+            } trailing: {
                 if c.status != .creating {
                     NavigationLink(value: Route.history(c.id)) {
                         HStack(spacing: 5) {
                             Image(systemName: "clock.arrow.circlepath").font(.system(size: 14)).foregroundStyle(PO.muted)
                             Text(c.isCloud ? "History" : "Changes").foregroundStyle(PO.ink)
                         }
-                        .font(PO.note)
                         .frame(minHeight: 22)
                         .padding(.vertical, 11)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .padding(.vertical, -11)
-                    .padding(.trailing, 20)
                     .accessibilityIdentifier("computer-history")
                 }
             }
@@ -122,7 +119,6 @@ struct ComputerFiles: View {
                 Ring().frame(maxWidth: .infinity).padding(.top, 120)
             }
         }
-        .padding(.top, 8)
         .task(id: store.filesState[c.id]) {
             if store.capabilities.remoteFiles && (store.filesState[c.id] ?? .closed) == .closed {
                 store.openFiles(c.id)
@@ -161,7 +157,7 @@ struct FolderPage: View {
                 if !store.filesReady(cid) {
                     FilesWaiting(cid: cid, name: name)
                 } else {
-                    PathRow(parts: [name] + path, back: nil)
+                    PathRow(parts: [name] + path, back: nil).padding(.bottom, 10)
                     FolderContents(cid: cid, path: path) { sub in store.navigator.path.append(.folder(cid, path + [sub])) }
                 }
             }
@@ -247,7 +243,7 @@ struct FileItemRow: View {
     var item: FileItem
     var body: some View {
         HStack(spacing: 14) {
-            FileTile(kind: item.kind, size: 26)
+            FileTile(kind: item.kind, size: 30)
             Text(item.name).font(PO.text).foregroundStyle(PO.ink).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 8)
             Text(item.when).font(PO.note).foregroundStyle(PO.subtle).monospacedDigit()
@@ -261,6 +257,7 @@ struct FileItemRow: View {
 /// Where you are: the computer, then each folder; tap one to go back up to it.
 struct PathRow: View {
     var parts: [String]
+    var horizontalPadding: CGFloat = 22
     /// Called with how many folders to keep; nil when the path is only for reading.
     var back: ((Int) -> Void)?
 
@@ -272,7 +269,6 @@ struct PathRow: View {
                 .scrollIndicators(.hidden)
                 .defaultScrollAnchor(.trailing)
         }
-        .padding(.bottom, 10)
     }
 
     private var crumbs: some View {
@@ -290,7 +286,7 @@ struct PathRow: View {
         .font(PO.note)
         .lineLimit(1)
         .fixedSize()
-        .padding(.horizontal, 24)
+        .padding(.horizontal, horizontalPadding)
     }
 }
 

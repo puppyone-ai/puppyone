@@ -21,7 +21,8 @@ final class ComputerPageNavigationUITests: XCTestCase {
         app.launch()
         // iOS sometimes starts the app ahead of time (prewarming), without the launch arguments, so it opens
         // on Sign In instead of the sample computers; launch it again.
-        for _ in 0..<3 where !home.waitForExistence(timeout: 10) {
+        for _ in 0..<3 {
+            if home.waitForExistence(timeout: 10) { break }
             app.terminate()
             app.launch()
         }
@@ -29,7 +30,7 @@ final class ComputerPageNavigationUITests: XCTestCase {
 
     func testBackAndASwipeFromTheLeftEdgeGoHome() {
         openComputer("todo", named: "To-Do-List")
-        drag(from: CGVector(dx: 0.005, dy: 0.5), to: CGVector(dx: 0.9, dy: 0.5))
+        drag(from: CGVector(dx: 0.015, dy: 0.5), to: CGVector(dx: 0.9, dy: 0.5))
         XCTAssertTrue(home.waitForExistence(timeout: 5), "A swipe in from the left edge did not go Home")
 
         openComputer("todo", named: "To-Do-List")
@@ -42,6 +43,7 @@ final class ComputerPageNavigationUITests: XCTestCase {
         let any = app.descendants(matching: .any)
         XCTAssertTrue(app.buttons["tab-Chats"].isSelected, "A computer does not open on its chats")
         XCTAssertTrue(app.buttons["chat-c1"].exists, "No chats on the Chats tab")
+        XCTAssertTrue(app.buttons["chats-folder"].exists, "No folder picker in the Chats top strip")
         XCTAssertTrue(any["starter-composer"].exists, "The box on Chats does not start a chat")
         attach("chats")
 
@@ -61,12 +63,13 @@ final class ComputerPageNavigationUITests: XCTestCase {
 
         app.buttons["tab-Screen"].tap()
         XCTAssertTrue(app.buttons["Take Over"].waitForExistence(timeout: 5), "The Screen tab shows no screen")
+        XCTAssertTrue(app.buttons["screen-fullscreen"].exists, "No Full screen action in the Screen top strip")
         XCTAssertTrue(any["screen-box"].exists, "The box on Screen does not talk to the Agent")
         XCTAssertTrue(app.buttons["screen-keyboard"].exists, "No keyboard beside the box on Screen")
         attach("screen")
 
         // Your own computer: its chats and files; phones see cloud computers' screens only.
-        drag(from: CGVector(dx: 0.005, dy: 0.5), to: CGVector(dx: 0.9, dy: 0.5))
+        goBack(from: "To-Do-List")
         openComputer("mac", named: "ThinkPad")
         XCTAssertTrue(app.buttons["tab-Files"].exists)
         XCTAssertFalse(app.buttons["tab-Screen"].exists, "Your own computer has a Screen tab")
@@ -127,7 +130,8 @@ final class ComputerPageNavigationUITests: XCTestCase {
 
         openComputer("mac", named: "ThinkPad")
         XCTAssertFalse(app.buttons["asks-elsewhere"].exists, "ThinkPad counts its own ask as elsewhere")
-        drag(from: CGVector(dx: 0.005, dy: 0.5), to: CGVector(dx: 0.9, dy: 0.5))
+        goBack(from: "ThinkPad")
+        XCTAssertTrue(home.waitForExistence(timeout: 5), "Back from ThinkPad did not go Home")
 
         app.buttons["allow-c3"].tap()
         XCTAssertTrue(waitGone(ask, timeout: 8), "Allow on Home did not answer the ask")
@@ -138,7 +142,7 @@ final class ComputerPageNavigationUITests: XCTestCase {
         app.buttons["computer-settings"].tap()
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5), "The gear did not open Settings")
         XCTAssertFalse(app.descendants(matching: .any)["computer-history"].exists, "History is still in Settings")
-        drag(from: CGVector(dx: 0.005, dy: 0.5), to: CGVector(dx: 0.9, dy: 0.5))
+        goBack(from: "Settings")
 
         XCTAssertTrue(app.buttons["tab-Files"].waitForExistence(timeout: 5))
         app.buttons["tab-Files"].tap()
@@ -148,10 +152,14 @@ final class ComputerPageNavigationUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["History"].waitForExistence(timeout: 5), "History did not open")
     }
 
-    /// Home's New: one button, no choices. It makes the computer showing on the stand and opens its page.
+    /// Home's New: one CTA on Home (no second "use your own" tile beside it). It opens the new-computer page,
+    /// where "Use it instead" is a quiet link at the bottom; pressing Get makes the computer and opens its page.
     func testANewCloudComputerOpensItsPage() {
+        XCTAssertTrue(home.waitForExistence(timeout: 15), "Home never appeared")
+        XCTAssertFalse(app.buttons["home-own"].exists, "Home should not split New and Use Your Own into two CTAs")
         let get = openNewComputerPage()
         XCTAssertEqual(get.label, "Get a Cloud Computer")
+        XCTAssertTrue(app.buttons["use-own-computer"].exists, "No quiet link for your own Mac or PC on New Computer")
 
         get.tap()
         attach("new computer, filling in", after: 0.7)
@@ -210,7 +218,7 @@ final class ComputerPageNavigationUITests: XCTestCase {
     /// `testBackAndASwipeFromTheLeftEdgeGoHome`.)
     private func goBack(from page: String?) {
         let bar = page.map { app.navigationBars[$0] } ?? app.navigationBars.firstMatch
-        let back = bar.buttons.matching(NSPredicate(format: "label IN %@", ["Computers", "Back"])).firstMatch
+        let back = bar.buttons.matching(NSPredicate(format: "label IN %@", ["Computers", "To-Do-List", "ThinkPad", "Back"])).firstMatch
         XCTAssertTrue(back.waitForExistence(timeout: 3), "No Back on the page")
         back.tap()
     }
@@ -218,7 +226,7 @@ final class ComputerPageNavigationUITests: XCTestCase {
     private func drag(from start: CGVector, to end: CGVector, slow: Bool = false) {
         let a = app.coordinate(withNormalizedOffset: start)
         let b = app.coordinate(withNormalizedOffset: end)
-        a.press(forDuration: 0.05, thenDragTo: b, withVelocity: slow ? .slow : .fast, thenHoldForDuration: slow ? 0.3 : 0)
+        a.press(forDuration: slow ? 0.05 : 0.01, thenDragTo: b, withVelocity: slow ? .slow : .fast, thenHoldForDuration: slow ? 0.3 : 0)
         settle()
     }
 

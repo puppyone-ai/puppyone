@@ -1,40 +1,40 @@
 import SwiftUI
 import UIKit
 
-// PuppyOne's look on the phone, learnt from Codex (artifact/ade-mobile/computer-page-own-style/system-v6.html, ★):
-// black in dark mode and white in light, panels one step up with a 1 pt edge, ink and greys only, amber the one
-// colour (something needs you). Quiet chrome: two round buttons at the top, one box at the bottom, icon-only tabs.
+// PuppyOne's look on the phone (artifact/ade-mobile/computer-page-own-style/system-v7.html, ★): Codex's
+// structure and quiet chrome, with PuppyOne's own look — warm paper and ink (desktop's Neutral theme), a warm
+// black at night, amber as the one accent, computers as objects in a grid, desktop's desk-object file tiles.
 
 /// The colours. Each one has a light and a dark value.
 enum PO {
-    static let canvas = Color(light: 0xFFFFFF, dark: 0x000000)
-    static let ink = Color(light: 0x0D0D0D, dark: 0xFFFFFF)
-    static let muted = Color(light: 0x5D5D5D, dark: 0xB4B4B4)
-    static let subtle = Color(light: 0x8F8F8F, dark: 0x8E8E8E)
-    static let line = Color(light: (0x000000, 0.10), dark: (0xFFFFFF, 0.12))
-    static let divider = Color(light: (0x000000, 0.06), dark: (0xFFFFFF, 0.07))
+    static let canvas = Color(light: 0xF5F4F0, dark: 0x0F0E0D)
+    static let ink = Color(light: 0x292723, dark: 0xF4F1EA)
+    static let muted = Color(light: 0x68645C, dark: 0xB0AA9F)
+    static let subtle = Color(light: 0x928C83, dark: 0x8A847A)
+    static let line = Color(light: (0x2D2B26, 0.14), dark: (0xFFF4E1, 0.12))
+    static let divider = Color(light: (0x2D2B26, 0.08), dark: (0xFFF4E1, 0.07))
     /// Chips and quiet controls.
-    static let control = Color(light: 0xF2F2F2, dark: 0x1C1C1C)
+    static let control = Color(light: (0x2D2B26, 0.075), dark: (0xFFF4E1, 0.08))
     /// A row under the finger.
-    static let press = Color(light: (0x000000, 0.05), dark: (0xFFFFFF, 0.06))
-    /// Panels on the page: the box at the bottom, cards, groups.
-    static let surface = Color(light: 0xF4F4F4, dark: 0x121212)
+    static let press = Color(light: (0x2D2B26, 0.065), dark: (0xFFF4E1, 0.06))
+    /// Panels on the page: the box at the bottom, cards.
+    static let surface = Color(light: 0xFCFBF9, dark: 0x1A1917)
     /// One step further: a tile inside a card, a quiet button.
-    static let surface2 = Color(light: 0xE9E9E9, dark: 0x1E1E1E)
+    static let surface2 = Color(light: 0xECEAE4, dark: 0x24221F)
     /// The 1 pt edge around a panel.
-    static let edge = Color(light: (0x000000, 0.07), dark: (0xFFFFFF, 0.10))
+    static let edge = Color(light: (0x2D2B26, 0.09), dark: (0xFFF4E1, 0.09))
     /// The tab you're on.
-    static let selected = Color(light: 0xE4E4E4, dark: 0x474747)
-    /// Something waits for you: the one colour.
-    static let amber = Color(light: 0xD98A00, dark: 0xF5A524)
+    static let selected = Color(light: 0xE6E3DC, dark: 0x3A3733)
+    /// Something waits for you: the one accent colour.
+    static let amber = Color(light: 0xCF8A14, dark: 0xE2A538)
     static let ok = Color(light: 0x2F9E5B, dark: 0x34D399)
     static let danger = Color(light: 0xDC2626, dark: 0xF87171)
     /// Your own words in a chat.
-    static let bubble = Color(light: 0xF1F1F1, dark: 0x262626)
+    static let bubble = Color(light: 0xE6E4DE, dark: 0x292724)
     /// A sheet over the page.
-    static let sheet = Color(light: 0xFFFFFF, dark: 0x141414)
+    static let sheet = Color(light: 0xF5F4F0, dark: 0x1A1917)
     /// The chosen part of a segmented row.
-    static let segment = Color(light: 0xFFFFFF, dark: 0x3A3A3C)
+    static let segment = Color(light: 0xFCFBF9, dark: 0x3A3733)
 
     /// Layers by weight and grey, all following the system text size.
     /// A greeting, an empty page: two lines, the second grey.
@@ -159,36 +159,19 @@ struct WaitingDot: View {
 
 // MARK: files
 
-/// A file as a plain glyph in grey (v6: no coloured tiles). `kind`: `folder`, `folder-empty`, or the format
-/// registry's kind (`markdown`, `html`, `code`, …).
+/// A file as desktop draws it in its file browser: one of its coloured desk-object tiles (assets/library/file-tiles).
 struct FileTile: View {
+    /// `folder`, `folder-empty`, or the format registry's kind (`markdown`, `html`, `code`, …).
     var kind: String
     var size: CGFloat = 32
 
-    static func symbol(_ kind: String) -> String {
-        switch kind {
-        case "folder", "folder-empty": "folder"
-        case "markdown", "text", "document", "word": "doc.text"
-        case "code", "json", "html": "chevron.left.forwardslash.chevron.right"
-        case "image": "photo"
-        case "video": "film"
-        case "audio": "waveform"
-        case "pdf": "doc.richtext"
-        case "spreadsheet", "excel": "tablecells"
-        case "presentation": "rectangle.on.rectangle"
-        case "archive": "archivebox"
-        case "database": "cylinder"
-        case "app": "app"
-        case "context-map", "workflow": "point.3.connected.trianglepath.dotted"
-        case "whiteboard": "scribble"
-        default: "doc"
-        }
-    }
+    static let kinds: Set<String> = ["app", "archive", "audio", "binary", "code", "context-map", "database", "document",
+                                     "excel", "file", "folder", "folder-empty", "html", "image", "json", "markdown", "pdf",
+                                     "presentation", "spreadsheet", "text", "video", "whiteboard", "word", "workflow"]
 
     var body: some View {
-        Image(systemName: Self.symbol(kind))
-            .font(.system(size: size * 0.6))
-            .foregroundStyle(PO.muted)
+        Image("file-\(Self.kinds.contains(kind) ? kind : "file")")
+            .resizable().scaledToFit()
             .frame(width: size, height: size)
             .accessibilityHidden(true)
     }
