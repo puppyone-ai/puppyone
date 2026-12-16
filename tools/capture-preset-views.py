@@ -5,6 +5,7 @@ Build with cargo build --locked -p po-app --bin puppy-one-rust --features dev-ca
 The .json next to each PNG records the native geometry, including display scale.
 """
 import argparse
+import csv
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
@@ -13,14 +14,16 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-PRESETS = ROOT / "assets/ui-templates/presets"
+STYLES = ROOT / "styles"
 
 
-def capture(options, task):
+def capture(options, task, *, appearance=None, developer=False):
     name, mode = task
     drawer = options.drawer
     name_prefix = f"{name}-location" if options.location else name
     base = f"{name_prefix}{'-drawer' if drawer else ''}-{mode}"
+    if developer:
+        base += "-developer"
     output = options.output / f"{base}.png"
     preferences = {"workbench_template": name}
     steps = ["view:agent", f"workbench-template:{name}"]
@@ -28,6 +31,11 @@ def capture(options, task):
     if name == "soda":
         preferences["left_sidebar_template"] = [name, name]
         steps.append(f"sidebar-template:{name}/{name}")
+    if developer:
+        # The child must activate its own style, independently of the
+        # official window’s persisted style and sidebar choices.
+        preferences = {}
+        steps = ["view:agent"]
     steps.extend(["preset-fixture", "chat-fixture"])
     if options.location:
         preferences["host_devices"] = True
@@ -49,7 +57,7 @@ def capture(options, task):
         # Never inherit an author's live appearance directory or active profile.
         env = dict({k: v for k, v in os.environ.items() if not k.startswith("PUPPYONE_")},
                    PUPPYONE_RUST_DATA_DIR=str(profile),
-                   PUPPYONE_APPEARANCE_DIR=str(profile / "appearance"),
+                   PUPPYONE_APPEARANCE_DIR=str(appearance or profile / "appearance"),
                    PUPPYONE_SCREENSHOT=str(screenshot), PUPPYONE_SCREENSHOT_OFFSCREEN="1",
                    PUPPYONE_THEME=mode, PUPPYONE_WIDTH=str(options.width),
                    PUPPYONE_HEIGHT=str(options.height), PUPPYONE_CAPTURE_SCENARIO=";".join(steps))
@@ -57,7 +65,10 @@ def capture(options, task):
             home = (profile / "home").resolve()
             (home / "code" / "puppyone").mkdir(parents=True)
             env.update(HOME=str(home), USERPROFILE=str(home))
-        run = subprocess.run([options.binary], cwd=ROOT, env=env, capture_output=True, timeout=120)
+        command = [options.binary]
+        if developer:
+            command.extend(["--capture-trusted-ui", name])
+        run = subprocess.run(command, cwd=profile, env=env, capture_output=True, timeout=240)
         metadata = screenshot.with_suffix(".json")
         if run.returncode or not screenshot.is_file() or not metadata.is_file():
             raise RuntimeError(f"Capture failed for {base}. Check the dev-capture build. "
@@ -83,10 +94,45 @@ def capture(options, task):
         output.write_bytes(screenshot.read_bytes())
         output.with_suffix(".json").write_bytes(metadata.read_bytes())
         print(output, flush=True)
+        return output, geometry
+
+
+def compare(options, tasks):
+    from PIL import Image, ImageChops
+
+    failures = []
+    with tempfile.TemporaryDirectory(prefix="puppyone-appearance-") as tmp, (
+        options.output / "pairs.csv"
+    ).open("w", newline="") as csvfile:
+        writer = csv.writer(csvfile)
+        writer.writerow(["style", "mode", "bundled", "developer", "geometry", "pixels_over_8", "pixels"])
+        # Only execute copies shipped by this binary. Reuse their isolated
+        # compiler cache, never the author's live appearance directory.
+        for name, mode in tasks:
+            args = options, (name, mode)
+            left, a = capture(*args, appearance=Path(tmp))
+            right, b = capture(*args, appearance=Path(tmp), developer=True)
+            keys = ("header", "editor", "auxiliary", "palette", "displayedModule", "dark")
+            same = all(a[key] == b[key] for key in keys)
+            with Image.open(left) as x, Image.open(right) as y:
+                if x.size != y.size:
+                    raise RuntimeError(f"Frame size mismatch: {x.size} vs {y.size}")
+                r, g, blue = ImageChops.difference(x.convert("RGB"), y.convert("RGB")).split()
+                peak = ImageChops.lighter(ImageChops.lighter(r, g), blue)
+                changed = sum(peak.histogram()[9:])
+                pixels = x.width * x.height
+            writer.writerow([name, mode, left.name, right.name, same, changed, pixels])
+            csvfile.flush()
+            print(f"{name} {mode}: geometry={same}, changed={changed}/{pixels}", flush=True)
+            # Tolerate a blinking caret or anti-aliasing of a few live glyphs.
+            if not same or changed > pixels * 0.002:
+                failures.append((name, mode))
+    if failures:
+        raise SystemExit(f"Native UI differences in {failures}")
 
 
 def main():
-    presets = ["default"] + sorted(path.parent.name for path in PRESETS.glob("*/manifest.json"))
+    presets = sorted(path.name for path in STYLES.iterdir() if path.is_dir())
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=ROOT / "target/debug/puppy-one-rust")
     parser.add_argument("--output", type=Path, required=True)
@@ -98,10 +144,14 @@ def main():
     parser.add_argument("--location", action="store_true",
                         help="Show a nested conversation path and a simulated second computer")
     parser.add_argument("--jobs", type=int, default=2)
+    parser.add_argument("--compare-native", action="store_true",
+                        help="Compare bundled and editable copies using a packaged capture SDK and Pillow")
     options = parser.parse_args()
     options.binary = options.binary.resolve(strict=True)
     options.output.mkdir(parents=True, exist_ok=True)
     tasks = [(name, mode) for name in options.styles for mode in options.modes]
+    if options.compare_native:
+        return compare(options, tasks)
     with ThreadPoolExecutor(options.jobs) as pool:
         list(pool.map(lambda task: capture(options, task), tasks))
 

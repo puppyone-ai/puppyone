@@ -20,6 +20,24 @@ pub fn view(ui: &mut Ui) -> impl IntoElement {
 }
 ```
 
+## 只改间距、字号或控件外观
+
+在自己的风格目录根部编辑 `visuals.rs`。已有这个文件时直接改对应字段。新建时可以只写下面这个函数，其他值继承应用内置的 Default。
+
+```rust
+use po_ui_templates::visuals::*;
+
+pub fn visuals(dark: bool) -> Visuals {
+    let mut v = Visuals::for_mode(dark);
+    v.chat.bubble_fraction = 0.65;
+    v.tools.card_radius = if dark { 0. } else { 8. };
+    v.files.row_height = 100.;
+    v
+}
+```
+
+可在 `../default/visuals.rs` 和 `../default/typography.rs` 查完整字段。共享间距会影响多个控件，改一个组件优先用对应字段。区域文件中显式指定的样式优先。两种明暗模式都会校验，无效的值会阻止新预览启动。
+
 ## 从一个文件开始
 
 - `../default/` 和其余风格是同级目录。只修改此目录下的文件，其他目录不会参与当前预览。

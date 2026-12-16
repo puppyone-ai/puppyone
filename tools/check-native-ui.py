@@ -28,6 +28,15 @@ pub fn view() -> Widget {
         .child(message_actions())
 }
 """
+VISUALS = """use po_ui_templates::visuals::*;
+pub fn visuals(dark: bool) -> Visuals {
+    let mut v = Visuals::for_mode(dark);
+    v.chat.bubble_fraction = 0.24;
+    v.chat.top = 72.;
+    v.tools.step_font = 16.;
+    v
+}
+"""
 EXIT = """use po_ui_templates::native::prelude::*;
 pub fn view(_: &mut Ui) -> impl IntoElement {
     std::process::exit(23);
@@ -95,6 +104,15 @@ def check(binary, output, profile):
     entry.write_text(EXIT)
     capture('child-exit', 'my-style', failure='23')
     entry.unlink()
+    metrics = draft / 'visuals.rs'
+    metrics.write_text(VISUALS)
+    capture('visuals-only', 'my-style')
+    if (output / 'visuals-only.png').read_bytes() == (output / 'official-with-name-collision.png').read_bytes():
+        raise RuntimeError('Changing visual metrics did not affect the frame')
+    # Invalid light mode must also prevent publishing a dark preview.
+    metrics.write_text(VISUALS.replace('0.24', 'if dark { 0.24 } else { 2. }'))
+    capture('invalid-visuals', 'my-style', failure='Invalid chat, sidebar or grid metrics')
+    metrics.unlink()
     (draft / 'chat').mkdir()
     (draft / 'chat/user_message.rs').write_text(BUBBLE)
     capture('single-bubble', 'my-style', mode='light')
