@@ -37,6 +37,8 @@ struct Computer {
     root: std::path::PathBuf,
     turns: std::sync::Mutex<Vec<SubmitTurn>>,
     no_agents: std::sync::atomic::AtomicBool,
+    changes: tokio::sync::watch::Sender<u64>,
+    catalog_reads: std::sync::atomic::AtomicUsize,
 }
 
 impl Folders for Computer {
@@ -57,12 +59,26 @@ impl Folders for Computer {
 }
 
 impl Channel1Handler for Computer {
+    fn catalog_changes(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
+        Some(self.changes.subscribe())
+    }
+
     fn handle_with_root(
         &self,
         folder: &str,
         root: Option<std::path::PathBuf>,
         req: Request,
     ) -> Result<Response, SessionPortError> {
+        if matches!(
+            req,
+            Request::Capabilities {
+                catalog: Some(_),
+                ..
+            }
+        ) {
+            self.catalog_reads
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
         Ok(match req {
             Request::Capabilities { .. }
                 if self.no_agents.load(std::sync::atomic::Ordering::SeqCst) =>
@@ -146,6 +162,8 @@ fn account(root: &std::path::Path) -> Arc<Account> {
             root: root.join(DEVICES[i]),
             turns: Default::default(),
             no_agents: Default::default(),
+            changes: tokio::sync::watch::channel(0).0,
+            catalog_reads: Default::default(),
         });
         let mut folders = vec![json!({
             "id":PROJECTS[i],"name":"product","state":"active",
@@ -358,6 +376,30 @@ fn check(here: usize, discovery: bool, cx: &mut TestAppContext) {
         draw(cx);
         assert!(cx.debug_bounds("launcher-remote-unavailable").is_some());
         assert!(cx.debug_bounds("launcher-model-default").is_none());
+        assert!(endpoint.turns.lock().unwrap().is_empty());
+        endpoint
+            .no_agents
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        click(cx, "launcher-setup-action");
+        assert!(cx.debug_bounds("launcher-agent-on-1").is_some());
+        click(cx, "launcher-agent-on-1");
+        let before = endpoint
+            .catalog_reads
+            .load(std::sync::atomic::Ordering::SeqCst);
+        endpoint
+            .no_agents
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        endpoint.changes.send_replace(1);
+        settle_cloud(&view, cx, "Host catalog notification", &|_, _| {
+            endpoint
+                .catalog_reads
+                .load(std::sync::atomic::Ordering::SeqCst)
+                > before
+        });
+        cx.run_until_parked();
+        draw(cx);
+        assert!(cx.debug_bounds("launcher-remote-unavailable").is_some());
+        assert!(cx.debug_bounds("launcher-agent-on-1").is_none());
         assert!(endpoint.turns.lock().unwrap().is_empty());
         endpoint
             .no_agents

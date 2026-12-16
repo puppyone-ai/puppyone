@@ -9,7 +9,7 @@ use crate::features::chat_session::AgentSessionControlId;
 use crate::features::cloud::clients::personal_agent_client;
 use gpui::*;
 use po_client::features::session_ports::cloud_computer::{
-    Access, AgentChoice, CloudComputerSessionPort, ComputerAgents, Pace, Reach, SignIn, Step, reach,
+    Access, AgentChoice, CloudComputerSessionPort, ComputerAgents, ComputerState, Pace, Reach, SignIn, Step, reach,
 };
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
@@ -29,6 +29,7 @@ pub(super) type AccessFactory = Arc<dyn Fn() -> Option<Access> + Send + Sync>;
 /// Project. Reads go straight to [`ComputerAgents`] (`Deref`).
 pub struct ComputerAgentStore {
     agents: ComputerAgents,
+    catalog_tasks: std::collections::HashMap<String, Task<()>>,
     #[cfg(test)]
     pub(super) access_factory: Option<AccessFactory>,
 }
@@ -40,6 +41,7 @@ impl Default for ComputerAgentStore {
         let pace = if cfg!(test) { Pace::FAST } else { Pace::REAL };
         Self {
             agents: ComputerAgents::new(pace),
+            catalog_tasks: Default::default(),
             #[cfg(test)]
             access_factory: None,
         }
@@ -105,7 +107,25 @@ pub fn computer_port(
     let reach: Reach = {
         let Access { client, hosts } = access.clone();
         let project = project_id.to_owned();
-        Arc::new(move || reach(&client, &hosts, &project, pace))
+        // A VM may have been replaced between picking its Agent and the
+        // first send. Never hand the draft to a different device or grant.
+        let expected = store.read(cx).project(project_id).and_then(|entry| {
+            match &entry.state {
+                ComputerState::Reached(host) => Some(host.clone()),
+                _ => None,
+            }
+        });
+        Arc::new(move || {
+            let actual = reach(&client, &hosts, &project, pace)?;
+            if expected.as_ref().is_some_and(|target| {
+                target.device_id != actual.device_id || target.folder_id != actual.folder_id
+            }) {
+                return Err(crate::agent::contract::session_port::SessionPortError::conflict(
+                    crate::localization::t("hosts.agent.chooseAgain"),
+                ));
+            }
+            Ok(actual)
+        })
     };
     let (refused, refusals) = async_channel::unbounded::<String>();
     let weak = store.downgrade();
@@ -165,11 +185,31 @@ impl ComputerAgentStore {
     /// in), each job on the background executor with its result handed back
     /// to core (which may ask for more).
     fn drive(&mut self, step: Step, cx: &mut Context<Self>) {
+        if let Some((project, host, updates)) = step.catalog_watch {
+            use crate::agent::contract::session_port::AgentCatalogMode;
+            use crate::features::session_ports::{CatalogStart, follow_catalog};
+            self.catalog_tasks.insert(
+                project.clone(),
+                follow_catalog(
+                    cx,
+                    AgentCatalogMode::Detailed,
+                    CatalogStart::Follow(updates),
+                    move |s, result, cx| {
+                        let accepted = s.agents.update_catalog(&project, &host, result);
+                        if accepted {
+                            cx.notify();
+                        }
+                        accepted
+                    },
+                ),
+            );
+        }
         if let Some(sign_in) = step.sign_in {
             cx.emit(OpenSignIn(sign_in));
         }
         for job in step.jobs {
             if job.is_long() {
+                self.catalog_tasks.remove(job.project());
                 self.start_busy_ticker(job.project(), cx);
             }
             let task = cx.background_executor().spawn(async move { job.run() });
@@ -212,6 +252,7 @@ impl ComputerAgentStore {
 
     /// Drops everything known (sign-out or another account).
     pub fn clear_all(&mut self, cx: &mut Context<Self>) {
+        self.catalog_tasks.clear();
         self.agents.clear_all();
         cx.notify();
     }

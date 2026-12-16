@@ -318,6 +318,7 @@
   "hosts.paths.askIn": "Ask in {folder}",
   "hosts.paths.askMachine": "Ask {machine}",
   "hosts.agent.discovering": "Finding agents…",
+  "hosts.agent.chooseAgain": "The selected Agent is unavailable. Choose another Agent.",
   "hosts.agent.noneAvailable": "No agents available on this computer",
   "hosts.agent.filesAndAgent": "Editable · Agent",
   "hosts.paths.ownerDetail": "From your other verified computers, you can edit files and start this computer’s Agent in this folder. It runs as you and may access files outside this folder.",

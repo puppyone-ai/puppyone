@@ -6,6 +6,9 @@
 //! SSH, and a cloud computer — share the unified Channel 1 [`HostClient`] in
 //! `po-client`. Desktop keeps only the test/dev-capture in-process Channel 1
 //! global (`agent_host_global`).
+mod catalog;
+pub(crate) use catalog::{CatalogStart, follow_catalog};
+
 #[cfg(any(test, feature = "dev-capture"))]
 #[path = "local/infrastructure/host/agent_host_global.rs"]
 mod agent_host_global;
@@ -21,7 +24,7 @@ pub use agent_host_global::install_for_test;
 pub use agent_host_global::in_process_channel1_service;
 #[allow(unused_imports)]
 pub use po_client::features::session_ports::host::{
-    HostClient, HostHistorySource, inspection_from_capabilities,
+    CatalogUpdates, HostClient, HostHistorySource, inspection_from_capabilities,
 };
 #[allow(unused_imports)]
 pub use local::resolve_agent_workspace_provider_path;

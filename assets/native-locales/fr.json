@@ -318,6 +318,7 @@
   "hosts.paths.askIn": "Demander dans {folder}",
   "hosts.paths.askMachine": "Demander à {machine}",
   "hosts.agent.discovering": "Recherche des agents…",
+  "hosts.agent.chooseAgain": "L’agent sélectionné est indisponible. Choisissez un autre agent.",
   "hosts.agent.noneAvailable": "Aucun agent disponible sur cet ordinateur",
   "hosts.agent.filesAndAgent": "Modifiable · Agent",
   "hosts.paths.ownerDetail": "Depuis vos autres ordinateurs vérifiés, vous pouvez modifier les fichiers et démarrer l’Agent dans ce dossier avec vos droits locaux. L’Agent peut aussi accéder à des fichiers en dehors de ce dossier.",

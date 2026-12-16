@@ -22,6 +22,11 @@ pub type RootResolver = Arc<dyn Fn(&str) -> Option<PathBuf> + Send + Sync>;
 
 /// The same protocol endpoint is used by SSH, the local socket and in-process clients.
 pub trait Channel1Handler: Send + Sync {
+    /// The revision contains no account, folder or Agent information.
+    fn catalog_changes(&self) -> Option<watch::Receiver<u64>> {
+        None
+    }
+
     /// Explicit withdrawal of consent, never an ordinary network disconnect.
     /// None covers the remote endpoint's entire device. A late submit can
     /// be interrupted by ID without interrupting a new grant for this folder.
@@ -140,11 +145,22 @@ pub(crate) async fn serve_until<S>(
     let cancelled = Arc::new(AtomicBool::new(false));
     let active_subs: Arc<Mutex<HashMap<String, watch::Sender<bool>>>> = Arc::default();
     let mut reader = BufReader::new(read);
+    let mut catalog: Option<watch::Receiver<u64>> = None;
 
     loop {
         let raw = tokio::select! {
             biased;
             _ = stop.wait_for(|stopped| *stopped) => break,
+            changed = async { catalog.as_mut().unwrap().changed().await }, if catalog.is_some() => {
+                if changed.is_err() || !allow(Capability::Agent) {
+                    catalog = None;
+                } else if let Ok(text) = serde_json::to_string(
+                    &WireResponse::push(WirePush::AgentCatalogChanged),
+                ) {
+                    let _ = send.send(text);
+                }
+                continue;
+            }
             raw = next_line(&mut reader) => match raw {
                 Some(raw) => raw,
                 None => break,
@@ -182,6 +198,17 @@ pub(crate) async fn serve_until<S>(
             }
         };
 
+        if catalog.is_none()
+            && matches!(
+                request,
+                AgentSessionRequest::Capabilities {
+                    catalog: Some(_),
+                    ..
+                }
+            )
+        {
+            catalog = service.catalog_changes();
+        }
         match request {
             AgentSessionRequest::SubscribeEvents {
                 run_id,

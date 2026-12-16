@@ -1,6 +1,77 @@
 //! Explicit capability discovery. The submit and replay paths do not call this code.
 use super::*;
 
+/// Both principals share invalidations, never cached evidence or sessions.
+#[derive(Clone)]
+pub(crate) struct CatalogRevision(tokio::sync::watch::Sender<u64>);
+
+impl Default for CatalogRevision {
+    fn default() -> Self {
+        Self(tokio::sync::watch::channel(0).0)
+    }
+}
+
+impl CatalogRevision {
+    pub(super) fn subscribe(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.0.subscribe()
+    }
+
+    pub(crate) fn invalidate(&self) {
+        self.0.send_modify(|n| *n = n.wrapping_add(1));
+    }
+}
+
+struct Cached {
+    revision: u64,
+    captured: std::time::Instant,
+    catalog: AgentCatalog,
+}
+
+#[derive(Default)]
+pub(super) struct CatalogCache {
+    summary: Mutex<Option<Cached>>,
+    detailed: Mutex<Option<Cached>>,
+}
+
+impl CatalogCache {
+    fn read(
+        &self,
+        revision: &CatalogRevision,
+        mode: AgentCatalogMode,
+        refresh: bool,
+        load: impl FnOnce() -> Result<AgentCatalog, SessionPortError>,
+    ) -> Result<AgentCatalog, SessionPortError> {
+        // Only like queries join a flight. A summary or a scoped model
+        // check must never wait for all the other adapters to finish.
+        let mut slot = match mode {
+            AgentCatalogMode::Summary => self.summary.lock().unwrap(),
+            AgentCatalogMode::Detailed => self.detailed.lock().unwrap(),
+        };
+        let before = *revision.0.borrow();
+        if !refresh
+            && let Some(cached) = slot.as_ref()
+            && cached.revision == before
+            && cached.captured.elapsed() < std::time::Duration::from_secs(30)
+        {
+            return Ok(cached.catalog.clone());
+        }
+        let result = load();
+        if refresh {
+            revision.invalidate();
+        }
+        let catalog = result?;
+        let after = *revision.0.borrow();
+        if after == before.wrapping_add(u64::from(refresh)) {
+            *slot = Some(Cached {
+                revision: after,
+                captured: std::time::Instant::now(),
+                catalog: catalog.clone(),
+            });
+        }
+        Ok(catalog)
+    }
+}
+
 impl AgentHostRuntimeDriver {
     /// One runtime's provider and readiness. Only that runtime is inspected,
     /// outside the machine-wide inventory and its lock, so asking about one
@@ -33,7 +104,7 @@ impl AgentHostRuntimeDriver {
             ));
         }
         if refresh {
-            *self.cached_providers.lock().unwrap() = None;
+            self.catalog_revision.invalidate();
         }
         let readiness = inspection.readiness.as_ref().map(|r| RuntimeReadiness {
             runtime_id: Some(runtime_id.to_owned()),
@@ -57,18 +128,36 @@ impl AgentHostRuntimeDriver {
         Ok((providers, readiness))
     }
 
-    pub(super) fn inventory(&self) -> Result<Vec<ProviderCapability>, SessionPortError> {
-        const PROVIDER_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(30);
-        let _guard = self.discover_lock.lock().unwrap();
-        if let Some((captured_at, cached)) = self.cached_providers.lock().unwrap().as_ref()
-            && captured_at.elapsed() < PROVIDER_CACHE_TTL
-        {
-            return Ok(cached.clone());
-        }
-        let resp = self.request(AgentRequest::DiscoverRuntimes(RuntimeQuery::default()))?;
+    pub(super) fn inventory(
+        &self,
+        mode: AgentCatalogMode,
+        refresh: bool,
+    ) -> Result<AgentCatalog, SessionPortError> {
+        self.catalog_cache
+            .read(&self.catalog_revision, mode, refresh, || {
+                self.load_catalog(mode, refresh)
+            })
+    }
+
+    fn load_catalog(
+        &self,
+        mode: AgentCatalogMode,
+        refresh: bool,
+    ) -> Result<AgentCatalog, SessionPortError> {
+        // An unbound Core query reads registry evidence only. A refresh
+        // clears Core readiness once, before any per-runtime inspections.
+        let resp = self.request(AgentRequest::DiscoverRuntimes(RuntimeQuery {
+            refresh: refresh.then_some(true),
+            ..Default::default()
+        }))?;
         let AgentResponse::Inspection(inspection) = resp else {
-            return Ok(Vec::new());
+            return Err(SessionPortError::unavailable(
+                "The Agent catalog did not come back.",
+            ));
         };
+        if mode == AgentCatalogMode::Summary {
+            return Ok(catalog_from_inspections(&inspection, None));
+        }
         let selected = inspection
             .selected_runtime_id
             .clone()
@@ -117,11 +206,89 @@ impl AgentHostRuntimeDriver {
             });
             own_inspections = fetched;
         }
-        let providers = providers_from_inspection(&inspection, |id| own_inspections.remove(id));
-        *self.cached_providers.lock().unwrap() =
-            Some((std::time::Instant::now(), providers.clone()));
-        Ok(providers)
+        Ok(catalog_from_inspections(&inspection, Some(own_inspections)))
     }
+}
+
+fn availability(readiness: &RuntimeReadiness) -> AgentAvailability {
+    match readiness.code.as_str() {
+        "AUTHENTICATION_REQUIRED" | "AUTHENTICATION_EXPIRED" | "AUTH_REQUIRED" | "AUTH_EXPIRED" => {
+            AgentAvailability::SignInRequired
+        }
+        "RUNTIME_NOT_INSTALLED" => AgentAvailability::NotInstalled,
+        _ if readiness.status == "not-installed" => AgentAvailability::NotInstalled,
+        _ if readiness.is_ready() && readiness.selectable != Some(false) => {
+            AgentAvailability::Detected
+        }
+        _ => AgentAvailability::Unavailable,
+    }
+}
+
+pub(super) fn catalog_from_inspections(
+    inspection: &RuntimeInspection,
+    details: Option<HashMap<String, RuntimeInspection>>,
+) -> AgentCatalog {
+    let mut seen = HashSet::new();
+    let listings = inspection.runtimes.as_ref().map(|rows| {
+        rows.iter()
+            .filter(|row| {
+                !row.descriptor.id.trim().is_empty() && seen.insert(row.descriptor.id.clone())
+            })
+            .map(|row| {
+                let id = &row.descriptor.id;
+                let mut state = availability(&row.readiness);
+                if let Some(details) = &details
+                    && state == AgentAvailability::Detected
+                {
+                    let own = if inspection.selected_runtime_id.as_ref() == Some(id) {
+                        Some(inspection)
+                    } else {
+                        details.get(id)
+                    };
+                    state = match own {
+                        Some(result) if matches_runtime(result, id) && runnable(result) => {
+                            AgentAvailability::Ready
+                        }
+                        Some(result) if matches_runtime(result, id) => result
+                            .readiness
+                            .as_ref()
+                            .map(availability)
+                            .unwrap_or(AgentAvailability::Unavailable),
+                        _ => AgentAvailability::Unavailable,
+                    };
+                }
+                AgentListing {
+                    id: id.clone(),
+                    display_name: row.descriptor.display_name.clone(),
+                    icon_key: row.descriptor.icon_key.clone(),
+                    availability: state,
+                    can_sign_in: state == AgentAvailability::SignInRequired
+                        && crate::agent::contract::provider_catalog::remote_sign_in_args(id)
+                            .is_some(),
+                }
+            })
+            .collect::<Vec<_>>()
+    });
+    let providers = details
+        .map(|mut details| providers_from_inspection(inspection, |id| details.remove(id)))
+        .unwrap_or_default();
+    AgentCatalog {
+        providers,
+        listings,
+    }
+}
+
+fn matches_runtime(inspection: &RuntimeInspection, id: &str) -> bool {
+    inspection
+        .selected_runtime_id
+        .as_deref()
+        .is_none_or(|s| s == id)
+        && inspection.runtime.as_ref().is_none_or(|rt| rt.id == id)
+        && inspection
+            .readiness
+            .as_ref()
+            .and_then(|r| r.runtime_id.as_deref())
+            .is_none_or(|s| s == id)
 }
 
 /// Every runtime the Host can run, each with its own models and modes: the
@@ -150,19 +317,26 @@ pub fn providers_from_inspection(
         .clone()
         .or_else(|| inspection.runtime.as_ref().map(|rt| rt.id.clone()));
     if let Some(catalog) = &inspection.runtimes {
+        let mut seen = HashSet::new();
         return catalog
             .iter()
-            .filter(|entry| entry.readiness.selectable.unwrap_or(true))
+            .filter(|entry| {
+                !entry.descriptor.id.trim().is_empty() && seen.insert(entry.descriptor.id.clone())
+            })
+            .filter(|entry| availability(&entry.readiness) == AgentAvailability::Detected)
             .filter_map(|entry| {
                 let id = entry.descriptor.id.clone();
                 let (model_infos, modes) = if selected.as_deref() == Some(id.as_str()) {
+                    if !runnable(inspection) || !matches_runtime(inspection, &id) {
+                        return None;
+                    }
                     lists(inspection)
                 } else {
-                    match inspect(&id) {
-                        Some(own) if !runnable(&own) => return None,
-                        Some(own) => lists(&own),
-                        None => (Vec::new(), Vec::new()),
+                    let own = inspect(&id)?;
+                    if !matches_runtime(&own, &id) || !runnable(&own) {
+                        return None;
                     }
+                    lists(&own)
                 };
                 Some(ProviderCapability::from_catalog_with_models(
                     id,
@@ -193,11 +367,8 @@ pub fn providers_from_inspection(
 /// A runtime's own inspection lets it run here: not refused for its
 /// sign-in, nor otherwise unselectable.
 fn runnable(inspection: &RuntimeInspection) -> bool {
-    inspection.readiness.as_ref().is_none_or(|readiness| {
-        readiness.selectable != Some(false)
-            && !matches!(
-                readiness.code.as_str(),
-                "AUTHENTICATION_REQUIRED" | "AUTHENTICATION_EXPIRED"
-            )
-    })
+    inspection
+        .readiness
+        .as_ref()
+        .is_none_or(|readiness| availability(readiness) == AgentAvailability::Detected)
 }

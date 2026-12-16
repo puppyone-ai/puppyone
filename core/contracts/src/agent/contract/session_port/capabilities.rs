@@ -358,6 +358,40 @@ pub struct CollaborationCapabilities {
     pub multi_sender: bool,
 }
 
+/// Summary discovery never starts runtime adapters. Detailed discovery
+/// additionally checks sign-in and resolves each runnable Agent's models.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentCatalogMode {
+    Summary,
+    Detailed,
+}
+
+/// Public Host evidence. An installation alone does not imply a valid login.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentAvailability {
+    Detected,
+    Ready,
+    SignInRequired,
+    NotInstalled,
+    #[serde(other)]
+    Unavailable,
+}
+
+/// Deliberately excludes local executable paths, accounts and diagnostics.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentListing {
+    pub id: String,
+    pub display_name: String,
+    pub icon_key: Option<String>,
+    pub availability: AgentAvailability,
+    /// The target Host has an allowlisted interactive sign-in launcher.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_sign_in: bool,
+}
+
 /// Complete Channel 1 capability manifest returned by `AgentSessionPort::capabilities()`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -365,6 +399,10 @@ pub struct MachineCapabilities {
     pub machine_kind: MachineKind,
     #[serde(default)]
     pub providers: Vec<ProviderCapability>,
+    /// None for legacy manifests and single-runtime inspections. Some([])
+    /// means this Host knows there are no Agents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_list: Option<Vec<AgentListing>>,
     /// The readiness of the one runtime asked about (`capabilities` with a
     /// `runtime_id`): it says why that runtime has no provider here (not
     /// signed in, not installed). Absent for the whole manifest.
@@ -409,6 +447,7 @@ impl Default for MachineCapabilities {
         Self {
             machine_kind: MachineKind::Local,
             providers: Vec::new(),
+            agent_list: None,
             runtime_readiness: None,
             attachments: AttachmentCapabilities::default(),
             collaboration: CollaborationCapabilities::default(),
@@ -434,6 +473,7 @@ impl MachineCapabilities {
         Self {
             machine_kind: MachineKind::Local,
             providers,
+            agent_list: None,
             runtime_readiness: None,
             attachments: AttachmentCapabilities {
                 images: true,
@@ -464,6 +504,7 @@ impl MachineCapabilities {
         Self {
             machine_kind: MachineKind::RemoteHost,
             providers,
+            agent_list: None,
             runtime_readiness: None,
             attachments: AttachmentCapabilities {
                 images: true,
@@ -493,6 +534,7 @@ impl MachineCapabilities {
         Self {
             machine_kind: MachineKind::Cloud,
             providers,
+            agent_list: None,
             runtime_readiness: None,
             attachments: AttachmentCapabilities {
                 images: true,

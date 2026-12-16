@@ -353,15 +353,12 @@ impl AgentChats {
         self.panels.push((root.to_path_buf(), panel.downgrade()));
     }
 
-    /// Inspects `runtime_id` for `root` (capabilities, models, effort variants,
-    /// and modes) over Channel 1 without creating a session or starting a turn.
-    pub fn inspect_runtime(
+    /// An unbound link to the Host for this authorized local folder.
+    pub(crate) fn catalog_client(
         &mut self,
         root: &Path,
-        runtime_id: &str,
-        refresh: bool,
         cx: &mut App,
-    ) -> Result<LocalBoxFuture<'static, Result<RuntimeInspection, String>>, String> {
+    ) -> Result<HostClient, String> {
         if !self.is_authorized_root(root) {
             return Err("This project is closing.".into());
         }
@@ -374,6 +371,19 @@ impl AgentChats {
         } else {
             self.project_agents(root, cx)?.client.clone()
         };
+        Ok(client)
+    }
+
+    /// Inspects `runtime_id` for `root` (capabilities, models, effort variants,
+    /// and modes) over Channel 1 without creating a session or starting a turn.
+    pub fn inspect_runtime(
+        &mut self,
+        root: &Path,
+        runtime_id: &str,
+        refresh: bool,
+        cx: &mut App,
+    ) -> Result<LocalBoxFuture<'static, Result<RuntimeInspection, String>>, String> {
+        let client = self.catalog_client(root, cx)?;
         let runtime_id = runtime_id.to_owned();
         let (tx, rx) = tokio::sync::oneshot::channel();
         crate::workspace::hosts::remote::runtime().spawn_blocking(move || {

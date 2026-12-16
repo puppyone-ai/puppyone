@@ -20,6 +20,7 @@ mod integration_tests;
 mod kernel;
 #[cfg(feature = "dev-capture")]
 mod lab;
+mod local_catalog;
 mod location;
 mod machine_pool;
 mod new_machine;
@@ -153,6 +154,7 @@ pub(crate) struct AgentBenchLauncher {
     /// always create private tasks.
     hosted_locked: bool,
     installations: Vec<Installation>,
+    local_catalog: local_catalog::LocalCatalog,
     /// Local agent ids hidden in Settings → Local Agents.
     hidden_agents: Vec<String>,
     observations: Vec<crate::platform::local_agent_setup::Observation>,
@@ -311,6 +313,7 @@ impl AgentBenchLauncher {
             computer_sign_ins: Vec::new(),
             hosted_locked: false,
             installations: found.installations,
+            local_catalog: Default::default(),
             hidden_agents: vec![],
             observations: found.observations,
             scanning,
@@ -365,11 +368,15 @@ impl AgentBenchLauncher {
         if discovery.scanning && !self.scanning {
             self.scan_started = Some(std::time::Instant::now());
         }
+        let rescanned = self.refreshing && !discovery.scanning && !discovery.failed;
         self.scanning = discovery.scanning;
         self.refreshing = discovery.refreshing;
         let found = discovery.inventory();
         self.installations = found.installations;
         self.observations = found.observations;
+        if rescanned {
+            self.load_local_catalog(true, cx);
+        }
         self.follow_install(cx);
         self.prewarm_active_models(cx);
         self.sync_placeholders(cx);
@@ -564,6 +571,14 @@ impl AgentBenchLauncher {
     fn sync_local_roots(&mut self, roots: Vec<PathBuf>) {
         let local = Self::local_only_roots(roots);
         if self.shown.roots != local {
+            if self
+                .local_catalog
+                .root
+                .as_ref()
+                .is_some_and(|root| !local.contains(root))
+            {
+                self.local_catalog = Default::default();
+            }
             self.shown.roots = local.clone();
             self.chats.set_roots(local);
         }
@@ -788,6 +803,32 @@ impl AgentBenchLauncher {
             || self.pool.isolated_project().as_deref() == Some(project_id)
     }
 
+    /// Both peer and VM sign-ins use the target's fixed Agent launcher.
+    /// The Host validates the executable and the folder grant on each open.
+    fn place_host_sign_in(
+        &self,
+        target: crate::features::hosts::Target,
+        agent: &str,
+        tab_root: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<crate::features::terminal::TerminalView>> {
+        let workbench = self.workbench.upgrade()?;
+        let group = workbench.read(cx).active_group_id()?;
+        let launcher = crate::workspace::hosts::protocol::sign_in_launcher(agent);
+        let title = target.host.clone();
+        let id = workbench.update(cx, |w, cx| w.new_launcher_tab(group, cx))?;
+        if workbench.read(cx).is_global_tabs() {
+            workbench.update(cx, |w, cx| w.set_tab_root(id, tab_root, cx));
+        }
+        let view = crate::features::hosts::remote_terminal(target, launcher, true, window, cx);
+        let runtime = crate::features::cloud::agent_compute::agent_runtime(agent);
+        let item: Rc<dyn AgentBenchItem> =
+            Rc::new(TerminalItem::remote(view.clone(), title, runtime));
+        workbench.update(cx, |w, cx| w.place(group, Some(id), item, cx))?;
+        Some(view)
+    }
+
     /// Opens a CLI's sign-in in a terminal tab running on its cloud
     /// computer (as a local Agent's sign-in opens in a terminal here). When
     /// the sign-in ends there, the computer's Host is asked again.
@@ -819,9 +860,6 @@ impl AgentBenchLauncher {
             };
             root
         };
-        let Some(group) = workbench.read(cx).active_group_id() else {
-            return;
-        };
         let target = crate::features::hosts::Target {
             hosts,
             device: sign_in.host.device_id.clone(),
@@ -829,32 +867,10 @@ impl AgentBenchLauncher {
             host: sign_in.host.name.clone(),
             capabilities: vec!["folder.agent".into()],
         };
-        let view = crate::features::hosts::remote_terminal(
-            target,
-            sign_in.launcher.clone(),
-            true,
-            window,
-            cx,
-        );
-        let runtime = crate::features::cloud::agent_compute::agent_runtime(&sign_in.agent);
-        let title =
-            crate::features::cloud::agent_compute::cloud_computer_name(&sign_in.project, cx);
-        let item: Rc<dyn AgentBenchItem> =
-            Rc::new(TerminalItem::remote(view.clone(), title, runtime));
-        let Some(id) = workbench.update(cx, |w, cx| w.new_launcher_tab(group, cx)) else {
+        let Some(view) = self.place_host_sign_in(target, &sign_in.agent, tab_root, window, cx)
+        else {
             return;
         };
-        if is_global {
-            workbench.update(cx, |w, cx| {
-                w.set_tab_root(id, tab_root, cx);
-            });
-        }
-        if workbench
-            .update(cx, |w, cx| w.place(group, Some(id), item, cx))
-            .is_none()
-        {
-            return;
-        }
         let project = sign_in.project.clone();
         let agent = sign_in.agent.clone();
         cx.observe(&view, move |s, view, cx| {
@@ -1375,6 +1391,7 @@ impl AgentBenchLauncher {
                 crate::features::cloud::global_computer_agents(cx)
                     .update(cx, |s, cx| s.probe_status(&project_id, cx));
             } else {
+                self.load_local_catalog(false, cx);
                 self.check_active_models(ModelCheck::Menu, cx);
             }
         }
@@ -1777,6 +1794,7 @@ impl AgentBenchLauncher {
         if crate::features::hosts::read_link(cx).is_none_or(|host| host.status.is_none()) {
             return;
         }
+        self.load_local_catalog(false, cx);
         self.check_active_models(ModelCheck::Startup, cx);
     }
 
@@ -2179,6 +2197,11 @@ impl AgentBenchLauncher {
             use crate::features::cloud::agent_compute::Readiness;
             let store = crate::features::cloud::global_computer_agents(cx);
             let readiness = store.read(cx).readiness(cloud_project, &choice.agent);
+            if let Readiness::Failed(reason) = &readiness {
+                self.set_launch_error(slot, reason.clone(), cx);
+                self.set_picker_open(slot, true, cx);
+                return;
+            }
             if matches!(readiness, Readiness::NeedsSignIn | Readiness::SigningIn) {
                 // Keep the text; send it once the CLI is signed in there. The
                 // send itself opens the sign-in, unless one is open already.
@@ -2220,8 +2243,23 @@ impl AgentBenchLauncher {
                 return;
             }
         }
-        let Some(installation) = self.active_installation() else {
-            return;
+        let local_choice = if target_cloud.is_none() {
+            let Some(installation) = self.active_installation() else {
+                self.set_picker_open(slot, true, cx);
+                return;
+            };
+            if self.local_choice_missing(&installation) {
+                self.set_launch_error(
+                    slot,
+                    crate::localization::t("hosts.agent.chooseAgain").into(),
+                    cx,
+                );
+                self.set_picker_open(slot, true, cx);
+                return;
+            }
+            Some(installation)
+        } else {
+            None
         };
         let group = tab
             .and_then(|id| {
@@ -2268,7 +2306,7 @@ impl AgentBenchLauncher {
                     });
                 }
             }
-        } else {
+        } else if let Some(installation) = local_choice {
             let runtime_id = agent_chat_runtime_id(&installation);
             let store_loaded = self
                 .preferences
@@ -2697,7 +2735,7 @@ impl AgentBenchLauncher {
         if self.is_cloud_target() {
             return vec![hosted_installation()];
         }
-        self.installations
+        self.local_installations()
             .iter()
             .filter(|i| i.bundled() || !self.hidden_agents.iter().any(|h| h == i.id))
             .cloned()

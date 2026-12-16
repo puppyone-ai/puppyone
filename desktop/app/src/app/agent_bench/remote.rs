@@ -1,11 +1,13 @@
 //! The regular launcher reads available agents from the selected computer.
 //! Each draft owns its unbound Host client. Only the first send binds it.
 use super::*;
-use crate::agent::contract::session_port::{MachineCapabilities, ProviderCapability};
+use crate::agent::contract::session_port::{
+    AgentAvailability, AgentCatalogMode, MachineCapabilities, ProviderCapability,
+};
 use crate::features::chat_session::session_menu::{
     self, AgentChoice, SessionMenu, SessionMenuNotice, SessionMenuSetup,
 };
-use crate::features::session_ports::{HostClient, inspection_from_capabilities};
+use crate::features::session_ports::{CatalogStart, HostClient, follow_catalog, inspection_from_capabilities};
 use crate::localization::t;
 use crate::workspace::hosts::remote::Hosts;
 use std::path::Path;
@@ -18,7 +20,7 @@ pub(super) struct RemoteKey {
 
 enum Inventory {
     Idle,
-    Pending { _task: Task<()> },
+    Pending,
     Unavailable(String),
     Ready(Box<MachineCapabilities>),
 }
@@ -26,9 +28,13 @@ enum Inventory {
 pub(super) struct RemoteDraft {
     key: RemoteKey,
     hosts: Arc<Hosts>,
+    name: String,
+    signing_in: Option<Entity<crate::features::terminal::TerminalView>>,
     port: Arc<HostClient>,
     pub prompt: String,
     inventory: Inventory,
+    catalog_task: Option<Task<()>>,
+    loaded_at: Option<std::time::Instant>,
     choices: AgentRoutingPreferences,
     // Rebuild only when the Host reply or selection changes, never while rendering.
     controls: Vec<AgentSessionControl>,
@@ -58,6 +64,16 @@ impl RemoteDraft {
         }
     }
 
+    fn sign_in_row(&self, id: &str) -> Option<&crate::agent::contract::session_port::AgentListing> {
+        let Inventory::Ready(caps) = &self.inventory else {
+            return None;
+        };
+        caps.agent_list
+            .as_ref()?
+            .iter()
+            .find(|row| row.id == id && row.availability == AgentAvailability::SignInRequired)
+    }
+
     pub fn selected(&self) -> Option<&ProviderCapability> {
         let id = self.choices.selected_runtime_id.as_deref()?;
         self.providers().iter().find(|p| p.id == id)
@@ -82,22 +98,12 @@ impl RemoteDraft {
             .unwrap_or_default();
     }
 
-    fn accept_inventory(&mut self, mut caps: MachineCapabilities) {
-        let mut ids = HashSet::new();
-        caps.providers
-            .retain(|p| !p.id.trim().is_empty() && ids.insert(p.id.clone()));
-        let Some(first) = caps.providers.first() else {
-            self.inventory = Inventory::Unavailable(t("hosts.agent.noneAvailable").into());
-            return;
-        };
-        // A previous preference is a hint, never a provider invented by the client.
-        if !self
-            .choices
-            .selected_runtime_id
-            .as_ref()
-            .is_some_and(|id| ids.contains(id))
-        {
-            self.choices.selected_runtime_id = Some(first.id.clone());
+    fn accept_inventory(&mut self, caps: MachineCapabilities) {
+        self.loaded_at = Some(std::time::Instant::now());
+        // First visit may select a default. A missing remembered or explicit
+        // choice must stay unresolved until a person chooses a replacement.
+        if self.choices.selected_runtime_id.is_none() {
+            self.choices.selected_runtime_id = caps.providers.first().map(|p| p.id.clone());
         }
         self.inventory = Inventory::Ready(Box::new(caps));
         self.refresh_controls();
@@ -129,8 +135,14 @@ impl RemoteDraft {
         if let Some(provider) = self.selected() {
             return session_menu::trigger_summary(&self.controls, &provider.display_name);
         }
+        if let Some(id) = self.choices.selected_runtime_id.as_deref()
+            && let Some(row) = self.sign_in_row(id)
+        {
+            return (row.display_name.clone(), None);
+        }
         let text = match self.inventory {
-            Inventory::Pending { .. } => t("hosts.agent.discovering"),
+            Inventory::Ready(_) if !self.providers().is_empty() => t("hosts.agent.chooseAgain"),
+            Inventory::Pending => t("hosts.agent.discovering"),
             _ => t("hosts.agent.noneAvailable"),
         };
         (text.into(), None)
@@ -169,15 +181,19 @@ impl AgentBenchLauncher {
         let port = Arc::new(HostClient::remote_ssh(
             hosts.clone(),
             folder.to_owned(),
-            name,
+            name.clone(),
         ));
         Some(Box::new(RemoteDraft {
             choices: self.remote_choices.get(&key).cloned().unwrap_or_default(),
             key,
             hosts,
+            name,
+            signing_in: None,
             port,
             prompt,
             inventory: Inventory::Idle,
+            catalog_task: None,
+            loaded_at: None,
             controls: Vec::new(),
         }))
     }
@@ -186,7 +202,16 @@ impl AgentBenchLauncher {
         let Some(draft) = self.remote_draft_mut(slot) else {
             return;
         };
-        if !matches!(draft.inventory, Inventory::Idle | Inventory::Unavailable(_)) {
+        if matches!(draft.inventory, Inventory::Pending) {
+            return;
+        }
+        let refresh = matches!(draft.inventory, Inventory::Unavailable(_))
+            || matches!(&draft.inventory, Inventory::Ready(_) if draft.selected().is_none());
+        if !refresh
+            && draft
+                .loaded_at
+                .is_some_and(|at| at.elapsed().as_secs() < 30)
+        {
             return;
         }
         if !draft.current(cx) {
@@ -195,32 +220,91 @@ impl AgentBenchLauncher {
             return;
         }
         let port = draft.port.clone();
-        let worker = port.clone();
-        let discovery = cx
-            .background_executor()
-            .spawn(async move { worker.discover(false) });
-        draft.inventory = Inventory::Pending {
-            _task: cx.spawn(async move |this, cx| {
-                let result = discovery.await;
-                let _ = this.update(cx, |s, cx| {
-                    let Some(draft) = s.remote_draft_mut(slot) else {
-                        return;
-                    };
-                    if !Arc::ptr_eq(&draft.port, &port) {
-                        return;
+        if !matches!(draft.inventory, Inventory::Ready(_)) {
+            draft.inventory = Inventory::Pending;
+        }
+        draft.catalog_task = Some(follow_catalog(
+            cx,
+            AgentCatalogMode::Detailed,
+            CatalogStart::Load((*port).clone(), refresh),
+            move |s, result, cx| {
+                let Some(draft) = s.remote_draft_mut(slot) else {
+                    return false;
+                };
+                if !Arc::ptr_eq(&draft.port, &port) {
+                    return false;
+                }
+                let current = draft.current(cx);
+                match result {
+                    _ if !current => {
+                        draft.inventory = Inventory::Unavailable(t("hosts.folder.denied").into())
                     }
-                    match result {
-                        _ if !draft.current(cx) => {
-                            draft.inventory =
-                                Inventory::Unavailable(t("hosts.folder.denied").into());
-                        }
-                        Err(err) => draft.inventory = Inventory::Unavailable(err.message),
-                        Ok(caps) => draft.accept_inventory(caps),
-                    }
-                    cx.notify();
-                });
-            }),
+                    Err(err) => draft.inventory = Inventory::Unavailable(err.message),
+                    Ok(caps) => draft.accept_inventory(caps),
+                }
+                cx.notify();
+                current
+            },
+        ));
+        cx.notify();
+    }
+
+    fn sign_in_on_peer(
+        &mut self,
+        slot: LauncherSlot,
+        port: &std::sync::Weak<HostClient>,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(draft) = self.remote_draft(slot) else {
+            return;
         };
+        let LauncherSlot::Tab(tab) = slot else { return };
+        if !draft.current(cx)
+            || !port.ptr_eq(&Arc::downgrade(&draft.port))
+            || draft.choices.selected_runtime_id.as_deref() != Some(id)
+            || !draft.sign_in_row(id).is_some_and(|row| row.can_sign_in)
+            || draft.signing_in.is_some()
+            || self
+                .workbench
+                .upgrade()
+                .is_none_or(|wb| wb.read(cx).tab_root(tab) != Some(&draft.key.root))
+        {
+            return;
+        }
+        let root = draft.key.root.clone();
+        let Some((device, folder)) = MachineId::remote_target_from_tab_root(&root) else {
+            return;
+        };
+        let Ok((hosts, host, _)) = Self::remote_host(device, folder, cx) else {
+            return;
+        };
+        let target = crate::features::hosts::Target {
+            hosts,
+            device: device.into(),
+            folder: folder.into(),
+            host,
+            capabilities: vec!["folder.agent".into()],
+        };
+        let Some(view) = self.place_host_sign_in(target, id, root, window, cx) else {
+            return;
+        };
+        let Some(draft) = self.remote_draft_mut(slot) else {
+            return;
+        };
+        draft.signing_in = Some(view.clone());
+        cx.observe(&view, move |s, view, cx| {
+            if !view.read(cx).running
+                && let Some(draft) = s.remote_draft_mut(slot)
+                && draft.signing_in.as_ref() == Some(&view)
+            {
+                draft.signing_in = None;
+                draft.inventory = Inventory::Unavailable(t("hosts.agent.discovering").into());
+                s.retry_remote_inventory(slot, cx);
+            }
+        })
+        .detach();
         cx.notify();
     }
 
@@ -234,16 +318,51 @@ impl AgentBenchLauncher {
         let host = cx.weak_entity();
         let controls_host = host.clone();
         let retry_host = host.clone();
-        let selected = draft.selected().map(|p| p.id.clone());
+        let selected = draft.choices.selected_runtime_id.clone();
         let agent_port = Arc::downgrade(&draft.port);
         let control_port = agent_port.clone();
-        let notice = match &draft.inventory {
-            Inventory::Unavailable(reason) => Some(SessionMenuNotice {
+        let sign_in = selected.as_deref().and_then(|id| draft.sign_in_row(id));
+        let reason = match &draft.inventory {
+            Inventory::Ready(_) if draft.selected().is_none() && !draft.providers().is_empty() => {
+                Some(t("hosts.agent.chooseAgain").to_string())
+            }
+            Inventory::Unavailable(reason) => Some(reason.clone()),
+            Inventory::Ready(_) if draft.selected().is_none() => {
+                Some(t("hosts.agent.noneAvailable").to_string())
+            }
+            _ => None,
+        };
+        let notice = if let Some(row) = sign_in.filter(|r| r.can_sign_in) {
+            let id = row.id.clone();
+            let port = agent_port.clone();
+            let args = [
+                ("computer", draft.name.clone().into()),
+                ("account", row.display_name.clone().into()),
+            ];
+            Some(SessionMenuNotice {
+                selector: "launcher-remote-sign-in",
+                setup: Some(
+                    SessionMenuSetup::new(
+                        row.display_name.clone(),
+                        crate::localization::tf("cloud.computer.setup.body", &args),
+                        t("puppytwo.picker.signInAction"),
+                        Rc::new(move |window, cx| {
+                            let _ = retry_host.update(cx, |s, cx| {
+                                s.sign_in_on_peer(slot, &port, &id, window, cx)
+                            });
+                        }),
+                    )
+                    .busy(draft.signing_in.is_some()),
+                ),
+                ..Default::default()
+            })
+        } else {
+            reason.map(|reason| SessionMenuNotice {
                 selector: "launcher-remote-unavailable",
                 setup: Some(
                     SessionMenuSetup::new(
-                        t("hosts.agent.noneAvailable"),
-                        reason.clone(),
+                        draft.name.clone(),
+                        reason,
                         t("cloud.personalAgent.retry"),
                         Rc::new(move |_, cx| {
                             let _ =
@@ -253,31 +372,50 @@ impl AgentBenchLauncher {
                     .keep_open(),
                 ),
                 ..Default::default()
-            }),
-            _ => None,
+            })
         };
+        let mut agents = draft
+            .providers()
+            .iter()
+            .map(|p| AgentChoice {
+                id: p.id.clone(),
+                label: p.display_name.clone().into(),
+                icon_key: p.icon_key.clone().unwrap_or_else(|| p.id.clone()),
+                available: chats,
+                focus: None,
+                attention: false,
+                note: None,
+            })
+            .collect::<Vec<_>>();
+        if let Inventory::Ready(caps) = &draft.inventory
+            && let Some(rows) = &caps.agent_list
+        {
+            for row in rows
+                .iter()
+                .filter(|row| row.availability == AgentAvailability::SignInRequired)
+            {
+                agents.push(AgentChoice {
+                    id: row.id.clone(),
+                    label: row.display_name.clone().into(),
+                    icon_key: row.icon_key.clone().unwrap_or_else(|| row.id.clone()),
+                    available: chats && row.can_sign_in,
+                    focus: None,
+                    attention: true,
+                    note: None,
+                });
+            }
+        }
         SessionMenu {
             prefix: "launcher",
-            agents: draft
-                .providers()
-                .iter()
-                .map(|p| AgentChoice {
-                    id: p.id.clone(),
-                    label: p.display_name.clone().into(),
-                    icon_key: p.icon_key.clone().unwrap_or_else(|| p.id.clone()),
-                    available: chats,
-                    focus: None,
-                    attention: false,
-                    note: None,
-                })
-                .collect(),
+            agents,
             installable: Vec::new(),
             current_agent: selected.clone(),
             on_agent: Some(Rc::new(move |id, _, cx| {
                 let _ = host.update(cx, |s, cx| {
                     if let Some(draft) = s.remote_draft_mut(slot)
                         && agent_port.ptr_eq(&Arc::downgrade(&draft.port))
-                        && draft.providers().iter().any(|p| p.id == id)
+                        && (draft.providers().iter().any(|p| p.id == id)
+                            || draft.sign_in_row(&id).is_some_and(|row| row.can_sign_in))
                     {
                         draft.choices.selected_runtime_id = Some(id);
                         draft.refresh_controls();
@@ -286,7 +424,7 @@ impl AgentBenchLauncher {
                 });
             })),
             controls: draft.controls.clone(),
-            loading: matches!(draft.inventory, Inventory::Pending { .. }),
+            loading: matches!(draft.inventory, Inventory::Pending),
             on_control: Rc::new(move |id, value, _, cx| {
                 let _ = controls_host.update(cx, |s, cx| {
                     if let Some(draft) = s.remote_draft_mut(slot)

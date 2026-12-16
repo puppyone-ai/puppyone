@@ -36,7 +36,7 @@ use std::collections::BTreeSet;
 /// Repository-relative location of the pinned contract.
 const CONTRACT_FILE: &str = "contracts/host-agent-session-v2.json";
 /// SHA-256 of the pinned contract; the Cloud's copy pins the same digest.
-const PINNED_SHA256: &str = "f7a2849744aaf406a75a0e499802ce084606bd46fa00d5f1884692019956532e";
+const PINNED_SHA256: &str = "7dea1be9e748799960b9b83a245c146c32cfd1bc91415c98156d05a65b642808";
 const WRITE_ENV: &str = "PUPPYONE_WRITE_AGENT_SESSION_CONTRACT";
 
 const RUN_STATES: [DurableRunState; 9] = [
@@ -194,11 +194,12 @@ const EVENT_KINDS: [&str; 9] = [
 
 fn push_kind_name(push: &WirePush) -> &'static str {
     match push {
+        WirePush::AgentCatalogChanged => "agent_catalog_changed",
         WirePush::RunEvents { .. } => "run_events",
         WirePush::SubscriptionClosed { .. } => "subscription_closed",
     }
 }
-const PUSH_KINDS: [&str; 2] = ["run_events", "subscription_closed"];
+const PUSH_KINDS: [&str; 3] = ["run_events", "subscription_closed", "agent_catalog_changed"];
 
 fn wire_name<T: serde::Serialize>(value: &T) -> String {
     serde_json::to_value(value)
@@ -446,6 +447,7 @@ fn requests() -> Vec<(&'static str, AgentSessionRequest)> {
         (
             "capabilities",
             AgentSessionRequest::Capabilities {
+                catalog: None,
                 runtime_id: None,
                 refresh: false,
             },
@@ -866,6 +868,10 @@ fn responses() -> Vec<(&'static str, WireResponse)> {
             }),
         ),
         (
+            "push_agent_catalog_changed",
+            WireResponse::push(WirePush::AgentCatalogChanged),
+        ),
+        (
             "push_subscription_closed",
             WireResponse::push(WirePush::SubscriptionClosed {
                 subscription_id: "sub-1".into(),
@@ -1116,6 +1122,7 @@ mod unit_tests {
     #[test]
     fn a_runtime_capabilities_request_works_with_older_and_newer_hosts() {
         let asked = serde_json::to_value(AgentSessionRequest::Capabilities {
+            catalog: None,
             runtime_id: Some("codex".into()),
             refresh: true,
         })
@@ -1130,6 +1137,7 @@ mod unit_tests {
         );
 
         let whole = AgentSessionRequest::Capabilities {
+            catalog: None,
             runtime_id: None,
             refresh: false,
         };

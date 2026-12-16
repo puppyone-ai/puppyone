@@ -692,8 +692,8 @@ fn computer_reached(cx: &mut VisualTestContext, project: &str, signed_in: &[&str
             store.agents_mut().seed_reached(
                 project,
                 CloudComputerHost {
-                    device_id: "device-1".into(),
-                    folder_id: "folder-1".into(),
+                    device_id: crate::workspace::hosts::testing::DEVICE.into(),
+                    folder_id: crate::workspace::hosts::testing::FOLDER.into(),
                     name: "Cloud computer".into(),
                 },
                 offered,
@@ -3034,4 +3034,36 @@ fn conversation_locations_use_the_target_computers_path_syntax() {
             "{path}"
         );
     }
+}
+
+#[test]
+fn local_launcher_distinguishes_host_inventory_from_legacy_and_missing_installations() {
+    use crate::agent::contract::session_port::{
+        AgentAvailability, AgentListing, MachineCapabilities,
+    };
+    let mut caps = MachineCapabilities::local(vec![], true, true);
+    assert!(local_catalog::chat_rows(&caps).is_none());
+    caps.agent_list = Some(vec![]);
+    assert!(local_catalog::chat_rows(&caps).unwrap().is_empty());
+    caps.agent_list = Some(vec![
+        AgentListing {
+            id: agents::BUILT_IN_AGENT_ID.into(),
+            display_name: "From the Host".into(),
+            icon_key: None,
+            availability: AgentAvailability::Detected,
+            can_sign_in: false,
+        },
+        AgentListing {
+            id: "codex".into(),
+            display_name: "Missing".into(),
+            icon_key: None,
+            availability: AgentAvailability::NotInstalled,
+            can_sign_in: false,
+        },
+    ]);
+    let rows = local_catalog::chat_rows(&caps).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].bundled());
+    assert_eq!(rows[0].label, "From the Host");
+    assert!(rows[0].executable.as_os_str().is_empty());
 }

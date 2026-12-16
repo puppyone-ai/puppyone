@@ -50,7 +50,10 @@ pub(super) fn installation_matches(installation: &Installation, target: &str) ->
 /// A catalog placeholder for a remembered local Agent while discovery is still
 /// probing executables, so startup never flashes a fallback Agent and jumps
 /// mid-interaction once the remembered Agent arrives.
-fn pending_local_installation(runtime_id: &str, hidden_agents: &[String]) -> Option<Installation> {
+pub(super) fn pending_local_installation(
+    runtime_id: &str,
+    hidden_agents: &[String],
+) -> Option<Installation> {
     if runtime_id == agents::BUILT_IN_AGENT_ID {
         return Some(Installation {
             runtime: crate::agent::contract::runtime::Runtime::PUPPYONE,

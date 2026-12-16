@@ -7,12 +7,12 @@ use crate::agent::contract::dto::{
 };
 use crate::agent::contract::protocol::StageFile;
 use crate::agent::contract::session_port::{
-    AgentControllerPhase, AgentControllerState, AgentSessionPort, AgentSessionPreparation,
-    DisplayRead, DurableRun, DurableRunState, InputPart, MachineCapabilities, MachineKind,
-    ModelConnectionsRead, ProviderAccountStatus, ReplicaStatus, RunEvent, RunSessions, RunSource,
-    SessionBindingMode, SessionCommand, SessionCommandOutcome, SessionControlAction,
-    SessionPortError, SessionPortErrorCode, SessionStatus, SessionSummary, StageReferenceInput,
-    SubmitTurn,
+    AgentAvailability, AgentCatalogMode, AgentControllerPhase, AgentControllerState,
+    AgentSessionPort, AgentSessionPreparation, DisplayRead, DurableRun, DurableRunState, InputPart,
+    MachineCapabilities, MachineKind, ModelConnectionsRead, ProviderAccountStatus, ReplicaStatus,
+    RunEvent, RunSessions, RunSource, SessionBindingMode, SessionCommand, SessionCommandOutcome,
+    SessionControlAction, SessionPortError, SessionPortErrorCode, SessionStatus, SessionSummary,
+    StageReferenceInput, SubmitTurn,
 };
 use crate::workspace::hosts::agent_session::server::RootResolver;
 use crate::workspace::hosts::agent_session::{
@@ -319,6 +319,44 @@ impl Drop for Shared {
     }
 }
 
+/// A snapshot belongs to the connection that produced it. Keeping the
+/// receiver alive retains that link, without polling or a second tunnel.
+pub struct HostCatalog {
+    pub capabilities: MachineCapabilities,
+    pub updates: CatalogUpdates,
+}
+
+pub struct CatalogUpdates {
+    changes: tokio::sync::watch::Receiver<()>,
+    client: HostClient,
+}
+
+impl CatalogUpdates {
+    pub async fn changed(&mut self) -> bool {
+        self.changes.changed().await.is_ok()
+    }
+
+    pub fn client(&self) -> HostClient {
+        self.client.clone()
+    }
+}
+
+fn normalize_catalog(caps: &mut MachineCapabilities) {
+    let mut ids = std::collections::HashSet::new();
+    if let Some(rows) = &mut caps.agent_list {
+        rows.retain(|row| !row.id.trim().is_empty() && ids.insert(row.id.clone()));
+        ids.clear();
+    }
+    caps.providers.retain(|p| {
+        !p.id.trim().is_empty()
+            && ids.insert(p.id.clone())
+            && caps.agent_list.as_ref().is_none_or(|rows| {
+                rows.iter()
+                    .any(|row| row.id == p.id && row.availability == AgentAvailability::Ready)
+            })
+    });
+}
+
 /// Unified Channel 1 Host client for local, remote, cloud, and in-process Hosts.
 #[derive(Clone)]
 pub struct HostClient {
@@ -477,6 +515,34 @@ impl HostClient {
     /// Reading its last advertisement must never open a transport.
     pub(crate) fn cached_capabilities(&self) -> Option<MachineCapabilities> {
         self.shared.cached_capabilities.lock().unwrap().clone()
+    }
+
+    /// One machine-scoped discovery API for local IPC, peer SSH and reached
+    /// cloud computers. Subscribe before issuing the request so a concurrent
+    /// install or login cannot land between the reply and registration.
+    pub fn agent_catalog(
+        &self,
+        mode: AgentCatalogMode,
+        refresh: bool,
+    ) -> Result<HostCatalog, SessionPortError> {
+        let (mut caps, changes) = self.with_client(move |client| async move {
+            let changes = client.catalog_changes();
+            let caps = client.query_capabilities(None, refresh, Some(mode)).await?;
+            Ok((caps, changes))
+        })?;
+        normalize_catalog(&mut caps);
+        if mode == AgentCatalogMode::Detailed && self.chat_runtime().is_none() {
+            *self.shared.cached_capabilities.lock().unwrap() = Some(caps.clone());
+            *self.shared.initialized.lock().unwrap() = true;
+            self.notify_listeners();
+        }
+        Ok(HostCatalog {
+            capabilities: caps,
+            updates: CatalogUpdates {
+                changes,
+                client: self.clone(),
+            },
+        })
     }
 
     /// Triggers an immediate capabilities discovery (populates local
@@ -676,7 +742,8 @@ impl HostClient {
     fn fetch_capabilities(&self, refresh: bool) -> Result<MachineCapabilities, SessionPortError> {
         let mut caps = match self.chat_runtime() {
             Some(runtime_id) => self.runtime_capabilities(&runtime_id, refresh)?,
-            None => self.with_client(|c| async move { c.capabilities().await })?,
+            None => self
+                .with_client(|c| async move { c.query_capabilities(None, refresh, None).await })?,
         };
         if self.shared.connector.machine_kind() == MachineKind::Local {
             let mut local_caps = MachineCapabilities::local(caps.providers.clone(), true, true);
@@ -1054,6 +1121,16 @@ impl AgentSessionPort for HostClient {
     }
 
     fn submit(&self, mut turn: SubmitTurn) -> Result<DurableRun, SessionPortError> {
+        // A stale picker or a late controller update cannot reroute a bound
+        // conversation, even if the replacement is a valid provider here.
+        if let Some(bound) = self.chat_runtime() {
+            if turn.provider_id.as_ref().is_some_and(|id| id != &bound) {
+                return Err(SessionPortError::conflict(
+                    "This chat is bound to another Agent.",
+                ));
+            }
+            turn.provider_id = Some(bound);
+        }
         {
             let mut selected = self.shared.selected.lock().unwrap();
             if turn.provider_id.is_some() {
@@ -1223,11 +1300,10 @@ impl AgentSessionPort for HostClient {
         if status.controls.is_empty()
             && let Some(caps) = caps.as_ref()
         {
-            let provider = selected
-                .provider_id
-                .as_deref()
-                .and_then(|pid| caps.providers.iter().find(|p| p.id == pid))
-                .or_else(|| caps.providers.first());
+            let provider = match selected.provider_id.as_deref() {
+                Some(pid) => caps.providers.iter().find(|p| p.id == pid),
+                None => caps.providers.first(),
+            };
             if let Some(provider) = provider {
                 status.controls = provider.session_controls(
                     selected.model.as_deref(),
