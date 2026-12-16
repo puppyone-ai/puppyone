@@ -9,6 +9,7 @@
 //!     `(-1, -1)` with an `11×9` miniature split badge (1.5px row-bg cutout
 //!     halo) tucked in the bottom-right corner and the focused pane highlighted.
 use super::ROW_MARK;
+use crate::theme::visuals;
 use crate::{
     app::sessions::{Arrangement, Card, Sessions},
     features::{agent_bench::Axis, settings::LeftSidebarCardMark},
@@ -66,12 +67,18 @@ pub(super) fn render_card_mark(
 
     let layout = card.layout();
     match style {
-        LeftSidebarCardMark::Badge => {
-            render_badge_mark(s, card, &layout, front.map(|c| c.id.as_str()), selected, row_group, ghost, t, cx)
-        }
-        LeftSidebarCardMark::Minimap => {
-            render_minimap_mark(card, &layout, ghost, t)
-        }
+        LeftSidebarCardMark::Badge => render_badge_mark(
+            s,
+            card,
+            &layout,
+            front.map(|c| c.id.as_str()),
+            selected,
+            row_group,
+            ghost,
+            t,
+            cx,
+        ),
+        LeftSidebarCardMark::Minimap => render_minimap_mark(card, &layout, ghost, t),
     }
 }
 
@@ -104,11 +111,9 @@ fn render_badge_mark(
         let cell_selector = format!("agent-sidebar-card-mark-badge-pane-{session_id}");
         let active_selector = format!("agent-sidebar-card-mark-badge-on-{session_id}");
         div()
-            .rounded(px(1.))
+            .rounded(px(visuals::corners().hairline))
             .bg(if on { active_tile } else { idle_tile })
-            .when(!ghost, |d| {
-                d.debug_selector(move || cell_selector.clone())
-            })
+            .when(!ghost, |d| d.debug_selector(move || cell_selector.clone()))
             .when(!ghost && on, |d| {
                 d.child(
                     div()
@@ -122,25 +127,21 @@ fn render_badge_mark(
         .relative()
         .size(px(ROW_MARK))
         .flex_shrink_0()
-        .child(
-            div()
-                .absolute()
-                .left(px(-1.))
-                .top(px(-1.))
-                .child(row_glyph(front_key.as_deref(), BADGE_MAIN_GLYPH, t)),
-        )
+        .child(div().absolute().left(px(-1.)).top(px(-1.)).child(row_glyph(
+            front_key.as_deref(),
+            BADGE_MAIN_GLYPH,
+            t,
+        )))
         .child(
             div()
                 .absolute()
                 .right(px(-3. - BADGE_HALO))
                 .bottom(px(-2. - BADGE_HALO))
                 .p(px(BADGE_HALO))
-                .rounded(px(3.))
+                .rounded(px(visuals::corners().small))
                 .bg(rest_bg)
                 .group_hover(row_group, move |s| s.bg(hover_bg))
-                .when(!ghost, |d| {
-                    d.debug_selector(move || badge_selector.clone())
-                })
+                .when(!ghost, |d| d.debug_selector(move || badge_selector.clone()))
                 .child(
                     div()
                         .flex()
@@ -160,11 +161,9 @@ fn render_minimap_mark(card: &Card, layout: &Arrangement, ghost: bool, t: &Theme
         let fill = t.ink_faint();
         let cell_selector = format!("agent-sidebar-card-mark-minimap-pane-{session_id}");
         div()
-            .rounded(px(1.2))
+            .rounded(px(visuals::corners().track))
             .bg(fill)
-            .when(!ghost, |d| {
-                d.debug_selector(move || cell_selector.clone())
-            })
+            .when(!ghost, |d| d.debug_selector(move || cell_selector.clone()))
     });
 
     div()
@@ -179,13 +178,11 @@ fn render_minimap_mark(card: &Card, layout: &Arrangement, ghost: bool, t: &Theme
                 .flex()
                 .w(px(MINIMAP_W))
                 .h(px(MINIMAP_H))
-                .rounded(px(3.))
+                .rounded(px(visuals::corners().small))
                 .border_1()
                 .border_color(t.ink_tertiary())
                 .p(px(MINIMAP_PAD))
-                .when(!ghost, |d| {
-                    d.debug_selector(move || map_selector.clone())
-                })
+                .when(!ghost, |d| d.debug_selector(move || map_selector.clone()))
                 .child(grid),
         )
         .into_any_element()

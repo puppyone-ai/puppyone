@@ -15,6 +15,7 @@
 use super::layout::{CardRowStyle, two_line_row_height};
 use super::model::{CardPresentation, format_compact_time};
 use super::*;
+use crate::theme::visuals;
 
 impl AgentSidebar {
     pub(super) fn card_template(&self) -> Option<&po_ui_templates::surface::Node> {
@@ -160,21 +161,23 @@ impl AgentSidebar {
             .when_some(inset, |r, indent| {
                 r.h(px(theme::sidebar_stride()))
                     .my_0()
-                    .pl(px(14. + indent))
-                    .pr(px(10.))
+                    .pl(px(visuals::sidebar().row_inset + indent))
+                    .pr(px(visuals::sidebar().trailing_inset))
             })
             .selected(info.shown)
             .open(menu_open)
             .leading(
                 div()
-                    .when(inset.is_none(), |d| d.mr(px(3.)))
+                    .when(inset.is_none(), |d| d.mr(px(visuals::sidebar().mark_gap)))
                     .when(!ghost, |d| {
                         d.debug_selector(move || leading_selector.clone())
                     })
                     .child(leading_mark),
             )
             .text_color(self.native_title_color(info, info.shown || menu_open, t))
-            .when(info.unread, |r| r.font_weight(FontWeight::SEMIBOLD));
+            .when(info.unread, |r| {
+                r.font_weight(FontWeight(visuals::sidebar().unread_weight))
+            });
 
         if !ghost {
             let selector = format!("agent-sidebar-row-{index}");
@@ -235,9 +238,9 @@ impl AgentSidebar {
             row = row.child(
                 div()
                     .flex_shrink_0()
-                    .px(px(5.))
-                    .py(px(1.))
-                    .rounded(px(4.))
+                    .px(px(visuals::spacing().compact))
+                    .py(px(visuals::spacing().stroke))
+                    .rounded(px(visuals::corners().chip))
                     .bg(theme::alpha(t.muted, 0.14))
                     .text_size(px(theme::ty().left.meta))
                     .text_color(t.ink_tertiary())
@@ -369,7 +372,7 @@ impl AgentSidebar {
                             .flex_1()
                             .min_w_0()
                             .items_center()
-                            .gap(px(4.))
+                            .gap(px(visuals::spacing().tight))
                             .children(title.take())
                             .children(Self::chat_origin_element(&id, info, ghost, t))
                             .children(Self::teammate_owner_element(&id, info, ghost));
@@ -492,7 +495,7 @@ impl AgentSidebar {
                 .h(px(row_h))
                 .pl(px(two_line_pl))
                 .pr(px(metric::SIDEBAR_ROW_CONTENT_RIGHT))
-                .py(px(6.))
+                .py(px(visuals::spacing().inline))
                 .gap(px(two_line_gap))
                 .items_start();
             card_style
@@ -511,13 +514,13 @@ impl AgentSidebar {
                     v_flex()
                         .flex_1()
                         .min_w_0()
-                        .gap(px(1.))
+                        .gap(px(visuals::sidebar().two_line_gap))
                         .child(
                             h_flex()
                                 .w_full()
                                 .min_w_0()
                                 .items_center()
-                                .gap(px(5.))
+                                .gap(px(visuals::spacing().compact))
                                 .text_size(px(theme::ty().left.content))
                                 .line_height(px(theme::ty().left.line_height))
                                 .when(info.unread, |d| d.font_weight(FontWeight::SEMIBOLD))
@@ -593,7 +596,7 @@ impl AgentSidebar {
         div()
             .w_full()
             .min_w_0()
-            .py(px(1.))
+            .py(px(visuals::spacing().stroke))
             .child(row)
             .into_any_element()
     }
@@ -657,7 +660,7 @@ impl AgentSidebar {
             .w_full()
             .min_w_0()
             .items_center()
-            .gap(px(5.))
+            .gap(px(visuals::spacing().compact))
             .overflow_hidden()
             .text_size(px((theme::ty().left.meta - 0.5).max(10.5)))
             .line_height(px(theme::ty().left.meta + 4.))
@@ -682,7 +685,7 @@ impl AgentSidebar {
             let mut logos = h_flex()
                 .flex_shrink_0()
                 .items_center()
-                .gap(px(3.))
+                .gap(px(visuals::spacing().mark))
                 .when(!ghost, |d| d.debug_selector(move || logo_selector.clone()));
             for key in &info.agent_icon_keys {
                 logos = logos.child(card_mark::inline_agent_glyph(key.as_deref(), 12., t));
@@ -755,7 +758,7 @@ impl AgentSidebar {
             .flex_1()
             .min_w_0()
             .items_center()
-            .gap(px(4.))
+            .gap(px(visuals::spacing().tight))
             .child(div().min_w_0().truncate().child(title))
             .child(
                 div()

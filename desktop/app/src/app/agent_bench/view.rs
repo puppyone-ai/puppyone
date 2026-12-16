@@ -8,6 +8,7 @@ use crate::features::chat_session::{
 };
 use crate::localization::t as tr;
 use crate::theme;
+use crate::theme::visuals;
 use crate::ui::agent_brand_mark::{AgentMark, monochrome_mark};
 use crate::ui::appearance::ActiveAppearance;
 use crate::ui::components::Icon;
@@ -56,13 +57,18 @@ fn portrait_greeting(
             b.line_height(px(font + 10.))
         })
         .when(stacked, |b| {
-            b.py(px(9.)).pl(px(14.)).pr(px(10.)).rounded(px(19.))
+            b.py(px(visuals::spacing().field))
+                .pl(px(visuals::spacing().group))
+                .pr(px(visuals::spacing().content))
+                .rounded(px(visuals::corners().hero))
         })
         .when(!stacked && !label.paint.has_padding(), |b| {
-            b.py(px(14.)).pl(px(19.)).pr(px(12.))
+            b.py(px(visuals::spacing().group))
+                .pl(px(visuals::spacing().nested))
+                .pr(px(visuals::spacing().section))
         })
         .when(!stacked && label.paint.radius_px().is_none(), |b| {
-            b.rounded(px(23.))
+            b.rounded(px(visuals::corners().portrait))
         })
         .child(label.value.clone());
     let speech = div()
@@ -264,11 +270,11 @@ impl AgentBenchLauncher {
             .accessibility_label(label)
             .debug_selector(move || selector.into())
             .h(px(26.))
-            .px(px(7.))
-            .gap(px(6.))
-            .rounded(px(7.))
-            .text_size(px(12.))
-            .line_height(px(16.))
+            .px(px(visuals::spacing().control))
+            .gap(px(visuals::spacing().inline))
+            .rounded(px(visuals::corners().field))
+            .text_size(px(visuals::labels().meta))
+            .line_height(px(visuals::lines().dense))
             .text_color(t.ink_tertiary())
             .disabled(disabled)
             .when(disabled, |b| b.opacity(0.45))
@@ -302,7 +308,7 @@ impl AgentBenchLauncher {
         let t = cx.palette();
         let a = AgentTheme::new(&t);
         let row_hover_ink = theme::mix(a.text, a.text_muted, 0.55);
-        let mut list = v_flex().w_full().gap(px(1.));
+        let mut list = v_flex().w_full().gap(px(visuals::spacing().stroke));
         for (index, session) in recent.iter().enumerate() {
             let icon_key = session
                 .runtime
@@ -329,10 +335,10 @@ impl AgentBenchLauncher {
                     .debug_selector(move || format!("launcher-recent-{index}"))
                     .h(px(30.))
                     .w_full()
-                    .px(px(6.))
-                    .gap(px(8.))
-                    .rounded(px(8.))
-                    .text_size(px(12.5))
+                    .px(px(visuals::spacing().inline))
+                    .gap(px(visuals::spacing().normal))
+                    .rounded(px(visuals::corners().card))
+                    .text_size(px(visuals::labels().tag))
                     .text_color(a.text_muted)
                     .cursor(theme::navigation_cursor())
                     .hover(move |s| s.bg(t.hover).text_color(row_hover_ink))
@@ -344,7 +350,7 @@ impl AgentBenchLauncher {
                         r.child(
                             div()
                                 .flex_shrink_0()
-                                .text_size(px(11.))
+                                .text_size(px(visuals::labels().small))
                                 .text_color(a.text_meta)
                                 .child(updated),
                         )
@@ -369,16 +375,16 @@ impl AgentBenchLauncher {
         Some(
             v_flex()
                 .w_full()
-                .mt(px(24.))
-                .gap(px(4.))
+                .mt(px(visuals::spacing().outer))
+                .gap(px(visuals::spacing().tight))
                 .child(
                     h_flex()
                         .w_full()
-                        .px(px(4.))
-                        .pb(px(2.))
+                        .px(px(visuals::spacing().tight))
+                        .pb(px(visuals::spacing().micro))
                         .items_center()
                         .justify_between()
-                        .text_size(px(11.5))
+                        .text_size(px(visuals::labels().note))
                         .child(
                             div()
                                 .font_weight(FontWeight::MEDIUM)
@@ -439,7 +445,7 @@ impl AgentBenchLauncher {
 
         let left = h_flex()
             .items_center()
-            .gap(px(2.))
+            .gap(px(visuals::spacing().micro))
             .when(!cloud, |f| {
                 f.child(
                     Self::footer_button(
@@ -461,7 +467,7 @@ impl AgentBenchLauncher {
                 .accessibility_label(tr("terminal.launcher.scanAgain"))
                 .debug_selector(|| "launcher-scan".into())
                 .size(px(26.))
-                .rounded(px(7.))
+                .rounded(px(visuals::corners().field))
                 .disabled(disabled)
                 .when(disabled, |b| b.opacity(0.45))
                 .when(!disabled, |b| {
@@ -481,7 +487,7 @@ impl AgentBenchLauncher {
             div()
                 .flex_shrink_0()
                 .w_full()
-                .pb(px(10.))
+                .pb(px(visuals::spacing().content))
                 .flex()
                 .justify_center()
                 .child(
@@ -491,7 +497,7 @@ impl AgentBenchLauncher {
                         .max_w(px(stage_width))
                         .items_center()
                         .justify_between()
-                        .pt(px(8.))
+                        .pt(px(visuals::spacing().normal))
                         .border_t_1()
                         .border_color(theme::alpha(t.divider, 0.55))
                         .child(left)
@@ -538,8 +544,8 @@ impl AgentBenchLauncher {
                         .group(group_name.clone())
                         .flex_shrink_0()
                         .h(px(28.))
-                        .px(px(9.))
-                        .gap(px(6.))
+                        .px(px(visuals::spacing().field))
+                        .gap(px(visuals::spacing().inline))
                         .rounded(px(theme::metric::SIDEBAR_ROW_RADIUS))
                         .text_size(px(m.left.content))
                         .line_height(px(m.left.line_height))
@@ -647,21 +653,24 @@ impl AgentBenchLauncher {
                 .w_full()
                 .min_w_0()
                 .items_start()
-                .gap(px(6.))
-                .px(px(10.))
-                .py(px(7.))
-                .rounded(px(8.))
+                .gap(px(visuals::spacing().inline))
+                .px(px(visuals::spacing().content))
+                .py(px(visuals::spacing().control))
+                .rounded(px(visuals::corners().card))
                 .bg(theme::alpha(t.danger, 0.08))
                 .text_color(t.danger)
                 .text_size(px(m.right.caption))
                 .line_height(px(m.right.caption_line_height))
                 .child(
-                    div().mt(px(1.)).flex_shrink_0().child(
-                        Icon::new("circle-alert")
-                            .with_size(px(13.))
-                            .stroke(1.7)
-                            .color(t.danger),
-                    ),
+                    div()
+                        .mt(px(visuals::spacing().stroke))
+                        .flex_shrink_0()
+                        .child(
+                            Icon::new("circle-alert")
+                                .with_size(px(13.))
+                                .stroke(1.7)
+                                .color(t.danger),
+                        ),
                 )
                 .child(
                     div()
@@ -832,17 +841,17 @@ impl AgentBenchLauncher {
             div()
                 .debug_selector(|| "launcher-place".into())
                 .relative()
-                .mx(px(14.))
+                .mx(px(visuals::spacing().group))
                 .child(
                     strip.child(
                         h_flex()
                             .relative()
                             .w_full()
                             .h(px(BANNER_VISIBLE_ROW))
-                            .px(px(6.))
+                            .px(px(visuals::spacing().inline))
                             .items_center()
                             .justify_between()
-                            .gap(px(8.))
+                            .gap(px(visuals::spacing().normal))
                             .child(parts.trigger)
                             .children(parts.members_pill),
                     ),
@@ -854,7 +863,7 @@ impl AgentBenchLauncher {
         let hero_card = if place_mode {
             div()
                 .relative()
-                .mt(px(-10.))
+                .mt(px(-visuals::spacing().content))
                 .child(hero_card)
                 .into_any_element()
         } else {
@@ -872,7 +881,7 @@ impl AgentBenchLauncher {
                 .test_support()
                 .w_full()
                 .min_w_0()
-                .px(px(4.))
+                .px(px(visuals::spacing().tight))
                 .text_size(px(m.right.caption))
                 .line_height(px(m.right.caption_line_height))
                 .text_color(a.text_subtle)
@@ -942,7 +951,9 @@ impl AgentBenchLauncher {
                                 .flex_1()
                                 .w_full()
                                 .px(px(context.skin.gutter()))
-                                .when(context.global || context.ade_view, |d| d.pb(px(36.)))
+                                .when(context.global || context.ade_view, |d| {
+                                    d.pb(px(visuals::spacing().footer))
+                                })
                                 .items_center()
                                 // The prompt sits at the page's optical centre:
                                 // two balanced halves around it. Notices and setup
@@ -967,12 +978,15 @@ impl AgentBenchLauncher {
                                         .w_full()
                                         .min_w_0()
                                         .max_w(px(context.skin.width()))
-                                        .children(
-                                            cloud_status_row
-                                                .map(|row| div().mt(px(10.)).child(row)),
-                                        )
-                                        .children(notice_row.map(|n| div().mt(px(8.)).child(n)))
-                                        .children(error_row.map(|e| div().mt(px(10.)).child(e)))
+                                        .children(cloud_status_row.map(|row| {
+                                            div().mt(px(visuals::spacing().content)).child(row)
+                                        }))
+                                        .children(notice_row.map(|n| {
+                                            div().mt(px(visuals::spacing().normal)).child(n)
+                                        }))
+                                        .children(error_row.map(|e| {
+                                            div().mt(px(visuals::spacing().content)).child(e)
+                                        }))
                                         .children(recent_section)
                                         .when_some(footer, |d, footer| {
                                             d.child(div().flex_1().min_h(px(12.))).child(footer)

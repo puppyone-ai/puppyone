@@ -9,6 +9,7 @@ use super::layout::{
 };
 use super::*;
 use crate::app::command::Escape;
+use crate::theme::visuals;
 use po_ui_templates::sidebar::Source;
 
 impl AgentSidebar {
@@ -101,8 +102,8 @@ impl AgentSidebar {
             .min_w_0()
             .pl(px(metric::SIDEBAR_ROW_LEFT_GAP))
             .pr(px(metric::SIDEBAR_ROW_RIGHT_GAP))
-            .pt(px(2.))
-            .pb(px(4.))
+            .pt(px(visuals::spacing().micro))
+            .pb(px(visuals::spacing().tight))
             .child(
                 h_flex()
                     .id("agent-sidebar-new-thread")
@@ -175,12 +176,12 @@ impl AgentSidebar {
             .debug_selector(|| "agent-sidebar-search".into())
             .flex_shrink_0()
             .mx(px(metric::SIDEBAR_ROW_LEFT_GAP))
-            .mt(px(2.))
-            .mb(px(4.))
+            .mt(px(visuals::spacing().micro))
+            .mb(px(visuals::spacing().tight))
             .h(px(SEARCH_HEIGHT))
             .pl(px(metric::SIDEBAR_ROW_CONTENT_LEFT + 2.))
             .pr(px(metric::SIDEBAR_ROW_CONTENT_RIGHT))
-            .gap(px(4.))
+            .gap(px(visuals::spacing().tight))
             .items_center()
             .rounded(px(metric::SIDEBAR_ROW_RADIUS))
             .bg(theme::alpha(t.hover, 0.7))
@@ -240,7 +241,7 @@ impl AgentSidebar {
                     .debug_selector(move || chip_selector.clone())
                     .flex_shrink_0()
                     .items_center()
-                    .gap(px(3.))
+                    .gap(px(visuals::spacing().mark))
                     .text_size(px(theme::ty().left.meta))
                     .font_weight(FontWeight::NORMAL)
                     .text_color(color)
@@ -432,7 +433,7 @@ impl AgentSidebar {
                     .flex_1()
                     .min_w_0()
                     .items_center()
-                    .gap(px(4.))
+                    .gap(px(visuals::spacing().tight))
                     .when(has_actions && trailing.is_empty(), |d| {
                         d.group_hover(group.clone(), move |s| s.pr(px(action_reserve)))
                     })
@@ -444,7 +445,7 @@ impl AgentSidebar {
                 d.child(
                     h_flex()
                         .flex_shrink_0()
-                        .gap(px(6.))
+                        .gap(px(visuals::spacing().inline))
                         .items_center()
                         .when(has_actions, |d| {
                             d.group_hover(group.clone(), |s| s.invisible())
@@ -627,7 +628,7 @@ impl AgentSidebar {
         let trailing = (!trailing_marks.is_empty()).then(|| {
             h_flex()
                 .flex_shrink_0()
-                .gap(px(6.))
+                .gap(px(visuals::spacing().inline))
                 .items_center()
                 .when(has_actions, |d| {
                     d.group_hover(group.clone(), |s| s.invisible())
@@ -644,14 +645,14 @@ impl AgentSidebar {
             .h(px(26.))
             .pl(px(metric::SIDEBAR_ROW_CONTENT_LEFT))
             .pr(px(metric::SIDEBAR_ROW_CONTENT_RIGHT))
-            .gap(px(4.))
+            .gap(px(visuals::spacing().tight))
             .items_center()
             .rounded(px(metric::SIDEBAR_ROW_RADIUS))
             .text_size(px(theme::ty().left.meta))
             .text_color(t.ink_tertiary())
             .when(self.view.groups_by_path(), |d| {
                 d.h(px(SUBHEADING_HEIGHT))
-                    .pl(px(8.))
+                    .pl(px(visuals::spacing().normal))
                     .text_size(px(theme::ty().left.content - 1.))
                     .text_color(theme::location_ink(t))
             });
@@ -666,7 +667,7 @@ impl AgentSidebar {
         }
         div()
             .w_full()
-            .pt(px(6.))
+            .pt(px(visuals::spacing().inline))
             .child(
                 row.child(label)
                     .children(inline_count)
@@ -1007,9 +1008,9 @@ impl AgentSidebar {
                         "agent-sidebar-local-filter-{key}"
                     )))
                     .flex_shrink_0()
-                    .px(px(5.))
-                    .py(px(1.))
-                    .rounded(px(4.))
+                    .px(px(visuals::spacing().compact))
+                    .py(px(visuals::spacing().stroke))
+                    .rounded(px(visuals::corners().chip))
                     .text_size(px(theme::ty().left.meta))
                     .cursor(theme::clickable_cursor())
                     .bg(if active_filter {
@@ -1210,7 +1211,8 @@ impl AgentSidebar {
             t,
         )
         .when(arrive_alpha > 0.005, |d| {
-            d.rounded(px(7.)).bg(theme::alpha(t.text, arrive_alpha))
+            d.rounded(px(visuals::corners().field))
+                .bg(theme::alpha(t.text, arrive_alpha))
         })
         .when(!pinned, |d| d.debug_selector(move || selector.clone()))
         .cursor(theme::clickable_cursor())
@@ -1326,7 +1328,7 @@ impl AgentSidebar {
                     })
                     .flex_shrink_0()
                     .items_center()
-                    .gap(px(4.))
+                    .gap(px(visuals::spacing().tight))
                     .child(Spinner::new(
                         SharedString::from(format!(
                             "agent-sidebar-creating-spinner-{prefix}-{key_base}"
@@ -1701,7 +1703,8 @@ impl AgentSidebar {
         .h(px(layout::section_heading_height()))
         .font_weight(FontWeight::MEDIUM)
         .when(arrive_alpha > 0.005, |d| {
-            d.rounded(px(7.)).bg(theme::alpha(t.text, arrive_alpha))
+            d.rounded(px(visuals::corners().field))
+                .bg(theme::alpha(t.text, arrive_alpha))
         })
         .when(!pinned, |d| d.debug_selector(move || selector.clone()))
         .cursor(theme::clickable_cursor())
@@ -1775,7 +1778,7 @@ impl AgentSidebar {
             };
             h_flex()
                 .debug_selector(move || dots_selector.clone())
-                .gap(px(3.))
+                .gap(px(visuals::spacing().mark))
                 .items_center()
                 .child(dot(group.clone()))
                 .child(dot(group.clone()))
@@ -2453,7 +2456,10 @@ impl AgentSidebar {
             } => {
                 let flat = self.view.groups_by_path();
                 h_pad(div())
-                    .when(flat, |d| d.px(px(8.)).pt(px(8.)))
+                    .when(flat, |d| {
+                        d.px(px(visuals::spacing().normal))
+                            .pt(px(visuals::spacing().normal))
+                    })
                     .child(div().w_full().min_w_0().pl(px(*indent)).child(
                         self.space_heading_element(
                             space_id, name, machine, *folded, *summary, *frame, false, t, cx,
@@ -2465,7 +2471,7 @@ impl AgentSidebar {
                 .debug_selector(|| "agent-sidebar-offline".into())
                 .w_full()
                 .h(px(34.))
-                .px(px(16.))
+                .px(px(visuals::spacing().panel))
                 .flex()
                 .items_center()
                 .text_size(px((theme::ty().left.content - 1.).max(11.)))
@@ -2473,7 +2479,7 @@ impl AgentSidebar {
                 .child(div().min_w_0().truncate().child(status.clone()))
                 .into_any_element(),
             SidebarRowKind::PathHeading(path) => (if self.view.groups_by_path() {
-                div().w_full().min_w_0().px(px(8.))
+                div().w_full().min_w_0().px(px(visuals::spacing().normal))
             } else {
                 h_pad(div())
             })
@@ -2518,7 +2524,7 @@ impl AgentSidebar {
                     && self.card_template().is_none())
                 .then_some(*indent);
                 let frame = if inset.is_some() {
-                    div().w_full().min_w_0().px(px(8.))
+                    div().w_full().min_w_0().px(px(visuals::spacing().normal))
                 } else {
                     h_pad(div()).pl(px(metric::SIDEBAR_ROW_LEFT_GAP + *indent))
                 };
@@ -2567,7 +2573,9 @@ impl AgentSidebar {
                 indent,
             } => h_pad(div())
                 .when(self.view.groups_by_path(), |d| {
-                    d.pl(px(16. - metric::SIDEBAR_ROW_CONTENT_LEFT))
+                    d.pl(px(
+                        visuals::spacing().panel - metric::SIDEBAR_ROW_CONTENT_LEFT
+                    ))
                 })
                 .child(
                     div()

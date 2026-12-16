@@ -2,6 +2,7 @@
 use super::layout::{CardRowStyle, LayoutBuilder, SidebarRowKind};
 use super::model::MachineDescriptor;
 use super::*;
+use crate::theme::visuals;
 
 #[derive(Clone, Debug)]
 pub(super) enum PathHeading {
@@ -269,16 +270,16 @@ impl AgentSidebar {
             .debug_selector(move || selector.clone())
             .w_full()
             .min_w_0()
-            .when(flat, |d| d.mt(px(8.)))
+            .when(flat, |d| d.mt(px(visuals::spacing().normal)))
             .h(px(SUBHEADING_HEIGHT))
             .px(px(if flat {
                 8.
             } else {
                 metric::SIDEBAR_ROW_CONTENT_LEFT
             }))
-            .gap(px(6.))
+            .gap(px(visuals::spacing().inline))
             .items_center()
-            .rounded(px(6.))
+            .rounded(px(visuals::corners().button))
             .when(flat, |d| {
                 d.text_size(px((theme::ty().left.content - 1.).max(11.)))
                     .text_color(theme::location_ink(t))
@@ -350,8 +351,7 @@ impl AgentSidebar {
                                 })
                             }
                         }
-                    },
-                ))
+                    }))
             })
             .into_any_element()
     }

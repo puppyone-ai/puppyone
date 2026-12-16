@@ -4,18 +4,9 @@
 //! computer's header and chat list on the right.
 use super::model::MachineDescriptor;
 use super::*;
+use crate::theme::visuals;
 use crate::ui::motion::{Loop, LoopExt};
 use po_ui_templates::sidebar::{Button as HeaderButton, Header};
-
-/// Width of the vertical computer rail strip in `ComputerRail` layout.
-pub(super) const RAIL_WIDTH: f32 = 48.;
-const RAIL_TILE_SIZE: f32 = 32.;
-const RAIL_MARK_SIZE: f32 = 18.;
-/// Square tile dimensions in `ComputerGrid` layout when a skin's
-/// `computer_tile` names none: `pl (14) + GRID_TILE_SIZE / 2 (16) = 30px`
-/// puts the first tile's centre on the shared `x = 30px` sidebar icon axis.
-const GRID_TILE_SIZE: f32 = 32.;
-const GRID_MARK_SIZE: f32 = 18.;
 
 /// Hardware-inspired status indicator LED ("小灯") tucked on the corner of a
 /// `32×32` computer tile (`ComputerGrid` & `ComputerRail`), replacing cramped
@@ -102,13 +93,19 @@ impl AgentSidebar {
         let machines = &self.layout.rail_machines;
         let active_machine = self.sessions.read(cx).active_machine();
 
-        let (_, mark_size) = self.tile_metrics(RAIL_TILE_SIZE, RAIL_MARK_SIZE);
+        let (_, mark_size) =
+            self.tile_metrics(visuals::sidebar().tile_size, visuals::sidebar().mark_size);
         let build_tile = |m: &MachineDescriptor| -> AnyElement {
             if m.creating {
-                let tip = format!("{} · {}", m.display_name, tr("ade.newMachine.creatingBadge"));
+                let tip = format!(
+                    "{} · {}",
+                    m.display_name,
+                    tr("ade.newMachine.creatingBadge")
+                );
                 let selector = format!("agent-sidebar-rail-machine-{}", m.key);
                 let creating_sel = format!("agent-sidebar-rail-creating-{}", m.key);
-                let tile_group: SharedString = format!("agent-sidebar-rail-creating-tile-{}", m.key).into();
+                let tile_group: SharedString =
+                    format!("agent-sidebar-rail-creating-tile-{}", m.key).into();
                 let mark = ComputerMark::from_identity(&m.identity)
                     .size(mark_size)
                     .still(true)
@@ -117,7 +114,7 @@ impl AgentSidebar {
                     .tile_frame(
                         SharedString::from(format!("agent-sidebar-rail-machine-{}", m.key)),
                         selector,
-                        RAIL_TILE_SIZE,
+                        visuals::sidebar().tile_size,
                         false,
                         t,
                     )
@@ -197,14 +194,19 @@ impl AgentSidebar {
             .map(build_tile)
             .collect();
 
-        let add_tile = self.add_computer_tile("agent-sidebar-rail-add", RAIL_TILE_SIZE, t, cx);
+        let add_tile = self.add_computer_tile(
+            "agent-sidebar-rail-add",
+            visuals::sidebar().tile_size,
+            t,
+            cx,
+        );
         let show_divider = !local_tiles.is_empty();
         let divider = show_divider.then(|| {
             div()
                 .debug_selector(|| "agent-sidebar-rail-divider".into())
                 .w(px(20.))
                 .h(px(1.))
-                .my(px(2.))
+                .my(px(visuals::spacing().micro))
                 .flex_shrink_0()
                 .bg(t.divider)
         });
@@ -212,13 +214,13 @@ impl AgentSidebar {
         v_flex()
             .id("agent-sidebar-computer-rail")
             .debug_selector(|| "agent-sidebar-computer-rail".into())
-            .w(px(RAIL_WIDTH))
+            .w(px(visuals::sidebar().rail_width))
             .h_full()
             .flex_shrink_0()
             .border_r_1()
             .border_color(t.divider)
-            .py(px(6.))
-            .gap(px(4.))
+            .py(px(visuals::spacing().inline))
+            .gap(px(visuals::spacing().tight))
             .items_center()
             .children(local_tiles)
             .children(divider)
@@ -229,7 +231,7 @@ impl AgentSidebar {
                     .min_h_0()
                     .w_full()
                     .overflow_y_scroll()
-                    .gap(px(4.))
+                    .gap(px(visuals::spacing().tight))
                     .items_center()
                     .children(cloud_tiles)
                     .child(add_tile),
@@ -272,7 +274,8 @@ impl AgentSidebar {
         let icon = root.find(Slot::ComputerIcon);
         (
             root.paint.width_px().map_or(size, f32::from),
-            icon.and_then(|n| n.paint.width_px()).map_or(mark, f32::from),
+            icon.and_then(|n| n.paint.width_px())
+                .map_or(mark, f32::from),
         )
     }
 
@@ -307,7 +310,7 @@ impl AgentSidebar {
             .relative()
             .size(px(fallback))
             .flex_shrink_0()
-            .rounded(px(8.))
+            .rounded(px(visuals::corners().card))
             .flex()
             .items_center()
             .justify_center()
@@ -331,7 +334,13 @@ impl AgentSidebar {
         t: &Theme,
     ) -> Stateful<Div> {
         let mut tile = self
-            .tile_frame(id.into(), selector.into(), RAIL_TILE_SIZE, selected, t)
+            .tile_frame(
+                id.into(),
+                selector.into(),
+                visuals::sidebar().tile_size,
+                selected,
+                t,
+            )
             .tooltip(tooltip(tip))
             .child(content);
 
@@ -451,8 +460,14 @@ impl AgentSidebar {
         let active_machine = self.sessions.read(cx).active_machine();
 
         let flat = self.view.groups_by_path();
-        let (tile_size, mark_size) = self.tile_metrics(GRID_TILE_SIZE, GRID_MARK_SIZE);
-        let add_tile = self.add_computer_tile("agent-sidebar-grid-add", GRID_TILE_SIZE, t, cx);
+        let (tile_size, mark_size) =
+            self.tile_metrics(visuals::sidebar().tile_size, visuals::sidebar().mark_size);
+        let add_tile = self.add_computer_tile(
+            "agent-sidebar-grid-add",
+            visuals::sidebar().tile_size,
+            t,
+            cx,
+        );
 
         let build_grid_tile = |m: &MachineDescriptor| -> AnyElement {
             if m.creating {
@@ -470,7 +485,7 @@ impl AgentSidebar {
                     .tile_frame(
                         SharedString::from(format!("agent-sidebar-grid-machine-{}", m.key)),
                         selector,
-                        GRID_TILE_SIZE,
+                        visuals::sidebar().tile_size,
                         false,
                         t,
                     )
@@ -533,7 +548,7 @@ impl AgentSidebar {
             self.tile_frame(
                 SharedString::from(format!("agent-sidebar-grid-machine-{}", m.key)),
                 selector,
-                GRID_TILE_SIZE,
+                visuals::sidebar().tile_size,
                 selected,
                 t,
             )
@@ -584,12 +599,18 @@ impl AgentSidebar {
                     // the template changes its size.
                     .pl(px((metric::SIDEBAR_ROW_LEFT_GAP
                         + 2.
-                        + GRID_TILE_SIZE / 2.
+                        + visuals::sidebar().tile_size / 2.
                         - tile_size / 2.)
                         .max(4.)))
                     .pr(px(metric::SIDEBAR_ROW_RIGHT_GAP))
-                    .when(flat, |d| d.pt(px(2.)).pb(px(12.)))
-                    .when(!flat, |d| d.pt(px(4.)).pb(px(8.)))
+                    .when(flat, |d| {
+                        d.pt(px(visuals::spacing().micro))
+                            .pb(px(visuals::spacing().section))
+                    })
+                    .when(!flat, |d| {
+                        d.pt(px(visuals::spacing().tight))
+                            .pb(px(visuals::spacing().normal))
+                    })
                     .child(
                         h_flex()
                             .w_full()
@@ -603,12 +624,12 @@ impl AgentSidebar {
             .child(
                 div()
                     .w_full()
-                    .when(flat, |d| d.px(px(14.)))
+                    .when(flat, |d| d.px(px(visuals::spacing().group)))
                     .when(!flat, |d| {
                         d.px(px(
                             metric::SIDEBAR_ROW_LEFT_GAP + metric::SIDEBAR_ROW_CONTENT_LEFT
                         ))
-                        .pb(px(2.))
+                        .pb(px(visuals::spacing().micro))
                     })
                     .child(div().w_full().h(px(1.)).bg(t.sidebar_divider)),
             )
@@ -759,7 +780,7 @@ impl AgentSidebar {
             div()
                 .debug_selector(move || count_sel.clone())
                 .flex_shrink_0()
-                .ml(px(4.))
+                .ml(px(visuals::spacing().tight))
                 .text_size(px(count_size))
                 .text_color(t.ink_tertiary())
                 .child(m.summary.count.to_string())
@@ -811,13 +832,13 @@ impl AgentSidebar {
             .w_full()
             .min_w_0()
             .h(px(header.height_px as f32))
-            .mt(px(4.))
-            .mb(px(2.))
+            .mt(px(visuals::spacing().tight))
+            .mb(px(visuals::spacing().micro))
             .pl(px(header_pl))
             .pr(px(
                 metric::SIDEBAR_ROW_RIGHT_GAP + metric::TREE_ROW_ACTION_INSET
             ))
-            .gap(px(6.))
+            .gap(px(visuals::spacing().inline))
             .items_center()
             .justify_between()
             .child(
@@ -825,7 +846,7 @@ impl AgentSidebar {
                     .flex_1()
                     .min_w_0()
                     .items_center()
-                    .gap(px(2.))
+                    .gap(px(visuals::spacing().micro))
                     .child(
                         div()
                             .id("agent-sidebar-rail-header-inspect")
@@ -855,7 +876,7 @@ impl AgentSidebar {
                         row.child(
                             div()
                                 .flex_none()
-                                .ml(px(4.))
+                                .ml(px(visuals::spacing().tight))
                                 .opacity(if offline { 0.5 } else { 1. })
                                 .child(Icon::new(icon).with_size(px(11.)).color(t.ink_tertiary())),
                         )

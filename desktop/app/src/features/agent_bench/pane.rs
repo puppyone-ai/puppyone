@@ -11,6 +11,7 @@
 //! reports what was dropped where.
 use super::header::window_drag_area;
 use super::*;
+use crate::theme::visuals;
 use crate::ui::agent_brand_mark::{LauncherIdentity, monochrome_mark};
 use crate::ui::components::{Icon, IconButton};
 use gpui_kit::component::Sizable as _;
@@ -51,9 +52,9 @@ fn drag_pill(icon: Option<&str>, title: SharedString, grab: Point<Pixels>, cx: &
         .ml(grab.x - px(18.))
         .mt(grab.y + px(10.))
         .max_w(px(240.))
-        .gap(px(7.))
-        .px(px(9.))
-        .py(px(5.))
+        .gap(px(visuals::spacing().control))
+        .px(px(visuals::spacing().field))
+        .py(px(visuals::spacing().compact))
         .rounded(px(theme::metric::SIDEBAR_ROW_RADIUS))
         .bg(t.panel_raised)
         .shadow(vec![theme::elevation_low(&t)])
@@ -298,7 +299,7 @@ impl AgentBench {
                 } else {
                     8.
                 }))
-                .gap(px(2.))
+                .gap(px(visuals::spacing().micro))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |s, _, _, cx| s.activate_group(group, cx)),
@@ -407,7 +408,7 @@ impl AgentBench {
                         .overflow_hidden()
                         .items_center()
                         .ml(px(if narrow { 12. } else { 24. }))
-                        .gap(px(6.))
+                        .gap(px(visuals::spacing().inline))
                         .text_size(px((theme::ty().left.content - 1.).max(11.)))
                         .font_weight(FontWeight::NORMAL)
                         .text_color(ink.unwrap_or_else(|| theme::location_ink(&t)))
@@ -433,17 +434,19 @@ impl AgentBench {
                         }),
                     )
                 });
-                pane_bar = pane_bar.child(div().pl(px(3.)).child(handle)).child(
-                    title_bar
-                        .debug_selector(move || format!("workbench-pane-name-{group}"))
-                        .flex()
-                        .flex_1()
-                        .min_w_0()
-                        .items_center()
-                        .pl(px(if t.group_by_path { 7. } else { 4. }))
-                        .child(name)
-                        .children(location),
-                );
+                pane_bar = pane_bar
+                    .child(div().pl(px(visuals::spacing().mark)).child(handle))
+                    .child(
+                        title_bar
+                            .debug_selector(move || format!("workbench-pane-name-{group}"))
+                            .flex()
+                            .flex_1()
+                            .min_w_0()
+                            .items_center()
+                            .pl(px(if t.group_by_path { 7. } else { 4. }))
+                            .child(name)
+                            .children(location),
+                    );
             } else {
                 pane_bar = pane_bar.child(
                     title_bar
@@ -496,23 +499,28 @@ impl AgentBench {
                     pane_bar = pane_bar.child(
                         div()
                             .flex_shrink_0()
-                            .when(has_trailing && panes <= 1, |d| d.mr(px(4.)))
+                            .when(has_trailing && panes <= 1, |d| {
+                                d.mr(px(visuals::spacing().tight))
+                            })
                             .child(action),
                     );
                 }
                 if panes > 1 {
                     has_pane_actions = true;
-                    pane_bar =
-                        pane_bar.child(h_flex().flex_shrink_0().items_center().gap(px(1.)).child(
-                            pane_action(
+                    pane_bar = pane_bar.child(
+                        h_flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .gap(px(visuals::spacing().stroke))
+                            .child(pane_action(
                                 group,
                                 PaneAction::Close,
                                 AgentBenchEvent::Close(tab),
                                 None,
                                 action_color,
                                 cx,
-                            ),
-                        ));
+                            )),
+                    );
                 }
             } else {
                 // Quiet persistent controls, right to left: close the pane,
@@ -583,7 +591,7 @@ impl AgentBench {
                     .flex_none()
                     .w(px(1.))
                     .h(px(14.))
-                    .mx(px(6.))
+                    .mx(px(visuals::spacing().inline))
                     .bg(t.shell_divider),
             );
         }

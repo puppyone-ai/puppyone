@@ -3,6 +3,7 @@
 //! item's contribution (`AuxiliaryWorkbenchCloseAdapter.decide`).
 use super::*;
 use crate::localization::{t as tr, tf};
+use crate::theme::visuals;
 use crate::ui::appearance::ActiveAppearance;
 use crate::ui::components::{Icon, SurfaceFrame};
 use gpui_kit::base::h_flex;
@@ -99,15 +100,15 @@ impl AgentBench {
         let header = h_flex()
             .items_center()
             .justify_between()
-            .gap(px(16.))
-            .pt(px(14.))
-            .px(px(16.))
-            .pb(px(6.))
+            .gap(px(visuals::spacing().panel))
+            .pt(px(visuals::spacing().group))
+            .px(px(visuals::spacing().panel))
+            .pb(px(visuals::spacing().inline))
             .child(
                 h_flex()
                     .min_w_0()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(px(visuals::spacing().normal))
                     .child(
                         div()
                             .size(px(18.))
@@ -142,7 +143,7 @@ impl AgentBench {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(6.))
+                    .rounded(px(visuals::corners().button))
                     .text_color(t.subtle)
                     .hover(|s| s.bg(t.active).text_color(t.muted))
                     .on_click(cx.listener(|s, _, window, cx| s.cancel_close(window, cx)))
@@ -154,10 +155,10 @@ impl AgentBench {
                     ),
             );
         let body = div()
-            .pt(px(6.))
-            .pr(px(16.))
-            .pb(px(16.))
-            .pl(px(42.))
+            .pt(px(visuals::spacing().inline))
+            .pr(px(visuals::spacing().panel))
+            .pb(px(visuals::spacing().panel))
+            .pl(px(visuals::spacing().anchor))
             .text_color(t.subtle)
             .text_size(px(m.right.meta))
             .line_height(px(m.right.meta_line_height))
@@ -178,14 +179,14 @@ impl AgentBench {
                 .id(id)
                 .debug_selector(move || id.into())
                 .h(px(theme::control_compact()))
-                .px(px(10.))
+                .px(px(visuals::spacing().content))
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(6.))
+                .rounded(px(visuals::corners().button))
                 .border_1()
                 .text_size(px(m.right.meta))
-                .line_height(px(17.))
+                .line_height(px(visuals::lines().compact))
                 .font_weight(FontWeight::MEDIUM)
         };
         // Neutral: `.po-button--neutral` is overridden in the features layer,
@@ -219,9 +220,9 @@ impl AgentBench {
         let footer = h_flex()
             .justify_end()
             .items_center()
-            .gap(px(6.))
-            .px(px(16.))
-            .pb(px(14.))
+            .gap(px(visuals::spacing().inline))
+            .px(px(visuals::spacing().panel))
+            .pb(px(visuals::spacing().group))
             // The footer's own `--po-overlay` fill equals the surface; GPUI
             // clips children to the rect, not the 10px corners, so it is not
             // repainted here.

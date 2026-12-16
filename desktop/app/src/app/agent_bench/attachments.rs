@@ -5,9 +5,13 @@ use super::state::{StagedAttachment, StagedAttachmentKind, same_root, workspace_
 use super::*;
 use crate::agent::contract::reference_input::classify_agent_attachment;
 use crate::agent::contract::session_port::{AttachmentKind, InlineAttachment, MachineCapabilities};
-use crate::features::chat_session::{AgentTheme, SeededAttachment, SeededPromptSegment, SeededSubmission, attachment_thumbnail, mention_chip, mime_for};
+use crate::features::chat_session::{
+    AgentTheme, SeededAttachment, SeededPromptSegment, SeededSubmission, attachment_thumbnail,
+    mention_chip, mime_for,
+};
 use crate::localization::{Arg, t as tr, tf};
 use crate::theme;
+use crate::theme::visuals;
 use crate::ui::appearance::ActiveAppearance;
 use crate::ui::components::{Icon, tooltip};
 use crate::ui::form_input::{PastedFiles, TokenRenderer};
@@ -53,7 +57,11 @@ fn visual_image_source(
     let id = attachment.id.as_str();
     let picture = match &attachment.kind {
         StagedAttachmentKind::PastedImage { mime, bytes, .. } => {
-            let hint = if attachment.display_name.to_ascii_lowercase().ends_with(".svg") {
+            let hint = if attachment
+                .display_name
+                .to_ascii_lowercase()
+                .ends_with(".svg")
+            {
                 attachment.display_name.as_str()
             } else {
                 mime.as_str()
@@ -767,10 +775,10 @@ impl AgentBenchLauncher {
             .min_w_0()
             .flex_wrap()
             .items_start()
-            .gap(px(10.))
-            .pt(px(10.))
-            .pb(px(2.))
-            .px(px(14.));
+            .gap(px(visuals::spacing().content))
+            .pt(px(visuals::spacing().content))
+            .pb(px(visuals::spacing().micro))
+            .px(px(visuals::spacing().group));
 
         for attachment in images {
             let id = attachment.id.clone();
@@ -794,7 +802,7 @@ impl AgentBenchLauncher {
                     .relative()
                     .size(px(CARD))
                     .flex_shrink_0()
-                    .rounded(px(6.))
+                    .rounded(px(visuals::corners().button))
                     .border_1()
                     .border_color(a.border_subtle)
                     .bg(a.row_hover)
@@ -802,7 +810,7 @@ impl AgentBenchLauncher {
                     .child(
                         div()
                             .size_full()
-                            .rounded(px(5.))
+                            .rounded(px(visuals::corners().control))
                             .overflow_hidden()
                             .flex()
                             .items_center()

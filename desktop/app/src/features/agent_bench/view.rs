@@ -1,6 +1,7 @@
 //! `AuxiliaryWorkbenchPanel`: groups and their splits, the launcher or item
 //! each shows, drag and split previews, and the creation-failure notice.
 use super::*;
+use crate::theme::visuals;
 
 /// Which outer edges of the AgentBench a leaf group touches.
 #[derive(Clone, Copy, Default)]
@@ -499,7 +500,7 @@ impl Render for AgentBench {
         let tree = self.project().map(|p| p.layout.tree.clone());
         let content = if loading {
             div()
-                .p(px(20.))
+                .p(px(visuals::spacing().wide))
                 .child(crate::localization::t("workspace.restoring.message"))
                 .into_any_element()
         } else if let Some(tree) = tree {
@@ -514,7 +515,7 @@ impl Render for AgentBench {
             )
         } else {
             div()
-                .p(px(24.))
+                .p(px(visuals::spacing().outer))
                 .text_color(t.muted)
                 .child(crate::localization::t("agent.launcher.title"))
                 .into_any_element()
@@ -575,7 +576,12 @@ impl Render for AgentBench {
                 v_flex()
                     .size_full()
                     .when_some(error, |d, e| {
-                        d.child(div().p(px(8.)).text_color(t.focus).child(e))
+                        d.child(
+                            div()
+                                .p(px(visuals::spacing().normal))
+                                .text_color(t.focus)
+                                .child(e),
+                        )
                     })
                     .child(div().flex_1().min_h_0().child(content)),
             )

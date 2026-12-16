@@ -26,7 +26,9 @@ mod template;
 mod view;
 #[cfg(test)]
 pub use header::WINDOW_MOVES;
-pub use host::{AgentBenchHost, AgentBenchView, CreationRetry, LauncherContext, PaneLocation, PendingCard};
+pub use host::{
+    AgentBenchHost, AgentBenchView, CreationRetry, LauncherContext, PaneLocation, PendingCard,
+};
 pub use item::{
     AgentBenchItem, CardActivity, CloseCopy, CloseDecision, ItemKind, ItemSnapshot, ItemStatus,
 };
@@ -39,6 +41,7 @@ pub use store::GlobalTab;
 
 use crate::platform::ui_state_store::{self, ResultEvent};
 use crate::theme;
+use crate::theme::visuals;
 use crate::ui::{
     appearance::ActiveAppearance,
     components::{Button, ButtonVariant, ResizeHandle},
@@ -141,8 +144,8 @@ impl Render for DragTab {
             .ml(self.grab.x - px(18.))
             .mt(self.grab.y + px(12.))
             .max_w(px(220.))
-            .px(px(10.))
-            .py(px(6.))
+            .px(px(visuals::spacing().content))
+            .py(px(visuals::spacing().inline))
             .rounded(px(theme::metric::TOOLBAR_ACTION_RADIUS))
             .border_1()
             .border_color(theme::alpha(t.border, 0.8))

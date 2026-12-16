@@ -1,6 +1,7 @@
 //! One interpreter for validated layout data. Native controls retain their
 //! entity identities, live state, accessibility labels and event handlers.
 use super::*;
+use crate::theme::visuals;
 use po_ui_templates::sidebar::{Kind, Node, Rows, Source};
 
 impl AgentSidebar {
@@ -87,9 +88,9 @@ impl AgentSidebar {
                     Kind::MachineHeader | Kind::NewChatRow | Kind::SearchBox
                 ),
                 |d| {
-                    d.mx(px(10.))
-                        .mb(px(5.))
-                        .rounded(px(12.))
+                    d.mx(px(visuals::spacing().content))
+                        .mb(px(visuals::spacing().compact))
+                        .rounded(px(visuals::corners().dialog))
                         .border_1()
                         .border_color(theme::alpha(t.text, 0.16))
                 },

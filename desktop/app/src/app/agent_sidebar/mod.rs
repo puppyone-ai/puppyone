@@ -19,6 +19,7 @@ use super::agent_bench::CloudConnectionState;
 use super::fill;
 use super::sessions::{Card, CardPlacement, Machine, Mark, PaneDrop, Place, Sessions, Space};
 use super::user_account::{self, UserAccountState};
+use crate::theme::visuals;
 use crate::{
     features::{
         agent_bench::{CardDrag, Id, PaneDrag},
@@ -295,7 +296,8 @@ impl AgentSidebar {
         crate::features::cloud::account::observe(window, cx, |s, _, cx| {
             if !matches!(user_account::state(cx), UserAccountState::SignedIn { .. }) {
                 s.account_menu_open = false;
-                crate::features::cloud::global_chat_sessions(cx).update(cx, |idx, cx| idx.clear(cx));
+                crate::features::cloud::global_chat_sessions(cx)
+                    .update(cx, |idx, cx| idx.clear(cx));
             } else {
                 s.ensure_cloud_loaded(cx);
             }
@@ -879,7 +881,9 @@ impl AgentSidebar {
         }
         // Expand automatically when viewing this remote computer or when it has sessions.
         matches!(s.active_machine(), Machine::Remote(ref d) if d.eq_ignore_ascii_case(device_id))
-            || !Self::machine_summary(s, &Machine::remote(device_id)).count.eq(&0)
+            || !Self::machine_summary(s, &Machine::remote(device_id))
+                .count
+                .eq(&0)
     }
 
     fn toggle_remote_device_folded(
@@ -978,8 +982,12 @@ impl AgentSidebar {
             .w_full()
             .flex_shrink_0()
             .px(px(metric::SIDEBAR_ROW_LEFT_GAP))
-            .py(px(6.))
-            .when(compact_footer, |d| d.h(px(52.)).px(px(8.)).justify_center())
+            .py(px(visuals::spacing().inline))
+            .when(compact_footer, |d| {
+                d.h(px(52.))
+                    .px(px(visuals::spacing().normal))
+                    .justify_center()
+            })
             .when(!compact_footer, |d| d.child(settings))
             .children(self.render_account_control(account, t, cx))
             .into_any_element()
@@ -1038,8 +1046,8 @@ impl AgentSidebar {
                     .open(self.account_menu_open)
                     .when(grouped, |button| {
                         button
-                            .pl(px(8.))
-                            .gap(px(8.))
+                            .pl(px(visuals::spacing().normal))
+                            .gap(px(visuals::spacing().normal))
                             .text_size(px(theme::ty().left.content - 0.5))
                             .text_color(t.sidebar_text)
                     })
@@ -1363,25 +1371,23 @@ impl AgentSidebar {
                             }),
                     );
                 }
-                menu = menu
-                    .separator()
-                    .item(
-                        MenuItem::new(tr("puppytwo.computer.customize"))
-                            .selector("agent-sidebar-customize-computer")
-                            .icon("sliders-horizontal")
-                            .on_click(move |window, cx| {
-                                let _ = weak_customize.update(cx, |s, cx| {
-                                    s.begin_customize(
-                                        "local".into(),
-                                        default_name.clone(),
-                                        identity.clone(),
-                                        at,
-                                        window,
-                                        cx,
-                                    );
-                                });
-                            }),
-                    );
+                menu = menu.separator().item(
+                    MenuItem::new(tr("puppytwo.computer.customize"))
+                        .selector("agent-sidebar-customize-computer")
+                        .icon("sliders-horizontal")
+                        .on_click(move |window, cx| {
+                            let _ = weak_customize.update(cx, |s, cx| {
+                                s.begin_customize(
+                                    "local".into(),
+                                    default_name.clone(),
+                                    identity.clone(),
+                                    at,
+                                    window,
+                                    cx,
+                                );
+                            });
+                        }),
+                );
             }
             MenuTarget::RemoteMachine(device_id) => {
                 let muted = crate::features::hosts::read_status_feed(cx)
@@ -1657,7 +1663,10 @@ impl Render for AgentSidebar {
             }
             if !std::sync::Arc::ptr_eq(&self.view, &next) {
                 if let Some(old) = &self.view.artwork
-                    && !next.artwork.as_ref().is_some_and(|art| std::sync::Arc::ptr_eq(art, old))
+                    && !next
+                        .artwork
+                        .as_ref()
+                        .is_some_and(|art| std::sync::Arc::ptr_eq(art, old))
                 {
                     let _ = window.drop_image(old.image.clone());
                 }
@@ -1726,7 +1735,13 @@ impl Render for AgentSidebar {
             .debug_selector(|| "agent-sidebar".into())
             .relative()
             .size_full()
-            .bg(self.view.layout.paint.background.map(rgba).unwrap_or(t.sidebar))
+            .bg(self
+                .view
+                .layout
+                .paint
+                .background
+                .map(rgba)
+                .unwrap_or(t.sidebar))
             .text_color(t.sidebar_text)
             .children(self.render_wallpaper())
             .children(body)
@@ -1741,7 +1756,10 @@ impl Render for AgentSidebar {
 fn add_to_chat_item(project: String, weak: WeakEntity<AgentSidebar>, cx: &App) -> MenuItem {
     let platforms = crate::features::cloud::read_global_chat_sessions(cx)
         .map(|index| {
-            index.platforms().iter().copied()
+            index
+                .platforms()
+                .iter()
+                .copied()
                 .filter(|p| *p != crate::workspace::cloud::chat_apps::Platform::Slack)
                 .collect::<Vec<_>>()
         })

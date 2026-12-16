@@ -5517,8 +5517,8 @@ fn selected_computer_keeps_home_chats_and_flat_path_and_saved_groups(cx: &mut Te
     assert!(cx.debug_bounds("agent-sidebar-heading-rail-chats-local").is_none());
     assert!(cx.debug_bounds("agent-sidebar-machine-scope").is_none());
 
-    // A workbench without its own sidebar inherits the compact grid. Switching
-    // back restores Default's grouping without moving any saved sessions.
+    // A missing or sparse style inherits the same Default grid in both
+    // directions. A style switch alone must not move any saved sessions.
     let switch = |cx: &mut VisualTestContext, choice: Option<&str>| {
         view.update(cx, |s, cx| {
             s.prefs.store.update(cx, |p, cx| {
@@ -5549,9 +5549,9 @@ fn selected_computer_keeps_home_chats_and_flat_path_and_saved_groups(cx: &mut Te
     };
     default_grid(cx);
     switch(cx, Some("custom"));
-    assert_eq!((tile(cx), width(cx), crate::theme::ty().left.content), (px(32.), 320., 13.));
-    assert!(cx.debug_bounds(path_key).is_none());
-    assert!(cx.debug_bounds("agent-sidebar-heading-rail-chats-local").is_some());
+    default_grid(cx);
+    assert!(cx.debug_bounds(path_key).is_some());
+    assert!(cx.debug_bounds("agent-sidebar-heading-rail-chats-local").is_none());
     switch(cx, None);
     default_grid(cx);
     assert!(cx.debug_bounds(path_key).is_some());

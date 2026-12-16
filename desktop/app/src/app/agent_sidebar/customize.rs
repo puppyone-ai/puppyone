@@ -3,6 +3,7 @@
 //! Changes apply immediately to the sidebar and persist in `Sessions::Library`.
 use super::*;
 use crate::app::command::Escape;
+use crate::theme::visuals;
 use crate::ui::components::{
     COMPUTER_COLORS, ComputerBanner, ComputerIdentity, ComputerMark, ComputerShape, SurfaceFrame,
     tooltip,
@@ -164,9 +165,9 @@ impl AgentSidebar {
         let tile_selected = t.selected;
 
         // Compact 6×2 Hall-of-Fame unified flat shape grid (`v1.html` Direction B).
-        let mut shape_rows = v_flex().w_full().gap(px(5.));
+        let mut shape_rows = v_flex().w_full().gap(px(visuals::spacing().compact));
         for chunk in ComputerShape::ALL.chunks(6) {
-            let mut row = h_flex().w_full().gap(px(5.));
+            let mut row = h_flex().w_full().gap(px(visuals::spacing().compact));
             for &shape in chunk {
                 let selected = shape == current_shape;
                 let border_color = if selected {
@@ -176,14 +177,11 @@ impl AgentSidebar {
                 };
                 row = row.child(
                     div()
-                        .id(SharedString::from(format!(
-                            "computer-shape-{}",
-                            shape.id()
-                        )))
+                        .id(SharedString::from(format!("computer-shape-{}", shape.id())))
                         .debug_selector(move || format!("computer-shape-{}", shape.id()))
                         .flex_1()
                         .h(px(34.))
-                        .rounded(px(7.))
+                        .rounded(px(visuals::corners().field))
                         .bg(if selected { tile_selected } else { tile_bg })
                         .border(px(if selected { 1.5 } else { 1. }))
                         .border_color(border_color)
@@ -191,9 +189,7 @@ impl AgentSidebar {
                         .items_center()
                         .justify_center()
                         .cursor(theme::clickable_cursor())
-                        .hover(move |s| {
-                            s.bg(if selected { tile_selected } else { tile_hover })
-                        })
+                        .hover(move |s| s.bg(if selected { tile_selected } else { tile_hover }))
                         .tooltip(tooltip(tr(shape.label_key())))
                         .on_click(cx.listener(move |s, _, _, cx| {
                             s.set_customize_shape(shape, cx);
@@ -209,7 +205,10 @@ impl AgentSidebar {
         }
 
         // 8 color swatches matching `v2.html`.
-        let mut swatches = h_flex().w_full().gap(px(8.)).items_center();
+        let mut swatches = h_flex()
+            .w_full()
+            .gap(px(visuals::spacing().normal))
+            .items_center();
         for (idx, &hex) in COMPUTER_COLORS.iter().enumerate() {
             let selected = hex == current_color;
             let ring_color = if selected {
@@ -223,7 +222,7 @@ impl AgentSidebar {
                     .debug_selector(move || format!("computer-color-{idx}"))
                     .size(px(26.))
                     .rounded_full()
-                    .p(px(2.))
+                    .p(px(visuals::spacing().micro))
                     .border(px(1.5))
                     .border_color(ring_color)
                     .flex()
@@ -260,9 +259,9 @@ impl AgentSidebar {
             Some(LiveryFamily::Crackle),
             Some(LiveryFamily::Signal),
         ];
-        let mut livery_rows = v_flex().w_full().gap(px(6.));
+        let mut livery_rows = v_flex().w_full().gap(px(visuals::spacing().inline));
         for chunk in banner_options.chunks(4) {
-            let mut row = h_flex().w_full().gap(px(6.));
+            let mut row = h_flex().w_full().gap(px(visuals::spacing().inline));
             for &opt in chunk {
                 let (id, sel, label, selected, target, swatch_inner): (
                     SharedString,
@@ -281,7 +280,7 @@ impl AgentSidebar {
                         div()
                             .w_full()
                             .h(px(24.))
-                            .rounded(px(5.))
+                            .rounded(px(visuals::corners().control))
                             .bg(neutral_tile_bg)
                             .into_any_element(),
                     ),
@@ -300,7 +299,7 @@ impl AgentSidebar {
                             div()
                                 .w_full()
                                 .h(px(24.))
-                                .rounded(px(5.))
+                                .rounded(px(visuals::corners().control))
                                 .overflow_hidden()
                                 .child(
                                     LiverySurface::new(LiverySpec {
@@ -325,7 +324,7 @@ impl AgentSidebar {
                         .debug_selector(move || sel.to_string())
                         .flex_1()
                         .min_w_0()
-                        .gap(px(3.))
+                        .gap(px(visuals::spacing().mark))
                         .items_center()
                         .cursor(theme::clickable_cursor())
                         .on_click(cx.listener(move |s, _, _, cx| {
@@ -334,8 +333,8 @@ impl AgentSidebar {
                         .child(
                             div()
                                 .w_full()
-                                .p(px(2.))
-                                .rounded(px(7.))
+                                .p(px(visuals::spacing().micro))
+                                .rounded(px(visuals::corners().field))
                                 .border(px(1.5))
                                 .border_color(ring_color)
                                 .when(!selected, |d| d.hover(move |s| s.border_color(hover_ring)))
@@ -345,8 +344,8 @@ impl AgentSidebar {
                             div()
                                 .max_w_full()
                                 .truncate()
-                                .text_size(px(10.))
-                                .line_height(px(12.))
+                                .text_size(px(visuals::labels().micro))
+                                .line_height(px(visuals::lines().meta))
                                 .font_weight(if selected {
                                     FontWeight::MEDIUM
                                 } else {
@@ -369,13 +368,13 @@ impl AgentSidebar {
                 .id("computer-livery-reroll")
                 .debug_selector(|| "computer-livery-reroll".into())
                 .h(px(20.))
-                .px(px(6.))
-                .gap(px(4.))
+                .px(px(visuals::spacing().inline))
+                .gap(px(visuals::spacing().tight))
                 .items_center()
-                .rounded(px(5.))
+                .rounded(px(visuals::corners().control))
                 .border_1()
                 .border_color(t.border_subtle)
-                .text_size(px(10.5))
+                .text_size(px(visuals::labels().detail))
                 .text_color(t.muted)
                 .cursor(theme::clickable_cursor())
                 .hover(move |s| s.bg(t.hover).text_color(t.text))
@@ -396,7 +395,7 @@ impl AgentSidebar {
             .debug_selector(|| "agent-sidebar-customize-sheet".into())
             .radius(12.)
             .w(px(292.))
-            .p(px(14.))
+            .p(px(visuals::spacing().group))
             .absorb_mouse_down()
             .track_focus(&sheet.focus)
             .on_action(cx.listener(|s, _: &Escape, _, cx| {
@@ -410,11 +409,11 @@ impl AgentSidebar {
             .child(
                 v_flex()
                     .w_full()
-                    .gap(px(12.))
+                    .gap(px(visuals::spacing().section))
                     .child(
                         h_flex()
                             .w_full()
-                            .gap(px(12.))
+                            .gap(px(visuals::spacing().section))
                             .items_center()
                             .child(
                                 ComputerMark::from_identity(&sheet.identity)
@@ -426,7 +425,7 @@ impl AgentSidebar {
                     .child(
                         v_flex()
                             .w_full()
-                            .gap(px(6.))
+                            .gap(px(visuals::spacing().inline))
                             .child(
                                 div()
                                     .text_size(px(theme::ty().left.meta))
@@ -438,7 +437,7 @@ impl AgentSidebar {
                     .child(
                         v_flex()
                             .w_full()
-                            .gap(px(6.))
+                            .gap(px(visuals::spacing().inline))
                             .child(
                                 div()
                                     .text_size(px(theme::ty().left.meta))
@@ -450,18 +449,18 @@ impl AgentSidebar {
                     .child(
                         v_flex()
                             .w_full()
-                            .gap(px(6.))
+                            .gap(px(visuals::spacing().inline))
                             .child(
                                 h_flex()
                                     .w_full()
                                     .items_center()
                                     .justify_between()
-                                    .gap(px(6.))
+                                    .gap(px(visuals::spacing().inline))
                                     .child(
                                         h_flex()
                                             .min_w_0()
                                             .items_center()
-                                            .gap(px(6.))
+                                            .gap(px(visuals::spacing().inline))
                                             .child(
                                                 div()
                                                     .text_size(px(theme::ty().left.meta))
@@ -471,7 +470,7 @@ impl AgentSidebar {
                                             .children(active_livery.map(|spec| {
                                                 div()
                                                     .font_family(theme::mono())
-                                                    .text_size(px(10.5))
+                                                    .text_size(px(visuals::labels().detail))
                                                     .text_color(t.subtle)
                                                     .child(format_livery_serial(spec.seed))
                                             })),
