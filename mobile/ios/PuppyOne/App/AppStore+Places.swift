@@ -1,0 +1,34 @@
+import Foundation
+
+/// Where the person is: the computer they were in last time, and what waits for them on the others.
+extension AppStore {
+    /// The app opens where the person left off: inside the computer they were in (Home one Back away), or Home.
+    /// Once per launch, the first time the computers are ready, and only if nothing has navigated yet. It lands
+    /// on the computer's chats: opening the app never opens a Files or Screen that would wake it.
+    func restorePlace() {
+        guard !navigator.restoredPlace, signedIn, loadState == .ready else { return }
+        navigator.restoredPlace = true
+        guard navigator.path.isEmpty, let cid = preferences.lastComputer else { return }
+        if directory.computer(cid) != nil {
+            navigator.openComputer(cid)
+        } else {
+            preferences.lastComputer = nil
+        }
+    }
+
+    /// Kept as the person moves, so the next launch can come back here.
+    func rememberPlace() {
+        guard signedIn else { return }
+        preferences.lastComputer = navigator.currentComputer
+    }
+
+    /// Every chat waiting for the person, newest first (Home lists them on top).
+    var asks: [ChatModel] {
+        directory.allChats.filter { $0.st == .approval }
+    }
+
+    /// How many chats wait for the person on computers other than `cid` (beside Back on a computer's page).
+    func asks(otherThan cid: String) -> Int {
+        directory.allChats.reduce(0) { $0 + ($1.st == .approval && $1.c != cid ? 1 : 0) }
+    }
+}

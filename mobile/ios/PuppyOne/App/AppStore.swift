@@ -346,6 +346,7 @@ final class AppStore: BackendSink {
         screens.values.forEach { $0.close() }
         screens = [:]
         navigator.reset()
+        preferences.lastComputer = nil
         directory.reset()
         LiveActivities.sync(self)
         user = UserInfo(name: "", email: "")
@@ -363,6 +364,7 @@ final class AppStore: BackendSink {
         directory.updateComputers(next, spaces: spaces) { [weak self] id in
             self?.canDecide(id) ?? false
         }
+        restorePlace()
     }
 
     func backendDidUpdateSessions(computerId cid: String, sessions rows: [SessionInfo]) {

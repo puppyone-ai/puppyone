@@ -1,52 +1,56 @@
 import SwiftUI
 
-/// Explore › Screen (cloud computers only): the computer's screen as a picture on the page, who is using it
-/// and on what, then Take Over and full screen. Asleep, the screen is dark with a breathing light.
-struct ExploreScreen: View {
+/// A computer's Screen tab (cloud computers only): the screen as a picture on the page, who is using it and on
+/// what, then Take Over and full screen. The stream opens only while this tab shows. Asleep, the screen is dark
+/// with a breathing light.
+struct ComputerScreen: View {
     @Environment(AppStore.self) private var store
     var c: Computer
-    /// Only a page on (or sliding onto) the screen opens the stream.
-    var near: Bool
+    /// The Agent the last word from the box went to.
+    var sentTo: String?
     @State private var full = false
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 0) {
-                // Core's screen service owns its own wake/retry controls. A
-                // directory observation is not permission to fake a wake.
-                if store.capabilities.liveScreen {
-                    live
-                } else if c.status == .asleep {
-                    asleep
-                } else if !c.status.isUp {
-                    starting
-                } else {
-                    live
-                }
+        VStack(spacing: 0) {
+            // Core's screen service owns its own wake/retry controls. A
+            // directory observation is not permission to fake a wake.
+            if store.capabilities.liveScreen {
+                live
+            } else if c.status == .asleep {
+                asleep
+            } else if !c.status.isUp {
+                starting
+            } else {
+                live
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
         }
-        .scrollIndicators(.hidden)
+        .padding(.horizontal, 16)
+        .padding(.top, 10)
         .fullScreenCover(isPresented: $full) { FullScreenView(cid: c.id) }
     }
 
     private var live: some View {
         let mine = store.navigator.tookOver.contains(c.id)
         return VStack(spacing: 12) {
-            Group {
-                if near { ScreenWithControl(cid: c.id, radius: 10) } else { Color.black.aspectRatio(16 / 10, contentMode: .fit) }
-            }
-            .modifier(ShotFrame())
-            .padding(.bottom, 12)
+            ScreenWithControl(cid: c.id, radius: 20)
+                .modifier(ShotFrame())
+                .padding(.bottom, 2)
             using
+            if let sentTo {
+                Label("Sent to \(sentTo)", systemImage: "checkmark.circle.fill")
+                    .font(PO.note).foregroundStyle(PO.muted)
+                    .labelStyle(SentLabel())
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 6)
+                    .transition(.opacity)
+                    .accessibilityIdentifier("screen-sent")
+            }
             HStack(spacing: 10) {
                 Button(mine ? "Give Back" : "Take Over") { store.navigator.toggleTakeOver(c.id) }
                     .buttonStyle(InkButtonStyle(height: 50))
                 Button { full = true } label: {
                     Image(systemName: "arrow.up.left.and.arrow.down.right").font(.system(size: 16, weight: .medium))
                 }
-                .buttonStyle(QuietButtonStyle(height: 50, radius: 12, wide: true))
+                .buttonStyle(QuietButtonStyle(height: 50, wide: true))
                 .frame(width: 50)
                 .accessibilityLabel("Full Screen")
             }
@@ -57,23 +61,27 @@ struct ExploreScreen: View {
         }
     }
 
-    /// The chat whose Agent is on the computer now; tap to open it.
+    /// The chat whose Agent is on the computer now (two lines: what, and who is on it); tap to open it.
     @ViewBuilder private var using: some View {
         if let ch = store.directory.chats(on: c.id).first(where: { $0.st == .working || $0.st == .approval }) {
             NavigationLink(value: Route.chat(ch.id)) {
                 HStack(spacing: 12) {
-                    AgentMark(kind: ch.agent, size: 20)
-                    Text(ch.t).foregroundStyle(PO.ink).lineLimit(1)
+                    AgentMark(kind: ch.agent, size: 22)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(ch.t).font(PO.text.weight(.semibold)).foregroundStyle(PO.ink).lineLimit(1)
+                        Text(ch.st == .working ? "\(ch.agent.name) is using it" : "\(ch.agent.name) needs you")
+                            .font(PO.note).foregroundStyle(ch.st == .working ? PO.subtle : PO.amber).lineLimit(1)
+                    }
                     Spacer(minLength: 8)
                     if ch.st == .working { Ring() } else { WaitingDot() }
                     Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(PO.subtle)
-                        .padding(.leading, 4)
+                        .padding(.leading, 2)
                 }
-                .font(PO.text)
                 .padding(.horizontal, 14)
-                .frame(height: 52)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(PO.control))
-                .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .frame(minHeight: 60)
+                .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(PO.surface))
+                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(PO.edge, lineWidth: 1))
+                .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             }
             .buttonStyle(.plain)
         } else {
@@ -101,13 +109,22 @@ struct ExploreScreen: View {
     }
 }
 
-/// The screen as a picture on the page: small corners, a hairline and a soft shadow.
+/// The screen as a picture on the page: large corners and a 1 pt edge (v6: no shadow on black).
 private struct ShotFrame: ViewModifier {
     func body(content: Content) -> some View {
         content
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(PO.line, lineWidth: 1))
-            .shadow(color: .black.opacity(0.16), radius: 18, y: 12)
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(PO.edge, lineWidth: 1))
+    }
+}
+
+/// "Sent to …" after a word from the box: a green check, then the words.
+private struct SentLabel: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 8) {
+            configuration.icon.foregroundStyle(PO.ok)
+            configuration.title
+        }
     }
 }
 

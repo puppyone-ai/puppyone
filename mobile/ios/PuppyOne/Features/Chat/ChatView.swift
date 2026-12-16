@@ -223,8 +223,11 @@ struct ChatView: View {
                 Button { store.navigator.path.append(.terminal(c.id, ch.f)) } label: { Label("Open Terminal", systemImage: "apple.terminal") }
             }
             Button {
-                if ch.f == nil { store.navigator.computerTab[c.id] = .files }
-                store.navigator.path.append(ch.f.map { .folder(c.id, $0.split(separator: "/").map(String.init)) } ?? .computerDetails(c.id))
+                if let folder = ch.f {
+                    store.navigator.path.append(.folder(c.id, folder.split(separator: "/").map(String.init)))
+                } else {
+                    store.navigator.openComputer(c.id, tab: .files)
+                }
             } label: { Label("Show in Files", systemImage: "folder") }
             if c.isCloud {
                 Button { withAnimation(.spring(duration: 0.45)) { store.navigator.islandExpanded = true } } label: { Label("Show Screen", systemImage: "display") }

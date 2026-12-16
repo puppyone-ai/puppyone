@@ -3,7 +3,7 @@ import SwiftUI
 
 extension RootView {
     /// `-PuppyOneOpen comp:todo,chat:c2` walks into those pages at launch (screenshots without tapping).
-    /// Steps: `comp:` (`comp:+new` is the page past the last computer), `chat:`, `files:`, `screen:`, `settings:`,
+    /// Steps: `comp:` (its chats; `comp:+new` is a new cloud computer), `chat:`, `files:`, `screen:` (that tab), `settings:`,
     /// `history:`, `file:<cid>/<path>`, `folder:<cid>/<path>`, `diff:<cid>/<path>`, `new:` (a new chat on that computer).
     func openFromLaunchArguments() async {
         let args = ProcessInfo.processInfo.arguments
@@ -14,13 +14,17 @@ extension RootView {
             guard kv.count == 2 else { continue }
             switch kv[0] {
             case "comp":
-                store.navigator.path.append(.computer(kv[1]))
+                if kv[1] == ComputerSwitcher.newComputer {
+                    store.navigator.path.append(.newComputer)
+                } else {
+                    store.navigator.openComputer(kv[1])
+                }
             case "chat":
                 store.navigator.path.append(.chat(kv[1]))
             case "files":
-                store.navigator.openComputerDetails(kv[1], tab: .files)
+                store.navigator.openComputer(kv[1], tab: .files)
             case "screen":
-                store.navigator.openComputerDetails(kv[1], tab: .screen)
+                store.navigator.openComputer(kv[1], tab: .screen)
             case "settings":
                 store.navigator.path.append(.computerSettings(kv[1]))
             case "history":
