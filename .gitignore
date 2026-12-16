@@ -51,6 +51,7 @@ yarn-error.log*
 /vendor/*
 !/vendor/gpui-base/
 !/vendor/russh/
+!/vendor/puppyone-stream/
 !/vendor/vt100/
 !/vendor/gpui-pre-scheduler/
 !/vendor/gpui-pre/
