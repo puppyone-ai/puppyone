@@ -482,15 +482,16 @@ impl CloudScreen {
         if self.personal.is_some() && matches!(cmd, ScreenCommand::Resize { .. }) {
             return;
         }
-        if let Some(tx) = &self.command_tx {
-            if tx.try_send(cmd).is_err() && self.personal.is_some() {
-                // Losing a key-up or release under backpressure could leave
-                // the remote user with a stuck key. End the lease instead.
-                if let Some(cancel) = &self.stream_cancel {
-                    cancel.cancel()
-                }
-                tx.close();
+        let Some(tx) = &self.command_tx else {
+            return;
+        };
+        if tx.try_send(cmd).is_err() && self.personal.is_some() {
+            // Losing a key-up or release under backpressure could leave
+            // the remote user with a stuck key. End the lease instead.
+            if let Some(cancel) = &self.stream_cancel {
+                cancel.cancel()
             }
+            tx.close();
         }
     }
 
