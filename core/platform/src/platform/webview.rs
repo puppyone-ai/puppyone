@@ -351,6 +351,34 @@ pub struct PreparedContent {
     live: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 impl Content {
+    /// Remote documents have no project root, package assets or native message bridge.
+    pub fn live_url(url: String) -> Self {
+        Self {
+            root: None,
+            source: None,
+            entry: Entry::LiveUrl(url),
+            max_bytes: 0,
+            assets: Vec::new(),
+            ipc: None,
+            policy: None,
+            frames: None,
+            disk_assets: None,
+            locked: false,
+        }
+    }
+
+    /// Restrict navigation to the HTTPS origin the user explicitly opened.
+    /// This is a document navigation policy, not a filter on CDN subresources.
+    pub fn same_origin_page(url: &url::Url) -> Self {
+        let frames = Frames::default();
+        frames.allow(url.as_str());
+        Self {
+            locked: true,
+            frames: Some(frames),
+            ..Self::live_url(url.to_string())
+        }
+    }
+
     pub fn prepare(self) -> PreparedContent {
         let local_root = self
             .root
