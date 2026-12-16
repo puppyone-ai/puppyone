@@ -367,18 +367,28 @@ impl Computer {
             return Readiness::Preparing;
         }
         if self.signed_out.contains(agent) {
+            if self.agent_list.as_ref().is_some_and(|rows| {
+                !rows.iter().any(|row| row.id == agent && row.can_sign_in)
+            }) {
+                return Readiness::Failed(crate::localization::t("hosts.agent.chooseAgain").into());
+            }
             return Readiness::NeedsSignIn;
         }
         if let Some(rows) = &self.agent_list
             && matches!(self.state, ComputerState::Reached(_))
         {
-            return match rows
-                .iter()
-                .find(|row| row.id == agent)
-                .map(|row| row.availability)
-            {
-                Some(AgentAvailability::Ready) if self.offered(agent).is_some() => Readiness::Ready,
-                Some(AgentAvailability::SignInRequired) => Readiness::NeedsSignIn,
+            return match rows.iter().find(|row| row.id == agent) {
+                Some(row)
+                    if row.availability == AgentAvailability::Ready
+                        && self.offered(agent).is_some() =>
+                {
+                    Readiness::Ready
+                }
+                Some(row)
+                    if row.availability == AgentAvailability::SignInRequired && row.can_sign_in =>
+                {
+                    Readiness::NeedsSignIn
+                }
                 _ => Readiness::Failed(crate::localization::t("hosts.agent.chooseAgain").into()),
             };
         }
@@ -717,6 +727,11 @@ impl ComputerAgents {
             return None;
         };
         let agent = entry.sign_in_requested.take()?;
+        if let Some(rows) = &entry.agent_list
+            && !rows.iter().any(|row| row.id == agent && row.can_sign_in)
+        {
+            return None;
+        }
         entry.signing_in = Some(agent.clone());
         Some(SignIn {
             project: project_id.to_owned(),

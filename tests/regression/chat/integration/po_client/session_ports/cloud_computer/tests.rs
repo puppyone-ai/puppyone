@@ -1109,6 +1109,10 @@ fn reached_catalog_is_scoped_by_machine_and_path_and_keeps_an_unavailable_choice
     assert!(agents.update_catalog("p", &host, Ok(caps.clone())));
     assert_eq!(agents.readiness("p", "claude"), Readiness::NeedsSignIn);
     assert_eq!(agents.project("p").unwrap().cloud_cli_ids(), vec!["claude"]);
+    caps.agent_list.as_mut().unwrap()[0].can_sign_in = false;
+    assert!(agents.update_catalog("p", &host, Ok(caps.clone())));
+    assert!(matches!(agents.readiness("p", "claude"), Readiness::Failed(_)));
+    assert!(agents.request_sign_in("p", "claude", None).sign_in.is_none());
     caps.agent_list = Some(vec![]);
     assert!(agents.update_catalog("p", &host, Ok(caps.clone())));
     assert!(matches!(

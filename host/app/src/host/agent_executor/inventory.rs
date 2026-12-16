@@ -94,11 +94,7 @@ impl AgentHostRuntimeDriver {
                 "The runtime inspection did not come back.",
             ));
         };
-        let inspected = inspection
-            .selected_runtime_id
-            .as_deref()
-            .or_else(|| inspection.runtime.as_ref().map(|rt| rt.id.as_str()));
-        if inspected.is_some_and(|inspected| inspected != runtime_id) {
+        if !matches_runtime(&inspection, runtime_id) {
             return Err(SessionPortError::unavailable(
                 "The Host inspected another runtime.",
             ));
@@ -262,9 +258,11 @@ pub(super) fn catalog_from_inspections(
                     display_name: row.descriptor.display_name.clone(),
                     icon_key: row.descriptor.icon_key.clone(),
                     availability: state,
-                    can_sign_in: state == AgentAvailability::SignInRequired
-                        && crate::agent::contract::provider_catalog::remote_sign_in_args(id)
-                            .is_some(),
+                    can_sign_in: matches!(
+                        state,
+                        AgentAvailability::Ready | AgentAvailability::SignInRequired
+                    ) && crate::agent::contract::provider_catalog::remote_sign_in_args(id)
+                        .is_some(),
                 }
             })
             .collect::<Vec<_>>()

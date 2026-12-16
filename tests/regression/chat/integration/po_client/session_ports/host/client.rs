@@ -271,6 +271,64 @@ fn a_signed_out_agent_never_borrows_the_first_agents_models() {
 }
 
 #[test]
+fn a_catalog_push_between_request_chunks_preserves_the_request() {
+    use crate::workspace::hosts::agent_session::{protocol::WirePush, server};
+    let (_client, machine) = client_of(false);
+    runtime().block_on(async {
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            // The small buffer forces the server to consume the beginning
+            // of the second request before we issue the notification.
+            let (client, stream) = tokio::io::duplex(8);
+            tokio::spawn(server::serve(
+                stream,
+                machine.clone(),
+                "folder".into(),
+                Arc::new(|_| Some("/workspace".into())),
+                Arc::new(|_| true),
+            ));
+            let mut client = BufReader::new(client);
+            let frame = |id, catalog| {
+                let mut bytes = serde_json::to_vec(&WireRequest {
+                    id,
+                    request: AgentSessionRequest::Capabilities {
+                        runtime_id: None,
+                        refresh: false,
+                        catalog,
+                    },
+                })
+                .unwrap();
+                bytes.push(b'\n');
+                bytes
+            };
+            let mut line = String::new();
+            client.get_mut().write_all(&frame(1, None)).await.unwrap();
+            client.read_line(&mut line).await.unwrap();
+            assert_eq!(machine.revision.receiver_count(), 0);
+            line.clear();
+            let opt_in = frame(2, Some(AgentCatalogMode::Detailed));
+            client.get_mut().write_all(&opt_in).await.unwrap();
+            client.read_line(&mut line).await.unwrap();
+            assert_eq!(machine.revision.receiver_count(), 1);
+            line.clear();
+            let request = frame(3, None);
+            client.get_mut().write_all(&request[..16]).await.unwrap();
+            machine.revision.send_replace(1);
+            client.read_line(&mut line).await.unwrap();
+            let push: WireResponse = serde_json::from_str(&line).unwrap();
+            assert!(matches!(push.push, Some(WirePush::AgentCatalogChanged)));
+            line.clear();
+            client.get_mut().write_all(&request[16..]).await.unwrap();
+            client.read_line(&mut line).await.unwrap();
+            let reply: WireResponse = serde_json::from_str(&line).unwrap();
+            assert_eq!(reply.id, 3);
+            assert!(reply.result.is_some());
+        })
+        .await
+        .unwrap();
+    });
+}
+
+#[test]
 fn catalog_refresh_and_subscription_use_one_connection_and_do_not_poll() {
     let (client, host) = client_of(false);
     let mut catalog = client

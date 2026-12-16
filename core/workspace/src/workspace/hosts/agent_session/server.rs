@@ -70,8 +70,10 @@ pub trait Channel1Handler: Send + Sync {
     fn wake_waiters(&self) {}
 }
 
-async fn next_line<R: AsyncRead + Unpin>(reader: &mut BufReader<R>) -> Option<Vec<u8>> {
-    let mut line = Vec::new();
+async fn next_line<R: AsyncRead + Unpin>(
+    reader: &mut BufReader<R>,
+    line: &mut Vec<u8>,
+) -> Option<Vec<u8>> {
     loop {
         let buffer = reader.fill_buf().await.ok()?;
         if buffer.is_empty() {
@@ -81,7 +83,7 @@ async fn next_line<R: AsyncRead + Unpin>(reader: &mut BufReader<R>) -> Option<Ve
             Some(end) => {
                 line.extend_from_slice(&buffer[..end]);
                 reader.consume(end + 1);
-                return (line.len() <= MAX_AGENT_SESSION_LINE_BYTES).then_some(line);
+                return (line.len() <= MAX_AGENT_SESSION_LINE_BYTES).then(|| std::mem::take(line));
             }
             None => {
                 let n = buffer.len();
@@ -145,6 +147,9 @@ pub(crate) async fn serve_until<S>(
     let cancelled = Arc::new(AtomicBool::new(false));
     let active_subs: Arc<Mutex<HashMap<String, watch::Sender<bool>>>> = Arc::default();
     let mut reader = BufReader::new(read);
+    // A catalog push may win select! between chunks of one request.
+    // Keep the bytes already consumed even when the read future is dropped.
+    let mut pending = Vec::new();
     let mut catalog: Option<watch::Receiver<u64>> = None;
 
     loop {
@@ -161,7 +166,7 @@ pub(crate) async fn serve_until<S>(
                 }
                 continue;
             }
-            raw = next_line(&mut reader) => match raw {
+            raw = next_line(&mut reader, &mut pending) => match raw {
                 Some(raw) => raw,
                 None => break,
             },
