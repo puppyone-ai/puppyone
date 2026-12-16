@@ -98,7 +98,6 @@ fn click(w: &mut VisualTestContext, selector: &'static str) {
 
 #[gpui::test]
 fn creative_switches_agents_and_sends_the_model_chosen_in_the_menu(cx: &mut TestAppContext) {
-    cx.executor().allow_parking();
     let tmp = tempfile::tempdir().unwrap();
     let host = Arc::new(Host::default());
     let (editor, prefs, _, id) = editor_test(cx, tmp.path());

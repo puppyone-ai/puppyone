@@ -182,6 +182,9 @@ fn editor_test(
     String,
 ) {
     use gpui::AppContext as _;
+    // Opening any Creative window subscribes to installation discovery.
+    // Even the scripted host delivers its results from a runtime thread.
+    cx.executor().allow_parking();
     let (prefs, store) = cx.update(|cx| {
         gpui_kit::init(cx);
         let prefs = cx.new(|_| PreferencesStore::memory());
