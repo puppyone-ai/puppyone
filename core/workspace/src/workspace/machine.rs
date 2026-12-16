@@ -1,4 +1,4 @@
-//! Unified top-level **Machine** identity shared across IDE View (`FileBench`)
+//! Top-level **Machine** navigation shared across IDE View (`FileBench`)
 //! and ADE View (`Machine → Space → Card → Session`).
 //!
 //! Every workspace location and every ADE session library entry belongs to one
@@ -27,15 +27,16 @@ pub const CLOUD_TAB_ROOT_PREFIX: &str = "puppyone-cloud-machine://";
 /// container (`puppyone-remote-machine://<device_id>/<folder_id>`).
 pub const REMOTE_TAB_ROOT_PREFIX: &str = "puppyone-remote-machine://";
 
-/// Canonical identifier for a computer (local, hosted Cloud, or remote host)
-/// shared by IDE View, Homepage, Settings, and ADE View.
+/// A persisted navigation target relative to this client. Local is usable
+/// offline without registration. The same personal Host's stable device ID
+/// is reported by DeviceIdentity and is Remote only on another computer.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum MachineId {
     /// Current local computer (`This Mac` on macOS, `This computer` elsewhere).
     #[default]
     Local,
     /// Hosted Cloud Machine (`Personal Machine` or `<Team> Machine`), keyed by
-    /// its Cloud organization ID (`org_id`).
+    /// its Cloud project ID.
     Cloud(String),
     /// Another physical computer owned by the same account (`Other Computers`),
     /// keyed by its host ID.

@@ -1131,22 +1131,8 @@ impl Shell {
     /// whenever `host_devices_enabled` is on and the user is signed in.
     fn ensure_host_status_feed(&mut self, cx: &mut Context<Self>) {
         let enabled = crate::features::flags::host_devices_enabled(&self.prefs.store, cx);
-        let account = crate::features::cloud::account::broker_and_binding(cx).map(|(_, b)| b.user);
-        let link = crate::features::hosts::host_link(cx);
-        let catalog = crate::features::hosts::global(cx);
-        if !catalog.read(cx).is_fixture() {
-            link.update(cx, |l, cx| l.ensure_presence(enabled, cx));
-        }
-        let own_device = account.as_deref().and_then(|a| link.read(cx).device_for(a));
-        catalog.update(cx, |c, cx| {
-            if !c.is_fixture() && c.this_device != own_device {
-                c.this_device = own_device.clone();
-                cx.notify();
-            }
-            c.ensure(enabled, enabled, false, cx);
-        });
-        crate::features::hosts::host_status_feed(cx)
-            .update(cx, |f, cx| f.ensure(enabled, own_device, cx));
+        crate::features::hosts::discover(enabled, false, cx);
+        crate::features::hosts::host_status_feed(cx).update(cx, |f, cx| f.ensure(enabled, cx));
     }
 
     /// Attaches the zero-latency Chat Plane and probes Cloud Computer Host
@@ -1697,6 +1683,11 @@ impl Shell {
                         });
                     }
                     sessions::Machine::Remote(device_id) => {
+                        let Some(host) = crate::features::hosts::current(cx)
+                            .and_then(|catalog| catalog.other_device(device_id))
+                        else {
+                            return;
+                        };
                         if matches!(surface, InspectComputerSurface::Screen) {
                             if sessions.read(cx).active_machine() != *machine {
                                 self.show_remote_machine(device_id, window, cx);
@@ -1705,9 +1696,8 @@ impl Shell {
                             return;
                         }
                         let selected = sessions.read(cx).selected_remote_folder(device_id);
-                        if let Some(folder) = crate::features::hosts::current(cx)
-                            .and_then(|catalog| catalog.other_device(device_id))
-                            .and_then(|host| host.entry_project(selected.as_deref()))
+                        if let Some(folder) = host
+                            .entry_project(selected.as_deref())
                             .map(|project| project.id.clone())
                         {
                             self.enter_remote_path(device_id, &folder, *surface, false, window, cx);

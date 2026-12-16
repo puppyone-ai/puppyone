@@ -49,6 +49,7 @@ pub struct HostStatus {
     /// Presence is independent of active path sharing.
     pub registered: Option<crate::workspace::hosts::identity::Owner>,
     pub active: Option<crate::workspace::hosts::identity::Owner>,
+    pub previous_registration: Option<crate::workspace::hosts::identity::Owner>,
     pub sandbox: Option<String>,
     #[serde(default)]
     pub personal_owner: bool,
@@ -659,22 +660,45 @@ impl HostLink {
             self.status = Some(status);
         }
     }
-    /// Neither an old deployment nor another account can hide a peer as "me".
-    pub fn device_for(&self, account: &str) -> Option<String> {
-        let status = self.status.as_ref()?;
-        let (_, binding) = self.account.lock().unwrap().clone()?;
-        if binding.user != account
-            || status.deployment.as_deref() != Some(binding.environment.api().trim_end_matches('/'))
-        {
-            return None;
-        }
-        status
-            .registered
+    /// The IPC answer is meaningful only for the current environment and
+    /// account. A connection's deviceId or a display name is never identity.
+    pub(super) fn local_machine(&self, binding: &Binding) -> super::LocalMachine {
+        if !self
+            .account
+            .lock()
+            .unwrap()
             .as_ref()
-            .or(status.active.as_ref())
-            .filter(|owner| owner.account_id == account)
-            .map(|owner| owner.device_id.clone())
+            .is_some_and(|(_, lent)| lent == binding)
+        {
+            return Default::default();
+        }
+        let status = self.status.as_ref().filter(|s| {
+            s.deployment.as_deref() == Some(binding.environment.api().trim_end_matches('/'))
+        });
+        let current = status
+            .and_then(|s| s.registered.as_ref().or(s.active.as_ref()))
+            .filter(|o| o.account_id == binding.user && !o.device_id.is_empty())
+            .map(|o| o.device_id.to_ascii_lowercase());
+        let previous = status
+            .and_then(|s| s.previous_registration.as_ref())
+            .filter(|old| {
+                old.account_id == binding.user
+                    && !old.device_id.is_empty()
+                    && current
+                        .as_ref()
+                        .is_some_and(|id| !id.eq_ignore_ascii_case(&old.device_id))
+            })
+            .map(|old| old.device_id.to_ascii_lowercase());
+        super::LocalMachine {
+            resolving: (self.connecting || self.announcing)
+                && status
+                    .and_then(|s| s.registered.as_ref())
+                    .is_none_or(|o| o.account_id != binding.user),
+            current,
+            previous,
+        }
     }
+
     pub fn take_marks(&mut self) -> Vec<(PathBuf, Option<String>)> {
         std::mem::take(&mut self.marks)
     }

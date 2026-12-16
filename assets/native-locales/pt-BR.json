@@ -306,6 +306,7 @@
   "hosts.screen.share": "Compartilhar a tela com meus outros computadores",
   "hosts.screen.stop": "Parar compartilhamento",
   "hosts.screen.viewing": "Tela compartilhada. Desative o compartilhamento para parar.",
+  "hosts.settings.previousRegistration": "Registro anterior deste computador",
   "hosts.paths.offline": "Offline",
   "hosts.paths.none": "Nenhuma pasta disponível",
   "hosts.paths.shareHere": "Verifique o acesso no outro computador e atualize o PuppyOne.",

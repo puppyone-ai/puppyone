@@ -104,7 +104,7 @@ fn account_key(binding: &crate::cloud::auth::model::Binding) -> String {
 pub fn current(cx: &App) -> Option<&HostCatalog> {
     let catalog = read(cx)?;
     let (_, binding) = crate::features::cloud::account::broker_and_binding(cx)?;
-    (catalog.loaded && catalog.authority.as_ref() == Some(&account_key(&binding)))
+    (catalog.loaded() && catalog.authority.as_ref() == Some(&account_key(&binding)))
         .then_some(catalog)
 }
 
@@ -130,6 +130,53 @@ pub fn account_hosts(cx: &mut App) -> Option<Arc<Hosts>> {
     Some(hosts)
 }
 
+/// Merge the local control socket and the owner catalog in one place.
+/// Neither a missing sign-in nor a slow catalog blocks the local workspace.
+pub fn discover(enabled: bool, retry: bool, cx: &mut App) {
+    let catalog = global(cx);
+    if catalog.read(cx).is_fixture() {
+        return;
+    }
+    host_link(cx).update(cx, |link, cx| link.ensure_presence(enabled, cx));
+    refresh_catalog(enabled, retry, cx);
+}
+
+/// Settings may inspect or revoke registrations even with discovery off.
+/// Reading the list alone must not announce a device or offer its home.
+pub fn refresh_catalog(enabled: bool, retry: bool, cx: &mut App) {
+    let catalog = global(cx);
+    if catalog.read(cx).is_fixture() {
+        return;
+    }
+    let local = crate::features::cloud::account::broker_and_binding(cx)
+        .and_then(|(_, binding)| read_link(cx).map(|link| link.local_machine(&binding)))
+        .unwrap_or_default();
+    catalog.update(cx, |c, cx| {
+        c.ensure(enabled, enabled, retry, cx);
+        if c.authority.is_some() {
+            c.set_local(local, cx);
+        }
+    });
+}
+
+/// Only the primary ID may be used for sharing. An older registration
+/// from this desktop is neither a remote target nor an alias for its paths.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct LocalMachine {
+    current: Option<String>,
+    previous: Option<String>,
+    resolving: bool,
+}
+
+impl LocalMachine {
+    fn contains(&self, device: &str) -> bool {
+        self.current
+            .iter()
+            .chain(&self.previous)
+            .any(|id| id.eq_ignore_ascii_case(device))
+    }
+}
+
 /// `CATALOG_REFRESH_MS`: presence changes while the page is open.
 pub const REFRESH: Duration = Duration::from_secs(30);
 
@@ -144,9 +191,7 @@ pub struct HostCatalog {
     reading: bool,
     epoch: u64,
     read_at: Option<Instant>,
-    /// This computer's device id, once it shares a folder (its own host
-    /// service says so); it is listed first and never as another computer.
-    pub this_device: Option<String>,
+    local: LocalMachine,
     /// Captures: a fixed catalog stands in, whatever the account.
     fixture: bool,
     /// A change on its way (`pending`), and what failed of the last one
@@ -171,7 +216,7 @@ pub fn global(cx: &mut App) -> Entity<HostCatalog> {
         reading: false,
         epoch: 0,
         read_at: None,
-        this_device: None,
+        local: LocalMachine::default(),
         fixture: false,
         pending: false,
         action_error: None,
@@ -272,6 +317,7 @@ impl HostCatalog {
         if let Some(hosts) = self.hosts.take() {
             hosts.close_all();
         }
+        self.local = LocalMachine::default();
         self.devices.clear();
         self.pending = false;
         self.action_error = None;
@@ -286,7 +332,10 @@ impl HostCatalog {
     #[cfg(any(test, feature = "dev-capture"))]
     pub fn install_fixture(&mut self, catalog: &serde_json::Value, this_device: &str) {
         self.devices = crate::workspace::hosts::remote::parse_catalog(catalog).unwrap_or_default();
-        self.this_device = Some(this_device.to_owned());
+        self.local = LocalMachine {
+            current: Some(this_device.to_owned()),
+            ..Default::default()
+        };
         self.reading = false;
         self.error = false;
         self.epoch += 1;
@@ -300,12 +349,12 @@ impl HostCatalog {
     pub fn hosts(&self) -> Option<Arc<Hosts>> {
         self.hosts.clone()
     }
-    /// Every computer of the owner's, this one too.
+    #[cfg(test)]
     pub fn devices(&self) -> &[Device] {
         &self.devices
     }
     pub fn loaded(&self) -> bool {
-        self.loaded
+        self.loaded && !self.local.resolving
     }
     pub fn reading(&self) -> bool {
         self.reading
@@ -355,20 +404,57 @@ impl HostCatalog {
     pub fn error(&self) -> bool {
         self.error
     }
-    /// Every computer of the owner's but this one.
+    fn set_local(&mut self, local: LocalMachine, cx: &mut Context<Self>) {
+        // During a reconnect keep the last answer for this exact login.
+        // A sign-out or an authority change already cleared it in reset().
+        if local.resolving && self.local.current.is_some() {
+            return;
+        }
+        if self.local == local {
+            return;
+        }
+        if let Some(hosts) = &self.hosts {
+            for device in &self.devices {
+                if local.contains(&device.id) && !self.local.contains(&device.id) {
+                    for path in &device.folders {
+                        hosts.close(&path.id);
+                    }
+                }
+            }
+        }
+        self.local = local;
+        cx.notify();
+    }
+
+    pub fn this_device(&self) -> Option<&str> {
+        self.local.current.as_deref()
+    }
+
+    pub fn this_registration(&self) -> Option<&Device> {
+        let id = self.this_device()?;
+        self.devices
+            .iter()
+            .find(|d| d.id.eq_ignore_ascii_case(id) && d.managed_by.is_none())
+    }
+
+    pub fn previous_registration(&self) -> Option<&Device> {
+        let id = self.local.previous.as_deref()?;
+        self.devices
+            .iter()
+            .find(|d| d.id.eq_ignore_ascii_case(id) && d.managed_by.is_none())
+    }
+
+    /// All personal remote routes use this projection, including actions
+    /// restored from a recent folder. Never guess from name, OS or liveness.
     pub fn others(&self) -> impl Iterator<Item = &Device> {
         self.devices.iter().filter(|d| {
-            d.managed_by.as_deref() != Some("cloud")
-                && self
-                    .this_device
-                    .as_ref()
-                    .is_none_or(|id| !id.eq_ignore_ascii_case(&d.id))
+            !self.local.resolving
+                && d.managed_by.as_deref() != Some("cloud")
+                && !self.local.contains(&d.id)
         })
     }
-    /// The folders this computer offers right now, when it is known.
     pub fn offered_here(&self) -> Option<HashSet<String>> {
-        let id = self.this_device.as_ref()?;
-        let mine = self.devices.iter().find(|d| &d.id == id)?;
+        let mine = self.this_registration()?;
         Some(mine.folders.iter().map(|f| f.id.clone()).collect())
     }
     /// The folders other computers offer, as Homepage entries, each

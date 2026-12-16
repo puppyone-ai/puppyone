@@ -20,19 +20,22 @@ use gpui_kit::{
 };
 
 impl SettingsWorkspaceSurface {
-    /// The page shows: the catalog and this computer's host are read again
-    /// (a host not running is not started for it), and followed.
+    /// Refresh the same discovery state as Home and the workbench.
     pub(in crate::features::settings) fn read_computers(&mut self, cx: &mut Context<Self>) {
         let catalog = hosts::global(cx);
-        catalog.update(cx, |c, cx| c.ensure(true, true, true, cx));
         let link = hosts::host_link(cx);
         link.update(cx, |l, cx| {
+            l.sync_account(cx);
             l.ensure(false, cx);
             l.refresh(cx);
         });
+        hosts::refresh_catalog(true, true, cx);
         self.computers = vec![
             cx.observe(&catalog, |_, _, cx| cx.notify()),
-            cx.observe(&link, |_, _, cx| cx.notify()),
+            cx.observe(&link, |_, _, cx| {
+                hosts::refresh_catalog(true, false, cx);
+                cx.notify();
+            }),
         ];
     }
     pub(super) fn other_computers(&mut self, t: Theme, cx: &mut Context<Self>) -> AnyElement {
@@ -83,11 +86,14 @@ impl SettingsWorkspaceSurface {
         let catalog = hosts::read(cx);
         let link = hosts::read_link(cx);
         let sharing = link.and_then(HostLink::sharing);
-        let this_device = catalog.and_then(|c| c.this_device.clone());
-        let mine = catalog.and_then(|c| {
-            c.devices()
-                .iter()
-                .find(|d| Some(&d.id) == this_device.as_ref())
+        let this_device = catalog.and_then(|c| c.this_device().map(str::to_owned));
+        let mine = catalog.and_then(|c| c.this_registration());
+        let previous = catalog.and_then(|c| c.previous_registration()).map(|old| {
+            let suffix = old
+                .id
+                .get(old.id.len().saturating_sub(6)..)
+                .unwrap_or(&old.id);
+            (old.id.clone(), format!("{} · {suffix}", old.name))
         });
         let rows = hosts::shared_rows(sharing.as_ref(), mine);
         let home_access =
@@ -125,6 +131,13 @@ impl SettingsWorkspaceSurface {
         let mut list = SettingsSubsection::new()
             .title(tr("hosts.settings.localSharing"))
             .child(device);
+        if let Some((id, name)) = previous {
+            let detail = tr("hosts.settings.previousRegistration").to_owned();
+            list = list.child(
+                computer_row(t, &id, name.clone(), detail)
+                    .child(self.computer_more(id, name, false, pending, cx)),
+            );
+        }
         if !paused && sharing.as_ref().is_some_and(|status| status.home_pending) {
             list = list.child(MutedRow::new(tr("hosts.paths.homePending")));
         } else if no_folders {
@@ -284,9 +297,9 @@ impl SettingsWorkspaceSurface {
                         Button::new("computers-retry")
                             .label(tr("common.action.retry"))
                             .disabled(catalog.is_some_and(|c| c.reading()))
-                            .on_click(cx.listener(|_, _, _, cx| {
-                                hosts::global(cx).update(cx, |c, cx| c.ensure(true, true, true, cx))
-                            })),
+                            .on_click(
+                                cx.listener(|_, _, _, cx| hosts::refresh_catalog(true, true, cx)),
+                            ),
                     ),
             );
         }

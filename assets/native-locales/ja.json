@@ -306,6 +306,7 @@
   "hosts.screen.share": "自分の他のコンピュータと画面を共有",
   "hosts.screen.stop": "画面共有を停止",
   "hosts.screen.viewing": "画面を共有中です。停止するには共有をオフにしてください。",
+  "hosts.settings.previousRegistration": "このコンピュータの以前の登録",
   "hosts.paths.offline": "オフライン",
   "hosts.paths.none": "利用できるフォルダがありません",
   "hosts.paths.shareHere": "相手のコンピュータでアクセス設定を確認し、PuppyOne を最新版に更新してください。",
