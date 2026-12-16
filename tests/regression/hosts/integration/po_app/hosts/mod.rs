@@ -119,10 +119,22 @@ fn the_catalog_keeps_what_it_knew_and_removes_through_one_request(cx: &mut TestA
     catalog.update(cx, |c, cx| {
         c.remove_device(THIS.into(), cx);
         assert!(!c.pending);
-        c.local.previous = Some(OFFICE.to_uppercase());
+        c.set_local(
+            LocalMachine {
+                previous: Some(OFFICE.to_uppercase()),
+                ..c.registry.local().clone()
+            },
+            cx,
+        );
         c.remove_device(OFFICE.into(), cx);
         assert!(!c.pending);
-        c.local.previous = None;
+        c.set_local(
+            LocalMachine {
+                previous: None,
+                ..c.registry.local().clone()
+            },
+            cx,
+        );
         c.remove_device(OFFICE.into(), cx);
         assert!(c.pending);
     });
@@ -146,7 +158,8 @@ fn the_catalog_keeps_what_it_knew_and_removes_through_one_request(cx: &mut TestA
     settle(cx, |cx| catalog.read_with(cx, |c, _| c.reauth));
     catalog.update(cx, |c, cx| {
         c.ensure(true, true, true, cx);
-        assert!(!c.reading && !c.loaded() && c.devices.is_empty() && c.hosts.is_none());
+        assert!(c.registry.local().machine_id.is_some());
+        assert!(!c.reading && !c.loaded() && c.devices().is_empty() && c.hosts.is_none());
     });
 }
 
@@ -165,10 +178,12 @@ fn local_resolution_excludes_loopback_without_merging_names_or_paths(cx: &mut Te
     let mut managed = row(cloud);
     managed["managed_by"] = "cloud".into();
     catalog.update(cx, |c, cx| {
-        c.devices = crate::workspace::hosts::remote::parse_catalog(
-            &serde_json::json!({"devices":[row(THIS), row(previous), row(OFFICE), managed]}),
-        )
-        .unwrap();
+        c.registry.replace_devices(
+            crate::workspace::hosts::remote::parse_catalog(
+                &serde_json::json!({"devices":[row(THIS), row(previous), row(OFFICE), managed]}),
+            )
+            .unwrap(),
+        );
         c.loaded = true;
         c.set_local(
             LocalMachine {
@@ -190,7 +205,7 @@ fn local_resolution_excludes_loopback_without_merging_names_or_paths(cx: &mut Te
         );
         assert!(c.loaded());
         assert_eq!(c.this_registration().unwrap().id, THIS);
-        assert_eq!(c.previous_registration().unwrap().id, previous);
+        assert_eq!(c.registry.local().previous.as_deref(), Some(previous));
         assert_eq!(
             c.others().map(|d| d.id.as_str()).collect::<Vec<_>>(),
             [OFFICE]
@@ -201,6 +216,12 @@ fn local_resolution_excludes_loopback_without_merging_names_or_paths(cx: &mut Te
             assert!(c.remote_folder_for(id, Some(folder)).is_none());
         }
         assert!(c.remote_folder_for(OFFICE, Some(folder)).is_some());
+        c.set_managed([OFFICE.to_uppercase()].into(), cx);
+        assert!(c.other_device(OFFICE).is_none());
+        assert!(c.remote_folder_for(OFFICE, Some(folder)).is_none());
+        assert!(c.remote_agent_for(OFFICE, Some(folder)).is_none());
+        assert!(c.remote_items(&HashSet::new()).is_empty());
+        c.set_managed(Default::default(), cx);
         c.set_local(
             LocalMachine {
                 resolving: true,
@@ -227,9 +248,10 @@ fn local_resolution_excludes_loopback_without_merging_names_or_paths(cx: &mut Te
         assert!(c.remote_folder_for(THIS, Some(folder)).is_some());
         assert!(c.remote_agent_for(THIS, Some(folder)).is_some());
         assert!(c.remote_agent_for(OFFICE, Some(folder)).is_none());
-        assert!(c.previous_registration().is_none());
+        assert!(c.registry.local().previous.is_none());
+        let profile = c.registry.local().machine_id.unwrap();
         c.reset();
         assert_eq!(c.this_device(), None);
-        assert_eq!(c.local, LocalMachine::default());
+        assert_eq!(c.registry.local().machine_id, Some(profile));
     });
 }

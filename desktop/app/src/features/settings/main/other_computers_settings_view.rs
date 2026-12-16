@@ -47,18 +47,26 @@ impl SettingsWorkspaceSurface {
             .unwrap_or(Status::SignedOut);
         let restoring = status == Status::Restoring;
         let signed_in = crate::features::cloud::account::broker_and_binding(cx).is_some();
-        let mut section = SettingsSection::new(tr(Page::OtherComputers.title()));
-        if !signed_in || restoring {
-            if !restoring {
-                section = section.child(MutedRow::new(tr("hosts.settings.thisComputerDetail")));
-            }
-            let row = h_flex().px(px(10.)).py(px(6.));
-            return section
-                .child(if restoring {
-                    row.child(MutedRow::new(tr("common.status.loading")))
+        let reauth = hosts::read(cx).is_some_and(|c| c.reauth);
+        let available = signed_in && !restoring && !reauth;
+        let remote = if available {
+            self.other_computer_list(t, cx)
+        } else if restoring {
+            SettingsSubsection::new()
+                .title(tr("hosts.settings.others"))
+                .child(MutedRow::new(tr("common.status.loading")))
+        } else {
+            SettingsSubsection::new()
+                .title(tr("hosts.settings.others"))
+                .child(MutedRow::new(tr(if reauth {
+                    "hosts.settings.sessionEnded"
                 } else {
-                    row.child(
+                    "hosts.settings.thisComputerDetail"
+                })))
+                .child(
+                    h_flex().px(px(10.)).py(px(6.)).child(
                         Button::new("computers-sign-in")
+                            .debug_selector(|| "sharing-sign-in".into())
                             .variant(ButtonVariant::OutlinePrimary)
                             .label(tr("settings.account.signInWithBrowser"))
                             .disabled(self.cloud.is_none())
@@ -67,15 +75,12 @@ impl SettingsWorkspaceSurface {
                                     cloud.read(cx).sign_in();
                                 }
                             })),
-                    )
-                })
-                .into_any_element();
-        }
-        section
-            .child(self.this_computer(t, cx))
-            .when(!hosts::read(cx).is_some_and(|c| c.reauth), |page| {
-                page.child(self.other_computer_list(t, cx))
-            })
+                    ),
+                )
+        };
+        SettingsSection::new(tr(Page::OtherComputers.title()))
+            .child(self.this_computer(t, available, cx))
+            .child(remote)
             .children(
                 hosts::read(cx)
                     .and_then(|c| c.action_error)
@@ -84,61 +89,51 @@ impl SettingsWorkspaceSurface {
             .children(self.computer_menu(cx))
             .into_any_element()
     }
-    fn this_computer(&self, t: Theme, cx: &mut Context<Self>) -> SettingsSubsection {
-        let catalog = hosts::read(cx);
+    fn this_computer(
+        &self,
+        t: Theme,
+        available: bool,
+        cx: &mut Context<Self>,
+    ) -> SettingsSubsection {
+        let catalog = hosts::read(cx).filter(|_| available);
         let link = hosts::read_link(cx);
         let sharing = link.and_then(HostLink::sharing);
         let this_device = catalog.and_then(|c| c.this_device().map(str::to_owned));
         let mine = catalog.and_then(|c| c.this_registration());
-        let rows = hosts::shared_rows(sharing.as_ref(), mine);
+        let rows = available
+            .then(|| hosts::shared_rows(sharing.as_ref(), mine))
+            .flatten();
         let home_access =
             mine.is_some_and(|device| device.shared_paths().any(|f| f.is_home && f.agent()));
-        let local_name = mine.map_or_else(
-            || tr("hosts.settings.thisComputer").to_owned(),
-            |d| d.name.clone(),
-        );
+        let local_name = mine
+            .map(|d| d.name.clone())
+            .or_else(|| link.map(|link| link.name.clone()))
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| tr("hosts.settings.thisComputer").to_owned());
         let no_folders =
             hosts::no_folders(rows.as_deref(), sharing.as_ref(), this_device.as_deref());
         let pending = catalog.is_some_and(|c| c.pending);
-        let reauth = catalog.is_some_and(|c| c.reauth);
         let restart = catalog.is_some_and(|c| c.restart_required);
-        if reauth || restart || link.is_some_and(HostLink::needs_reconnect) {
-            let hint = if reauth {
-                "hosts.settings.sessionEnded"
-            } else if restart {
-                "hosts.settings.restart"
-            } else {
-                "hosts.settings.reconnectHint"
-            };
-            let mut row = computer_row(t, "this-computer", local_name, tr(hint).to_owned());
-            if reauth {
-                row = row.child(
-                    Button::new("sharing-sign-in")
-                        .debug_selector(|| "sharing-sign-in".into())
-                        .label(tr("settings.account.signInWithBrowser"))
-                        .on_click(
-                            cx.listener(|_, _, _, cx| crate::features::cloud::account::sign_in(cx)),
-                        ),
-                );
-            } else if !restart {
-                row = row.child(
-                    Button::new("sharing-reconnect")
-                        .debug_selector(|| "sharing-reconnect".into())
-                        .label(tr("hosts.settings.reconnect"))
-                        .disabled(pending)
-                        .on_click(cx.listener(|_, _, _, cx| {
-                            hosts::host_link(cx).update(cx, |l, cx| l.reconnect(cx));
-                        })),
-                );
-            }
-            return SettingsSubsection::new()
-                .title(tr("hosts.settings.localSharing"))
-                .child(row);
-        }
+        let reconnect = available && link.is_some_and(HostLink::needs_reconnect);
         let outdated = sharing.as_ref().is_some_and(|s| s.state == "outdated");
-        let can_pause = this_device.is_some() && !outdated;
+        let can_extend = available && !restart && !reconnect && !outdated;
         let paused = sharing.as_ref().is_some_and(|s| s.paused);
-        let presence = hosts::sharing_status(sharing.as_ref(), rows.as_ref().map(Vec::len));
+        let can_pause = if paused {
+            can_extend && this_device.is_some()
+        } else {
+            !outdated
+                && (this_device.is_some()
+                    || sharing.as_ref().is_some_and(|s| {
+                        s.active.is_some() || s.registered.is_some() || s.device_id.is_some()
+                    }))
+        };
+        let presence = if restart {
+            tr("hosts.settings.restart").to_owned()
+        } else if reconnect {
+            tr("hosts.settings.reconnectHint").to_owned()
+        } else {
+            hosts::sharing_status(sharing.as_ref(), rows.as_ref().map(Vec::len))
+        };
         let mut device = computer_row(t, "this-computer", local_name, presence);
         if can_pause {
             device = device.child(
@@ -155,19 +150,31 @@ impl SettingsWorkspaceSurface {
                     })),
             );
         }
+        if reconnect && !restart {
+            device = device.child(
+                Button::new("sharing-reconnect")
+                    .debug_selector(|| "sharing-reconnect".into())
+                    .label(tr("hosts.settings.reconnect"))
+                    .disabled(pending)
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        hosts::host_link(cx).update(cx, |l, cx| l.reconnect(cx));
+                    })),
+            );
+        }
         let mut list = SettingsSubsection::new()
             .title(tr("hosts.settings.localSharing"))
             .child(device);
-        if paused
+        if can_extend
+            && paused
             && sharing
                 .as_ref()
                 .is_some_and(|s| s.screen_mode.as_deref() == Some("off"))
         {
             list = list.child(MutedRow::new(tr("hosts.settings.resumeHint")));
         }
-        if !paused && sharing.as_ref().is_some_and(|status| status.home_pending) {
+        if can_extend && !paused && sharing.as_ref().is_some_and(|status| status.home_pending) {
             list = list.child(MutedRow::new(tr("hosts.paths.homePending")));
-        } else if no_folders {
+        } else if can_extend && no_folders {
             list = list.child(MutedRow::new(tr("hosts.settings.emptyFolders")));
         } else if home_access {
             list = list.child(MutedRow::new(tr("hosts.paths.homeAccess")));
@@ -175,7 +182,7 @@ impl SettingsWorkspaceSurface {
         for row in rows.into_iter().flatten() {
             list = list.child(self.folder_row(t, row, pending, cx));
         }
-        if !outdated {
+        if can_extend {
             list = list.child(
                 Button::new("sharing-add-folder")
                     .debug_selector(|| "sharing-add-folder".into())
@@ -196,7 +203,7 @@ impl SettingsWorkspaceSurface {
                 SettingRow::new(tr("hosts.screen.share")).control(
                     Switch::new("host-share-screen", tr("hosts.screen.share"))
                         .checked(mode != "off")
-                        .disabled(paused && mode == "off")
+                        .disabled(mode == "off" && (!can_extend || paused || this_device.is_none()))
                         .on_change(|on, _, cx| {
                             hosts::host_link(cx).update(cx, |l, cx| {
                                 l.set_screen_access(if on { "view" } else { "off" }, cx)
@@ -204,7 +211,7 @@ impl SettingsWorkspaceSurface {
                         }),
                 ),
             );
-            if mode != "off" {
+            if can_extend && !paused && mode != "off" {
                 list = list.child(
                     SettingRow::new(tr("hosts.screen.control")).control(
                         Switch::new("host-control-screen", tr("hosts.screen.control"))
@@ -219,7 +226,8 @@ impl SettingsWorkspaceSurface {
             }
         }
         if let Some(autostart) = HostLink::autostart().filter(|_| {
-            this_device.is_some()
+            can_extend
+                && this_device.is_some()
                 && (!no_folders
                     || sharing.as_ref().is_some_and(|s| {
                         matches!(s.screen_mode.as_deref(), Some("view" | "control"))

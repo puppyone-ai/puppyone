@@ -14,6 +14,9 @@
 //! Serialization uses compact string keys (`"local"`, `"cloud:<id>"`,
 //! `"remote:<id>"`) so existing v1/v2 ADE session libraries storing `"local"`
 //! deserialize losslessly without migration loss.
+mod registry;
+pub use registry::{LocalMachine, MachineRegistry, MachineRoute};
+
 use crate::workspace::cloud::{catalog::CloudEntry, machines::CloudMachine};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt;

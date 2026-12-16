@@ -84,6 +84,18 @@ fn serve(config: &HostConfig, seams: Seams, stop_on_signals: bool) -> i32 {
             return 1;
         }
     };
+    let agent_authority = authority(&config.records, config.gated && config.enrollment.is_none());
+    let machine_id = if agent_authority == AgentAuthority::PersonalOwner {
+        match crate::platform::paths::local_machine_id(&config.data_dir) {
+            Ok(id) => Some(id),
+            Err(error) => {
+                po_platform::diagnosticln!("Cannot identify the local Host profile: {error}");
+                return 1;
+            }
+        }
+    } else {
+        None
+    };
     let keys = match config.keys {
         KeyStorage::System => keys(),
         KeyStorage::Files => FileKeys::shared(key_dir(&config.data_dir)),
@@ -146,9 +158,10 @@ fn serve(config: &HostConfig, seams: Seams, stop_on_signals: bool) -> i32 {
         let canonical = crate::platform::paths::canonical_user_path(&candidate).ok()?;
         canonical.is_dir().then_some(canonical)
     });
-    let local_channel1 = match runtime().block_on(LocalChannel1Server::bind_with_version(
+    let local_channel1 = match runtime().block_on(LocalChannel1Server::bind_for_machine(
         config.data_dir.clone(),
         config.version.clone(),
+        machine_id,
         local_service,
         local_root_resolver,
         Arc::new(|_| true),
@@ -181,7 +194,6 @@ fn serve(config: &HostConfig, seams: Seams, stop_on_signals: bool) -> i32 {
     let engine = handle.clone();
     // A new cloud computer enrolls itself once its code arrives.
     let enrolling = config.enrollment.clone().zip(config.deployment.clone());
-    let agent_authority = authority(&config.records, config.gated && config.enrollment.is_none());
     let code = run_host(
         &config.data_dir,
         &config.version,

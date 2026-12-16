@@ -157,35 +157,34 @@ pub fn refresh_catalog(enabled: bool, retry: bool, cx: &mut App) {
     if catalog.read(cx).is_fixture() {
         return;
     }
-    let local = crate::features::cloud::account::broker_and_binding(cx)
-        .and_then(|(_, binding)| read_link(cx).map(|link| link.local_machine(&binding)))
+    let binding =
+        crate::features::cloud::account::broker_and_binding(cx).map(|(_, binding)| binding);
+    if let Some(pool) = cx.try_global::<AccountHosts>()
+        && binding
+            .as_ref()
+            .is_none_or(|b| account_key(b) != pool.authority)
+    {
+        pool.hosts.close_all();
+        cx.remove_global::<AccountHosts>();
+    }
+    let binding = binding.filter(|_| enabled);
+    let local = read_link(cx)
+        .map(|link| link.local_machine(binding.as_ref()))
         .unwrap_or_default();
     catalog.update(cx, |c, cx| {
         c.ensure(enabled, enabled, retry, cx);
-        if c.authority.is_some() {
-            c.set_local(local, cx);
+        let mut local = local;
+        if c.reauth {
+            local = LocalMachine {
+                machine_id: local.machine_id,
+                ..Default::default()
+            };
         }
+        c.set_local(local, cx);
     });
 }
 
-/// Only the primary ID may be used for sharing. An older registration
-/// from this desktop is neither a remote target nor an alias for its paths.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct LocalMachine {
-    machine_id: Option<uuid::Uuid>,
-    current: Option<String>,
-    previous: Option<String>,
-    resolving: bool,
-}
-
-impl LocalMachine {
-    fn contains(&self, device: &str) -> bool {
-        self.current
-            .iter()
-            .chain(&self.previous)
-            .any(|id| id.eq_ignore_ascii_case(device))
-    }
-}
+use crate::workspace::machine::{LocalMachine, MachineRegistry};
 
 /// `CATALOG_REFRESH_MS`: presence changes while the page is open.
 pub const REFRESH: Duration = Duration::from_secs(30);
@@ -195,13 +194,12 @@ pub struct HostCatalog {
     authority: Option<String>,
     /// The access side for that session.
     hosts: Option<Arc<Hosts>>,
-    devices: Vec<Device>,
+    registry: MachineRegistry,
     loaded: bool,
     error: bool,
     reading: bool,
     epoch: u64,
     read_at: Option<Instant>,
-    local: LocalMachine,
     /// Captures: a fixed catalog stands in, whatever the account.
     fixture: bool,
     /// A change on its way (`pending`), and what failed of the last one
@@ -222,13 +220,12 @@ pub fn global(cx: &mut App) -> Entity<HostCatalog> {
     let catalog = cx.new(|_| HostCatalog {
         authority: None,
         hosts: None,
-        devices: Vec::new(),
+        registry: MachineRegistry::default(),
         loaded: false,
         error: false,
         reading: false,
         epoch: 0,
         read_at: None,
-        local: LocalMachine::default(),
         fixture: false,
         pending: false,
         reauth: false,
@@ -236,6 +233,15 @@ pub fn global(cx: &mut App) -> Entity<HostCatalog> {
         action_error: None,
     });
     cx.set_global(Service(catalog.clone()));
+    let agents = crate::features::cloud::agent_compute::store::global_computer_agents(cx);
+    catalog.update(cx, |_, cx| {
+        cx.observe(&agents, |catalog, agents, cx| {
+            if catalog.authority.is_some() && !catalog.reauth {
+                catalog.set_managed(agents.read(cx).linked_hosts(), cx);
+            }
+        })
+        .detach();
+    });
     catalog
 }
 pub fn read(cx: &App) -> Option<&HostCatalog> {
@@ -273,6 +279,8 @@ impl HostCatalog {
         if self.authority.as_ref() != Some(&authority) {
             self.reset();
             self.authority = Some(authority.clone());
+            let agents = crate::features::cloud::agent_compute::store::global_computer_agents(cx);
+            self.registry.set_managed(agents.read(cx).linked_hosts());
             self.hosts = Some(Hosts::new(Arc::new(BrokerCloud {
                 broker,
                 binding,
@@ -305,8 +313,10 @@ impl HostCatalog {
                 match result {
                     Ok(devices) => {
                         if let Some(hosts) = &s.hosts {
-                            for old in &s.devices {
-                                let current = devices.iter().find(|d| d.id == old.id);
+                            for old in s.registry.peers() {
+                                let current = devices
+                                    .iter()
+                                    .find(|d| d.id == old.id && s.registry.is_peer(d));
                                 for folder in old.shared_paths() {
                                     if current.and_then(|d| d.resolve_folder(Some(&folder.id), Capability::Read))
                                         .is_none_or(|now| now.capabilities != folder.capabilities)
@@ -316,7 +326,7 @@ impl HostCatalog {
                                 }
                             }
                         }
-                        s.devices = devices;
+                        s.registry.replace_devices(devices);
                         s.error = false;
                     }
                     Err(error) if error.code == "computer_removed" => {
@@ -325,6 +335,7 @@ impl HostCatalog {
                             && pool.authority == authority
                         {
                             pool.hosts.close_all();
+                            cx.remove_global::<AccountHosts>();
                         }
                         s.reset();
                         s.reauth = true;
@@ -341,8 +352,7 @@ impl HostCatalog {
         if let Some(hosts) = self.hosts.take() {
             hosts.close_all();
         }
-        self.local = LocalMachine::default();
-        self.devices.clear();
+        self.registry.clear_account();
         self.pending = false;
         self.reauth = false;
         self.restart_required = false;
@@ -357,11 +367,13 @@ impl HostCatalog {
     /// Captures and tests: the catalog of `#homepage-computers-visual-smoke`.
     #[cfg(any(test, feature = "dev-capture"))]
     pub fn install_fixture(&mut self, catalog: &serde_json::Value, this_device: &str) {
-        self.devices = crate::workspace::hosts::remote::parse_catalog(catalog).unwrap_or_default();
-        self.local = LocalMachine {
+        self.registry.replace_devices(
+            crate::workspace::hosts::remote::parse_catalog(catalog).unwrap_or_default(),
+        );
+        self.registry.observe_local(LocalMachine {
             current: Some(this_device.to_owned()),
             ..Default::default()
-        };
+        });
         self.reading = false;
         self.error = false;
         self.epoch += 1;
@@ -377,10 +389,10 @@ impl HostCatalog {
     }
     #[cfg(test)]
     pub fn devices(&self) -> &[Device] {
-        &self.devices
+        self.registry.devices()
     }
     pub fn loaded(&self) -> bool {
-        self.loaded && !self.local.resolving
+        self.loaded && !self.registry.local().resolving
     }
     pub fn reading(&self) -> bool {
         self.reading
@@ -401,7 +413,7 @@ impl HostCatalog {
         }
         Some((
             authority,
-            self.local.machine_id?,
+            self.registry.local().machine_id?,
             self.this_device()?.to_owned(),
         ))
     }
@@ -437,8 +449,8 @@ impl HostCatalog {
                         // if the next read fails, an old row cannot return.
                         s.epoch += 1;
                         s.reading = false;
-                        if let Some(pos) = s.devices.iter().position(|d| d.id == device) {
-                            for folder in s.devices.remove(pos).folders {
+                        if let Some(removed) = s.registry.remove_device(&device) {
+                            for folder in removed.folders {
                                 scope.close(&folder.id);
                             }
                         }
@@ -455,58 +467,46 @@ impl HostCatalog {
     pub fn error(&self) -> bool {
         self.error
     }
+    pub fn registry(&self) -> &MachineRegistry {
+        &self.registry
+    }
+
     fn set_local(&mut self, local: LocalMachine, cx: &mut Context<Self>) {
-        // During a reconnect keep the last answer for this exact login.
-        // A sign-out or an authority change already cleared it in reset().
-        if local.resolving
-            && self.local.current.is_some()
-            && (local.machine_id.is_none() || self.local.machine_id == local.machine_id)
-        {
-            return;
+        if self.registry.observe_local(local) {
+            self.routes_changed(cx);
         }
-        if self.local == local {
-            return;
+    }
+
+    fn set_managed(&mut self, links: HashSet<String>, cx: &mut Context<Self>) {
+        if self.registry.set_managed(links) {
+            self.routes_changed(cx);
         }
+    }
+
+    // An existing folder lease must not survive discovery of a local or VM alias.
+    fn routes_changed(&self, cx: &mut Context<Self>) {
         if let Some(hosts) = &self.hosts {
-            for device in &self.devices {
-                if local.contains(&device.id) && !self.local.contains(&device.id) {
+            for device in self.registry.devices() {
+                if !self.registry.is_peer(device) {
                     for path in &device.folders {
                         hosts.close(&path.id);
                     }
                 }
             }
         }
-        self.local = local;
         cx.notify();
     }
 
     pub fn this_device(&self) -> Option<&str> {
-        self.local.current.as_deref()
+        self.registry.local().current.as_deref()
     }
 
     pub fn this_registration(&self) -> Option<&Device> {
-        let id = self.this_device()?;
-        self.devices
-            .iter()
-            .find(|d| d.id.eq_ignore_ascii_case(id) && d.managed_by.is_none())
+        self.registry.this_registration()
     }
 
-    #[cfg(test)]
-    fn previous_registration(&self) -> Option<&Device> {
-        let id = self.local.previous.as_deref()?;
-        self.devices
-            .iter()
-            .find(|d| d.id.eq_ignore_ascii_case(id) && d.managed_by.is_none())
-    }
-
-    /// All personal remote routes use this projection, including actions
-    /// restored from a recent folder. Never guess from name, OS or liveness.
     pub fn others(&self) -> impl Iterator<Item = &Device> {
-        self.devices.iter().filter(|d| {
-            !self.local.resolving
-                && d.managed_by.as_deref() != Some("cloud")
-                && !self.local.contains(&d.id)
-        })
+        self.registry.peers()
     }
     pub fn offered_here(&self) -> Option<HashSet<String>> {
         let mine = self.this_registration()?;
@@ -614,7 +614,7 @@ impl HostCatalog {
     }
 
     pub fn other_device(&self, id: &str) -> Option<&Device> {
-        self.others().find(|d| d.id.eq_ignore_ascii_case(id))
+        self.registry.relay(id)
     }
 
     fn resolve(
@@ -623,8 +623,7 @@ impl HostCatalog {
         folder_id: Option<&str>,
         need: Capability,
     ) -> Option<(&Device, &Folder)> {
-        let device = self.other_device(device_id)?;
-        Some((device, device.resolve_folder(folder_id, need)?))
+        self.registry.resolve_path(device_id, folder_id, need)
     }
 
     pub fn remote_agent_for(
@@ -650,7 +649,7 @@ impl HostCatalog {
         let (_, binding) = crate::features::cloud::account::broker_and_binding(cx).unwrap();
         self.authority = Some(account_key(&binding));
         self.hosts = Some(hosts);
-        self.devices = devices;
+        self.registry.replace_devices(devices);
         self.loaded = true;
         self.read_at = Some(Instant::now());
         cx.notify();

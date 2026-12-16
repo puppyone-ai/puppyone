@@ -134,65 +134,98 @@ impl AgentSidebar {
         cloud_entries: &[CloudEntry],
         cx: &App,
     ) -> Vec<MachineDescriptor> {
+        use crate::workspace::machine::{MachineRegistry, MachineRoute};
+        let catalog = crate::features::hosts::current(cx)
+            .filter(|_| crate::features::flags::host_devices_enabled(&self.preferences, cx));
+        let offline = MachineRegistry::default();
+        let registry = catalog.map_or(&offline, |c| c.registry());
+        let feed = crate::features::hosts::read_status_feed(cx);
         let cloud_ids: Vec<&str> = cloud_entries.iter().map(|e| e.id.as_str()).collect();
         let identities = s.library().resolve_computer_identities(&cloud_ids);
-        let local_identity = identities
-            .get("local")
-            .cloned()
-            .unwrap_or_else(ComputerIdentity::local_default);
-        let local_name: SharedString = local_identity
-            .name
-            .clone()
-            .unwrap_or_else(|| crate::app::agent_bench::this_machine_label().to_owned())
-            .into();
-
-        let mut out = Vec::with_capacity(1 + cloud_entries.len() + 1);
-        out.push(MachineDescriptor {
-            machine: Machine::Local,
-            key: "local".into(),
-            display_name: local_name,
-            identity: local_identity,
-            connecting: false,
-            creating: false,
-            summary: Self::machine_summary(s, &Machine::Local),
-            entry: None,
-            remote_online: None,
-            remote_muted: false,
-            remote_can_chat: false,
-        });
-
         let creating_machine = self.catalog.read(cx).creating.clone();
         let mut creating_matched = false;
         let fallback = ComputerIdentity::local_default();
-        for entry in cloud_entries {
-            let is_creating = creating_machine
-                .as_ref()
-                .and_then(|cm| cm.project_id.as_deref())
-                == Some(entry.id.as_str());
-            if is_creating {
-                creating_matched = true;
+        let mut out = Vec::with_capacity(1 + cloud_entries.len() + registry.devices().len());
+        for route in registry.routes(cloud_entries) {
+            let machine = route.target();
+            match route {
+                MachineRoute::LocalIpc(_) => {
+                    let local_identity = identities
+                        .get("local")
+                        .cloned()
+                        .unwrap_or_else(ComputerIdentity::local_default);
+                    let local_name: SharedString = local_identity
+                        .name
+                        .clone()
+                        .unwrap_or_else(|| crate::app::agent_bench::this_machine_label().to_owned())
+                        .into();
+
+                    out.push(MachineDescriptor {
+                        machine,
+                        key: "local".into(),
+                        display_name: local_name,
+                        identity: local_identity,
+                        connecting: false,
+                        creating: false,
+                        summary: Self::machine_summary(s, &Machine::Local),
+                        entry: None,
+                        remote_online: None,
+                        remote_muted: false,
+                        remote_can_chat: false,
+                    });
+                }
+                MachineRoute::VmGateway(entry) => {
+                    let is_creating = creating_machine
+                        .as_ref()
+                        .and_then(|cm| cm.project_id.as_deref())
+                        == Some(entry.id.as_str());
+                    if is_creating {
+                        creating_matched = true;
+                    }
+                    let identity = identities.get(&entry.id).unwrap_or(&fallback).clone();
+                    let display_name: SharedString = identity
+                        .name
+                        .clone()
+                        .unwrap_or_else(|| entry.name.clone())
+                        .into();
+                    let connecting = is_creating || self.is_cloud_connecting(s, &entry.id, cx);
+                    out.push(MachineDescriptor {
+                        summary: Self::machine_summary(s, &machine),
+                        machine,
+                        key: entry.id.clone(),
+                        display_name,
+                        identity,
+                        connecting,
+                        creating: is_creating,
+                        entry: Some(entry.clone()),
+                        remote_online: None,
+                        remote_muted: false,
+                        remote_can_chat: false,
+                    });
+                }
+                MachineRoute::Relay(dev) => {
+                    let Some(catalog) = catalog else { continue };
+                    let dev_id = dev.id.to_ascii_lowercase();
+                    let online = catalog.reachable(dev, cx);
+                    let muted = feed.is_some_and(|f| f.is_device_muted(&dev_id));
+                    let can_chat = online && s.remote_chat_folder(&dev_id, cx).is_some();
+                    let name = catalog.device_label(dev);
+                    let identity = super::peer_identity(&dev.platform, &name);
+                    out.push(MachineDescriptor {
+                        summary: Self::machine_summary(s, &machine),
+                        machine,
+                        key: dev_id,
+                        display_name: name.into(),
+                        identity,
+                        connecting: false,
+                        creating: false,
+                        entry: None,
+                        remote_online: Some(online),
+                        remote_muted: muted,
+                        remote_can_chat: can_chat,
+                    });
+                }
             }
-            let identity = identities.get(&entry.id).unwrap_or(&fallback).clone();
-            let display_name: SharedString = identity
-                .name
-                .clone()
-                .unwrap_or_else(|| entry.name.clone())
-                .into();
-            let machine = Machine::Cloud(entry.id.clone());
-            let connecting = is_creating || self.is_cloud_connecting(s, &entry.id, cx);
-            out.push(MachineDescriptor {
-                summary: Self::machine_summary(s, &machine),
-                machine,
-                key: entry.id.clone(),
-                display_name,
-                identity,
-                connecting,
-                creating: is_creating,
-                entry: Some(entry.clone()),
-                remote_online: None,
-                remote_muted: false,
-                remote_can_chat: false,
-            });
         }
         if let Some(cm) = creating_machine
             && !creating_matched
@@ -228,42 +261,6 @@ impl AgentSidebar {
                     remote_can_chat: false,
                 },
             );
-        }
-        if crate::features::flags::host_devices_enabled(&self.preferences, cx) {
-            let feed = crate::features::hosts::read_status_feed(cx);
-            if let Some(catalog) = crate::features::hosts::current(cx) {
-                // Identity, liveness and path consent are independent. Only
-                // a provider's actual Host ID can collapse a Cloud alias.
-                let linked: std::collections::HashSet<_> = cloud_ids.iter()
-                    .filter_map(|id| crate::features::cloud::agent_compute::store::linked_host(cx, id))
-                    .map(str::to_ascii_lowercase)
-                    .collect();
-                for dev in catalog.others() {
-                    let dev_id = dev.id.to_ascii_lowercase();
-                    if linked.contains(&dev_id) {
-                        continue;
-                    }
-                    let online = catalog.reachable(dev, cx);
-                    let machine = Machine::Remote(dev_id.clone());
-                    let muted = feed.is_some_and(|f| f.is_device_muted(&dev_id));
-                    let can_chat = online && s.remote_chat_folder(&dev_id, cx).is_some();
-                    let name = catalog.device_label(dev);
-                    let identity = super::peer_identity(&dev.platform, &name);
-                    out.push(MachineDescriptor {
-                        summary: Self::machine_summary(s, &machine),
-                        machine,
-                        key: dev_id,
-                        display_name: name.into(),
-                        identity,
-                        connecting: false,
-                        creating: false,
-                        entry: None,
-                        remote_online: Some(online),
-                        remote_muted: muted,
-                        remote_can_chat: can_chat,
-                    });
-                }
-            }
         }
         out
     }
