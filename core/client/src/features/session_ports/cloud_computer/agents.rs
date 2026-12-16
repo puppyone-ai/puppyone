@@ -367,9 +367,11 @@ impl Computer {
             return Readiness::Preparing;
         }
         if self.signed_out.contains(agent) {
-            if self.agent_list.as_ref().is_some_and(|rows| {
-                !rows.iter().any(|row| row.id == agent && row.can_sign_in)
-            }) {
+            if self
+                .agent_list
+                .as_ref()
+                .is_some_and(|rows| !rows.iter().any(|row| row.id == agent && row.can_sign_in))
+            {
                 return Readiness::Failed(crate::localization::t("hosts.agent.chooseAgain").into());
             }
             return Readiness::NeedsSignIn;

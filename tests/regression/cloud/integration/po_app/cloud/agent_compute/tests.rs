@@ -350,10 +350,15 @@ fn replacing_the_picked_device_or_folder_does_not_redirect_a_turn(cx: &mut TestA
         });
         let turn = SubmitTurn {
             request_id: "turn-1".into(),
-            parts: vec![InputPart::Text { text: "hello".into() }],
+            parts: vec![InputPart::Text {
+                text: "hello".into(),
+            }],
             ..Default::default()
         };
-        assert_eq!(port.submit(turn).unwrap_err().code, SessionPortErrorCode::Conflict);
+        assert_eq!(
+            port.submit(turn).unwrap_err().code,
+            SessionPortErrorCode::Conflict
+        );
     }
     assert!(computer.host.turns.lock().unwrap().is_empty());
 }

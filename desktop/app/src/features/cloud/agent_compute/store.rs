@@ -9,7 +9,8 @@ use crate::features::chat_session::AgentSessionControlId;
 use crate::features::cloud::clients::personal_agent_client;
 use gpui::*;
 use po_client::features::session_ports::cloud_computer::{
-    Access, AgentChoice, CloudComputerSessionPort, ComputerAgents, ComputerState, Pace, Reach, SignIn, Step, reach,
+    Access, AgentChoice, CloudComputerSessionPort, ComputerAgents, ComputerState, Pace, Reach,
+    SignIn, Step, reach,
 };
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
@@ -109,20 +110,23 @@ pub fn computer_port(
         let project = project_id.to_owned();
         // A VM may have been replaced between picking its Agent and the
         // first send. Never hand the draft to a different device or grant.
-        let expected = store.read(cx).project(project_id).and_then(|entry| {
-            match &entry.state {
+        let expected = store
+            .read(cx)
+            .project(project_id)
+            .and_then(|entry| match &entry.state {
                 ComputerState::Reached(host) => Some(host.clone()),
                 _ => None,
-            }
-        });
+            });
         Arc::new(move || {
             let actual = reach(&client, &hosts, &project, pace)?;
             if expected.as_ref().is_some_and(|target| {
                 target.device_id != actual.device_id || target.folder_id != actual.folder_id
             }) {
-                return Err(crate::agent::contract::session_port::SessionPortError::conflict(
-                    crate::localization::t("hosts.agent.chooseAgain"),
-                ));
+                return Err(
+                    crate::agent::contract::session_port::SessionPortError::conflict(
+                        crate::localization::t("hosts.agent.chooseAgain"),
+                    ),
+                );
             }
             Ok(actual)
         })

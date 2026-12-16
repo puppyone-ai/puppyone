@@ -261,8 +261,9 @@ pub(super) fn catalog_from_inspections(
                     can_sign_in: matches!(
                         state,
                         AgentAvailability::Ready | AgentAvailability::SignInRequired
-                    ) && crate::agent::contract::provider_catalog::remote_sign_in_args(id)
-                        .is_some(),
+                    )
+                        && crate::agent::contract::provider_catalog::remote_sign_in_args(id)
+                            .is_some(),
                 }
             })
             .collect::<Vec<_>>()

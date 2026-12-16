@@ -7,7 +7,9 @@ use crate::agent::contract::session_port::{
 use crate::features::chat_session::session_menu::{
     self, AgentChoice, SessionMenu, SessionMenuNotice, SessionMenuSetup,
 };
-use crate::features::session_ports::{CatalogStart, HostClient, follow_catalog, inspection_from_capabilities};
+use crate::features::session_ports::{
+    CatalogStart, HostClient, follow_catalog, inspection_from_capabilities,
+};
 use crate::localization::t;
 use crate::workspace::hosts::remote::Hosts;
 use std::path::Path;
