@@ -403,6 +403,11 @@ pub(crate) fn run() {
             features::ui_templates::open_creative(prefs, false, options, cx);
         }
         if !launched && !creative_capture {
+            let bounds = if background {
+                bounds
+            } else {
+                features::ui_templates::creative_preview_bounds(cx).unwrap_or(bounds)
+            };
             let mut options = app::windows::window_options(bounds, !background);
             if background {
                 options.focus = false;

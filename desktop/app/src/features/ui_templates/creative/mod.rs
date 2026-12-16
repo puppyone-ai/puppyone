@@ -24,6 +24,7 @@ pub(super) struct Library {
 pub(super) struct Preview {
     pub(super) owner: gpui::EntityId,
     pub(super) style: String,
+    pub(super) base: String,
     pub(super) family: po_theme::Family,
 }
 
@@ -111,11 +112,11 @@ impl TemplateStore {
         &mut self,
         owner: gpui::EntityId,
         style: &str,
-        base: &str,
+        draft: &draft::Draft,
         colors: Swatches,
         cx: &mut gpui::Context<Self>,
     ) {
-        if colors == Swatches::default() {
+        if colors == Swatches::default() && style == draft.style_key() {
             self.clear_preview(owner, cx);
             return;
         }
@@ -123,12 +124,13 @@ impl TemplateStore {
         self.creative.preview = Some(Preview {
             owner,
             style: style.to_owned(),
+            base: draft.style_key().to_owned(),
             family: family(
                 format!("style:preview-{}", self.creative.counter),
                 "Preview".into(),
                 self.catalog
                     .bundles
-                    .get(base)
+                    .get(&draft.base)
                     .and_then(|i| i.family.as_ref()),
                 colors,
             ),
@@ -150,11 +152,28 @@ pub(crate) fn current(p: &Preferences) -> &str {
 }
 
 mod popup;
+mod styles;
 mod view;
 mod window;
 use crate::features::settings::PreferencesStore;
 use gpui::{App, Entity};
-pub(crate) use window::{creative_window, open};
+pub(crate) use window::{creative_window, open, split_bounds};
+
+fn presets() -> impl Iterator<Item = &'static str> {
+    const FIRST: [&str; 4] = ["default", "board", "paper", "soda"];
+    FIRST
+        .into_iter()
+        .chain(TemplateStore::bundled_ids().filter(|id| !FIRST.contains(id)))
+}
+
+fn preset_name(id: &str) -> String {
+    if id == "default" {
+        return crate::localization::t("settings.appearance.style.official").to_string();
+    }
+    let mut name = id.to_owned();
+    name[..1].make_ascii_uppercase();
+    name
+}
 
 pub(crate) fn menu(p: &Preferences, cx: &App) -> Vec<(String, String, bool)> {
     let Some(handle) = cx.try_global::<super::Handle>() else {
@@ -162,25 +181,15 @@ pub(crate) fn menu(p: &Preferences, cx: &App) -> Vec<(String, String, bool)> {
     };
     let store = handle.0.read(cx);
     let mut entries = Vec::new();
-    for id in ["default", "board", "paper", "soda"]
-        .into_iter()
-        .chain(
-            TemplateStore::bundled_ids()
-                .filter(|id| !matches!(*id, "default" | "board" | "paper" | "soda")),
-        )
+    for id in presets()
         .map(str::to_owned)
         .chain(store.creative.saved.keys().cloned())
     {
         let id = id.as_str();
-        let title = if id == "default" {
-            crate::localization::t("settings.appearance.style.official").to_string()
-        } else if let Some(name) = store.creative_name(id) {
-            name.into()
-        } else {
-            let mut s = id.to_owned();
-            s[..1].make_ascii_uppercase();
-            s
-        };
+        let title = store
+            .creative_name(id)
+            .map(str::to_owned)
+            .unwrap_or_else(|| preset_name(id));
         let title = if store.creative.saved.get(id).is_some_and(|s| s.native) {
             format!("{title} · GPUI")
         } else {

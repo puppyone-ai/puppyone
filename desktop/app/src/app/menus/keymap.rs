@@ -113,7 +113,9 @@ fn open_creative(fresh: bool, cx: &mut App) {
                 .map(|d| d.bounds().size.height - px(95.))
                 .unwrap_or(px(780.))
                 .clamp(px(505.), px(780.));
-            let bounds = Bounds::centered(None, size(px(460.), height), cx);
+            let bounds = crate::features::ui_templates::creative_bounds(cx)
+                .map(|(_, editor)| editor)
+                .unwrap_or_else(|| Bounds::centered(None, size(px(460.), height), cx));
             let mut options = crate::app::windows::window_options(bounds, true);
             options.kind = WindowKind::Floating;
             options.window_min_size = Some(size(px(380.), px(505.)));

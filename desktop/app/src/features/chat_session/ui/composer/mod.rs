@@ -51,6 +51,7 @@ pub struct ComposerInput {
     /// The media references' previews (`getReferencePreviewUrl`).
     pub previews: HashMap<String, String>,
     pub placeholder: String,
+    pub hide_placeholder: bool,
     pub runtime_label: String,
     /// The Agent's brand mark for the session trigger.
     pub runtime_icon_key: Option<String>,
@@ -100,6 +101,7 @@ impl ComposerInput {
                 .filter_map(|r| Some((r.id.clone(), preview(&r.id)?)))
                 .collect(),
             placeholder: view.composer_placeholder.clone(),
+            hide_placeholder: false,
             runtime_label: view.runtime.runtime_label.clone(),
             runtime_icon_key: view.runtime.runtime_icon_key.clone(),
             running: view.running,
@@ -426,7 +428,9 @@ impl ComposerView {
             self.pickers.update(cx, |p, cx| p.close(cx));
         }
         self.data = data;
-        let placeholder = if crate::text::trim(&self.data.placeholder).is_empty() {
+        let placeholder = if self.data.hide_placeholder {
+            String::new()
+        } else if crate::text::trim(&self.data.placeholder).is_empty() {
             crate::localization::t("agent.composer.placeholder.default").to_string()
         } else {
             self.data.placeholder.clone()

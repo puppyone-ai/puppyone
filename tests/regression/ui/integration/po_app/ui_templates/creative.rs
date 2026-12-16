@@ -212,6 +212,21 @@ fn editor_test(
             "opening a clean draft must preserve the chosen sub-theme"
         );
     });
+    assert!(window.debug_bounds("creative-color-accent").is_none());
+    for id in [
+        "creative-style-default",
+        "creative-style-board",
+        "creative-style-paper",
+        "creative-style-soda",
+    ] {
+        assert!(window.debug_bounds(id).is_some(), "{id}");
+    }
+    let first = window
+        .debug_bounds("creative-style-default")
+        .unwrap()
+        .center();
+    window.simulate_click(first, Default::default());
+    window.run_until_parked();
     let pos = window
         .debug_bounds("creative-color-accent")
         .unwrap()
@@ -306,9 +321,7 @@ fn done_wears_the_named_style_and_makes_it_available_in_the_menu(cx: &mut gpui::
 
 #[cfg(feature = "dev-capture")]
 #[gpui::test]
-fn suggestion_places_text_into_the_composer_without_sending_or_replacing_it(
-    cx: &mut gpui::TestAppContext,
-) {
+fn creative_chat_has_no_starter_overlay_before_or_after_typing(cx: &mut gpui::TestAppContext) {
     cx.update(gpui_kit::init);
     let (chat, w) = cx.add_window_view(|win, cx| {
         let mut chat =
@@ -318,19 +331,47 @@ fn suggestion_places_text_into_the_composer_without_sending_or_replacing_it(
     });
     w.simulate_resize(gpui::size(gpui::px(460.), gpui::px(450.)));
     w.run_until_parked();
-    for key in ["creative.tokyo", "creative.warm"] {
-        let pos = w
-            .debug_bounds(key)
-            .expect("suggested creative prompt")
-            .center();
-        w.simulate_click(pos, Default::default());
-        w.run_until_parked();
-        w.update(|_, cx| {
-            let snapshot = chat.read(cx).controller().snapshot();
-            assert_eq!(snapshot.draft, crate::localization::t("creative.tokyo"));
-            assert!(!snapshot.submitting && snapshot.is_empty_conversation());
+    assert!(w.debug_bounds("creative.tokyo").is_none());
+    assert!(w.debug_bounds("agent-empty-state").is_none());
+    let input = w.debug_bounds("agent-composer-input").unwrap().center();
+    w.simulate_click(input, Default::default());
+    w.simulate_input("Blue sidebar");
+    w.run_until_parked();
+    assert!(w.debug_bounds("creative.warm").is_none());
+    w.update(|_, cx| {
+        let snapshot = chat.read(cx).controller().snapshot();
+        assert_eq!(snapshot.draft, "Blue sidebar");
+        assert!(!snapshot.submitting && snapshot.is_empty_conversation());
+    });
+}
+
+#[gpui::test]
+fn native_edits_offer_one_opt_in_and_no_code_runs_on_cancel(cx: &mut gpui::TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let (editor, _, store, _) = editor_test(cx, tmp.path());
+    let handle = cx.update(|cx| cx.windows()[0]);
+    let mut w = gpui::VisualTestContext::from_window(handle, cx);
+    let edit = |w: &mut gpui::VisualTestContext, text: &str| {
+        w.update(|win, cx| {
+            editor.update(cx, |s, cx| {
+                let d = s.draft.as_mut().unwrap();
+                fs::write(d.folder().join("components.rs"), text).unwrap();
+                assert!(d.scan().unwrap());
+                s.project(cx);
+                s.offer_preview(win, cx);
+            })
         });
-    }
+        w.run_until_parked();
+    };
+    assert!(!cx.has_pending_prompt());
+    edit(&mut w, "// first");
+    assert!(cx.has_pending_prompt());
+    cx.simulate_prompt_answer(crate::localization::t("creative.cancel"));
+    w.run_until_parked();
+    edit(&mut w, "// second");
+    assert!(!cx.has_pending_prompt());
+    assert!(w.debug_bounds("creative-preview").is_some());
+    cx.update(|cx| assert!(!store.read(cx).author_status().2));
 }
 
 #[gpui::test]

@@ -164,6 +164,11 @@ impl TemplateStore {
         if self.previewing_layout() {
             return Some(self.target());
         }
+        if let Some(preview) = &self.creative.preview
+            && selected.filter(|s| *s != "official").unwrap_or("default") == preview.style
+        {
+            return Some(&preview.base);
+        }
         match selected {
             Some("official") => None,
             None if self.catalog.bundles.contains_key("default") => Some("default"),

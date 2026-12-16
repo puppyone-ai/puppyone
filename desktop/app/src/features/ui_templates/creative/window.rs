@@ -23,6 +23,24 @@ use crate::{
 use gpui::{prelude::*, *};
 use std::time::Duration;
 
+// Use the same work area in the editor and in a freshly built preview.
+// Never resize an existing project window or overlap the chat on wide displays.
+pub(crate) fn split_bounds(cx: &App) -> Option<(Bounds<Pixels>, Bounds<Pixels>)> {
+    let area = cx.primary_display()?.visible_bounds();
+    let gap = px(10.);
+    let height = area.size.height - gap * 2.;
+    let width = (area.size.width * 0.32).clamp(px(380.), px(460.));
+    let left = area.size.width - width - gap * 3.;
+    if left < px(crate::theme::pane::WINDOW_MIN_WIDTH) || height < px(505.) {
+        return None;
+    }
+    let origin = area.origin + point(gap, gap);
+    Some((
+        Bounds::new(origin, size(left, height)),
+        Bounds::new(origin + point(left + gap, px(0.)), size(width, height)),
+    ))
+}
+
 struct OpenWindow(AnyWindowHandle);
 impl Global for OpenWindow {}
 pub(crate) fn creative_window(cx: &App) -> Option<AnyWindowHandle> {
@@ -78,8 +96,8 @@ pub(super) struct Creative {
     pub input: Entity<TextInput>,
     pub error: Option<String>,
     pub changes: [bool; 6],
-    pub shapes_changed: bool,
-    pub fonts_changed: bool,
+    pub(super) styles: super::styles::Styles,
+    preview_requested: bool,
     pub owns_preview: bool,
     pub initial: String,
     revision: u64,
@@ -129,6 +147,7 @@ impl Creative {
         let owner = cx.entity_id();
         cx.on_release(move |s: &mut Self, cx| {
             s._watch.take();
+            s.styles.close();
             if let Some(item) = s.chat.take() {
                 drop(item.commit_close());
             }
@@ -155,8 +174,8 @@ impl Creative {
             input,
             error: None,
             changes: [false; 6],
-            shapes_changed: false,
-            fonts_changed: false,
+            styles: Default::default(),
+            preview_requested: false,
             owns_preview: false,
             initial,
             revision: 0,
@@ -171,7 +190,7 @@ impl Creative {
         let task = cx.background_spawn(async move { Draft::open(&root, &id, fresh) });
         self._watch = Some(cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
-            let Ok(Some(folder)) = this.update_in(cx, |s, window, cx| {
+            let Ok(Some(())) = this.update_in(cx, |s, window, cx| {
                 let d = match result {
                     Ok(d) => d,
                     Err(e) => {
@@ -180,7 +199,6 @@ impl Creative {
                         return None;
                     }
                 };
-                let folder = d.folder();
                 s.draft = Some(d);
                 #[cfg(feature = "dev-capture")]
                 if let (Some(path), Ok(panel)) = (
@@ -199,6 +217,7 @@ impl Creative {
                         "restore" => Panel::Restore,
                         _ => Panel::Board,
                     };
+                    s.styles.expanded = panel == "color" || panel == "palette";
                     s.show(state, window, cx);
                     let _ = crate::capture::schedule(window, cx, path.into(), &panel);
                 } else {
@@ -207,7 +226,7 @@ impl Creative {
                 #[cfg(not(feature = "dev-capture"))]
                 s.start_chat(window, cx);
                 s.project(cx);
-                Some(folder)
+                Some(())
             }) else {
                 return;
             };
@@ -215,15 +234,17 @@ impl Creative {
                 cx.background_executor()
                     .timer(Duration::from_millis(750))
                     .await;
-                let Ok(revision) = this.read_with(cx, |s, _| s.revision) else {
+                let Ok(Some((revision, dir))) = this.update_in(cx, |s, window, cx| {
+                    s.follow_selection(window, cx);
+                    Some((s.revision, s.draft.as_ref()?.folder()))
+                }) else {
                     break;
                 };
-                let dir = folder.clone();
                 let files = cx
                     .background_spawn(async move { Draft::inspect(&dir) })
                     .await;
                 if this
-                    .update_in(cx, |s, _, cx| {
+                    .update_in(cx, |s, window, cx| {
                         if revision != s.revision {
                             return;
                         }
@@ -231,16 +252,14 @@ impl Creative {
                         match files {
                             Ok(next) => {
                                 let prior = d.swatches().unwrap_or_default();
-                                let (shapes, fonts) = d.changed_areas(&next);
                                 if d.record_change(next) {
                                     let now = d.swatches().unwrap_or_default();
                                     let row = s.dark as usize;
                                     s.changes =
                                         std::array::from_fn(|i| prior.0[row][i] != now.0[row][i]);
-                                    s.shapes_changed = shapes;
-                                    s.fonts_changed = fonts;
                                     s.error = None;
                                     s.project(cx);
+                                    s.offer_preview(window, cx);
                                 }
                             }
                             Err(e) if s.error.as_ref() != Some(&e) => {
@@ -276,8 +295,6 @@ impl Creative {
             .sample
             .take()
             .unwrap_or_else(|| Sample::read(&store.catalog.bundles[&d.base]));
-        self.fonts_changed = prior.face != sample.face;
-        self.shapes_changed = prior.radius != sample.radius;
         let row = self.dark as usize;
         self.changes = std::array::from_fn(|i| prior.colors.0[row][i] != sample.colors.0[row][i]);
         d.sample = Some(sample.clone());
@@ -296,7 +313,7 @@ impl Creative {
                         s.preview_colors(
                             owner,
                             &self.initial,
-                            &d.base,
+                            d,
                             colors.over(d.sample.as_ref()),
                             cx,
                         )
@@ -396,17 +413,44 @@ impl Creative {
             Panel::Board => {}
         }
     }
+    pub(super) fn end_preview(&mut self, cx: &mut Context<Self>) {
+        if self.owns_preview
+            && self.templates.read(cx).author.as_ref() == self.draft.as_ref().map(|d| &d.id)
+        {
+            self.templates.update(cx, |t, cx| t.select_author(None, cx));
+        }
+        self.owns_preview = false;
+        self.preview_requested = false;
+    }
+
+    // Prompt once on the first native edit, never run user code on selection.
+    // A refusal or a stopped session stays quiet until an explicit retry.
+    pub(super) fn offer_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.preview_requested
+            && self.draft.as_ref().is_some_and(Draft::native)
+            && !self.templates.read(cx).author_status().2
+            && self.panel == Panel::Board
+            && self.error.is_none()
+            && self.templates.read(cx).author_status().0 != AuthorStatus::Missing
+        {
+            self.open_preview(window, cx);
+        }
+    }
+
     pub(super) fn open_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(d) = &self.draft else { return };
         let id = d.id.clone();
+        self.preview_requested = true;
         let (status, _, running) = self.templates.read(cx).author_status();
         if status == AuthorStatus::Missing {
             self.templates.update(cx, |s, cx| s.install_tools(cx));
             return;
         }
         if running {
-            self.templates.update(cx, |s, cx| s.stop_preview(cx));
-            self.owns_preview = false;
+            if self.owns_preview && self.templates.read(cx).author.as_ref() == Some(&id) {
+                self.templates.update(cx, |s, cx| s.stop_preview(cx));
+                self.owns_preview = false;
+            }
             cx.notify();
             return;
         }
@@ -421,7 +465,10 @@ impl Creative {
         cx.spawn(async move |this, cx| {
             if reply.await == Ok(1) {
                 let _ = this.update(cx, |s, cx| {
-                    if s.draft.as_ref().is_none_or(|d| d.id != id) {
+                    if !s.preview_requested
+                        || s.draft.as_ref().is_none_or(|d| d.id != id)
+                        || s.templates.read(cx).author_status().2
+                    {
                         return;
                     }
                     s.owns_preview = true;

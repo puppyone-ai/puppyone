@@ -97,6 +97,42 @@ fn click(w: &mut VisualTestContext, selector: &'static str) {
 }
 
 #[gpui::test]
+fn an_external_style_change_opens_the_saved_folder_not_another_builtin_draft(
+    cx: &mut TestAppContext,
+) {
+    let tmp = tempfile::tempdir().unwrap();
+    let (editor, prefs, store, original) = editor_test(cx, tmp.path());
+    let mut personal = Draft::open(tmp.path(), "paper", true).unwrap();
+    let item = personal.save("My style").unwrap();
+    let handle = cx.update(|cx| cx.windows()[0]);
+    let w = &mut VisualTestContext::from_window(handle, cx);
+    w.update(|win, cx| {
+        store.update(cx, |s, _| s.keep_creative(item));
+        wear(&personal.id, &prefs, cx);
+        editor.update(cx, |s, cx| {
+            s.chats = AgentChats::with_test_host(Arc::new(Host::default()));
+            s.follow_selection(win, cx);
+        });
+    });
+    wait(w, |w| {
+        w.update(|_, cx| editor.read(cx).draft.as_ref().unwrap().id == personal.id)
+    });
+    assert_ne!(original, personal.id);
+    assert!(w.debug_bounds("creative-color-accent").is_none());
+    w.update(|_, cx| {
+        let s = editor.read(cx);
+        let chat = s.chat.as_ref().unwrap().conversation().read(cx);
+        assert_eq!(
+            chat.controller()
+                .workspace_root()
+                .as_deref()
+                .map(std::path::Path::new),
+            Some(personal.folder().as_path())
+        );
+    });
+}
+
+#[gpui::test]
 fn creative_switches_agents_and_sends_the_model_chosen_in_the_menu(cx: &mut TestAppContext) {
     let tmp = tempfile::tempdir().unwrap();
     let host = Arc::new(Host::default());
@@ -162,6 +198,25 @@ fn creative_switches_agents_and_sends_the_model_chosen_in_the_menu(cx: &mut Test
     w.simulate_input("new colors");
     w.run_until_parked();
     assert_eq!(state(w).draft, "new colors");
+    click(w, "creative-style-default");
+    assert!(w.debug_bounds("creative-color-accent").is_none());
+    click(w, "creative-style-paper");
+    wait(w, |w| w.debug_bounds("creative-color-accent").is_some());
+    assert!(state(w).draft.is_empty());
+    w.update(|_, cx| {
+        let d = editor.read(cx).draft.as_ref().unwrap();
+        assert_eq!(d.base, "paper");
+        assert_ne!(d.id, id);
+        let t = editor.read(cx).templates.read(cx);
+        assert_eq!(t.workbench_choice(None), Some("paper"));
+        assert_eq!(current(&prefs.read(cx).state), "default");
+        assert!(Arc::ptr_eq(
+            &t.skin(None),
+            t.catalog.bundles["paper"].appearance(t.dark)
+        ));
+    });
+    click(w, "creative-style-default");
+    assert_eq!(state(w).draft, "new colors");
     w.update(|_, cx| {
         let controller = editor
             .read(cx)
@@ -200,6 +255,9 @@ fn creative_switches_agents_and_sends_the_model_chosen_in_the_menu(cx: &mut Test
     wait(w, |w| {
         w.update(|_, cx| editor.read(cx).draft.as_ref().unwrap().session.is_some())
     });
+    assert!(w.debug_bounds("creative.tokyo").is_none());
+    assert!(w.debug_bounds("agent-empty-state").is_none());
+    assert!(state(w).draft.is_empty());
     let turns = host.0.lock().unwrap();
     assert_eq!(turns.len(), 1);
     assert_eq!(turns[0].provider_id.as_deref(), Some("claude"));

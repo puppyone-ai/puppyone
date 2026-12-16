@@ -160,6 +160,19 @@ fn a_blank_placeholder_keeps_the_default_and_a_running_turn_offers_stop(cx: &mut
         placeholder,
         crate::localization::t("agent.composer.placeholder.default")
     );
+    for draft in ["", "My edit", ""] {
+        show(
+            &composer,
+            cx,
+            ComposerInput {
+                draft: draft.to_owned(),
+                placeholder: "default should not return after sending".into(),
+                hide_placeholder: true,
+                ..Default::default()
+            },
+        );
+        assert!(composer.read_with(cx, |c, cx| c.input.read(cx).placeholder().is_empty()));
+    }
     let action = cx
         .debug_bounds("agent-composer-action")
         .expect("one action");

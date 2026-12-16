@@ -109,6 +109,7 @@ impl Creative {
             let Some(d) = &mut s.draft else { return };
             let result = match event {
                 UnifiedChatEvent::Presentation => {
+                    cx.notify();
                     let (runtime, _, session, _) = chat.read(cx).retained_info();
                     if let (Some(id), Some(sid)) = (runtime, session) {
                         d.remember(id, Some(sid))
