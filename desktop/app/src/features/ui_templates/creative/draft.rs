@@ -5,9 +5,13 @@ use super::super::{
     distribution::{self, Files},
     studio::workspace,
 };
+use crate::features::{
+    chat_session::AgentRouting,
+    settings::{AgentRoutePatch, AgentRoutePreference, AgentRoutingPreferences},
+};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     fs, io,
     path::{Path, PathBuf},
 };
@@ -86,6 +90,8 @@ impl Swatches {
     }
 }
 
+const MAX_RECORD_BYTES: usize = 8192;
+
 #[derive(Default, Clone, Serialize, Deserialize)]
 struct Record {
     base: String,
@@ -93,6 +99,11 @@ struct Record {
     generation: Option<String>,
     runtime: Option<String>,
     session: Option<String>,
+    // `runtime` and `session` remain the active pair for existing drafts.
+    #[serde(default)]
+    other_sessions: BTreeMap<String, String>,
+    #[serde(default)]
+    routes: BTreeMap<String, AgentRoutePreference>,
     original: String,
     native: bool,
 }
@@ -115,7 +126,7 @@ fn read_record(root: &Path, id: &str) -> Option<Record> {
     }
     let file = path.join("session.json");
     let stat = file.symlink_metadata().ok()?;
-    if !stat.is_file() || stat.len() > 8192 {
+    if !stat.is_file() || stat.len() > MAX_RECORD_BYTES as u64 {
         return None;
     }
     let r: Record = serde_json::from_slice(&fs::read(file).ok()?).ok()?;
@@ -339,16 +350,55 @@ impl Draft {
     fn commit(&mut self, next: Record) -> Result<()> {
         let dir = self.meta();
         distribution::directory(&dir).map_err(err)?;
-        workspace::atomic_write(
-            &dir,
-            "session.json",
-            &serde_json::to_vec(&next).map_err(err)?,
-        )?;
+        let bytes = serde_json::to_vec(&next).map_err(err)?;
+        if bytes.len() > MAX_RECORD_BYTES {
+            return Err("Creative session metadata is too large".into());
+        }
+        workspace::atomic_write(&dir, "session.json", &bytes)?;
         self.record = next;
         Ok(())
     }
-    pub fn remember(&mut self, runtime: String, session: Option<String>) -> Result<()> {
+    pub fn session_for(&self, runtime: &str) -> Option<String> {
+        if self.runtime.as_deref() == Some(runtime) {
+            self.session.clone()
+        } else {
+            self.record.other_sessions.get(runtime).cloned()
+        }
+    }
+    pub fn routing(&self, runtime: &str, defaults: &AgentRoutingPreferences) -> AgentRouting {
+        let saved = self.record.routes.get(runtime);
+        AgentRouting {
+            preferred_runtime_id: Some(runtime.to_owned()),
+            preferred_route: saved
+                .or_else(|| defaults.routes.get(runtime))
+                .cloned()
+                .unwrap_or_default(),
+            restore_session_id: saved.and_then(|_| self.session_for(runtime)),
+        }
+    }
+    pub fn remember_route(&mut self, runtime: String, patch: &AgentRoutePatch) -> Result<()> {
+        let session = self.session_for(&runtime);
         let mut next = self.record.clone();
+        let route = next.routes.entry(runtime.clone()).or_default();
+        *route = route.merged(patch);
+        self.commit_chat(next, runtime, session)
+    }
+    pub fn remember(&mut self, runtime: String, session: Option<String>) -> Result<()> {
+        if self.runtime.as_ref() == Some(&runtime) && self.session == session {
+            return Ok(());
+        }
+        self.commit_chat(self.record.clone(), runtime, session)
+    }
+    fn commit_chat(
+        &mut self,
+        mut next: Record,
+        runtime: String,
+        session: Option<String>,
+    ) -> Result<()> {
+        if let (Some(previous), Some(id)) = (&self.runtime, &self.session) {
+            next.other_sessions.insert(previous.clone(), id.clone());
+        }
+        next.other_sessions.remove(&runtime);
         next.runtime = Some(runtime.clone());
         next.session = session.clone();
         self.commit(next)?;

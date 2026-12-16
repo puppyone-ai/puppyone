@@ -2,7 +2,7 @@
 //! and `lazy.ts`'s preparation): this window's Channel 1 Host link, each open
 //! project's history source, and the routing every open chat follows. The
 //! hosted Agent's chats are the Cloud feature's.
-use crate::agent::contract::dto::RuntimeInspection;
+use crate::agent::contract::dto::{PromptMention, RuntimeInspection};
 use crate::agent::contract::session_port::{
     AgentControllerPhase, AgentSessionPort, SessionPortError, SessionPortErrorCode,
 };
@@ -276,6 +276,7 @@ impl AgentChats {
                 .clone()
                 .filter(|id| !hidden.contains(id)),
             preferred_route: self.routing.preferred_route(),
+            restore_session_id: None,
         }
     }
 
@@ -329,6 +330,7 @@ impl AgentChats {
         &mut self,
         root: &Path,
         client: HostClient,
+        document: Option<(String, Vec<PromptMention>)>,
         window: &mut Window,
         cx: &mut App,
     ) -> Entity<UnifiedChatConversation> {
@@ -336,7 +338,7 @@ impl AgentChats {
         let (payments, routing) = (self.payments, self.panel_routing());
         let port: Arc<dyn AgentSessionPort> = Arc::new(client);
         let panel = cx.new(|cx| {
-            let mut panel = UnifiedChatConversation::over_port(port, window, cx);
+            let mut panel = UnifiedChatConversation::over_port(port, document, window, cx);
             panel.set_hidden_runtime_ids(hidden, cx);
             panel.set_payments(payments, cx);
             panel.set_routing(routing, cx);
@@ -435,7 +437,7 @@ impl AgentChats {
         let client = self.new_panel_client(root, cx)?;
         client.select_provider(runtime_id);
         let close_client = client.clone();
-        let panel = self.panel_for(root, client, window, cx);
+        let panel = self.panel_for(root, client, None, window, cx);
         panel.update(cx, |p, cx| p.set_seeded_submission(submission, window, cx));
         Ok(UnifiedChatItem::new(panel, root.to_path_buf())
             .with_preferences(self.preferences.clone())
@@ -469,16 +471,9 @@ impl AgentChats {
             return Ok(item);
         }
         let client = self.new_panel_client(root, cx)?;
-        client.select_provider(runtime_id);
-        if let Some(sid) = session_id {
-            let loader = client.clone();
-            let rid = runtime_id.to_owned();
-            crate::workspace::hosts::remote::runtime().spawn_blocking(move || {
-                let _ = loader.open_saved_session(&sid, Some(&rid));
-            });
-        }
+        Self::bind_chat(&client, runtime_id, session_id);
         let close_client = client.clone();
-        let panel = self.panel_for(root, client, window, cx);
+        let panel = self.panel_for(root, client, None, window, cx);
         if let Some(prompt) = initial_prompt {
             panel.update(cx, |p, cx| {
                 p.set_seeded_submission(
@@ -496,22 +491,37 @@ impl AgentChats {
             .with_commit_close(Some(local_commit_close(close_client))))
     }
 
+    fn bind_chat(client: &HostClient, runtime_id: &str, session_id: Option<String>) {
+        client.select_provider(runtime_id);
+        if let Some(sid) = session_id {
+            let loader = client.clone();
+            let rid = runtime_id.to_owned();
+            crate::workspace::hosts::remote::runtime().spawn_blocking(move || {
+                let _ = loader.open_saved_session(&sid, Some(&rid));
+            });
+        }
+    }
+
     /// Dedicated window, no project tab and no entry in the user's session library.
     pub(crate) fn creative_chat(
         &mut self,
         root: &Path,
         runtime: Option<&str>,
         session: Option<String>,
+        document: Option<(String, Vec<PromptMention>)>,
         window: &mut Window,
         cx: &mut App,
     ) -> Result<UnifiedChatItem, String> {
+        // One composer per creative folder, but each Agent owns a separate
+        // session. Never rebind a client that may still be restoring a chat.
+        let client = self
+            .project_agents(root, cx)?
+            .client
+            .new_session_for_draft();
         if let Some(runtime) = runtime {
-            return self.prepare(root, runtime, session, window, cx);
+            Self::bind_chat(&client, runtime, session);
         }
-        // With no prior selection the ordinary discovery/routing flow picks an
-        // available provider. Avoid binding a new user to an uninstalled CLI.
-        let client = self.new_panel_client(root, cx)?;
-        let panel = self.panel_for(root, client.clone(), window, cx);
+        let panel = self.panel_for(root, client.clone(), document, window, cx);
         Ok(UnifiedChatItem::new(panel, root.to_owned())
             .with_commit_close(Some(local_commit_close(client))))
     }
@@ -532,7 +542,7 @@ impl AgentChats {
         };
         client.select_provider(runtime_id);
         let reserve_client = client.clone();
-        let panel = self.panel_for(root, client, window, cx);
+        let panel = self.panel_for(root, client, None, window, cx);
         self.reserve = Some(Reserve {
             root: root.to_path_buf(),
             runtime_id: runtime_id.to_owned(),
@@ -617,7 +627,7 @@ impl AgentChats {
     ) -> UnifiedChatItem {
         let SavedChat { root, client, .. } = saved;
         let close_client = client.clone();
-        let panel = self.panel_for(&root, client, window, cx);
+        let panel = self.panel_for(&root, client, None, window, cx);
         UnifiedChatItem::new(panel, root)
             .with_preferences(self.preferences.clone())
             .with_commit_close(Some(local_commit_close(close_client)))

@@ -2,6 +2,9 @@ use super::*;
 use crate::features::ui_templates::creative::draft::{Draft, Swatches, saved};
 use std::fs;
 
+#[path = "creative/chat.rs"]
+mod chat;
+
 #[test]
 fn opening_from_a_builtin_uses_shipped_rust_and_never_the_editable_copy() {
     let tmp = tempfile::tempdir().unwrap();
@@ -47,6 +50,16 @@ fn switching_modes_undo_and_discard_do_not_touch_a_saved_style_or_its_session() 
     assert_eq!(kept.name, "深夜东京");
     let mut again = Draft::open(root, &d.id, false).unwrap();
     assert_eq!(again.session.as_deref(), Some("session-a"));
+    again
+        .remember("codex".into(), Some("session-b".into()))
+        .unwrap();
+    again = Draft::open(root, &d.id, false).unwrap();
+    assert_eq!(
+        again.session_for("claude-code").as_deref(),
+        Some("session-a")
+    );
+    assert_eq!(again.session_for("codex").as_deref(), Some("session-b"));
+    assert_eq!(again.session_for("cursor"), None);
     again.paint(false, 2, None).unwrap();
     fs::write(&source, "// agent edit").unwrap();
     assert!(again.scan().unwrap());

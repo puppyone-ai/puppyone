@@ -286,6 +286,12 @@ struct SelectedControls {
     mode: Option<String>,
 }
 
+struct DraftAttachments {
+    epoch: String,
+    references: Mutex<Vec<DraftReference>>,
+    previews: Mutex<HashMap<String, String>>,
+}
+
 struct Shared {
     connector: Arc<dyn Channel1Connector>,
     client: Mutex<Option<AgentSessionClient>>,
@@ -295,9 +301,7 @@ struct Shared {
     binding_mode: Mutex<SessionBindingMode>,
     initialized: Mutex<bool>,
     preparation: Mutex<AgentSessionPreparation>,
-    reference_epoch: String,
-    staged_references: Mutex<Vec<DraftReference>>,
-    reference_previews: Mutex<HashMap<String, String>>,
+    draft: Arc<DraftAttachments>,
     sessions: Arc<RunSessions>,
     listeners: Mutex<Vec<(u64, WakeListener)>>,
     next_listener: AtomicU64,
@@ -323,6 +327,21 @@ pub struct HostClient {
 
 impl HostClient {
     pub fn from_connector(connector: Arc<dyn Channel1Connector>) -> Self {
+        let draft = Arc::new(DraftAttachments {
+            epoch: format!("ch1-{}", uuid::Uuid::new_v4()),
+            references: Mutex::default(),
+            previews: Mutex::default(),
+        });
+        Self::with_draft(connector, draft)
+    }
+
+    /// A different conversation for the same composer and folder. Only its
+    /// unsent attachments follow it, never the runtime, controls or session.
+    pub fn new_session_for_draft(&self) -> Self {
+        Self::with_draft(self.shared.connector.clone(), self.shared.draft.clone())
+    }
+
+    fn with_draft(connector: Arc<dyn Channel1Connector>, draft: Arc<DraftAttachments>) -> Self {
         Self {
             shared: Arc::new(Shared {
                 connector,
@@ -333,9 +352,7 @@ impl HostClient {
                 binding_mode: Mutex::new(SessionBindingMode::Unbound),
                 initialized: Mutex::new(false),
                 preparation: Mutex::new(AgentSessionPreparation::Idle),
-                reference_epoch: format!("ch1-{}", uuid::Uuid::new_v4()),
-                staged_references: Mutex::default(),
-                reference_previews: Mutex::default(),
+                draft,
                 sessions: Arc::new(RunSessions::new(None)),
                 listeners: Mutex::default(),
                 next_listener: AtomicU64::new(1),
@@ -785,12 +802,12 @@ impl HostClient {
                 path: rel_path,
             });
         }
-        let epoch = self.shared.reference_epoch.clone();
+        let epoch = self.shared.draft.epoch.clone();
         let staged = self.with_client(|c| async move { c.stage_references(epoch, inputs).await })?;
         let added = staged.len();
         {
-            let mut refs = self.shared.staged_references.lock().unwrap();
-            let mut previews = self.shared.reference_previews.lock().unwrap();
+            let mut refs = self.shared.draft.references.lock().unwrap();
+            let mut previews = self.shared.draft.previews.lock().unwrap();
             for (idx, item) in staged.into_iter().enumerate() {
                 if let Some((_, Some(data_url))) = local_previews.get(idx) {
                     previews.insert(item.id.clone(), data_url.clone());
@@ -839,7 +856,7 @@ impl HostClient {
             self.with_client(|c| async move { c.resolve_workspace_references(normalized).await })?;
         let added = resolved.len();
         {
-            let mut refs = self.shared.staged_references.lock().unwrap();
+            let mut refs = self.shared.draft.references.lock().unwrap();
             for item in resolved {
                 if !refs.iter().any(|existing| existing.id == item.id) {
                     refs.push(item);
@@ -1088,7 +1105,7 @@ impl AgentSessionPort for HostClient {
             }
         }
         let staged: Vec<DraftReference> = {
-            let mut guard = self.shared.staged_references.lock().unwrap();
+            let mut guard = self.shared.draft.references.lock().unwrap();
             std::mem::take(&mut *guard)
         };
         if !staged.is_empty() {
@@ -1124,7 +1141,7 @@ impl AgentSessionPort for HostClient {
                 if !run.session_id.is_empty() {
                     *self.shared.bound_session_id.lock().unwrap() = Some(run.session_id.clone());
                 }
-                self.shared.reference_previews.lock().unwrap().clear();
+                self.shared.draft.previews.lock().unwrap().clear();
                 self.shared.sessions.track(&run);
                 if run.state.is_active() {
                     self.ensure_push_subscription(
@@ -1138,7 +1155,7 @@ impl AgentSessionPort for HostClient {
             }
             Err(err) => {
                 if !staged.is_empty() {
-                    *self.shared.staged_references.lock().unwrap() = staged;
+                    *self.shared.draft.references.lock().unwrap() = staged;
                 }
                 Err(err)
             }
@@ -1221,7 +1238,8 @@ impl AgentSessionPort for HostClient {
         }
         let previews: Vec<(String, String)> = self
             .shared
-            .reference_previews
+            .draft
+            .previews
             .lock()
             .unwrap()
             .iter()
@@ -1234,7 +1252,7 @@ impl AgentSessionPort for HostClient {
                 c.reports_session_state = true;
                 c
             });
-            let refs = self.shared.staged_references.lock().unwrap().clone();
+            let refs = self.shared.draft.references.lock().unwrap().clone();
             status.agent = Some(Box::new(self.build_local_agent_state(
                 effective_sid,
                 &effective_caps,
@@ -1371,14 +1389,14 @@ impl AgentSessionPort for HostClient {
             }
             SessionCommand::RemoveReference { id } => {
                 let token = {
-                    let mut refs = self.shared.staged_references.lock().unwrap();
+                    let mut refs = self.shared.draft.references.lock().unwrap();
                     let removed = refs
                         .iter()
                         .position(|r| r.id == id)
                         .map(|idx| refs.remove(idx));
                     removed.and_then(|r| r.token).unwrap_or_else(|| id.clone())
                 };
-                self.shared.reference_previews.lock().unwrap().remove(&id);
+                self.shared.draft.previews.lock().unwrap().remove(&id);
                 let _ = self.with_client(|c| async move { c.revoke_references(vec![token]).await });
                 self.notify_listeners();
                 Ok(SessionCommandOutcome::Done)

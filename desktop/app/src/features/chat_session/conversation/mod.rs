@@ -208,14 +208,20 @@ impl UnifiedChatConversation {
         view
     }
 
-    /// A chat over `port` (with no saved session to restore).
+    /// A chat over `port`, optionally carrying an unsent composer document.
     pub fn over_port(
         port: Arc<dyn AgentSessionPort>,
+        document: Option<(String, Vec<crate::agent::contract::dto::PromptMention>)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let (wake, changes) = crate::wake::Wake::channel();
         let controller = UnifiedSessionController::new(port, None, None, wake);
+        // The first composer sync inserts mentions for unrepresented files.
+        // Restore the document before it sees the draft's staged references.
+        if let Some((text, mentions)) = document {
+            controller.set_draft_document(text, mentions);
+        }
         Self::new(controller, changes, None, window, cx)
     }
 
@@ -382,6 +388,19 @@ impl UnifiedChatConversation {
     ) {
         self.composer
             .update(cx, |c, cx| c.set_custom_picker(picker, cx));
+    }
+
+    pub(crate) fn set_agent_rail(
+        &mut self,
+        agents: Vec<super::session_menu::AgentChoice>,
+        choose: super::session_menu::ChooseAgent,
+        keep_open: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let current = self.session.snapshot().selected_provider_id;
+        self.pickers.update(cx, |p, cx| {
+            p.set_agent_rail(agents, current, choose, keep_open, cx)
+        });
     }
 
     /// The small Creative Mode window already has a board above the conversation.

@@ -146,11 +146,15 @@ impl ComposerView {
                     .into_any_element(),
             );
         }
-        if !view.session_controls.is_empty() {
+        // A host with an Agent rail must remain reachable even when the
+        // current Agent has no selectable models (for example, signed out).
+        let has_rail = self.pickers.read(cx).has_agent_rail();
+        if has_rail || !view.session_controls.is_empty() {
             let controls = view.session_controls.clone();
             let runtime = view.runtime_label.clone();
             let icon_key = view.runtime_icon_key.clone();
-            let disabled = view.configuration_disabled;
+            let disabled =
+                view.configuration_disabled || (has_rail && (view.running || view.stopping));
             let pill = self.pickers.update(cx, |p, cx| {
                 p.unified_picker(
                     &controls,

@@ -1078,7 +1078,7 @@ impl UnifiedChatConversation {
     fn fixture(config: FixtureConfig, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let port = FixtureSessionPort::new(config);
         let handle = FixtureHandle(port.clone());
-        let mut panel = Self::over_port(port, window, cx);
+        let mut panel = Self::over_port(port, None, window, cx);
         panel.fixture_engine = Some(Rc::new(handle));
         panel
     }

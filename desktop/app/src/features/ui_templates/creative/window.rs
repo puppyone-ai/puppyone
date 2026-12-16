@@ -9,9 +9,10 @@ use super::{
 use crate::{
     features::{
         agent_bench::AgentBenchItem,
-        chat_session::{UnifiedChatEvent, UnifiedChatItem},
+        chat_session::UnifiedChatItem,
         desktop_agent::AgentChats,
-        settings::PreferencesStore,
+        local_agents::installation_store,
+        settings::{PreferencesStore, observe_slice},
     },
     localization::t as tr,
     ui::{
@@ -69,7 +70,8 @@ pub(super) struct Creative {
     pub prefs: Entity<PreferencesStore>,
     pub templates: Entity<TemplateStore>,
     pub draft: Option<Draft>,
-    chats: AgentChats,
+    pub(super) chats: AgentChats,
+    pub(super) installations: Vec<crate::agent::contract::local_installation::Installation>,
     pub chat: Option<UnifiedChatItem>,
     pub dark: bool,
     pub panel: Panel,
@@ -111,6 +113,19 @@ impl Creative {
             }
         })
         .detach();
+        let discovery = installation_store(cx);
+        cx.observe(&discovery, |s: &mut Self, store, cx| {
+            s.installations = store.read(cx).inventory().installations;
+            s.refresh_agent_rail(false, cx);
+        })
+        .detach();
+        observe_slice(
+            &prefs,
+            |store| store.state.local_agents.hidden_agent_ids.clone(),
+            |s: &mut Self, _, cx| s.refresh_agent_rail(false, cx),
+            cx,
+        )
+        .detach();
         cx.on_release(|s: &mut Self, cx| {
             s._watch.take();
             if let Some(item) = s.chat.take() {
@@ -133,6 +148,7 @@ impl Creative {
             draft: None,
             chat: None,
             chats: AgentChats::new(window.window_handle().window_id().as_u64()),
+            installations: discovery.read(cx).inventory().installations,
             dark: cx.is_dark(),
             panel: Panel::Board,
             input,
@@ -239,55 +255,6 @@ impl Creative {
                 }
             }
         }));
-    }
-
-    pub(super) fn start_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(d) = self.draft.as_ref() else { return };
-        let root = d.folder();
-        let p = self.prefs.read(cx).state.clone();
-        self.chats.set_roots(vec![root.clone()]);
-        self.chats.set_preferences(
-            p.local_agents.hidden_agent_ids.clone(),
-            p.agent_routing.clone(),
-            p.experimental.payments,
-            cx,
-        );
-        let runtime = d
-            .runtime
-            .as_deref()
-            .or(p.agent_routing.selected_runtime_id.as_deref());
-        self.error = None;
-        let item = match self
-            .chats
-            .creative_chat(&root, runtime, d.session.clone(), window, cx)
-        {
-            Ok(item) => item,
-            Err(e) => {
-                self.error = Some(e);
-                cx.notify();
-                return;
-            }
-        };
-        let chat = item.conversation();
-        cx.subscribe(chat, |s, chat, event: &UnifiedChatEvent, cx| {
-            if let UnifiedChatEvent::Presentation = event {
-                let (runtime, _, session, _) = chat.read(cx).retained_info();
-                if let (Some(d), Some(r), Some(sid)) = (&mut s.draft, runtime, session)
-                    && (d.runtime.as_ref() != Some(&r) || d.session.as_ref() != Some(&sid))
-                    && let Err(e) = d.remember(r, Some(sid))
-                {
-                    s.error = Some(e);
-                    cx.notify();
-                }
-            }
-        })
-        .detach();
-        chat.update(cx, |c, cx| {
-            c.present_creative(window, cx);
-            c.focus_composer(window, cx)
-        });
-        self.chat = Some(item);
-        cx.notify();
     }
 
     fn pull_sample(&mut self, cx: &App) -> bool {
