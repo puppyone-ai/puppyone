@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// A computer's settings, opened from the gear while exploring it: the computer and how it is, then flat rows
-/// between hairlines, as desktop's settings are. Name, look and history; size, region and when it sleeps;
-/// sleep or restart it now; delete it.
+/// A computer's settings, opened from the gear at the top right of its page: the computer and how it is, then flat
+/// rows between hairlines, as desktop's settings are. Name and look; size, region and when it sleeps; sleep or
+/// restart it now; delete it. (Its history is at the top of its Files.)
 struct ComputerSettingsView: View {
     @Environment(AppStore.self) private var store
     var cid: String
@@ -100,11 +100,6 @@ private struct SettingsRows: View {
                         Text(store.shape(c.shape)?.nick ?? "")
                     }
                 }
-                NavigationLink(value: Route.history(c.id)) {
-                    RowLine(label: c.isCloud ? "History" : "Changes", chevron: true) { EmptyView() }
-                }
-                .buttonStyle(PressRowStyle())
-                .accessibilityIdentifier("computer-history")
             }
             if c.isCloud {
                 cloud(canAct)

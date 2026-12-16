@@ -5,12 +5,17 @@ import SwiftUI
 /// puts it at the bottom, already pointed at that computer, so there is no "where does it run" step.
 struct ChatStarter: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.dynamicTypeSize) private var typeSize
     var place: Place?
     /// Show the computer and folder in the composer (the sheet does; a computer's page already says it).
     var showPlace = true
     var placeholder: String?
     var initialText = ""
     var demoOpenAgentMenu = false
+    /// Told whether the person is typing (a computer's page moves its tabs out of the keyboard's way).
+    var editing: Binding<Bool>?
+    /// Something to put in the box (a suggestion tapped on an empty computer); taken and cleared.
+    var prefill: Binding<String?>?
     var sent: (String) -> Void
     @State private var agent: AgentKind = .puppy
     @State private var model: String?
@@ -37,6 +42,13 @@ struct ChatStarter: View {
             typing = !text.isEmpty
         }
         .onChange(of: place?.cid, initial: true) { _, _ in pickAgentForPlace() }
+        .onChange(of: typing) { _, now in editing?.wrappedValue = now }
+        .onChange(of: prefill?.wrappedValue) { _, next in
+            guard let next else { return }
+            text = next
+            typing = true
+            prefill?.wrappedValue = nil
+        }
     }
 
     /// The Agent this computer last used (core remembers it per computer).
@@ -156,32 +168,26 @@ struct ChatStarter: View {
         return agent.name
     }
 
-    /// One rounded row, like the chat's: the Agent on the left (tap to change it), what you type, send.
-    /// Where it runs sits above the row when this composer is not already on that computer's page.
+    private var prompt: String {
+        if let placeholder { return placeholder }
+        // At accessibility sizes the full name would be cut off. The menu still names the Agent.
+        if typeSize.isAccessibilitySize { return String(localized: "Ask…") }
+        return String(localized: "Ask \(agent.name)…")
+    }
+
+    /// The sheet shows the place above the row; the computer page already says where it runs.
     private var composer: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        ComposerBar(text: $text, placeholder: prompt, typing: $typing, identifier: "starter-composer",
+                    leading: agentMenu, canSend: canSend, send: send) {
             if showPlace, let p = place, let c = store.directory.computer(p.cid) {
                 HStack(spacing: 6) {
                     ComputerMark(c, size: 16)
                     Text(p.folder ?? c.name).lineLimit(1)
                 }
                 .font(.footnote).foregroundStyle(.secondary)
-                .padding(.horizontal, 12).padding(.top, 4)
-            }
-            HStack(alignment: .bottom, spacing: 6) {
-                agentMenu
-                TextField(placeholder ?? String(localized: "Ask \(agent.name)…"), text: $text, axis: .vertical)
-                    .lineLimit(1...6)
-                    .focused($typing)
-                    .padding(.horizontal, 2)
-                    .padding(.vertical, 8)
-                SendCircle(enabled: canSend, action: send)
+                .padding(.horizontal, 13).padding(.top, 5)
             }
         }
-        .padding(5)
-        .glassEffect(.regular, in: .rect(cornerRadius: 23))
-        .padding(.horizontal, 12)
-        .padding(.bottom, 6)
     }
 
     private var agentMenu: some View {
@@ -228,9 +234,8 @@ struct ChatStarter: View {
                 }
             }
         } label: {
-            AgentMark(kind: agent, size: 22)
-                .frame(width: 36, height: 36)
-                .background(Circle().fill(Color(.secondarySystemFill).opacity(0.7)))
+            // v6: a plain +, as Codex's box has; the placeholder says which Agent ("Ask Claude Code…").
+            Image(systemName: "plus").font(.system(size: 20, weight: .regular)).foregroundStyle(PO.ink)
         }
         .accessibilityLabel(pickerLabel)
         .accessibilityHint("Change the Agent")

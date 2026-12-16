@@ -309,6 +309,7 @@ final class ArchitectureTests: XCTestCase {
         first.notifyNeedsMe = false
         first.notifySleepWake = true
         first.askBeforeCommands = false
+        first.lastComputer = "todo"
 
         let reloaded = Preferences(defaults: defaults)
         XCTAssertEqual(reloaded.appearance, .dark)
@@ -316,17 +317,18 @@ final class ArchitectureTests: XCTestCase {
         XCTAssertFalse(reloaded.notifyNeedsMe)
         XCTAssertTrue(reloaded.notifySleepWake)
         XCTAssertFalse(reloaded.askBeforeCommands)
+        XCTAssertEqual(reloaded.lastComputer, "todo")
     }
 
     func testNavigatorTracksRoutesSheetsAndReset() {
         let nav = Navigator()
-        nav.openComputerDetails("todo", tab: .screen)
+        nav.openComputer("todo", tab: .screen)
         nav.startNewChat("todo", folder: "docs", text: "Hello")
         nav.toggleTakeOver("todo")
         nav.islandExpanded = true
 
         XCTAssertEqual(nav.computerTab["todo"], .screen)
-        XCTAssertEqual(nav.path, [.computerDetails("todo")])
+        XCTAssertEqual(nav.path, [.computer("todo")])
         XCTAssertTrue(nav.showNewChat)
         XCTAssertEqual(nav.newChatPlace, Place(cid: "todo", folder: "docs"))
         XCTAssertEqual(nav.newChatText, "Hello")

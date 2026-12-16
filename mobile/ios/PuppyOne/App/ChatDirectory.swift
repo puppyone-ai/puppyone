@@ -10,6 +10,8 @@ final class ChatDirectory {
     var chatOrder: [String] = []
     var presence: [String: Presence] = [:]
     var folded: Set<String>
+    /// When the computers or their chats last came in (Home says so when it shows them offline).
+    var syncedAt: Date?
 
     init(computers: [Computer], chats: [ChatModel], folded: Set<String>) {
         self.computers = computers
@@ -65,6 +67,7 @@ final class ChatDirectory {
     func updateComputers(_ next: [Computer], spaces: [SpaceInfo], canDecide: (String) -> Bool) {
         self.spaces = spaces
         computers = next
+        syncedAt = .now
         let ids = Set(next.map(\.id))
         removeChats { !ids.contains($0.c) }
         recomputePresence(canDecide: canDecide)
@@ -85,6 +88,7 @@ final class ChatDirectory {
             computerName: computer(cid)?.name
         )
         setChats(merged)
+        syncedAt = .now
         recomputePresence(canDecide: canDecide)
     }
 
@@ -94,5 +98,6 @@ final class ChatDirectory {
         chatsById = [:]
         chatOrder = []
         presence = [:]
+        syncedAt = nil
     }
 }

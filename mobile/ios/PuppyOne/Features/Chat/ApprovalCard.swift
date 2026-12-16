@@ -13,7 +13,7 @@ struct ApprovalCard: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 9) {
                 AgentMark(kind: chat.agent, size: 20)
-                Text("\(chat.agent.name) wants to run").font(.system(size: 16, weight: .semibold)).foregroundStyle(PO.ink)
+                Text("\(chat.agent.name) wants to run").font(PO.headline).foregroundStyle(PO.ink)
             }
             if let cmd = ask?.cmd, !cmd.isEmpty {
                 Text(cmd)
@@ -21,7 +21,8 @@ struct ApprovalCard: View {
                     .lineLimit(4)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 12).padding(.vertical, 10)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(PO.control))
+                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(PO.canvas))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(PO.edge, lineWidth: 1))
                     .padding(.top, 12)
                     .accessibilityIdentifier("approval-command")
             }
@@ -30,7 +31,7 @@ struct ApprovalCard: View {
             }
             HStack(spacing: 10) {
                 Button("Don’t Allow") { store.decide(chat.id, .deny, requestId: request) }
-                    .buttonStyle(QuietButtonStyle(height: 50, radius: 12, wide: true))
+                    .buttonStyle(QuietButtonStyle(height: 50, wide: true))
                     .accessibilityIdentifier("approval-deny")
                 Button("Allow") { store.decide(chat.id, .once, requestId: request) }
                     .buttonStyle(InkButtonStyle(height: 50))
@@ -51,7 +52,9 @@ struct ApprovalCard: View {
         .padding(.horizontal, 16)
         .padding(.top, 16)
         .padding(.bottom, chat.canAllowAlways ? 6 : 16)
-        .glassEffect(.regular, in: .rect(cornerRadius: 30))
+        .background(RoundedRectangle(cornerRadius: 28, style: .continuous).fill(PO.surface))
+        .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(PO.edge, lineWidth: 1))
+        .shadow(color: .black.opacity(0.25), radius: 24, y: -6)
         .padding(.horizontal, 12)
         .padding(.bottom, 4)
     }
