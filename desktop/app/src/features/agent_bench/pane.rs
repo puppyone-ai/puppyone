@@ -65,7 +65,7 @@ fn drag_pill(icon: Option<&str>, title: SharedString, grab: Point<Pixels>, cx: &
             icon,
             t.text,
             &t,
-            visuals::components().header_mark,
+            visuals::components().pane_header.mark,
         ))
         .child(div().min_w_0().truncate().child(title))
 }

@@ -531,7 +531,7 @@ impl AgentSidebar {
             };
             builder.push_row(
                 format!("space-heading:{}", space.id),
-                SUBHEADING_HEIGHT + if flat { 8. } else { 0. },
+                builder.group_heading_height(),
                 SidebarRowKind::SpaceHeading {
                     space_id: space.id.clone(),
                     machine: space.machine.clone(),

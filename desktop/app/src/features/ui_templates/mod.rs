@@ -25,6 +25,10 @@ mod distribution;
 mod legacy;
 mod load;
 mod native;
+#[cfg(feature = "native-ui-sdk")]
+pub(crate) use native::Developer;
+#[cfg(test)]
+pub(crate) use native::install_native_for_test;
 pub(crate) use native::{DEVELOPER, reject as reject_developer_style};
 pub(crate) fn developer_mode() -> bool {
     DEVELOPER.get().is_some()

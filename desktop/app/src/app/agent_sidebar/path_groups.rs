@@ -36,7 +36,7 @@ impl AgentSidebar {
         cx: &App,
     ) -> bool {
         let flat = self.view.groups_by_path();
-        let heading_height = SUBHEADING_HEIGHT + if flat { 8. } else { 0. };
+        let heading_height = builder.group_heading_height();
         let matches = |card: &Card| query.is_none_or(|q| Self::card_matches(s, card, q));
         let mut push_card = |builder: &mut LayoutBuilder, card: &Card, grouped: bool| {
             let index = *display_index;
@@ -270,7 +270,8 @@ impl AgentSidebar {
                 false,
             ),
         };
-        let flat = self.view.groups_by_path();
+        let metrics = self.layout.mode.group_heading;
+        let flat = metrics.is_some();
         let hover = t.hover;
         let selector = format!("agent-sidebar-path-{key}");
         let target = heading.clone();
@@ -280,13 +281,10 @@ impl AgentSidebar {
             .debug_selector(move || selector.clone())
             .w_full()
             .min_w_0()
-            .when(flat, |d| d.mt(px(visuals::spacing().normal)))
-            .h(px(SUBHEADING_HEIGHT))
-            .px(px(if flat {
-                8.
-            } else {
-                metric::SIDEBAR_ROW_CONTENT_LEFT
-            }))
+            .h(px(metrics.map_or(SUBHEADING_HEIGHT, |h| h.height)))
+            .px(px(
+                metrics.map_or(metric::SIDEBAR_ROW_CONTENT_LEFT, |h| h.padding)
+            ))
             .gap(px(visuals::spacing().inline))
             .items_center()
             .rounded(px(visuals::corners().button))

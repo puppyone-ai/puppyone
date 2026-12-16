@@ -1,30 +1,53 @@
 use po_ui_templates::visuals::*;
 
-// Independent roles share the same initial rhythm. A style may change
-// just one of them after calling Components::for_mode(v, dark).
-pub fn components(v: &Visuals, _dark: bool) -> Components {
-    Components {
-        header_height: 52.,
-        header_leading: v.spacing.panel,
-        header_trailing: v.spacing.group,
-        header_mark: 16.,
-        header_title_gap: v.spacing.control,
-        location: Location::Pane,
-        header_secondary: false,
-        compact_account: true,
-        machine_details: true,
-        tile_badges: false,
-        sidebar_width: None,
-        tile_center: 30.,
-        sidebar_divider: v.spacing.group,
-        sidebar_customization: v.spacing.group,
-        attachment_padding: v.spacing.group,
-        launcher_inset: v.spacing.group,
-        new_machine_gap: v.spacing.group,
-        dialog_padding: v.spacing.group,
-        prompt_padding: v.spacing.group,
-        history_padding: v.spacing.group,
-        model_menu_gap: v.spacing.group,
-        code_padding: v.spacing.group,
+// Sparse styles start with ComponentStyles::for_mode(v, dark).
+pub fn components(v: &Visuals, _dark: bool) -> ComponentStyles {
+    ComponentStyles {
+        pane_header: PaneHeader {
+            height: 52.,
+            leading: v.spacing.panel,
+            trailing: v.spacing.group,
+            mark: 16.,
+            title_gap: v.spacing.control,
+            secondary: false,
+            location: Location::Pane,
+        },
+        sidebar: SidebarStyle {
+            compact_account: true,
+            machine_details: true,
+            width: None,
+            divider: v.spacing.group,
+            customization: v.spacing.group,
+        },
+        computer_tile: ComputerTileStyle {
+            badges: false,
+            center: 30.,
+            size: v.sidebar.tile_size,
+            mark: v.sidebar.mark_size,
+        },
+        composer: ComposerStyle {
+            attachment_padding: v.spacing.group,
+            prompt_padding: v.spacing.group,
+            model_menu_gap: v.spacing.group,
+        },
+        launcher: LauncherStyle {
+            inset: v.spacing.group,
+            new_machine_gap: v.spacing.group,
+        },
+        dialog: DialogStyle {
+            padding: v.spacing.group,
+        },
+        history: HistoryStyle {
+            padding: v.spacing.group,
+        },
+        markdown: MarkdownStyle {
+            code_padding: v.spacing.group,
+        },
+        path_heading: PathHeading {
+            height: 32.,
+            margin_top: v.spacing.normal,
+            inset: v.spacing.normal,
+            padding: v.spacing.normal,
+        },
     }
 }

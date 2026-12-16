@@ -176,12 +176,12 @@ fn neutral_editor_has_its_own_metrics_and_restores_nested_window_reads(
             .with_visuals(v.into())
             .apply(None, cx);
         let base = theme::visuals::components();
-        assert_eq!(base.sidebar_divider, 21.);
+        assert_eq!(base.sidebar.divider, 21.);
         let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             Neutral::scoped(|| {
                 assert!(!cx.is_dark());
                 assert_eq!(theme::visuals::sidebar().tile_size, 32.);
-                Neutral::scoped(|| assert_eq!(theme::visuals::components().sidebar_divider, 14.));
+                Neutral::scoped(|| assert_eq!(theme::visuals::components().sidebar.divider, 14.));
                 assert_eq!(theme::visuals::sidebar().tile_size, 32.);
                 panic!("simulate an aborted paint");
             });

@@ -23,8 +23,11 @@ pub use po_ui_templates;
 pub use po_ui_templates::ui as puppyone_ui;
 
 /// Called in the newly linked developer executable, never in the launcher.
-pub fn launch(style: po_ui_templates::native::Style) {
-    if features::ui_templates::DEVELOPER.set(style).is_err() {
+pub fn launch<C: po_ui_templates::visuals::IntoComponentStyles + 'static>(
+    style: po_ui_templates::native::Style<C>,
+) {
+    let developer = features::ui_templates::Developer::new(style);
+    if features::ui_templates::DEVELOPER.set(developer).is_err() {
         panic!("only one developer style can own this window");
     }
     startup::run();

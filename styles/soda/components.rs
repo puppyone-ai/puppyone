@@ -1,17 +1,17 @@
 use po_ui_templates::visuals::*;
 
-pub fn components(v: &Visuals, dark: bool) -> Components {
-    let mut c = Components::for_mode(v, dark);
-    c.header_height = 40.;
-    c.header_leading = v.spacing.normal;
-    c.header_trailing = v.spacing.normal;
-    c.header_mark = 14.;
-    c.header_title_gap = v.spacing.tight;
-    c.location = Location::DrawerButton;
-    c.header_secondary = true;
-    c.compact_account = false;
-    c.machine_details = false;
-    c.tile_badges = true;
-    c.sidebar_width = Some(320.);
+pub fn components(v: &Visuals, dark: bool) -> ComponentStyles {
+    let mut c = ComponentStyles::for_mode(v, dark);
+    c.pane_header.height = 40.;
+    c.pane_header.leading = v.spacing.normal;
+    c.pane_header.trailing = v.spacing.normal;
+    c.pane_header.mark = 14.;
+    c.pane_header.title_gap = v.spacing.tight;
+    c.pane_header.location = Location::DrawerButton;
+    c.pane_header.secondary = true;
+    c.sidebar.compact_account = false;
+    c.sidebar.machine_details = false;
+    c.computer_tile.badges = true;
+    c.sidebar.width = Some(320.);
     c
 }

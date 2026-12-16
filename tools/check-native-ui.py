@@ -88,13 +88,23 @@ def check(binary, output, profile, verify_pixels):
     official.write_text(EXIT)
     output.mkdir(parents=True, exist_ok=True)
 
-    def capture(name, style=None, failure=None, mode='dark', drawer=False):
+    def capture(name, style=None, failure=None, mode='dark', drawer=False, expected_width=None):
         png = profile / f'{name}.png'
         env = {k: v for k, v in os.environ.items() if not k.startswith('PUPPYONE_')}
         env.update(PUPPYONE_RUST_DATA_DIR=str(profile), PUPPYONE_APPEARANCE_DIR=str(appearance),
                    PUPPYONE_SCREENSHOT_OFFSCREEN='1', PUPPYONE_SCREENSHOT=str(png),
                    PUPPYONE_THEME=mode, PUPPYONE_WIDTH='1200', PUPPYONE_HEIGHT='760',
                    PUPPYONE_CAPTURE_SCENARIO='view:agent;preset-fixture;chat-fixture;wait:1100')
+        if expected_width is not None:
+            # location-fixture opens ~/code/puppyone. Keep that directory out
+            # of the real home and preserve rustup discovery for the compiler.
+            home = profile / 'home'
+            (home / 'code' / 'puppyone').mkdir(parents=True, exist_ok=True)
+            env.setdefault('RUSTUP_HOME', str(Path.home() / '.rustup'))
+            env.setdefault('CARGO_HOME', str(Path.home() / '.cargo'))
+            env.update(HOME=str(home), USERPROFILE=str(home))
+            env['PUPPYONE_CAPTURE_SCENARIO'] = ('view:agent;preset-fixture;chat-fixture;'
+                'location-fixture;move:-1,-1;wait:1150')
         if drawer:
             env['PUPPYONE_CAPTURE_SCENARIO'] = ('view:agent;preset-fixture;chat-fixture;'
                 'show-context-drawer;wait:1150' + ';wait:0' * 12)
@@ -111,6 +121,16 @@ def check(binary, output, profile, verify_pixels):
             bounds = json.loads(meta.read_text())
             if bounds['framework'] != 'GPUI' or bounds['dark'] != (mode == 'dark') or bounds['editor'][2] <= 0:
                 raise RuntimeError(f'Invalid frame for {name}: {bounds}')
+            if expected_width is not None and bounds['explorer'][2] != expected_width:
+                raise RuntimeError(f'{name}: expected sidebar {expected_width}, got {bounds["explorer"]}')
+            if expected_width is not None and verify_pixels:
+                # A project error dialog dims the sidebar even if the bounds match.
+                from PIL import Image
+                with Image.open(png) as frame:
+                    left = frame.crop((0, 0, round(expected_width * bounds['pixelsPerPoint']), frame.height))
+                    low, high = left.convert('L').getextrema()
+                    if high - low < 120:
+                        raise RuntimeError(f'{name}: expected a visible sidebar')
             if drawer and bounds['auxiliary'][2] <= 0:
                 raise RuntimeError(f'Drawer was not opened: {bounds}')
             for path in (png, meta):
@@ -186,6 +206,24 @@ pub fn view() -> Widget {
             path.unlink()
     roles.write_text(roles.read_text().replace('60.', 'if dark { 60. } else { f32::NAN }'))
     capture('invalid-components', 'my-style', failure='Invalid header, tile centre or inset')
+    # The legacy function above and the grouped return type below must work
+    # in the same package with only the installed compiler metadata.
+    roles.write_text("""use po_ui_templates::visuals::*;
+pub fn components(v: &Visuals, dark: bool) -> ComponentStyles {
+    let mut c = ComponentStyles::for_mode(v, dark);
+    c.path_heading.height = if dark { 24. } else { 96. };
+    c.path_heading.margin_top = if dark { 0. } else { 96. };
+    c.sidebar.width = Some(if dark { 260. } else { 420. });
+    c.computer_tile.size = if dark { 28. } else { 44. };
+    c.computer_tile.badges = dark;
+    c
+}
+""")
+    capture('grouped-compact', 'my-style', expected_width=260)
+    capture('grouped-spacious', 'my-style', mode='light', expected_width=420)
+    roles.write_text(roles.read_text().replace('margin_top = if dark { 0. } else { 96. }',
+                                               'margin_top = if dark { 0. } else { f32::NAN }'))
+    capture('invalid-heading', 'my-style', failure='Invalid path_heading geometry')
     roles.unlink()
     (draft / 'chat').mkdir()
     (draft / 'chat/user_message.rs').write_text(BUBBLE)

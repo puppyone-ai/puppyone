@@ -318,7 +318,7 @@ impl NewCloudMachine {
             .items_center()
             .gap(px(visuals::spacing().micro))
             .mt(px(visuals::spacing().inline))
-            .mb(px(visuals::components().new_machine_gap))
+            .mb(px(visuals::components().launcher.new_machine_gap))
             .child(name_field)
             .child(
                 div()
@@ -422,7 +422,7 @@ impl NewCloudMachine {
                 .id("ade-new-machine-appearance-panel")
                 .debug_selector(|| "ade-new-machine-appearance-panel".into())
                 .w_full()
-                .mb(px(visuals::components().new_machine_gap))
+                .mb(px(visuals::components().launcher.new_machine_gap))
                 .p(px(visuals::spacing().content))
                 .gap(px(visuals::spacing().content))
                 .rounded(px(visuals::bench().hero_radius))
@@ -1071,7 +1071,7 @@ impl NewCloudMachine {
                     .w_full()
                     .items_center()
                     .gap(px(visuals::spacing().normal))
-                    .mt(px(visuals::components().new_machine_gap))
+                    .mt(px(visuals::components().launcher.new_machine_gap))
                     .child(
                         div()
                             .flex_1()

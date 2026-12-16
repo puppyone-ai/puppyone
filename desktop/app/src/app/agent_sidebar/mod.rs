@@ -969,7 +969,7 @@ impl AgentSidebar {
         let sharing = crate::features::hosts::read_link(cx)
             .and_then(|link| link.sharing())
             .is_some_and(|status| status.screen_viewing);
-        let compact = self.card_skin.visuals.components.compact_account;
+        let compact = self.card_skin.visuals.components.sidebar.compact_account;
         let settings_group: SharedString = "agent-sidebar-settings-btn".into();
         let settings_hover_bg =
             theme::visuals::in_mode(t.dark, |v| theme::alpha(t.hover, v.tints.tree_hover));
@@ -1051,7 +1051,7 @@ impl AgentSidebar {
         t: &Theme,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
-        let compact = self.card_skin.visuals.components.compact_account;
+        let compact = self.card_skin.visuals.components.sidebar.compact_account;
         let content: AnyElement = match account {
             UserAccountState::Unavailable => return None,
             UserAccountState::SignedOut => SidebarRow::new("agent-sidebar-sign-in")

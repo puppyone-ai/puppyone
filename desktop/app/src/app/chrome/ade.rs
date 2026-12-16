@@ -350,7 +350,8 @@ pub(in crate::app) fn computer_toggle_button(
         .on_click(on_click)
         .child(glyph)
         .when(
-            theme::visuals::components().location == po_theme::visuals::Location::DrawerButton,
+            theme::visuals::components().pane_header.location
+                == po_theme::visuals::Location::DrawerButton,
             |button| {
                 button.child(
                     div()

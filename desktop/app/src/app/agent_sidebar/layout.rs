@@ -12,17 +12,20 @@ use super::*;
 use po_ui_templates::sidebar::Source;
 
 /// Derived from the view's data requirements, never from a package/file name.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct ListMode {
     pub source: Source,
     pub rail: bool,
     pub two_line: bool,
+    // Cache key and paint snapshot. Spacing-only changes must reflow the list.
+    pub group_heading: Option<po_theme::visuals::PathHeading>,
 }
 impl ListMode {
     pub const TREE: Self = Self {
         source: Source::MachineTree,
         rail: false,
         two_line: false,
+        group_heading: None,
     };
     pub fn aligns_with_machine(self) -> bool {
         !self.rail && self.source != Source::MachineTree && !self.two_line
@@ -425,6 +428,12 @@ impl LayoutBuilder {
     pub(super) fn with_rail_machines(mut self, rail_machines: Vec<MachineDescriptor>) -> Self {
         self.rail_machines = rail_machines;
         self
+    }
+
+    pub(super) fn group_heading_height(&self) -> f32 {
+        self.mode
+            .group_heading
+            .map_or(SUBHEADING_HEIGHT, |h| h.total_height())
     }
 
     pub(super) fn cursor_y(&self) -> f32 {

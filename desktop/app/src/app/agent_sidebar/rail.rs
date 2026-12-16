@@ -140,12 +140,11 @@ impl AgentSidebar {
                     .into_any_element();
             }
             let selected = active_machine == m.machine;
-            let is_working = m.summary.running > 0;
             let led = Self::tile_led(m);
             let tip = m.display_name.to_string();
             let mark = ComputerMark::from_identity(&m.identity)
                 .size(tile.mark)
-                .busy(is_working, format!("computer-busy-rail-{}", m.key))
+                .busy(m.working(), format!("computer-busy-rail-{}", m.key))
                 .into_any_element();
             let click_machine = m.machine.clone();
             let menu_target = match &m.machine {
@@ -328,11 +327,13 @@ impl AgentSidebar {
     fn tile_led(m: &MachineDescriptor) -> Option<TileLed> {
         if m.creating {
             Some(TileLed::Creating)
+        } else if m.remote_online == Some(false) {
+            None
         } else if m.summary.waiting > 0 {
             Some(TileLed::Waiting)
         } else if m.summary.failed > 0 {
             Some(TileLed::Failed)
-        } else if m.summary.running > 0 {
+        } else if m.working() {
             Some(TileLed::Running)
         } else if m.connecting {
             Some(TileLed::Connecting)
@@ -430,7 +431,7 @@ impl AgentSidebar {
         let machines = &self.layout.rail_machines;
         let active_machine = self.sessions.read(cx).active_machine();
 
-        let badges = self.card_skin.visuals.components.tile_badges;
+        let badges = self.card_skin.visuals.components.computer_tile.badges;
         let tile = self.card_skin.resolve_computer_tile();
         let add_tile = self.add_computer_tile("agent-sidebar-grid-add", tile.edge, t, cx);
 
@@ -483,24 +484,20 @@ impl AgentSidebar {
                     .into_any_element();
             }
             let selected = active_machine == m.machine;
-            let led = if !badges {
+            // Badges change the level of detail, never what the cursor means.
+            // A connection still needs feedback in the compact presentation.
+            let indicator = Self::tile_led(m);
+            let led = if !badges && indicator != Some(TileLed::Connecting) {
                 Self::attention_dot(m, format!("grid-{}", m.key), t)
             } else {
-                Self::tile_led(m).map(|led| {
+                indicator.map(|led| {
                     Self::tile_led_disc(led, &format!("grid-{}", m.key), t, cx.reduce_motion())
                 })
             };
             let tip = m.display_name.to_string();
             let mark = ComputerMark::from_identity(&m.identity)
                 .size(tile.mark)
-                .busy(
-                    if !badges {
-                        m.connecting
-                    } else {
-                        m.summary.running > 0
-                    },
-                    format!("computer-busy-grid-{}", m.key),
-                )
+                .busy(m.working(), format!("computer-busy-grid-{}", m.key))
                 .into_any_element();
             let click_machine = m.machine.clone();
             let menu_target = match &m.machine {
@@ -579,7 +576,7 @@ impl AgentSidebar {
             .child(
                 div()
                     .w_full()
-                    .px(px(self.card_skin.visuals.components.sidebar_divider))
+                    .px(px(self.card_skin.visuals.components.sidebar.divider))
                     .child(div().w_full().h(px(1.)).bg(t.sidebar_divider)),
             )
             .into_any_element()
@@ -636,7 +633,7 @@ impl AgentSidebar {
             Machine::Remote(id) => MenuTarget::RemoteMachine(id.clone()),
             Machine::Local => MenuTarget::LocalMachine,
         };
-        let details = self.card_skin.visuals.components.machine_details;
+        let details = self.card_skin.visuals.components.sidebar.machine_details;
         let offline = m.remote_online == Some(false);
         let platform = match &m.machine {
             Machine::Local => Some(crate::workspace::hosts::service::platform()),
@@ -872,3 +869,7 @@ impl AgentSidebar {
             .into_any_element()
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../../tests/regression/workbench/unit/po_app/app/agent_sidebar/rail.rs"]
+mod unit_tests;

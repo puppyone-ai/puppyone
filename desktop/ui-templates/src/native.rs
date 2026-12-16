@@ -44,18 +44,27 @@ pub type Root = fn(&mut Ui) -> AnyElement;
 pub type Build = fn(&mut Bundle) -> Result<(), String>;
 pub type Files = BTreeMap<String, &'static [u8]>;
 
-pub struct Style {
+/// Existing hand-written registrations keep the original component callback.
+pub struct Style<C = crate::visuals::Components> {
     pub id: &'static str,
     pub build: Build,
     pub views: Option<Overrides>,
     pub visuals: Option<fn(bool) -> crate::visuals::Visuals>,
-    pub components: Option<fn(&crate::visuals::Visuals, bool) -> crate::visuals::Components>,
+    pub components: Option<fn(&crate::visuals::Visuals, bool) -> C>,
     pub root: Option<Root>,
     pub files: Files,
 }
 
 impl Style {
     pub fn new(id: &'static str, build: Build) -> Self {
+        Self::with_component_type(id, build)
+    }
+}
+
+pub type GroupedStyle = Style<crate::visuals::ComponentStyles>;
+
+impl<C> Style<C> {
+    pub fn with_component_type(id: &'static str, build: Build) -> Self {
         Self {
             id,
             build,

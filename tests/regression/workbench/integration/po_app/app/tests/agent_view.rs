@@ -7220,3 +7220,136 @@ fn community_panel_webview_requires_consent_and_follows_split_visibility(cx: &mu
     settle(cx);
     assert_eq!(hosts(cx), before);
 }
+
+#[gpui::test]
+fn user_width_survives_a_style_switch_even_at_the_old_default(cx: &mut TestAppContext) {
+    use crate::features::settings::LeftSidebarLayout;
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_resize(size(px(1280.), px(800.)));
+    let mut custom =
+        po_ui_templates::native::GroupedStyle::with_component_type("wider", |_| Ok(()));
+    custom.components = Some(|v, dark| {
+        let mut c = po_ui_templates::visuals::ComponentStyles::for_mode(v, dark);
+        c.sidebar.width = Some(378.);
+        c
+    });
+    cx.update(|_, cx| crate::features::ui_templates::install_native_for_test(cx, &custom));
+    let prefs = view.read_with(cx, |s, _| s.prefs.store.clone());
+    let set_layout = |cx: &mut VisualTestContext, layout| {
+        prefs.update(cx, |p, cx| {
+            p.change(|p| p.experimental.left_sidebar_layout = layout, cx)
+        });
+        cx.run_until_parked();
+        draw(cx);
+    };
+    let switch = |cx: &mut VisualTestContext, other: bool| {
+        prefs.update(cx, |p, cx| {
+            p.change(
+                |p| {
+                    p.experimental.workbench_template = other.then(|| "wider".to_string());
+                },
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        draw(cx);
+    };
+    let width =
+        |cx: &mut VisualTestContext| view.read_with(cx, |s, cx| s.panes.read(cx).explorer().width);
+    set_layout(cx, LeftSidebarLayout::ComputerGrid);
+    assert_eq!(width(cx), 290.);
+    command(&view, cx, Command::ToggleExplorer);
+    command(&view, cx, Command::ToggleExplorer);
+    view.update(cx, |s, cx| {
+        s.panes.update(cx, |p, cx| {
+            p.resize_collapsed_by_keyboard(panes::ResizeIntent::Decrease, false, cx);
+        })
+    });
+    assert_eq!(prefs.read_with(cx, |p, _| p.state.explorer_width), None);
+    switch(cx, true);
+    assert_eq!(width(cx), 378.);
+    switch(cx, false);
+    assert_eq!(width(cx), 290.);
+    drag(&view, cx, (292., 400.), &[(322., 400.)], true);
+    assert_eq!(width(cx), 320.);
+    assert_eq!(
+        prefs.read_with(cx, |p, _| p.state.explorer_width),
+        Some(320.)
+    );
+    switch(cx, true);
+    assert_eq!(width(cx), 320.);
+    switch(cx, false);
+    set_layout(cx, LeftSidebarLayout::ComputerRail);
+    set_layout(cx, LeftSidebarLayout::ComputerGrid);
+    assert_eq!(
+        width(cx),
+        320.,
+        "manual 320 must not revert to the grid default"
+    );
+    drag(&view, cx, (322., 400.), &[(292., 400.)], true);
+    switch(cx, true);
+    assert_eq!(width(cx), 290., "manual 290 must not follow the next style");
+}
+
+#[gpui::test]
+fn path_and_saved_headings_remeasure_together_when_only_spacing_changes(cx: &mut TestAppContext) {
+    use crate::features::{settings::LeftSidebarLayout, ui_templates::install_native_for_test};
+    use po_ui_templates::{native::Style, visuals::Visuals};
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_resize(size(px(1260.), px(860.)));
+    let mut style = Style::new("spaced", |_| Ok(()));
+    style.visuals = Some(|dark| {
+        let mut v = Visuals::for_mode(dark);
+        v.spacing.normal = 16.;
+        v
+    });
+    cx.update(|_, cx| install_native_for_test(cx, &style));
+    let sessions = view.read_with(cx, |s, _| s.agent.sessions.clone());
+    let (path, saved, space) = sessions.update(cx, |s, cx| {
+        s.add_saved_session_for_test("Home", None);
+        let root = crate::platform::paths::home_dir().join("code").join("site");
+        let path = s.add_saved_session_for_test("Project", Some(root));
+        let saved = s.add_saved_session_for_test("Saved", None);
+        let space = s.add_space_for_test("Work");
+        s.move_for_test(&saved, Some(space.clone()), cx);
+        cx.notify();
+        (path, saved, space)
+    });
+    let selector = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+    let path_key = selector(format!("agent-sidebar-path-local-{path}"));
+    let group_key = selector(format!("agent-sidebar-heading-{space}"));
+    let project_key = selector(format!("agent-sidebar-card-mark-{path}"));
+    let saved_key = selector(format!("agent-sidebar-card-mark-{saved}"));
+    let measure = |cx: &mut VisualTestContext, name: Option<&str>| {
+        view.update(cx, |s, cx| {
+            s.prefs.store.update(cx, |p, cx| {
+                p.change(
+                    |p| {
+                        p.experimental.left_sidebar_layout = LeftSidebarLayout::ComputerGrid;
+                        p.experimental.workbench_template = name.map(str::to_owned);
+                    },
+                    cx,
+                )
+            })
+        });
+        cx.run_until_parked();
+        draw(cx);
+        let folder = cx.debug_bounds(path_key).unwrap();
+        let group = cx.debug_bounds(group_key).unwrap();
+        let project = cx.debug_bounds(project_key).unwrap();
+        let saved = cx.debug_bounds(saved_key).unwrap();
+        assert!(folder.bottom() <= project.top() && group.bottom() <= saved.top());
+        (
+            group.top() - folder.top(),
+            project.top() - folder.bottom(),
+            saved.top() - group.bottom(),
+        )
+    };
+    let normal = measure(cx, None);
+    let spaced = measure(cx, Some("spaced"));
+    assert_eq!(spaced.0, normal.0 + px(8.));
+    assert_eq!((spaced.1, spaced.2), (normal.1, normal.2));
+    assert_eq!(measure(cx, None), normal);
+}

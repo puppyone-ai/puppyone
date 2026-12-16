@@ -92,7 +92,8 @@ impl WindowPreferences {
             return DEFAULT_EXPLORER_WIDTH;
         }
         crate::theme::visuals::components()
-            .sidebar_width
+            .sidebar
+            .width
             .unwrap_or_else(|| {
                 if p.experimental.left_sidebar_layout
                     == crate::features::settings::LeftSidebarLayout::ComputerGrid

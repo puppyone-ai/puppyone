@@ -37,7 +37,7 @@ impl HistoryBrowser {
                             .accessibility_label(tr("agent.history.permission.allowAria"))
                             .debug_selector(|| "history-permission-allow".into())
                             .h(px(theme::control()))
-                            .px(px(visuals::components().history_padding))
+                            .px(px(visuals::components().history.padding))
                             .flex()
                             .items_center()
                             .justify_center()

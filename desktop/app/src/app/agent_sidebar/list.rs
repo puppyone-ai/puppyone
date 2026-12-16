@@ -637,12 +637,26 @@ impl AgentSidebar {
         });
         let selector = format!("agent-sidebar-heading-{key}");
         let fold_space = place.space.clone().filter(|_| !ghost && fold.is_some());
+        let metrics = self
+            .layout
+            .mode
+            .group_heading
+            .filter(|_| place.space.is_some());
+        // The grouped frame has already reserved its top margin. A compact
+        // subheading instead shares a fixed row between top inset and label.
+        let top = if metrics.is_some() {
+            0.
+        } else {
+            visuals::spacing()
+                .inline
+                .min((SUBHEADING_HEIGHT - theme::ty().left.meta).max(0.))
+        };
         let mut row = h_flex()
             .id(group.clone())
             .when(!ghost, |d| d.debug_selector(move || selector.clone()))
             .group(group.clone())
             .relative()
-            .h(px(26.))
+            .h(px(metrics.map_or(SUBHEADING_HEIGHT - top, |h| h.height)))
             .pl(px(metric::SIDEBAR_ROW_CONTENT_LEFT))
             .pr(px(metric::SIDEBAR_ROW_CONTENT_RIGHT))
             .gap(px(visuals::spacing().tight))
@@ -650,9 +664,8 @@ impl AgentSidebar {
             .rounded(px(metric::SIDEBAR_ROW_RADIUS))
             .text_size(px(theme::ty().left.meta))
             .text_color(t.ink_tertiary())
-            .when(self.view.groups_by_path(), |d| {
-                d.h(px(SUBHEADING_HEIGHT))
-                    .pl(px(visuals::spacing().normal))
+            .when_some(metrics, |d, h| {
+                d.pl(px(h.padding))
                     .text_size(px(theme::ty().left.content - 1.))
                     .text_color(theme::location_ink(t))
             });
@@ -667,7 +680,7 @@ impl AgentSidebar {
         }
         div()
             .w_full()
-            .pt(px(visuals::spacing().inline))
+            .pt(px(top))
             .child(
                 row.child(label)
                     .children(inline_count)
@@ -2322,6 +2335,14 @@ impl AgentSidebar {
                 .pl(px(metric::SIDEBAR_ROW_LEFT_GAP))
                 .pr(px(metric::SIDEBAR_ROW_RIGHT_GAP))
         };
+        let heading_frame = || match self.layout.mode.group_heading {
+            Some(h) => div()
+                .w_full()
+                .min_w_0()
+                .px(px(h.inset))
+                .pt(px(h.margin_top)),
+            None => h_pad(div()),
+        };
         match &row.kind {
             SidebarRowKind::MachineHeading {
                 machine_idx,
@@ -2470,12 +2491,7 @@ impl AgentSidebar {
                 frame,
                 indent,
             } => {
-                let flat = self.view.groups_by_path();
-                h_pad(div())
-                    .when(flat, |d| {
-                        d.px(px(visuals::spacing().normal))
-                            .pt(px(visuals::spacing().normal))
-                    })
+                heading_frame()
                     .child(div().w_full().min_w_0().pl(px(*indent)).child(
                         self.space_heading_element(
                             space_id, name, machine, *folded, *summary, *frame, false, t, cx,
@@ -2494,13 +2510,9 @@ impl AgentSidebar {
                 .text_color(t.muted)
                 .child(div().min_w_0().truncate().child(status.clone()))
                 .into_any_element(),
-            SidebarRowKind::PathHeading(path) => (if self.view.groups_by_path() {
-                div().w_full().min_w_0().px(px(visuals::spacing().normal))
-            } else {
-                h_pad(div())
-            })
-            .child(self.path_heading(path, s, t, cx))
-            .into_any_element(),
+            SidebarRowKind::PathHeading(path) => heading_frame()
+                .child(self.path_heading(path, s, t, cx))
+                .into_any_element(),
             SidebarRowKind::ChatsHeading {
                 machine,
                 key,
