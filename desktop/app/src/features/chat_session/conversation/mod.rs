@@ -130,7 +130,7 @@ pub struct UnifiedChatConversation {
     loading_reveal_task: Option<Task<()>>,
     loading_reveal_ready: bool,
     // Presentation only. The port remains bound to the grant, never this label.
-    folder_label: Option<String>,
+    place_prompt: Option<String>,
     before_submit: Option<BeforeSubmitHook>,
     pub(in crate::features::chat_session) draft_runtime_override: Option<DraftRuntimeOverride>,
     /// What the chat keeps beside its session and the work it drives for it.
@@ -176,14 +176,14 @@ impl UnifiedChatConversation {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::new_in_folder(controller, changes, media_source, None, window, cx)
+        Self::new_with_prompt(controller, changes, media_source, None, window, cx)
     }
 
-    pub(crate) fn new_in_folder(
+    pub(crate) fn new_with_prompt(
         controller: UnifiedSessionController,
         changes: async_channel::Receiver<()>,
         media_source: Option<WorkspaceMediaSource>,
-        folder_label: Option<String>,
+        place_prompt: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -199,7 +199,7 @@ impl UnifiedChatConversation {
             }
         });
         let mut view = Self::with_session(controller, listener, media_source, window, cx);
-        view.folder_label = folder_label;
+        view.place_prompt = place_prompt;
         if view.reports_agent_state() {
             view.start_setup_watchers(cx);
         }
@@ -272,7 +272,7 @@ impl UnifiedChatConversation {
             typing_wake_emitted: false,
             loading_reveal_task: None,
             loading_reveal_ready: false,
-            folder_label: None,
+            place_prompt: None,
             before_submit: None,
             draft_runtime_override: None,
             setup: ChatSetup {

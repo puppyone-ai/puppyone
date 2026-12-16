@@ -2137,7 +2137,9 @@ pub enum RemoteTurns {
     /// A guest deployment runs another computer's turns sandboxed to the
     /// shared folder (the in-process Built-in Agent refuses it).
     Guest,
-    /// A verified personal or cloud owner runs turns as the
+    /// Signed personal desktop grants can also address this user's home.
+    PersonalOwner,
+    /// A verified cloud owner runs turns as the
     /// owner's, Built-in Agent included.
     Owner,
 }
@@ -2153,11 +2155,13 @@ pub fn build_remote_host_agent_executor_with_models(
         RemoteTurns::Guest => {
             AgentHostRuntimeDriver::with_handle_and_models(handle, model_connections)
         }
-        RemoteTurns::Owner => {
+        RemoteTurns::Owner | RemoteTurns::PersonalOwner => {
             AgentHostRuntimeDriver::with_owner_handle_and_models(handle, model_connections)
         }
     });
-    Arc::new(RuntimeHostAgentExecutor::new(driver))
+    let mut executor = RuntimeHostAgentExecutor::new(driver);
+    executor.forbid_home = turns != RemoteTurns::PersonalOwner;
+    Arc::new(executor)
 }
 
 /// Local-computer Channel 1 executor backed by the shared [`AgentHostHandle`]

@@ -316,7 +316,7 @@ fn personal_desktop_and_cloud_owner_use_native_turns_but_headless_guests_do_not(
     );
     assert_eq!(
         remote_turns(authority(&Records::Local, true)),
-        RemoteTurns::Owner
+        RemoteTurns::PersonalOwner
     );
     assert_eq!(
         remote_turns(authority(&Records::Cloud, false)),

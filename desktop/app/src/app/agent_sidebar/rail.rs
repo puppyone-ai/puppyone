@@ -425,10 +425,7 @@ impl AgentSidebar {
     /// A blue dot means attention is needed. Progress and errors belong
     /// on the actual conversation, not in a second set of tile animations.
     fn attention_dot(m: &MachineDescriptor, id: String, t: &Theme) -> Option<AnyElement> {
-        let summary = &m.summary;
-        if m.remote_online == Some(false)
-            || (summary.unread == 0 && summary.waiting == 0 && summary.failed == 0)
-        {
+        if !m.needs_attention() {
             return None;
         }
         Some(

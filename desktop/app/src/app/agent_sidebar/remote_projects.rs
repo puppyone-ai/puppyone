@@ -12,8 +12,12 @@ impl AgentSidebar {
     ) {
         self.customizing = None;
         self.menu = None;
-        let Some(catalog) = crate::features::hosts::current(cx) else { return };
-        let Some(host) = catalog.other_device(device) else { return };
+        let Some(catalog) = crate::features::hosts::current(cx) else {
+            return;
+        };
+        let Some(host) = catalog.other_device(device) else {
+            return;
+        };
         let s = self.sessions.read(cx);
         if !catalog.reachable(host, cx) || host.readable_projects().next().is_none() {
             if let Some(authority) = crate::app::cloud_authority::account_key(cx) {
@@ -52,14 +56,16 @@ impl AgentSidebar {
     ) -> Option<Menu> {
         let authority = crate::app::cloud_authority::account_key(cx)?;
         let catalog = crate::features::hosts::current(cx)?;
-        let host = catalog.other_device(device).filter(|d| catalog.reachable(d, cx))?;
+        let host = catalog
+            .other_device(device)
+            .filter(|d| catalog.reachable(d, cx))?;
         let generation = sessions.context().generation();
         let selected = sessions.selected_remote_folder(device);
         let mut projects: Vec<_> = host.readable_projects().collect();
         if projects.is_empty() {
             return None;
         }
-        projects.sort_by_cached_key(|p| (p.name.to_lowercase(), p.id.clone()));
+        projects.sort_by_cached_key(|p| (!p.is_home, p.name.to_lowercase(), p.id.clone()));
         menu = menu
             .w(px(286.))
             .item(MenuItem::new(catalog.device_label(host)).fact(true));

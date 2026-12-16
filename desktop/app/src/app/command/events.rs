@@ -2357,8 +2357,8 @@ impl Shell {
         cx.notify();
     }
 
-    /// Never substitute another path for a revoked one or open a channel on
-    /// a notification. A subsequent explicit path click can restore a chat.
+    /// A pending machine selection can finish at its signed home. Never
+    /// substitute a sibling for an earlier selection that was revoked.
     pub(in crate::app) fn guard_device_binding(
         &mut self,
         window: &mut Window,
@@ -2396,6 +2396,23 @@ impl Shell {
             .workspace()
             .and_then(|ws| ws.remote_target())
         else {
+            // A tile opened before its Host finished signing in can now
+            // enter home. Never substitute it for a revoked/remembered Path.
+            let selected = self.agent.sessions.read(cx).selected_remote_folder(&device_id);
+            if catalog.reachable(device, cx)
+                && let Some(home) = device.entry_project(selected.as_deref()).filter(|p| p.is_home)
+            {
+                let folder = home.id.clone();
+                self.enter_remote_path(
+                    &device_id,
+                    &folder,
+                    agent_sidebar::InspectComputerSurface::Files,
+                    false,
+                    window,
+                    cx,
+                );
+                return;
+            }
             cx.notify();
             return;
         };

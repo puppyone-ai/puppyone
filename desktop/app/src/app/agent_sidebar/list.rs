@@ -1936,7 +1936,7 @@ impl AgentSidebar {
             window.request_animation_frame();
         }
 
-        let next_layout = {
+        let mut next_layout = {
             let s = self.sessions.read(cx);
             let machines = self.resolve_machines(s, &cloud_entries, cx);
             self.build_layout_for_mode(
@@ -1950,6 +1950,12 @@ impl AgentSidebar {
                 cx,
             )
         };
+        if self.view.groups_by_path()
+            && self.preferences.read(cx).state.experimental.left_sidebar_template.is_none()
+            && let Some(spaces) = crate::features::cloud::global_machines_read(cx)
+        {
+            next_layout.group_computers(&self.sessions.read(cx).active_machine(), spaces.machines());
+        }
         let anchor = (self.layout.mode != mode).then(|| self.list_state.logical_scroll_top());
         layout::sync_list_state(
             &self.list_state,

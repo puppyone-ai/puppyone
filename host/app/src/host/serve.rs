@@ -232,7 +232,8 @@ fn authority(records: &Records, personal_desktop: bool) -> AgentAuthority {
 
 fn remote_turns(authority: AgentAuthority) -> RemoteTurns {
     match authority {
-        AgentAuthority::CloudOwner | AgentAuthority::PersonalOwner => RemoteTurns::Owner,
+        AgentAuthority::CloudOwner => RemoteTurns::Owner,
+        AgentAuthority::PersonalOwner => RemoteTurns::PersonalOwner,
         AgentAuthority::Guest => RemoteTurns::Guest,
     }
 }

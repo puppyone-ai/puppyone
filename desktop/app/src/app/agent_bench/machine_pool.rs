@@ -338,7 +338,7 @@ impl MachinePool {
         hosts: Arc<Hosts>,
         folder_id: &str,
         device_name: &str,
-        folder_name: String,
+        prompt: String,
         tab_root: &Path,
         session_id: Option<&str>,
         current_user: Option<String>,
@@ -358,8 +358,8 @@ impl MachinePool {
             wake,
         );
         let conversation = cx.new(|cx| {
-            UnifiedChatConversation::new_in_folder(
-                controller, changes, None, Some(folder_name), window, cx,
+            UnifiedChatConversation::new_with_prompt(
+                controller, changes, None, Some(prompt), window, cx,
             )
         });
         Ok(UnifiedChatItem::new(conversation, tab_root.to_path_buf()))

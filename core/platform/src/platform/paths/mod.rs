@@ -52,16 +52,20 @@ pub fn data_dir() -> PathBuf {
         .unwrap_or_else(imp::data_dir)
 }
 
+/// Disposable clients and mobile builds do not offer the OS user's home.
+pub fn isolated_host() -> bool {
+    cfg!(any(test, target_os = "android", target_os = "ios"))
+        || std::env::var_os("PUPPYONE_ISOLATED_HOST").as_deref() == Some(std::ffi::OsStr::new("1"))
+        || ["PUPPYONE_LAB", "PUPPYONE_SCREENSHOT"]
+            .iter()
+            .any(|key| std::env::var_os(key).is_some())
+}
+
 /// The personal Host keeps the original OS user root across UI channels.
 /// A UI profile can move without moving the engine, its IPC, keys or grants.
 /// Explicit Host roots are for separate installations and disposable fixtures.
 pub fn host_data_dir() -> PathBuf {
-    let isolated = cfg!(any(test, target_os = "android", target_os = "ios"))
-        || std::env::var_os("PUPPYONE_ISOLATED_HOST").as_deref() == Some(std::ffi::OsStr::new("1"))
-        || ["PUPPYONE_LAB", "PUPPYONE_SCREENSHOT"]
-            .iter()
-            .any(|key| std::env::var_os(key).is_some());
-    if isolated {
+    if isolated_host() {
         return data_dir();
     }
     std::env::var_os("PUPPYONE_HOST_DATA_DIR")

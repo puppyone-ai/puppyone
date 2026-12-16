@@ -328,6 +328,26 @@ fn check(here: usize, discovery: bool, cx: &mut TestAppContext) {
         update(cx, &removed);
         assert!(cx.debug_bounds(TILE[1]).is_none());
         view.read_with(cx, |s, cx| assert!(s.active_context(cx).machine().is_local()));
+
+        // The second Windows machine appears before its signed home.
+        // Enter only after that exact machine supplies the grant.
+        let mut pending = fleet.catalog.clone();
+        pending["devices"][2]["folders"] = json!([]);
+        update(cx, &pending);
+        click(cx, TILE[2]);
+        let mut ready = fleet.catalog.clone();
+        ready["devices"][2]["folders"][0]["is_home"] = json!(true);
+        update(cx, &ready);
+        verify(2, PROJECTS[2], cx);
+        draw(cx);
+        assert!(cx.debug_bounds(PRODUCT_ROW).is_none(), "home needs no heading");
+        assert!(cx.debug_bounds(NOTES_ROW).is_some(), "keep the other group");
+        view.read_with(cx, |s, cx| {
+            assert_eq!(s.agent.sessions.read(cx).remote_chat_folder(DEVICES[2], cx).as_deref(), Some(PROJECTS[2]));
+        });
+        click(cx, "agent-sidebar-grid-machine-local");
+        click(cx, TILE[2]);
+        verify(2, PROJECTS[2], cx);
         return;
     }
     if here == 0 {

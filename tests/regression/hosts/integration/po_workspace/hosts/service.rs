@@ -25,7 +25,10 @@ impl Person for App {
             .push((method.into(), route.into(), body.clone()));
         Ok(match (method, route) {
             ("POST", "/hosts/devices") => json!({"device_id": DEVICE}),
-            ("POST", _) => json!({"folder_id": body.unwrap()["folder_id"]}),
+            ("POST", _) => {
+                let body = body.unwrap();
+                json!({"folder_id": body["folder_id"], "is_home": body.get("personal_home").is_some()})
+            }
             _ => json!({}),
         })
     }
@@ -272,7 +275,10 @@ fn personal_sign_in_announces_once_without_a_path_and_removal_blocks_automatic_r
     assert!(host.call("ensurePresence", &params).is_err());
     let app = Arc::new(App::default());
     host.set_person(Some(app.clone()));
-    assert!(host.ensure_presence(ACCOUNT, "expired", "Mac").is_err());
+    assert!(
+        host.ensure_presence(ACCOUNT, "expired", "Mac", true)
+            .is_err()
+    );
     for _ in 0..2 {
         let status = host.call("ensurePresence", &params).unwrap();
         assert_eq!(status["registered"]["deviceId"], DEVICE);
@@ -320,5 +326,89 @@ fn personal_sign_in_announces_once_without_a_path_and_removal_blocks_automatic_r
     host.forget_revoked(&owner);
     assert!(host.call("ensurePresence", &params).is_err());
     assert!(host.identity_existing(ACCOUNT).unwrap().is_none());
+    host.dispose();
+}
+
+#[test]
+fn signed_personal_home_serves_owner_files_and_agent_without_restoring_a_removed_home() {
+    use super::super::{access::AgentAuthority, protocol::Capability};
+    let temp = tempfile::tempdir().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path())
+        .unwrap()
+        .join("CNM");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(root.join("identity.txt"), "CNM").unwrap();
+    let mut host = HostService::with_access(
+        temp.path().join("host"),
+        vec![],
+        "0.4.0",
+        Some(Arc::new(|_| Arc::new(Unreachable))),
+        Arc::new(|| Box::new(MemoryKeys::default())),
+        None,
+        FolderAccess::for_host(true, false, AgentAuthority::PersonalOwner, true),
+        AgentAuthority::PersonalOwner,
+    );
+    Arc::get_mut(&mut host).unwrap().personal_home = Some(root.clone());
+    let app = Arc::new(App::default());
+    host.set_person(Some(app.clone()));
+    host.configure(API).unwrap();
+    let params = json!({"name":"CNM", "accountId":ACCOUNT, "generation":"g1", "personalHome":true});
+    host.set_paused(true).unwrap();
+    assert_eq!(
+        host.call("ensurePresence", &params).unwrap()["folders"],
+        json!([])
+    );
+    host.set_paused(false).unwrap();
+    let status = host.call("ensurePresence", &params).unwrap();
+    assert_eq!(status["active"]["deviceId"], DEVICE);
+    let id = status["folders"][0]["folderId"].as_str().unwrap();
+    assert_eq!(
+        host.call("ensurePresence", &params).unwrap()["folders"],
+        status["folders"]
+    );
+    {
+        let calls = app.0.lock().unwrap();
+        let requests: Vec<_> = calls
+            .iter()
+            .filter(|(_, r, _)| r.ends_with("/folders"))
+            .collect();
+        assert_eq!(requests.len(), 1);
+        let body = requests[0].2.as_ref().unwrap();
+        assert_eq!(body["personal_home"], "initial");
+        assert_eq!(body["folder_id"], id);
+        assert!(body["signature"].is_string());
+        assert!(!body.to_string().contains("CNM"));
+    }
+    let ssh = host
+        .services()
+        .unwrap()
+        .ssh
+        .lock()
+        .unwrap()
+        .clone()
+        .unwrap();
+    assert!(ssh.folders.is_personal_home(id, &root));
+    assert_eq!(ssh.files.list(id, "").unwrap()["display_path"], "~");
+    assert_eq!(ssh.files.root(id, Capability::Agent).unwrap(), root);
+    assert!(ssh.files.root(id, Capability::Shell).is_err());
+    assert!(ssh.files.root(id, Capability::Git).is_err());
+    assert_eq!(
+        ssh.files.list(id, "").unwrap()["entries"][0]["name"],
+        "identity.txt"
+    );
+    ssh.files.write(id, "from-mac.txt", "TWFj", None).unwrap();
+    assert_eq!(std::fs::read(root.join("from-mac.txt")).unwrap(), b"Mac");
+    assert!(
+        ssh.files
+            .read(id, "../host/host-folder-registry.json")
+            .is_err()
+    );
+    host.registry_remove(DEVICE, id).unwrap();
+    assert!(ssh.files.root(id, Capability::Agent).is_err());
+    assert!(ssh.files.list(id, "").is_err());
+    assert_eq!(
+        host.call("ensurePresence", &params).unwrap()["folders"],
+        json!([])
+    );
     host.dispose();
 }
