@@ -242,20 +242,23 @@ fn closing_an_editor_releases_the_overlay_and_preserves_the_draft(cx: &mut gpui:
 
 #[gpui::test]
 fn done_wears_the_named_style_and_makes_it_available_in_the_menu(cx: &mut gpui::TestAppContext) {
-    use gpui::AppContext as _;
     let tmp = tempfile::tempdir().unwrap();
     let (editor, prefs, store, id) = editor_test(cx, tmp.path());
-    cx.update(|cx| {
-        cx.windows()[0]
-            .update(cx, |_, win, cx| {
-                editor.update(cx, |editor, cx| {
-                    editor.show(window::Panel::Save, win, cx);
-                    editor.input.update(cx, |i, cx| i.set_text("Sakura", cx));
-                    editor.accept(win, cx);
-                });
-            })
-            .unwrap();
+    let handle = cx.update(|cx| cx.windows()[0]);
+    let mut window = gpui::VisualTestContext::from_window(handle, cx);
+    let pos = window.debug_bounds("creative-done").unwrap().center();
+    window.simulate_click(pos, Default::default());
+    window.run_until_parked();
+    window.update(|_, cx| {
+        editor
+            .read(cx)
+            .input
+            .clone()
+            .update(cx, |i, cx| i.set_text("Sakura", cx))
     });
+    window.run_until_parked();
+    let pos = window.debug_bounds("creative-accept").unwrap().center();
+    window.simulate_click(pos, Default::default());
     cx.run_until_parked();
     cx.update(|cx| {
         assert!(store.read(cx).creative.preview.is_none());

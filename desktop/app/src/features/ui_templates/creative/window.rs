@@ -3,7 +3,7 @@ use super::Sample;
 use super::{
     super::{self as templates, AuthorStatus, TemplateStore},
     current,
-    draft::{Draft, Swatches},
+    draft::Draft,
     wear,
 };
 use crate::{
@@ -470,32 +470,12 @@ impl Creative {
             })
             .unwrap_or_default()
     }
-    pub(super) fn colors(&self, _cx: &App) -> [u32; 6] {
-        let Some(d) = self.draft.as_ref() else {
-            return [0; 6];
-        };
-        let store = self.templates.read(_cx);
-        let base = store
-            .catalog
-            .bundles
-            .get(&d.base)
-            .and_then(|b| b.family.as_ref())
-            .map(|f| f.id.as_str())
-            .unwrap_or(crate::theme::DEFAULT_PACK);
-        let t = crate::theme::pack_theme(base, self.dark).with_agent_stage(true);
-        let fallback = [
-            t.canvas,
-            t.sidebar,
-            t.text,
-            t.accent,
-            t.user_bubble,
-            t.success,
-        ]
-        .map(u32::from);
-        let colors = d
-            .swatches()
-            .unwrap_or_else(|_| Swatches::default())
-            .over(d.sample.as_ref());
-        std::array::from_fn(|i| colors.0[self.dark as usize][i].unwrap_or(fallback[i]))
+    pub(super) fn colors(&self, cx: &App) -> [u32; 6] {
+        let Some(d) = &self.draft else { return [0; 6] };
+        d.swatches()
+            .unwrap_or_default()
+            .over(Some(&self.sample(cx)))
+            .0[self.dark as usize]
+            .map(Option::unwrap_or_default)
     }
 }

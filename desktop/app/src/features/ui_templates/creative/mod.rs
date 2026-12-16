@@ -119,6 +119,7 @@ pub(crate) fn current(p: &Preferences) -> &str {
         .unwrap_or("default")
 }
 
+mod popup;
 mod view;
 mod window;
 use crate::features::settings::PreferencesStore;

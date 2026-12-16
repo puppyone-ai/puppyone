@@ -50,7 +50,7 @@ pub fn sync_menu(prefs: &Preferences, dark: bool, cx: &App) -> bool {
             .collect(),
         worn(prefs, dark, cx),
     );
-    let styles = ui_templates::creative::menu(prefs, cx);
+    let styles = ui_templates::style_menu(prefs, cx);
     let updated = STYLES.with(|slot| {
         let changed = *slot.borrow() != styles;
         *slot.borrow_mut() = styles;

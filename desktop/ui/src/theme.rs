@@ -1,5 +1,35 @@
 //! Project the active palette, text scale and Rust style onto GPUI.
 pub mod visuals;
+
+/// Trusted editor controls always remain readable while previewing user colours.
+pub mod creative {
+    pub const INK: u32 = 0x1a1a1aff;
+    pub const CARD: u32 = 0xffffffff;
+    pub const PRESSED: u32 = 0x383838ff;
+    pub const HOVER: u32 = 0xe7e7e7ff;
+    pub const BOARD: u32 = 0xf2f2f2ff;
+    pub const CHANGED: u32 = 0x2563ebff;
+    pub const TILE_EDGE: u32 = 0x00000014;
+    pub const MUTED: u32 = 0x777777ff;
+    pub const DIVIDER: u32 = 0xe3e3e3ff;
+    pub const CANVAS: u32 = 0xfafafaff;
+    pub const ACTION: u32 = 0x494949ff;
+    pub const DISABLED: u32 = 0xbababaff;
+    pub const SWATCH_EDGE: u32 = 0x0000001a;
+    pub const CAPTION: u32 = 0x555555ff;
+    pub const POPUP_EDGE: u32 = 0xd8d8d8ff;
+    pub const FIELD_EDGE: u32 = 0xaaaaaaff;
+    pub const CHIP_EDGE: u32 = 0x0000001c;
+    pub const INVALID: u32 = 0xb42318ff;
+    pub const ERROR_TINT: u32 = 0xffeee8ff;
+    pub const ERROR_TEXT: u32 = 0xa03920ff;
+    pub const NOTICE: u32 = 0xeaf2ffff;
+    pub const SWATCHES: [u32; 12] = [
+        0xfafafaff, 0xe5e7ebff, 0x64748bff, 0x181818ff, 0x120c1eff, 0x1e293bff, 0xff4fa3ff,
+        0x8b5cf6ff, 0x2563ebff, 0x5eead4ff, 0x16a34aff, 0xf59e0bff,
+    ];
+}
+
 use crate::typography::{Metrics, Scale};
 use gpui::{Rgba, rgb, rgba};
 

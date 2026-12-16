@@ -4,6 +4,8 @@ use super::{
     draft::Draft,
     window::{Creative, Panel},
 };
+use crate::theme::creative as fixed;
+use crate::theme::template_color;
 use crate::{localization::t as tr, ui::components::Icon};
 use gpui::{prelude::*, *};
 use gpui_kit::{
@@ -12,10 +14,14 @@ use gpui_kit::{
 };
 
 const ROLES: [&str; 6] = ["canvas", "sidebar", "text", "accent", "bubble", "highlight"];
-fn label(key: &str) -> SharedString {
+pub(super) fn label(key: &str) -> SharedString {
     tr(&format!("creative.{key}")).into()
 }
-fn button(id: &'static str, caption: impl Into<SharedString>, primary: bool) -> Stateful<Div> {
+pub(super) fn button(
+    id: &'static str,
+    caption: impl Into<SharedString>,
+    primary: bool,
+) -> Stateful<Div> {
     let caption = caption.into();
     h_flex()
         .id(id)
@@ -29,8 +35,17 @@ fn button(id: &'static str, caption: impl Into<SharedString>, primary: bool) -> 
         .rounded(px(7.))
         .text_size(px(12.))
         .cursor_pointer()
-        .when(primary, |b| b.bg(rgb(0x1a1a1a)).text_color(rgb(0xffffff)))
-        .hover(move |b| b.bg(rgb(if primary { 0x383838 } else { 0xe7e7e7 })))
+        .when(primary, |b| {
+            b.bg(template_color(fixed::INK))
+                .text_color(template_color(fixed::CARD))
+        })
+        .hover(move |b| {
+            b.bg(template_color(if primary {
+                fixed::PRESSED
+            } else {
+                fixed::HOVER
+            }))
+        })
         .child(caption)
 }
 fn dot() -> Div {
@@ -41,8 +56,8 @@ fn dot() -> Div {
         .size(px(11.))
         .rounded_full()
         .border_2()
-        .border_color(rgb(0xf2f2f2))
-        .bg(rgb(0x2563eb))
+        .border_color(template_color(fixed::BOARD))
+        .bg(template_color(fixed::CHANGED))
 }
 fn tile() -> Div {
     v_flex()
@@ -53,9 +68,9 @@ fn tile() -> Div {
         .py(px(8.))
         .rounded(px(10.))
         .border_1()
-        .border_color(rgba(0x00000014))
-        .bg(rgb(0xffffff))
-        .text_color(rgb(0x777777))
+        .border_color(template_color(fixed::TILE_EDGE))
+        .bg(template_color(fixed::CARD))
+        .text_color(template_color(fixed::MUTED))
         .text_size(px(11.))
 }
 fn shape(text: SharedString, ink: u32, background: u32, radius: f32) -> Div {
@@ -64,9 +79,9 @@ fn shape(text: SharedString, ink: u32, background: u32, radius: f32) -> Div {
         .justify_center()
         .h(px(27.))
         .px(px(9.))
-        .bg(rgba(background))
+        .bg(template_color(background))
         .rounded(px(radius))
-        .text_color(rgba(ink))
+        .text_color(template_color(ink))
         .child(div().truncate().child(text))
 }
 
@@ -88,8 +103,8 @@ impl Creative {
             .pr(px(8.))
             .gap(px(3.))
             .border_b_1()
-            .border_color(rgb(0xe3e3e3))
-            .bg(rgb(0xfafafa))
+            .border_color(template_color(fixed::DIVIDER))
+            .bg(template_color(fixed::CANVAS))
             .child(
                 h_flex()
                     .flex_1()
@@ -108,7 +123,7 @@ impl Creative {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_color(rgb(0x777777))
+                            .text_color(template_color(fixed::MUTED))
                             .child(name)
                     })),
             )
@@ -122,14 +137,12 @@ impl Creative {
                         .size(px(26.))
                         .justify_center()
                         .rounded(px(6.))
-                        .child(Icon::new("undo-2").with_size(px(15.)).color(rgb(if undo {
-                            0x494949
-                        } else {
-                            0xbababa
-                        })))
+                        .child(Icon::new("undo-2").with_size(px(15.)).color(template_color(
+                            if undo { fixed::ACTION } else { fixed::DISABLED },
+                        )))
                         .when(undo, |b| {
                             b.cursor_pointer()
-                                .hover(|h| h.bg(rgb(0xe7e7e7)))
+                                .hover(|h| h.bg(template_color(fixed::HOVER)))
                                 .on_click(cx.listener(|s, _, _, cx| s.edit(Draft::undo, cx)))
                         }),
                 )
@@ -152,7 +165,7 @@ impl Creative {
     fn board(&self, cx: &Context<Self>) -> Div {
         let colors = self.colors(cx);
         let switches = h_flex()
-            .bg(rgb(0xe3e3e3))
+            .bg(template_color(fixed::DIVIDER))
             .p(px(2.))
             .rounded(px(7.))
             .children([false, true].into_iter().map(|dark| {
@@ -166,7 +179,10 @@ impl Creative {
                     .h(px(20.))
                     .text_size(px(11.))
                     .rounded(px(5.))
-                    .when(selected, |b| b.bg(rgb(0xffffff)).text_color(rgb(0x1a1a1a)))
+                    .when(selected, |b| {
+                        b.bg(template_color(fixed::CARD))
+                            .text_color(template_color(fixed::INK))
+                    })
                     .on_click(cx.listener(move |s, _, _, cx| {
                         s.dark = dark;
                         s.changes = [false; 6];
@@ -194,17 +210,17 @@ impl Creative {
                         div()
                             .w_full()
                             .h(px(40.))
-                            .bg(rgba(colors[i]))
+                            .bg(template_color(colors[i]))
                             .rounded(px(8.))
                             .border_1()
-                            .border_color(rgba(0x0000001a)),
+                            .border_color(template_color(fixed::SWATCH_EDGE)),
                     )
                     .child(
                         div()
                             .truncate()
                             .max_w_full()
                             .text_size(px(11.))
-                            .text_color(rgb(0x555555))
+                            .text_color(template_color(fixed::CAPTION))
                             .child(label(role)),
                     )
                     .when(self.changes[i], |v| v.child(dot()))
@@ -219,7 +235,7 @@ impl Creative {
                 div()
                     .text_size(px(32.))
                     .line_height(px(40.))
-                    .text_color(rgb(0x1a1a1a))
+                    .text_color(template_color(fixed::INK))
                     .font_weight(FontWeight::SEMIBOLD)
                     .when(!face.is_empty(), |e| {
                         e.font_family(SharedString::from(face.clone()))
@@ -235,10 +251,10 @@ impl Creative {
         let [canvas, sidebar, ink, accent, bubble, _] = colors;
         let shapes = tile()
             .flex_1()
-            .bg(rgba(canvas))
+            .bg(template_color(canvas))
             .child(
                 div()
-                    .text_color(rgba(ink))
+                    .text_color(template_color(ink))
                     .opacity(0.65)
                     .child(label("shapes")),
             )
@@ -252,15 +268,19 @@ impl Creative {
                         shape(label("row"), ink, sidebar, 7.)
                             .flex_1()
                             .border_1()
-                            .border_color(rgba(ink).opacity(0.12)),
+                            .border_color(template_color(ink).opacity(0.12)),
                     )
                     .child(
                         h_flex()
                             .size(px(27.))
                             .justify_center()
                             .rounded(px(7.))
-                            .bg(rgba(accent))
-                            .child(Icon::new("arrow-up").with_size(px(14.)).color(rgba(canvas))),
+                            .bg(template_color(accent))
+                            .child(
+                                Icon::new("arrow-up")
+                                    .with_size(px(14.))
+                                    .color(template_color(canvas)),
+                            ),
                     ),
             )
             .when(self.shapes_changed, |v| v.child(dot()));
@@ -270,16 +290,16 @@ impl Creative {
             .px(px(14.))
             .pt(px(10.))
             .pb(px(14.))
-            .bg(rgb(0xf2f2f2))
+            .bg(template_color(fixed::BOARD))
             .border_b_1()
-            .border_color(rgb(0xe3e3e3))
+            .border_color(template_color(fixed::DIVIDER))
             .child(
                 h_flex()
                     .h(px(26.))
                     .mb(px(6.))
                     .justify_between()
                     .text_size(px(12.))
-                    .text_color(rgb(0x777777))
+                    .text_color(template_color(fixed::MUTED))
                     .child(label("palette"))
                     .child(switches),
             )
@@ -293,122 +313,6 @@ impl Creative {
                     .child(shapes),
             )
     }
-    fn overlay(&self, cx: &Context<Self>) -> AnyElement {
-        let (title, action) = match self.panel {
-            Panel::Save => ("saveTitle", "save"),
-            Panel::Colour(_) => ("hex", "apply"),
-            Panel::Restore => ("reset", "reset"),
-            Panel::Board => return div().into_any_element(),
-        };
-        let dismiss = |s: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
-            s.panel = Panel::Board;
-            s.error = None;
-            cx.notify()
-        };
-        let popup = v_flex()
-            .id("creative-popup")
-            .occlude()
-            .absolute()
-            .right(px(12.))
-            .top(px(43.))
-            .w(px(260.))
-            .shadow_lg()
-            .rounded(px(12.))
-            .bg(rgb(0xffffff))
-            .border_1()
-            .border_color(rgb(0xd8d8d8))
-            .p(px(14.))
-            .gap(px(10.))
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(label(title)))
-            .when(self.panel != Panel::Restore, |p| {
-                p.child(
-                    div()
-                        .w_full()
-                        .h(px(31.))
-                        .rounded(px(6.))
-                        .border_1()
-                        .border_color(rgb(0xaaaaaa))
-                        .child(self.input.clone()),
-                )
-            })
-            .when(self.panel == Panel::Restore, |p| {
-                p.child(div().text_size(px(12.)).child(tr("creative.confirmReset")))
-            })
-            .when_some(
-                if let Panel::Colour(i) = self.panel {
-                    Some(i)
-                } else {
-                    None
-                },
-                |p, i| {
-                    let dark = self.dark;
-                    p.child(
-                        div().grid().grid_cols(6).gap(px(6.)).children(
-                            [
-                                0xfafafa, 0xe5e7eb, 0x64748b, 0x181818, 0x120c1e, 0x1e293b,
-                                0xff4fa3, 0x8b5cf6, 0x2563eb, 0x5eead4, 0x16a34a, 0xf59e0b,
-                            ]
-                            .into_iter()
-                            .enumerate()
-                            .map(|(index, c)| {
-                                div()
-                                    .id(("creative-chip", index))
-                                    .h(px(27.))
-                                    .rounded(px(6.))
-                                    .border_1()
-                                    .border_color(rgba(0x0000001c))
-                                    .bg(rgb(c))
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(move |s, _, _, cx| {
-                                        s.edit(|d| d.paint(dark, i, Some(c << 8 | 255)), cx)
-                                    }))
-                            }),
-                        ),
-                    )
-                    .child(
-                        button("creative-clear", label("reset"), false).on_click(
-                            cx.listener(move |s, _, _, cx| s.edit(|d| d.paint(dark, i, None), cx)),
-                        ),
-                    )
-                },
-            )
-            .children(
-                self.error
-                    .as_ref()
-                    .map(|e| div().truncate().text_color(rgb(0xb42318)).child(e.clone())),
-            )
-            .child(
-                h_flex()
-                    .w_full()
-                    .justify_end()
-                    .gap(px(6.))
-                    .child(
-                        button("creative-cancel", label("cancel"), false)
-                            .on_click(cx.listener(dismiss)),
-                    )
-                    .child(
-                        button("creative-accept", label(action), true)
-                            .on_click(cx.listener(|s, _, w, cx| s.accept(w, cx))),
-                    ),
-            );
-        deferred(
-            div()
-                .absolute()
-                .inset_0()
-                .child(
-                    div()
-                        .id("creative-back")
-                        .absolute()
-                        .inset_0()
-                        .occlude()
-                        .on_click(cx.listener(dismiss)),
-                )
-                .child(popup),
-        )
-        .with_priority(3)
-        .into_any_element()
-    }
-
     fn notices(&self, cx: &Context<Self>) -> Div {
         let (status, error, running) = self.templates.read(cx).author_status();
         let native = self.draft.as_ref().is_some_and(|d| d.native());
@@ -425,14 +329,14 @@ impl Creative {
                         .px(px(12.))
                         .py(px(5.))
                         .gap(px(6.))
-                        .bg(rgb(0xffeee8))
+                        .bg(template_color(fixed::ERROR_TINT))
                         .child(
                             div()
                                 .min_w_0()
                                 .flex_1()
                                 .truncate()
                                 .text_size(px(12.))
-                                .text_color(rgb(0xa03920))
+                                .text_color(template_color(fixed::ERROR_TEXT))
                                 .child(msg),
                         )
                         .child(button("creative-retry", label("retry"), false).on_click(
@@ -471,7 +375,7 @@ impl Creative {
                     .px(px(12.))
                     .py(px(5.))
                     .gap(px(5.))
-                    .bg(rgb(0xeaf2ff))
+                    .bg(template_color(fixed::NOTICE))
                     .child(
                         div()
                             .flex_1()
@@ -498,8 +402,8 @@ impl Render for Creative {
                 .relative()
                 .size_full()
                 .overflow_hidden()
-                .bg(rgb(0xfafafa))
-                .text_color(rgb(0x1a1a1a))
+                .bg(template_color(fixed::CANVAS))
+                .text_color(template_color(fixed::INK))
                 .text_size(px(13.))
                 .child(self.title_bar(cx))
                 .when(self.draft.is_some(), |el| el.child(self.board(cx)))

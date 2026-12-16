@@ -23,7 +23,7 @@ pub fn bind_keys_for_conventions(
 ) {
     crate::app::home::import_sources::bind_keys(cx);
     let shortcut = if conventions.has_macos_app_visibility_shortcuts {
-        "ctrl-cmd-e"
+        "ctrl-secondary-e"
     } else {
         "ctrl-alt-e"
     };
@@ -85,14 +85,14 @@ pub fn on_app_actions(cx: &mut App) {
     use crate::features::sub_theme_catalog::{self, OpenThemesFolder, SelectSubTheme};
     use crate::features::{
         sub_theme_catalog::{NewCreative, OpenCreative, WearStyle},
-        ui_templates::creative,
+        ui_templates::wear_style,
     };
     use crate::ui::appearance::ActiveAppearance as _;
     cx.on_action(|_: &OpenCreative, cx| open_creative(false, cx));
     cx.on_action(|_: &NewCreative, cx| open_creative(true, cx));
     cx.on_action(|a: &WearStyle, cx| {
         if let Some(prefs) = crate::app::windows::preferences(cx) {
-            creative::wear(&a.id, &prefs, cx);
+            wear_style(&a.id, &prefs, cx);
         }
     });
     cx.on_action(|_: &OpenThemesFolder, cx| sub_theme_catalog::open_directory(cx));
@@ -120,7 +120,7 @@ fn open_creative(fresh: bool, cx: &mut App) {
             if let Some(bar) = &mut options.titlebar {
                 bar.title = Some(crate::localization::t("creative.title").into());
             }
-            crate::features::ui_templates::creative::open(prefs, fresh, options, cx);
+            crate::features::ui_templates::open_creative(prefs, fresh, options, cx);
         }
     });
 }

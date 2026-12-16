@@ -400,7 +400,7 @@ pub(crate) fn run() {
                 gpui::Bounds::centered(None, gpui::size(gpui::px(460.), gpui::px(780.)), cx);
             let mut options = app::windows::window_options(bounds, false);
             options.focus = false;
-            features::ui_templates::creative::open(prefs, false, options, cx);
+            features::ui_templates::open_creative(prefs, false, options, cx);
         }
         if !launched && !creative_capture {
             let mut options = app::windows::window_options(bounds, !background);
@@ -426,7 +426,7 @@ pub(crate) fn run() {
                         if let Some(path) = std::env::var_os("PUPPYONE_NATIVE_READY") {
                             let path = std::path::PathBuf::from(path);
                             let pending = path.with_extension("pending");
-                            let bytes = features::ui_templates::creative::first_frame(cx);
+                            let bytes = features::ui_templates::creative_frame(cx);
                             if std::fs::write(&pending, bytes).is_ok() {
                                 let _ = std::fs::rename(pending, path);
                             }

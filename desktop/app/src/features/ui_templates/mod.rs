@@ -14,7 +14,10 @@ use std::{
 mod integration_tests;
 #[cfg(test)]
 pub(crate) use integration_tests::{afterglow_skin, install_afterglow, soda_skin, studio_skin};
-pub(crate) mod creative;
+mod creative;
+pub(crate) use creative::{
+    first_frame as creative_frame, menu as style_menu, open as open_creative, wear as wear_style,
+};
 mod distribution;
 #[cfg(test)]
 #[path = "../../../../../tests/regression/ui/integration/po_app/ui_templates/legacy.rs"]
