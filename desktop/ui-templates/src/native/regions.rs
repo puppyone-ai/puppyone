@@ -179,6 +179,8 @@ pub struct NewMachineUi {
     pub body: Option<AnyElement>,
 }
 
+pub type NewPanelChat = std::rc::Rc<dyn Fn(&mut gpui_kit::Window, &mut gpui_kit::App)>;
+
 pub struct PanelUi {
     pub inks: Inks,
     pub id: SharedString,
@@ -186,7 +188,7 @@ pub struct PanelUi {
     pub waiting: usize,
     pub details: bool,
     pub content: Option<AnyElement>,
-    pub new_chat: Option<std::rc::Rc<dyn Fn(&mut gpui_kit::Window, &mut gpui_kit::App)>>,
+    pub new_chat: Option<NewPanelChat>,
 }
 
 pub struct FilesToolbarUi {

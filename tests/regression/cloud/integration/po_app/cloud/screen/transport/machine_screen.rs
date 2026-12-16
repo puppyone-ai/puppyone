@@ -19,9 +19,11 @@ fn machine_screen_h264_is_decodable_on_the_software_viewer() {
     let frame = [15u8, 80, 225, 255].repeat(640 * 360);
     let idr = enc.encode_bgra(&frame, 640, 360, true, false).unwrap();
     assert!(dec.decode_annex_b(&idr));
+    #[cfg(not(target_os = "macos"))]
+    let FramePayload::Cpu(image) = slot.take().unwrap();
+    #[cfg(target_os = "macos")]
     let image = match slot.take().unwrap() {
         FramePayload::Cpu(image) => image,
-        #[cfg(target_os = "macos")]
         FramePayload::Hardware(_) => panic!("expected CPU frame"),
     };
     assert_eq!(

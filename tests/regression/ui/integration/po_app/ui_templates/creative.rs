@@ -36,12 +36,12 @@ fn switching_modes_undo_and_discard_do_not_touch_a_saved_style_or_its_session() 
     let mut d = Draft::open(root, "default", false).unwrap();
     let source = d.folder().join("theme.rs");
     let initial = fs::read(&source).unwrap();
-    d.paint(false, 2, Some(0x147ddaFF)).unwrap();
-    d.paint(true, 2, Some(0xabcdefFF)).unwrap();
-    assert_eq!(d.swatches().unwrap().0[1][2], Some(0xabcdefFF));
+    d.paint(false, 2, Some(0x147ddaff)).unwrap();
+    d.paint(true, 2, Some(0xabcdefff)).unwrap();
+    assert_eq!(d.swatches().unwrap().0[1][2], Some(0xabcdefff));
     d.undo().unwrap();
     assert_eq!(d.swatches().unwrap().0[1][2], None);
-    assert_eq!(d.swatches().unwrap().0[0][2], Some(0x147ddaFF));
+    assert_eq!(d.swatches().unwrap().0[0][2], Some(0x147ddaff));
     assert_eq!(fs::read(&source).unwrap(), initial);
     d.remember("claude-code".into(), Some("session-a".into()))
         .unwrap();
@@ -66,9 +66,9 @@ fn switching_modes_undo_and_discard_do_not_touch_a_saved_style_or_its_session() 
     again.undo().unwrap();
     assert_eq!(fs::read(&source).unwrap(), initial);
     assert_eq!(again.swatches().unwrap().0[0][2], None);
-    assert_eq!(saved(root)[0].colors.0[0][2], Some(0x147ddaFF));
+    assert_eq!(saved(root)[0].colors.0[0][2], Some(0x147ddaff));
     again.reset().unwrap();
-    assert_eq!(again.swatches().unwrap().0[0][2], Some(0x147ddaFF));
+    assert_eq!(again.swatches().unwrap().0[0][2], Some(0x147ddaff));
     assert_eq!(again.folder(), d.folder());
 }
 
