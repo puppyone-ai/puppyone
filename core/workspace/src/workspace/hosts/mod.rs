@@ -36,6 +36,7 @@ pub mod process;
 pub mod protocol;
 pub mod registry;
 pub mod remote;
+mod screen;
 pub mod service;
 pub mod ssh;
 pub mod status_client;

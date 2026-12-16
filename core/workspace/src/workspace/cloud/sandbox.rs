@@ -17,7 +17,7 @@ pub const CLOUD_SCREEN_RECONNECTS: u32 = 3;
 
 /// Regional STUN / ephemeral HMAC TURN server specification advertised by
 /// `POST /workbench/screen/session`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
 pub struct IceServerSpec {
     pub urls: Vec<String>,
     pub username: Option<String>,

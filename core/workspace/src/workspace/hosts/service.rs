@@ -91,6 +91,8 @@ pub fn is_host_route(route: &str) -> bool {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Sharing {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    screen: Option<super::screen::Grant>,
     deployment: Option<String>,
     #[serde(default)]
     paused: bool,
@@ -377,6 +379,8 @@ impl HostService {
         }
         let registry = Arc::new(registry);
         let (status, revoked) = (Arc::downgrade(self), Arc::downgrade(self));
+        let screen = Arc::downgrade(self);
+        let screen_deployment = deployment.to_owned();
         let connector = Connector::new(
             gateway.clone(),
             identity.clone(),
@@ -393,6 +397,16 @@ impl HostService {
                 }
             },
         )
+        .with_screen(Arc::new(move |owner| {
+            let host = screen.upgrade()?;
+            let state = host.sharing();
+            state.screen.filter(|g| {
+                g.owner == *owner
+                    && !state.paused
+                    && host.screen_available()
+                    && state.deployment.as_deref() == Some(screen_deployment.as_str())
+            })
+        }))
         .with_instance(self.instance_id);
         Arc::new(Services {
             deployment: deployment.to_owned(),
@@ -420,8 +434,21 @@ impl HostService {
         if active || announced {
             self.disconnect(&services);
         }
-        if active {
-            let _ = self.save(|s| s.active = None);
+        if active
+            || self
+                .sharing()
+                .screen
+                .as_ref()
+                .is_some_and(|grant| &grant.owner == owner)
+        {
+            let _ = self.save(|s| {
+                if active {
+                    s.active = None
+                }
+                if s.screen.as_ref().is_some_and(|grant| &grant.owner == owner) {
+                    s.screen = None
+                }
+            });
         }
         let roots = services.registry.forget_device(owner);
         services.identity.forget(owner);
@@ -518,6 +545,7 @@ impl HostService {
             if self.sharing().deployment.as_ref() != Some(&deployment) {
                 self.save(|s| {
                     s.deployment = Some(deployment.clone());
+                    s.screen = None;
                     s.active = None;
                 })?;
             }
@@ -526,6 +554,38 @@ impl HostService {
         let services = self.services()?;
         self.connect_active(&services);
         Ok(self.status_value(false))
+    }
+    fn screen_available(&self) -> bool {
+        self.sharing_available()
+            && self.authority == super::access::AgentAuthority::PersonalOwner
+            && !crate::platform::paths::isolated_host()
+    }
+    fn set_screen(&self, mode: &str) -> Result<Value, String> {
+        let _serial = self.serial.lock().unwrap();
+        let grant = match mode {
+            "off" => None,
+            "view" | "control" if self.screen_available() => {
+                let services = self.services()?;
+                let (_, session) = self.session(&services)?;
+                let owner = services
+                    .presence
+                    .lock()
+                    .unwrap()
+                    .clone()
+                    .or_else(|| self.sharing().active)
+                    .filter(|o| o.account_id == session.user_id)
+                    .ok_or("Sign in on this computer first.")?;
+                Some(super::screen::Grant {
+                    owner,
+                    control: mode == "control",
+                    revision: uuid::Uuid::new_v4().to_string(),
+                })
+            }
+            _ => return Err(SHARING_UNAVAILABLE.into()),
+        };
+        self.save(|s| s.screen = grant)?;
+        self.emit("status", self.status_value(false));
+        Ok(self.status())
     }
     fn status_value(&self, folders: bool) -> Value {
         let sharing = self.sharing();
@@ -540,8 +600,25 @@ impl HostService {
             tunnels,
             last_access,
         } = connection;
+        let registered = services
+            .as_ref()
+            .and_then(|s| s.presence.lock().unwrap().clone());
+        let screen_mode = self.screen_available().then(|| {
+            let owner = registered.as_ref().or(sharing.active.as_ref());
+            match sharing
+                .screen
+                .as_ref()
+                .filter(|grant| Some(&grant.owner) == owner)
+            {
+                Some(grant) if grant.control => "control",
+                Some(_) => "view",
+                None => "off",
+            }
+        });
         let mut status = json!({
             "hostProtocol": super::control::HOST_PROTOCOL,
+            "screenMode": screen_mode,
+            "screenViewing": services.as_ref().is_some_and(|s|s.connector.viewing()),
             "instanceId": self.instance_id,
             "state": state.as_str(), "deviceId": device, "activeRequests": 0, "watching": 0,
             "tunnels": tunnels, "lastAccessAt": last_access,
@@ -551,7 +628,7 @@ impl HostService {
                 .unwrap_or_default(),
             "paused": sharing.paused, "active": sharing.active, "deployment": sharing.deployment,
             "homePending": services.as_ref().is_some_and(|s| s.home_pending.load(std::sync::atomic::Ordering::Acquire)),
-            "registered": services.as_ref().and_then(|s| s.presence.lock().unwrap().clone()),
+            "registered": registered,
             "supported": self.supported,
             "personalOwner": self.authority == super::access::AgentAuthority::PersonalOwner
                 && self.sharing_available() && self.supported.allows(super::protocol::Capability::Agent),
@@ -679,7 +756,10 @@ impl HostService {
             .is_some_and(|o| o.account_id != account)
         {
             self.disconnect(&services);
-            self.save(|s| s.active = None)?;
+            self.save(|s| {
+                s.active = None;
+                s.screen = None;
+            })?;
         }
         let owner = self.register_device(name, platform(), false)?;
         check()?;
@@ -943,7 +1023,10 @@ impl HostService {
             if let Some(ssh) = services.ssh.lock().unwrap().take() {
                 ssh.close_all();
             }
-            self.save(|s| s.active = None)?;
+            self.save(|s| {
+                s.active = None;
+                s.screen = None;
+            })?;
             self.connect_active(&services);
         }
         self.emit("status", self.status_value(false));
@@ -976,7 +1059,10 @@ impl HostService {
         if let Ok(services) = self.services() {
             self.disconnect(&services);
         }
-        self.save(|s| s.active = None)?;
+        self.save(|s| {
+            s.active = None;
+            s.screen = None;
+        })?;
         self.emit("status", self.status_value(false));
         Ok(true)
     }
@@ -1038,6 +1124,9 @@ impl HostService {
         let text = |key: &str| params[key].as_str().unwrap_or_default().to_owned();
         fn value<T: Serialize>(result: Result<T, String>) -> Result<Value, String> {
             result.and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+        }
+        if method == "setScreenAccess" {
+            return self.set_screen(&text("mode"));
         }
         let methods = self.methods.lock().unwrap().clone();
         if let Some(answer) = methods.and_then(|methods| methods(method, params)) {

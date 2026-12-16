@@ -190,9 +190,7 @@ async fn negotiate(
         if !types.contains(&1) {
             return Err(TransportError::Auth);
         }
-        tx.send(vec![1])
-            .await
-            .map_err(|_| TransportError::Closed)?;
+        tx.send(vec![1]).await.map_err(|_| TransportError::Closed)?;
         if minor_ver == 8 && reader.u32_be().await? != 0 {
             let reason_len = reader.u32_be().await? as usize;
             reader.skip(reason_len).await?;
@@ -203,9 +201,7 @@ async fn negotiate(
     }
 
     // ClientInit: shared = 1 so reconnects never evict the desktop session.
-    tx.send(vec![1])
-        .await
-        .map_err(|_| TransportError::Closed)?;
+    tx.send(vec![1]).await.map_err(|_| TransportError::Closed)?;
     let width = reader.u16_be().await?;
     let height = reader.u16_be().await?;
     reader.skip(16).await?;
@@ -307,6 +303,7 @@ async fn command_loop(
 ) -> Result<(), TransportError> {
     while let Ok(cmd) = commands.recv().await {
         let packet = match cmd {
+            ScreenCommand::Control(_) => None,
             ScreenCommand::Pointer { mask, x, y } => {
                 let [xh, xl] = x.to_be_bytes();
                 let [yh, yl] = y.to_be_bytes();

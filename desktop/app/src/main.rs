@@ -15,10 +15,13 @@ mod lab;
 #[cfg(test)]
 mod test_support;
 
+mod screen_helper;
 mod startup;
 use startup::*;
 fn main() {
-    startup::run();
+    if !screen_helper::dispatch() {
+        startup::run();
+    }
 }
 
 /// The architecture's boundaries are part of the suite: a feature reached
