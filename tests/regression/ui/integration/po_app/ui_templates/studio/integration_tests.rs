@@ -487,14 +487,16 @@ fn blank_drafts_inherit_classic_geometry_and_default_matches_embedded_recovery()
     assert!(store.errors.is_empty(), "{:?}", store.errors);
     let default = crate::features::ui_templates::official();
 
-    assert_eq!(
-        default.root(Region::ComputerTile).paint.width_px(),
-        Some(32)
-    );
+    // The Default template inherits geometry from its visual roles.
+    assert_eq!(default.root(Region::ComputerTile).paint.width_px(), None);
+    let tile = default.resolve_computer_tile();
+    assert_eq!((tile.edge, tile.mark), (32., 18.));
     for id in ["default", ID] {
         let fallback = &default;
         let style = &store.bundles[id];
         for skin in [&style.skin, &style.dark.as_ref().unwrap().1] {
+            let actual = skin.resolve_computer_tile();
+            assert_eq!((actual.edge, actual.mark), (tile.edge, tile.mark), "{id}");
             assert_eq!(skin.layouts, fallback.layouts, "{id}");
             assert_eq!(skin.activity, fallback.activity, "{id}");
             assert_eq!(skin.panels, fallback.panels, "{id}");
