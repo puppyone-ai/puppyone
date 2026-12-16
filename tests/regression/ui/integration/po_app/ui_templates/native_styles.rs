@@ -112,3 +112,39 @@ fn native_appearance_rejects_missing_artwork_without_altering_previous_layout() 
     assert!(install(&mut c, &bad, &Default::default()).is_err());
     assert!(c == before);
 }
+
+#[test]
+fn sparse_and_shipped_styles_have_one_default_for_cards_launcher_and_grid() {
+    use po_ui_templates::surface::Region;
+    let store = super::super::TemplateStore {
+        catalog: catalog().unwrap(),
+        ..Default::default()
+    };
+    let mut prefs = super::super::Preferences::default();
+    let default = super::super::official();
+    for style in definitions() {
+        prefs.experimental.workbench_template = Some(style.id.into());
+        for dark in [true, false] {
+            let data = style.appearance(dark).unwrap();
+            let skin = store.catalog.bundles[style.id].appearance(dark);
+            for region in [Region::Launcher, Region::ComputerTile, Region::ChatCard] {
+                if !data.templates.contains_key(&region) {
+                    assert_eq!(
+                        skin.layout(region),
+                        default.layout(region),
+                        "{} {region:?}",
+                        style.id
+                    );
+                }
+            }
+            if data.sidebar.is_empty() {
+                assert_eq!(
+                    store.resolve(&prefs),
+                    *super::super::builtin("computer_grid").unwrap(),
+                    "{}",
+                    style.id
+                );
+            }
+        }
+    }
+}

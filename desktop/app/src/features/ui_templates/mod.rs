@@ -54,23 +54,6 @@ impl SidebarView {
     }
 }
 
-/// Existing packages that leave the sidebar to the host keep the classic
-/// grid. Do not inject the editable Default's new header into their layout.
-fn classic_grid() -> Arc<SidebarView> {
-    static GRID: LazyLock<Arc<SidebarView>> = LazyLock::new(|| {
-        let mut spec = builtin("computer_grid")
-            .expect("embedded grid")
-            .spec
-            .clone();
-        spec.machine_header = Some(Default::default());
-        Arc::new(SidebarView {
-            spec,
-            artwork: None,
-        })
-    });
-    GRID.clone()
-}
-
 impl std::ops::Deref for SidebarView {
     type Target = View;
     fn deref(&self) -> &View {
@@ -254,44 +237,35 @@ impl TemplateStore {
     }
     pub(crate) fn resolve(&self, prefs: &Preferences) -> Arc<SidebarView> {
         let exp = &prefs.experimental;
-        let official = if self.previewing_layout() {
-            if let Some((_, view)) = self.draft_sidebar(prefs) {
-                return view.clone();
-            }
-            official_id(exp.left_sidebar_layout)
-        } else if let Some((package, id)) = &exp.left_sidebar_template {
-            if let Some(view) = self.views(package).and_then(|views| views.get(id)) {
-                return view.clone();
-            }
-            id.as_str()
-        } else {
-            official_id(exp.left_sidebar_layout)
-        };
+        // Explicit sidebar selection is a user preference. A developer
+        // window ignores a sidebar belonging to the previous style.
+        let selected = self.workbench_choice(exp.workbench_template.as_deref());
         if !self.previewing_layout()
-            && exp.left_sidebar_template.is_none()
-            && matches!(exp.workbench_template.as_deref(), None | Some("default"))
-            && let Some(view) = self.views("default").and_then(|views| views.get(official))
+            && let Some((package, id)) = &exp.left_sidebar_template
         {
-            return view.clone();
+            if let Some(view) = self
+                .views(package)
+                .and_then(|views| views.get(id))
+                .or_else(|| builtin(id))
+            {
+                return view.clone();
+            }
         }
-        let builtin = builtin(official)
+        let layout = official_id(exp.left_sidebar_layout);
+        if let Some(views) = selected.and_then(|id| self.views(id)) {
+            if let Some(view) = views.get(layout) {
+                return view.clone();
+            }
+            if views.len() == 1 {
+                return views.first_key_value().unwrap().1.clone();
+            }
+        }
+        self.views("default")
+            .and_then(|views| views.get(layout))
+            .or_else(|| builtin(layout))
             .or_else(|| builtin("computer_grid"))
-            .expect("embedded grid");
-        if native::DEVELOPER.get().is_none()
-            && builtin.groups_by_path()
-            && (self.previewing_layout()
-                || exp
-                    .left_sidebar_template
-                    .as_ref()
-                    .is_some_and(|(package, _)| package != "default" && package != "official")
-                || !matches!(
-                    exp.workbench_template.as_deref(),
-                    None | Some("default" | "official")
-                ))
-        {
-            return classic_grid();
-        }
-        builtin.clone()
+            .expect("compiled Default grid")
+            .clone()
     }
     /// Existing preferences retain their labels and persisted values. New
     /// template ids choose the same sub-options by capability.

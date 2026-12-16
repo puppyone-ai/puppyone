@@ -42,7 +42,10 @@ impl std::fmt::Debug for Functions {
 }
 
 pub(super) fn default_bundle() -> Result<Bundle, String> {
-    preset_default::style().appearance(false)
+    default_bundle_for(false)
+}
+pub(super) fn default_bundle_for(dark: bool) -> Result<Bundle, String> {
+    preset_default::style().appearance(dark)
 }
 
 fn install(

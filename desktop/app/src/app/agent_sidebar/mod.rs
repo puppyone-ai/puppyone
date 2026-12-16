@@ -1647,10 +1647,7 @@ impl Render for AgentSidebar {
                 .templates
                 .read(cx)
                 .resolve(&self.preferences.read(cx).state);
-            let skin = self
-                .templates
-                .read(cx)
-                .sidebar_skin(choice.as_deref(), &next);
+            let skin = self.templates.read(cx).skin(choice.as_deref());
             if !std::sync::Arc::ptr_eq(&self.card_skin, &skin) && self.renaming.is_none() {
                 self.layout_dirty |= self
                     .card_skin

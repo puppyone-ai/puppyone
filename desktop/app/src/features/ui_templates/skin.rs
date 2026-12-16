@@ -46,45 +46,21 @@ pub fn official_preview(dark: bool) -> Option<Arc<gpui::RenderImage>> {
     if dark { DARK.clone() } else { LIGHT.clone() }
 }
 pub fn official() -> Arc<Skin> {
-    static DEFAULT: LazyLock<Arc<Skin>> = LazyLock::new(|| {
-        let b = po_ui_templates::for_appearance(false, || super::native::default_bundle())
-            .expect("compiled Default");
+    reference(false)
+}
+
+pub(super) fn reference(dark: bool) -> Arc<Skin> {
+    fn from_source(dark: bool) -> Arc<Skin> {
+        let b = super::native::default_bundle_for(dark).expect("compiled Default");
         Arc::new(Skin {
             layouts: b.templates,
             activity: b.activity.map(Arc::new),
             ..Default::default()
         })
-    });
-    DEFAULT.clone()
-}
-/// Stable geometry for packages that omit or partially define a sidebar
-/// component. Explicit replacements continue to win through Layout::inherit.
-pub(super) fn classic() -> Arc<Skin> {
-    use gpui_kit::{Styled, px};
-    use po_ui_templates::surface::{card_body, chat_card, computer_icon, computer_tile};
-    static CLASSIC: LazyLock<Arc<Skin>> = LazyLock::new(|| {
-        let mut skin = (*official()).clone();
-        // A package without a tray style keeps the original native trigger.
-        if let Some(launcher) = skin.layouts.get_mut(&Region::Launcher) {
-            launcher.metrics.place_button = Some(Default::default());
-        }
-        let card = chat_card().rounded(px(6.)).gap(px(6.)).child(card_body());
-        let tile = computer_tile()
-            .w(px(32.))
-            .h(px(32.))
-            .rounded(px(8.))
-            .items_center()
-            .justify_center()
-            .child(computer_icon().w(px(18.)).h(px(18.)));
-        for (region, widget) in [(Region::ChatCard, card), (Region::ComputerTile, tile)] {
-            skin.layouts.insert(
-                region,
-                widget.export(region).expect("built-in sidebar component"),
-            );
-        }
-        Arc::new(skin)
-    });
-    CLASSIC.clone()
+    }
+    static LIGHT: LazyLock<Arc<Skin>> = LazyLock::new(|| from_source(false));
+    static DARK: LazyLock<Arc<Skin>> = LazyLock::new(|| from_source(true));
+    if dark { DARK.clone() } else { LIGHT.clone() }
 }
 
 impl Skin {
@@ -92,7 +68,7 @@ impl Skin {
     /// theme worn in this window. Validate the final insets before publishing.
     #[cfg(test)]
     pub(crate) fn set_layout(&mut self, region: Region, layout: Layout) -> Result<(), String> {
-        self.set_layout_from(&classic(), region, layout)
+        self.set_layout_from(&official(), region, layout)
     }
 
     pub(super) fn set_layout_from(
@@ -410,36 +386,12 @@ impl TemplateStore {
             .map(|(id, _)| id.clone())
             .collect()
     }
-    pub(crate) fn sidebar_skin(
-        &self,
-        choice: Option<&str>,
-        view: &Arc<super::SidebarView>,
-    ) -> Arc<Skin> {
-        let skin = self.skin(choice);
-        // Select the Default grid by its source, not by its grouping policy.
-        // Legacy standalone sidebars retain their original card spacing.
-        if super::native::DEVELOPER.get().is_some() {
-            return skin;
-        }
-        if Arc::ptr_eq(&skin, &official()) || self.workbench_choice(choice) == Some("default") {
-            let bundled = super::builtin("computer_grid");
-            let installed = self.views("default").and_then(|v| v.get("computer_grid"));
-            if !bundled
-                .into_iter()
-                .chain(installed)
-                .any(|v| Arc::ptr_eq(v, view))
-            {
-                return classic();
-            }
-        }
-        skin
-    }
     pub fn skin(&self, choice: Option<&str>) -> Arc<Skin> {
         self.workbench_choice(choice)
             .and_then(|id| self.catalog.bundles.get(id))
             .filter(|b| b.themed)
             .map(|b| b.appearance(self.dark).clone())
-            .unwrap_or_else(official)
+            .unwrap_or_else(|| reference(self.dark))
     }
     pub fn panels(&self) -> Vec<(String, String)> {
         self.catalog

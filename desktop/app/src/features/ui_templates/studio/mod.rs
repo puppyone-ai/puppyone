@@ -11,7 +11,7 @@ mod integration_tests;
 #[cfg(feature = "dev-capture")]
 pub(crate) use developer::capture as capture_native;
 pub(super) mod workspace;
-use super::{Catalog, Preferences, SidebarView, TemplateStore, distribution, official_id};
+use super::{Catalog, Preferences, TemplateStore, distribution};
 use crate::platform::{desktop, template_tools};
 use gpui::{AppContext as _, Context, Task};
 use std::{
@@ -206,20 +206,6 @@ impl TemplateStore {
             None if self.catalog.bundles.contains_key("default") => Some("default"),
             other => other,
         }
-    }
-
-    pub(super) fn draft_sidebar(
-        &self,
-        prefs: &Preferences,
-    ) -> Option<(&String, &Arc<SidebarView>)> {
-        let views = self.views(self.target())?;
-        let exp = &prefs.experimental;
-        let id = exp
-            .left_sidebar_template
-            .as_ref()
-            .map(|(_, id)| id.as_str())
-            .unwrap_or_else(|| official_id(exp.left_sidebar_layout));
-        views.get_key_value(id).or_else(|| views.first_key_value())
     }
 
     pub(crate) fn open_style(&mut self, id: &str, cx: &mut Context<Self>) {

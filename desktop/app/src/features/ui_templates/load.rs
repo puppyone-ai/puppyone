@@ -153,15 +153,15 @@ fn load_package(
         let file = format!("{name}.json");
         revision.track(root, format!("{id}/agent_sidebar/{file}"));
         let data = read(&sidebar, &file, MAX_BYTES)?;
-        // A schema-1 partial override inherits the original grid. Otherwise
-        // a single height override would also opt into Default's presentation.
-        let base = if name == "computer_grid" && id != "default" {
-            Some(super::classic_grid())
-        } else {
-            builtin(&name).cloned()
-        };
-        let spec = package::decode(&data, base.as_ref().map(|v| &v.spec))
-            .map_err(|e| format!("{file}: {e}"))?;
+        // Only the historical v1 decoder has an ungrouped header by default.
+        let mut base = builtin(&name).map(|v| v.spec.clone());
+        if name == "computer_grid"
+            && id != "default"
+            && let Some(b) = &mut base
+        {
+            b.machine_header = Some(Default::default());
+        }
+        let spec = package::decode(&data, base.as_ref()).map_err(|e| format!("{file}: {e}"))?;
         let artwork = if spec.has_wallpaper() {
             if cover.is_none() {
                 revision.track(root, format!("{id}/agent_sidebar/{}", package::WALLPAPER));
@@ -319,21 +319,18 @@ pub(super) fn resolve(
     let mut total = 0;
     let mut assets = BTreeMap::new();
     let mut resolve = |manifest: Bundle,
+                       night: bool,
                        preview_name: &str,
                        previous: Option<&Arc<super::Skin>>|
      -> Result<_, String> {
-        let reference = if id == "default" || super::native::is_developer_id(id) {
-            super::official()
-        } else {
-            super::skin::classic()
-        };
+        let reference = super::skin::reference(night);
         let mut skin = super::Skin {
             program: program.clone(),
             native,
             activity: manifest
                 .activity
                 .map(Arc::new)
-                .or_else(|| super::official().activity.clone()),
+                .or_else(|| reference.activity.clone()),
             layouts: reference.layouts.clone(),
             panels: manifest.panels,
             ..Default::default()
@@ -386,11 +383,12 @@ pub(super) fn resolve(
             .collect::<Views>();
         Ok((views, Arc::new(skin)))
     };
-    let (views, skin) = resolve(light, "preview-light.jpg", old.map(|b| &b.skin))?;
+    let (views, skin) = resolve(light, false, "preview-light.jpg", old.map(|b| &b.skin))?;
     let dark = dark
         .map(|b| {
             resolve(
                 b,
+                true,
                 "preview-dark.jpg",
                 old.and_then(|p| p.dark.as_ref().map(|(_, s)| s)),
             )
