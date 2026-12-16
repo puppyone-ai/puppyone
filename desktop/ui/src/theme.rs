@@ -1,14 +1,5 @@
-//! The single native source of product colour, geometry and type.
-//!
-//! Values are traced to the Web product, never chosen locally:
-//! - colour primitives: the built-in po-theme families
-//!   (`core/theme/src/themes/builtin/*.rs`, Neutral first).
-//! - semantic tier (sidebar text, shell/sidebar dividers, tree guide, menu…): `src/styles/tokens.css`;
-//! - control geometry: `src/shared-ui/styles/control-geometry.css` and `tokens.css`;
-//! - type roles per text-size preset: `src/features/typography/fontCatalog.ts`.
-//!
-//! Units are logical pixels. Feature code composes `Theme` fields and the
-//! `metric`/`ty` helpers; it must not introduce literal colours.
+//! Project the active palette, text scale and Rust style onto GPUI.
+pub mod visuals;
 use crate::typography::{Metrics, Scale};
 use gpui::{Rgba, rgb, rgba};
 
@@ -33,7 +24,7 @@ pub fn set_compact_agent_type(enabled: bool) {
 /// View's, while it shows).
 pub fn ty() -> &'static Metrics {
     if COMPACT_AGENT_TYPE.with(|s| s.get()) {
-        scale().agent_metrics()
+        &visuals::typography()[scale().index()]
     } else {
         scale().metrics()
     }
@@ -475,28 +466,28 @@ pub fn screen_veil() -> Rgba {
 }
 /// `--po-control-size-large`.
 pub fn control_large() -> f32 {
-    control() + 2.
+    control() + visuals::controls().large
 }
 /// `--po-control-size-mini`.
 pub fn control_mini() -> f32 {
-    control() - 10.
+    control() - visuals::controls().mini
 }
 /// `--po-control-size-micro`.
 pub fn control_micro() -> f32 {
-    control() - 12.
+    control() - visuals::controls().micro
 }
 /// `--po-control-size-roomy`.
 pub fn control_roomy() -> f32 {
-    control() + 4.
+    control() + visuals::controls().roomy
 }
 pub fn control_compact() -> f32 {
-    control() - 4.
+    control() - visuals::controls().compact
 }
 pub fn control_small() -> f32 {
-    control() - 6.
+    control() - visuals::controls().small
 }
 pub fn control_tight() -> f32 {
-    control() - 8.
+    control() - visuals::controls().tight
 }
 /// `--desktop-sidebar-virtual-row-size`: row height plus its 1px block margins.
 pub fn sidebar_stride() -> f32 {

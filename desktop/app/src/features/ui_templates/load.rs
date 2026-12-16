@@ -331,6 +331,7 @@ pub(super) fn resolve(
                 .activity
                 .map(Arc::new)
                 .or_else(|| reference.activity.clone()),
+            visuals: reference.visuals.clone(),
             layouts: reference.layouts.clone(),
             panels: manifest.panels,
             ..Default::default()

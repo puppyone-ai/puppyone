@@ -25,6 +25,7 @@ pub struct Appearance {
     pub agent_stage: bool,
     /// The pack's palette in this colour mode.
     pub palette: Theme,
+    pub visuals: std::sync::Arc<po_theme::visuals::Visuals>,
 }
 impl Global for Appearance {}
 impl Default for Appearance {
@@ -42,7 +43,12 @@ impl Appearance {
             fonts: Default::default(),
             agent_stage: false,
             palette: theme::pack_theme(pack, dark),
+            visuals: theme::visuals::default_values(dark),
         }
+    }
+    pub fn with_visuals(mut self, visuals: std::sync::Arc<po_theme::visuals::Visuals>) -> Self {
+        self.visuals = visuals;
+        self
     }
     pub fn with_fonts(mut self, fonts: crate::typography::fonts::Selection) -> Self {
         self.fonts = fonts;
@@ -69,24 +75,26 @@ impl Appearance {
     /// windows refresh on their next frame.
     pub fn apply(self, window: Option<&mut Window>, cx: &mut App) -> bool {
         let changed = cx.try_global::<Self>().is_none_or(|current| {
-            (
-                current.dark,
-                &current.pack,
-                current.scale,
-                current.pointer_cursors,
-                &current.fonts,
-                current.agent_stage,
-                current.palette.group_by_path,
-            ) != (
-                self.dark,
-                &self.pack,
-                self.scale,
-                self.pointer_cursors,
-                &self.fonts,
-                self.agent_stage,
-                self.palette.group_by_path,
-            )
+            current.visuals != self.visuals
+                || (
+                    current.dark,
+                    &current.pack,
+                    current.scale,
+                    current.pointer_cursors,
+                    &current.fonts,
+                    current.agent_stage,
+                    current.palette.group_by_path,
+                ) != (
+                    self.dark,
+                    &self.pack,
+                    self.scale,
+                    self.pointer_cursors,
+                    &self.fonts,
+                    self.agent_stage,
+                    self.palette.group_by_path,
+                )
         });
+        theme::visuals::activate(self.visuals.clone());
         theme::set_scale(self.scale);
         // Every Agent layout, the Default one included, keeps the ADE View's
         // compact type table (0.6.0).

@@ -151,6 +151,25 @@ pub(crate) fn path_groups(prefs: &Preferences, cx: &App) -> bool {
     }
 }
 
+/// Resolve geometry from the chosen style even when it has no colour theme.
+pub(crate) fn selected_visuals(
+    prefs: &Preferences,
+    dark: bool,
+    cx: &App,
+) -> Arc<po_theme::visuals::Visuals> {
+    if prefs.workspace_view == super::settings::WorkspaceView::Agent
+        && let Some(handle) = cx.try_global::<Handle>()
+    {
+        let store = handle.0.read(cx);
+        if let Some(id) = store.workbench_choice(prefs.experimental.workbench_template.as_deref())
+            && let Some(bundle) = store.catalog.bundles.get(id)
+        {
+            return bundle.appearance(dark).visuals.clone();
+        }
+    }
+    skin::reference(dark).visuals.clone()
+}
+
 /// Files keeps its own appearance when an Agent style is selected.
 pub(crate) fn selected_theme(prefs: &Preferences, cx: &App) -> Option<String> {
     if prefs.workspace_view != super::settings::WorkspaceView::Agent {

@@ -42,7 +42,7 @@ pub fn generate(dir: &Path, id: &str) -> Result<String, String> {
             }
             let (area, file) = name.rsplit_once('/').unwrap_or(("", &name));
             if !areas::AREAS.contains(&area)
-                && !matches!(file, "theme.rs" | "main.rs" | "native.rs")
+                && !matches!(file, "visuals.rs" | "theme.rs" | "main.rs" | "native.rs")
             {
                 continue;
             }
@@ -53,7 +53,9 @@ pub fn generate(dir: &Path, id: &str) -> Result<String, String> {
             next += 1;
             let m = format!("part_{next}");
             modules.push_str(&format!("#[path={path:?}] mod {m};\n"));
-            if name == "native.rs" {
+            if name == "visuals.rs" {
+                init.push_str(&format!("s.visuals=Some({m}::visuals);\n"));
+            } else if name == "native.rs" {
                 init.push_str(&format!(
                     "s.root=Some(|cx| gpui_kit::IntoElement::into_any_element({m}::view(cx)));\n"
                 ));

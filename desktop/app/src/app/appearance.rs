@@ -135,6 +135,7 @@ impl WindowPreferences {
         }
         let sub_theme = crate::features::sub_theme_catalog::worn(&p, self.dark, cx);
         crate::ui::appearance::Appearance::new(self.dark, &sub_theme, scale, p.pointer_cursors)
+            .with_visuals(crate::features::ui_templates::selected_visuals(&p, self.dark, cx))
             .with_fonts(p.fonts.normalized())
             .with_agent_stage(p.workspace_view == WorkspaceView::Agent)
             .with_path_groups(crate::features::ui_templates::path_groups(&p, cx))

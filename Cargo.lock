@@ -7237,6 +7237,7 @@ dependencies = [
  "base64",
  "chrono",
  "icu_collator",
+ "po-theme",
  "regex",
  "serde",
  "serde_json",

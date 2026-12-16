@@ -10,6 +10,7 @@
 //!                         export: --po-* for web content
 //! ```
 pub mod themes;
+pub mod visuals;
 pub use themes::author::Overrides;
 
 pub use themes::{

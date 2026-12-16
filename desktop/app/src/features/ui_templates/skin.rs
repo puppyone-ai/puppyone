@@ -14,6 +14,7 @@ pub(crate) struct Program {
 }
 #[derive(Debug, Default, PartialEq, Clone)]
 pub struct Skin {
+    pub(crate) visuals: Arc<po_theme::visuals::Visuals>,
     pub(crate) native: Option<super::native::Functions>,
     pub(crate) program: Option<Arc<Program>>,
     pub(crate) scene: Option<Arc<po_ui_templates::ui::Scene>>,
@@ -53,6 +54,7 @@ pub(super) fn reference(dark: bool) -> Arc<Skin> {
     fn from_source(dark: bool) -> Arc<Skin> {
         let b = super::native::default_bundle_for(dark).expect("compiled Default");
         Arc::new(Skin {
+            visuals: Arc::new(po_theme::visuals::Visuals::for_mode(dark)),
             layouts: b.templates,
             activity: b.activity.map(Arc::new),
             ..Default::default()

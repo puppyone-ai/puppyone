@@ -48,6 +48,7 @@ pub struct Style {
     pub id: &'static str,
     pub build: Build,
     pub views: Option<Overrides>,
+    pub visuals: Option<fn(bool) -> crate::visuals::Visuals>,
     pub root: Option<Root>,
     pub files: Files,
 }
@@ -58,6 +59,7 @@ impl Style {
             id,
             build,
             views: None,
+            visuals: None,
             root: None,
             files: Files::new(),
         }

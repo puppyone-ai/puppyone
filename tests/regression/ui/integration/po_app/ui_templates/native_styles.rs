@@ -148,3 +148,51 @@ fn sparse_and_shipped_styles_have_one_default_for_cards_launcher_and_grid() {
         }
     }
 }
+
+#[test]
+fn visual_only_styles_validate_each_mode_and_publish_atomically() {
+    use po_ui_templates::visuals::Visuals;
+    let mut catalog = catalog().unwrap();
+    let mut custom = Style::new("custom", |_| Ok(()));
+    custom.visuals = Some(|dark| {
+        let mut v = Visuals::for_mode(dark);
+        v.chat.bubble_fraction = if dark { 0.55 } else { 0.73 };
+        v.tools.card_radius = 0.;
+        v.files.date_width = 124.;
+        v
+    });
+    install(&mut catalog, &custom, &Default::default()).unwrap();
+    for dark in [false, true] {
+        let custom = &catalog.bundles["custom"];
+        assert!(custom.themed);
+        let v = &custom.appearance(dark).visuals;
+        assert_eq!(v.chat.bubble_fraction, if dark { 0.55 } else { 0.73 });
+        assert_eq!(v.tools.card_radius, 0.);
+        assert_eq!(v.files.date_width, 124.);
+        let default = &catalog.bundles["default"].appearance(dark).visuals;
+        assert_eq!(default.as_ref(), &Visuals::for_mode(dark));
+        assert_eq!(v.sidebar, default.sidebar);
+        assert_eq!(v.screen, default.screen);
+        assert_ne!(v.chat.bubble_fraction, default.chat.bubble_fraction);
+    }
+    let before = catalog.clone();
+    custom.visuals = Some(|dark| {
+        let mut v = Visuals::for_mode(dark);
+        if dark {
+            v.spacing.inline = f32::NAN;
+        }
+        v
+    });
+    assert!(
+        install(&mut catalog, &custom, &Default::default())
+            .unwrap_err()
+            .contains("Spacing.inline")
+    );
+    assert!(catalog == before);
+    let mut v = Visuals::for_mode(false);
+    v.files.row_height = 0.;
+    assert!(v.validate().is_err());
+    v = Visuals::for_mode(false);
+    v.chat.bubble_fraction = 2.;
+    assert!(v.validate().is_err());
+}

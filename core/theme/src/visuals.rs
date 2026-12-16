@@ -1,0 +1,238 @@
+//! Pure Rust appearance values. Only the shipped Default is linked here.
+//! No GPUI types, filesystem discovery or active window state.
+mod defaults {
+    use crate as po_ui_templates;
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../styles/default/visuals.rs"
+    ));
+}
+
+pub fn product_type() -> &'static [Metrics; 3] {
+    defaults::typography::PRODUCT
+}
+pub fn agent_type() -> &'static [Metrics; 3] {
+    defaults::typography::AGENT
+}
+
+// Each scalar field has exactly one definition and is checked on both modes.
+macro_rules! measurements {
+    ($(#[$attr:meta])* $name:ident, $bounds:expr, $($field:ident),+ $(,)?) => {
+        $(#[$attr])*
+        #[derive(Clone,Copy,Debug,PartialEq)]
+        pub struct $name { $(pub $field: f32,)+ }
+        impl $name {
+            fn validate(&self) -> Result<(),String> {
+                $(if !($bounds).contains(&self.$field) {
+                    return Err(format!("Invalid {}.{} in visuals.rs",stringify!($name),stringify!($field)));
+                })+
+                Ok(())
+            }
+        }
+    }
+}
+
+measurements! {
+    /// Application-chrome roles (`--po-type-ui-*`).
+    UiType, 1.0..=256.,
+    glyph, micro, caption, hint, meta, label, control, body, body_large, section_title, title, heading, page_title, display, hero
+}
+measurements! {
+    /// Left sidebar (`--po-type-left-sidebar-*`).
+    SidebarType, 1.0..=256.,
+    content, meta, line_height
+}
+measurements! {
+    /// Header (`--po-type-header-*`).
+    HeaderType, 1.0..=256.,
+    content, line_height, meta, meta_line_height
+}
+/// Editor content (`--po-type-editor-*`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EditorType {
+    pub content: f32,
+    pub line_height: f32,
+    pub data: f32,
+    pub code: f32,
+    pub headings: [f32; 6],
+}
+measurements! {
+    /// Right sidebar: Agent conversation, controls and terminal (`--po-type-right-sidebar-*`).
+    RightType, 1.0..=256.,
+    content, control_line_height, meta, meta_line_height, caption, caption_line_height, micro, micro_line_height, code, terminal, heading1, heading2
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Metrics {
+    /// `--po-control-size`; all compact/small/large control variants derive from it.
+    pub control_size: f32,
+    pub ui: UiType,
+    pub left: SidebarType,
+    pub header: HeaderType,
+    pub editor: EditorType,
+    pub right: RightType,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct Visuals {
+    pub typography: &'static [Metrics; 3],
+    pub spacing: Spacing,
+    pub corners: Corners,
+    pub labels: Labels,
+    pub lines: Lines,
+    pub chat: Chat,
+    pub tools: Tools,
+    pub sidebar: Sidebar,
+    pub bench: Bench,
+    pub files: Files,
+    pub screen: Screen,
+    pub terminal: Terminal,
+    pub controls: Controls,
+    pub indicators: Indicators,
+}
+
+impl Default for Visuals {
+    fn default() -> Self {
+        Self::for_mode(false)
+    }
+}
+impl Visuals {
+    pub fn for_mode(dark: bool) -> Self {
+        defaults::visuals(dark)
+    }
+    pub fn validate(&self) -> Result<(), String> {
+        self.spacing.validate()?;
+        self.corners.validate()?;
+        self.labels.validate()?;
+        self.lines.validate()?;
+        self.chat.validate()?;
+        self.tools.validate()?;
+        self.sidebar.validate()?;
+        self.bench.validate()?;
+        self.files.validate()?;
+        self.terminal.validate()?;
+        self.controls.validate()?;
+        if !(0.1..=1.).contains(&self.chat.bubble_fraction)
+            || !(0.5..=4.).contains(&self.chat.body_leading)
+            || !(1.0..=1000.).contains(&self.sidebar.unread_weight)
+            || self.tools.row_height < self.tools.step_line
+            || self.tools.nested_height < self.tools.step_line
+            || self.tools.step_font < 1.
+            || self.tools.detail_font < 1.
+            || self.tools.step_line < 1.
+            || self.tools.detail_line < 1.
+            || self.tools.detail_height < self.tools.detail_line
+            || self.files.row_height < 8.
+            || self.files.tile_width < 8.
+            || self.files.list_height < 8.
+            || self.tools.lane_height < 4.
+            || self.tools.track_height > self.tools.lane_height
+        {
+            return Err("Invalid chat, sidebar or grid metrics in visuals.rs".into());
+        }
+        for m in self.typography {
+            m.ui.validate()?;
+            m.header.validate()?;
+            m.left.validate()?;
+            m.right.validate()?;
+            let editor = &m.editor;
+            if ![
+                m.control_size,
+                editor.content,
+                editor.line_height,
+                editor.data,
+                editor.code,
+            ]
+            .iter()
+            .chain(&editor.headings)
+            .all(|v| (1.0..=256.).contains(v))
+                || m.control_size < 12.
+                || [
+                    self.controls.mini,
+                    self.controls.micro,
+                    self.controls.compact,
+                    self.controls.small,
+                    self.controls.tight,
+                ]
+                .iter()
+                .any(|d| *d >= m.control_size)
+            {
+                return Err("Invalid controls or typography in visuals.rs".into());
+            }
+        }
+        Ok(())
+    }
+}
+measurements! {
+    Spacing, 0.0..=1024.,
+    hairline, stroke, thin, micro, small_mark, mark, tight, compact, inline, label, control, tool, normal, field, content, block, section, body, group, panel, dialog, nested, wide, indent, outer, tree, deep, stage, rail, footer, anchor
+}
+measurements! {
+    Corners, 0.0..=1024.,
+    hairline, track, marker, small, chip, control, button, field, card, menu, panel, dialog, hero, portrait
+}
+measurements! {
+    Labels, 1.0..=256.,
+    tiny, badge, micro, detail, small, note, meta, tag, body, heading, title
+}
+measurements! {
+    Lines, 1.0..=256.,
+    badge, micro, small, meta, tag, dense, compact, body, heading, title, rich
+}
+measurements! {
+    Chat, 0.0..=1024.,
+    bubble_fraction, body_leading, media_gap, media_inset_x, media_inset_y, media_radius, sender_icon, delivery_gap, content_inset, top, bottom, answer_top, footer_height, footer_gap
+}
+measurements! {
+    Tools, 0.0..=1024.,
+    icon, row_padding, outer_margin, group_indent, card_radius, row_radius, step_font, step_line, detail_font, detail_line, step_bottom, step_gap, ribbon_width, ribbon_height, ribbon_gap, lane_label, lane_height, track_height, card_inset, icon_stroke, row_height, nested_height, detail_height
+}
+measurements! {
+    Sidebar, 0.0..=1024.,
+    row_inset, trailing_inset, mark_gap, unread_weight, two_line_gap, stride_extra, rail_width, mark_size, tile_size
+}
+measurements! {
+    Bench, 0.0..=1024.,
+    machine_icon, machine_badge, choice_height, field_width, field_height, owner_radius, hero_radius
+}
+measurements! {
+    Files, 0.0..=1024.,
+    date_width, size_width, list_height, icon, grid_inset, grid_top, grid_bottom, tile_width, column_gap, row_height
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Screen {
+    pub led_on: u32,
+    pub led_sleep: u32,
+    pub shadow: u32,
+    pub pill_shadow: u32,
+    pub veil: u32,
+    pub overlay: u32,
+    pub hover: u32,
+    pub ink: u32,
+    pub muted: u32,
+    pub border: u32,
+    pub surface: u32,
+    pub bezel: u32,
+    pub sleep: u32,
+    pub thumb_start: u32,
+    pub thumb_end: u32,
+    pub thumb_live: u32,
+    pub thumb_idle: u32,
+}
+measurements! {
+    Terminal, 0.0..=1024.,
+    icon, add_button, tab_icon, status_gap
+}
+measurements! {
+    Controls, 0.0..=1024.,
+    large, mini, micro, roomy, compact, small, tight
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Indicators {
+    pub unread: u32,
+    pub waiting: u32,
+    pub failed: u32,
+    pub computer_led: u32,
+    pub starting: u32,
+    pub running: u32,
+    pub shadow: u32,
+    pub history_tag: u32,
+}

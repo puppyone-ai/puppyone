@@ -86,10 +86,22 @@ fn install(
             .ok_or_else(|| format!("No asset {area}/{file}"))
         },
     )?;
-    catalog.packages.insert(id.into(), views);
-    if let Some(installed) = installed {
+    if let Some(mut installed) = installed {
+        if let Some(build) = style.visuals {
+            // Resolve and validate both modes before publishing either.
+            let day = build(false);
+            let night = build(true);
+            day.validate()?;
+            night.validate()?;
+            std::sync::Arc::make_mut(&mut installed.skin).visuals = day.into();
+            if let Some((_, skin)) = &mut installed.dark {
+                std::sync::Arc::make_mut(skin).visuals = night.into();
+            }
+            installed.themed = true;
+        }
         catalog.bundles.insert(id.into(), installed);
     }
+    catalog.packages.insert(id.into(), views);
     Ok(())
 }
 

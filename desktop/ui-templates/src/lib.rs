@@ -8,6 +8,7 @@ pub mod sidebar;
 pub mod surface;
 pub mod template_theme;
 pub use template_theme as theme;
+pub use po_theme::visuals;
 
 #[cfg(test)]
 extern crate self as po_ui_templates;
