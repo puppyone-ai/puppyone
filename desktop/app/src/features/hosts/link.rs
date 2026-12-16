@@ -38,6 +38,9 @@ pub struct SharedFolder {
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostStatus {
+    pub screen_mode: Option<String>,
+    #[serde(default)]
+    pub screen_viewing: bool,
     #[serde(default)]
     pub state: String,
     pub device_id: Option<String>,
@@ -98,7 +101,11 @@ type Account = Arc<Mutex<Option<(Arc<Broker>, Binding)>>>;
 pub struct HostStatuses {
     peer: Mutex<Option<Peer>>,
     subscribers: Mutex<
-        Vec<tokio::sync::mpsc::UnboundedSender<crate::agent::contract::session_status::SessionStatusObservation>>,
+        Vec<
+            tokio::sync::mpsc::UnboundedSender<
+                crate::agent::contract::session_status::SessionStatusObservation,
+            >,
+        >,
     >,
 }
 impl HostStatuses {
@@ -114,15 +121,19 @@ impl HostStatuses {
 impl super::status_reporter::StatusSource for HostStatuses {
     fn subscribe(
         &self,
-    ) -> tokio::sync::mpsc::UnboundedReceiver<crate::agent::contract::session_status::SessionStatusObservation> {
+    ) -> tokio::sync::mpsc::UnboundedReceiver<
+        crate::agent::contract::session_status::SessionStatusObservation,
+    > {
         let (sender, received) = tokio::sync::mpsc::unbounded_channel();
         self.subscribers.lock().unwrap().push(sender);
         received
     }
     fn snapshot(
         &self,
-    ) -> futures_util::future::BoxFuture<'static, Vec<crate::agent::contract::session_status::SessionStatusObservation>>
-    {
+    ) -> futures_util::future::BoxFuture<
+        'static,
+        Vec<crate::agent::contract::session_status::SessionStatusObservation>,
+    > {
         let peer = self.peer.lock().unwrap().clone();
         Box::pin(async move {
             let Some(peer) = peer else {
@@ -140,6 +151,7 @@ impl super::status_reporter::StatusSource for HostStatuses {
 type Payments = Arc<dyn Fn() -> bool + Send + Sync>;
 
 pub struct HostLink {
+    screen_request: u64,
     peer: Option<Peer>,
     connecting: bool,
     announcing: bool,
@@ -175,6 +187,7 @@ pub fn global(cx: &mut App) -> Entity<HostLink> {
         return service.0.clone();
     }
     let link = cx.new(|_| HostLink {
+        screen_request: 0,
         peer: None,
         connecting: false,
         announcing: false,
@@ -362,8 +375,7 @@ impl HostLink {
         let scope = self.lent.clone();
         self.announcing = true;
         let generation = format!("{}:{}", binding.instance, binding.epoch);
-        let params =
-            json!({"accountId": binding.user, "generation": generation, "name": hostname(), "personalHome": true});
+        let params = json!({"accountId": binding.user, "generation": generation, "name": hostname(), "personalHome": true});
         if self.status.as_ref().and_then(|s| s.deployment.as_deref()) != Some(api.as_str()) {
             self.call(
                 "configure",
@@ -390,7 +402,10 @@ impl HostLink {
             if scope != s.lent {
                 return;
             }
-            if let Some(status) = reply.ok().and_then(|r| serde_json::from_value::<HostStatus>(r).ok()) {
+            if let Some(status) = reply
+                .ok()
+                .and_then(|r| serde_json::from_value::<HostStatus>(r).ok())
+            {
                 if status.home_pending {
                     s.presence_retry = Some(std::time::Instant::now());
                 }
@@ -430,8 +445,11 @@ impl HostLink {
         let state = self.dir.clone();
         let account = self.account.clone();
         let models = crate::features::model_connections::installed(cx);
-        let payments: Payments =
-            Arc::new(move || models.as_ref().is_some_and(|m| m.snapshot().payments_enabled));
+        let payments: Payments = Arc::new(move || {
+            models
+                .as_ref()
+                .is_some_and(|m| m.snapshot().payments_enabled)
+        });
         // The host's events arrive on its runtime; the App reads them here.
         let (sender, received) = async_channel::unbounded::<(String, Value)>();
         let statuses = self.statuses.clone();
@@ -536,7 +554,11 @@ impl HostLink {
                     *s.statuses.peer.lock().unwrap() = Some(peer.clone());
                     if crate::workspace::hosts::AVAILABLE {
                         let scope = super::agent_scope::shared_agent_scope(cx);
-                        super::status_reporter::start_status_reporter(cx, s.statuses.clone(), scope);
+                        super::status_reporter::start_status_reporter(
+                            cx,
+                            s.statuses.clone(),
+                            scope,
+                        );
                     }
                     s.peer = Some(peer);
                     s.presence_retry = None;
@@ -1067,6 +1089,50 @@ impl HostLink {
             &home, &program,
         ))
         .filter(|a| a.supported())
+    }
+    pub fn set_screen_access(&mut self, mode: &'static str, cx: &mut Context<Self>) {
+        self.screen_request = self.screen_request.wrapping_add(1);
+        if mode == "off" {
+            self.apply_screen_access(mode, true, cx);
+            return;
+        }
+        let request = self.screen_request;
+        let account = self.lent.clone();
+        // Portal discovery and session queries may wait on D-Bus. Never run
+        // them on the UI thread. A later Stop always wins against a late grant.
+        let probe = cx
+            .background_executor()
+            .spawn(async move { puppyone_stream::desktop::permission(mode == "control", true) });
+        cx.spawn(async move |this, cx| {
+            let granted = probe.await;
+            let _ = this.update(cx, |s, cx| {
+                if request == s.screen_request && s.lent == account {
+                    s.apply_screen_access(mode, granted, cx);
+                }
+            });
+        })
+        .detach();
+    }
+    fn apply_screen_access(&mut self, mode: &'static str, granted: bool, cx: &mut Context<Self>) {
+        let error = |key, cx: &mut App| {
+            super::global(cx).update(cx, |catalog, cx| {
+                catalog.action_error = key;
+                cx.notify();
+            })
+        };
+        if !granted {
+            error(Some("hosts.screen.permission"), cx);
+            return;
+        }
+        self.call(
+            "setScreenAccess",
+            json!({"mode":mode}),
+            cx,
+            move |s, res, cx| {
+                error(res.is_err().then_some("hosts.screen.permission"), cx);
+                s.refresh(cx);
+            },
+        );
     }
     pub fn set_paused(&mut self, paused: bool, cx: &mut Context<Self>) {
         self.call("setPaused", json!({"paused": paused}), cx, |s, _, cx| {

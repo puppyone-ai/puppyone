@@ -684,7 +684,8 @@ impl Shell {
                 .update(cx, |c, cx| c.open_create_space(window, cx)),
             DialogEvent::AddSharedFolder => {
                 if crate::features::flags::host_devices_enabled(&self.prefs.store, cx) {
-                    self.cloud.update(cx, |c, cx| c.choose_shared_folder(window, cx));
+                    self.cloud
+                        .update(cx, |c, cx| c.choose_shared_folder(window, cx));
                 }
             }
             DialogEvent::FolderSharing { folder, name } => {
@@ -1497,7 +1498,10 @@ impl Shell {
             return;
         }
         self.set_popover(None, cx);
-        self.cloud.update(cx, |c, cx| c.close_screen(cx));
+        let keep_screen = self.sidebar.read(cx).viewing_screen(cx);
+        if !keep_screen {
+            self.cloud.update(cx, |c, cx| c.close_screen(cx));
+        }
         self.browse_workspace(
             super::super::active_context::WorkspaceTarget::Remote {
                 device_id: device.to_owned(),
@@ -1530,6 +1534,8 @@ impl Shell {
         }
         self.sidebar.update(cx, |s, cx| match surface {
             agent_sidebar::InspectComputerSurface::Settings => s.open_computer_settings(cx),
+            agent_sidebar::InspectComputerSurface::Screen => s.open_screen(cx),
+            _ if keep_screen => s.open_screen(cx),
             _ => s.open_files(cx),
         });
         self.sync_remote_sessions(device.to_owned(), cx);
@@ -1605,11 +1611,23 @@ impl Shell {
                     self.show_remote_machine(device, window, cx);
                 }
             }
-            AgentSidebarEvent::OpenRemoteProject { device, folder, authority, generation } => {
+            AgentSidebarEvent::OpenRemoteProject {
+                device,
+                folder,
+                authority,
+                generation,
+            } => {
                 if self.active_context(cx).is_current(*generation)
                     && super::super::cloud_authority::account_key(cx).as_ref() == Some(authority)
                 {
-                    self.enter_remote_path(device, folder, InspectComputerSurface::Files, false, window, cx);
+                    self.enter_remote_path(
+                        device,
+                        folder,
+                        InspectComputerSurface::Files,
+                        false,
+                        window,
+                        cx,
+                    );
                 }
             }
             AgentSidebarEvent::InspectComputer { machine, surface } => {
@@ -1648,6 +1666,13 @@ impl Shell {
                         });
                     }
                     sessions::Machine::Remote(device_id) => {
+                        if matches!(surface, InspectComputerSurface::Screen) {
+                            if sessions.read(cx).active_machine() != *machine {
+                                self.show_remote_machine(device_id, window, cx);
+                            }
+                            self.sidebar.update(cx, |s, cx| s.open_screen(cx));
+                            return;
+                        }
                         let selected = sessions.read(cx).selected_remote_folder(device_id);
                         if let Some(folder) = crate::features::hosts::current(cx)
                             .and_then(|catalog| catalog.other_device(device_id))
@@ -2004,14 +2029,24 @@ impl Shell {
                 self.receive(window, cx);
                 cx.notify();
             }
-            LauncherEvent::SelectRemotePath { device, folder, authority, generation } => {
+            LauncherEvent::SelectRemotePath {
+                device,
+                folder,
+                authority,
+                generation,
+            } => {
                 if !self.active_context(cx).is_current(*generation)
                     || super::super::cloud_authority::account_key(cx).as_ref() != Some(authority)
                 {
                     return;
                 }
                 self.enter_remote_path(
-                    device, folder, agent_sidebar::InspectComputerSurface::Files, true, window, cx,
+                    device,
+                    folder,
+                    agent_sidebar::InspectComputerSurface::Files,
+                    true,
+                    window,
+                    cx,
                 );
             }
             LauncherEvent::OpenCloudProject { project_id } => {
@@ -2317,7 +2352,10 @@ impl Shell {
     /// workspace. Cancel pending file opens without destroying warm chats.
     fn show_remote_machine(&mut self, device: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.set_popover(None, cx);
-        self.cloud.update(cx, |c, cx| c.close_screen(cx));
+        let keep_screen = self.sidebar.read(cx).viewing_screen(cx);
+        if !keep_screen {
+            self.cloud.update(cx, |c, cx| c.close_screen(cx));
+        }
         self.agent
             .sessions
             .update(cx, |s, cx| s.browse_remote_machine(device, cx));
@@ -2330,7 +2368,11 @@ impl Shell {
             .update(cx, |e, cx| e.clear_workspace(cx));
         self.sidebar.update(cx, |s, cx| {
             s.begin_context_switch(None, true, cx);
-            s.open_files(cx);
+            if keep_screen {
+                s.open_screen(cx)
+            } else {
+                s.open_files(cx)
+            }
         });
         self.frame.focus.focus(window, cx);
         cx.notify();
@@ -2377,9 +2419,15 @@ impl Shell {
         else {
             // A tile opened before its Host finished signing in can now
             // enter home. Never substitute it for a revoked/remembered Path.
-            let selected = self.agent.sessions.read(cx).selected_remote_folder(&device_id);
+            let selected = self
+                .agent
+                .sessions
+                .read(cx)
+                .selected_remote_folder(&device_id);
             if catalog.reachable(device, cx)
-                && let Some(home) = device.entry_project(selected.as_deref()).filter(|p| p.is_home)
+                && let Some(home) = device
+                    .entry_project(selected.as_deref())
+                    .filter(|p| p.is_home)
             {
                 let folder = home.id.clone();
                 self.enter_remote_path(

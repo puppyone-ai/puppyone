@@ -286,6 +286,8 @@ impl AgentSidebar {
         let host_catalog = crate::features::hosts::global(cx);
         cx.observe(&host_catalog, |s, _, cx| s.mark_dirty(cx))
             .detach();
+        let link = crate::features::hosts::host_link(cx);
+        cx.observe(&link, |s, _, cx| s.mark_dirty(cx)).detach();
         let host_status_feed = crate::features::hosts::host_status_feed(cx);
         cx.observe(&host_status_feed, |s, _, cx| s.mark_dirty(cx))
             .detach();
@@ -959,6 +961,9 @@ impl AgentSidebar {
     /// the account is restoring or the account service is disabled.
     fn render_account_footer(&self, t: &Theme, cx: &Context<Self>) -> AnyElement {
         let account = user_account::state(cx);
+        let sharing = crate::features::hosts::read_link(cx)
+            .and_then(|link| link.sharing())
+            .is_some_and(|status| status.screen_viewing);
         let compact_footer =
             self.view.groups_by_path() && matches!(account, UserAccountState::SignedIn { .. });
         let settings = SidebarRow::new("agent-sidebar-settings")
@@ -979,7 +984,23 @@ impl AgentSidebar {
             .flex_shrink_0()
             .px(px(metric::SIDEBAR_ROW_LEFT_GAP))
             .py(px(6.))
-            .when(compact_footer, |d| d.h(px(52.)).px(px(8.)).justify_center())
+            .when(sharing, |d| {
+                d.child(
+                    SidebarRow::new("agent-sidebar-stop-screen")
+                        .variant(RowVariant::Nav)
+                        .icon(Icon::new("monitor").small())
+                        .label(tr("hosts.screen.stop"))
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            crate::features::hosts::host_link(cx)
+                                .update(cx, |link, cx| link.set_screen_access("off", cx));
+                        })),
+                )
+            })
+            .when(compact_footer && !sharing, |d| {
+                d.h(px(52.))
+                    .px(px(8.))
+                    .justify_center()
+            })
             .when(!compact_footer, |d| d.child(settings))
             .children(self.render_account_control(account, t, cx))
             .into_any_element()
@@ -1104,19 +1125,27 @@ impl AgentSidebar {
                         if !groups.is_empty() {
                             for group in groups {
                                 let host = host.clone();
-                                menu = menu.item(MenuItem::new(group.name)
-                                    .selected(group.active)
-                                    .on_click(move |window, cx| {
-                                        let _ = host.update(cx, |s, cx| {
-                                            s.account_menu_open = false;
-                                            if s.layout.computer_groups.iter().any(|g| {
-                                                !g.active && g.target == group.target
-                                            }) {
-                                                s.select_rail_machine(group.target.clone(), Point::default(), window, cx);
-                                            }
-                                            cx.notify();
-                                        });
-                                    }));
+                                menu = menu.item(
+                                    MenuItem::new(group.name).selected(group.active).on_click(
+                                        move |window, cx| {
+                                            let _ =
+                                                host.update(cx, |s, cx| {
+                                                    s.account_menu_open = false;
+                                                    if s.layout.computer_groups.iter().any(|g| {
+                                                        !g.active && g.target == group.target
+                                                    }) {
+                                                        s.select_rail_machine(
+                                                            group.target.clone(),
+                                                            Point::default(),
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    }
+                                                    cx.notify();
+                                                });
+                                        },
+                                    ),
+                                );
                             }
                             menu = menu.separator();
                         }
@@ -1420,6 +1449,23 @@ impl AgentSidebar {
                 let mute_id = device_id.clone();
                 let weak_mute = this.clone();
                 menu = self.project_menu(menu, device_id, s, cx)?;
+                let screen_id = device_id.clone();
+                let screen_sidebar = this.clone();
+                menu = menu.item(
+                    MenuItem::new(tr("puppytwo.computer.openScreen"))
+                        .selector("agent-sidebar-inspect-screen")
+                        .icon("monitor")
+                        .on_click(move |_, cx| {
+                            let _ = screen_sidebar.update(cx, |sidebar, cx| {
+                                sidebar.menu = None;
+                                cx.emit(AgentSidebarEvent::InspectComputer {
+                                    machine: Machine::Remote(screen_id.clone()),
+                                    surface: InspectComputerSurface::Screen,
+                                });
+                                cx.notify();
+                            });
+                        }),
+                );
                 if can_chat {
                     menu = menu.item(
                         MenuItem::new(tr("puppytwo.sidebar.newChat"))
