@@ -16,8 +16,6 @@ macro_rules! embedded {
     };
 }
 embedded! {
-    "icons" / "os-apple.svg",
-    "icons" / "os-win.svg",
     "icons" / "agent-entry.svg",
     "icons" / "agent-glyph-edit.svg",
     "icons" / "agent-glyph-edit-base.svg",
@@ -157,6 +155,8 @@ embedded! {
     "icons" / "moon.svg",
     "icons" / "mouse-pointer-2.svg",
     "icons" / "native-check.svg",
+    "icons" / "os-apple.svg",
+    "icons" / "os-win.svg",
     "icons" / "overflow-dots.svg",
     "icons" / "panel-left.svg",
     "icons" / "panel-right.svg",

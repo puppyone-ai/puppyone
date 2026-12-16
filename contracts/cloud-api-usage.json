@@ -66,7 +66,7 @@
       "method": "POST",
       "path": "/api/v1/ai/model-tokens",
       "sources": [
-        "desktop/app/src/features/hosts/link.rs:249"
+        "desktop/app/src/features/hosts/link.rs:234"
       ]
     },
     {
@@ -231,8 +231,8 @@
       "path": "/api/v1/hosts",
       "sources": [
         "core/workspace/src/cloud/auth/service.rs:803",
-        "core/workspace/src/workspace/hosts/remote.rs:271",
-        "desktop/app/src/features/hosts/link.rs:951"
+        "core/workspace/src/workspace/hosts/remote.rs:300",
+        "desktop/app/src/features/hosts/link.rs:937"
       ]
     },
     {
@@ -246,21 +246,21 @@
       "method": "DELETE",
       "path": "/api/v1/hosts/devices/{param}",
       "sources": [
-        "core/workspace/src/workspace/hosts/remote.rs:316"
+        "core/workspace/src/workspace/hosts/remote.rs:345"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/hosts/devices/{param}/chat-history/sessions",
       "sources": [
-        "core/workspace/src/workspace/cloud/agent_compute_api.rs:294"
+        "core/workspace/src/workspace/cloud/agent_compute_api.rs:322"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/hosts/devices/{param}/chat-history/sessions/{param}/events",
       "sources": [
-        "core/workspace/src/workspace/cloud/agent_compute_api.rs:319"
+        "core/workspace/src/workspace/cloud/agent_compute_api.rs:347"
       ]
     },
     {
@@ -337,28 +337,28 @@
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/device-challenge",
       "sources": [
-        "core/workspace/src/workspace/hosts/connector.rs:711"
+        "core/workspace/src/workspace/hosts/connector.rs:717"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/folders",
       "sources": [
-        "core/workspace/src/workspace/hosts/service.rs:704"
+        "core/workspace/src/workspace/hosts/service.rs:757"
       ]
     },
     {
       "method": "DELETE",
       "path": "/api/v1/hosts/devices/{param}/folders/{param}",
       "sources": [
-        "core/workspace/src/workspace/hosts/service.rs:786"
+        "core/workspace/src/workspace/hosts/service.rs:839"
       ]
     },
     {
       "method": "PATCH",
       "path": "/api/v1/hosts/devices/{param}/folders/{param}",
       "sources": [
-        "desktop/app/src/features/hosts/link.rs:971"
+        "desktop/app/src/features/hosts/link.rs:957"
       ]
     },
     {
@@ -379,7 +379,7 @@
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/ssh-certificate",
       "sources": [
-        "core/workspace/src/workspace/hosts/remote.rs:294"
+        "core/workspace/src/workspace/hosts/remote.rs:323"
       ]
     },
     {
@@ -400,7 +400,7 @@
       "method": "GET",
       "path": "/api/v1/hosts/ssh-authority",
       "sources": [
-        "core/workspace/src/workspace/hosts/connector.rs:742"
+        "core/workspace/src/workspace/hosts/connector.rs:748"
       ]
     },
     {
@@ -538,7 +538,7 @@
       "method": "GET",
       "path": "/api/v1/projects/{param}/agent-compute/catalog",
       "sources": [
-        "core/workspace/src/workspace/cloud/agent_compute_api.rs:254"
+        "core/workspace/src/workspace/cloud/agent_compute_api.rs:282"
       ]
     },
     {
@@ -566,77 +566,79 @@
       "method": "POST",
       "path": "/api/v1/projects/{param}/chat-apps/connections",
       "sources": [
-        "core/workspace/src/workspace/cloud/chat_apps.rs:480"
+        "core/workspace/src/workspace/cloud/chat_apps.rs:491"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/projects/{param}/chat-apps/connections/{param}/channels",
       "sources": [
-        "core/workspace/src/workspace/cloud/chat_apps.rs:491"
+        "core/workspace/src/workspace/cloud/chat_apps.rs:502"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/projects/{param}/chat-apps/conversations",
       "sources": [
-        "core/workspace/src/workspace/cloud/chat_apps.rs:510"
+        "core/workspace/src/workspace/cloud/chat_apps.rs:521"
       ]
     },
     {
       "method": "DELETE",
       "path": "/api/v1/projects/{param}/chat-apps/conversations/{param}",
       "sources": [
-        "core/workspace/src/workspace/cloud/chat_apps.rs:538"
+        "core/workspace/src/workspace/cloud/chat_apps.rs:549"
       ]
     },
     {
       "method": "PATCH",
       "path": "/api/v1/projects/{param}/chat-apps/conversations/{param}",
       "sources": [
-        "core/workspace/src/workspace/cloud/chat_apps.rs:526"
+        "core/workspace/src/workspace/cloud/chat_apps.rs:537"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/projects/{param}/chat-apps/conversations/{param}/decision",
       "sources": [
-        "core/workspace/src/workspace/cloud/chat_apps.rs:520"
+        "core/workspace/src/workspace/cloud/chat_apps.rs:531"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/projects/{param}/chat-apps/conversations/{param}/owner",
       "sources": [
-        "core/workspace/src/workspace/cloud/chat_apps.rs:534"
+        "core/workspace/src/workspace/cloud/chat_apps.rs:545"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/projects/{param}/chat-apps/links",
       "sources": [
-        "core/workspace/src/workspace/cloud/chat_apps.rs:469"
+        "core/workspace/src/workspace/cloud/chat_apps.rs:480"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/projects/{param}/chat-apps/links/{param}",
       "sources": [
-        "core/workspace/src/workspace/cloud/chat_apps.rs:473"
+        "core/workspace/src/workspace/cloud/chat_apps.rs:484"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/projects/{param}/chat-apps/sessions",
       "sources": [
-        "core/workspace/src/workspace/cloud/chat_apps.rs:443"
+        "core/workspace/src/workspace/cloud/agent_compute_api.rs:213",
+        "core/workspace/src/workspace/cloud/chat_apps.rs:443",
+        "core/workspace/src/workspace/cloud/chat_apps.rs:447"
       ]
     },
     {
       "method": "PATCH",
       "path": "/api/v1/projects/{param}/chat-apps/sessions/{param}/sync",
       "sources": [
-        "core/workspace/src/workspace/cloud/chat_apps.rs:452"
+        "core/workspace/src/workspace/cloud/chat_apps.rs:463"
       ]
     },
     {
@@ -733,14 +735,14 @@
       "method": "GET",
       "path": "/api/v1/projects/{param}/workbench/personal-agent",
       "sources": [
-        "core/workspace/src/workspace/cloud/agent_compute_api.rs:216"
+        "core/workspace/src/workspace/cloud/agent_compute_api.rs:244"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/projects/{param}/workbench/personal-agent/open",
       "sources": [
-        "core/workspace/src/workspace/cloud/agent_compute_api.rs:233"
+        "core/workspace/src/workspace/cloud/agent_compute_api.rs:261"
       ]
     },
     {
@@ -794,7 +796,7 @@
     {
       "path": "/api/v1/hosts/folders/{param}/tunnel",
       "sources": [
-        "core/workspace/src/workspace/hosts/remote.rs:582"
+        "core/workspace/src/workspace/hosts/remote.rs:640"
       ]
     },
     {
