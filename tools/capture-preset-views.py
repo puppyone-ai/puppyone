@@ -42,11 +42,14 @@ def capture(options, task, *, appearance=None, developer=False):
         steps.append("location-fixture")
     if drawer:
         steps.append("show-context-drawer")
-    steps.append("wait:1150")
+    # An offscreen window can inherit the real pointer position on macOS.
+    # Clear hover in this GPUI window only, including after drawer animation.
+    steps.extend(["move:-1,-1", "wait:1150"])
     if drawer:
         # The spring advances in bounded frame steps. A busy worker can reach
         # the wall clock deadline before it has painted the open drawer.
         steps.extend(["wait:0"] * 12)
+    steps.extend(["move:-1,-1", "wait:0"])
     with tempfile.TemporaryDirectory(prefix="puppyone-preset-") as tmp:
         profile = Path(tmp)
         screenshot = profile / f"{base}.png"
