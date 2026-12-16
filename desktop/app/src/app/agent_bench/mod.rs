@@ -27,6 +27,7 @@ mod panels;
 mod pending;
 mod place;
 mod provider_popover;
+mod remote;
 mod state;
 mod view;
 pub(in crate::app) use kernel::AgentCore;
@@ -61,7 +62,7 @@ use crate::workspace::machine::MachineId;
 use gpui::{prelude::*, *};
 use gpui_kit::component::Sizable as _;
 use state::{
-    AgentSelection, LauncherPageState, launcher_placeholder, resolve_runtime_controls,
+    AgentSelection, DraftTarget, LauncherPageState, launcher_placeholder, resolve_runtime_controls,
     route_patch_for_control,
 };
 use std::{
@@ -223,6 +224,8 @@ pub(crate) struct AgentBenchLauncher {
     /// Per-tab launcher page state (composer input, popover, focus, scroll,
     /// launch error): strictly isolated per tab and dropped when closed.
     pages: HashMap<LauncherSlot, LauncherPageState>,
+    /// Last successful choices per account and remote tab root, for this window only.
+    remote_choices: HashMap<remote::RemoteKey, AgentRoutingPreferences>,
     /// Passive history watchers keyed by local project root (only active when
     /// the user already granted `chatHistoryDiscoveryEnabled`).
     recent_watches: HashMap<PathBuf, Box<dyn FnOnce()>>,
@@ -338,6 +341,7 @@ impl AgentBenchLauncher {
             book,
             sign_in_opened: HashSet::new(),
             pages: HashMap::new(),
+            remote_choices: HashMap::new(),
             recent_watches: HashMap::new(),
             #[cfg(test)]
             inspection_override: HashMap::new(),
@@ -548,12 +552,12 @@ impl AgentBenchLauncher {
         self.book.update(cx, |book, cx| book.mark_stale(cx));
     }
 
-    /// Filters synthetic Cloud Machine tab roots out of the local Agent host's
+    /// Filters all synthetic machine roots out of the local Agent host's
     /// authorized filesystem roots.
     fn local_only_roots(roots: Vec<PathBuf>) -> Vec<PathBuf> {
         roots
             .into_iter()
-            .filter(|r| MachineId::cloud_project_from_tab_root(r).is_none())
+            .filter(|r| MachineId::from_tab_root(r).is_local())
             .collect()
     }
 
@@ -567,21 +571,20 @@ impl AgentBenchLauncher {
 
     /// Cloud Machine `project_id` targeted by launcher `(slot, root)`:
     /// - In ADE global-tabs mode: derived from this tab's synthetic Cloud root
-    ///   or `pages[slot].draft_machine`.
+    ///   or `pages[slot].target`.
     /// - In IDE isolated mode: `self.pool.isolated_project()`.
     pub(super) fn slot_cloud_project(
         &self,
         slot: LauncherSlot,
         root: Option<&std::path::Path>,
     ) -> Option<String> {
+        if self.is_remote_slot(slot, root) {
+            return None;
+        }
         if let Some(id) = root.and_then(MachineId::cloud_project_from_tab_root) {
             return Some(id.to_owned());
         }
-        if let Some(id) = self
-            .pages
-            .get(&slot)
-            .and_then(|p| p.draft_machine.cloud_id())
-        {
+        if let Some(id) = self.pages.get(&slot).and_then(|p| p.target.cloud_id()) {
             return Some(id.to_owned());
         }
         self.pool.isolated_project()
@@ -655,9 +658,10 @@ impl AgentBenchLauncher {
         if let Some(workbench) = self.workbench.upgrade()
             && workbench.read(cx).is_global_tabs()
             && let Some((group, tab)) = workbench.read(cx).active_blank_launcher()
+            && self.remote_draft(LauncherSlot::Tab(tab)).is_none()
         {
             let slot = LauncherSlot::of(group, Some(tab));
-            self.page_mut(slot, cx).draft_machine = MachineId::cloud(project_id.clone());
+            self.page_mut(slot, cx).target = DraftTarget::Cloud(project_id.clone());
             let cloud_root = MachineId::cloud_tab_root(&project_id);
             workbench.update(cx, |wb, cx| {
                 wb.set_launcher_root(tab, cloud_root, cx);
@@ -723,8 +727,8 @@ impl AgentBenchLauncher {
             self.active_cloud_target = None;
         }
         for page in self.pages.values_mut() {
-            if page.draft_machine.cloud_id() == Some(project_id) {
-                page.draft_machine = MachineId::Local;
+            if page.target.cloud_id() == Some(project_id) {
+                page.target = DraftTarget::Local;
             }
         }
         if let Some(workbench) = self.workbench.upgrade()
@@ -975,8 +979,8 @@ impl AgentBenchLauncher {
             self.pending_computer_send = None;
         }
         for page in self.pages.values_mut() {
-            if matches!(&page.draft_machine, MachineId::Cloud(id) if id == project_id) {
-                page.draft_machine = MachineId::Local;
+            if matches!(&page.target, DraftTarget::Cloud(id) if id == project_id) {
+                page.target = DraftTarget::Local;
                 page.members_popover_open = false;
             }
         }
@@ -1017,12 +1021,15 @@ impl AgentBenchLauncher {
     pub(crate) fn clear_cloud_pool(&mut self, cx: &mut Context<Self>) {
         let was_cloud = self.is_cloud_target() || !self.pool.warm_projects().is_empty();
         self.pool.clear_all();
+        self.remote_choices.clear();
+        self.pages
+            .retain(|_, page| !matches!(page.target, DraftTarget::Remote(_)));
         self.auto_synced_cloud_projects.clear();
         crate::features::cloud::global_computer_agents(cx).update(cx, |s, cx| s.clear_all(cx));
         self.active_cloud_target = None;
         self.pending_cloud_prompt = None;
         for page in self.pages.values_mut() {
-            page.draft_machine = MachineId::Local;
+            page.target = DraftTarget::Local;
         }
         let home = crate::platform::paths::home_dir();
         if let Some(workbench) = self.workbench.upgrade() {
@@ -1031,8 +1038,13 @@ impl AgentBenchLauncher {
                     .read(cx)
                     .global_tabs(cx)
                     .into_iter()
-                    .filter(|t| MachineId::cloud_project_from_tab_root(&t.root).is_some())
-                    .map(|t| (t.tab, t.launcher))
+                    .filter(|t| !MachineId::from_tab_root(&t.root).is_local())
+                    .map(|t| {
+                        (
+                            t.tab,
+                            t.launcher && MachineId::cloud_project_from_tab_root(&t.root).is_some(),
+                        )
+                    })
                     .collect();
                 workbench.update(cx, |wb, cx| {
                     for (tab, is_launcher) in cloud_tabs {
@@ -1074,10 +1086,12 @@ impl AgentBenchLauncher {
                     w.show(root.clone(), cx);
                     (w.active_blank_launcher(), w.open_roots())
                 });
-                if let Some((group, tab)) = active_blank {
+                if let Some((group, tab)) = active_blank
+                    && self.remote_draft(LauncherSlot::Tab(tab)).is_none()
+                {
                     let slot = LauncherSlot::of(group, Some(tab));
                     if let Some(page) = self.pages.get_mut(&slot) {
-                        page.draft_machine = MachineId::Local;
+                        page.target = DraftTarget::Local;
                     }
                     workbench.update(cx, |wb, cx| {
                         wb.set_launcher_root(tab, root.clone(), cx);
@@ -1348,8 +1362,6 @@ impl AgentBenchLauncher {
             if let Some(pickers) = self.pages.get(&slot).and_then(|p| p.pickers.clone()) {
                 pickers.update(cx, |p, cx| p.close(cx));
             }
-            // The person asked to see the models: the one moment they are read.
-            self.check_active_models(ModelCheck::Menu, cx);
             let tab_root = match slot {
                 LauncherSlot::Tab(tab_id) => self
                     .workbench
@@ -1357,9 +1369,13 @@ impl AgentBenchLauncher {
                     .and_then(|wb| wb.read(cx).tab_root(tab_id).cloned()),
                 LauncherSlot::EmptyGroup(_) => self.shown.root.clone(),
             };
-            if let Some(project_id) = self.slot_cloud_project(slot, tab_root.as_deref()) {
+            if self.is_remote_slot(slot, tab_root.as_deref()) {
+                self.retry_remote_inventory(slot, cx);
+            } else if let Some(project_id) = self.slot_cloud_project(slot, tab_root.as_deref()) {
                 crate::features::cloud::global_computer_agents(cx)
                     .update(cx, |s, cx| s.probe_status(&project_id, cx));
+            } else {
+                self.check_active_models(ModelCheck::Menu, cx);
             }
         }
         let page = self.page_mut(slot, cx);
@@ -1538,7 +1554,10 @@ impl AgentBenchLauncher {
         let placeholder = launcher_placeholder(self.active_installation().as_ref());
         for state in self.pages.values() {
             if let Some(input) = &state.input {
-                let text = placeholder.clone();
+                let text = match &state.target {
+                    DraftTarget::Remote(draft) => draft.prompt.clone(),
+                    _ => placeholder.clone(),
+                };
                 input.update(cx, |i, cx| i.set_placeholder(text, cx));
             }
         }
@@ -1889,6 +1908,12 @@ impl AgentBenchLauncher {
                 .is_some_and(|root| w.can_create_for(root, ItemKind::Chat));
             (root, can_chat)
         };
+        if root
+            .as_deref()
+            .is_some_and(|r| !MachineId::from_tab_root(r).is_local())
+        {
+            return;
+        }
         self.keep_chat_ready(root, can_chat, window, cx);
     }
 
@@ -2124,6 +2149,7 @@ impl AgentBenchLauncher {
                     .and_then(|wb| wb.read(cx).tab_root(id).cloned())
             })
             .or_else(|| self.shown.root.clone());
+        let remote = self.is_remote_slot(slot, tab_root.as_deref());
         let target_cloud = self.slot_cloud_project(slot, tab_root.as_deref());
         let prompt = input.read(cx).current_text(cx);
         let has_attachments = if target_cloud.is_some() {
@@ -2132,6 +2158,10 @@ impl AgentBenchLauncher {
             self.has_attachments(slot)
         };
         if prompt.trim().is_empty() && !has_attachments {
+            return;
+        }
+        if remote {
+            self.submit_remote_draft(slot, window, cx);
             return;
         }
         let cloud_attachments = if target_cloud.is_some() {
@@ -2766,7 +2796,7 @@ impl AgentBenchLauncher {
             else {
                 return;
             };
-            if MachineId::cloud_project_from_tab_root(&root).is_some() {
+            if !MachineId::from_tab_root(&root).is_local() {
                 return;
             }
             if let Some(tab) = tab
@@ -2893,6 +2923,9 @@ impl AgentBenchLauncher {
         };
         self.sync_local_roots(roots);
         let slot = LauncherSlot::of(group, tab);
+        if self.is_remote_slot(slot, Some(&root)) {
+            return;
+        }
         // Cloud: the hosted Agent only, no session lease of this machine.
         if let Some(project_id) = self.slot_cloud_project(slot, Some(&root)) {
             if !installation.as_ref().is_some_and(|i| i.chat) || !can_chat {
@@ -2951,34 +2984,6 @@ impl AgentBenchLauncher {
         cx.notify();
     }
 
-    /// A saved tab of `root` reopens: a Cloud Machine session via `MachinePool`
-    /// (by `thread` or saved receipts), a local Agent session
-    /// Opens a fresh or existing Remote Host (Other Computer) Agent chat tab
-    /// backed by Channel 1 (`LazyRemoteAgentSessionPort`).
-    pub(crate) fn open_remote_host_chat(
-        &mut self,
-        device_id: &str,
-        folder_id: &str,
-        session_id: Option<&str>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Result<Id, String> {
-        let Some(workbench) = self.workbench.upgrade() else {
-            return Err("Workbench is unavailable.".into());
-        };
-        let tab_root = MachineId::remote_tab_root(device_id, folder_id);
-        let item =
-            self.remote_host_chat_for(device_id, folder_id, &tab_root, session_id, window, cx)?;
-        let Some((group, tab)) = workbench.update(cx, |w, cx| {
-            w.open_tab_for_project(tab_root.clone(), false, cx)
-        }) else {
-            return Err("Unable to open a tab for this remote session.".into());
-        };
-        workbench.update(cx, |w, cx| w.place(group, Some(tab), item, cx));
-        cx.notify();
-        Ok(tab)
-    }
-
     /// Revalidate both identities and today's grant before opening history or a chat.
     fn remote_host(
         device_id: &str,
@@ -3027,23 +3032,21 @@ impl AgentBenchLauncher {
         cx: &mut Context<Self>,
     ) -> Result<Rc<dyn AgentBenchItem>, String> {
         let (hosts, device_name, prompt) = Self::remote_host(device_id, folder_id, cx)?;
-        let current_user =
-            crate::features::cloud::account::broker_and_binding(cx).map(|(_, b)| b.user);
-        let item = self.pool.remote_host_chat(
-            hosts,
-            folder_id,
-            &device_name,
-            prompt,
-            tab_root,
-            session_id,
-            current_user,
-            window,
-            cx,
-        )?;
+        let start = machine_pool::RemoteChat::Restore {
+            port: crate::features::session_ports::LazyRemoteAgentSessionPort::new(
+                hosts,
+                folder_id.to_owned(),
+                device_name,
+            ),
+            session: session_id.map(str::to_owned),
+        };
+        let item = self
+            .pool
+            .remote_host_chat(start, prompt, tab_root, window, cx);
         Ok(Rc::new(item))
     }
 
-    /// (`restoreAgentChatWorkbenchItem`), or a new shell.
+    /// Restore a saved chat on its bound machine, or reopen a shell.
     fn reopen(
         &mut self,
         root: &std::path::Path,
@@ -3190,8 +3193,8 @@ impl AgentBenchHost for Entity<AgentBenchLauncher> {
     ) -> Option<AnyElement> {
         self.read(cx).render_pending_card(self.clone(), pending, cx)
     }
-    fn draft_icon_key(&self, cx: &App) -> Option<String> {
-        self.read(cx).draft_icon_key()
+    fn draft_icon_key(&self, tab: Id, cx: &App) -> Option<String> {
+        self.read(cx).draft_icon_key(Some(tab))
     }
     fn launcher_mark(&self, tab: Id, color: Rgba, cx: &App) -> Option<AnyElement> {
         self.read(cx).history.contains_key(&tab).then(|| {

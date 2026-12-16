@@ -180,7 +180,7 @@ impl AgentBench {
                 (icon, item.title().into())
             }
             _ => (
-                self.host.as_ref().and_then(|h| h.draft_icon_key(cx)),
+                self.host.as_ref().and_then(|h| h.draft_icon_key(tab, cx)),
                 new_chat(),
             ),
         }

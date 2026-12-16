@@ -2,7 +2,8 @@
 //! the real sidebar. Both channels cross the same in-memory gateway and SSH.
 use super::*;
 use crate::agent::contract::session_port::{
-    DurableRun, DurableRunState, InputPart, MachineCapabilities, SessionPortError, SubmitTurn,
+    DurableRun, DurableRunState, MachineCapabilities, ProviderCapability, SessionPortError,
+    SubmitTurn,
 };
 use crate::workspace::hosts::{
     agent_session::{
@@ -12,7 +13,7 @@ use crate::workspace::hosts::{
     files::{Folders, Grant},
     lines::HostError,
     protocol::Capability,
-    remote::{Cloud, Hosts, Socket, parse_catalog, runtime},
+    remote::{Cloud, Hosts, Socket, parse_catalog},
     testing::{ACCOUNT, Fake, fake_computer},
 };
 use core::prelude::v1::test;
@@ -34,6 +35,8 @@ const NOTES: &str = "eeee0000-0000-4111-8111-000000000003";
 struct Computer {
     index: usize,
     root: std::path::PathBuf,
+    turns: std::sync::Mutex<Vec<SubmitTurn>>,
+    no_agents: std::sync::atomic::AtomicBool,
 }
 
 impl Folders for Computer {
@@ -61,14 +64,31 @@ impl Channel1Handler for Computer {
         req: Request,
     ) -> Result<Response, SessionPortError> {
         Ok(match req {
+            Request::Capabilities { .. }
+                if self.no_agents.load(std::sync::atomic::Ordering::SeqCst) =>
+            {
+                Response::Capabilities {
+                    capabilities: MachineCapabilities::remote_host(vec![]),
+                }
+            }
             Request::Capabilities { .. } => Response::Capabilities {
-                capabilities: MachineCapabilities::remote_host(vec![]),
+                capabilities: MachineCapabilities::remote_host(vec![
+                    ProviderCapability::from_catalog("first", "First", None, vec![], vec![]),
+                    ProviderCapability::from_catalog(
+                        format!("on-{}", self.index),
+                        "Other agent",
+                        None,
+                        vec!["small".into(), format!("large-{}", self.index)],
+                        vec!["review".into()],
+                    ),
+                ]),
             },
             Request::ListSessions { .. } => Response::Sessions { sessions: vec![] },
             Request::Submit { turn } => {
                 let root = root.expect("the host resolves the project");
                 assert_eq!(root, self.root.join(folder));
                 assert_eq!(turn.prompt_text(), "identify");
+                self.turns.lock().unwrap().push(turn.clone());
                 Response::Run {
                     run: DurableRun {
                         id: "same-run".into(),
@@ -89,6 +109,7 @@ impl Channel1Handler for Computer {
 struct Account {
     catalog: Value,
     computers: Vec<Arc<Fake>>,
+    endpoints: Vec<Arc<Computer>>,
 }
 impl Cloud for Account {
     fn catalog(&self) -> Result<Value, HostError> {
@@ -118,10 +139,13 @@ impl Cloud for Account {
 fn account(root: &std::path::Path) -> Arc<Account> {
     let mut devices = vec![];
     let mut computers = vec![];
+    let mut endpoints = vec![];
     for i in 0..3 {
         let computer = Arc::new(Computer {
             index: i,
             root: root.join(DEVICES[i]),
+            turns: Default::default(),
+            no_agents: Default::default(),
         });
         let mut folders = vec![json!({
             "id":PROJECTS[i],"name":"product","state":"active",
@@ -145,11 +169,13 @@ fn account(root: &std::path::Path) -> Arc<Account> {
             ("Office PC", "windows")
         };
         devices.push(json!({"id":DEVICES[i],"name":name,"platform":platform,"online":true,"state":"active","folders":folders}));
+        endpoints.push(computer.clone());
         computers.push(fake_computer(DEVICES[i], computer.clone(), Some(computer)));
     }
     Arc::new(Account {
         catalog: json!({"devices":devices}),
         computers,
+        endpoints,
     })
 }
 
@@ -319,8 +345,32 @@ fn check(here: usize, discovery: bool, cx: &mut TestAppContext) {
         update(cx, &fleet.catalog);
         empty(cx, "hosts.paths.choose");
         assert!(fleet.computers[1].tunnels.lock().unwrap().is_empty());
+        let endpoint = &fleet.endpoints[1];
+        endpoint
+            .no_agents
+            .store(true, std::sync::atomic::Ordering::SeqCst);
         click(cx, TILE[1]);
         verify(1, PROJECTS[1], cx);
+        click(cx, "launcher-composer-input");
+        cx.simulate_input("keep this draft");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        draw(cx);
+        assert!(cx.debug_bounds("launcher-remote-unavailable").is_some());
+        assert!(cx.debug_bounds("launcher-model-default").is_none());
+        assert!(endpoint.turns.lock().unwrap().is_empty());
+        endpoint
+            .no_agents
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        click(cx, "launcher-setup-action");
+        assert!(cx.debug_bounds("launcher-agent-on-1").is_some());
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        draw(cx);
+        assert!(
+            endpoint.turns.lock().unwrap().is_empty(),
+            "retry must not send the draft"
+        );
         update(cx, &no_paths);
         empty(cx, "hosts.paths.shareHere");
         let mut removed = no_paths;
@@ -428,22 +478,58 @@ fn check(here: usize, discovery: bool, cx: &mut TestAppContext) {
             click(cx, PRODUCT_ROW);
             verify(i, folder, cx);
         }
-        let run = runtime().block_on(async {
-            hosts
-                .agent_session(&chosen)
-                .await
-                .unwrap()
-                .submit(SubmitTurn {
-                    request_id: format!("peer-{here}-{i}"),
-                    parts: vec![InputPart::Text {
-                        text: "identify".into(),
-                    }],
-                    ..Default::default()
-                })
-                .await
-                .unwrap()
-        });
-        assert_eq!(run.assistant_text, format!("{device}/{folder}"));
+        // Go through the actual launcher, menu and first send. A direct
+        // Channel 1 submit would miss a bypassed picker or a defaulted turn.
+        const CHOICES: [&str; 3] = [
+            "launcher-agent-on-0",
+            "launcher-agent-on-1",
+            "launcher-agent-on-2",
+        ];
+        assert!(cx.debug_bounds("launcher-folder").is_some());
+        click(cx, "launcher-agent-picker");
+        assert!(cx.debug_bounds("launcher-agent-first").is_some());
+        for (other, selector) in CHOICES.iter().enumerate() {
+            assert_eq!(cx.debug_bounds(selector).is_some(), i == other);
+        }
+        click(cx, CHOICES[i]);
+        click(cx, "launcher-model-1");
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        draw(cx);
+        click(cx, "launcher-composer-input");
+        cx.simulate_input("identify");
+        cx.run_until_parked();
+        draw(cx);
+        click(cx, "launcher-send");
+        assert!(cx.debug_bounds("launcher-agent-picker").is_none());
+        settle_cloud(
+            &view,
+            cx,
+            "first turn reaches the selected host",
+            &|_, _| !fleet.endpoints[i].turns.lock().unwrap().is_empty(),
+        );
+        {
+            let turns = fleet.endpoints[i].turns.lock().unwrap();
+            assert_eq!(turns.len(), 1);
+            assert_eq!(turns[0].provider_id, Some(format!("on-{i}")));
+            assert_eq!(turns[0].model_id, Some(format!("large-{i}")));
+            assert_eq!(turns[0].mode_id.as_deref(), Some("review"));
+        }
+        assert!(fleet.endpoints[here].turns.lock().unwrap().is_empty());
+        // The sidebar action must reopen the launcher for this path and
+        // remember its selection without sending a second message.
+        command(&view, cx, Command::NewThread);
+        cx.run_until_parked();
+        draw(cx);
+        click(cx, "launcher-agent-picker");
+        assert!(
+            cx.debug_bounds("launcher-model-1").is_some(),
+            "the first agent has no models"
+        );
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        draw(cx);
+        assert_eq!(fleet.endpoints[i].turns.lock().unwrap().len(), 1);
         click(cx, "agent-sidebar-grid-machine-local");
         click(cx, TILE[i]);
         verify(i, folder, cx);

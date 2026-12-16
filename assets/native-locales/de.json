@@ -317,6 +317,8 @@
   "hosts.paths.filesOnly": "Nur Dateien",
   "hosts.paths.askIn": "In {folder} fragen",
   "hosts.paths.askMachine": "{machine} fragen",
+  "hosts.agent.discovering": "Agenten werden gesucht…",
+  "hosts.agent.noneAvailable": "Auf diesem Computer sind keine Agenten verfügbar",
   "hosts.agent.filesAndAgent": "Bearbeitbar · Agent",
   "hosts.paths.ownerDetail": "Auf deinen anderen verifizierten Computern kannst du Dateien bearbeiten und diesen Agenten mit deinen lokalen Rechten in diesem Ordner starten. Der Agent kann auch auf Dateien außerhalb dieses Ordners zugreifen.",
   "hosts.paths.ownerTitle": "{name} auf meinen Computern öffnen",

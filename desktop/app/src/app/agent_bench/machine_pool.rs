@@ -29,6 +29,21 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+/// Only a new chat accepts a launch selection. A saved chat keeps its binding.
+pub(super) enum RemoteChat {
+    New {
+        port: Arc<HostClient>,
+        provider: String,
+        model: Option<String>,
+        effort: Option<String>,
+        mode: Option<String>,
+    },
+    Restore {
+        port: LazyRemoteAgentSessionPort,
+        session: Option<String>,
+    },
+}
+
 /// Explicit per-Cloud-Machine connection state machine.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) enum ConnectionState {
@@ -330,39 +345,41 @@ impl MachinePool {
         )
     }
 
-    /// Opens a fresh or restored Remote Host (Other Computer) chat tab over
-    /// Channel 1 (`RemoteAgentSessionPort`) backed by [`UnifiedChatConversation`].
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn remote_host_chat(
+    /// Both launch and restore use the same conversation and controller.
+    pub(super) fn remote_host_chat(
         &self,
-        hosts: Arc<Hosts>,
-        folder_id: &str,
-        device_name: &str,
+        start: RemoteChat,
         prompt: String,
         tab_root: &Path,
-        session_id: Option<&str>,
-        current_user: Option<String>,
         window: &mut Window,
         cx: &mut App,
-    ) -> Result<UnifiedChatItem, String> {
-        let port: Arc<dyn AgentSessionPort> = Arc::new(LazyRemoteAgentSessionPort::new(
-            hosts,
-            folder_id.to_owned(),
-            device_name.to_owned(),
-        ));
+    ) -> UnifiedChatItem {
+        let current_user =
+            crate::features::cloud::account::broker_and_binding(cx).map(|(_, b)| b.user);
         let (wake, changes) = Wake::channel();
-        let controller = UnifiedSessionController::new(
-            port,
-            session_id.map(str::to_owned),
-            current_user,
-            wake,
-        );
+        let controller = match start {
+            RemoteChat::New {
+                port,
+                provider,
+                model,
+                effort,
+                mode,
+            } => {
+                port.select_provider(provider);
+                let controller = UnifiedSessionController::new(port, None, current_user, wake);
+                controller.set_controls(model, effort, mode);
+                controller
+            }
+            RemoteChat::Restore { port, session } => {
+                UnifiedSessionController::new(Arc::new(port), session, current_user, wake)
+            }
+        };
         let conversation = cx.new(|cx| {
             UnifiedChatConversation::new_with_prompt(
                 controller, changes, None, Some(prompt), window, cx,
             )
         });
-        Ok(UnifiedChatItem::new(conversation, tab_root.to_path_buf()))
+        UnifiedChatItem::new(conversation, tab_root.to_path_buf())
     }
 
     /// The History of another computer's folder: the conversations its

@@ -317,6 +317,8 @@
   "hosts.paths.filesOnly": "ファイルのみ",
   "hosts.paths.askIn": "{folder} で質問",
   "hosts.paths.askMachine": "{machine} に質問",
+  "hosts.agent.discovering": "エージェントを検索中…",
+  "hosts.agent.noneAvailable": "このコンピュータに利用可能なエージェントがありません",
   "hosts.agent.filesAndAgent": "編集可能 · Agent",
   "hosts.paths.ownerDetail": "ご自身の確認済みの他のパソコンからファイルを編集し、このフォルダでローカル権限を使ってエージェントを実行できます。エージェントはフォルダ外のファイルにアクセスできる場合があります。",
   "hosts.paths.ownerTitle": "自分のパソコンで {name} を開く",

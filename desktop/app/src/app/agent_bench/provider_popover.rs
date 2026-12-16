@@ -79,6 +79,9 @@ impl AgentBenchLauncher {
         cloud_project: Option<&str>,
         cx: &mut Context<Self>,
     ) -> SessionMenu {
+        if let Some(draft) = self.remote_draft(slot) {
+            return self.remote_session_menu(slot, draft, chats, cx);
+        }
         if let Some(project_id) = cloud_project {
             let store = global_computer_agents(cx);
             let focus_handles: std::collections::HashMap<&'static str, FocusHandle> = visible

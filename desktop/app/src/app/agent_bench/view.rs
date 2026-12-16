@@ -602,7 +602,10 @@ impl AgentBenchLauncher {
         let m = theme::ty();
         let cloud_project = self.slot_cloud_project(slot, context.root.as_deref());
         let cloud = cloud_project.is_some();
-        let (visible, active) = if let Some(project_id) = cloud_project.as_deref() {
+        let remote = self.is_remote_slot(slot, context.root.as_deref());
+        let (visible, active) = if remote {
+            (Vec::new(), None)
+        } else if let Some(project_id) = cloud_project.as_deref() {
             let store = crate::features::cloud::global_computer_agents(cx);
             let store_read = store.read(cx);
             let visible =
@@ -618,7 +621,7 @@ impl AgentBenchLauncher {
                     .resolve_active(&visible, &self.hidden_agents, self.scanning, false);
             (visible, active)
         };
-        let (chats, terminals) = (context.can_chat, context.can_terminal);
+        let (chats, terminals) = (context.can_chat, context.can_terminal && !remote);
 
         let hero_card = self.render_hero_composer(
             &context.skin,
@@ -637,12 +640,12 @@ impl AgentBenchLauncher {
 
         // Discovery feedback (200ms delayed) renders inside the composer's
         // model selector (`composer.rs`) rather than below the card.
-        if self.scanning && !cloud && self.discovery_label().is_none() {
+        if self.scanning && !cloud && !remote && self.discovery_label().is_none() {
             self.wake.after(FEEDBACK_DELAY);
         }
 
         // Agents one install away live in the session menu's rail.
-        if !cloud {
+        if !cloud && !remote {
             self.sync_setup(cx);
         }
 
@@ -687,7 +690,7 @@ impl AgentBenchLauncher {
         // left Agent sidebar and keeps a minimal stage; Files view keeps the
         // recent-chats list and bottom Terminal / History / Scan dock inside
         // the right sidebar.
-        let (recent_section, footer) = if context.global || context.ade_view {
+        let (recent_section, footer) = if remote || context.global || context.ade_view {
             (None, None)
         } else {
             let recent = self.recent_sessions(cx);
@@ -727,7 +730,7 @@ impl AgentBenchLauncher {
         let heading_line = (heading_size * 1.25).round();
         let place_parts = self.place_trigger_and_menu(slot, &context, cx);
         let place_mode = place_parts.is_some();
-        let heading_text = if place_mode {
+        let heading_text = if place_mode || remote {
             tr("puppytwo.launcher.title")
         } else if cloud {
             tr("puppytwo.launcher.titleCloud")

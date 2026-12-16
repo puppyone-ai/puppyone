@@ -1,4 +1,5 @@
 use super::*;
+use crate::agent::contract::session_port::ProviderCapability;
 use crate::workspace::hosts::agent_session::protocol::{
     AgentSessionRequest, AgentSessionResponse, WireRequest, WireResponse,
 };
