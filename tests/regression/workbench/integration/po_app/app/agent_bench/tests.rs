@@ -2131,18 +2131,28 @@ fn dropping_explorer_files_stages_mentions_and_images_and_refuses_other_workspac
     );
 
     // 5. Hovering the visual image card reveals its remove button; clicking drops only that image.
-    let card_center = cx
-        .debug_bounds("launcher-attachment:capture.png")
-        .unwrap()
-        .center();
-    cx.simulate_mouse_move(card_center, None, Modifiers::none());
+    cx.update(|w, cx| {
+        let mut style = po_theme::visuals::Visuals::for_mode(true);
+        style.attachments.card = 54.;
+        style.attachments.remove_button = 26.;
+        crate::ui::appearance::Appearance::default()
+            .with_visuals(style.into())
+            .apply(Some(w), cx);
+        w.draw(cx).clear(cx);
+    });
+    let card = cx.debug_bounds("launcher-attachment:capture.png").unwrap();
+    assert_eq!(card.size.width, px(54.));
+    cx.simulate_mouse_move(card.center(), None, Modifiers::none());
     cx.update(|w, cx| w.draw(cx).clear(cx));
     let remove_img = cx
         .debug_bounds("launcher-attachment-remove:capture.png")
-        .unwrap()
-        .center();
-    cx.simulate_click(remove_img, Modifiers::none());
-    cx.update(|w, cx| w.draw(cx).clear(cx));
+        .unwrap();
+    assert_eq!(remove_img.size.width, px(26.));
+    cx.simulate_click(remove_img.center(), Modifiers::none());
+    cx.update(|w, cx| {
+        crate::ui::appearance::Appearance::default().apply(Some(w), cx);
+        w.draw(cx).clear(cx);
+    });
     assert!(cx.debug_bounds("launcher-attachment:capture.png").is_none());
     assert_eq!(
         launcher.read_with(cx, |l, _| l.staged_attachments(tab)),

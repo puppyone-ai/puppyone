@@ -32,11 +32,19 @@ pub fn visuals(dark: bool) -> Visuals {
     v.chat.bubble_fraction = 0.65;
     v.tools.card_radius = if dark { 0. } else { 8. };
     v.files.row_height = 100.;
+    v.attachments.card = 52.;
+    v.attachments.image_icon = 24.;
+    v.sidebar.action_stroke = 2.;
+    v.tints.location_muted = if dark { 0.8 } else { 0.6 };
     v
 }
 ```
 
 可在 `../default/visuals.rs` 和 `../default/typography.rs` 查完整字段。共享间距会影响多个控件，改一个组件优先用对应字段。区域文件中显式指定的样式优先。两种明暗模式都会校验，无效的值会阻止新预览启动。
+
+首页和聊天输入框共用 `attachments`。可以分别改两个图标的大小和描边，也可以改移除按钮的大小与偏移。`tints.location_muted` 是路径文字混色中次级文字的权重，取值 0 到 1。`tints.nav_selected` 和 `tints.nav_hover` 同时控制侧栏行与角标周围的底色。电脑配色可查 `marks`，云电脑加载和重试标题的颜色在 `indicators.sidebar_machine`。
+
+优先用 `Visuals::for_mode(dark)` 继承默认值。旧版完整结构体字面量在 SDK 新增字段后需要补全，保留自己的改动并从当前版本继承其余字段即可。
 
 ## 从一个文件开始
 

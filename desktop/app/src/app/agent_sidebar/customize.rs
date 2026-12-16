@@ -157,9 +157,9 @@ impl AgentSidebar {
         let current_shape = sheet.identity.shape;
         let current_color = sheet.identity.color;
         let tile_bg = if t.dark {
-            theme::alpha(t.text, 0.05)
+            theme::alpha(t.text, visuals::tints().mark_preview)
         } else {
-            theme::mix(t.sidebar, t.canvas, 0.55)
+            theme::mix(t.sidebar, t.canvas, visuals::tints().mark_preview_surface)
         };
         let tile_hover = t.hover;
         let tile_selected = t.selected;
@@ -220,7 +220,7 @@ impl AgentSidebar {
                 div()
                     .id(("computer-color", idx))
                     .debug_selector(move || format!("computer-color-{idx}"))
-                    .size(px(26.))
+                    .size(px(visuals::sidebar().swatch))
                     .rounded_full()
                     .p(px(visuals::spacing().micro))
                     .border(px(1.5))
@@ -234,7 +234,7 @@ impl AgentSidebar {
                     }))
                     .child(
                         div()
-                            .size(px(19.))
+                            .size(px(visuals::sidebar().swatch_fill))
                             .rounded_full()
                             .bg(theme::computer_mark_body(hex, t.dark)),
                     ),
@@ -248,8 +248,8 @@ impl AgentSidebar {
             .map(|s| s.seed)
             .unwrap_or_else(|| resolve_machine_livery(&sheet.key, None, None).seed);
 
-        let hover_ring = theme::alpha(t.text, 0.28);
-        let neutral_tile_bg = theme::mix(t.text, t.canvas, if t.dark { 0.14 } else { 0.10 });
+        let hover_ring = theme::alpha(t.text, visuals::tints().mark_hover);
+        let neutral_tile_bg = theme::mix(t.text, t.canvas, visuals::tints().neutral_tile);
         let banner_options: [Option<LiveryFamily>; 7] = [
             None,
             Some(LiveryFamily::Camo),
@@ -387,7 +387,11 @@ impl AgentSidebar {
                         cx,
                     );
                 }))
-                .child(Icon::new("refresh-cw").with_size(px(10.)).stroke(1.8))
+                .child(
+                    Icon::new("refresh-cw")
+                        .with_size(px(visuals::sidebar().refresh_icon))
+                        .stroke(visuals::sidebar().action_stroke),
+                )
                 .child(tr("puppytwo.computer.bannerReroll"))
         });
 

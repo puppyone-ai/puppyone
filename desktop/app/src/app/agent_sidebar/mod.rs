@@ -133,11 +133,11 @@ pub(in crate::app) fn peer_identity(platform: &str, name: &str) -> ComputerIdent
     match platform {
         "win32" | "windows" => {
             identity.shape = ComputerShape::ThinkPad;
-            identity.color = 0x5d7d9c;
+            identity.color = visuals::marks().windows_rgb;
         }
         "linux" => {
             identity.shape = ComputerShape::IMacG4;
-            identity.color = 0x9c7c57;
+            identity.color = visuals::marks().linux_rgb;
         }
         _ => {}
     }
@@ -968,7 +968,11 @@ impl AgentSidebar {
         let settings = SidebarRow::new("agent-sidebar-settings")
             .debug_selector(|| "agent-sidebar-settings".into())
             .variant(RowVariant::Nav)
-            .icon(Icon::new("settings").small().stroke(1.75))
+            .icon(
+                Icon::new("settings")
+                    .small()
+                    .stroke(visuals::sidebar().footer_stroke),
+            )
             .label(tr("shell.navigation.settings"))
             .on_click(cx.listener(|s, _, _, cx| {
                 s.menu = None;
@@ -1004,7 +1008,11 @@ impl AgentSidebar {
             UserAccountState::SignedOut => SidebarRow::new("agent-sidebar-sign-in")
                 .debug_selector(|| "agent-sidebar-sign-in".into())
                 .variant(RowVariant::Launcher)
-                .icon(Icon::new("log-in").small().stroke(1.75))
+                .icon(
+                    Icon::new("log-in")
+                        .small()
+                        .stroke(visuals::sidebar().footer_stroke),
+                )
                 .label(tr("cloud.auth.signIn"))
                 .on_click(cx.listener(|s, _, _, cx| {
                     s.menu = None;
@@ -1055,8 +1063,8 @@ impl AgentSidebar {
                     .label(display_label)
                     .child(
                         Icon::new("chevrons-up-down")
-                            .with_size(px(13.))
-                            .stroke(1.7)
+                            .with_size(px(visuals::sidebar().footer_icon))
+                            .stroke(visuals::sidebar().detail_stroke)
                             .color(t.ink_tertiary()),
                     );
                 let host = cx.weak_entity();

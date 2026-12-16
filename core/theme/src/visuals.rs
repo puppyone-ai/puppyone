@@ -80,6 +80,8 @@ pub struct Visuals {
     pub lines: Lines,
     pub chat: Chat,
     pub tools: Tools,
+    pub attachments: Attachments,
+    pub marks: MachineMarks,
     pub sidebar: Sidebar,
     pub bench: Bench,
     pub files: Files,
@@ -107,8 +109,27 @@ impl Visuals {
         self.lines.validate()?;
         self.chat.validate()?;
         self.tools.validate()?;
+        self.attachments.validate()?;
+        let a = self.attachments;
+        if a.card < 1.
+            || a.image_icon > a.card
+            || a.remove_icon > a.remove_button
+            || a.remove_button < 1.
+            || a.remove_offset > a.remove_button
+        {
+            return Err("Invalid attachment card or remove button geometry in visuals.rs".into());
+        }
         self.tints.validate()?;
         self.sidebar.validate()?;
+        if self.sidebar.led_core > self.sidebar.led_outer
+            || self.sidebar.attention_dot > self.sidebar.attention_outer
+            || self.sidebar.swatch_fill > self.sidebar.swatch
+        {
+            return Err("Invalid sidebar indicator geometry in visuals.rs".into());
+        }
+        if self.marks.windows_rgb > 0xffffff || self.marks.linux_rgb > 0xffffff {
+            return Err("Peer colours in visuals.rs must use 24-bit RGB".into());
+        }
         self.bench.validate()?;
         self.files.validate()?;
         self.terminal.validate()?;
@@ -189,8 +210,26 @@ measurements! {
     icon, row_padding, outer_margin, group_indent, card_radius, row_radius, step_font, step_line, detail_font, detail_line, step_bottom, step_gap, ribbon_width, ribbon_height, ribbon_gap, lane_label, lane_height, track_height, card_inset, icon_stroke, row_height, nested_height, detail_height, group_gap, group_trailing
 }
 measurements! {
+    /// Shared by the launcher and active chat composers.
+    Attachments, 0.0..=256.,
+    card, image_icon, image_stroke, remove_button, remove_offset, remove_icon, remove_stroke
+}
+/// Space and computer colours. Peer identity colours are RGB like ComputerIdentity.
+/// All other colours are RRGGBBAA.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MachineMarks {
+    pub space_tones: [u32; 6],
+    pub space_letter: u32,
+    pub slate: u32,
+    pub windows_rgb: u32,
+    pub linux_rgb: u32,
+}
+measurements! {
     Sidebar, 0.0..=1024.,
-    row_inset, trailing_inset, mark_gap, unread_weight, two_line_gap, stride_extra, rail_width, mark_size, tile_size
+    row_inset, trailing_inset, mark_gap, unread_weight, two_line_gap, stride_extra, rail_width, mark_size, tile_size,
+    action_stroke, detail_stroke, footer_stroke, disclosure_stroke,
+    detail_icon, muted_icon, footer_icon, rail_icon, refresh_icon,
+    led_outer, led_core, attention_outer, attention_dot, more_dot, swatch, swatch_fill
 }
 measurements! {
     Bench, 0.0..=1024.,
@@ -257,6 +296,7 @@ pub struct Indicators {
     pub waiting: u32,
     pub failed: u32,
     pub computer_led: u32,
+    pub sidebar_machine: u32,
     pub starting: u32,
     pub running: u32,
     pub shadow: u32,
@@ -264,7 +304,14 @@ pub struct Indicators {
 }
 
 measurements! { Tints, 0.0..=1.,
-    code_header, diff_added, diff_removed, approval_border, approval_backdrop, approval_icon, disabled_text, disabled_surface, hover, placeholder, focus, lane_track, grid, now_line, code_tint, dark_sidebar, sidebar_threshold
+    code_header, diff_added, diff_removed, approval_border, approval_backdrop, approval_icon, disabled_text, disabled_surface, hover, placeholder, focus, lane_track, grid, now_line, code_tint, dark_sidebar, sidebar_threshold,
+    location_muted, computer_color, nav_selected, nav_hover, minimap_fallback,
+    tree_hover, tree_gradient_start, tree_gradient_end,
+    sidebar_search, filter_active, filter_idle, spinner_track, remote_badge,
+    card_selected, card_selected_hover, card_hover, card_border, drop_pulse,
+    led_pulse, led_waiting, mark_preview, mark_preview_surface, mark_hover, neutral_tile,
+    frame_border, paper_threshold, paper_dark, paper_light, paper_opacity,
+    attachment_hover, mention_selected
 }
 /// Timeline lane colours, in RGB order.
 #[derive(Clone, Copy, Debug, PartialEq)]

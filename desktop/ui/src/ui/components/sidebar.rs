@@ -191,7 +191,8 @@ impl RenderOnce for SidebarRow {
         let group = SharedString::from(format!("sidebar-row-{}", self.id));
         let (selected, open, disabled) = (self.selected, self.open, self.disabled);
         let lit = selected || open;
-        let tint = theme::alpha(t.hover, 0.86);
+        let tint =
+            || theme::visuals::in_mode(t.dark, |v| theme::alpha(t.hover, v.tints.tree_hover));
         let (fg, hover_fg) = match self.variant {
             RowVariant::Tree => (if lit { t.text } else { t.sidebar_text }, t.text),
             RowVariant::Launcher if open => (t.text, t.text),
@@ -204,26 +205,18 @@ impl RenderOnce for SidebarRow {
                 Some(if open {
                     selected_gradient(t)
                 } else {
-                    solid(tint)
+                    solid(tint())
                 }),
                 Some(selected_gradient(t)),
             ),
-            RowVariant::Tree => (open.then(|| solid(t.hover)), Some(solid(tint))),
+            RowVariant::Tree => (open.then(|| solid(t.hover)), Some(solid(tint()))),
             RowVariant::List if selected => (Some(solid(t.hover)), Some(solid(t.selected))),
             RowVariant::List => (open.then(|| solid(t.hover)), Some(solid(t.hover))),
-            RowVariant::Nav if t.agent_stage => (
-                selected.then(|| solid(tint)),
-                Some(solid(if selected {
-                    t.hover
-                } else {
-                    theme::alpha(t.hover, 0.6)
-                })),
-            ),
             RowVariant::Nav => (
-                selected.then(|| solid(t.selected)),
-                Some(solid(if selected { t.selected } else { t.hover })),
+                theme::sidebar_nav_overlay(selected, false, &t).map(solid),
+                theme::sidebar_nav_overlay(selected, true, &t).map(solid),
             ),
-            RowVariant::Launcher => (None, Some(solid(tint))),
+            RowVariant::Launcher => (None, Some(solid(tint()))),
         };
         let hover = self.hover_tint.map(solid).or(hover);
         let text_size = if self.variant == RowVariant::Launcher {
@@ -359,10 +352,11 @@ fn solid(color: Rgba) -> Background {
 }
 /// `--tree-row-selected-bg`: the selected tint fading toward the row's end.
 pub fn selected_gradient(t: Theme) -> Background {
+    let tints = theme::visuals::in_mode(t.dark, |v| v.tints);
     linear_gradient(
         90.,
-        linear_color_stop(theme::alpha(t.selected, 0.96), 0.),
-        linear_color_stop(theme::alpha(t.selected, 0.62), 1.),
+        linear_color_stop(theme::alpha(t.selected, tints.tree_gradient_start), 0.),
+        linear_color_stop(theme::alpha(t.selected, tints.tree_gradient_end), 1.),
     )
 }
 

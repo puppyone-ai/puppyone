@@ -53,6 +53,18 @@ pub fn tools() -> Tools {
     ACTIVE.with_borrow(|v| v.tools)
 }
 #[inline]
+pub fn attachments() -> Attachments {
+    ACTIVE.with_borrow(|v| v.attachments)
+}
+#[inline]
+pub fn marks() -> MachineMarks {
+    ACTIVE.with_borrow(|v| v.marks)
+}
+#[inline]
+pub fn tints() -> Tints {
+    ACTIVE.with_borrow(|v| v.tints)
+}
+#[inline]
 pub fn sidebar() -> Sidebar {
     ACTIVE.with_borrow(|v| v.sidebar)
 }

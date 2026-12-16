@@ -22,9 +22,6 @@ use gpui_kit::base::h_flex;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-/// Thumbnail card height on the visual attachment shelf (matches active chat).
-const CARD: f32 = 40.;
-
 /// Renders atomic inline `@path` mention tokens inside the launcher composer
 /// using the exact shared [`mention_chip`] primitive from active Agent Chat.
 pub(super) fn launcher_token_renderer() -> TokenRenderer {
@@ -33,7 +30,9 @@ pub(super) fn launcher_token_renderer() -> TokenRenderer {
         let a = AgentTheme::new(&palette);
         let label = token.token().label().to_string();
         mention_chip(&a, label, false)
-            .when(token.is_selected(), |d| d.bg(theme::alpha(a.accent, 0.16)))
+            .when(token.is_selected(), |d| {
+                d.bg(theme::alpha(a.accent, visuals::tints().mention_selected))
+            })
             .into_any_element()
     })
 }
@@ -203,7 +202,7 @@ impl AgentBenchLauncher {
     }
 
     /// Stages workspace-scoped local paths on `slot`: raster/SVG images appear
-    /// on the 40px visual shelf; all other files/folders insert atomic
+    /// on the thumbnail visual shelf; all other files/folders insert atomic
     /// `@relative/path` mention tokens into the page's prompt input.
     pub(super) fn add_workspace_paths(
         &mut self,
@@ -747,7 +746,7 @@ impl AgentBenchLauncher {
         }
     }
 
-    /// Renders the 40px visual image attachment shelf inside the Hero Composer
+    /// Renders the visual attachment shelf inside the Hero Composer
     /// card (identical card geometry and hover remove button to active chat).
     pub(super) fn render_visual_attachments(
         &self,
@@ -768,7 +767,8 @@ impl AgentBenchLauncher {
         }
         let t_ = cx.palette();
         let a = AgentTheme::new(&t_);
-        let action_hover = theme::mix(t_.menu_bg, t_.text, 0.88);
+        let card_style = visuals::attachments();
+        let action_hover = theme::mix(t_.menu_bg, t_.text, visuals::tints().attachment_hover);
         let key_id = slot.element_key();
         let mut shelf = h_flex()
             .w_full()
@@ -800,7 +800,7 @@ impl AgentBenchLauncher {
                     .debug_selector(move || card_selector)
                     .group(group.clone())
                     .relative()
-                    .size(px(CARD))
+                    .size(px(card_style.card))
                     .flex_shrink_0()
                     .rounded(px(visuals::corners().button))
                     .border_1()
@@ -821,8 +821,8 @@ impl AgentBenchLauncher {
                                 }
                                 None => d.child(
                                     Icon::new("image")
-                                        .with_size(px(18.))
-                                        .stroke(2.)
+                                        .with_size(px(card_style.image_icon))
+                                        .stroke(card_style.image_stroke)
                                         .color(a.text_muted),
                                 ),
                             }),
@@ -834,9 +834,9 @@ impl AgentBenchLauncher {
                         .accessibility_label(remove_label)
                         .debug_selector(move || remove_selector)
                         .absolute()
-                        .top(px(-6.))
-                        .right(px(-6.))
-                        .size(px(20.))
+                        .top(px(-card_style.remove_offset))
+                        .right(px(-card_style.remove_offset))
+                        .size(px(card_style.remove_button))
                         .rounded_full()
                         .flex()
                         .items_center()
@@ -855,8 +855,8 @@ impl AgentBenchLauncher {
                         }))
                         .child(
                             Icon::new("x")
-                                .with_size(px(12.))
-                                .stroke(2.)
+                                .with_size(px(card_style.remove_icon))
+                                .stroke(card_style.remove_stroke)
                                 .color(a.text_muted),
                         ),
                     ),

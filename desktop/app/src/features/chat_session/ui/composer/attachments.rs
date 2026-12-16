@@ -1,4 +1,4 @@
-//! `AgentVisualAttachmentList`: the draft's image references on the 40px
+//! `AgentVisualAttachmentList`: the draft's image references on the thumbnail
 //! shelf, each with its status and a remove control.
 use super::super::theme::AgentTheme;
 use super::thumbnail::attachment_thumbnail as thumbnail;
@@ -13,9 +13,6 @@ use gpui::{prelude::*, *};
 use gpui_kit::base::h_flex;
 use gpui_kit::component::Sizable as _;
 use std::path::PathBuf;
-
-/// `--agent-reference-card-height`.
-const CARD: f32 = 40.;
 
 /// `localizedReferenceError(reference, t)`.
 fn localized_reference_error(reference: &DraftReference) -> String {
@@ -68,7 +65,7 @@ pub(super) fn reference_details(reference: &DraftReference) -> Vec<String> {
 }
 
 impl ComposerView {
-    /// `AgentVisualAttachmentList`: image references on the 40px shelf.
+    /// `AgentVisualAttachmentList`: image references on the thumbnail shelf.
     pub(super) fn render_visual_attachments(
         &self,
         window: &mut Window,
@@ -86,7 +83,8 @@ impl ComposerView {
         if media.is_empty() {
             return None;
         }
-        let action_hover = theme::mix(t_.menu_bg, t_.text, 0.88);
+        let card_style = visuals::attachments();
+        let action_hover = theme::mix(t_.menu_bg, t_.text, visuals::tints().attachment_hover);
         let mut shelf = h_flex()
             .w_full()
             .min_w_0()
@@ -147,7 +145,7 @@ impl ComposerView {
                     .debug_selector(move || card_selector)
                     .group(group.clone())
                     .relative()
-                    .size(px(CARD))
+                    .size(px(card_style.card))
                     .flex_shrink_0()
                     .rounded(px(visuals::corners().button))
                     .border_1()
@@ -173,8 +171,8 @@ impl ComposerView {
                                 }
                                 None => d.child(
                                     Icon::new("image")
-                                        .with_size(px(18.))
-                                        .stroke(2.)
+                                        .with_size(px(card_style.image_icon))
+                                        .stroke(card_style.image_stroke)
                                         .color(a.text_muted),
                                 ),
                             }),
@@ -186,9 +184,9 @@ impl ComposerView {
                         .accessibility_label(remove)
                         .debug_selector(move || remove_selector)
                         .absolute()
-                        .top(px(-6.))
-                        .right(px(-6.))
-                        .size(px(20.))
+                        .top(px(-card_style.remove_offset))
+                        .right(px(-card_style.remove_offset))
+                        .size(px(card_style.remove_button))
                         .rounded_full()
                         .flex()
                         .items_center()
@@ -202,8 +200,8 @@ impl ComposerView {
                         }))
                         .child(
                             Icon::new("x")
-                                .with_size(px(12.))
-                                .stroke(2.)
+                                .with_size(px(card_style.remove_icon))
+                                .stroke(card_style.remove_stroke)
                                 .color(a.text_muted),
                         ),
                     ),

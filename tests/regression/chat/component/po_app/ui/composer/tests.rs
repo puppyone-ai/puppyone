@@ -254,6 +254,14 @@ fn images_sit_on_the_shelf_with_one_remove_and_files_become_mentions(cx: &mut Te
     use crate::agent::contract::dto::DraftReference;
     crate::localization::set_current("en");
     let (composer, log, cx) = setup(cx);
+    cx.update(|window, cx| {
+        let mut style = po_theme::visuals::Visuals::for_mode(true);
+        style.attachments.card = 54.;
+        style.attachments.remove_button = 26.;
+        crate::ui::appearance::Appearance::default()
+            .with_visuals(style.into())
+            .apply(Some(window), cx);
+    });
     let reference =
         |value: serde_json::Value| -> DraftReference { serde_json::from_value(value).unwrap() };
     for status in ["resolving", "ready", "error"] {
@@ -279,15 +287,21 @@ fn images_sit_on_the_shelf_with_one_remove_and_files_become_mentions(cx: &mut Te
         let card: &'static str =
             Box::leak(format!("agent-attachment:capture.png:{status}").into_boxed_str());
         let card = cx.debug_bounds(card).expect(status);
+        assert_eq!(card.size.width, px(54.));
         cx.simulate_mouse_move(card.center(), None, Modifiers::default());
         cx.update(|window, cx| window.draw(cx).clear(cx));
         let remove = cx
             .debug_bounds("agent-attachment-remove:capture.png")
             .expect("one remove action");
+        assert_eq!(remove.size.width, px(26.));
         log.borrow_mut().clear();
         cx.simulate_click(remove.center(), Modifiers::default());
         assert_eq!(*log.borrow(), ["remove image"], "{status}");
     }
+
+    cx.update(|window, cx| {
+        crate::ui::appearance::Appearance::default().apply(Some(window), cx);
+    });
 
     composer.update_in(cx, |c, window, cx| {
         c.set_input(

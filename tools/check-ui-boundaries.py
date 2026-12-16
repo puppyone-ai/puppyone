@@ -40,6 +40,20 @@ def check_style_ownership():
             for found in visual_literal.finditer(code):
                 line = code.count("\n", 0, found.start()) + 1
                 errors.append(f"{path.relative_to(real_root)}:{line}: declare visual defaults in styles/default")
+    # Icon sizes, strokes and colour weights in the two composers and sidebar.
+    # Keep pointer geometry, animation math and the rest of the app out of this rule.
+    paint = re.compile(
+        r"\.(?:with_size|size)\s*\(\s*px\s*\(\s*\d"
+        r"|\.stroke\s*\(\s*\d"
+        r"|\b(?:alpha|mix)\s*\([^;{}]*?,\s*\d+\.\d*\s*[,)]"
+        r"|\b0x[0-9a-fA-F]{6,8}\b"
+    )
+    for path in (*sorted((app / "app/agent_sidebar").rglob("*.rs")),
+                 app / "app/agent_bench/attachments.rs", chat / "composer/attachments.rs"):
+        code = rust_paths.strip(path.read_text(encoding="utf-8"))
+        for found in paint.finditer(code):
+            line = code.count("\n", 0, found.start()) + 1
+            errors.append(f"{path.relative_to(real_root)}:{line}: read the active Rust style for icons and tints")
     for path in (app / "features/ui_templates").rglob("*.rs"):
         if re.search(r"\bclassic(?:_grid)?\s*\(", path.read_text(encoding="utf-8")):
             errors.append(f"{path.relative_to(real_root)}: inherit the compiled Default")
@@ -60,6 +74,11 @@ def check_style_ownership():
         if re.search(r"\bPAD_(LEFT|TOP|RIGHT|BOTTOM)\b", path.read_text(encoding="utf-8")):
             errors.append(f"{path.relative_to(real_root)}: measure inside the terminal template frame")
     theme = (real_root / "desktop/ui/src/theme.rs").read_text(encoding="utf-8")
+    for name in ("machine_mark", "computer_mark_body", "sidebar_machine_ink", "location_ink",
+                 "sidebar_nav_overlay", "sidebar_card_minimap_fill", "space_mark_letter"):
+        body = re.search(rf"\bfn {name}\b.*?\n\}}", theme, re.S)
+        if not body or re.search(r"\b(?:0x[\da-fA-F]{6,8}|0\.\d+)\b", rust_paths.strip(body[0])):
+            errors.append(f"desktop/ui/src/theme.rs: resolve {name} from the active Rust style")
     for key in ("sidebar_divider", "shell_divider", "scrollbar_thumb", "scrollbar_thumb_hover"):
         if re.search(rf"\b{key}\s*[:=]\s*(?:alpha|mix)\(", theme):
             errors.append(f"desktop/ui/src/theme.rs: resolve {key} before projecting the palette")

@@ -196,3 +196,46 @@ fn visual_only_styles_validate_each_mode_and_publish_atomically() {
     v.chat.bubble_fraction = 2.;
     assert!(v.validate().is_err());
 }
+
+#[test]
+fn reject_bad_sidebar_and_attachment_values_before_replacing_either_mode() {
+    use po_ui_templates::visuals::Visuals;
+    let mut catalog = catalog().unwrap();
+    let mut custom = Style::new("card", |_| Ok(()));
+    custom.visuals = Some(|dark| {
+        let mut v = Visuals::for_mode(dark);
+        v.attachments.card = if dark { 48. } else { 52. };
+        v.indicators.sidebar_machine = 0x123456ff;
+        v
+    });
+    install(&mut catalog, &custom, &Default::default()).unwrap();
+    for dark in [false, true] {
+        let v = &catalog.bundles["card"].appearance(dark).visuals;
+        assert_eq!(v.attachments.card, if dark { 48. } else { 52. });
+        assert_eq!(v.indicators.sidebar_machine, 0x123456ff);
+    }
+    let before = catalog.clone();
+    custom.visuals = Some(|dark| {
+        let mut v = Visuals::for_mode(dark);
+        if dark {
+            v.attachments.image_stroke = f32::NAN;
+        }
+        v
+    });
+    let error = install(&mut catalog, &custom, &Default::default()).unwrap_err();
+    assert!(error.contains("Attachments.image_stroke"), "{error}");
+    assert!(catalog == before);
+
+    let mut v = Visuals::for_mode(false);
+    v.tints.location_muted = 1.1;
+    assert!(v.validate().unwrap_err().contains("Tints.location_muted"));
+    let mut v = Visuals::for_mode(true);
+    v.attachments.remove_icon = v.attachments.remove_button + 1.;
+    assert!(v.validate().is_err());
+    let mut v = Visuals::for_mode(true);
+    v.sidebar.attention_dot = v.sidebar.attention_outer + 1.;
+    assert!(v.validate().is_err());
+    let mut v = Visuals::for_mode(false);
+    v.marks.windows_rgb = 0xff00ff00;
+    assert!(v.validate().is_err());
+}

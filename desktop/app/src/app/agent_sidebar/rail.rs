@@ -50,11 +50,6 @@ impl TileLed {
     }
 }
 
-/// Outer sidebar cutout diameter for a computer tile's corner status LED.
-const TILE_LED_OUTER: f32 = 10.;
-/// Inner lit LED bulb diameter.
-const TILE_LED_CORE: f32 = 6.;
-
 impl AgentSidebar {
     /// Selects a computer in `ComputerRail` / `ComputerGrid` mode and atomically
     /// switches both the center Chat (`Sessions::open_machine`) and the right
@@ -258,8 +253,8 @@ impl AgentSidebar {
             }))
             .child(
                 Icon::new("plus")
-                    .with_size(px(15.))
-                    .stroke(1.8)
+                    .with_size(px(visuals::sidebar().rail_icon))
+                    .stroke(visuals::sidebar().action_stroke)
                     .color(t.ink_tertiary())
                     .group_hover_color(group, t.text),
             )
@@ -375,12 +370,14 @@ impl AgentSidebar {
     fn tile_led_disc(led: TileLed, id: &str, t: &Theme, reduce_motion: bool) -> AnyElement {
         let color = led.color(t);
         let led_sel = format!("agent-sidebar-tile-led-{}-{id}", led.slug());
-        let core = div().size(px(TILE_LED_CORE)).rounded_full().bg(color);
+        let style = visuals::sidebar();
+        let halo = (style.led_outer - visuals::spacing().stroke).max(style.led_core);
+        let core = div().size(px(style.led_core)).rounded_full().bg(color);
         let lamp: AnyElement = if led.pulses() && !reduce_motion {
             div()
-                .size(px(TILE_LED_OUTER - 1.))
+                .size(px(halo))
                 .rounded_full()
-                .bg(theme::alpha(color, 0.24))
+                .bg(theme::alpha(color, visuals::tints().led_pulse))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -399,9 +396,9 @@ impl AgentSidebar {
                 .into_any_element()
         } else if led == TileLed::Waiting || led.pulses() {
             div()
-                .size(px(TILE_LED_OUTER - 1.))
+                .size(px(halo))
                 .rounded_full()
-                .bg(theme::alpha(color, 0.22))
+                .bg(theme::alpha(color, visuals::tints().led_waiting))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -412,7 +409,7 @@ impl AgentSidebar {
         };
         div()
             .debug_selector(move || led_sel.clone())
-            .size(px(TILE_LED_OUTER))
+            .size(px(style.led_outer))
             .rounded_full()
             .bg(t.sidebar)
             .flex()
@@ -434,7 +431,7 @@ impl AgentSidebar {
         Some(
             div()
                 .debug_selector(move || format!("agent-sidebar-attention-{id}"))
-                .size(px(12.))
+                .size(px(visuals::sidebar().attention_outer))
                 .rounded_full()
                 .bg(t.sidebar)
                 .flex()
@@ -442,7 +439,7 @@ impl AgentSidebar {
                 .justify_center()
                 .child(
                     div()
-                        .size(px(8.))
+                        .size(px(visuals::sidebar().attention_dot))
                         .rounded_full()
                         .bg(theme::sidebar_unread()),
                 )
@@ -668,7 +665,9 @@ impl AgentSidebar {
                 .child(
                     RowActionButton::new(
                         "agent-sidebar-rail-search",
-                        Icon::new("search").small().stroke(1.8),
+                        Icon::new("search")
+                            .small()
+                            .stroke(visuals::sidebar().action_stroke),
                     )
                     .quiet()
                     .label(tr("puppytwo.sidebar.search"))
@@ -752,8 +751,8 @@ impl AgentSidebar {
             }))
             .child(
                 Icon::new("square-pen")
-                    .with_size(px(15.))
-                    .stroke(1.8)
+                    .with_size(px(visuals::sidebar().rail_icon))
+                    .stroke(visuals::sidebar().action_stroke)
                     .color(t.sidebar_text)
                     .group_hover_color(new_btn_group, t.text),
             );
@@ -794,7 +793,11 @@ impl AgentSidebar {
                 .items_center()
                 .justify_center()
                 .opacity(0.45)
-                .child(Icon::new(icon).with_size(px(15.)).color(t.muted))
+                .child(
+                    Icon::new(icon)
+                        .with_size(px(visuals::sidebar().rail_icon))
+                        .color(t.muted),
+                )
                 .into_any_element()
         };
         let mut more = Some(if offline {
@@ -878,7 +881,11 @@ impl AgentSidebar {
                                 .flex_none()
                                 .ml(px(visuals::spacing().tight))
                                 .opacity(if offline { 0.5 } else { 1. })
-                                .child(Icon::new(icon).with_size(px(11.)).color(t.ink_tertiary())),
+                                .child(
+                                    Icon::new(icon)
+                                        .with_size(px(visuals::sidebar().detail_icon))
+                                        .color(t.ink_tertiary()),
+                                ),
                         )
                     })
                     .children(count_el)

@@ -140,7 +140,7 @@ impl AgentSidebar {
                             .child(
                                 Icon::new("square-pen")
                                     .with_size(px(ROW_MARK))
-                                    .stroke(1.8)
+                                    .stroke(visuals::sidebar().action_stroke)
                                     .color(t.muted)
                                     .group_hover_color(group.clone(), t.text),
                             ),
@@ -184,7 +184,7 @@ impl AgentSidebar {
             .gap(px(visuals::spacing().tight))
             .items_center()
             .rounded(px(metric::SIDEBAR_ROW_RADIUS))
-            .bg(theme::alpha(t.hover, 0.7))
+            .bg(theme::alpha(t.hover, visuals::tints().sidebar_search))
             .text_size(px(theme::ty().left.meta))
             .text_color(t.ink_tertiary())
             .cursor(CursorStyle::IBeam)
@@ -193,7 +193,7 @@ impl AgentSidebar {
             .child(
                 Icon::new("search")
                     .with_size(px(HEADING_GLYPH - 1.))
-                    .stroke(1.8)
+                    .stroke(visuals::sidebar().action_stroke)
                     .color(t.ink_tertiary()),
             )
             .child(div().flex_1().min_w_0().child(self.search.clone()))
@@ -346,7 +346,7 @@ impl AgentSidebar {
                                     Icon::new("chevron-right")
                                         .rotate(frame.openness * std::f32::consts::FRAC_PI_2)
                                         .small()
-                                        .stroke(1.8)
+                                        .stroke(visuals::sidebar().action_stroke)
                                         .color(t.muted)
                                         .group_hover_color(group.clone(), t.text),
                                 ),
@@ -396,7 +396,7 @@ impl AgentSidebar {
                         Icon::new("chevron-right")
                             .rotate(frame.openness * std::f32::consts::FRAC_PI_2)
                             .small()
-                            .stroke(1.8)
+                            .stroke(visuals::sidebar().action_stroke)
                             .color(t.ink_tertiary())
                             .group_hover_color(group.clone(), t.muted),
                     )
@@ -608,8 +608,8 @@ impl AgentSidebar {
                 .child(
                     Icon::new("chevron-right")
                         .rotate(frame.openness * std::f32::consts::FRAC_PI_2)
-                        .with_size(px(11.))
-                        .stroke(2.)
+                        .with_size(px(visuals::sidebar().detail_icon))
+                        .stroke(visuals::sidebar().disclosure_stroke)
                         .color(t.ink_tertiary()),
                 )
         });
@@ -716,7 +716,9 @@ impl AgentSidebar {
             vec![
                 RowActionButton::new(
                     SharedString::from(format!("agent-sidebar-space-new-{space_id}")),
-                    Icon::new("plus").small().stroke(1.8),
+                    Icon::new("plus")
+                        .small()
+                        .stroke(visuals::sidebar().action_stroke),
                 )
                 .label(tr("puppytwo.sidebar.newChatHere"))
                 .no_tooltip()
@@ -1014,9 +1016,9 @@ impl AgentSidebar {
                     .text_size(px(theme::ty().left.meta))
                     .cursor(theme::clickable_cursor())
                     .bg(if active_filter {
-                        theme::alpha(t.accent, 0.16)
+                        theme::alpha(t.accent, visuals::tints().filter_active)
                     } else {
-                        theme::alpha(t.muted, 0.12)
+                        theme::alpha(t.muted, visuals::tints().filter_idle)
                     })
                     .text_color(if active_filter {
                         t.accent
@@ -1039,7 +1041,9 @@ impl AgentSidebar {
             .child(
                 RowActionButton::new(
                     SharedString::from(format!("agent-sidebar-new-chat-{key}")),
-                    Icon::new("plus").small().stroke(1.8),
+                    Icon::new("plus")
+                        .small()
+                        .stroke(visuals::sidebar().action_stroke),
                 )
                 .label(tr("puppytwo.sidebar.newChat"))
                 .no_tooltip()
@@ -1135,7 +1139,7 @@ impl AgentSidebar {
             trailing.push(
                 Spinner::new(
                     SharedString::from(format!("agent-sidebar-cloud-opening-{key}")),
-                    theme::alpha(t.muted, 0.35),
+                    theme::alpha(t.muted, visuals::tints().spinner_track),
                     t.text,
                 )
                 .into_any_element(),
@@ -1168,7 +1172,9 @@ impl AgentSidebar {
             .child(
                 RowActionButton::new(
                     SharedString::from(format!("agent-sidebar-cloud-new-{key}")),
-                    Icon::new("plus").small().stroke(1.8),
+                    Icon::new("plus")
+                        .small()
+                        .stroke(visuals::sidebar().action_stroke),
                 )
                 .label(tr("puppytwo.sidebar.newChat"))
                 .no_tooltip()
@@ -1333,7 +1339,7 @@ impl AgentSidebar {
                         SharedString::from(format!(
                             "agent-sidebar-creating-spinner-{prefix}-{key_base}"
                         )),
-                        theme::alpha(t.muted, 0.35),
+                        theme::alpha(t.muted, visuals::tints().spinner_track),
                         t.text,
                     ))
                     .child(
@@ -1383,8 +1389,8 @@ impl AgentSidebar {
         if muted {
             trailing.push(
                 Icon::new("bell-off")
-                    .with_size(px(12.))
-                    .stroke(1.7)
+                    .with_size(px(visuals::sidebar().muted_icon))
+                    .stroke(visuals::sidebar().detail_stroke)
                     .color(t.ink_tertiary())
                     .into_any_element(),
             );
@@ -1407,7 +1413,9 @@ impl AgentSidebar {
             actions.push(
                 RowActionButton::new(
                     SharedString::from(format!("agent-sidebar-remote-new-{key}")),
-                    Icon::new("plus").small().stroke(1.8),
+                    Icon::new("plus")
+                        .small()
+                        .stroke(visuals::sidebar().action_stroke),
                 )
                 .label(tr("puppytwo.sidebar.newChat"))
                 .no_tooltip()
@@ -1625,7 +1633,7 @@ impl AgentSidebar {
             trailing.push(
                 Spinner::new(
                     SharedString::from(format!("agent-sidebar-section-opening-{key}")),
-                    theme::alpha(t.muted, 0.35),
+                    theme::alpha(t.muted, visuals::tints().spinner_track),
                     t.text,
                 )
                 .into_any_element(),
@@ -1653,7 +1661,9 @@ impl AgentSidebar {
         .into_any_element();
         let new_chat = RowActionButton::new(
             SharedString::from(format!("agent-sidebar-section-new-{key}")),
-            Icon::new("plus").small().stroke(1.8),
+            Icon::new("plus")
+                .small()
+                .stroke(visuals::sidebar().action_stroke),
         )
         .label(tr("puppytwo.sidebar.newChat"))
         .no_tooltip()
@@ -1763,7 +1773,7 @@ impl AgentSidebar {
         let glyph = if expanded {
             Icon::new("chevron-up")
                 .small()
-                .stroke(1.8)
+                .stroke(visuals::sidebar().action_stroke)
                 .color(t.ink_tertiary())
                 .group_hover_color(group.clone(), t.text)
                 .into_any_element()
@@ -1771,7 +1781,7 @@ impl AgentSidebar {
             let dots_selector = format!("agent-sidebar-show-more-dots-{machine_key}");
             let dot = |group: SharedString| {
                 div()
-                    .size(px(3.5))
+                    .size(px(visuals::sidebar().more_dot))
                     .rounded_full()
                     .bg(t.ink_tertiary())
                     .group_hover(group, |s| s.bg(t.text))
@@ -2390,7 +2400,7 @@ impl AgentSidebar {
             SidebarRowKind::CloudStatusBanner { failed, top_pad } => {
                 let cloud_mark = Icon::product(ProductIcon::Cloud)
                     .with_size(px(HEADING_GLYPH))
-                    .stroke(1.7)
+                    .stroke(visuals::sidebar().detail_stroke)
                     .color(t.ink_tertiary())
                     .into_any_element();
                 let heading = if *failed {
@@ -2429,7 +2439,7 @@ impl AgentSidebar {
                         vec![
                             Spinner::new(
                                 "agent-sidebar-cloud-loading-spinner",
-                                theme::alpha(t.muted, 0.35),
+                                theme::alpha(t.muted, visuals::tints().spinner_track),
                                 t.muted,
                             )
                             .into_any_element(),

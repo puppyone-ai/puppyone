@@ -73,9 +73,10 @@ pub fn agent_creature(index: usize) -> Rgba {
 /// a Space never reads as a selection or a link; the light theme lifts each
 /// one a little.
 pub fn machine_mark(tone: usize, dark: bool) -> Rgba {
-    const LIGHT: [u32; 6] = [0x5d7d9c, 0x8c71a8, 0x618f78, 0x9c7c57, 0x9c616e, 0x6e7682];
-    const DARK: [u32; 6] = [0x4b6b8a, 0x7a5f96, 0x4f7d66, 0x8a6a45, 0x8a4f5c, 0x5c6470];
-    rgb(if dark { DARK } else { LIGHT }[tone % LIGHT.len()])
+    visuals::in_mode(dark, |v| {
+        let tones = &v.marks.space_tones;
+        rgba(tones[tone % tones.len()])
+    })
 }
 /// Resolved surface tokens for the ADE new-chat composer's tucked top banner
 /// (`launcher-place`) when painted in a computer's banner colour.
@@ -159,29 +160,19 @@ pub fn computer_banner_surface(
     }
 }
 
-/// Resolves a curated `ComputerMark` silhouette colour for the active light or
-/// dark appearance: in dark mode each muted colour is gently lifted so hollow
-/// silhouettes stay crisp against dark sidebars, menus and selected pills.
+/// The stored identity stays unchanged when the style or mode changes.
 pub fn computer_mark_body(color: u32, dark: bool) -> Rgba {
-    if !dark {
-        return rgb(color);
-    }
-    if color == 0x5F6670 {
-        rgb(0x8A929E)
-    } else {
-        tint(rgb(color), 0.84)
-    }
+    visuals::in_mode(dark, |v| {
+        if color == crate::workspace::computer_identity::COMPUTER_COLORS[0] {
+            rgba(v.marks.slate)
+        } else {
+            tint(rgb(color), v.tints.computer_color)
+        }
+    })
 }
-/// The ADE sidebar's one colour for computers: every computer's name and
-/// mark wear the quiet grey of `ade-computer-marks/v1.1.html` A (at the
-/// cards' size), so computers and the cards under them part at a glance
-/// without shouting. Light, then dark.
+/// Ink for the sidebar's computer status headings.
 pub fn sidebar_machine_ink(dark: bool) -> Rgba {
-    rgb(sidebar_machine_mark(dark))
-}
-/// [`sidebar_machine_ink`] as the `ComputerMark` body colour it is painted in.
-pub const fn sidebar_machine_mark(dark: bool) -> u32 {
-    if dark { 0x9D9890 } else { 0x857F76 }
+    visuals::in_mode(dark, |v| rgba(v.indicators.sidebar_machine))
 }
 /// Busy phosphor LED colour on headless `ComputerMark` silhouettes.
 pub fn computer_mark_led() -> Rgba {
@@ -189,7 +180,9 @@ pub fn computer_mark_led() -> Rgba {
 }
 /// Secondary labels shared by the selected machine, path groups and conversation title.
 pub fn location_ink(t: &Theme) -> Rgba {
-    mix(t.muted, t.ink_tertiary(), if t.dark { 0.7 } else { 0.5 })
+    visuals::in_mode(t.dark, |v| {
+        mix(t.muted, t.ink_tertiary(), v.tints.location_muted)
+    })
 }
 
 /// Unread activity elsewhere in the computer switcher.
@@ -214,20 +207,23 @@ fn composite_over(fg: Rgba, bg: Rgba) -> Rgba {
         a: 1.,
     }
 }
-/// Exact solid composited background of a `RowVariant::Nav` sidebar row,
-/// used as the cutout halo behind Scheme A's multi-session corner badge
-/// (`ade-card-marks/v1.html`).
+/// Shared by the actual row and the cutout behind its corner badge.
+pub(crate) fn sidebar_nav_overlay(selected: bool, hovered: bool, t: &Theme) -> Option<Rgba> {
+    match (t.agent_stage, selected, hovered) {
+        (_, false, false) => None,
+        (true, true, false) => Some(visuals::in_mode(t.dark, |v| {
+            alpha(t.hover, v.tints.nav_selected)
+        })),
+        (true, false, true) => Some(visuals::in_mode(t.dark, |v| {
+            alpha(t.hover, v.tints.nav_hover)
+        })),
+        (false, true, _) => Some(t.selected),
+        (_, _, true) => Some(t.hover),
+    }
+}
 pub fn sidebar_nav_row_bg(selected: bool, hovered: bool, t: &Theme) -> Rgba {
-    let overlay = match (t.agent_stage, selected, hovered) {
-        (true, false, false) => return t.sidebar,
-        (true, true, false) => alpha(t.hover, 0.86),
-        (true, false, true) => alpha(t.hover, 0.6),
-        (true, true, true) => t.hover,
-        (false, false, false) => return t.sidebar,
-        (false, true, _) => t.selected,
-        (false, false, true) => t.hover,
-    };
-    composite_over(overlay, t.sidebar)
+    sidebar_nav_overlay(selected, hovered, t)
+        .map_or(t.sidebar, |overlay| composite_over(overlay, t.sidebar))
 }
 /// Brand cell tint for Scheme D's multi-session split minimap in the left
 /// sidebar (`ade-card-marks/v1.html`): reads each provider's declared brand
@@ -248,11 +244,11 @@ pub fn sidebar_card_minimap_fill(icon_key: Option<&str>, t: &Theme) -> Rgba {
             return alpha(t.text, text_alpha);
         }
     }
-    alpha(t.text, 0.22)
+    visuals::in_mode(t.dark, |v| alpha(t.text, v.tints.minimap_fallback))
 }
 /// `.po-space-mark`'s letter.
 pub fn space_mark_letter() -> Rgba {
-    rgb(0xffffff)
+    rgba(visuals::marks().space_letter)
 }
 /// The surface a provider's mark sits on when its brand declares one
 /// (`ProviderBrandSpec::backing_rgb`).

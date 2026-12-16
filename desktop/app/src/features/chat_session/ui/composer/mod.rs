@@ -191,7 +191,9 @@ fn token_renderer(
         let selector = format!("agent-mention:{label}:{}", status_name(status));
         let chip = mention_chip(&a, label, status == ReferenceStatus::Resolving)
             .debug_selector(move || selector)
-            .when(token.is_selected(), |d| d.bg(theme::alpha(a.accent, 0.16)));
+            .when(token.is_selected(), |d| {
+                d.bg(theme::alpha(a.accent, visuals::tints().mention_selected))
+            });
         match reference.filter(|r| r.status == ReferenceStatus::Error) {
             Some(reference) => {
                 failed_mention(chip, &reference, palette.danger, &composer).into_any_element()

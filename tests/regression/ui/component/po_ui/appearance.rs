@@ -102,3 +102,62 @@ fn visual_overrides_refresh_without_a_palette_change_and_clear_on_exit(
         Appearance::default().apply(None, cx);
     });
 }
+
+#[gpui::test]
+fn sidebar_and_attachment_overrides_follow_the_active_style(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        for dark in [false, true] {
+            let base = Appearance::new(dark, theme::DEFAULT_PACK, Scale::Medium, false)
+                .with_agent_stage(true);
+            base.clone().apply(None, cx);
+            let t = theme::Theme::new(dark).with_agent_stage(true);
+            let standard = po_theme::visuals::Visuals::for_mode(dark);
+            let original = theme::sidebar_machine_ink(dark);
+            let expected_location =
+                theme::mix(t.muted, t.ink_tertiary(), if dark { 0.7 } else { 0.5 });
+            assert_eq!(original, gpui::rgb(if dark { 0x9d9890 } else { 0x857f76 }));
+            assert_eq!(theme::location_ink(&t), expected_location);
+            assert_eq!(standard.attachments.image_icon, 18.);
+            assert_eq!(standard.attachments.image_stroke, 2.);
+            assert_eq!(standard.attachments.remove_icon, 12.);
+            assert_eq!(standard.attachments.card, 40.);
+
+            let mut v = standard.clone();
+            v.indicators.sidebar_machine = 0xa45632ef;
+            v.tints.location_muted = 1.;
+            v.marks.space_tones[1] = 0x2277bcff;
+            v.marks.slate = 0x81a145ff;
+            v.tints.nav_selected = 0.;
+            v.tints.nav_hover = 1.;
+            v.attachments.image_icon = 23.;
+            v.attachments.remove_stroke = 1.4;
+            v.sidebar.action_stroke = 1.2;
+            assert!(v.validate().is_ok());
+            base.clone().with_visuals(v.into()).apply(None, cx);
+
+            assert_eq!(theme::sidebar_machine_ink(dark), gpui::rgba(0xa45632ef));
+            assert_eq!(theme::location_ink(&t), t.muted);
+            assert_eq!(theme::machine_mark(1, dark), gpui::rgba(0x2277bcff));
+            assert_eq!(
+                theme::computer_mark_body(0x5f6670, dark),
+                gpui::rgba(0x81a145ff)
+            );
+            assert_eq!(theme::sidebar_nav_row_bg(true, false, &t), t.sidebar);
+            assert_eq!(
+                theme::sidebar_nav_row_bg(false, true, &t),
+                theme::sidebar_nav_row_bg(true, true, &t)
+            );
+            assert_eq!(theme::visuals::attachments().image_icon, 23.);
+            assert_eq!(theme::visuals::attachments().remove_stroke, 1.4);
+            assert_eq!(theme::visuals::sidebar().action_stroke, 1.2);
+            assert_eq!(theme::visuals::files(), standard.files);
+
+            base.apply(None, cx);
+            assert_eq!(theme::sidebar_machine_ink(dark), original);
+            assert_eq!(theme::location_ink(&t), expected_location);
+            assert_eq!(theme::visuals::attachments(), standard.attachments);
+            assert_eq!(theme::visuals::sidebar(), standard.sidebar);
+        }
+        Appearance::default().apply(None, cx);
+    });
+}

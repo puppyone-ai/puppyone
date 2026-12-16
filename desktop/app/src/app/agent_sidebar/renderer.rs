@@ -92,7 +92,7 @@ impl AgentSidebar {
                         .mb(px(visuals::spacing().compact))
                         .rounded(px(visuals::corners().dialog))
                         .border_1()
-                        .border_color(theme::alpha(t.text, 0.16))
+                        .border_color(theme::alpha(t.text, visuals::tints().frame_border))
                 },
             )
             .child(element);
@@ -119,16 +119,13 @@ impl AgentSidebar {
             .background
             .map(rgba)
             .unwrap_or(t.sidebar);
-        let ink = theme::mix(
-            bg,
-            t.sidebar,
-            if t.dark && bg.r.max(bg.g).max(bg.b) < 0.35 {
-                0.85
-            } else {
-                0.08
-            },
-        );
-        theme::alpha(ink, 0.92)
+        let tints = visuals::tints();
+        let weight = if bg.r.max(bg.g).max(bg.b) < tints.paper_threshold {
+            tints.paper_dark
+        } else {
+            tints.paper_light
+        };
+        theme::alpha(theme::mix(bg, t.sidebar, weight), tints.paper_opacity)
     }
 
     pub(super) fn render_wallpaper(&self) -> Option<AnyElement> {

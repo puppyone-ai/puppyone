@@ -241,7 +241,7 @@ impl AgentSidebar {
                     .px(px(visuals::spacing().compact))
                     .py(px(visuals::spacing().stroke))
                     .rounded(px(visuals::corners().chip))
-                    .bg(theme::alpha(t.muted, 0.14))
+                    .bg(theme::alpha(t.muted, visuals::tints().remote_badge))
                     .text_size(px(theme::ty().left.meta))
                     .text_color(t.ink_tertiary())
                     .child(badge.clone()),
@@ -421,12 +421,27 @@ impl AgentSidebar {
             let text_color = t.text;
             let transparent = root.paint.background.is_some_and(|c| c & 255 == 0);
             let rest_bg = if transparent {
-                theme::alpha(t.accent, if lit { 0.22 } else { 0. })
+                theme::alpha(
+                    t.accent,
+                    if lit {
+                        visuals::tints().card_selected
+                    } else {
+                        0.
+                    },
+                )
             } else {
                 rest_bg
             };
             let hover_bg = if transparent {
-                theme::alpha(t.accent, if lit { 0.28 } else { 0.13 })
+                let tints = visuals::tints();
+                theme::alpha(
+                    t.accent,
+                    if lit {
+                        tints.card_selected_hover
+                    } else {
+                        tints.card_hover
+                    },
+                )
             } else {
                 hover_bg
             };
@@ -729,8 +744,8 @@ impl AgentSidebar {
             }
             line = line.child(
                 Icon::new("users")
-                    .with_size(px(11.))
-                    .stroke(1.7)
+                    .with_size(px(visuals::sidebar().detail_icon))
+                    .stroke(visuals::sidebar().detail_stroke)
                     .color(t.ink_tertiary()),
             );
         } else if let Some(badge) = &info.remote_badge {
@@ -768,8 +783,8 @@ impl AgentSidebar {
                     .items_center()
                     .child(
                         Icon::new("lock-keyhole")
-                            .with_size(px(11.))
-                            .stroke(1.8)
+                            .with_size(px(visuals::sidebar().detail_icon))
+                            .stroke(visuals::sidebar().action_stroke)
                             .color(t.ink_tertiary()),
                     ),
             )
@@ -816,7 +831,7 @@ impl AgentSidebar {
                 .when(!fills, |d| {
                     d.bg(t.panel_raised)
                         .border_1()
-                        .border_color(theme::alpha(t.text, 0.08))
+                        .border_color(theme::alpha(t.text, visuals::tints().card_border))
                 })
                 .child(
                     div()
@@ -881,11 +896,7 @@ impl AgentSidebar {
     fn spring_fill_color(spring: drag::SpringVisual, t: &Theme) -> Option<Rgba> {
         match spring {
             drag::SpringVisual::Hover => Some(t.hover),
-            drag::SpringVisual::PulseOn => Some(if t.dark {
-                theme::alpha(t.text, 0.13)
-            } else {
-                theme::alpha(t.text, 0.085)
-            }),
+            drag::SpringVisual::PulseOn => Some(theme::alpha(t.text, visuals::tints().drop_pulse)),
             drag::SpringVisual::PulseOff | drag::SpringVisual::Fired => None,
         }
     }
