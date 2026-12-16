@@ -1436,10 +1436,21 @@ impl Shell {
             super::super::user_account::state(cx),
             super::super::user_account::UserAccountState::SignedIn { .. }
         );
-        if crate::features::flags::account_available(cx) && !signed_in {
+        let account_available = crate::features::flags::account_available(cx);
+        if account_available && !signed_in {
             self.cloud.update(cx, |c, cx| c.open_sign_in(window, cx));
         } else if !crate::features::flags::cloud_enabled(&self.prefs.store, cx) {
-            self.open_settings(crate::features::settings::Page::Experimental, window, cx);
+            use crate::features::settings::Page;
+            if !self.is_agent_view(cx) {
+                self.open_settings(Page::Experimental, window, cx);
+            } else if account_available {
+                self.open_settings(Page::Account, window, cx);
+            } else {
+                self.show_error(
+                    crate::localization::t("onboarding.error.cloudCreationUnavailable"),
+                    cx,
+                );
+            }
         } else {
             self.agent
                 .new_machine

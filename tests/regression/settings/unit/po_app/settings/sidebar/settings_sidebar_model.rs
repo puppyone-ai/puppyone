@@ -106,6 +106,25 @@ fn account_follows_the_build_without_a_scope() {
     // No account in this build: the foot is empty.
     assert!(foot(Visibility::default()).items.is_empty());
 }
+
+#[test]
+fn experimental_is_ide_only_even_with_an_account_and_cloud() {
+    let ade = Visibility {
+        cloud_enabled: true,
+        account_available: true,
+        other_app_imports: true,
+        ..Default::default()
+    };
+    assert!(!available(Page::Experimental, ade));
+    assert!(available(Page::OtherAppImports, ade));
+    assert_eq!(fallback(Page::Experimental, ade), Page::General);
+    let ide = Visibility {
+        ide_view: true,
+        ..ade
+    };
+    assert!(available(Page::Experimental, ide));
+}
+
 /// Agents first and untitled, then Computers and App; Privacy lives on
 /// General, Typography lives on Appearance, Integrations is hidden, and
 /// Files & Git shows only in IDE view (`ide_view`).
@@ -156,7 +175,7 @@ fn the_directory_puts_agents_first_and_scopes_files_and_git_to_ide_view() {
     );
     assert_eq!(
         pages(&ade_groups[2].items),
-        [Page::General, Page::Appearance, Page::Experimental]
+        [Page::General, Page::Appearance]
     );
 
     let ide_all = Visibility {

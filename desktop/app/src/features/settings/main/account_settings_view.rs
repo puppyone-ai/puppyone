@@ -10,7 +10,7 @@ use crate::{
     theme::{self, Theme},
     ui::components::{
         Button, ButtonVariant, PersonMark, SettingRow, SettingsList, SettingsNote, SettingsSection,
-        SettingsSubsection,
+        SettingsSubsection, Switch,
     },
     workspace::cloud::machines::{mark_initial, mark_tone},
 };
@@ -145,6 +145,28 @@ impl SettingsWorkspaceSurface {
                 let message = crate::features::cloud::account::error_message(error, Some(status));
                 SettingsNote::new(message).danger()
             });
+        // ADE has no Experimental page. Computer Mode already requires Cloud,
+        // so don't offer an off switch that cannot turn it off.
+        let prefs = &self.preferences.read(cx).state;
+        let cloud = (prefs.workspace_view == crate::features::settings::WorkspaceView::Agent
+            && !prefs.experimental.computer_mode)
+            .then(|| {
+                let label = tr("settings.experimental.cloudWorkspace.title");
+                let store = self.preferences.clone();
+                SettingRow::new(label).control(
+                    div()
+                        .debug_selector(|| "account-cloud-workspace".into())
+                        .child(
+                            Switch::new("account-cloud-workspace", label)
+                                .checked(prefs.experimental.cloud_workspace)
+                                .on_change(move |on, _, cx| {
+                                    store.update(cx, |p, cx| {
+                                        p.change(|p| p.experimental.cloud_workspace = on, cx)
+                                    });
+                                }),
+                        ),
+                )
+            });
         let payments = crate::features::flags::payments_enabled(&self.preferences, cx);
         // The balance belongs to the account, so it is topped up here, the
         // page the account entry in every Header opens.
@@ -172,7 +194,8 @@ impl SettingsWorkspaceSurface {
                                             .child(sign_in),
                                     ),
                                 )
-                                .children(service),
+                                .children(service)
+                                .children(cloud),
                         ),
                     )
                     .children(error),

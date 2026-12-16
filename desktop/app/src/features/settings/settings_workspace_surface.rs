@@ -590,8 +590,7 @@ impl Render for SettingsWorkspaceSurface {
             self.capture_page = None;
             self.select_page(page, cx);
         }
-        // An unavailable page falls back: a space's pages to its Plan, the
-        // rest to Account where the build has accounts, else General.
+        // Recheck deep links and open pages before drawing, including view changes.
         let visibility = self.visibility(cx);
         if !available(self.page, visibility) {
             self.page = fallback(self.page, visibility);

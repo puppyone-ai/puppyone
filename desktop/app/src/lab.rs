@@ -13,8 +13,8 @@
 //! - `shell-<scenario>-<mode>`: the feedback dialog, a Header introduction
 //!   below a fixed entry, or a real shell on the empty Homepage of a packaged Stable build that still owes the analytics
 //!   notice (`tools/shell-scenarios.json`).
-use crate::features::settings::{Page, PreferencesStore, SettingsWorkspaceSurface};
 use crate::features::agent_bench::AgentBench;
+use crate::features::settings::{Page, PreferencesStore, SettingsWorkspaceSurface, WorkspaceView};
 use crate::theme;
 use gpui::{prelude::*, *};
 use std::path::PathBuf;
@@ -251,10 +251,13 @@ impl Lab {
                         let state = telemetry::fixture(Level::Basic, false, true);
                         telemetry::install_fixture(Some(state), cx);
                     }
-                    // Cloud is off by default; Plan exists only with it on
-                    // (`tools/reference-settings-entry.tsx`).
+                    // Use the real IDE directory for the Experimental capture;
+                    // don't bypass the product's page visibility checks.
                     let preferences = cx.new(|_| {
                         let mut store = PreferencesStore::memory();
+                        if page == Page::Experimental {
+                            store.state.workspace_view = WorkspaceView::Files;
+                        }
                         store.state.experimental.cloud_workspace = scenario == "settings-seats";
                         store
                     });

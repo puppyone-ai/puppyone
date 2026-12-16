@@ -84,6 +84,64 @@ fn hidden_file_icons_keep_the_slot_and_leave_folder_disclosures(cx: &mut TestApp
     );
 }
 
+#[gpui::test]
+fn experimental_follows_the_workspace_view_without_changing_saved_switches(
+    cx: &mut TestAppContext,
+) {
+    use crate::features::settings::WorkspaceView;
+
+    let (view, cx) = setup(cx);
+    let root = tempfile::tempdir().unwrap();
+    isolate_preferences(&view, cx, root.path());
+    let store = view.read_with(cx, |s, _| s.prefs.store.clone());
+    store.update(cx, |p, cx| {
+        p.change(
+            |p| {
+                p.workspace_view = WorkspaceView::Files;
+                p.experimental.cloud_workspace = false;
+                p.experimental.markdown_block_drag = true;
+            },
+            cx,
+        )
+    });
+    let saved = store.read_with(cx, |p, _| p.state.experimental.clone());
+    view.update_in(cx, |s, w, cx| s.open_settings(Page::Experimental, w, cx));
+    draw(cx);
+    assert!(cx.debug_bounds("settings-nav-Experimental").is_some());
+    assert!(
+        cx.debug_bounds("experimental-switch-markdownBlockDrag")
+            .is_some()
+    );
+
+    store.update(cx, |p, cx| {
+        p.change(|p| p.workspace_view = WorkspaceView::Agent, cx)
+    });
+    let assert_general = |cx: &mut VisualTestContext| {
+        draw(cx);
+        assert!(cx.debug_bounds("settings-nav-Experimental").is_none());
+        assert!(
+            cx.debug_bounds("experimental-switch-markdownBlockDrag")
+                .is_none()
+        );
+        view.read_with(cx, |s, cx| {
+            let settings = s.dialogs.read(cx).settings.read(cx);
+            assert!(settings.page_shown(Page::General));
+        });
+    };
+    assert_general(cx);
+    view.update_in(cx, |s, w, cx| s.open_settings(Page::Experimental, w, cx));
+    assert_general(cx);
+    store.update(cx, |p, cx| {
+        p.change(|p| p.workspace_view = WorkspaceView::Files, cx)
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("settings-nav-Experimental").is_some());
+    assert_eq!(
+        store.read_with(cx, |p, _| p.state.experimental.clone()),
+        saved
+    );
+}
+
 /// Appearance opens on Workspace view (ADE default vs IDE) at the top, then
 /// strictly scopes the rest of the page to the chosen view: ADE shows Style,
 /// ADE sidebar and template preview (no IDE window); IDE shows Colors and IDE

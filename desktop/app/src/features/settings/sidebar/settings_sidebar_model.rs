@@ -63,7 +63,7 @@ pub enum Scope {
 }
 #[derive(Clone, Copy, Default)]
 pub struct Visibility {
-    /// True in IDE view (`WorkspaceView::Files`): shows the legacy Files & Git group.
+    /// IDE (`WorkspaceView::Files`) offers Experimental and the Files & Git group.
     pub ide_view: bool,
     pub local_workspace: bool,
     pub other_app_imports: bool,
@@ -112,8 +112,8 @@ const fn item(page: Page, key: &'static str, icon: &'static str) -> Item {
 }
 /// The directory, top to bottom. A group with nothing to show is left out.
 /// `Privacy` lives inside `General`, `Typography` lives inside `Appearance`,
-/// `Integrations` is hidden while only Slack exists, and `Files & Git` shows
-/// only in IDE view (`ide_view`).
+/// `Integrations` is hidden while only Slack exists, and only the IDE offers
+/// `Experimental` and `Files & Git`.
 pub fn groups(visibility: Visibility) -> Vec<Group> {
     use Page::*;
     let mut computers = vec![];
@@ -134,14 +134,14 @@ pub fn groups(visibility: Visibility) -> Vec<Group> {
     let mut app = vec![
         item(General, "settings.sidebar.general", "settings"),
         item(Appearance, "settings.sidebar.appearance", "monitor"),
-        item(
-            Experimental,
-            "settings.sidebar.experimental",
-            "flask-conical",
-        ),
     ];
     let mut files = vec![];
     if visibility.ide_view {
+        app.push(item(
+            Experimental,
+            "settings.sidebar.experimental",
+            "flask-conical",
+        ));
         files.extend([
             item(CreateNew, "settings.sidebar.createNew", "list-plus"),
             item(Files, "settings.nav.files", "file-text"),
@@ -251,7 +251,7 @@ pub fn available(page: Page, visibility: Visibility) -> bool {
 /// General.
 pub fn fallback(page: Page, visibility: Visibility) -> Page {
     match page {
-        Page::Privacy => Page::General,
+        Page::Privacy | Page::Experimental => Page::General,
         Page::Typography => Page::Appearance,
         Page::Space | Page::SpaceSettings if available(Page::Plan, visibility) => Page::Plan,
         _ if available(Page::Account, visibility) => Page::Account,
