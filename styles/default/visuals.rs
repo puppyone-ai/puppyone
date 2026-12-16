@@ -233,6 +233,7 @@ pub fn visuals(dark: bool) -> Visuals {
             led_core: 6.,
             attention_outer: 12.,
             attention_dot: 8.,
+            account_attention_dot: 7.,
             more_dot: 3.5,
             swatch: 26.,
             swatch_fill: 19.,

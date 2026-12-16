@@ -5,11 +5,12 @@ use super::{Artwork, Catalog, SidebarView, Views};
 use super::{builtin, watch::Revision};
 use cap_std::{ambient_authority, fs::Dir};
 use po_ui_templates::bundle::{Bundle, IMAGE_LIMIT, PORTRAIT_AREA, image_name};
+use po_ui_templates::package;
 #[cfg(test)]
 use po_ui_templates::{
     bundle::{Adaptive, asset_limit},
     live::{self, Package},
-    package::{self, MAX_BYTES, Manifest},
+    package::{MAX_BYTES, Manifest},
 };
 #[cfg(test)]
 use std::io::Read;

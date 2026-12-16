@@ -229,7 +229,7 @@ measurements! {
     row_inset, trailing_inset, mark_gap, unread_weight, two_line_gap, stride_extra, rail_width, mark_size, tile_size,
     action_stroke, detail_stroke, footer_stroke, disclosure_stroke,
     detail_icon, muted_icon, footer_icon, rail_icon, refresh_icon,
-    led_outer, led_core, attention_outer, attention_dot, more_dot, swatch, swatch_fill
+    led_outer, led_core, attention_outer, attention_dot, account_attention_dot, more_dot, swatch, swatch_fill
 }
 measurements! {
     Bench, 0.0..=1024.,

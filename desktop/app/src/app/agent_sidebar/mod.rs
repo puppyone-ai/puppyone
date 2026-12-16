@@ -1065,7 +1065,12 @@ impl AgentSidebar {
                     .leading(avatar)
                     .label(display_label)
                     .when(groups.iter().any(|g| !g.active && g.attention), |button| {
-                        button.child(div().size(px(7.)).rounded_full().bg(theme::sidebar_unread()))
+                        button.child(
+                            div()
+                                .size(px(visuals::sidebar().account_attention_dot))
+                                .rounded_full()
+                                .bg(theme::sidebar_unread()),
+                        )
                     })
                     .child(
                         Icon::new("chevrons-up-down")
