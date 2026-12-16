@@ -106,6 +106,22 @@ fn account_follows_the_build_without_a_scope() {
     // No account in this build: the foot is empty.
     assert!(foot(Visibility::default()).items.is_empty());
 }
+#[test]
+fn experimental_is_ide_only_even_with_an_account_and_cloud() {
+    let ade = Visibility {
+        cloud_enabled: true,
+        account_available: true,
+        ..Default::default()
+    };
+    assert!(!available(Page::Experimental, ade));
+    assert_eq!(fallback(Page::Experimental, ade), Page::General);
+    let ide = Visibility {
+        ide_view: true,
+        ..ade
+    };
+    assert!(available(Page::Experimental, ide));
+}
+
 /// Agents first and untitled, then Computers, App, and Files & Git with
 /// the open project's pages; an empty group is left out.
 #[test]
@@ -127,6 +143,7 @@ fn the_directory_puts_agents_first_and_files_and_git_last() {
         ]
     );
     let all = Visibility {
+        ide_view: true,
         local_workspace: true,
         other_app_imports: true,
         host_devices: true,

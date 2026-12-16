@@ -201,11 +201,19 @@ fn computer_add_stays_visible_and_follows_account_and_cloud_setup(cx: &mut TestA
     click_add("agent-sidebar-grid-add", cx);
     view.read_with(cx, |s, cx| {
         assert!(s.has_dialog("Task(Settings)", cx));
-        assert!(s.dialogs.read(cx).settings.read(cx).page_shown(Page::Experimental));
+        let settings = s.dialogs.read(cx).settings.read(cx);
+        assert!(settings.page_shown(Page::Account));
+        assert!(!settings.page_available(Page::Experimental, cx));
+        assert!(!s.prefs.store.read(cx).state.experimental.cloud_workspace);
+    });
+    assert!(cx.debug_bounds("settings-nav-Experimental").is_none());
+    let switch = cx.debug_bounds("account-cloud-workspace").unwrap();
+    cx.simulate_click(switch.center(), Modifiers::none());
+    cx.run_until_parked();
+    view.read_with(cx, |s, cx| {
+        assert!(s.prefs.store.read(cx).state.experimental.cloud_workspace);
     });
     command(&view, cx, Command::Escape);
-
-    configure(LeftSidebarLayout::ComputerGrid, true, cx);
     click_add("agent-sidebar-grid-add", cx);
     assert!(cx.debug_bounds("ade-new-cloud-machine").is_some());
 }

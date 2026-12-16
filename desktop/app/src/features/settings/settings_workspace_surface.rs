@@ -417,6 +417,7 @@ impl SettingsWorkspaceSurface {
         {
             use super::sidebar::settings_sidebar_model::{foot, groups};
             let all = |scope| Visibility {
+                ide_view: true,
                 local_workspace: true,
                 other_app_imports: true,
                 host_devices: crate::workspace::hosts::AVAILABLE,
@@ -521,14 +522,11 @@ impl SettingsWorkspaceSurface {
         available(page, self.visibility(cx))
     }
     pub(super) fn visibility(&self, cx: &App) -> Visibility {
+        let state = &self.preferences.read(cx).state;
         Visibility {
+            ide_view: state.workspace_view == super::preference_types::WorkspaceView::Files,
             local_workspace: self.root.is_some(),
-            other_app_imports: self
-                .preferences
-                .read(cx)
-                .state
-                .experimental
-                .other_app_imports,
+            other_app_imports: state.experimental.other_app_imports,
             host_devices: crate::workspace::hosts::AVAILABLE,
             cloud_enabled: crate::features::flags::cloud_enabled(&self.preferences, cx),
             payments_enabled: crate::features::flags::payments_enabled(&self.preferences, cx),
@@ -587,8 +585,7 @@ impl Render for SettingsWorkspaceSurface {
             self.capture_page = None;
             self.select_page(page, cx);
         }
-        // An unavailable page falls back: a space's pages to its Plan, the
-        // rest to Account where the build has accounts, else General.
+        // Recheck deep links and open pages before drawing, including view changes.
         let visibility = self.visibility(cx);
         if !available(self.page, visibility) {
             self.page = fallback(self.page, visibility);

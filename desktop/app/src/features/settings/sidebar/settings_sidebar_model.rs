@@ -1,7 +1,7 @@
-//! Settings' directory, Agents first (`settings-ade-first/v1.2.html`), the
-//! same in the IDE and ADE views: the Agents and their models untitled at
-//! the top, then Computers, App, and Files & Git (with the open project's
-//! pages). The space Settings manages sits at the foot, as the account row
+//! Settings' directory, Agents first (`settings-ade-first/v1.2.html`):
+//! the Agents and their models untitled at the top, then Computers, App,
+//! and Files & Git (with the open project's pages).
+//! The space Settings manages sits at the foot, as the account row
 //! sits at the foot of the ADE sidebar: its switcher, and in its menu the
 //! space's own pages. Personal is the person: their account and plan. A team
 //! space has its members, its plan and, for its owner, its settings. Page
@@ -62,6 +62,8 @@ pub enum Scope {
 }
 #[derive(Clone, Copy, Default)]
 pub struct Visibility {
+    /// Experimental is only offered in IDE view (`WorkspaceView::Files`).
+    pub ide_view: bool,
     pub local_workspace: bool,
     pub other_app_imports: bool,
     /// `hostDevicesEnabled`: the other computers' release gate.
@@ -107,8 +109,7 @@ impl Page {
 const fn item(page: Page, key: &'static str, icon: &'static str) -> Item {
     Item { page, key, icon }
 }
-/// The directory, top to bottom. Every group holds the same pages in the
-/// IDE and ADE views; a group with nothing to show is left out.
+/// The directory, top to bottom. A group with nothing to show is left out.
 pub fn groups(visibility: Visibility) -> Vec<Group> {
     use Page::*;
     let mut computers = vec![];
@@ -131,12 +132,14 @@ pub fn groups(visibility: Visibility) -> Vec<Group> {
         item(Appearance, "settings.sidebar.appearance", "monitor"),
         item(Typography, "settings.sidebar.typography", "type"),
         item(Privacy, "settings.sidebar.privacy", "shield-check"),
-        item(
+    ];
+    if visibility.ide_view {
+        app.push(item(
             Experimental,
             "settings.sidebar.experimental",
             "flask-conical",
-        ),
-    ];
+        ));
+    }
     if visibility.cloud_enabled {
         app.push(item(Integrations, "native.chatApps.integrations", "plug"));
     }
@@ -236,16 +239,13 @@ pub fn available(page: Page, visibility: Visibility) -> bool {
         .chain(&foot(visibility).items)
         .any(|i| i.page == page)
 }
-/// Where an unavailable page lands: a space's pages fall to its Plan (the
-/// one every scope has), the rest to Account where the build has accounts,
-/// else General.
+/// An IDE experiment is an app setting, not a reason to open the account.
 pub fn fallback(page: Page, visibility: Visibility) -> Page {
-    if matches!(page, Page::Space | Page::SpaceSettings) && available(Page::Plan, visibility) {
-        Page::Plan
-    } else if available(Page::Account, visibility) {
-        Page::Account
-    } else {
-        Page::General
+    match page {
+        Page::Experimental => Page::General,
+        Page::Space | Page::SpaceSettings if available(Page::Plan, visibility) => Page::Plan,
+        _ if available(Page::Account, visibility) => Page::Account,
+        _ => Page::General,
     }
 }
 /// The page a scope opens on when it is chosen: its first.
