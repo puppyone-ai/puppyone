@@ -425,7 +425,8 @@ impl ContextDrawer {
             });
 
         let mut body = Some(body);
-        if root.find(Slot::DrawerHeader).is_none() {
+        let render = self.files_browser.read(cx).skin.regions.drawer_header;
+        if render.is_none() && root.find(Slot::DrawerHeader).is_none() {
             let mut files = Some(files_tab.into_any_element());
             let mut screen = screen_tab.map(IntoElement::into_any_element);
             let mut more = Some(actions_menu.into_any_element());
@@ -519,7 +520,36 @@ impl ContextDrawer {
             .h(px(INSPECTOR_HEADER_HEIGHT))
             .flex_shrink_0()
             .items_center()
-            .border_color(t.divider)
+            .border_color(t.divider);
+        if let Some(render) = render {
+            let mut ui = po_ui_templates::native::DrawerHeaderUi {
+                inks: parts::inks(&t),
+                running: computer.running,
+                files_selected,
+                screen_selected,
+                computer: Some(computer_chip.into_any_element()),
+                files: Some(files_tab.into_any_element()),
+                screen: screen_tab.map(IntoElement::into_any_element),
+                more: Some(actions_menu.into_any_element()),
+                drag_area: Some(spacer),
+            };
+            let content = render(&mut ui);
+            let header = header
+                .child(content)
+                .children(ui.files)
+                .children(ui.screen)
+                .children(ui.drag_area)
+                .children(ui.more);
+            return vec![
+                header.into_any_element(),
+                parts::viewport(
+                    root.find(Slot::ActiveSurface)
+                        .expect("validated drawer viewport"),
+                    body.take().unwrap(),
+                ),
+            ];
+        }
+        let header = header
             .child(computer_chip)
             .child(
                 h_flex()

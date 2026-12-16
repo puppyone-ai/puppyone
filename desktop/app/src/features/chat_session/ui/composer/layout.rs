@@ -6,6 +6,11 @@ use gpui::{prelude::*, *};
 use po_ui_templates::surface::{Region, Slot};
 
 pub(crate) struct ComposerSlots {
+    pub inks: po_ui_templates::native::Inks,
+    pub focused: bool,
+    pub launcher: bool,
+    pub running: bool,
+    pub can_send: bool,
     pub visual: Option<AnyElement>,
     pub editor: AnyElement,
     pub leading: [Option<AnyElement>; 3],
@@ -17,6 +22,37 @@ impl ComposerSlots {
     pub(crate) fn mount(self, frame: Div, skin: &Skin) -> Div {
         let root = skin.root(Region::Composer);
         let mut frame = root.paint.apply(frame, false).gap(px(root.gap_px() as f32));
+        if let Some(render) = skin.regions.composer {
+            let [attach, visibility, sync] = self.leading;
+            let mut ui = po_ui_templates::native::ComposerUi {
+                inks: self.inks,
+                focused: self.focused,
+                launcher: self.launcher,
+                running: self.running,
+                can_send: self.can_send,
+                attachments: self.visual,
+                editor: Some(self.editor),
+                attach,
+                visibility,
+                sync,
+                picker: self.picker,
+                primary: Some(self.primary),
+            };
+            let content = render(&mut ui);
+            frame = frame
+                .children(ui.attachments)
+                .children(ui.editor)
+                .child(content);
+            let rest = [ui.attach, ui.visibility, ui.sync, ui.picker, ui.primary];
+            if rest.iter().any(Option::is_some) {
+                frame = frame.child(
+                    composer_toolbar()
+                        .flex_wrap()
+                        .children(rest.into_iter().flatten()),
+                );
+            }
+            return frame;
+        }
         let mut editor = Some(self.editor);
         let [mut attach, mut visibility, mut sync] = self.leading;
         let mut picker = self.picker;

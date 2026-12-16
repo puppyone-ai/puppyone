@@ -9,7 +9,7 @@ pub fn components(v: &Visuals, _dark: bool) -> ComponentStyles {
             trailing: v.spacing.group,
             mark: 16.,
             title_gap: v.spacing.control,
-            secondary: false,
+            secondary: true,
             location: Location::Pane,
         },
         sidebar: SidebarStyle {

@@ -431,6 +431,7 @@ impl FilesBrowser {
         }
         if self.skin.layout(Region::Drawer) != skin.layout(Region::Drawer)
             || self.skin.layout(Region::Files) != skin.layout(Region::Files)
+            || self.skin.regions != skin.regions
         {
             self.grid_width = None;
         }
@@ -672,9 +673,12 @@ impl Render for FilesBrowser {
             .when(!self.skin.has_background(Region::Drawer), |d| {
                 d.bg(t.canvas)
             })
-            .when(!self.search_open && root.slot == Slot::Row, |d| {
-                d.flex_row()
-            })
+            .when(
+                !self.search_open
+                    && root.slot == Slot::Row
+                    && self.skin.regions.files_toolbar.is_none(),
+                |d| d.flex_row(),
+            )
             .gap(px(root.gap_px() as f32))
             .on_key_down(cx.listener(|s, e: &KeyDownEvent, window, cx| {
                 if e.keystroke.key == "escape" && s.search_open {

@@ -126,6 +126,7 @@ impl AgentBenchLauncher {
         let visible_cloned = visible.to_vec();
         let cloud_project_owned = cloud_project.map(str::to_owned);
         // The trigger sits beside send, so its menu hangs from its right edge.
+        let model_row = skin.regions.model_row;
         let menu_layout = skin
             .layout(po_ui_templates::surface::Region::SessionMenu)
             .clone();
@@ -154,7 +155,7 @@ impl AgentBenchLauncher {
                         cx,
                     )
                 }) {
-                    Ok(spec) => spec.build(menu, &menu_layout, cx),
+                    Ok(spec) => spec.build_with_rows(menu, &menu_layout, model_row, cx),
                     Err(_) => menu,
                 };
                 div()
@@ -182,6 +183,11 @@ impl AgentBenchLauncher {
         let drop_border = a.accent;
         let drop_surface = theme::mix(a.accent, a.composer_surface, 0.06);
         let slots = crate::features::chat_session::ComposerSlots {
+            inks: crate::features::ui_templates::inks(&t),
+            focused,
+            launcher: true,
+            running: false,
+            can_send,
             visual,
             editor: composer_prompt(has_visual, skin)
                 .debug_selector(|| "launcher-composer-input".into())

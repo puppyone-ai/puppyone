@@ -77,7 +77,8 @@ impl AgentSidebar {
 
         // Custom cards share the ID, rename field and complete click/drag/menu
         // path of the native two-line row, including drag ghosts.
-        let style = if self.card_template().is_some() {
+        let style = if self.card_template().is_some() || self.card_skin.regions.chat_card.is_some()
+        {
             CardRowStyle::TwoLine
         } else {
             style
@@ -331,7 +332,52 @@ impl AgentSidebar {
                 .into_any_element(),
         };
 
-        let mut row = if let Some(root) = self.card_template() {
+        let mut row = if let Some(render) = self.card_skin.regions.chat_card {
+            let height = self.card_stride(self.layout.mode.two_line) - 2.;
+            let title = h_flex()
+                .flex_1()
+                .min_w_0()
+                .items_center()
+                .child(title_el)
+                .children(Self::chat_origin_element(&id, info, ghost, t))
+                .children(Self::teammate_owner_element(&id, info, ghost));
+            let mut ui = po_ui_templates::native::ChatCardUi {
+                inks: crate::features::ui_templates::inks(t),
+                selected: info.shown,
+                draft: info.draft,
+                unread: info.unread,
+                ghost,
+                height,
+                running: matches!(info.mark, Some(Mark::Running)),
+                waiting: matches!(info.mark, Some(Mark::Waiting)),
+                title: Some(title.into_any_element()),
+                mark: Some(
+                    card_mark::inline_agent_glyph(info.agent_icon_key.as_deref(), 16., t)
+                        .into_any_element(),
+                ),
+                status: info.mark.map(|m| {
+                    Self::styled_status_mark(m, &format!("{id}-{ghost}"), STATUS_MARK, None)
+                }),
+                more: (!info.draft && !ghost)
+                    .then(|| self.card_more_action(&id, menu_open, cx).into_any_element()),
+                updated: format_compact_time(info.updated_at_ms),
+            };
+            let custom = render(&mut ui);
+            h_flex()
+                .id(row_id)
+                .group(row_group.clone())
+                .relative()
+                .items_center()
+                .w_full()
+                .h(px(height))
+                .overflow_hidden()
+                .text_color(title_color)
+                .bg(colors.selected_bg.unwrap_or(rest_bg))
+                .cursor(theme::clickable_cursor())
+                .hover(move |s| s.bg(colors.hover.unwrap_or(hover_bg)))
+                .child(custom)
+                .children(ui.title)
+        } else if let Some(root) = self.card_template() {
             use crate::features::ui_templates as parts;
             use po_ui_templates::surface::Slot;
             let selected_ink = colors.selected_title;

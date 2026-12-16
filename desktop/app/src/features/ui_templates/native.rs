@@ -3,12 +3,39 @@
 use super::{Catalog, load};
 use po_ui_templates::{
     bundle::Bundle,
-    native::{Root, Style},
+    native::{Regions, Root, Style},
     ui::Overrides,
 };
 use std::sync::OnceLock;
 
+type RegionBuilder = fn(Regions) -> Regions;
 include!(concat!(env!("OUT_DIR"), "/native_styles.rs"));
+
+#[derive(Debug, Clone)]
+pub(crate) struct RegionViews(std::sync::Arc<Regions>);
+impl Default for RegionViews {
+    fn default() -> Self {
+        static REFERENCE: OnceLock<RegionViews> = OnceLock::new();
+        REFERENCE
+            .get_or_init(|| {
+                Self(std::sync::Arc::new(preset_default::regions(
+                    Regions::default(),
+                )))
+            })
+            .clone()
+    }
+}
+impl std::ops::Deref for RegionViews {
+    type Target = Regions;
+    fn deref(&self) -> &Regions {
+        &self.0
+    }
+}
+impl PartialEq for RegionViews {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
 
 pub(crate) struct Developer {
     pub(super) id: &'static str,
@@ -19,10 +46,13 @@ pub(crate) struct Developer {
 impl Developer {
     pub(crate) fn new<C: po_theme::visuals::IntoComponentStyles + 'static>(
         style: Style<C>,
+        regions: RegionBuilder,
     ) -> Self {
         Self {
             id: style.id,
-            install: Box::new(move |catalog| install(catalog, &style, &Default::default())),
+            install: Box::new(move |catalog| {
+                install_with_regions(catalog, &style, &Default::default(), regions)
+            }),
         }
     }
 }
@@ -69,6 +99,15 @@ fn install<C: po_theme::visuals::IntoComponentStyles>(
     style: &Style<C>,
     previews: &super::distribution::Files,
 ) -> Result<(), String> {
+    install_with_regions(catalog, style, previews, preset_regions(style.id))
+}
+
+fn install_with_regions<C: po_theme::visuals::IntoComponentStyles>(
+    catalog: &mut Catalog,
+    style: &Style<C>,
+    previews: &super::distribution::Files,
+    build: impl FnOnce(Regions) -> Regions,
+) -> Result<(), String> {
     let id = style.id;
     let mut light = style.appearance(false)?;
     let mut dark = style.appearance(true)?;
@@ -114,6 +153,15 @@ fn install<C: po_theme::visuals::IntoComponentStyles>(
         }
         installed.themed = true;
     }
+    let base = RegionViews::default();
+    let mut views_for_style = build((*base).clone());
+    // A sparse registration cannot remove the default window drag/interaction hook.
+    views_for_style.pane_header = views_for_style.pane_header.or(base.pane_header);
+    let regions = RegionViews(std::sync::Arc::new(views_for_style));
+    std::sync::Arc::make_mut(&mut installed.skin).regions = regions.clone();
+    if let Some((_, skin)) = &mut installed.dark {
+        std::sync::Arc::make_mut(skin).regions = regions;
+    }
     for dark in [false, true] {
         installed.appearance(dark).validate_tile()?;
     }
@@ -129,6 +177,16 @@ pub(crate) fn install_native_for_test<C: po_theme::visuals::IntoComponentStyles>
 ) {
     super::global(cx).update(cx, |store, cx| {
         install(&mut store.catalog, style, &Default::default()).unwrap();
+        cx.notify();
+    });
+}
+
+#[cfg(test)]
+pub(crate) fn install_regions_for_test(cx: &mut gpui::App, id: &'static str, views: Regions) {
+    let mut style = Style::new(id, |_| Ok(()));
+    style.visuals = Some(po_theme::visuals::Visuals::for_mode);
+    super::global(cx).update(cx, |store, cx| {
+        install_with_regions(&mut store.catalog, &style, &Default::default(), |_| views).unwrap();
         cx.notify();
     });
 }

@@ -325,6 +325,7 @@ pub(super) fn resolve(
      -> Result<_, String> {
         let reference = super::skin::reference(night);
         let mut skin = super::Skin {
+            dark: night,
             native,
             activity: manifest
                 .activity

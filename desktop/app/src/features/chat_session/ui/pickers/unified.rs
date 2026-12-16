@@ -18,7 +18,7 @@ impl SessionPickers {
         runtime_label: &str,
         icon_key: Option<&str>,
         disabled: bool,
-        layout: po_ui_templates::surface::Layout,
+        skin: std::sync::Arc<crate::features::ui_templates::Skin>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let fallback = if runtime_label.is_empty() {
@@ -78,7 +78,12 @@ impl SessionPickers {
                     installable: Vec::new(),
                     footnote: None,
                 }
-                .build(menu, &layout, cx)
+                .build_with_rows(
+                    menu,
+                    skin.layout(po_ui_templates::surface::Region::SessionMenu),
+                    skin.regions.model_row,
+                    cx,
+                )
             })
             .into_any_element()
     }

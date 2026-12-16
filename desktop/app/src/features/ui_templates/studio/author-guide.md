@@ -26,6 +26,49 @@ pub fn view(ui: &mut Ui) -> impl IntoElement {
 }
 ```
 
+## 用原生 GPUI 只重做一个区域
+
+在当前风格的 `native/` 目录新建一个下表中的 `.rs` 文件。它和根布局 `native.rs` 相互独立，不需要复制 `main.rs`。推荐先看 `../default/native/pane_header.rs`。例如在 `native/pane_header.rs` 移动图标、单独给标题上色，保留系统拖动和原生操作：
+
+```rust
+use po_ui_templates::native::prelude::*;
+
+pub fn view(ui: &mut PaneHeaderUi) -> impl IntoElement {
+    let title = ui.title_view.take().map(|v| v.text_color(ui.inks.secondary));
+    let label = div().flex().flex_1().min_w_0().items_center()
+        .children(title).children(ui.location.take());
+    div().flex().flex_1().min_w_0().h_full().items_center()
+        .children(ui.caption(label))
+        .children(ui.mark_with(ui.inks.muted))
+        .children(ui.actions.take())
+}
+```
+
+文件名（省略 `.rs`）与 `view` 的 `&mut` 参数类型如下。只能在信任并编译的原生风格中使用；不要加载陌生源码。每次绘制得到当前区域的新对象，不要缓存控件。用 `.children(ui.editor.take())` 取走一个控件，第二次取或当前不可用时为 `None`。颜色优先复用 `ui.inks` 中已有的 `primary`、`secondary`、`muted`；`PaneHeaderUi.ink` 还考虑了非活跃窗格和 compact 覆盖。
+
+| 文件 | 参数类型 | 可用内容 |
+|---|---|---|
+| `pane_header` | `PaneHeaderUi` | 已启动窗格的 `title`、`title_view`、`location`、`mark()`、`caption(element)` 和 `actions`；窗口两端和空白页仍由应用维护 |
+| `launcher` | `LauncherUi` | `heading`、`location`、`composer`、`recent`（仅有历史区时）；错误和权限提示留在宿主 |
+| `composer` | `ComposerUi` | `launcher`、`focused`、`running`、`can_send`，附件 `attachments`、编辑器 `editor` 和 `attach`、`visibility`、`sync`、`picker`、`primary` |
+| `sidebar` | `SidebarUi` | `rail`、`computers`、`heading`、`search`、`list`、`account`；保留当前列表策略和拖放 |
+| `machine_header` | `MachineHeaderUi` | `identity`、`new_chat`、`more`、`search` |
+| `computer_tile` | `ComputerTileUi` | `name`、`edge`、`running`、`offline`、`connecting`、`creating`、`selected`、`mark`；不要越出方块 |
+| `chat_card` | `ChatCardUi` | 在 `height` 内组合 `title`、`mark`、`status`、`more` 和 `updated`；标题带改名输入框 |
+| `user_message`、`assistant_message` | `MessageUi` | `identity`、`streaming`、`body`，页脚 `actions` 或拆开的 `copy`、`timestamp`；不读取原文 |
+| `activity` | `ActivityUi` | 步骤头的 `kind`、`status`、`expanded`、`duration_ms`、`icon`、`title`、`subject`、`metadata`；展开和详情留在宿主 |
+| `model_row` | `ModelRowUi` | 仅替换菜单行的文字区，`label`、`provider`、`selected`、`disabled`；选择和键盘导航仍由菜单维护 |
+| `drawer_header` | `DrawerHeaderUi` | `computer`、`files`、`screen`、`drag_area`、`more` |
+| `files_toolbar` | `FilesToolbarUi` | `back`、`forward`、`breadcrumb`、`search`、`switcher`；搜索输入保留原生布局 |
+| `new_machine` | `NewMachineUi` | `booting`、`header`、`hero`、`body` |
+| `terminal` | `TerminalUi` | `title`、`status`、`rows`、`columns`、`grid`、`new_terminal` |
+| `panel` | `PanelUi` | 已声明的非网页面板的 `id`、`content`、`running`、`waiting`、`details` 和可用时的 `new_chat` 回调 |
+| `git`、`history`、`session_history`、`host_tools`、`browser`、`preview`、`screen` | `PageUi` | 用 `ui.take(po_ui_templates::surface::Slot::GitToolbar)` 等获取本页原生挂载点，未取走的挂载点跟在自定义内容后 |
+
+`PageUi` 可取的挂载点：`git` 有 `GitToolbar`、`ChangesViewport`；两个历史页有 `HistoryToolbar`、`HistoryViewport`、`HistoryFooter`；`host_tools` 有 `ComputerName`、`ToolTabs`、`ToolLauncher`、`ToolViewport`；`browser` 有 `Back`、`UrlLabel`、`Reload`、`OpenExternal`、`BrowserViewport`；`preview` 有 `Back`、`Forward`、`Breadcrumb`、`FileName`、`SaveStatus`、`EditorViewport`；`screen` 有 `ScreenViewport`、`ConnectionStatus`、`ControlButton`、`Screenshot`、`ScreenExpand`、`DisplayOptions`、`StatusLed`、`PowerButton`、`Reconnect`。视口请放在 `.flex_1().min_h_0().min_w_0()` 的容器里，给操作区留出空间。
+
+新入口只替换对应区域的构图。已有配色、组件尺寸、原生控件和背景仍可复用；删除该原生文件即回到原有动态或静态布局。不要取出后丢弃编辑器、发送/停止、菜单、视口等必要控件，也不要遮住它们；应用只能补挂尚未取走的控件，不能验证任意 GPUI 代码。用窄窗、分屏、深浅色、键盘和鼠标分别检查。
+
 ## 只改间距、字号或控件外观
 
 在自己的风格目录根部编辑 `visuals.rs`。已有这个文件时直接改对应字段。新建时可以只写下面这个函数，其他值继承应用内置的 Default。

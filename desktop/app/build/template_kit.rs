@@ -43,6 +43,7 @@ pub fn pack() -> io::Result<()> {
     previews.into_inner()?.finish()?;
     let mut modules = String::new();
     let mut list = String::new();
+    let mut regions = String::new();
     for name in &names {
         let dir = root.join("styles").join(name).canonicalize()?;
         let src = super::style_source::generate(&dir, name).map_err(io::Error::other)?;
@@ -51,9 +52,11 @@ pub fn pack() -> io::Result<()> {
             "#[allow(dead_code,unused_imports)] mod {key} {{ {src} }}\n"
         ));
         list.push_str(&format!("{key}::style(),"));
+        regions.push_str(&format!("{name:?}=>{key}::regions,"));
     }
     modules.push_str(&format!(
-        "fn definitions()->Vec<po_ui_templates::native::GroupedStyle>{{vec![{list}]}}"
+        "fn definitions()->Vec<po_ui_templates::native::GroupedStyle>{{vec![{list}]}}\n\
+         fn preset_regions(id:&str)->RegionBuilder{{match id {{{regions} _=>|r|r}}}}"
     ));
     fs::write(
         Path::new(&env::var_os("OUT_DIR").unwrap()).join("native_styles.rs"),

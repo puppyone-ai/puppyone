@@ -297,6 +297,7 @@ impl AgentBench {
                     MouseButton::Left,
                     cx.listener(move |s, _, _, cx| s.activate_group(group, cx)),
                 );
+            let mut native_header = None;
             if started {
                 let (icon, title) = self.pane_identity(tab, cx);
                 let header_color = if let Some(ink) = ink {
@@ -313,57 +314,63 @@ impl AgentBench {
                 // Only the 22px grip itself swaps from the Agent's mark into a
                 // drag handle on hover, so hovering the window title drag strip
                 // or the top-right Computer trigger never disturbs the mark.
-                let mark = agent_mark(icon.as_deref(), header_color, &t, metrics.header_mark);
-                let drag = PaneDrag {
-                    tab,
-                    title: title.clone(),
-                    icon: icon.clone(),
-                    grab: Point::default(),
+                let drag_title = title.clone();
+                let mark_key = icon.clone();
+                let grip = move |header_color| {
+                    let mark =
+                        agent_mark(mark_key.as_deref(), header_color, &t, metrics.header_mark);
+                    let drag = PaneDrag {
+                        tab,
+                        title: drag_title,
+                        icon: mark_key,
+                        grab: Point::default(),
+                    };
+                    let grip_hover = SharedString::from(format!("workbench-pane-grip-{group}"));
+                    let handle = div()
+                        .id(("pane-grip", group))
+                        .group(grip_hover.clone())
+                        .debug_selector(move || format!("workbench-pane-grip-{group}"))
+                        .relative()
+                        .flex_shrink_0()
+                        .size(px(GRIP))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(theme::metric::TOOLBAR_ACTION_RADIUS))
+                        .cursor(CursorStyle::OpenHand)
+                        .hover(|s| s.bg(t.hover))
+                        .tooltip(crate::ui::components::tooltip(crate::localization::t(
+                            "puppytwo.pane.dragToMove",
+                        )))
+                        .child(
+                            div()
+                                .group_hover(grip_hover.clone(), |s| s.invisible())
+                                .child(mark),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .invisible()
+                                .group_hover(grip_hover, |s| s.visible())
+                                .child(
+                                    Icon::new("grip-vertical")
+                                        .with_size(px(PANE_ACTION_ICON))
+                                        .stroke(PANE_ACTION_STROKE)
+                                        .color(header_color),
+                                ),
+                        )
+                        .on_drag(drag, |drag, grab, _, cx| {
+                            cx.new(|_| PaneDrag {
+                                grab,
+                                ..drag.clone()
+                            })
+                        });
+                    handle.into_any_element()
                 };
-                let grip_hover = SharedString::from(format!("workbench-pane-grip-{group}"));
-                let handle = div()
-                    .id(("pane-grip", group))
-                    .group(grip_hover.clone())
-                    .debug_selector(move || format!("workbench-pane-grip-{group}"))
-                    .relative()
-                    .flex_shrink_0()
-                    .size(px(GRIP))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(theme::metric::TOOLBAR_ACTION_RADIUS))
-                    .cursor(CursorStyle::OpenHand)
-                    .hover(|s| s.bg(t.hover))
-                    .tooltip(crate::ui::components::tooltip(crate::localization::t(
-                        "puppytwo.pane.dragToMove",
-                    )))
-                    .child(
-                        div()
-                            .group_hover(grip_hover.clone(), |s| s.invisible())
-                            .child(mark),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .invisible()
-                            .group_hover(grip_hover, |s| s.visible())
-                            .child(
-                                Icon::new("grip-vertical")
-                                    .with_size(px(PANE_ACTION_ICON))
-                                    .stroke(PANE_ACTION_STROKE)
-                                    .color(header_color),
-                            ),
-                    )
-                    .on_drag(drag, |drag, grab, _, cx| {
-                        cx.new(|_| PaneDrag {
-                            grab,
-                            ..drag.clone()
-                        })
-                    });
                 // The chat's own type size: the name reads as the chat's line.
                 let name_text = if compact && !is_terminal {
                     icon.as_deref()
@@ -383,7 +390,7 @@ impl AgentBench {
                     .truncate()
                     .text_size(px(theme::ty().left.content))
                     .text_color(header_color)
-                    .child(name_text);
+                    .child(name_text.clone());
                 let location = location.map(|place| {
                     // A narrow pane can fit a machine name, but not a string of
                     // individually ellipsized path segments. Keep a single label.
@@ -414,42 +421,44 @@ impl AgentBench {
                         )
                         .child(div().min_w_0().truncate().child(label))
                 });
-                pane_bar = pane_bar
-                    .child(div().pl(px(visuals::spacing().mark)).child(handle))
-                    .child(
-                        title_bar
-                            .debug_selector(move || format!("workbench-pane-name-{group}"))
-                            .flex()
-                            .flex_1()
-                            .min_w_0()
-                            .items_center()
-                            .pl(px(metrics.header_title_gap))
-                            .child(
-                                h_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .h_full()
-                                    .items_center()
-                                    .on_mouse_down(
-                                        MouseButton::Right,
-                                        cx.listener(
-                                            move |s, event: &MouseDownEvent, window, cx| {
-                                                cx.stop_propagation();
-                                                s.open_context_menu(
-                                                    super::menus::ContextMenu::Tab {
-                                                        tab,
-                                                        at: event.position,
-                                                        previous_focus: window.focused(cx),
-                                                    },
-                                                    cx,
-                                                );
-                                            },
-                                        ),
-                                    )
-                                    .child(name)
-                                    .children(location),
-                            ),
+                let caption = title_bar
+                    .debug_selector(move || format!("workbench-pane-name-{group}"))
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |s, event: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            s.open_context_menu(
+                                super::menus::ContextMenu::Tab {
+                                    tab,
+                                    at: event.position,
+                                    previous_focus: window.focused(cx),
+                                },
+                                cx,
+                            );
+                        }),
                     );
+                native_header = Some(po_ui_templates::native::PaneHeaderUi {
+                    inks: crate::features::ui_templates::inks(&t),
+                    ink: header_color,
+                    active: active || panes <= 1,
+                    terminal: is_terminal,
+                    compact,
+                    width: content_size.0,
+                    height: metrics.header_height,
+                    gap: metrics.header_title_gap,
+                    control_gap: visuals::spacing().micro,
+                    mark_inset: visuals::spacing().mark,
+                    title: name_text,
+                    title_view: Some(name),
+                    location,
+                    grip: Some(Box::new(grip)),
+                    caption: Some(caption),
+                    actions: None,
+                });
             } else {
                 pane_bar = pane_bar.child(
                     title_bar
@@ -463,9 +472,9 @@ impl AgentBench {
                 _ => false,
             };
             // An ended terminal offers to start again.
-            if restartable {
+            let restart = if restartable {
                 has_pane_actions = true;
-                pane_bar = pane_bar.child(
+                Some(
                     IconButton::new(
                         ("pane-restart", group),
                         Icon::new("rotate-ccw")
@@ -483,8 +492,10 @@ impl AgentBench {
                         };
                         item.restart(cx);
                     })),
-                );
-            }
+                )
+            } else {
+                None
+            };
             // A new chat not sent offers only its launcher's own action
             // (Switch to terminal); standalone empty chats show no pane chrome
             // (`split` / `close`) in the header.
@@ -575,7 +586,27 @@ impl AgentBench {
                         ));
                     }
                 }
-                pane_bar = pane_bar.child(actions);
+                let mut ui = native_header.expect("started pane has a header");
+                ui.actions = Some(
+                    h_flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(ui.control_gap))
+                        .children(restart)
+                        .child(actions)
+                        .into_any_element(),
+                );
+                let render = skin
+                    .regions
+                    .pane_header
+                    .expect("Default supplies the pane header");
+                let custom = render(&mut ui);
+                // If omitted, retain the drag handles and the bound action group.
+                pane_bar = pane_bar
+                    .children(ui.mark())
+                    .child(custom)
+                    .children(ui.caption.take())
+                    .children(ui.actions.take());
             }
             bar = bar.child(pane_bar);
         } else if window_top {

@@ -117,21 +117,32 @@ impl NewCloudMachine {
                         MouseButton::Left,
                         cx.listener(|s, _, window, cx| s.finish_edit_name(window, cx)),
                     )
-                    .child(
-                        part(Slot::MachineHeader)
+                    .map(|frame| {
+                        let header = part(Slot::MachineHeader)
                             .apply(div().w_full(), false)
-                            .child(header),
-                    )
-                    .child(
-                        part(Slot::MachineHero)
+                            .child(header);
+                        let hero = part(Slot::MachineHero)
                             .apply(div().w_full(), false)
-                            .child(hero),
-                    )
-                    .child(
-                        part(Slot::MachineBody)
+                            .child(hero);
+                        let body = part(Slot::MachineBody)
                             .apply(div().w_full(), false)
-                            .child(body),
-                    ),
+                            .child(body);
+                        if let Some(render) = skin.regions.new_machine {
+                            let mut ui = po_ui_templates::native::NewMachineUi {
+                                inks: crate::features::ui_templates::inks(&t),
+                                booting,
+                                header: Some(header.into_any_element()),
+                                hero: Some(hero.into_any_element()),
+                                body: Some(body.into_any_element()),
+                            };
+                            frame
+                                .child(render(&mut ui))
+                                .children(ui.header)
+                                .children(ui.body)
+                        } else {
+                            frame.child(header).child(hero).child(body)
+                        }
+                    }),
             );
         let surface = node.paint.apply(surface, false);
 

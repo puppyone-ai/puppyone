@@ -46,6 +46,7 @@ pub enum HistoryBrowserEvent {
 
 pub struct HistoryBrowser {
     layout: Layout,
+    regions: crate::features::ui_templates::RegionViews,
     source: Rc<dyn ConversationHistorySource>,
     /// Discovery has the user's permission (`historyDiscoveryEnabled`).
     enabled: bool,
@@ -95,6 +96,7 @@ impl HistoryBrowser {
         })
         .detach();
         let mut browser = Self {
+            regions: Default::default(),
             layout: crate::features::ui_templates::official()
                 .layout(Region::SessionHistory)
                 .clone(),
@@ -115,8 +117,14 @@ impl HistoryBrowser {
         }
         browser
     }
-    pub(crate) fn update_layout(&mut self, layout: &Layout, cx: &mut Context<Self>) {
-        if &self.layout != layout {
+    pub(crate) fn update_layout(
+        &mut self,
+        skin: &crate::features::ui_templates::Skin,
+        cx: &mut Context<Self>,
+    ) {
+        let layout = skin.layout(Region::SessionHistory);
+        if &self.layout != layout || self.regions != skin.regions {
+            self.regions = skin.regions.clone();
             self.layout = layout.clone();
             cx.notify();
         }

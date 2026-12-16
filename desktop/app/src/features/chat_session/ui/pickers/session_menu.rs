@@ -449,7 +449,13 @@ impl SessionMenu {
     /// Fills `menu` (already wired to its popover's dismissal): the Agent rail
     /// as its leading column, the flat model list as its rows, and the reasoning
     /// bar of the chosen model as its footer.
-    pub fn build(self, menu: Menu, layout: &Layout, cx: &mut App) -> Menu {
+    pub fn build_with_rows(
+        self,
+        menu: Menu,
+        layout: &Layout,
+        row: Option<po_ui_templates::native::RenderRegion<po_ui_templates::native::ModelRowUi>>,
+        cx: &mut App,
+    ) -> Menu {
         let pal = cx.palette();
         let prefix = self.prefix;
         let root = &layout.root;
@@ -521,7 +527,17 @@ impl SessionMenu {
             Some(control) => {
                 for (index, option) in control.options.iter().enumerate() {
                     let chosen = control.value.as_deref() == Some(option.value.as_str());
-                    menu = menu.item(self.model_row(index, option, chosen, cx));
+                    let mut item = self.model_row(index, option, chosen, cx);
+                    if let Some(render) = row {
+                        item = item.label_view(render(&mut po_ui_templates::native::ModelRowUi {
+                            inks: crate::features::ui_templates::inks(&pal),
+                            label: clean_model_label(&option.label).into(),
+                            provider: option.provider.clone().map(Into::into),
+                            selected: chosen,
+                            disabled: self.disabled,
+                        }));
+                    }
+                    menu = menu.item(item);
                 }
                 if let Some(note) = self.footnote.clone() {
                     menu = menu.child_element(render_footnote(prefix, note, cx));

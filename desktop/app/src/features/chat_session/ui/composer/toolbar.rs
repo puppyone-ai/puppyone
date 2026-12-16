@@ -161,9 +161,7 @@ impl ComposerView {
                     &runtime,
                     icon_key.as_deref(),
                     disabled,
-                    self.skin
-                        .layout(po_ui_templates::surface::Region::SessionMenu)
-                        .clone(),
+                    self.skin.clone(),
                     cx,
                 )
             });

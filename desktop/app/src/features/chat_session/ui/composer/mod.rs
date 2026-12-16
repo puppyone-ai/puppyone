@@ -585,6 +585,14 @@ impl ComposerView {
         let has_visual = visual.is_some();
         let commands = self.render_commands(cx);
         let slots = ComposerSlots {
+            inks: crate::features::ui_templates::inks(&t_),
+            focused,
+            launcher: false,
+            running: view.running,
+            can_send: view.submittable
+                && !view.composer_disabled
+                && !view.running
+                && !view.submitting,
             visual,
             editor: composer_prompt(has_visual, &self.skin)
                 .when(self.skin.compact_composer(), |d| d.px_0())

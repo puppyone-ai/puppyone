@@ -12,6 +12,11 @@ fn twelve_native_styles_reuse_the_host_without_a_worker() {
         for dark in [false, true] {
             let skin = b.appearance(dark);
             assert!(skin.program.is_none(), "{id}");
+            assert!(skin.regions.pane_header.is_some(), "{id}: missing Default caption");
+            assert_eq!(skin.dark, dark);
+            if id == "default" {
+                assert!(skin.resolve_pane_header().header_secondary);
+            }
             assert_eq!(
                 skin.layouts.keys().collect::<Vec<_>>(),
                 default.templates.keys().collect::<Vec<_>>(),
@@ -38,6 +43,77 @@ fn twelve_native_styles_reuse_the_host_without_a_worker() {
         }
     }
 }
+#[gpui::test]
+fn native_page_mounts_are_single_owner_and_keep_unused_controls(cx: &mut gpui::TestAppContext) {
+    use gpui::{div, prelude::*};
+    use po_ui_templates::surface::{Region, Slot};
+    use std::sync::Arc;
+    let mut c = Catalog::default();
+    let style = Style::new("pages", |_| Ok(()));
+    install_with_regions(&mut c, &style, &Default::default(), |mut regions| {
+        regions.git = Some(|ui| {
+            assert_eq!(ui.region, Region::Git);
+            let body = ui.take(Slot::ChangesViewport).unwrap();
+            assert!(ui.take(Slot::ChangesViewport).is_none());
+            let name = if ui.dark { "night-git" } else { "day-git" };
+            div()
+                .debug_selector(move || name.into())
+                .child(body)
+                .into_any_element()
+        });
+        regions
+    })
+    .unwrap();
+    for dark in [false, true] {
+        let skin = c.bundles["pages"].appearance(dark).clone();
+        assert!(
+            skin.native.is_none(),
+            "a local override must not replace the root"
+        );
+        assert!(skin.custom(Region::Git).is_some());
+        assert!(skin.custom(Region::Browser).is_none());
+        assert!(skin.regions.pane_header.is_some());
+        assert!(super::super::official().regions.git.is_none());
+        struct Page(Arc<super::super::Skin>);
+        impl gpui::Render for Page {
+            fn render(
+                &mut self,
+                _: &mut gpui::Window,
+                _: &mut gpui::Context<Self>,
+            ) -> impl IntoElement {
+                self.0.page(
+                    Region::Git,
+                    [
+                        (
+                            Slot::GitToolbar,
+                            div()
+                                .debug_selector(|| "native-git-tools".into())
+                                .h(gpui::px(22.))
+                                .into_any_element(),
+                        ),
+                        (
+                            Slot::ChangesViewport,
+                            div()
+                                .debug_selector(|| "native-git-list".into())
+                                .h(gpui::px(44.))
+                                .into_any_element(),
+                        ),
+                    ],
+                )
+            }
+        }
+        let (_, w) = cx.add_window_view(|_, _| Page(skin));
+        w.update(|win, cx| win.draw(cx).clear(cx));
+        let body = w.debug_bounds("native-git-list").unwrap();
+        assert_eq!(body.size.height, gpui::px(44.));
+        assert!(
+            w.debug_bounds(if dark { "night-git" } else { "day-git" })
+                .is_some()
+        );
+        assert!(w.debug_bounds("native-git-tools").unwrap().top() >= body.bottom());
+    }
+}
+
 #[test]
 fn one_rust_file_inherits_real_default_and_handles_zero_radius() {
     use gpui_kit::{Styled, px};

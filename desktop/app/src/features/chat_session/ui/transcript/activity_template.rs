@@ -20,7 +20,7 @@ use gpui::{prelude::*, *};
 use gpui_kit::component::Sizable as _;
 use po_ui_templates::ui::{ActivityKind, ActivityPart, ActivityStatus, Kind, View as Layout};
 
-fn kind(shell: &ActivityShell) -> ActivityKind {
+pub(super) fn kind(shell: &ActivityShell) -> ActivityKind {
     match shell.icon {
         StepIcon::Brain => ActivityKind::Thinking,
         StepIcon::Glyph { kind, .. } => match kind {
@@ -43,7 +43,7 @@ fn status(value: &str) -> ActivityStatus {
         _ => ActivityStatus::Other,
     }
 }
-fn step_status(shell: &ActivityShell) -> ActivityStatus {
+pub(super) fn step_status(shell: &ActivityShell) -> ActivityStatus {
     let state = status(&shell.status);
     if matches!(&shell.detail, ShellDetail::Command(cmd) if cmd.failed && !cmd.running)
         && !matches!(state, ActivityStatus::Stopped)
