@@ -125,24 +125,7 @@ pub(in crate::app) enum AgentSidebarEvent {
 }
 impl EventEmitter<AgentSidebarEvent> for AgentSidebar {}
 
-/// Use the target machine's hardware mark consistently across surfaces.
-pub(in crate::app) fn peer_identity(platform: &str, name: &str) -> ComputerIdentity {
-    use crate::ui::components::ComputerShape;
-    let mut identity = ComputerIdentity::local_default();
-    identity.name = Some(name.to_owned());
-    match platform {
-        "win32" | "windows" => {
-            identity.shape = ComputerShape::ThinkPad;
-            identity.color = visuals::marks().windows_rgb;
-        }
-        "linux" => {
-            identity.shape = ComputerShape::IMacG4;
-            identity.color = visuals::marks().linux_rgb;
-        }
-        _ => {}
-    }
-    identity
-}
+pub(in crate::app) use crate::ui::components::peer_identity;
 
 /// A computer heads its chats as an avatar heads a run of messages: its
 /// mark is the largest in the list and stands once in a column of its own,

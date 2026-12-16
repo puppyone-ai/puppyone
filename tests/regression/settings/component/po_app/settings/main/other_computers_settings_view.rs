@@ -137,7 +137,7 @@ fn this_computer_and_the_others_read_as_the_host_and_the_catalog_say() {
     assert!(!f.said("Sharing from") && !f.said("Homepage"));
     assert!(f.said("Loading"));
     assert!(f.cx.debug_bounds("sharing-pause").is_none());
-    assert!(!f.said("Continue sharing at login"));
+    assert!(!f.said("Allow access at login"));
     // Only this computer: no others yet.
     f.catalog(
         serde_json::json!([device(THIS, "MacBook Pro", true, serde_json::json!([]))]),
@@ -289,11 +289,82 @@ fn remote_status_and_permissions_describe_the_machine_without_opening_it() {
     remote["platform"] = "win32".into();
     f.catalog(serde_json::json!([remote]), THIS);
     assert!(f.said("Online") && f.said("CNM"));
-    assert!(f.said("Windows · 2 shared folders · Can edit (1) · Agent (1)"));
+    assert!(f.said("Windows · 2 shared folders") && f.said("Can edit (1) · Agent (1)"));
     assert!(!f.said("Terminal") && !f.said("Notes") && !f.said("Last online"));
     remote["state"] = "paused".into();
     f.text.0.lock().unwrap().clear();
     f.catalog(serde_json::json!([remote]), THIS);
     assert!(f.said("Paused"));
     assert!(!f.said("Can edit") && !f.said("Online"));
+}
+
+#[test]
+fn home_scope_stays_with_its_folder_and_switches_align_above_the_peer_list() {
+    let mut f = Fixture::mount(true);
+    let home_id = "aa000000-1111-4444-8888-000000000001";
+    let work_id = "aa000000-1111-4444-8888-000000000002";
+    let folders = serde_json::json!([
+        {"id":work_id, "name":"Work", "state":"active", "capabilities":["folder.read"]},
+        {"id":home_id, "name":"Home", "is_home":true, "state":"active",
+         "capabilities":["folder.read","folder.write","folder.agent"]}
+    ]);
+    f.catalog(
+        serde_json::json!([
+            device(THIS, "STEVE", true, folders),
+            device(OFFICE, "CNM", true, serde_json::json!([]))
+        ]),
+        THIS,
+    );
+    let mut home = SharedFolder {
+        folder_id: home_id.into(),
+        name: "Home".into(),
+        writable: true,
+        ..Default::default()
+    };
+    home.execution.agent = true;
+    f.sharing(Some(HostStatus {
+        state: "online".into(),
+        device_id: Some(THIS.into()),
+        screen_mode: Some("off".into()),
+        folders: vec![
+            SharedFolder {
+                folder_id: work_id.into(),
+                name: "Work".into(),
+                ..Default::default()
+            },
+            home,
+        ],
+        ..Default::default()
+    }));
+    let local = f.cx.debug_bounds("computer-this-computer").unwrap();
+    let work =
+        f.cx.debug_bounds("shared-folder-aa000000-1111-4444-8888-000000000002")
+            .unwrap();
+    let home =
+        f.cx.debug_bounds("shared-folder-aa000000-1111-4444-8888-000000000001")
+            .unwrap();
+    let view =
+        f.cx.debug_bounds("switch:Allow screen viewing:off")
+            .unwrap();
+    let control =
+        f.cx.debug_bounds("switch:Allow keyboard and mouse control:off")
+            .unwrap();
+    let peer =
+        f.cx.debug_bounds("computer-dddddddd-dddd-4ddd-8ddd-dddddddddddd")
+            .unwrap();
+    assert!(
+        f.said("run agents as you") && f.said("Can edit · Agent"),
+        "{:?}",
+        f.text.0.lock().unwrap()
+    );
+    assert!(home.size.height > work.size.height);
+    assert!(local.bottom() <= work.top() && work.bottom() <= home.top());
+    assert!(
+        home.bottom() <= view.top()
+            && view.bottom() <= control.top()
+            && control.bottom() < peer.top()
+    );
+    assert_eq!(view.center().x, control.center().x);
+    assert_eq!(local.left(), peer.left());
+    assert_eq!(local.right(), peer.right());
 }
