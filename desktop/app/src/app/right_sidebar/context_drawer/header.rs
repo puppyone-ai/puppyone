@@ -259,6 +259,7 @@ impl ContextDrawer {
         let can_install_screen =
             hosted && self.context.cloud_screen.read(cx).can_install_screen(cx);
         let installing_screen = hosted && self.context.cloud_screen.read(cx).is_installing_screen();
+        let show_hidden_files = self.preferences.read(cx).state.files.show_hidden_files;
         let host = cx.weak_entity();
         let history_title = history_label.clone();
         let actions_menu = PopoverMenu::new("inspector-computer-more-menu")
@@ -318,6 +319,21 @@ impl ContextDrawer {
                             }),
                     );
                 }
+                menu = menu.item({
+                    let host = host.clone();
+                    MenuItem::new(tr("settings.files.showHidden"))
+                        .selector("inspector-menu-show-hidden")
+                        .icon("eye")
+                        .checked(show_hidden_files)
+                        .on_click(move |_, cx| {
+                            let _ = host.update(cx, |s, cx| {
+                                s.actions_menu_open = false;
+                                s.preferences.update(cx, |p, cx| {
+                                    p.change(|p| p.files.show_hidden_files = !show_hidden_files, cx)
+                                });
+                            });
+                        })
+                });
                 menu = menu.separator();
                 let open_history = {
                     let host = host.clone();
@@ -425,7 +441,8 @@ impl ContextDrawer {
             });
 
         let mut body = Some(body);
-        if root.find(Slot::DrawerHeader).is_none() {
+        let render = self.files_browser.read(cx).skin.regions.drawer_header;
+        if render.is_none() && root.find(Slot::DrawerHeader).is_none() {
             let mut files = Some(files_tab.into_any_element());
             let mut screen = screen_tab.map(IntoElement::into_any_element);
             let mut more = Some(actions_menu.into_any_element());
@@ -519,7 +536,36 @@ impl ContextDrawer {
             .h(px(INSPECTOR_HEADER_HEIGHT))
             .flex_shrink_0()
             .items_center()
-            .border_color(t.divider)
+            .border_color(t.divider);
+        if let Some(render) = render {
+            let mut ui = po_ui_templates::native::DrawerHeaderUi {
+                inks: parts::inks(&t),
+                running: computer.running,
+                files_selected,
+                screen_selected,
+                computer: Some(computer_chip.into_any_element()),
+                files: Some(files_tab.into_any_element()),
+                screen: screen_tab.map(IntoElement::into_any_element),
+                more: Some(actions_menu.into_any_element()),
+                drag_area: Some(spacer),
+            };
+            let content = render(&mut ui);
+            let header = header
+                .child(content)
+                .children(ui.files)
+                .children(ui.screen)
+                .children(ui.drag_area)
+                .children(ui.more);
+            return vec![
+                header.into_any_element(),
+                parts::viewport(
+                    root.find(Slot::ActiveSurface)
+                        .expect("validated drawer viewport"),
+                    body.take().unwrap(),
+                ),
+            ];
+        }
+        let header = header
             .child(computer_chip)
             .child(
                 h_flex()

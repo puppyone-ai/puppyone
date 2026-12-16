@@ -1825,7 +1825,43 @@ impl Render for AgentSidebar {
             ));
 
         let mut list_slot = Some(scroll_frame.into_any_element());
-        let body = self.render_template_node(&self.view.layout, &mut list_slot, &t, cx);
+        let body = if let Some(render) = self.card_skin.regions.sidebar {
+            use po_ui_templates::sidebar::Kind;
+            let rail = self.layout.mode.rail;
+            let computers = if rail {
+                Some(self.render_computer_rail(&t, cx))
+            } else if self.view.layout.contains(Kind::ComputerGrid) {
+                Some(self.render_computer_grid(&t, px(self.view.layout.gap_px as f32), cx))
+            } else {
+                None
+            };
+            let heading = self.view.machine_header.as_ref().map_or_else(
+                || self.render_new_chat_row(&t, cx),
+                |header| self.render_rail_list_header(&t, header, cx),
+            );
+            let mut ui = po_ui_templates::native::SidebarUi {
+                inks: crate::features::ui_templates::inks(&t),
+                rail,
+                computers,
+                heading: Some(heading),
+                search: self.search_open.then(|| self.render_search(&t, cx)),
+                list: list_slot.take(),
+                account: Some(self.render_account_footer(&t, cx)),
+            };
+            let custom = render(&mut ui);
+            Some(
+                v_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .children(ui.search)
+                    .child(custom)
+                    .children(ui.list)
+                    .children(ui.account)
+                    .into_any_element(),
+            )
+        } else {
+            self.render_template_node(&self.view.layout, &mut list_slot, &t, cx)
+        };
 
         v_flex()
             .id("agent-sidebar")

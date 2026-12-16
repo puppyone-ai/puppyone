@@ -28,8 +28,17 @@ mod native;
 #[cfg(feature = "native-ui-sdk")]
 pub(crate) use native::Developer;
 #[cfg(test)]
-pub(crate) use native::install_native_for_test;
-pub(crate) use native::{DEVELOPER, reject as reject_developer_style};
+pub(crate) use native::{install_native_for_test, install_regions_for_test};
+
+pub(crate) fn inks(t: &crate::theme::Theme) -> po_ui_templates::native::Inks {
+    po_ui_templates::native::Inks {
+        dark: t.dark,
+        primary: t.text,
+        secondary: t.sidebar_text,
+        muted: t.muted,
+    }
+}
+pub(crate) use native::{DEVELOPER, RegionViews, reject as reject_developer_style};
 pub(crate) fn developer_mode() -> bool {
     DEVELOPER.get().is_some()
 }

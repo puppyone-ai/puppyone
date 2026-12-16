@@ -17,6 +17,8 @@ pub(crate) struct Program {
 pub struct Skin {
     pub(crate) visuals: po_theme::visuals::ResolvedVisuals,
     pub(crate) native: Option<super::native::Functions>,
+    pub(crate) regions: super::native::RegionViews,
+    pub(crate) dark: bool,
     #[cfg(test)]
     pub(crate) program: Option<Arc<Program>>,
     pub(crate) scene: Option<Arc<po_ui_templates::ui::Scene>>,
@@ -57,6 +59,7 @@ pub(super) fn reference(dark: bool) -> Arc<Skin> {
         let b = super::native::default_bundle_for(dark).expect("compiled Default");
         Arc::new(Skin {
             visuals: po_theme::visuals::ResolvedVisuals::for_mode(dark),
+            dark,
             layouts: b.templates,
             activity: b.activity.map(Arc::new),
             ..Default::default()
@@ -205,10 +208,25 @@ impl Skin {
         &self.layout(r).root
     }
 
+    fn page_view(
+        &self,
+        region: Region,
+    ) -> Option<po_ui_templates::native::RenderRegion<po_ui_templates::native::PageUi>> {
+        match region {
+            Region::Git => self.regions.git,
+            Region::History => self.regions.history,
+            Region::HostTools => self.regions.host_tools,
+            Region::Browser => self.regions.browser,
+            Region::Screen => self.regions.screen,
+            Region::Preview => self.regions.preview,
+            _ => None,
+        }
+    }
+
     /// More specialized native layouts can opt into their existing grouped view.
     pub fn custom(&self, region: Region) -> Option<&Node> {
         let root = self.root(region);
-        root.find(Slot::NativeBody).is_none().then_some(root)
+        (self.page_view(region).is_some() || root.find(Slot::NativeBody).is_none()).then_some(root)
     }
     pub fn page(
         &self,
@@ -216,6 +234,20 @@ impl Skin {
         elements: impl IntoIterator<Item = (Slot, AnyElement)>,
     ) -> Div {
         let root = self.root(region);
+        if let Some(render) = self.page_view(region) {
+            let mut ui = po_ui_templates::native::PageUi::new(region, self.dark, elements);
+            return div()
+                .relative()
+                .size_full()
+                .flex()
+                .flex_col()
+                .min_w_0()
+                .min_h_0()
+                .overflow_hidden()
+                .children(self.page_background(region))
+                .child(render(&mut ui))
+                .children(ui.remaining());
+        }
         let frame = div()
             .relative()
             .flex()

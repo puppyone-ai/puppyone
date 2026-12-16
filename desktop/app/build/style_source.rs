@@ -10,6 +10,7 @@ pub fn generate(dir: &Path, id: &str) -> Result<String, String> {
     let mut modules = String::new();
     let mut build = String::new();
     let mut live = String::new();
+    let mut regions = String::new();
     let mut board = String::new();
     let mut init = String::new();
     let mut next = 0usize;
@@ -42,6 +43,17 @@ pub fn generate(dir: &Path, id: &str) -> Result<String, String> {
                 continue;
             }
             let (area, file) = name.rsplit_once('/').unwrap_or(("", &name));
+            if area == "native" {
+                // Insert only identifiers. Unknown fields fail compilation against Regions.
+                let field = file.strip_suffix(".rs").unwrap();
+                if field.is_empty() || !field.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') {
+                    return Err(format!("Invalid native region name: {name}"));
+                }
+                next += 1;
+                modules.push_str(&format!("#[path={path:?}] mod part_{next};\n"));
+                regions.push_str(&format!("r.{field}=Some(|ui| gpui_kit::IntoElement::into_any_element(part_{next}::view(ui)));\n"));
+                continue;
+            }
             if !areas::AREAS.contains(&area)
                 && !matches!(
                     file,
@@ -105,6 +117,11 @@ pub fn generate(dir: &Path, id: &str) -> Result<String, String> {
     }
     Ok(format!(
         r#"{modules}
+    #[allow(unused_mut)]
+    pub fn regions(mut r:po_ui_templates::native::Regions)->po_ui_templates::native::Regions {{
+        {regions}
+        r
+    }}
     pub fn style()->po_ui_templates::native::GroupedStyle {{
         #[allow(unused_mut)]
         let mut s=po_ui_templates::native::GroupedStyle::with_component_type({id:?}, |b| {{

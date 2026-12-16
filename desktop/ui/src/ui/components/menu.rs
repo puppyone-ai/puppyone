@@ -142,6 +142,7 @@ pub struct MenuItem {
     /// The row's test selector when `menu-item:{label}` is ambiguous.
     selector: Option<SharedString>,
     label: SharedString,
+    label_view: Option<AnyElement>,
     icon: Option<Icon>,
     glyph: Option<AnyElement>,
     detail: Option<SharedString>,
@@ -178,6 +179,7 @@ impl MenuItem {
             id: None,
             selector: None,
             label: label.into(),
+            label_view: None,
             icon: None,
             glyph: None,
             detail: None,
@@ -249,6 +251,11 @@ impl MenuItem {
         self
     }
     /// Any other glyph: a file icon, a brand mark.
+    /// Replaces the visible label only; keyboard navigation and the accessible name stay native.
+    pub fn label_view(mut self, view: AnyElement) -> Self {
+        self.label_view = Some(view);
+        self
+    }
     pub fn icon_element(mut self, element: impl IntoElement) -> Self {
         self.glyph = Some(element.into_any_element());
         self
@@ -1018,7 +1025,10 @@ fn row(
                         .min_w_0()
                         .truncate()
                         .font_weight(s.label_weight)
-                        .child(item.label),
+                        .child(
+                            item.label_view
+                                .unwrap_or_else(|| item.label.into_any_element()),
+                        ),
                 )
                 .children(item.detail.map(|detail| {
                     div()

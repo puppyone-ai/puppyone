@@ -219,14 +219,10 @@ pub(super) fn attach_cloud_picker(
                 })
                 .trigger(trigger)
                 .content(move |dismiss, _, cx| {
-                    let layout = menu_host
+                    let skin = menu_host
                         .upgrade()
-                        .map(|host| host.read(cx).session_menu_layout())
-                        .unwrap_or_else(|| {
-                            crate::features::ui_templates::official()
-                                .layout(po_ui_templates::surface::Region::SessionMenu)
-                                .clone()
-                        });
+                        .map(|host| host.read(cx).session_menu_skin())
+                        .unwrap_or_else(crate::features::ui_templates::official);
                     let menu = Menu::new("cloud-chat-agent-menu")
                         .on_dismiss(move |window, cx| dismiss(window, cx));
                     let spec = if let Some((agent, model)) = pinned_choice.clone() {
@@ -264,7 +260,12 @@ pub(super) fn attach_cloud_picker(
                     };
                     div()
                         .debug_selector(|| "cloud-chat-agent-popover".into())
-                        .child(spec.build(menu, &layout, cx))
+                        .child(spec.build_with_rows(
+                            menu,
+                            skin.layout(po_ui_templates::surface::Region::SessionMenu),
+                            skin.regions.model_row,
+                            cx,
+                        ))
                 })
                 .into_any_element()
         })),

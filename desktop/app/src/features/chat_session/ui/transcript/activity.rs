@@ -114,7 +114,40 @@ impl TranscriptModel {
         let root = self.skin.root(Region::Activity);
         let custom = root.find(Slot::ActivityTitle).is_some();
         let template = super::activity_template::layout(&self.skin, shell);
-        let line = if let Some(view) = template {
+        let line = if let Some(render) = self.skin.regions.activity {
+            use super::activity_template::{kind, step_status};
+            let mut ui = po_ui_templates::native::ActivityUi {
+                inks: parts::inks(&palette),
+                kind: kind(shell),
+                status: step_status(shell),
+                expanded: step_open,
+                expandable: has_detail,
+                duration_ms: part
+                    .duration_ms
+                    .or_else(|| part.detail.view().finite("durationMs"))
+                    .filter(|v| v.is_finite() && *v >= 0.),
+                icon: Some(step_icon(format!("step-{key}"), shell.icon, &a)),
+                title: Some(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .child(shell.title.clone())
+                        .into_any_element(),
+                ),
+                subject: shell.subject.as_ref().map(|s| subject_element(s, &a)),
+                metadata: shell
+                    .metadata
+                    .as_ref()
+                    .and_then(|m| metadata_element(m, &a)),
+            };
+            v_flex()
+                .id(SharedString::from(format!("tool-step-{key}")))
+                .w_full()
+                .min_w_0()
+                .min_h(px(visuals::tools().step_line))
+                .when(has_detail, |d| d.cursor(theme::clickable_cursor()))
+                .child(render(&mut ui))
+        } else if let Some(view) = template {
             v_flex()
                 .id(SharedString::from(format!("tool-step-{key}")))
                 .w_full()

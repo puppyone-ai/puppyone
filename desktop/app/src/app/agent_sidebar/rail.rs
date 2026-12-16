@@ -122,7 +122,7 @@ impl AgentSidebar {
                         div()
                             .opacity(0.48)
                             .group_hover(tile_group, |s| s.opacity(0.78))
-                            .child(mark),
+                            .child(self.tile_content(m, false, tile.edge, mark, t)),
                     )
                     .child(
                         div()
@@ -158,7 +158,7 @@ impl AgentSidebar {
                 format!("agent-sidebar-rail-machine-{}", m.key),
                 selected,
                 tip,
-                mark,
+                self.tile_content(m, selected, tile.edge, mark, t),
                 led.map(|led| {
                     Self::tile_led_disc(led, &format!("rail-{}", m.key), t, cx.reduce_motion())
                 }),
@@ -252,6 +252,38 @@ impl AgentSidebar {
                     .color(t.ink_tertiary())
                     .group_hover_color(group, t.text),
             )
+    }
+
+    fn tile_content(
+        &self,
+        m: &MachineDescriptor,
+        selected: bool,
+        edge: f32,
+        mark: AnyElement,
+        t: &Theme,
+    ) -> AnyElement {
+        let Some(render) = self.card_skin.regions.computer_tile else {
+            return mark;
+        };
+        let mut ui = po_ui_templates::native::ComputerTileUi {
+            inks: crate::features::ui_templates::inks(t),
+            name: m.display_name.clone(),
+            selected,
+            creating: m.creating,
+            connecting: m.connecting,
+            offline: m.remote_online == Some(false),
+            running: m.working(),
+            edge,
+            mark: Some(mark),
+        };
+        div()
+            .size(px(edge))
+            .overflow_hidden()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(render(&mut ui))
+            .into_any_element()
     }
 
     /// A computer tile: the skin's `computer_tile` geometry (and colours, if
@@ -469,7 +501,7 @@ impl AgentSidebar {
                             .debug_selector(move || creating_sel.clone())
                             .opacity(0.48)
                             .group_hover(tile_group, |s| s.opacity(0.78))
-                            .child(mark),
+                            .child(self.tile_content(m, false, tile.edge, mark, t)),
                     )
                     .when(badges, |tile| {
                         tile.child(div().absolute().top(px(1.)).right(px(1.)).child(
@@ -534,7 +566,7 @@ impl AgentSidebar {
                     .when(m.remote_online == Some(false), |d| {
                         d.opacity(0.4).group_hover(tile_group, |s| s.opacity(0.58))
                     })
-                    .child(mark),
+                    .child(self.tile_content(m, selected, tile.edge, mark, t)),
             )
             .when_some(led, |d, led| {
                 d.child(div().absolute().top(px(1.)).right(px(1.)).child(led))
@@ -748,13 +780,6 @@ impl AgentSidebar {
         } else {
             (!m.is_remote() || m.remote_can_chat).then(|| new_btn.into_any_element())
         };
-        let mut button = |id: &HeaderButton| match id {
-            HeaderButton::More => more.take(),
-            HeaderButton::NewChat => new_chat.take(),
-            HeaderButton::Search => Some(search_btn().into_any_element()),
-        };
-        let after_title: Vec<_> = header.after_title.iter().filter_map(&mut button).collect();
-        let trailing: Vec<_> = header.trailing.iter().filter_map(&mut button).collect();
         let header_pl = if details {
             16.
         } else if self.layout.mode.rail {
@@ -781,67 +806,92 @@ impl AgentSidebar {
             ))
             .gap(px(visuals::spacing().inline))
             .items_center()
-            .justify_between()
+            .justify_between();
+        let identity = h_flex()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .gap(px(visuals::spacing().micro))
             .child(
-                h_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .items_center()
-                    .gap(px(visuals::spacing().micro))
-                    .child(
-                        div()
-                            .id("agent-sidebar-rail-header-inspect")
-                            .debug_selector(|| "agent-sidebar-rail-header-title".into())
-                            .when_some(detail.filter(|_| details), |d, text| {
-                                d.tooltip(tooltip(text))
-                            })
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(title_size))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(name_color)
-                            .cursor(theme::clickable_cursor())
-                            .on_click(cx.listener(move |s, e: &ClickEvent, _, cx| {
-                                s.menu = None;
-                                s.customizing = None;
-                                if let Machine::Remote(device) = &inspect_machine {
-                                    s.choose_remote_project(device, e.position(), cx);
-                                    return;
-                                }
-                                cx.emit(AgentSidebarEvent::InspectComputer {
-                                    machine: inspect_machine.clone(),
-                                    surface: InspectComputerSurface::Files,
-                                });
-                            }))
-                            .child(title),
-                    )
-                    .when_some(os.filter(|_| details), |row, icon| {
-                        let os_sel = format!("agent-sidebar-rail-header-os-{}", m.key);
-                        row.child(
-                            div()
-                                .debug_selector(move || os_sel.clone())
-                                .flex_none()
-                                .flex()
-                                .items_center()
-                                .ml(px(visuals::spacing().tight))
-                                .opacity(if offline { 0.5 } else { 1. })
-                                .child(
-                                    Icon::new(icon)
-                                        .with_size(px(visuals::sidebar().rail_icon))
-                                        .color(t.ink_tertiary()),
-                                ),
-                        )
+                div()
+                    .id("agent-sidebar-rail-header-inspect")
+                    .debug_selector(|| "agent-sidebar-rail-header-title".into())
+                    .when_some(detail.filter(|_| details), |d, text| {
+                        d.tooltip(tooltip(text))
                     })
-                    .children(after_title),
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(title_size))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(name_color)
+                    .cursor(theme::clickable_cursor())
+                    .on_click(cx.listener(move |s, e: &ClickEvent, _, cx| {
+                        s.menu = None;
+                        s.customizing = None;
+                        if let Machine::Remote(device) = &inspect_machine {
+                            s.choose_remote_project(device, e.position(), cx);
+                            return;
+                        }
+                        cx.emit(AgentSidebarEvent::InspectComputer {
+                            machine: inspect_machine.clone(),
+                            surface: InspectComputerSurface::Files,
+                        });
+                    }))
+                    .child(title),
             )
-            .child(
-                h_flex()
-                    .flex_shrink_0()
-                    .items_center()
-                    .gap(px(header.trailing_gap_px as f32))
-                    .children(trailing),
-            )
-            .into_any_element();
+            .when_some(os.filter(|_| details), |row, icon| {
+                let os_sel = format!("agent-sidebar-rail-header-os-{}", m.key);
+                row.child(
+                    div()
+                        .debug_selector(move || os_sel.clone())
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .ml(px(visuals::spacing().tight))
+                        .opacity(if offline { 0.5 } else { 1. })
+                        .child(
+                            Icon::new(icon)
+                                .with_size(px(visuals::sidebar().rail_icon))
+                                .color(t.ink_tertiary()),
+                        ),
+                )
+            });
+        let heading = if let Some(render) = self.card_skin.regions.machine_header {
+            let mut ui = po_ui_templates::native::MachineHeaderUi {
+                inks: crate::features::ui_templates::inks(t),
+                name: m.display_name.clone(),
+                running: m.working(),
+                offline,
+                identity: Some(identity.into_any_element()),
+                more,
+                new_chat,
+                search: Some(search_btn().into_any_element()),
+            };
+            let content = render(&mut ui);
+            heading
+                .child(content)
+                .children(ui.more)
+                .children(ui.new_chat)
+                .into_any_element()
+        } else {
+            let mut button = |id: &HeaderButton| match id {
+                HeaderButton::More => more.take(),
+                HeaderButton::NewChat => new_chat.take(),
+                HeaderButton::Search => Some(search_btn().into_any_element()),
+            };
+            let after_title: Vec<_> = header.after_title.iter().filter_map(&mut button).collect();
+            let trailing: Vec<_> = header.trailing.iter().filter_map(&mut button).collect();
+            heading
+                .child(identity.children(after_title))
+                .child(
+                    h_flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .gap(px(header.trailing_gap_px as f32))
+                        .children(trailing),
+                )
+                .into_any_element()
+        };
         if details {
             return heading;
         }

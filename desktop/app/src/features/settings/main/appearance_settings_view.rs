@@ -54,6 +54,7 @@ impl SettingsWorkspaceSurface {
                         )
                         .mt(px(4.)),
                 )
+                .child(self.text_size_row(cx))
                 .child(
                     SettingRow::new(tr("settings.appearance.pointerCursors.title")).control(
                         Switch::new(

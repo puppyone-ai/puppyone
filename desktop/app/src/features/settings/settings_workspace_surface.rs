@@ -98,6 +98,11 @@ pub struct SettingsWorkspaceSurface {
 impl EventEmitter<SettingsEvent> for SettingsWorkspaceSurface {}
 impl SettingsWorkspaceSurface {
     pub fn select_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        let page = match page {
+            Page::Privacy => Page::General,
+            Page::Typography => Page::Appearance,
+            other => other,
+        };
         // Account is Personal's: asked for from a team space, Settings
         // turns to Personal.
         if page == Page::Account

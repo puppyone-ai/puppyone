@@ -404,8 +404,7 @@ impl AgentBenchLauncher {
         cx: &mut App,
     ) -> Option<AnyElement> {
         let browser = self.history.get(&tab)?.clone();
-        let layout = skin.layout(po_ui_templates::surface::Region::SessionHistory);
-        browser.update(cx, |browser, cx| browser.update_layout(layout, cx));
+        browser.update(cx, |browser, cx| browser.update_layout(skin, cx));
         Some(div().size_full().child(browser).into_any_element())
     }
 }

@@ -16,7 +16,7 @@ use gpui_kit::{
     component::Sizable as _,
 };
 impl SettingsWorkspaceSurface {
-    pub(super) fn typography(&self, t: Theme, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn text_size_row(&self, cx: &mut Context<Self>) -> SettingRow {
         let selected = self.preferences.read(cx).state.text_scale;
         let segments = [Scale::Small, Scale::Medium, Scale::Large]
             .into_iter()
@@ -28,17 +28,19 @@ impl SettingsWorkspaceSurface {
                         prefs.update(cx, |p, cx| p.change(|p| p.text_scale = scale, cx))
                     })
             });
+        SettingRow::new(tr("settings.typography.textSize.title")).control(
+            SegmentedControl::new("text-scale")
+                .layout(SegmentLayout::HugFirst(9.))
+                .segments(segments),
+        )
+    }
+
+    pub(super) fn typography(&self, t: Theme, cx: &mut Context<Self>) -> AnyElement {
         SettingsSection::new(tr(Page::Typography.title()))
             .child(
                 SettingsList::new()
                     .lead(true)
-                    .child(
-                        SettingRow::new(tr("settings.typography.textSize.title")).control(
-                            SegmentedControl::new("text-scale")
-                                .layout(SegmentLayout::HugFirst(9.))
-                                .segments(segments),
-                        ),
-                    )
+                    .child(self.text_size_row(cx))
                     .child(preview(t)),
             )
             .into_any_element()

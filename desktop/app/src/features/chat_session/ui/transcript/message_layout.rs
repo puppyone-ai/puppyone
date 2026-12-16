@@ -16,6 +16,32 @@ impl TranscriptModel {
         identity: &str,
         streaming: bool,
     ) -> AnyElement {
+        let render = match region {
+            Region::UserMessage => self.skin.regions.user_message,
+            Region::AssistantMessage => self.skin.regions.assistant_message,
+            _ => None,
+        };
+        if let Some(render) = render {
+            let mut ui = po_ui_templates::native::MessageUi {
+                streaming,
+                identity: identity.to_owned().into(),
+                body: Some(body),
+                actions: actions.bar,
+                copy: actions.copy,
+                timestamp: actions.timestamp,
+            };
+            let custom = render(&mut ui);
+            return v_flex()
+                .group(group)
+                .relative()
+                .w_full()
+                .min_w_0()
+                .children(ui.body)
+                .child(custom)
+                .children(ui.actions)
+                .children(ui.copy)
+                .into_any_element();
+        }
         let root = self.skin.root(region);
         let mut body = Some(body);
         let children = parts::children(root, |n| {

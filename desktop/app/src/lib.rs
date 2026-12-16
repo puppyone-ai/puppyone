@@ -26,7 +26,14 @@ pub use po_ui_templates::ui as puppyone_ui;
 pub fn launch<C: po_ui_templates::visuals::IntoComponentStyles + 'static>(
     style: po_ui_templates::native::Style<C>,
 ) {
-    let developer = features::ui_templates::Developer::new(style);
+    launch_with_regions(style, |r| r);
+}
+
+pub fn launch_with_regions<C: po_ui_templates::visuals::IntoComponentStyles + 'static>(
+    style: po_ui_templates::native::Style<C>,
+    regions: fn(po_ui_templates::native::Regions) -> po_ui_templates::native::Regions,
+) {
+    let developer = features::ui_templates::Developer::new(style, regions);
     if features::ui_templates::DEVELOPER.set(developer).is_err() {
         panic!("only one developer style can own this window");
     }

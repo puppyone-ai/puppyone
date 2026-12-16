@@ -1,4 +1,4 @@
-//! The only implementation installed for community panels. No package code runs here.
+//! Community panel host. Only explicitly compiled native styles can replace the panel content.
 use crate::features::{
     agent_bench::{
         AgentBench, AgentBenchItem, CardActivity, CloseCopy, CloseDecision, ItemKind, ItemSnapshot,

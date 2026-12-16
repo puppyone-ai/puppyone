@@ -8,8 +8,11 @@ use crate::{
 use gpui_kit::{AnyElement, Div, IntoElement};
 use std::collections::BTreeMap;
 
+mod regions;
+pub use regions::*;
+
 pub mod prelude {
-    pub use super::Ui;
+    pub use super::{Ui, regions::*};
     pub use gpui_kit::{self, *};
 }
 

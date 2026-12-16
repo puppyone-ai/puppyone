@@ -343,10 +343,22 @@ impl HistoryBrowser {
             .find(Slot::HistoryViewport)
             .expect("validated session viewport")
             .paint;
-        root.paint
-            .apply(div().size_full().flex().flex_col().bg(a.canvas), false)
-            .child(toolbar)
-            .child(viewport.apply(div().flex_1().min_h_0(), false).child(body))
-            .child(footer)
+        let frame = root
+            .paint
+            .apply(div().size_full().flex().flex_col().bg(a.canvas), false);
+        let content = viewport.apply(div().flex_1().min_h_0(), false).child(body);
+        if let Some(render) = self.regions.session_history {
+            let mut ui = po_ui_templates::native::PageUi::new(
+                Region::SessionHistory,
+                t.dark,
+                [
+                    (Slot::HistoryToolbar, toolbar.into_any_element()),
+                    (Slot::HistoryViewport, content.into_any_element()),
+                    (Slot::HistoryFooter, footer.into_any_element()),
+                ],
+            );
+            return frame.child(render(&mut ui)).children(ui.remaining());
+        }
+        frame.child(toolbar).child(content).child(footer)
     }
 }

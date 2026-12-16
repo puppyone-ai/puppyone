@@ -1,11 +1,12 @@
 //! Settings' directory, Agents first (`settings-ade-first/v1.2.html`):
-//! the Agents and their models untitled at the top, then Computers, App,
-//! and Files & Git (with the open project's pages).
-//! The space Settings manages sits at the foot, as the account row
-//! sits at the foot of the ADE sidebar: its switcher, and in its menu the
-//! space's own pages. Personal is the person: their account and plan. A team
-//! space has its members, its plan and, for its owner, its settings. Page
-//! order and visibility only, independent from the GPUI sidebar.
+//! the Agents and their models untitled at the top, then Computers and App
+//! (General absorbs Privacy; Appearance absorbs Typography). The legacy IDE
+//! `Files & Git` group appears only in IDE view (`ide_view`). The space
+//! Settings manages sits at the foot, as the account row sits at the foot of
+//! the ADE sidebar: its switcher, and in its menu the space's own pages.
+//! Personal is the person: their account and plan. A team space has its
+//! members, its plan and, for its owner, its settings. Page order and
+//! visibility only, independent from the GPUI sidebar.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Page {
     Account,
@@ -62,7 +63,7 @@ pub enum Scope {
 }
 #[derive(Clone, Copy, Default)]
 pub struct Visibility {
-    /// Experimental is only offered in IDE view (`WorkspaceView::Files`).
+    /// IDE (`WorkspaceView::Files`) offers Experimental and the Files & Git group.
     pub ide_view: bool,
     pub local_workspace: bool,
     pub other_app_imports: bool,
@@ -110,6 +111,9 @@ const fn item(page: Page, key: &'static str, icon: &'static str) -> Item {
     Item { page, key, icon }
 }
 /// The directory, top to bottom. A group with nothing to show is left out.
+/// `Privacy` lives inside `General`, `Typography` lives inside `Appearance`,
+/// `Integrations` is hidden while only Slack exists, and only the IDE offers
+/// `Experimental` and `Files & Git`.
 pub fn groups(visibility: Visibility) -> Vec<Group> {
     use Page::*;
     let mut computers = vec![];
@@ -130,36 +134,38 @@ pub fn groups(visibility: Visibility) -> Vec<Group> {
     let mut app = vec![
         item(General, "settings.sidebar.general", "settings"),
         item(Appearance, "settings.sidebar.appearance", "monitor"),
-        item(Typography, "settings.sidebar.typography", "type"),
-        item(Privacy, "settings.sidebar.privacy", "shield-check"),
     ];
+    let mut files = vec![];
     if visibility.ide_view {
         app.push(item(
             Experimental,
             "settings.sidebar.experimental",
             "flask-conical",
         ));
-    }
-    if visibility.cloud_enabled {
-        app.push(item(Integrations, "native.chatApps.integrations", "plug"));
-    }
-    let mut files = vec![
-        item(CreateNew, "settings.sidebar.createNew", "list-plus"),
-        item(Files, "settings.nav.files", "file-text"),
-    ];
-    if visibility.other_app_imports {
-        files.push(item(
+        files.extend([
+            item(CreateNew, "settings.sidebar.createNew", "list-plus"),
+            item(Files, "settings.nav.files", "file-text"),
+        ]);
+        if visibility.other_app_imports {
+            files.push(item(
+                OtherAppImports,
+                "settings.sidebar.otherAppImports",
+                "folder-input",
+            ));
+        }
+        if visibility.local_workspace {
+            files.extend([
+                item(Project, "settings.sidebar.projectInfo", "folder-cog"),
+                item(Host, "settings.sidebar.hostServer", "server"),
+                item(Git, "settings.sidebar.git", "git-branch"),
+            ]);
+        }
+    } else if visibility.other_app_imports {
+        app.push(item(
             OtherAppImports,
             "settings.sidebar.otherAppImports",
             "folder-input",
         ));
-    }
-    if visibility.local_workspace {
-        files.extend([
-            item(Project, "settings.sidebar.projectInfo", "folder-cog"),
-            item(Host, "settings.sidebar.hostServer", "server"),
-            item(Git, "settings.sidebar.git", "git-branch"),
-        ]);
     }
     let mut groups = vec![
         Group {
@@ -239,10 +245,14 @@ pub fn available(page: Page, visibility: Visibility) -> bool {
         .chain(&foot(visibility).items)
         .any(|i| i.page == page)
 }
-/// An IDE experiment is an app setting, not a reason to open the account.
+/// Where an unavailable page lands: merged pages (`Privacy` → `General`,
+/// `Typography` → `Appearance`) land on their new home, a space's pages fall
+/// to its Plan, and the rest to Account where the build has accounts, else
+/// General.
 pub fn fallback(page: Page, visibility: Visibility) -> Page {
     match page {
-        Page::Experimental => Page::General,
+        Page::Privacy | Page::Experimental => Page::General,
+        Page::Typography => Page::Appearance,
         Page::Space | Page::SpaceSettings if available(Page::Plan, visibility) => Page::Plan,
         _ if available(Page::Account, visibility) => Page::Account,
         _ => Page::General,

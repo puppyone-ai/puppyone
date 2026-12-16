@@ -151,6 +151,35 @@ fn the_appearance_page_offers_icon_and_theme_choices_like_the_product(cx: &mut T
     let (view, cx) = setup(cx);
     let root = tempfile::tempdir().unwrap();
     isolate_preferences(&view, cx, root.path());
+    // Default view is ADE: Privacy lives on General, Text size lives on Appearance,
+    // and legacy IDE Files & Git / Integrations pages are hidden from the nav.
+    view.update_in(cx, |s, w, cx| s.open_settings(Page::General, w, cx));
+    draw(cx);
+    assert!(cx.debug_bounds("settings-nav-General").is_some());
+    assert!(cx.debug_bounds("settings-nav-Appearance").is_some());
+    assert!(cx.debug_bounds("settings-nav-Privacy").is_none());
+    assert!(cx.debug_bounds("settings-nav-Typography").is_none());
+    assert!(cx.debug_bounds("settings-nav-Integrations").is_none());
+    assert!(cx.debug_bounds("settings-nav-Files").is_none());
+    assert!(cx.debug_bounds("settings-nav-Git").is_none());
+    cx.update(|w, _| {
+        let snapshots = gpui_kit::base::test_support::snapshots(w);
+        assert!(
+            snapshots
+                .iter()
+                .any(|s| s.path().contains(&ElementId::from("product-analytics"))),
+            "Privacy analytics switch lives on General"
+        );
+    });
+    // IDE view keeps the Files page and its Show file icons control.
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| p.workspace_view = crate::features::settings::WorkspaceView::Files,
+                cx,
+            )
+        })
+    });
     view.update_in(cx, |s, w, cx| s.open_settings(Page::Files, w, cx));
     draw(cx);
     assert_eq!(crate::file_kind::themes().count(), 1);
@@ -163,6 +192,14 @@ fn the_appearance_page_offers_icon_and_theme_choices_like_the_product(cx: &mut T
         };
         assert!(has("show-file-icons"), "Show file icons is always offered");
         assert!(!has("file-icons"), "one icon theme offers no choice");
+    });
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| p.workspace_view = crate::features::settings::WorkspaceView::Agent,
+                cx,
+            )
+        })
     });
     view.update_in(cx, |s, w, cx| s.open_settings(Page::Appearance, w, cx));
     draw(cx);
@@ -200,6 +237,7 @@ fn the_appearance_page_offers_icon_and_theme_choices_like_the_product(cx: &mut T
             has("workspace-view-Files") && has("workspace-view-Agent"),
             "the workspace view is on Appearance"
         );
+        assert!(has("text-scale"), "Text size lives on Appearance");
         assert!(!has("show-file-icons"), "file icons are on Files");
         // ADE mode: Style, Official variants, and live preview show.
         assert!(has("style-official") && has("style-new"));

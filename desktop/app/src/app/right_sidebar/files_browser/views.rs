@@ -509,6 +509,70 @@ impl FilesBrowser {
             );
 
         let root = self.skin.root(Region::Files);
+        let switcher = || {
+            h_flex()
+                .items_center()
+                .children(
+                    [
+                        (
+                            AdeFilesView::Grid,
+                            "ade-view-grid",
+                            "layout-grid",
+                            "ade.files.view.icons",
+                        ),
+                        (
+                            AdeFilesView::List,
+                            "ade-view-list",
+                            "list",
+                            "ade.files.view.list",
+                        ),
+                        (
+                            AdeFilesView::Tree,
+                            "ade-view-tree",
+                            "list-tree",
+                            "ade.files.view.outline",
+                        ),
+                    ]
+                    .into_iter()
+                    .map(|(mode, id, icon, label)| {
+                        gpui_kit::base::Button::new(id)
+                            .debug_selector(move || id.into())
+                            .accessibility_label(tr(label))
+                            .size(px(24.))
+                            .rounded(px(visuals::corners().button))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor(theme::clickable_cursor())
+                            .when(view_mode == mode, |d| d.bg(t.selected))
+                            .hover(move |d| d.bg(hover_bg))
+                            .child(Icon::new(icon).with_size(px(14.)).color(t.text))
+                            .on_click(cx.listener(move |s, _, _, cx| s.set_view_mode(mode, cx)))
+                    }),
+                )
+                .into_any_element()
+        };
+        if let Some(render) = self.skin.regions.files_toolbar {
+            let mut ui = po_ui_templates::native::FilesToolbarUi {
+                inks: parts::inks(&t),
+                can_back,
+                can_forward: can_fwd,
+                back: Some(back_btn.into_any_element()),
+                forward: Some(fwd_btn.into_any_element()),
+                breadcrumb: Some(trail.into_any_element()),
+                search: Some(search_btn.into_any_element()),
+                switcher: Some(switcher()),
+            };
+            let custom = render(&mut ui);
+            return vec![
+                bar.child(custom).children(ui.search).into_any_element(),
+                parts::viewport(
+                    root.find(Slot::FileViewport)
+                        .expect("validated files viewport"),
+                    body,
+                ),
+            ];
+        }
         let mut body = Some(body);
         if root.find(Slot::FilesToolbar).is_some() {
             let mut toolbar = Some(
@@ -546,47 +610,7 @@ impl FilesBrowser {
                     );
                 }
                 Slot::Search => search.take()?,
-                Slot::ViewSwitcher => h_flex()
-                    .items_center()
-                    .children(
-                        [
-                            (
-                                AdeFilesView::Grid,
-                                "ade-view-grid",
-                                "layout-grid",
-                                "ade.files.view.icons",
-                            ),
-                            (
-                                AdeFilesView::List,
-                                "ade-view-list",
-                                "list",
-                                "ade.files.view.list",
-                            ),
-                            (
-                                AdeFilesView::Tree,
-                                "ade-view-tree",
-                                "list-tree",
-                                "ade.files.view.outline",
-                            ),
-                        ]
-                        .into_iter()
-                        .map(|(mode, id, icon, label)| {
-                            gpui_kit::base::Button::new(id)
-                                .debug_selector(move || id.into())
-                                .accessibility_label(tr(label))
-                                .size(px(24.))
-                                .rounded(px(visuals::corners().button))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .cursor(theme::clickable_cursor())
-                                .when(view_mode == mode, |d| d.bg(t.selected))
-                                .hover(move |d| d.bg(hover_bg))
-                                .child(Icon::new(icon).with_size(px(14.)).color(t.text))
-                                .on_click(cx.listener(move |s, _, _, cx| s.set_view_mode(mode, cx)))
-                        }),
-                    )
-                    .into_any_element(),
+                Slot::ViewSwitcher => switcher(),
                 _ => return None,
             };
             Some(parts::decorate(n, control))
