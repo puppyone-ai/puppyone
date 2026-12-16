@@ -309,6 +309,16 @@ impl Draft {
     pub fn folder(&self) -> PathBuf {
         self.root.join("styles").join(&self.id)
     }
+    pub(super) fn root(&self) -> &Path {
+        &self.root
+    }
+    pub(super) fn style_key(&self) -> &str {
+        if self.name.is_empty() {
+            &self.base
+        } else {
+            &self.id
+        }
+    }
     fn meta(&self) -> PathBuf {
         self.root.join("creative").join(&self.id)
     }
@@ -405,22 +415,6 @@ impl Draft {
         self.runtime = Some(runtime);
         self.session = session;
         Ok(())
-    }
-    pub fn changed_areas(&self, next: &Files) -> (bool, bool) {
-        let changed = |file: &str| next.get(Path::new(file)) != self.last.get(Path::new(file));
-        (
-            next.keys().chain(self.last.keys()).any(|path| {
-                path.to_str().is_some_and(|name| {
-                    name.ends_with(".rs")
-                        && !matches!(
-                            name,
-                            "theme.rs" | "canvas.rs" | "palette.rs" | "typography.rs"
-                        )
-                        && changed(name)
-                })
-            }),
-            changed("typography.rs") || changed("theme.rs"),
-        )
     }
     pub fn record_change(&mut self, files: Files) -> bool {
         if files == self.last {

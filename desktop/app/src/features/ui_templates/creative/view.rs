@@ -59,31 +59,6 @@ fn dot() -> Div {
         .border_color(template_color(fixed::BOARD))
         .bg(template_color(fixed::CHANGED))
 }
-fn tile() -> Div {
-    v_flex()
-        .relative()
-        .min_w_0()
-        .h(px(92.))
-        .px(px(10.))
-        .py(px(8.))
-        .rounded(px(10.))
-        .border_1()
-        .border_color(template_color(fixed::TILE_EDGE))
-        .bg(template_color(fixed::CARD))
-        .text_color(template_color(fixed::MUTED))
-        .text_size(px(11.))
-}
-fn shape(text: SharedString, ink: u32, background: u32, radius: f32) -> Div {
-    h_flex()
-        .min_w_0()
-        .justify_center()
-        .h(px(27.))
-        .px(px(9.))
-        .bg(template_color(background))
-        .rounded(px(radius))
-        .text_color(template_color(ink))
-        .child(div().truncate().child(text))
-}
 
 impl Creative {
     fn title_bar(&self, cx: &Context<Self>) -> Div {
@@ -163,6 +138,16 @@ impl Creative {
     }
 
     fn board(&self, cx: &Context<Self>) -> Div {
+        v_flex()
+            .w_full()
+            .flex_shrink_0()
+            .bg(template_color(fixed::BOARD))
+            .border_b_1()
+            .border_color(template_color(fixed::DIVIDER))
+            .child(self.strip(cx))
+            .when(self.styles.expanded, |el| el.child(self.palette(cx)))
+    }
+    fn palette(&self, cx: &Context<Self>) -> Div {
         let colors = self.colors(cx);
         let switches = h_flex()
             .bg(template_color(fixed::DIVIDER))
@@ -209,7 +194,7 @@ impl Creative {
                     .child(
                         div()
                             .w_full()
-                            .h(px(40.))
+                            .h(px(26.))
                             .bg(template_color(colors[i]))
                             .rounded(px(8.))
                             .border_1()
@@ -225,74 +210,11 @@ impl Creative {
                     )
                     .when(self.changes[i], |v| v.child(dot()))
             }));
-        let sample = self.sample(cx);
-        let face = sample.face[self.dark as usize].clone();
-        let radius = sample.radius[self.dark as usize] as f32;
-        let type_tile = tile()
-            .w(relative(0.36))
-            .child(label("typography"))
-            .child(
-                div()
-                    .text_size(px(32.))
-                    .line_height(px(40.))
-                    .text_color(template_color(fixed::INK))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .when(!face.is_empty(), |e| {
-                        e.font_family(SharedString::from(face.clone()))
-                    })
-                    .child("Aa 字"),
-            )
-            .child(div().truncate().child(if face.is_empty() {
-                label("system")
-            } else {
-                face.into()
-            }))
-            .when(self.fonts_changed, |v| v.child(dot()));
-        let [canvas, sidebar, ink, accent, bubble, _] = colors;
-        let shapes = tile()
-            .flex_1()
-            .bg(template_color(canvas))
-            .child(
-                div()
-                    .text_color(template_color(ink))
-                    .opacity(0.65)
-                    .child(label("shapes")),
-            )
-            .child(
-                h_flex()
-                    .flex_1()
-                    .w_full()
-                    .gap(px(8.))
-                    .child(shape(label("sample"), ink, bubble, radius))
-                    .child(
-                        shape(label("row"), ink, sidebar, 7.)
-                            .flex_1()
-                            .border_1()
-                            .border_color(template_color(ink).opacity(0.12)),
-                    )
-                    .child(
-                        h_flex()
-                            .size(px(27.))
-                            .justify_center()
-                            .rounded(px(7.))
-                            .bg(template_color(accent))
-                            .child(
-                                Icon::new("arrow-up")
-                                    .with_size(px(14.))
-                                    .color(template_color(canvas)),
-                            ),
-                    ),
-            )
-            .when(self.shapes_changed, |v| v.child(dot()));
         v_flex()
             .w_full()
             .flex_shrink_0()
             .px(px(14.))
-            .pt(px(10.))
-            .pb(px(14.))
-            .bg(template_color(fixed::BOARD))
-            .border_b_1()
-            .border_color(template_color(fixed::DIVIDER))
+            .pb(px(10.))
             .child(
                 h_flex()
                     .h(px(26.))
@@ -304,14 +226,6 @@ impl Creative {
                     .child(switches),
             )
             .child(swatches)
-            .child(
-                h_flex()
-                    .mt(px(12.))
-                    .w_full()
-                    .gap(px(8.))
-                    .child(type_tile)
-                    .child(shapes),
-            )
     }
     fn notices(&self, cx: &Context<Self>) -> Div {
         let (status, error, running) = self.templates.read(cx).author_status();

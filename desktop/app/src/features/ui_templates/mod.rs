@@ -17,7 +17,7 @@ pub(crate) use integration_tests::{afterglow_skin, install_afterglow, soda_skin,
 mod creative;
 pub(crate) use creative::{
     creative_window, first_frame as creative_frame, menu as style_menu, open as open_creative,
-    wear as wear_style,
+    split_bounds as creative_bounds, wear as wear_style,
 };
 mod distribution;
 #[cfg(test)]
@@ -41,6 +41,10 @@ pub(crate) fn inks(t: &crate::theme::Theme) -> po_ui_templates::native::Inks {
 pub(crate) use native::{DEVELOPER, RegionViews, reject as reject_developer_style};
 pub(crate) fn developer_mode() -> bool {
     DEVELOPER.get().is_some()
+}
+pub(crate) fn creative_preview_bounds(cx: &App) -> Option<gpui::Bounds<gpui::Pixels>> {
+    DEVELOPER.get()?.id.strip_prefix("creative-")?;
+    creative_bounds(cx).map(|(preview, _)| preview)
 }
 mod parts;
 mod presets;
@@ -277,7 +281,13 @@ impl TemplateStore {
         // Explicit sidebar selection is a user preference. A developer
         // window ignores a sidebar belonging to the previous style.
         let selected = self.workbench_choice(exp.workbench_template.as_deref());
+        let trying_preset = self
+            .creative
+            .preview
+            .as_ref()
+            .is_some_and(|p| p.style == creative::current(prefs) && p.base != p.style);
         if !self.previewing_layout()
+            && !trying_preset
             && let Some(view) = exp
                 .left_sidebar_template
                 .as_ref()
@@ -291,6 +301,12 @@ impl TemplateStore {
         }
         let layout = official_id(exp.left_sidebar_layout);
         if let Some(views) = selected.and_then(|id| self.views(id)) {
+            if trying_preset
+                && selected != Some("default")
+                && let Some((_, first)) = views.first_key_value()
+            {
+                return first.clone();
+            }
             if let Some(view) = views.get(layout) {
                 return view.clone();
             }

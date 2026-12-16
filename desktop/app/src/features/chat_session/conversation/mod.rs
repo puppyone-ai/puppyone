@@ -404,8 +404,10 @@ impl UnifiedChatConversation {
     /// The small Creative Mode window already has a board above the conversation.
     pub(crate) fn present_creative(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.creative = true;
-        self.place_prompt = Some(crate::localization::t("creative.prompt").to_string());
-        self.set_presentation(true, true, window, cx);
+        // This panel may already be presented when it becomes a creative chat.
+        self.presented = true;
+        self.setup.command_target = true;
+        self.on_state_change(window, cx);
     }
 
     pub fn set_before_submit_hook(&mut self, hook: Option<BeforeSubmitHook>) {
@@ -551,26 +553,18 @@ impl Render for UnifiedChatConversation {
                 .overflow_hidden()
                 .into_any_element()
         });
-        let empty = if self.creative
-            && chat.session.is_empty_conversation()
-            && !chat.session.loading
-            && !chat.view.running
-        {
-            Some(self.creative_starters(cx))
-        } else {
-            (chat.view.show_ready_empty_state && !self.creative).then(|| {
-                use po_ui_templates::surface::{Region, Slot};
-                let mut empty = div().debug_selector(|| "agent-empty-state".into());
-                if let Some(node) = self.skin.root(Region::Layout).find(Slot::EmptyState) {
-                    empty = node.paint.apply(empty, false);
-                }
-                empty
-                    .absolute()
-                    .inset_0()
-                    .child(self.empty_state.clone())
-                    .into_any_element()
-            })
-        };
+        let empty = (chat.view.show_ready_empty_state && !self.creative).then(|| {
+            use po_ui_templates::surface::{Region, Slot};
+            let mut empty = div().debug_selector(|| "agent-empty-state".into());
+            if let Some(node) = self.skin.root(Region::Layout).find(Slot::EmptyState) {
+                empty = node.paint.apply(empty, false);
+            }
+            empty
+                .absolute()
+                .inset_0()
+                .child(self.empty_state.clone())
+                .into_any_element()
+        });
 
         ChatSessionShell::new(self.transcript.clone())
             .skin(self.skin.clone())
