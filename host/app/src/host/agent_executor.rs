@@ -25,11 +25,12 @@ use crate::agent::contract::protocol::{
     RuntimeQuery, SessionTarget, StageFile, StageReferences, StartTurn, SteerTurn,
 };
 use crate::agent::contract::session_port::{
-    BackgroundProcessInfo, BackgroundProcessOutput, BackgroundProcessState, DurableRun,
-    DurableRunState, DurableToolCall, HostManagedComputeInfo, HostModelConnectionInfo,
-    IncrementalRunProjector, IncrementalStep, InputPart, ModelConnectionsRead,
-    ProviderAccountStatus, ProviderCapability, ProviderModelInfo, RunEventKind, SessionPortError,
-    SessionPortErrorCode, SessionSummary, StageReferenceInput, SubmitTurn, turn_failure_reason,
+    AgentAvailability, AgentCatalogMode, AgentListing, BackgroundProcessInfo,
+    BackgroundProcessOutput, BackgroundProcessState, DurableRun, DurableRunState, DurableToolCall,
+    HostManagedComputeInfo, HostModelConnectionInfo, IncrementalRunProjector, IncrementalStep,
+    InputPart, ModelConnectionsRead, ProviderAccountStatus, ProviderCapability, ProviderModelInfo,
+    RunEventKind, SessionPortError, SessionPortErrorCode, SessionSummary, StageReferenceInput,
+    SubmitTurn, turn_failure_reason,
 };
 use crate::agent::model_connections::ModelConnectionService;
 use crate::host::channel1::{
@@ -48,6 +49,8 @@ use std::sync::{Arc, Mutex, OnceLock, mpsc};
 
 mod bindings;
 mod inventory;
+use crate::host::channel1::server::AgentCatalog;
+pub(crate) use inventory::CatalogRevision;
 mod run_projection;
 mod subscriptions;
 
@@ -77,6 +80,21 @@ pub trait HostRuntimeDriver: Send + Sync {
     fn release_guest_root(&self, _root: &Path) {}
 
     fn discover_providers(&self) -> Result<Vec<ProviderCapability>, SessionPortError>;
+
+    fn agent_catalog(
+        &self,
+        _mode: AgentCatalogMode,
+        _refresh: bool,
+    ) -> Result<AgentCatalog, SessionPortError> {
+        Ok(AgentCatalog {
+            providers: self.discover_providers()?,
+            listings: None,
+        })
+    }
+
+    fn catalog_changes(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
+        None
+    }
     /// One runtime's provider and readiness, inspecting only that runtime
     /// (see [`HostAgentExecutor::runtime_capabilities`]).
     fn discover_runtime(
@@ -413,6 +431,18 @@ impl HostAgentExecutor for RuntimeHostAgentExecutor {
 
     fn providers(&self) -> Vec<ProviderCapability> {
         self.driver.discover_providers().unwrap_or_default()
+    }
+
+    fn agent_catalog(
+        &self,
+        mode: AgentCatalogMode,
+        refresh: bool,
+    ) -> Result<AgentCatalog, SessionPortError> {
+        self.driver.agent_catalog(mode, refresh)
+    }
+
+    fn catalog_changes(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
+        self.driver.catalog_changes()
     }
 
     fn runtime_capabilities(
@@ -754,8 +784,8 @@ pub struct AgentHostRuntimeDriver {
     authorized_roots: Mutex<HashSet<String>>,
     sessions: Mutex<HashMap<(String, String), BoundSession>>,
     staged_references: Mutex<HashMap<String, (Option<String>, DraftReference)>>,
-    cached_providers: Mutex<Option<(std::time::Instant, Vec<ProviderCapability>)>>,
-    discover_lock: Mutex<()>,
+    catalog_revision: CatalogRevision,
+    catalog_cache: inventory::CatalogCache,
     dispatcher: Arc<SessionFrameDispatcher>,
 }
 
@@ -772,8 +802,8 @@ impl AgentHostRuntimeDriver {
             authorized_roots: Mutex::default(),
             sessions: Mutex::default(),
             staged_references: Mutex::default(),
-            cached_providers: Mutex::default(),
-            discover_lock: Mutex::default(),
+            catalog_revision: CatalogRevision::default(),
+            catalog_cache: inventory::CatalogCache::default(),
             dispatcher: Arc::new(SessionFrameDispatcher::new()),
         }
     }
@@ -840,8 +870,8 @@ impl AgentHostRuntimeDriver {
             authorized_roots: Mutex::default(),
             sessions: Mutex::default(),
             staged_references: Mutex::default(),
-            cached_providers: Mutex::default(),
-            discover_lock: Mutex::default(),
+            catalog_revision: CatalogRevision::default(),
+            catalog_cache: inventory::CatalogCache::default(),
             dispatcher,
         }
     }
@@ -1185,7 +1215,19 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
     }
 
     fn discover_providers(&self) -> Result<Vec<ProviderCapability>, SessionPortError> {
-        self.inventory()
+        Ok(self.inventory(AgentCatalogMode::Detailed, false)?.providers)
+    }
+
+    fn agent_catalog(
+        &self,
+        mode: AgentCatalogMode,
+        refresh: bool,
+    ) -> Result<AgentCatalog, SessionPortError> {
+        self.inventory(mode, refresh)
+    }
+
+    fn catalog_changes(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
+        Some(self.catalog_revision.subscribe())
     }
 
     fn discover_runtime(
@@ -2151,15 +2193,25 @@ pub fn build_remote_host_agent_executor_with_models(
     model_connections: Option<Arc<ModelConnectionService>>,
     turns: RemoteTurns,
 ) -> Arc<dyn HostAgentExecutor> {
-    let driver = Arc::new(match turns {
+    remote_executor(handle, model_connections, turns, CatalogRevision::default())
+}
+
+pub(super) fn remote_executor(
+    handle: AgentHostHandle,
+    model_connections: Option<Arc<ModelConnectionService>>,
+    turns: RemoteTurns,
+    revision: CatalogRevision,
+) -> Arc<dyn HostAgentExecutor> {
+    let mut driver = match turns {
         RemoteTurns::Guest => {
             AgentHostRuntimeDriver::with_handle_and_models(handle, model_connections)
         }
         RemoteTurns::Owner | RemoteTurns::PersonalOwner => {
             AgentHostRuntimeDriver::with_owner_handle_and_models(handle, model_connections)
         }
-    });
-    let mut executor = RuntimeHostAgentExecutor::new(driver);
+    };
+    driver.catalog_revision = revision;
+    let mut executor = RuntimeHostAgentExecutor::new(Arc::new(driver));
     executor.forbid_home = turns != RemoteTurns::PersonalOwner;
     Arc::new(executor)
 }
@@ -2171,11 +2223,18 @@ pub fn build_local_host_agent_executor_with_models(
     handle: AgentHostHandle,
     model_connections: Option<Arc<ModelConnectionService>>,
 ) -> Arc<dyn HostAgentExecutor> {
-    let driver = Arc::new(AgentHostRuntimeDriver::with_local_handle_and_models(
-        handle,
-        model_connections,
-    ));
-    Arc::new(RuntimeHostAgentExecutor::new_local(driver))
+    local_executor(handle, model_connections, CatalogRevision::default())
+}
+
+pub(super) fn local_executor(
+    handle: AgentHostHandle,
+    model_connections: Option<Arc<ModelConnectionService>>,
+    revision: CatalogRevision,
+) -> Arc<dyn HostAgentExecutor> {
+    let mut driver =
+        AgentHostRuntimeDriver::with_local_handle_and_models(handle, model_connections);
+    driver.catalog_revision = revision;
+    Arc::new(RuntimeHostAgentExecutor::new_local(Arc::new(driver)))
 }
 
 #[cfg(test)]

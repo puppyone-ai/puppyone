@@ -1078,3 +1078,57 @@ fn a_cloud_computers_failed_turn_keeps_its_reason() {
         ]
     );
 }
+
+#[test]
+fn reached_catalog_is_scoped_by_machine_and_path_and_keeps_an_unavailable_choice() {
+    use crate::agent::contract::session_port::{
+        AgentAvailability, AgentListing, MachineCapabilities,
+    };
+    ensure_test_catalog();
+    let mut agents = ComputerAgents::new(Pace::FAST);
+    let host = CloudComputerHost {
+        device_id: DEVICE.into(),
+        folder_id: "workspace".into(),
+        name: "Studio".into(),
+    };
+    agents.seed_reached("p", host.clone(), vec![]);
+    let _ = agents.select_agent("p", Some("claude".into()), None);
+    let mut caps = MachineCapabilities::cloud_computer(vec![]);
+    caps.agent_list = Some(vec![AgentListing {
+        id: "claude".into(),
+        display_name: "Claude Code".into(),
+        icon_key: None,
+        availability: AgentAvailability::SignInRequired,
+        can_sign_in: true,
+    }]);
+    let other = CloudComputerHost {
+        folder_id: "other".into(),
+        ..host.clone()
+    };
+    assert!(!agents.update_catalog("p", &other, Ok(caps.clone())));
+    assert!(agents.update_catalog("p", &host, Ok(caps.clone())));
+    assert_eq!(agents.readiness("p", "claude"), Readiness::NeedsSignIn);
+    assert_eq!(agents.project("p").unwrap().cloud_cli_ids(), vec!["claude"]);
+    caps.agent_list.as_mut().unwrap()[0].can_sign_in = false;
+    assert!(agents.update_catalog("p", &host, Ok(caps.clone())));
+    assert!(matches!(
+        agents.readiness("p", "claude"),
+        Readiness::Failed(_)
+    ));
+    assert!(
+        agents
+            .request_sign_in("p", "claude", None)
+            .sign_in
+            .is_none()
+    );
+    caps.agent_list = Some(vec![]);
+    assert!(agents.update_catalog("p", &host, Ok(caps.clone())));
+    assert!(matches!(
+        agents.readiness("p", "claude"),
+        Readiness::Failed(_)
+    ));
+    let _ = agents.select_agent("p", Some("unknown".into()), None);
+    assert_eq!(agents.selected_agent("p").as_deref(), Some("claude"));
+    agents.clear_all();
+    assert!(!agents.update_catalog("p", &host, Ok(caps)));
+}

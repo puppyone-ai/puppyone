@@ -318,6 +318,52 @@ fn a_cli_signs_in_in_a_terminal_on_its_computer(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn replacing_the_picked_device_or_folder_does_not_redirect_a_turn(cx: &mut TestAppContext) {
+    use crate::workspace::hosts::testing::{DEVICE, FOLDER};
+
+    let computer = computer(true, &["codex"]);
+    let store = store_on(cx);
+    cx.update(|cx| install(&store, &computer, cx));
+    for (device, folder) in [(DEVICE, "old-folder"), ("old-device", FOLDER)] {
+        let port = cx.update(|cx| {
+            store.update(cx, |s, _| {
+                s.seed_reached(
+                    PROJECT,
+                    CloudComputerHost {
+                        device_id: device.into(),
+                        folder_id: folder.into(),
+                        ..host()
+                    },
+                    vec![offered("codex")],
+                );
+            });
+            store::computer_port(
+                &store,
+                PROJECT,
+                AgentChoice {
+                    agent: "codex".into(),
+                    ..Default::default()
+                },
+                cx,
+            )
+            .unwrap()
+        });
+        let turn = SubmitTurn {
+            request_id: "turn-1".into(),
+            parts: vec![InputPart::Text {
+                text: "hello".into(),
+            }],
+            ..Default::default()
+        };
+        assert_eq!(
+            port.submit(turn).unwrap_err().code,
+            SessionPortErrorCode::Conflict
+        );
+    }
+    assert!(computer.host.turns.lock().unwrap().is_empty());
+}
+
+#[gpui::test]
 fn a_turn_the_host_refuses_asks_for_the_clis_sign_in(cx: &mut TestAppContext) {
     let computer = computer(true, &["codex"]);
     let store = store_on(cx);

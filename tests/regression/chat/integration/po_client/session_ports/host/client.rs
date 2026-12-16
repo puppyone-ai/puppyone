@@ -74,11 +74,16 @@ fn reconnects_to_read_the_receipt_after_submit_loses_the_reply() {
 /// but signed out. `answers_one` is a Host that understands the
 /// per-runtime question; one that predates it answers with everything.
 struct Machine {
+    revision: tokio::sync::watch::Sender<u64>,
     answers_one: bool,
     asked: Mutex<Vec<(Option<String>, bool)>>,
 }
 
 impl crate::workspace::hosts::agent_session::Channel1Handler for Machine {
+    fn catalog_changes(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
+        Some(self.revision.subscribe())
+    }
+
     fn handle_with_root(
         &self,
         _folder: &str,
@@ -86,6 +91,7 @@ impl crate::workspace::hosts::agent_session::Channel1Handler for Machine {
         request: AgentSessionRequest,
     ) -> Result<AgentSessionResponse, SessionPortError> {
         let AgentSessionRequest::Capabilities {
+            catalog: _,
             runtime_id,
             refresh,
         } = request
@@ -137,6 +143,7 @@ impl crate::workspace::hosts::agent_session::Channel1Handler for Machine {
 
 fn client_of(answers_one: bool) -> (HostClient, Arc<Machine>) {
     let machine = Arc::new(Machine {
+        revision: tokio::sync::watch::channel(0).0,
         answers_one,
         asked: Mutex::default(),
     });
@@ -261,4 +268,118 @@ fn a_signed_out_agent_never_borrows_the_first_agents_models() {
             .map(|r| r.id),
         Some("antigravity".into())
     );
+}
+
+#[test]
+fn a_catalog_push_between_request_chunks_preserves_the_request() {
+    use crate::workspace::hosts::agent_session::{protocol::WirePush, server};
+    let (_client, machine) = client_of(false);
+    runtime().block_on(async {
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            // The small buffer forces the server to consume the beginning
+            // of the second request before we issue the notification.
+            let (client, stream) = tokio::io::duplex(8);
+            tokio::spawn(server::serve(
+                stream,
+                machine.clone(),
+                "folder".into(),
+                Arc::new(|_| Some("/workspace".into())),
+                Arc::new(|_| true),
+            ));
+            let mut client = BufReader::new(client);
+            let frame = |id, catalog| {
+                let mut bytes = serde_json::to_vec(&WireRequest {
+                    id,
+                    request: AgentSessionRequest::Capabilities {
+                        runtime_id: None,
+                        refresh: false,
+                        catalog,
+                    },
+                })
+                .unwrap();
+                bytes.push(b'\n');
+                bytes
+            };
+            let mut line = String::new();
+            client.get_mut().write_all(&frame(1, None)).await.unwrap();
+            client.read_line(&mut line).await.unwrap();
+            assert_eq!(machine.revision.receiver_count(), 0);
+            line.clear();
+            let opt_in = frame(2, Some(AgentCatalogMode::Detailed));
+            client.get_mut().write_all(&opt_in).await.unwrap();
+            client.read_line(&mut line).await.unwrap();
+            assert_eq!(machine.revision.receiver_count(), 1);
+            line.clear();
+            let request = frame(3, None);
+            client.get_mut().write_all(&request[..16]).await.unwrap();
+            machine.revision.send_replace(1);
+            client.read_line(&mut line).await.unwrap();
+            let push: WireResponse = serde_json::from_str(&line).unwrap();
+            assert!(matches!(push.push, Some(WirePush::AgentCatalogChanged)));
+            line.clear();
+            client.get_mut().write_all(&request[16..]).await.unwrap();
+            client.read_line(&mut line).await.unwrap();
+            let reply: WireResponse = serde_json::from_str(&line).unwrap();
+            assert_eq!(reply.id, 3);
+            assert!(reply.result.is_some());
+        })
+        .await
+        .unwrap();
+    });
+}
+
+#[test]
+fn catalog_refresh_and_subscription_use_one_connection_and_do_not_poll() {
+    let (client, host) = client_of(false);
+    let mut catalog = client
+        .agent_catalog(AgentCatalogMode::Detailed, true)
+        .unwrap();
+    assert_eq!(host.asked.lock().unwrap().as_slice(), &[(None, true)]);
+    assert_eq!(host.revision.receiver_count(), 1);
+    assert_eq!(catalog.capabilities.providers.len(), 2);
+    host.revision.send_replace(1);
+    runtime().block_on(async {
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_secs(2), catalog.updates.changed())
+                .await
+                .unwrap()
+        );
+    });
+    assert_eq!(host.asked.lock().unwrap().len(), 1);
+    catalog
+        .updates
+        .client()
+        .agent_catalog(AgentCatalogMode::Detailed, false)
+        .unwrap();
+    assert_eq!(host.revision.receiver_count(), 1);
+    assert_eq!(
+        host.asked.lock().unwrap().as_slice(),
+        &[(None, true), (None, false)]
+    );
+}
+
+#[test]
+fn a_bound_chat_rejects_another_provider_before_transport_and_never_borrows_controls() {
+    let (client, machine) = client_of(false);
+    client
+        .agent_catalog(AgentCatalogMode::Detailed, false)
+        .unwrap();
+    client.select_provider("missing");
+    assert!(client.status(None).controls.is_empty());
+    let error = client
+        .submit(SubmitTurn {
+            request_id: "stale".into(),
+            provider_id: Some("codex".into()),
+            ..Default::default()
+        })
+        .unwrap_err();
+    assert_eq!(error.code, SessionPortErrorCode::Conflict);
+    assert_eq!(machine.asked.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn legacy_capabilities_do_not_opt_in_to_new_push_frames() {
+    let (client, host) = client_of(false);
+    client.discover(false).unwrap();
+    assert_eq!(host.revision.receiver_count(), 0);
 }

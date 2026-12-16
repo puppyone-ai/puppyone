@@ -15,8 +15,7 @@
 //! One engine per computer: a second Host for the same data directory
 //! finds the socket answered and leaves without starting anything.
 use super::agent_executor::{
-    HOST_VIRTUAL_WINDOW_ID, RemoteTurns, build_local_host_agent_executor_with_models,
-    build_remote_host_agent_executor_with_models,
+    CatalogRevision, HOST_VIRTUAL_WINDOW_ID, RemoteTurns, local_executor, remote_executor,
 };
 use super::channel1::HostAgentSessionService;
 use super::config::{HostConfig, KeyStorage, Records};
@@ -136,8 +135,8 @@ fn serve(config: &HostConfig, seams: Seams, stop_on_signals: bool) -> i32 {
             return 1;
         }
     };
-    let local_executor =
-        build_local_host_agent_executor_with_models(handle.clone(), Some(models.clone()));
+    let revision = CatalogRevision::default();
+    let local_executor = local_executor(handle.clone(), Some(models.clone()), revision.clone());
     let local_service = Arc::new(HostAgentSessionService::new_local(local_executor));
     let local_root_resolver = Arc::new(|folder_id: &str| {
         let candidate = PathBuf::from(folder_id);
@@ -177,7 +176,7 @@ fn serve(config: &HostConfig, seams: Seams, stop_on_signals: bool) -> i32 {
             };
             (InstallLayout::under_home(&home), Arc::new(Npm))
         });
-        tend_clis(handle.clone(), manifest, layout, runner);
+        tend_clis(handle.clone(), manifest, layout, runner, revision.clone());
     }
     let engine = handle.clone();
     // A new cloud computer enrolls itself once its code arrives.
@@ -188,13 +187,12 @@ fn serve(config: &HostConfig, seams: Seams, stop_on_signals: bool) -> i32 {
         &config.version,
         HostProcessOptions {
             keys,
-            channel1: Some(Arc::new(HostAgentSessionService::new(
-                build_remote_host_agent_executor_with_models(
-                    handle.clone(),
-                    Some(models.clone()),
-                    remote_turns(agent_authority),
-                ),
-            ))),
+            channel1: Some(Arc::new(HostAgentSessionService::new(remote_executor(
+                handle.clone(),
+                Some(models.clone()),
+                remote_turns(agent_authority),
+                revision.clone(),
+            )))),
             deployment: config.deployment.clone(),
             gateways: seams.gateways,
             gated: config.gated,
@@ -205,7 +203,7 @@ fn serve(config: &HostConfig, seams: Seams, stop_on_signals: bool) -> i32 {
                 if service.sharing_available() {
                     super::session_statuses::forward(&engine, service);
                 }
-                service.add_methods(process_methods(models, engine));
+                service.add_methods(process_methods(models, engine, revision));
                 if let Some((enrollment, api)) = enrolling
                     && service.sharing_available()
                 {
@@ -245,6 +243,7 @@ fn tend_clis(
     manifest: PathBuf,
     layout: InstallLayout,
     runner: Arc<dyn Runner + Send + Sync>,
+    revision: CatalogRevision,
 ) {
     let tend = move || {
         let outcomes = match tend(&manifest, &layout, runner.as_ref()) {
@@ -275,6 +274,7 @@ fn tend_clis(
                 ..RuntimeQuery::default()
             });
             let _ = runtime().block_on(engine.request(HOST_VIRTUAL_WINDOW_ID, look_again));
+            revision.invalidate();
         }
     };
     std::thread::Builder::new()
@@ -284,18 +284,23 @@ fn tend_clis(
 }
 
 /// What the App may ask of this Host process beside sharing.
-fn process_methods(models: Arc<ModelConnectionService>, engine: AgentHostHandle) -> ProcessMethods {
+fn process_methods(
+    models: Arc<ModelConnectionService>,
+    engine: AgentHostHandle,
+    revision: CatalogRevision,
+) -> ProcessMethods {
     Arc::new(move |method, _params| match method {
         super::session_statuses::STATUSES_METHOD => {
             Some(super::session_statuses::snapshot(&engine))
         }
         // The App saved, removed or verified a model connection, or
         // switched Payments: read them again.
-        "modelConnectionsChanged" => Some(
-            models
-                .reread_blocking(Duration::from_secs(10))
-                .map(|()| serde_json::json!(true)),
-        ),
+        "modelConnectionsChanged" => {
+            Some(models.reread_blocking(Duration::from_secs(10)).map(|()| {
+                revision.invalidate();
+                serde_json::json!(true)
+            }))
+        }
         _ => None,
     })
 }

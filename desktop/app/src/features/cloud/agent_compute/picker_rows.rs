@@ -32,9 +32,18 @@ pub fn cloud_visible_installations(
         return list;
     }
     list.extend(
-        cloud_agents()
+        store
+            .project(project_id)
+            .map(|p| p.cloud_cli_ids())
+            .unwrap_or_else(cloud_agents)
             .iter()
-            .filter_map(|agent| cloud_agent_installation(agent)),
+            .filter_map(|agent| {
+                let mut inst = cloud_agent_installation(agent)?;
+                if let Some(project) = store.project(project_id) {
+                    inst.label = project.cli_label(agent);
+                }
+                Some(inst)
+            }),
     );
     list
 }
@@ -185,7 +194,14 @@ pub fn cloud_session_menu(
     let store_for_agent = store_entity.clone();
     let project_for_agent = project_id.clone();
     let on_agent: session_menu::ChooseAgent = Rc::new(move |id, _, cx| {
-        let agent = cloud_agent(&id);
+        let agent = if super::is_built_in_agent(&id) {
+            None
+        } else {
+            let Some(agent) = cloud_agent(&id) else {
+                return;
+            };
+            Some(agent)
+        };
         store_for_agent.update(cx, |s, cx| s.select_agent(&project_for_agent, agent, cx));
     });
 

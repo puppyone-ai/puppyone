@@ -2082,6 +2082,7 @@ fn asking_one_agents_capabilities_inspects_that_agent_alone() {
     let ask = |runtime_id: Option<&str>, refresh: bool| {
         discoveries.lock().unwrap().clear();
         let request = Request::Capabilities {
+            catalog: None,
             runtime_id: runtime_id.map(str::to_owned),
             refresh,
         };
@@ -2127,6 +2128,7 @@ fn asking_one_agents_capabilities_inspects_that_agent_alone() {
         let refused = service.handle(
             FOLDER,
             Request::Capabilities {
+                catalog: None,
                 runtime_id: Some(invalid.to_owned()),
                 refresh: false,
             },
@@ -2134,4 +2136,99 @@ fn asking_one_agents_capabilities_inspects_that_agent_alone() {
         assert!(refused.is_err(), "{invalid:?}");
     }
     runtime().block_on(host.shutdown());
+}
+
+#[test]
+fn host_catalog_summary_refresh_and_invalidation_are_shared_across_principals() {
+    use crate::host::channel1::HostAgentSessionService;
+    use crate::workspace::hosts::agent_session::protocol::{
+        AgentSessionRequest as Request, AgentSessionResponse as Response,
+    };
+    let discoveries = crate::agent::application::tests::harness::Discoveries::default();
+    let host = start_multi_runtime_host(discoveries.clone());
+    let revision = CatalogRevision::default();
+    let local =
+        HostAgentSessionService::new_local(local_executor(host.clone(), None, revision.clone()));
+    let peer = HostAgentSessionService::new(remote_executor(
+        host.clone(),
+        None,
+        RemoteTurns::PersonalOwner,
+        revision.clone(),
+    ));
+    let list = |service: &HostAgentSessionService, mode, refresh| {
+        let request = Request::Capabilities {
+            catalog: Some(mode),
+            runtime_id: None,
+            refresh,
+        };
+        let Response::Capabilities { capabilities } = service.handle(FOLDER, request).unwrap()
+        else {
+            panic!("expected catalog");
+        };
+        capabilities
+    };
+    let summary = list(&local, AgentCatalogMode::Summary, false);
+    assert!(summary.providers.is_empty());
+    let entries = summary.agent_list.unwrap();
+    assert_eq!(entries.len(), 2);
+    assert!(
+        entries
+            .iter()
+            .all(|r| r.availability == AgentAvailability::Detected)
+    );
+    let full = list(&peer, AgentCatalogMode::Detailed, false);
+    assert_eq!(full.providers.len(), 2);
+    discoveries.lock().unwrap().clear();
+    assert_eq!(list(&peer, AgentCatalogMode::Detailed, false), full);
+    assert!(discoveries.lock().unwrap().is_empty());
+    let changes = revision.subscribe();
+    list(&local, AgentCatalogMode::Summary, true);
+    assert!(changes.has_changed().unwrap());
+    assert!(
+        discoveries
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(_, refresh)| *refresh)
+    );
+    discoveries.lock().unwrap().clear();
+    list(&peer, AgentCatalogMode::Detailed, false);
+    assert!(!discoveries.lock().unwrap().is_empty());
+    runtime().block_on(host.shutdown());
+}
+
+#[test]
+fn catalog_never_advertises_missing_mismatched_or_signed_out_inspections_as_ready() {
+    let inspection = |v| serde_json::from_value::<RuntimeInspection>(v).unwrap();
+    let summary = inspection(
+        json!({"runtimes": (["gone","wrong","signed-out","good"].map(|id| json!({
+            "descriptor": {"id": id, "displayName": id},
+            "readiness":{"status":"ready", "code":"READY","selectable":true}
+        })))}),
+    );
+    let details = HashMap::from([
+        (
+            "wrong".into(),
+            inspection(json!({"selectedRuntimeId":"another"})),
+        ),
+        (
+            "signed-out".into(),
+            inspection(json!({"readiness":{"code":"AUTHENTICATION_REQUIRED",
+            "message":"private account", "diagnostic":"secret"}})),
+        ),
+        (
+            "good".into(),
+            inspection(json!({"selectedRuntimeId":"good"})),
+        ),
+    ]);
+    let catalog = inventory::catalog_from_inspections(&summary, Some(details));
+    assert_eq!(catalog.providers.len(), 1);
+    assert_eq!(catalog.providers[0].id, "good");
+    let rows = catalog.listings.unwrap();
+    assert_eq!(rows[0].availability, AgentAvailability::Unavailable);
+    assert_eq!(rows[1].availability, AgentAvailability::Unavailable);
+    assert_eq!(rows[2].availability, AgentAvailability::SignInRequired);
+    assert_eq!(rows[3].availability, AgentAvailability::Ready);
+    let wire = serde_json::to_string(&rows).unwrap();
+    assert!(!wire.contains("secret") && !wire.contains("private account"));
 }
