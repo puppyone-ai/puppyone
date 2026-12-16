@@ -48,7 +48,10 @@ fn a_drag_commits_on_release_and_rolls_back_on_cancel(cx: &mut TestAppContext) {
         assert_eq!(p.explorer().width, 280.);
         assert_eq!(p.end_drag(true, cx), None);
     });
-    assert_eq!(*heard.borrow(), vec![PaneEvent::Committed]);
+    assert_eq!(
+        *heard.borrow(),
+        vec![PaneEvent::Committed(PaneChange::Resize(Side::Start))]
+    );
 }
 
 #[gpui::test]
@@ -77,7 +80,7 @@ fn the_stored_layout_round_trips_and_arrives_without_motion(cx: &mut TestAppCont
         vec![
             PaneEvent::OpenChanged,
             PaneEvent::OpenChanged,
-            PaneEvent::Committed
+            PaneEvent::Committed(PaneChange::Toggle)
         ]
     );
 }
@@ -160,7 +163,7 @@ fn keys_on_an_edge_step_the_width_and_close_below_the_minimum(cx: &mut TestAppCo
     let committed = heard
         .borrow()
         .iter()
-        .filter(|e| **e == PaneEvent::Committed)
+        .filter(|e| matches!(**e, PaneEvent::Committed(_)))
         .count();
     assert_eq!(committed, 4);
 }

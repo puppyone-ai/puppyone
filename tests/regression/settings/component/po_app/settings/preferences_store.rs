@@ -185,7 +185,7 @@ fn a_slice_hears_only_changes_to_what_it_selects(cx: &mut TestAppContext) {
     change(|p| p.sidebar_collapsed = true, cx);
     // Other fields are not heard.
     change(|p| p.locale = "zh-Hans".into(), cx);
-    change(|p| p.explorer_width = 260., cx);
+    change(|p| p.explorer_width = Some(260.), cx);
     change(|p| p.sidebar_collapsed = false, cx);
     owner.read_with(cx, |o, _| assert_eq!(o.heard, vec![true, false]));
 }

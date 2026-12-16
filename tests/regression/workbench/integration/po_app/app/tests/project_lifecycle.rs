@@ -253,7 +253,7 @@ fn preloaded_preferences_restore_last_project_and_layout_without_hanging(cx: &mu
     let mut saved = Preferences {
         workspace_view: WorkspaceView::Files,
         sidebar_collapsed: true,
-        explorer_width: 260.,
+        explorer_width: Some(260.),
         right_sidebar_width: 400.,
         right_sidebar_surface: RightSidebarSurface::History,
         ..Default::default()

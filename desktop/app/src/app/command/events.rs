@@ -2824,7 +2824,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         match event {
-            PaneEvent::Committed => self.persist_panes(cx),
+            PaneEvent::Committed(change) => self.persist_panes(*change, cx),
             PaneEvent::OpenChanged => {
                 self.constrain_window(window, cx);
                 self.push_explorer_host(window, cx);

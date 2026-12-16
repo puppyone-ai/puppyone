@@ -512,25 +512,25 @@ impl Shell {
     }
     /// Store the committed pane layout (`setExplorerWidth`,
     /// `setSidebarCollapsed`, `setRightSidebarWidth`).
-    pub(in crate::app) fn persist_panes(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::app) fn persist_panes(
+        &mut self,
+        change: crate::app::panes::PaneChange,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::app::panes::{PaneChange, Side};
         if self.file_mode() {
             return;
         }
         let stored = self.panes.read(cx).stored();
-        // Collapsing the pane or resizing the drawer must not persist the
-        // template's initial width as a user resize shared with other views.
-        let initial = stored.explorer_width
-            == crate::app::appearance::WindowPreferences::initial_width(
-                &self.prefs.store.read(cx).state,
-            );
         self.prefs.store.update(cx, |store, cx| {
             store.change(
-                |p| {
-                    p.sidebar_collapsed = stored.explorer_collapsed;
-                    if !initial || p.explorer_width != crate::theme::pane::DEFAULT_EXPLORER_WIDTH {
-                        p.explorer_width = stored.explorer_width;
+                |p| match change {
+                    PaneChange::Toggle => p.sidebar_collapsed = stored.explorer_collapsed,
+                    PaneChange::Resize(Side::Start) => {
+                        p.sidebar_collapsed = stored.explorer_collapsed;
+                        p.explorer_width = Some(stored.explorer_width);
                     }
-                    p.right_sidebar_width = stored.right_width;
+                    PaneChange::Resize(Side::End) => p.right_sidebar_width = stored.right_width,
                 },
                 cx,
             )
