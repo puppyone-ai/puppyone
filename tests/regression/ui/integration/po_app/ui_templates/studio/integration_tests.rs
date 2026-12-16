@@ -222,17 +222,7 @@ fn workspace_tracks_theme_source_and_never_compiles_reference_edits() {
     crate::features::ui_templates::distribution::install(&w.config, None).unwrap();
     let src = w.prepare().unwrap();
     let file = src.join("theme.rs");
-    let sdk = fs::read_dir(&w.cache)
-        .unwrap()
-        .flatten()
-        .map(|e| e.path())
-        .find(|p| p.join("desktop/ui-templates/build.rs").is_file())
-        .unwrap();
-    let built = fs::metadata(sdk.join("desktop/ui-templates/build.rs"))
-        .unwrap()
-        .modified()
-        .unwrap();
-    assert!(built > std::time::UNIX_EPOCH + std::time::Duration::from_secs(86400));
+    assert_eq!(fs::read_dir(&w.cache).unwrap().count(), 0);
     let first = w.signature().unwrap();
     assert!(
         src.parent()
@@ -260,6 +250,50 @@ fn workspace_tracks_theme_source_and_never_compiles_reference_edits() {
         assert!(w.signature().is_err());
         assert!(w.theme_source().is_err());
     }
+}
+
+#[test]
+fn opening_a_theme_uses_bundled_sources_and_never_unpacks_the_legacy_sdk() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = folder(tmp.path());
+    let src = w.create().unwrap();
+    let file = w.theme_source().unwrap();
+    let palette = src.join("palette.rs");
+    assert_eq!(
+        fs::read(&file).unwrap(),
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../styles/default/theme.rs"
+        ))
+    );
+    assert_eq!(
+        fs::read(&palette).unwrap(),
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../styles/default/palette.rs"
+        ))
+    );
+    fs::write(&palette, "// user palette").unwrap();
+    fs::remove_file(&file).unwrap();
+    w.theme_source().unwrap();
+    assert_eq!(fs::read_to_string(&palette).unwrap(), "// user palette");
+    assert_eq!(fs::read_dir(&w.cache).unwrap().count(), 0);
+    assert!(!w.output().exists());
+}
+
+#[test]
+fn legacy_exporter_materializes_its_build_scripts_only_on_request() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = folder(tmp.path());
+    w.create().unwrap();
+    w.prepare().unwrap();
+    let sdk = w.legacy_sdk().unwrap();
+    let built = fs::metadata(sdk.join("desktop/ui-templates/build.rs"))
+        .unwrap()
+        .modified()
+        .unwrap();
+    assert!(built > std::time::UNIX_EPOCH + std::time::Duration::from_secs(86400));
+    assert_eq!(w.legacy_sdk().unwrap(), sdk);
 }
 
 #[test]

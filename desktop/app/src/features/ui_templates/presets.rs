@@ -2,13 +2,18 @@
 #[cfg(test)]
 use super::{Catalog, load};
 use std::{collections::BTreeMap, io::Read};
-#[cfg(not(test))]
-const PACKAGES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/previews.tar.gz"));
-#[cfg(test)]
-const PACKAGES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/style-presets.tar.gz"));
 
-pub(super) fn files() -> Result<BTreeMap<std::path::PathBuf, Vec<u8>>, String> {
-    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(PACKAGES));
+pub(super) fn previews() -> Result<super::distribution::Files, String> {
+    unpack(include_bytes!(concat!(env!("OUT_DIR"), "/previews.tar.gz")))
+}
+
+#[cfg(test)]
+pub(super) fn files() -> Result<super::distribution::Files, String> {
+    unpack(&super::legacy::PACKAGES)
+}
+
+fn unpack(bytes: &[u8]) -> Result<super::distribution::Files, String> {
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(bytes));
     let mut files = BTreeMap::new();
     for file in archive.entries().map_err(|e| e.to_string())? {
         let mut file = file.map_err(|e| e.to_string())?;

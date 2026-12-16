@@ -68,46 +68,35 @@ fn install(
         views: style.views.unwrap_or_default(),
         root: style.root,
     });
-    let (views, installed) = load::resolve(
-        id,
-        light,
-        Some(dark),
-        None,
-        functions,
-        3,
-        blake3::hash(id.as_bytes()),
-        catalog,
-        |area, file| {
+    let (views, mut installed) =
+        load::resolve(id, light, Some(dark), functions, catalog, |area, file| {
             if area.is_empty() {
                 previews.get(&std::path::Path::new(id).join(file)).cloned()
             } else {
                 assets.get(&format!("{area}/{file}")).map(|b| b.to_vec())
             }
             .ok_or_else(|| format!("No asset {area}/{file}"))
-        },
-    )?;
-    if let Some(mut installed) = installed {
-        if let Some(build) = style.visuals {
-            // Resolve and validate both modes before publishing either.
-            let day = build(false);
-            let night = build(true);
-            day.validate()?;
-            night.validate()?;
-            std::sync::Arc::make_mut(&mut installed.skin).visuals = day.into();
-            if let Some((_, skin)) = &mut installed.dark {
-                std::sync::Arc::make_mut(skin).visuals = night.into();
-            }
-            installed.themed = true;
+        })?;
+    if let Some(build) = style.visuals {
+        // Resolve and validate both modes before publishing either.
+        let day = build(false);
+        let night = build(true);
+        day.validate()?;
+        night.validate()?;
+        std::sync::Arc::make_mut(&mut installed.skin).visuals = day.into();
+        if let Some((_, skin)) = &mut installed.dark {
+            std::sync::Arc::make_mut(skin).visuals = night.into();
         }
-        catalog.bundles.insert(id.into(), installed);
+        installed.themed = true;
     }
+    catalog.bundles.insert(id.into(), installed);
     catalog.packages.insert(id.into(), views);
     Ok(())
 }
 
 pub(super) fn catalog() -> Result<Catalog, String> {
     let mut c = Catalog::default();
-    let previews = super::presets::files()?;
+    let previews = super::presets::previews()?;
     for style in definitions() {
         install(&mut c, &style, &previews).map_err(|e| format!("{}: {e}", style.id))?;
     }

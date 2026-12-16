@@ -5,12 +5,11 @@ use super::{Artwork, Catalog, SidebarView, Views};
 use super::{builtin, watch::Revision};
 use cap_std::{ambient_authority, fs::Dir};
 use po_ui_templates::bundle::{Bundle, IMAGE_LIMIT, PORTRAIT_AREA, image_name};
-use po_ui_templates::package;
 #[cfg(test)]
 use po_ui_templates::{
     bundle::{Adaptive, asset_limit},
     live::{self, Package},
-    package::{MAX_BYTES, Manifest},
+    package::{self, MAX_BYTES, Manifest},
 };
 #[cfg(test)]
 use std::io::Read;
@@ -225,8 +224,7 @@ pub(super) fn scan(root: &Dir, old: &Catalog, revision: &mut Revision) -> Result
     Ok(catalog)
 }
 
-/// All packages, including the shipped examples, use the same validation,
-/// image digest checks, size budgets and last-good snapshot.
+/// Decode legacy regression fixtures before entering the native resolver.
 #[cfg(test)]
 pub(super) fn load_bundle(
     id: &str,
@@ -270,31 +268,33 @@ pub(super) fn load_bundle(
     } else {
         (Bundle::parse(data, id)?, None)
     };
-    resolve(
-        id,
-        light,
-        dark,
-        program,
-        None,
-        version,
-        blake3::hash(data),
-        old,
-        asset,
-    )
+    let (views, mut installed) = resolve(id, light, dark, None, old, |area, file| {
+        if version < 3 && !area.is_empty() {
+            asset(area, package::WALLPAPER)
+        } else {
+            asset(area, file)
+        }
+    })?;
+    installed.manifest = Some(blake3::hash(data));
+    if let Some(program) = program {
+        installed.themed = true;
+        Arc::make_mut(&mut installed.skin).program = Some(program.clone());
+        if let Some((_, skin)) = &mut installed.dark {
+            Arc::make_mut(skin).program = Some(program);
+        }
+    }
+    Ok((views, Some(installed)))
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Resolve Rust views and their assets. Package formats stay in the test adapter.
 pub(super) fn resolve(
     id: &str,
     light: Bundle,
     dark: Option<Bundle>,
-    program: Option<Arc<super::Program>>,
     native: Option<super::native::Functions>,
-    version: u8,
-    manifest_hash: blake3::Hash,
     old: &Catalog,
     mut asset: impl FnMut(&str, &str) -> Result<Vec<u8>, String>,
-) -> Result<(Views, Option<super::skin::Installed>), String> {
+) -> Result<(Views, super::skin::Installed), String> {
     // A theme, its layouts and both sets of assets succeed or fail together.
     let family = if let Some(theme) = &light.theme {
         let night = dark
@@ -312,7 +312,6 @@ pub(super) fn resolve(
     };
     let themed = super::native::is_developer_id(id)
         || native.is_some()
-        || program.is_some()
         || family.is_some()
         || !light.templates.is_empty();
     let old = old.bundles.get(id);
@@ -325,7 +324,6 @@ pub(super) fn resolve(
      -> Result<_, String> {
         let reference = super::skin::reference(night);
         let mut skin = super::Skin {
-            program: program.clone(),
             native,
             activity: manifest
                 .activity
@@ -345,11 +343,7 @@ pub(super) fn resolve(
                 skin.art.insert(area, Arc::clone(shared));
                 continue;
             }
-            let name = if version >= 3 {
-                image_name(&area, &digest)?
-            } else {
-                package::WALLPAPER.to_string()
-            };
+            let name = image_name(&area, &digest)?;
             let bytes = asset(&area, &name)?;
             total += bytes.len();
             if total > IMAGE_LIMIT {
@@ -397,12 +391,13 @@ pub(super) fn resolve(
         .transpose()?;
     Ok((
         views,
-        Some(super::skin::Installed {
-            manifest: manifest_hash,
+        super::skin::Installed {
+            #[cfg(test)]
+            manifest: None,
             themed,
             family,
             skin,
             dark,
-        }),
+        },
     ))
 }

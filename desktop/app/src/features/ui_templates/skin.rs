@@ -7,6 +7,7 @@ use std::{
     sync::{Arc, LazyLock},
 };
 
+#[cfg(test)]
 #[derive(Debug, PartialEq)]
 pub(crate) struct Program {
     pub digest: String,
@@ -16,6 +17,7 @@ pub(crate) struct Program {
 pub struct Skin {
     pub(crate) visuals: Arc<po_theme::visuals::Visuals>,
     pub(crate) native: Option<super::native::Functions>,
+    #[cfg(test)]
     pub(crate) program: Option<Arc<Program>>,
     pub(crate) scene: Option<Arc<po_ui_templates::ui::Scene>>,
     pub(crate) activity: Option<Arc<po_ui_templates::ui::ActivityLayouts>>,
@@ -66,6 +68,14 @@ pub(super) fn reference(dark: bool) -> Arc<Skin> {
 }
 
 impl Skin {
+    pub(crate) fn has_live_view(&self) -> bool {
+        #[cfg(test)]
+        if self.program.is_some() {
+            return true;
+        }
+        self.native.is_some()
+    }
+
     /// Install one replacement against the reference, never against the last
     /// theme worn in this window. Validate the final insets before publishing.
     #[cfg(test)]
@@ -409,7 +419,8 @@ impl TemplateStore {
 }
 #[derive(Clone, PartialEq)]
 pub(super) struct Installed {
-    pub manifest: blake3::Hash,
+    #[cfg(test)]
+    pub manifest: Option<blake3::Hash>,
     pub family: Option<po_theme::Family>,
     pub themed: bool,
     pub skin: Arc<Skin>,

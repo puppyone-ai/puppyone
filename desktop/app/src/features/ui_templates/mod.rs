@@ -15,6 +15,9 @@ mod integration_tests;
 #[cfg(test)]
 pub(crate) use integration_tests::{afterglow_skin, install_afterglow, soda_skin, studio_skin};
 mod distribution;
+#[cfg(test)]
+#[path = "../../../../../tests/regression/ui/integration/po_app/ui_templates/legacy.rs"]
+mod legacy;
 mod load;
 mod native;
 pub(crate) use native::{DEVELOPER, reject as reject_developer_style};
@@ -25,6 +28,7 @@ mod parts;
 mod presets;
 pub(crate) use parts::{children, controls, decorate, group, label, viewport};
 mod skin;
+#[cfg(test)]
 pub(crate) use skin::Program;
 mod scene;
 #[cfg(test)]

@@ -21,10 +21,6 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
-#[cfg(not(test))]
-pub(crate) const KIT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/reference-styles.tar.gz"));
-#[cfg(test)]
-pub(crate) const KIT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/template-kit.tar.gz"));
 #[cfg(test)]
 pub(crate) const ID: &str = "my-template";
 #[cfg(test)]
@@ -64,20 +60,15 @@ impl Workspace {
     pub fn output(&self) -> PathBuf {
         self.config.join("ui-templates").join(&self.id)
     }
-    fn sdk(&self) -> PathBuf {
+    #[cfg(test)]
+    pub(super) fn legacy_sdk(&self) -> Result<PathBuf, String> {
+        use super::super::legacy::KIT;
         static KEY: std::sync::LazyLock<String> =
-            std::sync::LazyLock::new(|| blake3::hash(KIT).to_hex()[..16].to_owned());
-        self.cache.join(format!("sdk-v2-{}", *KEY))
-    }
-
-    /// Refresh only the versioned SDK cache. Never replace an author's edits
-    /// or recreate a file that was deliberately deleted from an existing draft.
-    pub fn prepare(&self) -> Result<PathBuf, String> {
-        regular_dir(&self.cache)?;
-        let sdk = self.sdk();
+            std::sync::LazyLock::new(|| blake3::hash(&KIT).to_hex()[..16].to_owned());
+        let sdk = self.cache.join(format!("sdk-v2-{}", *KEY));
         if !sdk.exists() {
             let tmp = tempfile::tempdir_in(&self.cache).map_err(err)?;
-            let decoder = flate2::read::GzDecoder::new(KIT);
+            let decoder = flate2::read::GzDecoder::new(KIT.as_slice());
             // Archives are reproducible (mtime zero). A shared Cargo target
             // must see new sources as newer than the previous SDK's build.rs.
             let mut archive = tar::Archive::new(decoder);
@@ -88,6 +79,12 @@ impl Workspace {
                 .map_err(err)?;
         }
         regular_dir(&sdk)?;
+        Ok(sdk)
+    }
+
+    /// Validate the draft without unpacking a compiler or replacing any edits.
+    pub fn prepare(&self) -> Result<PathBuf, String> {
+        regular_dir(&self.cache)?;
         let source = self.source();
         if !super::super::distribution::valid(&self.id)
             || !self
@@ -126,14 +123,22 @@ impl Workspace {
 
     pub fn theme_source(&self) -> Result<PathBuf, String> {
         let file = self.prepare()?.join("theme.rs");
-        let sample = self.sdk().join("styles/default/theme.rs");
         if !file.exists() {
             create_once(
                 &file.with_file_name("palette.rs"),
-                &fs::read(sample.with_file_name("palette.rs")).map_err(err)?,
+                include_bytes!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../styles/default/palette.rs"
+                )),
+            )?;
+            create_once(
+                &file,
+                include_bytes!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../styles/default/theme.rs"
+                )),
             )?;
         }
-        create_once(&file, &fs::read(sample).map_err(err)?)?;
         if !file.symlink_metadata().map_err(err)?.is_file() {
             return Err("Expected a local theme.rs".into());
         }
@@ -464,14 +469,14 @@ impl Workspace {
         }
         let manifest = out.join("manifest.json");
         if has_static {
-            template_tools::build(&self.cache, &self.sdk(), &native, out, cancel)?;
+            template_tools::build(&self.cache, &self.legacy_sdk()?, &native, out, cancel)?;
         } else {
             regular_dir(out)?;
             atomic_write(out, "manifest.json", &default_snapshot(id)?)?;
         }
         if let Some(modules) = registry.finish() {
             fs::write(stage.join("guest.rs"), modules).map_err(err)?;
-            template_tools::build_view(&self.cache, &self.sdk(), stage, cancel)?;
+            template_tools::build_view(&self.cache, &self.legacy_sdk()?, stage, cancel)?;
             let module = bounded_read(&stage.join("view.wasm"), live::MAX_MODULE as u64)?;
             let bytes = Package::wrap(&bounded_read(&manifest, PAIR_LIMIT as u64)?, id, &module)?;
             let p = Package::parse(&bytes, id)?;

@@ -6,9 +6,9 @@ use super::{
     sessions::{Mark, Sessions},
     views::ViewFrame,
 };
+use crate::features::ui_templates::{self, ActionHandler, Skin};
 #[cfg(test)]
-use crate::features::ui_templates::template_worker;
-use crate::features::ui_templates::{self, ActionHandler, Program, Skin};
+use crate::features::ui_templates::{Program, template_worker};
 use crate::ui::appearance::ActiveAppearance;
 use gpui::{prelude::*, *};
 #[cfg(test)]
@@ -18,6 +18,7 @@ use std::{rc::Rc, sync::Arc};
 
 #[derive(Default)]
 pub(super) struct Live {
+    #[cfg(test)]
     pending: Option<(Arc<Program>, Input)>,
     native: Option<(Arc<Skin>, Input)>,
     binding: Option<u64>,
@@ -25,6 +26,7 @@ pub(super) struct Live {
     // Only guest toggle bits are retained. Never cache an actionable scene.
     toggles: Vec<(WorkspaceTarget, u64)>,
     generation: u64,
+    #[cfg(test)]
     running: bool,
     local: u64,
     displayed: u64,
@@ -87,13 +89,17 @@ impl Frame {
 }
 impl Live {
     pub(super) fn displayed_module(&self) -> Option<&str> {
-        if self.running || self.displayed != self.generation || self.last.is_none() {
+        if self.displayed != self.generation || self.last.is_none() {
             return None;
         }
-        if let Some((skin, _)) = &self.native {
-            return Some(skin.native?.id);
+        #[cfg(test)]
+        if self.native.is_none() {
+            if self.running {
+                return None;
+            }
+            return Some(&self.applied.as_ref()?.program.as_ref()?.digest);
         }
-        Some(self.applied.as_ref()?.program.as_ref()?.digest.as_str())
+        Some(self.native.as_ref()?.0.native?.id)
     }
 
     pub(super) fn clear_toggles(&mut self) {
@@ -190,7 +196,11 @@ fn project(s: &Sessions, w: u64, data: &mut Input) {
 }
 impl AgentCore {
     pub(super) fn live_enabled(&self) -> bool {
-        self.live.pending.is_some() || self.live.native.is_some()
+        #[cfg(test)]
+        if self.live.pending.is_some() {
+            return true;
+        }
+        self.live.native.is_some()
     }
     #[cfg(test)]
     fn request_scene(&mut self, program: &Arc<Program>, input: &Input, cx: &mut Context<Shell>) {
@@ -301,11 +311,13 @@ impl AgentCore {
             self.live.generation = self.live.generation.wrapping_add(1);
             self.bench.update(cx, |b, cx| b.use_skin(skin.clone(), cx));
         }
-        if skin.native.is_none() && skin.program.is_none() && custom.is_none() {
+        if !skin.has_live_view() && custom.is_none() {
             let live = &mut self.live;
-            if live.pending.take().is_some() || live.last.take().is_some() {
+            let changed = live.last.take().is_some();
+            #[cfg(test)]
+            let changed = live.pending.take().is_some() || changed;
+            if changed {
                 live.generation = live.generation.wrapping_add(1);
-                live.last = None;
                 live.applied = None;
                 live.clear_toggles();
                 store.update(cx, |s, cx| s.view_failure(None, cx));
@@ -313,6 +325,7 @@ impl AgentCore {
             }
             return Frame::official(&input);
         }
+        #[cfg(test)]
         if let Some((old, _)) = &self.live.pending
             && skin
                 .program
@@ -328,7 +341,10 @@ impl AgentCore {
             // A pending or failed render must not display a previous computer's cards.
             live.binding = Some(binding);
             live.generation = live.generation.wrapping_add(1);
-            live.pending = None;
+            #[cfg(test)]
+            {
+                live.pending = None;
+            }
             live.last = None;
             live.applied = None;
             live.native = None;

@@ -2,7 +2,6 @@
 //! Reading the catalog never compiles or executes the editable Rust.
 #[cfg(test)]
 use super::presets;
-use super::studio::workspace::KIT;
 #[cfg(test)]
 use std::io::Read;
 use std::{
@@ -10,6 +9,8 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
 };
+
+const KIT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/reference-styles.tar.gz"));
 
 pub(super) type Files = BTreeMap<PathBuf, Vec<u8>>;
 #[derive(Default)]
