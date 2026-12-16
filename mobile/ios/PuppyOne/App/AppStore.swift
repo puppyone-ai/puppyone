@@ -251,22 +251,24 @@ final class AppStore: BackendSink {
         return id
     }
 
-    func send(_ chatId: String, text: String, attachments: [String] = []) {
-        if let ch = directory.chat(chatId) {
-            if ch.turns.isEmpty || ch.t == "New chat" {
-                ch.t = String(text.prefix(40))
-            }
-            ch.updated = .now
-            ch.tm = Chat.compactTime(.now)
-        }
+    /// True means accepted locally, not delivered to the Host.
+    @discardableResult
+    func send(_ chatId: String, text: String, attachments: [String] = []) -> Bool {
+        guard signedIn, !signingOut, let ch = directory.chat(chatId), !ch.teammate,
+              let computer = directory.computer(ch.c), computer.canSend(in: ch.f) else { return false }
         openChat(chatId)
-        guard let live = open[chatId] ?? backend.chats.existingChatHandle(chatId) else { return }
+        guard let live = open[chatId] ?? backend.chats.existingChatHandle(chatId) else { return false }
         do {
             try live.send(text: text, attachments: attachments)
         } catch {
-            directory.chat(chatId)?.error = error.localizedDescription
+            ch.error = (error as? MobileError)?.text ?? error.localizedDescription
+            return false
         }
+        if ch.st == .draft || ch.t == "New chat" { ch.t = String(text.prefix(40)) }
+        ch.updated = .now
+        ch.tm = Chat.compactTime(.now)
         refreshChat(chatId)
+        return true
     }
 
     func stop(_ chatId: String) {
@@ -361,6 +363,7 @@ final class AppStore: BackendSink {
 
     func backendDidUpdateComputers(_ next: [Computer], spaces: [SpaceInfo], loadState: LoadState) {
         self.loadState = loadState
+        reconcilePlaces(next)
         directory.updateComputers(next, spaces: spaces) { [weak self] id in
             self?.canDecide(id) ?? false
         }
@@ -368,6 +371,7 @@ final class AppStore: BackendSink {
     }
 
     func backendDidUpdateSessions(computerId cid: String, sessions rows: [SessionInfo]) {
+        guard signedIn, directory.computer(cid) != nil else { return }
         directory.mergeSessions(
             computerId: cid,
             rows: rows,
@@ -382,17 +386,12 @@ final class AppStore: BackendSink {
     }
 
     func backendDidChangeChat(_ chatId: String, immediate: Bool) {
-        if immediate {
-            refreshChat(chatId)
-        } else {
-            chatCoalescer.schedule(chatId)
-        }
+        if immediate { refreshChat(chatId) }
+        else { chatCoalescer.schedule(chatId) }
     }
 
     func backendDidUpdateAgents(computerId cid: String, info: ComputerAgentsInfo, copiedCode: String?) {
-        if let copiedCode {
-            copiedDeviceCode = copiedCode
-        }
+        if let copiedCode { copiedDeviceCode = copiedCode }
         computerAgents[cid] = info
     }
 }

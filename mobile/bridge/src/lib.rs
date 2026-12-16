@@ -18,6 +18,7 @@ mod agents;
 mod chat;
 mod files;
 mod markdown;
+mod personal;
 mod places;
 mod push;
 mod runtime;
@@ -41,7 +42,8 @@ pub use markdown::{
     MdAlign, MdBlockInfo, MdCellInfo, MdFileKind, MdSpanInfo, MdSpanKind, MdTableRowInfo,
     parse_markdown,
 };
-pub use places::{ComputerKind, ComputerInfo, ComputeStatus, LoadState, SessionInfo, SpaceInfo};
+pub use personal::{PersonalComputerInfo, SharedFolder, SharedFolderInfo};
+pub use places::{ComputerKind, ComputerInfo, ComputeStatus, LoadState, SessionActivity, SessionInfo, SpaceInfo};
 pub use screen::{LiveScreen, ScreenEvents, ScreenImage, ScreenState};
 
 uniffi::setup_scaffolding!();
@@ -184,6 +186,9 @@ impl Mobile {
     pub fn spaces(&self) -> Vec<SpaceInfo> {
         self.shared.places.lock().unwrap().spaces.clone()
     }
+    pub async fn personal_computers(&self) -> Result<Vec<PersonalComputerInfo>, MobileError> {
+        personal::catalog(self.shared.clone()).await
+    }
     pub fn computers(&self) -> Vec<ComputerInfo> {
         self.shared.places.lock().unwrap().computers.clone()
     }
@@ -312,3 +317,7 @@ pub fn install_secure_store(store: Arc<dyn SecureStore>) {
 #[cfg(test)]
 #[path = "../../../tests/regression/workbench/unit/po_mobile/lib.rs"]
 mod unit_tests;
+
+#[cfg(test)]
+#[path = "../../../tests/regression/workbench/integration/po_mobile/personal.rs"]
+mod integration_tests;

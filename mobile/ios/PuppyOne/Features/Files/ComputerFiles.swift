@@ -13,7 +13,8 @@ struct FileItem: Hashable, Identifiable {
     var kind: String
     var folder: Bool
     var when: String
-    var id: String { name }
+    var grant: String? = nil
+    var id: String { grant ?? name }
 }
 
 extension FileItem {
@@ -58,7 +59,12 @@ extension AppStore {
     /// What's in one of a computer's folders (`[]`: its top level), wherever this build reads files from.
     func folderItems(_ cid: String, _ path: [String]) async throws -> [FileItem] {
         if capabilities.remoteFiles {
-            return try await listFiles(cid, path: path.joined(separator: "/")).map(FileItem.init(core:))
+            let personalRoot = path.isEmpty && directory.computer(cid)?.isPersonalHost == true
+            return try await listFiles(cid, path: path.joined(separator: "/")).map { entry in
+                var item = FileItem(core: entry)
+                if personalRoot { item.grant = entry.path }
+                return item
+            }
         }
         let nodes = path.isEmpty ? rootFolders(cid) : (fileNode(cid, path: path)?.kids ?? [])
         return nodes.map(FileItem.init(sample:))
@@ -85,10 +91,10 @@ struct ComputerFiles: View {
         VStack(alignment: .leading, spacing: 0) {
             TabStrip {
                 if let path, store.filesReady(c.id) {
-                    PathRow(parts: [c.name] + path, horizontalPadding: 0) { n in go(Array(path.prefix(n))) }
+                    PathRow(parts: [c.name] + c.displayPath(path), horizontalPadding: 0) { n in go(Array(path.prefix(n))) }
                 }
             } trailing: {
-                if c.status != .creating {
+                if c.status != .creating && !c.isPersonalHost {
                     NavigationLink(value: Route.history(c.id)) {
                         HStack(spacing: 5) {
                             Image(systemName: "clock.arrow.circlepath").font(.system(size: 14)).foregroundStyle(PO.muted)
@@ -103,7 +109,7 @@ struct ComputerFiles: View {
                     .accessibilityIdentifier("computer-history")
                 }
             }
-            if c.status == .offline && !store.capabilities.remoteFiles {
+            if c.status == .offline {
                 Notice(title: "\(c.name) is offline", text: "Files show again when it’s back. Last seen \(c.seen ?? "a while ago").")
             } else if c.status == .creating {
                 Notice(title: "Setting up \(c.name)…", text: nil, busy: true)
@@ -137,7 +143,8 @@ struct ComputerFiles: View {
         do {
             let root = try await store.folderItems(c.id, [])
             rootError = nil
-            store.navigator.filesPath[c.id] = root.first(where: \.folder).map { [$0.name] } ?? []
+            guard !Task.isCancelled, store.directory.computer(c.id) != nil else { return }
+            store.navigator.filesPath[c.id] = c.isPersonalHost ? [] : root.first(where: \.folder).map { [$0.name] } ?? []
         } catch {
             rootError = (error as? MobileError).map(\.text) ?? error.localizedDescription
         }
@@ -157,7 +164,7 @@ struct FolderPage: View {
                 if !store.filesReady(cid) {
                     FilesWaiting(cid: cid, name: name)
                 } else {
-                    PathRow(parts: [name] + path, back: nil).padding(.bottom, 10)
+                    PathRow(parts: [name] + (store.directory.computer(cid)?.displayPath(path) ?? path), back: nil).padding(.bottom, 10)
                     FolderContents(cid: cid, path: path) { sub in store.navigator.path.append(.folder(cid, path + [sub])) }
                 }
             }
@@ -167,7 +174,7 @@ struct FolderPage: View {
         .task(id: store.filesState[cid]) {
             if store.capabilities.remoteFiles && (store.filesState[cid] ?? .closed) == .closed { store.openFiles(cid) }
         }
-        .navigationTitle(path.last ?? name)
+        .navigationTitle(store.directory.computer(cid)?.displayPath(path).last ?? name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if store.capabilities.terminal {
@@ -176,8 +183,10 @@ struct FolderPage: View {
                 }
             }
             ToolbarItem(placement: .bottomBar) {
-                Button { store.navigator.startNewChat(cid, folder: path.joined(separator: "/")) } label: {
-                    Label("New Chat Here", systemImage: "square.and.pencil").labelStyle(.titleAndIcon)
+                if let c = store.directory.computer(cid), c.canChatHere(path) {
+                    Button { store.navigator.startNewChat(cid, folder: c.chatRoot(path)) } label: {
+                        Label("New Chat Here", systemImage: "square.and.pencil").labelStyle(.titleAndIcon)
+                    }
                 }
             }
         }
@@ -200,7 +209,7 @@ private struct FolderContents: View {
                 let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
                 let items = q.isEmpty ? all : all.filter { $0.name.localizedCaseInsensitiveContains(q) }
                 if !q.isEmpty {
-                    Text("\(items.count) of \(all.count) in \(path.last ?? "")").font(PO.note).foregroundStyle(PO.subtle)
+                    Text("\(items.count) of \(all.count) in \(store.directory.computer(cid)?.displayPath(path).last ?? "")").font(PO.note).foregroundStyle(PO.subtle)
                         .padding(.horizontal, 24).padding(.bottom, 4)
                         .accessibilityIdentifier("files-found")
                 }
@@ -211,7 +220,7 @@ private struct FolderContents: View {
                     LazyVStack(spacing: 0) {
                         ForEach(items) { item in
                             if item.folder {
-                                Button { enter(item.name) } label: { FileItemRow(item: item) }
+                                Button { enter(item.id) } label: { FileItemRow(item: item) }
                                     .buttonStyle(FlatRowStyle())
                             } else {
                                 NavigationLink(value: Route.file(cid, path + [item.name])) { FileItemRow(item: item) }

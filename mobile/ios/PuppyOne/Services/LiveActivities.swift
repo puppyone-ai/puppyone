@@ -16,6 +16,7 @@ enum LiveActivities {
         ActivityTokens.reconcile(live, store: store)
         for ch in store.directory.allChats {
             let existing = live.first { $0.attributes.chatId == ch.id }
+            if ch.directoryOnly && ch.st != .done { continue }
             guard let c = store.directory.computer(ch.c) else { continue }
             let turn = ch.turns.last
             switch ch.st {

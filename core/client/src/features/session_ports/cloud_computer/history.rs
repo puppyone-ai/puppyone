@@ -232,7 +232,8 @@ fn first_non_empty<'a>(candidates: &[Option<&'a str>]) -> Option<&'a str> {
         .find(|s| !s.is_empty())
 }
 
-fn map_run_state(raw: &str, fallback: DurableRunState) -> DurableRunState {
+/// Use the same Host spelling for directory hints and the detailed event fold.
+pub fn map_run_state(raw: &str, fallback: DurableRunState) -> DurableRunState {
     match raw.trim().to_ascii_lowercase().as_str() {
         "queued" => DurableRunState::Queued,
         "running" | "in_progress" | "active" => DurableRunState::Running,

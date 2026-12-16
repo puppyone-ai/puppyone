@@ -11,7 +11,7 @@ struct NewChatSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                ForEach(store.directory.computers.filter { $0.status != .creating }) { c in
+                ForEach(store.directory.computers.filter { $0.status != .creating && $0.canStartChat }) { c in
                     Section {
                         if c.folders.isEmpty {
                             Button { selectPlace(Place(cid: c.id, folder: nil)) } label: {
@@ -33,7 +33,7 @@ struct NewChatSheet: View {
                                         Image(systemName: "folder.fill").font(.system(size: 19))
                                             .foregroundStyle(c.status == .offline ? AnyShapeStyle(.tertiary) : AnyShapeStyle(Color.accentColor))
                                             .frame(width: 26)
-                                        Text(f).foregroundStyle(c.status == .offline ? .secondary : .primary).lineLimit(1)
+                                        Text(c.label(for: f)).foregroundStyle(c.status == .offline ? .secondary : .primary).lineLimit(1)
                                         Spacer()
                                         if place == Place(cid: c.id, folder: f) {
                                             Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(Color.accentColor)
@@ -64,14 +64,16 @@ struct NewChatSheet: View {
         }
         .onAppear {
             if let p = store.navigator.newChatPlace {
-                place = Place(cid: p.cid, folder: p.folder ?? store.directory.computer(p.cid)?.folders.first)
+                if let c = store.directory.computer(p.cid) {
+                    place = Place(cid: p.cid, folder: p.folder ?? c.validFolder(nil))
+                }
             } else if let c = store.directory.computers.first(where: { $0.status.isUp && $0.isCloud }) ?? store.directory.computers.first {
-                place = Place(cid: c.id, folder: c.folders.first)
+                place = Place(cid: c.id, folder: c.validFolder(nil))
             }
         }
         .onChange(of: store.directory.computers) { _, next in
             if place == nil, let c = next.first(where: { $0.status.isUp && $0.isCloud }) ?? next.first {
-                selectPlace(Place(cid: c.id, folder: c.folders.first))
+                selectPlace(Place(cid: c.id, folder: c.validFolder(nil)))
             }
         }
         .onDisappear { store.navigator.clearNewChatDraft() }

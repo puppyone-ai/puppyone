@@ -28,6 +28,7 @@ import uniffi.po_mobile.ComputerKind
 import uniffi.po_mobile.Mobile
 import uniffi.po_mobile.MobileEvents
 import uniffi.po_mobile.SecureStore
+import uniffi.po_mobile.SessionActivity
 import uniffi.po_mobile.SessionInfo
 import uniffi.po_mobile.StepInfo
 import uniffi.po_mobile.StepLane
@@ -140,7 +141,11 @@ fun Chat.Companion.of(v: SessionInfo): Chat {
     val updated = parseTime(v.updatedAt)
     return Chat(
         id = v.id, c = v.computerId, f = null, a = agentKey(v.agentId), model = null, t = v.title,
-        tm = updated?.let(::compactTime) ?: "", st = ChatState.DONE, turns = emptyList(),
+        tm = updated?.let(::compactTime) ?: "", st = when (v.activity) {
+            SessionActivity.WORKING -> ChatState.WORKING
+            SessionActivity.NEEDS_REVIEW -> ChatState.APPROVAL
+            null -> ChatState.DONE
+        }, turns = emptyList(),
         updated = updated, owner = v.ownerName, shared = v.shared,
     )
 }

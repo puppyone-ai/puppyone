@@ -4,7 +4,38 @@ import Observation
 /// Observable navigation stack and transient UI chrome state (sheets, a computer's tab and folder, screen island).
 @MainActor @Observable
 final class Navigator {
-    var path: [Route] = []
+    var path: [Route] = [] {
+        didSet {
+            if path != oldValue {
+                navigationRevision &+= 1
+                tookOver.removeAll()
+            }
+        }
+    }
+    private(set) var navigationRevision: UInt64 = 0
+    @ObservationIgnored private var drafts: [String: ComputerDraft] = [:]
+    private var creation: String?
+
+    func draft(for cid: String) -> ComputerDraft {
+        if let draft = drafts[cid] { return draft }
+        let draft = ComputerDraft()
+        drafts[cid] = draft
+        return draft
+    }
+
+    func beginCreation(_ operation: String) -> UInt64 {
+        creation = operation
+        return navigationRevision
+    }
+
+    func finishCreation(_ id: String, operation: String, revision: UInt64) {
+        guard creation == operation, navigationRevision == revision, path.last == .newComputer else { return }
+        creation = nil
+        path.removeLast()
+        if path.last == .computers { path.removeLast() }
+        if case .computer(let current) = path.last { switchComputer(from: current, to: id) }
+        else { openComputer(id) }
+    }
     var showNewChat = false
     var newChatPlace: Place?
     var newChatText = ""
@@ -68,6 +99,15 @@ final class Navigator {
 
     func removeComputerRoutes(_ cid: String) {
         path.removeAll { $0.computerId == cid }
+        drafts[cid] = nil
+        computerTab[cid] = nil
+        filesPath[cid] = nil
+        chatFolder[cid] = nil
+        tookOver.remove(cid)
+        if newChatPlace?.cid == cid {
+            showNewChat = false
+            clearNewChatDraft()
+        }
     }
 
     /// The computer the person is in: the last computer page in the stack (nil on Home).
@@ -80,6 +120,9 @@ final class Navigator {
 
     func reset() {
         path = []
+        drafts = [:]
+        creation = nil
+        restoredPlace = false
         showNewChat = false
         newChatPlace = nil
         newChatText = ""

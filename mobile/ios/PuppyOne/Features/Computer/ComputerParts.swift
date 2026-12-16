@@ -190,11 +190,14 @@ struct ComputerChatList: View {
 
     var body: some View {
         let chats = store.directory.chats(on: c.id)
+        ChatsStrip(c: c, chats: chats, folder: folder, pickFolder: pickFolder)
+        if c.isPersonalHost, let folder, c.canSend(in: folder) {
+            PersonalChatsButton(computer: c, folder: folder).id(folder)
+        }
         if chats.isEmpty {
-            ComputerGreeting(c: c, suggest: suggest)
+            if c.canSend(in: folder) { ComputerGreeting(c: c, suggest: suggest) }
         } else {
             VStack(alignment: .leading, spacing: 0) {
-                ChatsStrip(c: c, chats: chats, folder: folder, pickFolder: pickFolder)
                 LazyVStack(spacing: 0) {
                     ForEach(chats, id: \.id) { ch in
                         NavigationLink(value: Route.chat(ch.id)) {
@@ -239,29 +242,29 @@ private struct ChatsStrip: View {
             }
             .lineLimit(1)
         } trailing: {
-            if let folder {
-                if c.folders.count > 1 {
+            if !c.folders.isEmpty {
+                if c.folders.count > 1 || folder == nil {
                     Menu {
                         ForEach(c.folders, id: \.self) { name in
                             Button { pickFolder(name) } label: {
-                                if name == folder { Label(name, systemImage: "checkmark") } else { Text(name) }
+                                if name == folder { Label(c.label(for: name), systemImage: "checkmark") } else { Text(c.label(for: name)) }
                             }
                         }
                     } label: {
                         HStack(spacing: 5) {
                             FileTile(kind: "folder", size: 17)
-                            Text(folder).foregroundStyle(PO.ink).lineLimit(1)
+                            Text(folder.map(c.label(for:)) ?? String(localized: "Choose folder")).foregroundStyle(PO.ink).lineLimit(1).frame(maxWidth: 140)
                             Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(PO.subtle)
                         }
                         .frame(minHeight: 22).padding(.vertical, 11).contentShape(Rectangle())
                     }
                     .padding(.vertical, -11)
-                    .accessibilityLabel("Folder \(folder)")
+                    .accessibilityLabel(folder.map(c.label(for:)) ?? String(localized: "Choose folder"))
                     .accessibilityIdentifier("chats-folder")
-                } else {
+                } else if let folder {
                     HStack(spacing: 5) {
                         FileTile(kind: "folder", size: 17)
-                        Text(folder).foregroundStyle(PO.ink).lineLimit(1)
+                        Text(c.label(for: folder)).foregroundStyle(PO.ink).lineLimit(1).frame(maxWidth: 140)
                     }
                 }
             }

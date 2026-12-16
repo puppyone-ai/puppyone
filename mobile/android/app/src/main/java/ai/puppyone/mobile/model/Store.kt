@@ -230,7 +230,11 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
         val local = chats.filter { it.c == cid && it.id.startsWith("new-") &&
             (it.sessionId == null || it.id in open || rows.any { row -> row.id == it.sessionId }) }.map { ch ->
             val row = rows.firstOrNull { it.id == ch.sessionId }
-            if (row == null) ch else parseTime(row.updatedAt).let { ch.copy(updated = it, tm = it?.let(::compactTime) ?: ch.tm) }
+            if (row == null) ch else {
+                val summary = Chat.of(row)
+                val base = if (ch.id in open) ch else ch.copy(st = summary.st, approvalId = null)
+                base.copy(updated = summary.updated, tm = summary.tm.ifEmpty { ch.tm })
+            }
         }
         val claimed = local.mapNotNull { it.sessionId }.toSet()
         val keep = chats.filter { it.c == cid && it.id in open && !it.id.startsWith("new-") && rows.none { row -> row.id == it.id } }

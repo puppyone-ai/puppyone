@@ -110,7 +110,7 @@ extension Chat {
             model: nil,
             t: v.title,
             tm: updated.map(Chat.compactTime) ?? "",
-            st: .done,
+            st: v.summaryState,
             turns: []
         )
         self.updated = updated

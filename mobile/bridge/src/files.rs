@@ -267,7 +267,11 @@ fn failed(shared: &Shared, id: &str, ws: &Workspace, error: impl std::fmt::Displ
 /// folders first, then by name.
 pub(crate) fn list(shared: &Shared, id: &str, path: &str) -> Result<Vec<FileEntry>, MobileError> {
     let ws = workspace(shared, id)?;
-    let nodes = ws.list(Path::new(path)).map_err(|e| failed(shared, id, &ws, e))?;
+    list_workspace(&ws, path).map_err(|e| failed(shared, id, &ws, e))
+}
+
+pub(crate) fn list_workspace(ws: &Workspace, path: &str) -> Result<Vec<FileEntry>, MobileError> {
+    let nodes = ws.list(Path::new(path)).map_err(|e| MobileError::Failed { reason: e.to_string() })?;
     let visibility = Visibility {
         show_hidden: false,
         patterns: DEFAULT_EXCLUDE_PATTERNS.iter().map(|p| (*p).to_owned()).collect(),
@@ -316,12 +320,16 @@ fn entry_from_node(n: po_contracts::model::Node, today: &str, yesterday: &str) -
 
 pub(crate) fn read(shared: &Shared, id: &str, path: &str) -> Result<FileContent, MobileError> {
     let ws = workspace(shared, id)?;
+    read_workspace(&ws, path).map_err(|e| failed(shared, id, &ws, e))
+}
+
+pub(crate) fn read_workspace(ws: &Workspace, path: &str) -> Result<FileContent, MobileError> {
     let name = path.rsplit('/').next().unwrap_or(path);
     let format = formats::of(name);
     let kind = format.semantic_kind().to_owned();
     match kind.as_str() {
         "image" | "pdf" => {
-            let resource = ws.resource(Path::new(path)).map_err(|e| failed(shared, id, &ws, e))?;
+            let resource = ws.resource(Path::new(path)).map_err(|e| MobileError::Failed { reason: e.to_string() })?;
             let bytes = resource
                 .bytes(MAX_PREVIEW_BYTES)
                 .ok_or_else(|| MobileError::Failed { reason: "Too big to show on the phone.".into() })?;
@@ -329,7 +337,7 @@ pub(crate) fn read(shared: &Shared, id: &str, path: &str) -> Result<FileContent,
             Ok(FileContent::Bytes { bytes, mime, kind })
         }
         _ if format.is_text_like() || kind == "html" || !format.is_known() => {
-            let document = ws.read(Path::new(path)).map_err(|e| failed(shared, id, &ws, e))?;
+            let document = ws.read(Path::new(path)).map_err(|e| MobileError::Failed { reason: e.to_string() })?;
             Ok(FileContent::Text { text: document.text, language: format.monaco_language.clone(), kind })
         }
         _ => Ok(FileContent::NoPreview { kind }),

@@ -11,6 +11,19 @@ fn space(id: &str, is_default: bool, can_create_projects: bool) -> SpaceInfo {
 }
 
 #[test]
+fn directory_hints_follow_the_history_fold_without_granting_approval() {
+    for state in ["waiting_approval", "needs_approval", "needs_answer"] {
+        assert_eq!(activity(Some(state)), Some(SessionActivity::NeedsReview));
+    }
+    for state in ["running", "IN_PROGRESS", "queued", "publishing"] {
+        assert_eq!(activity(Some(state)), Some(SessionActivity::Working));
+    }
+    for state in [None, Some("unknown"), Some("completed"), Some("failed")] {
+        assert_eq!(activity(state), None);
+    }
+}
+
+#[test]
 fn a_new_computer_goes_to_the_own_space_first() {
     let spaces = [space("team", false, true), space("me", true, true)];
     assert_eq!(space_for_new(&spaces).map(|s| s.id.as_str()), Some("me"));
