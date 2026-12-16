@@ -961,30 +961,62 @@ impl AgentSidebar {
         self.mark_dirty(cx);
     }
 
-    /// The required footer slot keeps local settings available even while
-    /// the account is restoring or the account service is disabled.
+    /// The required footer slot always keeps a top-level Settings button on the
+    /// right — directly clickable whether signed in, signed out, or restoring —
+    /// beside the account trigger (or Sign in row) on the left.
     fn render_account_footer(&self, t: &Theme, cx: &Context<Self>) -> AnyElement {
         let account = user_account::state(cx);
         let sharing = crate::features::hosts::read_link(cx)
             .and_then(|link| link.sharing())
             .is_some_and(|status| status.screen_viewing);
-        let compact_footer = self.card_skin.visuals.components.compact_account
-            && matches!(account, UserAccountState::SignedIn { .. });
-        let settings = SidebarRow::new("agent-sidebar-settings")
+        let compact = self.card_skin.visuals.components.compact_account;
+        let settings_group: SharedString = "agent-sidebar-settings-btn".into();
+        let settings_hover_bg =
+            theme::visuals::in_mode(t.dark, |v| theme::alpha(t.hover, v.tints.tree_hover));
+        let settings_shortcut =
+            crate::platform::conventions::Conventions::current().format_primary_shortcut(",");
+        let settings_btn = div()
+            .id("agent-sidebar-settings")
             .debug_selector(|| "agent-sidebar-settings".into())
-            .variant(RowVariant::Nav)
-            .icon(
-                Icon::new("settings")
-                    .small()
-                    .stroke(visuals::sidebar().footer_stroke),
-            )
-            .label(tr("shell.navigation.settings"))
+            .group(settings_group.clone())
+            .flex_shrink_0()
+            .size(px(theme::control()))
+            .when(compact, |d| d.mr(px(visuals::spacing().tight)))
+            .rounded(px(metric::SIDEBAR_ROW_RADIUS))
+            .flex()
+            .items_center()
+            .justify_center()
+            .aria_label(tr("shell.navigation.settings"))
+            .cursor(theme::clickable_cursor())
+            .hover(move |s| s.bg(settings_hover_bg))
+            .tooltip(crate::ui::components::tooltip_with_shortcut(
+                tr("shell.navigation.settings"),
+                settings_shortcut,
+            ))
             .on_click(cx.listener(|s, _, _, cx| {
                 s.menu = None;
                 s.account_menu_open = false;
                 cx.emit(AgentSidebarEvent::OpenSettings(Page::General));
                 cx.notify();
-            }));
+            }))
+            .child(
+                Icon::new("settings")
+                    .with_size(px(visuals::sidebar().rail_icon))
+                    .stroke(visuals::sidebar().footer_stroke)
+                    .color(t.sidebar_text)
+                    .group_hover_color(settings_group, t.text),
+            );
+        let left = match self.render_account_control(account, t, cx) {
+            Some(control) => div().flex_1().min_w_0().child(control),
+            None => div().flex_1().min_w_0(),
+        };
+        let footer_row = h_flex()
+            .w_full()
+            .min_w_0()
+            .items_center()
+            .gap(px(visuals::spacing().tight))
+            .child(left)
+            .child(settings_btn);
         v_flex()
             .id("agent-sidebar-account-footer")
             .debug_selector(|| "agent-sidebar-account-footer".into())
@@ -1004,13 +1036,12 @@ impl AgentSidebar {
                         })),
                 )
             })
-            .when(compact_footer && !sharing, |d| {
+            .when(compact && !sharing, |d| {
                 d.h(px(52.))
                     .px(px(visuals::spacing().normal))
                     .justify_center()
             })
-            .when(!compact_footer, |d| d.child(settings))
-            .children(self.render_account_control(account, t, cx))
+            .child(footer_row)
             .into_any_element()
     }
 
@@ -1020,11 +1051,19 @@ impl AgentSidebar {
         t: &Theme,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
+        let compact = self.card_skin.visuals.components.compact_account;
         let content: AnyElement = match account {
             UserAccountState::Unavailable => return None,
             UserAccountState::SignedOut => SidebarRow::new("agent-sidebar-sign-in")
                 .debug_selector(|| "agent-sidebar-sign-in".into())
                 .variant(RowVariant::Launcher)
+                .when(compact, |button| {
+                    button
+                        .pl(px(visuals::spacing().normal))
+                        .gap(px(visuals::spacing().normal))
+                        .text_size(px(theme::ty().left.content - 0.5))
+                        .text_color(t.sidebar_text)
+                })
                 .icon(
                     Icon::new("log-in")
                         .small()
@@ -1037,12 +1076,12 @@ impl AgentSidebar {
                 }))
                 .into_any_element(),
             UserAccountState::SignedIn { email } => {
-                let compact = self.card_skin.visuals.components.compact_account;
                 let groups = &self.layout.computer_groups;
                 let display_label = if let Some(group) = groups.iter().find(|group| group.active) {
                     group.name.clone()
                 } else if compact {
-                    // Email and Settings stay in the account popover.
+                    // Email, space switching, and account actions stay in the
+                    // account popover; Settings sits directly beside it.
                     use crate::features::cloud;
                     let team = match self.sessions.read(cx).active_machine() {
                         Machine::Cloud(project) => cloud::owner_of(&project, cx)
@@ -1088,13 +1127,7 @@ impl AgentSidebar {
                                 .rounded_full()
                                 .bg(theme::sidebar_unread()),
                         )
-                    })
-                    .child(
-                        Icon::new("chevrons-up-down")
-                            .with_size(px(visuals::sidebar().footer_icon))
-                            .stroke(visuals::sidebar().detail_stroke)
-                            .color(t.ink_tertiary()),
-                    );
+                    });
                 let host = cx.weak_entity();
                 let open = self.account_menu_open;
                 let muted = t.muted;

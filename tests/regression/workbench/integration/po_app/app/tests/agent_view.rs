@@ -2399,7 +2399,8 @@ fn agent_sidebar_settings_reaches_appearance_without_an_account(cx: &mut TestApp
         draw(cx);
         let settings = cx.debug_bounds("agent-sidebar-settings").unwrap();
         let login = cx.debug_bounds("agent-sidebar-sign-in").unwrap();
-        assert!(settings.bottom() <= login.top(), "{layout:?}");
+        assert!(login.right() <= settings.left(), "{layout:?}");
+        assert!(settings.bottom() <= cx.update(|w, _| w.viewport_size().height));
         assert!(login.bottom() <= cx.update(|w, _| w.viewport_size().height));
     }
     open_settings(cx);
@@ -2464,8 +2465,29 @@ fn agent_view_shared_user_account_footer_signs_in_and_opens_account_menu(
     let account_row = cx
         .debug_bounds("agent-sidebar-account")
         .expect("ADE sidebar paints shared signed-in Account footer");
-    assert!(cx.debug_bounds("agent-sidebar-settings").is_none());
-    assert_eq!(cx.debug_bounds("agent-sidebar-account-footer").unwrap().size.height, px(52.));
+    let settings_btn = cx
+        .debug_bounds("agent-sidebar-settings")
+        .expect("Settings button sits directly beside the account trigger in the footer");
+    assert!(
+        account_row.right() <= settings_btn.left(),
+        "Settings sits to the right of the account trigger: account={account_row:?}, settings={settings_btn:?}"
+    );
+    assert_eq!(
+        cx.debug_bounds("agent-sidebar-account-footer")
+            .unwrap()
+            .size
+            .height,
+        px(52.)
+    );
+    // Clicking the trailing Settings button directly opens Settings without opening the account menu.
+    cx.simulate_click(settings_btn.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        assert!(s.has_dialog("Task(Settings)", cx));
+    });
+    command(&view, cx, Command::Escape);
+    draw(cx);
     cx.simulate_click(account_row.center(), Modifiers::none());
     draw(cx);
     draw(cx);
