@@ -176,7 +176,7 @@ pub struct Card {
 impl Card {
     pub fn of(machine: Machine, space: Option<String>, session: Session) -> Self {
         Self {
-            id: new_id(),
+            id: new_card_id(),
             machine,
             space,
             name: None,
@@ -1396,6 +1396,21 @@ pub(super) mod legacy {
             }
         }
     }
+}
+
+fn new_card_id() -> String {
+    // Paired offscreen captures have independent, temporary libraries. Give
+    // their cards identical inputs even when a style draws the opaque ID.
+    #[cfg(feature = "dev-capture")]
+    if std::env::var_os("PUPPYONE_CAPTURE_CARD_IDS").is_some()
+        && std::env::var_os("PUPPYONE_SCREENSHOT").is_some()
+        && std::env::var_os("PUPPYONE_RUST_DATA_DIR").is_some()
+    {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        return uuid::Uuid::from_u128(NEXT.fetch_add(1, Ordering::Relaxed).into()).to_string();
+    }
+    new_id()
 }
 
 fn new_id() -> String {

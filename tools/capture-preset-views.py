@@ -64,6 +64,8 @@ def capture(options, task, *, appearance=None, developer=False):
                    PUPPYONE_SCREENSHOT=str(screenshot), PUPPYONE_SCREENSHOT_OFFSCREEN="1",
                    PUPPYONE_THEME=mode, PUPPYONE_WIDTH=str(options.width),
                    PUPPYONE_HEIGHT=str(options.height), PUPPYONE_CAPTURE_SCENARIO=";".join(steps))
+        if options.compare_native:
+            env["PUPPYONE_CAPTURE_CARD_IDS"] = "1"
         if options.location:
             home = (profile / "home").resolve()
             (home / "code" / "puppyone").mkdir(parents=True)
