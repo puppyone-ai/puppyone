@@ -8,6 +8,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rust_paths  # noqa: E402
+import style_ownership  # noqa: E402
 import source_view  # noqa: E402
 
 # The rules name files in the one logical src/ tree; see source_view.py.
@@ -20,6 +21,11 @@ errors = []
 def check_style_ownership():
     app = real_root / "desktop/app/src"
     chat = app / "features/chat_session/ui"
+    for folder in (app, real_root / "desktop/ui/src"):
+        for path in folder.rglob("*.rs"):
+            source = path.read_text(encoding="utf-8")
+            rel = path.relative_to(real_root).as_posix()
+            errors.extend(style_ownership.violations(rel, source))
     # Keep the guard narrower than a ban on numbers. Real viewport
     # constraints, interaction targets and animation math stay in the host.
     visual_literal = re.compile(
@@ -518,7 +524,8 @@ for path in (root / 'src').rglob('*.rs'):
     if fixture(path):
         continue
     rel = path.relative_to(root).as_posix()
-    lines = path.read_text(encoding="utf-8").split('#[cfg(test)]')[0].splitlines()
+    source = path.read_text(encoding="utf-8")
+    lines = rust_paths.cut_tests(source, keep_lines=True).splitlines()
     for idx, line in enumerate(lines):
         if '.on_hover(' in line and not line.lstrip().startswith('//'):
             window = "\n".join(lines[max(0, idx - 3):idx + 1])
@@ -539,18 +546,6 @@ for path in (root / 'src').rglob('*.rs'):
             errors.append(
                 f'{rel}:{idx + 1}: anonymous boolean-tuple Rc<Cell<...>> — '
                 'use a named state struct (e.g. TopChromeState)'
-            )
-        if (
-            rel.startswith('src/app/right_sidebar/')
-            and not line.lstrip().startswith('//')
-            and (
-                re.search(r'\.(?:text_size|line_height)\s*\(\s*px\s*\(\s*\d', line)
-                or re.search(r'\.text_(?:xs|sm|base|lg|xl|2xl|3xl)\s*\(\s*\)', line)
-            )
-        ):
-            errors.append(
-                f'{rel}:{idx + 1}: hardcoded typography literal in right_sidebar — '
-                'use theme::ty() roles instead'
             )
         if (
             (

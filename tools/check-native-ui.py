@@ -45,7 +45,26 @@ pub fn view(_: &mut Ui) -> impl IntoElement {
 """
 
 
-def check(binary, output, profile):
+def check_card_and_tile(png, scale, edge, centre):
+    # The fixture always selects a conversation and the local computer.
+    # Inspect actual paint, including the glyphs on an inherited native row.
+    from PIL import Image
+    with Image.open(png) as image:
+        sidebar = image.convert("RGB").crop((0, 0, round(255 * scale), round(240 * scale)))
+    ink = [(x, y) for y in range(sidebar.height) for x in range(sidebar.width)
+           if (lambda r, g, b: r > 205 and g < 60 and b > 205)(*sidebar.getpixel((x, y)))]
+    if len(ink) < 25 or max(x for x, _ in ink) - min(x for x, _ in ink) < 35 * scale:
+        raise RuntimeError(f'{png.name}: selected title colour did not reach the native glyphs')
+    fill = [x for y in range(int(95 * scale)) for x in range(int(80 * scale))
+            if (lambda r, g, b: r < 40 and g > 220 and b < 40)(*sidebar.getpixel((x, y)))]
+    if not fill:
+        raise RuntimeError(f'{png.name}: missing tile paint')
+    width, left = (max(fill) + 1 - min(fill)) / scale, min(fill) / scale
+    if abs(width - edge) > 1 or abs(left + width / 2 - centre) > 1:
+        raise RuntimeError(f'{png.name}: wrong tile width or centre: {width}, {left + width / 2}')
+
+
+def check(binary, output, profile, verify_pixels):
     appearance = profile / 'PuppyOne Appearance'
     styles = appearance / 'styles'
     draft = styles / 'my-style'
@@ -87,6 +106,8 @@ def check(binary, output, profile):
             for path in (png, meta):
                 shutil.copy2(path, output / path.name)
         print('PASS', name, flush=True)
+        if not failure:
+            return png, bounds['pixelsPerPoint']
 
     capture('official-with-name-collision')
     if official.read_text() != EXIT or len(list(styles.iterdir())) < 13:
@@ -121,6 +142,39 @@ def check(binary, output, profile):
     metrics.write_text(VISUALS.replace('0.24', 'if dark { 0.24 } else { 2. }'))
     capture('invalid-visuals', 'my-style', failure='Invalid chat, sidebar or grid metrics')
     metrics.unlink()
+    roles = draft / 'components.rs'
+    roles.write_text('''use po_ui_templates::visuals::*;
+pub fn components(v: &Visuals, dark: bool) -> Components {
+    let mut c = Components::for_mode(v, dark);
+    c.header_height = 60.;
+    c.tile_center = 42.;
+    c
+}
+''')
+    capture('components-only', 'my-style')
+    if verify_pixels:
+        parts = draft / 'agent_sidebar/components'
+        parts.mkdir(parents=True)
+        card, tile = parts / 'chat_card.rs', parts / 'computer_tile.rs'
+        head = '''use po_ui_templates::surface::*;
+use gpui_kit::{Styled, rgb, px};
+pub fn view() -> Widget {
+'''
+        metrics.write_text(VISUALS.replace('    v\n', '    v.sidebar.tile_size = 40.;\n    v\n'))
+        for layout, mode, width, body, size in [
+            ('native-card', 'dark', 40, '.child(card_body())', ''),
+            ('split-card', 'light', 32, '.child(agent_icon()).child(chat_title())', '.size(px(32.))'),
+        ]:
+            tile.write_text(head + 'computer_tile()' + size +
+                            '.selected_bg(rgb(0x00ff00)).bg(rgb(0x00ff00)).child(computer_icon())\n}')
+            card.write_text(head + 'chat_card().selected_text_color(rgb(0xff00ff))' + body + '\n}')
+            png, scale = capture(layout, 'my-style', mode=mode)
+            check_card_and_tile(png, scale, width, 42)
+        for path in (card, tile, metrics):
+            path.unlink()
+    roles.write_text(roles.read_text().replace('60.', 'if dark { 60. } else { f32::NAN }'))
+    capture('invalid-components', 'my-style', failure='Invalid header, tile centre or inset')
+    roles.unlink()
     (draft / 'chat').mkdir()
     (draft / 'chat/user_message.rs').write_text(BUBBLE)
     capture('single-bubble', 'my-style', mode='light')
@@ -139,6 +193,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--verify-pixels', action='store_true', help='Verify GPUI glyphs and tile dimensions with Pillow')
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix='puppyone developer test ') as tmp:
-        check(args.binary.resolve(strict=True), args.output.resolve(), Path(tmp))
+        check(args.binary.resolve(strict=True), args.output.resolve(), Path(tmp), args.verify_pixels)
