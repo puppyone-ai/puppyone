@@ -317,17 +317,22 @@ impl ContextDrawer {
         cx.palette().canvas
     }
 
-    /// `Screen` tab sits right next to `Files` for Cloud Computers when the
-    /// Cloud Screen experiment is enabled — never for local computers.
+    pub(super) fn remote_device(&self, cx: &App) -> Option<String> {
+        let sessions = self.sessions.as_ref()?.upgrade()?;
+        let Machine::Remote(id) = sessions.read(cx).active_machine() else {
+            return None;
+        };
+        Some(id)
+    }
     fn screen_tab_available(&self, cx: &App) -> bool {
-        self.host.read(cx).project.is_some()
-            && crate::features::flags::cloud_screen_enabled(&self.preferences, cx)
+        self.remote_device(cx).is_some()
+            || (self.host.read(cx).project.is_some()
+                && crate::features::flags::cloud_screen_enabled(&self.preferences, cx))
     }
 
     /// True once the Cloud Computer's desktop screen is activated and live.
     fn screen_live_available(&self, cx: &App) -> bool {
-        self.host.read(cx).project.is_some()
-            && self.context.cloud_screen.read(cx).entry_available(cx)
+        self.screen_tab_available(cx) && self.context.cloud_screen.read(cx).entry_available(cx)
     }
 
     /// Projects the active computer's identity & busy state for the collapsed
@@ -610,26 +615,31 @@ impl Render for ContextDrawer {
         // OS-native child views inside the drawer (HTML, Whiteboard, PDF, etc.)
         // never paint over the visible vertical divider on macOS or Windows.
         let seam_inset = px(metric::PEER_DIVIDER_WIDTH);
-        if let Some(sessions) = self.sessions.as_ref().and_then(WeakEntity::upgrade)
+        let empty_remote = if let Some(sessions) =
+            self.sessions.as_ref().and_then(WeakEntity::upgrade)
             && let Machine::Remote(_) = sessions.read(cx).active_machine()
             && sessions.read(cx).context().workspace().is_none()
         {
             let computer = self.resolve_computer(cx);
-            return v_flex()
-                .size_full()
-                .pl(seam_inset)
-                .bg(self.surface_bg(cx))
-                .p(px(visuals::spacing().panel))
-                .gap(px(visuals::spacing().normal))
-                .child(computer.label)
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(cx.palette().muted)
-                        .child(tr("puppytwo.inspector.files").to_owned()),
-                )
-                .into_any_element();
-        }
+            Some(
+                v_flex()
+                    .size_full()
+                    .pl(seam_inset)
+                    .bg(self.surface_bg(cx))
+                    .p(px(visuals::spacing().panel))
+                    .gap(px(visuals::spacing().normal))
+                    .child(computer.label)
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(cx.palette().muted)
+                            .child(tr("puppytwo.inspector.files").to_owned()),
+                    )
+                    .into_any_element(),
+            )
+        } else {
+            None
+        };
         if self.surface == Surface::HostTools {
             return v_flex()
                 .size_full()
@@ -642,6 +652,9 @@ impl Render for ContextDrawer {
         let skin = self.files_browser.read(cx).skin.clone();
         let root = skin.root(Region::Drawer);
         let body = match self.surface {
+            _ if self.surface != Surface::Screen && empty_remote.is_some() => {
+                empty_remote.expect("checked empty machine")
+            }
             Surface::Files => self.files_browser.clone().cached(fill()).into_any_element(),
             Surface::Preview => match self.preview_path(cx) {
                 Some(relative) => self.render_preview(relative, cx),

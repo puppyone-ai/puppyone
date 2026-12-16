@@ -62,9 +62,6 @@ impl AgentSidebar {
         let generation = sessions.context().generation();
         let selected = sessions.selected_remote_folder(device);
         let mut projects: Vec<_> = host.readable_projects().collect();
-        if projects.is_empty() {
-            return None;
-        }
         projects.sort_by_cached_key(|p| (!p.is_home, p.name.to_lowercase(), p.id.clone()));
         menu = menu
             .w(px(286.))

@@ -66,7 +66,7 @@
       "method": "POST",
       "path": "/api/v1/ai/model-tokens",
       "sources": [
-        "desktop/app/src/features/hosts/link.rs:236"
+        "desktop/app/src/features/hosts/link.rs:249"
       ]
     },
     {
@@ -232,7 +232,7 @@
       "sources": [
         "core/workspace/src/cloud/auth/service.rs:803",
         "core/workspace/src/workspace/hosts/remote.rs:309",
-        "desktop/app/src/features/hosts/link.rs:943"
+        "desktop/app/src/features/hosts/link.rs:965"
       ]
     },
     {
@@ -337,29 +337,29 @@
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/device-challenge",
       "sources": [
-        "core/workspace/src/workspace/hosts/connector.rs:717"
+        "core/workspace/src/workspace/hosts/connector.rs:739"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/folders",
       "sources": [
-        "core/workspace/src/workspace/hosts/service.rs:746",
-        "core/workspace/src/workspace/hosts/service.rs:850"
+        "core/workspace/src/workspace/hosts/service.rs:826",
+        "core/workspace/src/workspace/hosts/service.rs:930"
       ]
     },
     {
       "method": "DELETE",
       "path": "/api/v1/hosts/devices/{param}/folders/{param}",
       "sources": [
-        "core/workspace/src/workspace/hosts/service.rs:932"
+        "core/workspace/src/workspace/hosts/service.rs:1012"
       ]
     },
     {
       "method": "PATCH",
       "path": "/api/v1/hosts/devices/{param}/folders/{param}",
       "sources": [
-        "desktop/app/src/features/hosts/link.rs:963"
+        "desktop/app/src/features/hosts/link.rs:985"
       ]
     },
     {
@@ -401,7 +401,7 @@
       "method": "GET",
       "path": "/api/v1/hosts/ssh-authority",
       "sources": [
-        "core/workspace/src/workspace/hosts/connector.rs:748"
+        "core/workspace/src/workspace/hosts/connector.rs:770"
       ]
     },
     {
@@ -792,6 +792,12 @@
       "sources": [
         "core/workspace/src/workspace/hosts/connector.rs:107",
         "core/workspace/src/workspace/hosts/connector.rs:97"
+      ]
+    },
+    {
+      "path": "/api/v1/hosts/devices/{param}/screen",
+      "sources": [
+        "core/workspace/src/workspace/screen.rs:94"
       ]
     },
     {

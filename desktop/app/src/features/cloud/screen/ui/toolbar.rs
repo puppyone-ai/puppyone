@@ -176,8 +176,9 @@ impl CloudScreen {
         let (cur_w, cur_h) = self.current_resolution();
         let active_req = self.requested_resolution;
         let local_screen = self.local_screen(cx);
-        let stream_off =
-            local_screen.is_none() && self.sandbox.availability() == ScreenAvailability::StreamOff;
+        let stream_off = self.personal.is_none()
+            && local_screen.is_none()
+            && self.sandbox.availability() == ScreenAvailability::StreamOff;
         let machine_asleep = matches!(local_screen, Some(computer_mode::Screen::Asleep))
             || (local_screen.is_none() && !stream_off && self.phase == StreamPhase::Asleep);
         let local_starting = matches!(local_screen, Some(computer_mode::Screen::Starting));
@@ -193,7 +194,7 @@ impl CloudScreen {
             && !connecting_cloud
             && !failed
             && self.phase == StreamPhase::Connected;
-        let can_control = live_connected && self.surface.is_some();
+        let can_control = self.can_control() && live_connected && self.surface.is_some();
         let can_screenshot = !powered_off
             && !local_starting
             && !connecting_cloud
@@ -375,6 +376,9 @@ impl CloudScreen {
             "{} · {cur_w} × {cur_h}",
             tr("cloud.sandbox.screen.resolution")
         );
+        let personal = self.personal.is_some();
+        let displays = self.capabilities.clone().unwrap_or_default().displays;
+        let selected_display = self.display_id.clone();
         let display_menu: AnyElement = if can_display_menu {
             PopoverMenu::new("cloud-screen-display-popover")
                 .anchor(Anchor::TopRight)
@@ -431,25 +435,53 @@ impl CloudScreen {
                                 .text_color(mt.subtle)
                                 .child(res_heading.clone()),
                         );
-                    for &(w, h, ratio) in RESOLUTION_PRESETS {
-                        let selected = active_req == (w, h);
-                        let suffix = if (w, h) == DESKTOP {
-                            format!("{ratio} · {}", tr("cloud.sandbox.screen.resolutionDefault"))
-                        } else if h > w {
-                            format!("{ratio} · {}", tr("cloud.sandbox.screen.resolutionTall"))
-                        } else {
-                            ratio.to_owned()
-                        };
-                        let set_entity = menu_entity.clone();
-                        menu = menu.item(
-                            MenuItem::new(format!("{w} × {h}"))
-                                .selector(format!("cloud-screen-resolution-{w}x{h}"))
-                                .checked(selected)
-                                .shortcut(suffix)
+                    if personal {
+                        for (index, display) in displays.iter().enumerate() {
+                            let id = display.id.clone();
+                            let screen = menu_entity.clone();
+                            menu = menu.item(
+                                MenuItem::new(format!(
+                                    "{} {}",
+                                    tr("puppytwo.inspector.screen"),
+                                    index + 1
+                                ))
+                                .checked(selected_display.as_ref() == Some(&id))
                                 .on_click(move |_, cx| {
-                                    set_entity.update(cx, |s, cx| s.set_resolution(w, h, cx));
+                                    screen.update(cx, |s, cx| {
+                                        if s.personal.is_some()
+                                            && s.display_id.as_ref() != Some(&id)
+                                        {
+                                            s.display_id = Some(id.clone());
+                                            s.retry(cx);
+                                        }
+                                    })
                                 }),
-                        );
+                            );
+                        }
+                    } else {
+                        for &(w, h, ratio) in RESOLUTION_PRESETS {
+                            let selected = active_req == (w, h);
+                            let suffix = if (w, h) == DESKTOP {
+                                format!(
+                                    "{ratio} · {}",
+                                    tr("cloud.sandbox.screen.resolutionDefault")
+                                )
+                            } else if h > w {
+                                format!("{ratio} · {}", tr("cloud.sandbox.screen.resolutionTall"))
+                            } else {
+                                ratio.to_owned()
+                            };
+                            let set_entity = menu_entity.clone();
+                            menu = menu.item(
+                                MenuItem::new(format!("{w} × {h}"))
+                                    .selector(format!("cloud-screen-resolution-{w}x{h}"))
+                                    .checked(selected)
+                                    .shortcut(suffix)
+                                    .on_click(move |_, cx| {
+                                        set_entity.update(cx, |s, cx| s.set_resolution(w, h, cx));
+                                    }),
+                            );
+                        }
                     }
                     let reconnect = reconnect_entity.clone();
                     menu.separator().item(
