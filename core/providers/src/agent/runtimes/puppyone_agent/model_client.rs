@@ -40,6 +40,10 @@ pub async fn complete(
     complete_with_cancel(connection, account, context, tool_schema, None, delta).await
 }
 
+fn completion_body(model: &str, context: &[Value], tools: Value) -> Value {
+    json!({"model":model,"messages":context,"tools":tools,"stream":true,"stream_options":{"include_usage":true}})
+}
+
 pub async fn complete_with_cancel(
     connection: &ModelConnection,
     account: &dyn crate::agent::model_connections::ComputeAccount,
@@ -48,7 +52,7 @@ pub async fn complete_with_cancel(
     lease_cancel: Option<crate::cloud::auth::Cancellation>,
     delta: impl FnMut(&str, &str),
 ) -> Result<Completion, String> {
-    let body = json!({"model":connection.model,"messages":context,"tools":tool_schema,"stream":true,"stream_options":{"include_usage":true}});
+    let body = completion_body(&connection.model, context, tool_schema);
     stream_body(
         connection,
         account,
@@ -217,7 +221,16 @@ async fn complete_managed(
         ));
     }
     if let Some((access, binding)) = account.host() {
-        return complete_host(account, access, binding, body, request_id, lease_cancel, delta).await;
+        return complete_host(
+            account,
+            access,
+            binding,
+            body,
+            request_id,
+            lease_cancel,
+            delta,
+        )
+        .await;
     }
     let (broker, binding) = account.current().ok_or_else(|| {
         crate::localization::t("settings.account.signedOutDetailCompute").to_owned()
