@@ -141,6 +141,9 @@ def main():
     arch = {'arm64': 'arm64', 'x86_64': 'x64'}[platform.machine()]
     stem = f'puppyone-{release["version"]}-{arch}'
     with sign.keychain(signing['signing'] if signing['release'] else None) as (signer, keychain):
+        if signing['release']:
+            native_ui.sign_macos_sdk(app / 'Contents/Resources',
+                                     lambda library: sign.sign(library, signer, keychain))
         sign.sign(app, signer, keychain)
         if signing['release']:
             sign.notarize(app, signing['notarization'], os.environ)
