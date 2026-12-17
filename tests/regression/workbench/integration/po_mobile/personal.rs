@@ -71,11 +71,12 @@ struct Echo;
 impl agent_peer::Agent for Echo {
     fn providers(&self) -> Vec<ProviderCapability> {
         vec![ProviderCapability {
-            id: "codex".into(),
+            id: "antigravity".into(),
             ..Default::default()
         }]
     }
     fn reply(&self, turn: SubmitTurn) -> Result<String, SessionPortError> {
+        assert_eq!(turn.provider_id.as_deref(), Some("antigravity"));
         Ok(turn.prompt_text())
     }
 }
@@ -104,6 +105,22 @@ fn personal_chat_reaches_the_granted_host_and_is_listed_by_that_folder() {
         .unwrap();
     assert_eq!(rows[0].id, info.session_id.unwrap());
     assert_eq!(rows[0].title, "bound to notes");
+    assert_eq!(rows[0].agent_id, "antigravity");
+    live.leave();
+    let live = grant
+        .handle
+        .open_chat(Some(rows[0].id.clone()), Arc::new(Listener))
+        .unwrap();
+    while live.info().loading && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(live.info().error.is_none());
+    live.send("continue on phone".into()).unwrap();
+    while live.info().submitting && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(live.info().error.is_none());
+    assert_eq!(live.info().session_id.as_ref(), Some(&rows[0].id));
     auth::sign_in_again(&mobile.shared.broker, ACCOUNT);
     assert!(live.send("old login".into()).is_err());
     live.leave();

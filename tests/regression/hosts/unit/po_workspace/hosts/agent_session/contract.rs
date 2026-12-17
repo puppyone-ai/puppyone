@@ -673,6 +673,7 @@ fn responses() -> Vec<(&'static str, WireResponse)> {
         (
             "runs",
             ok(AgentSessionResponse::Runs {
+                session: None, // v1 fixture: a Host before session bindings
                 runs: vec![terminal.clone()],
             }),
         ),

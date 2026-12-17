@@ -580,6 +580,14 @@ fn lifecycle_queued_command_and_resync_keep_independent_sinks_and_core_outcomes(
     };
     struct Queued(Arc<SessionFrameDispatcher>);
     impl HostAgentExecutor for Queued {
+        fn session_runtime(
+            &self,
+            _: &str,
+            _: Option<&std::path::Path>,
+            sid: &str,
+        ) -> Result<Option<String>, SessionPortError> {
+            Ok((sid == "s").then(|| "codex".to_owned()))
+        }
         fn providers(&self) -> Vec<ProviderCapability> {
             vec![]
         }
@@ -1708,6 +1716,100 @@ fn a_follow_up_in_a_conversation_read_after_a_restart_continues_it() {
     assert_eq!(follow_up.assistant_text, "Answer to Turn two");
     let runs = port.get_runs(&session_id).expect("read again");
     assert_eq!(runs.len(), 2, "both turns: {runs:?}");
+    runtime().block_on(host.shutdown());
+}
+
+/// Bypass the tab's own guard: even a stale/older client cannot mislabel
+/// a receipt, switch an Agent, or start a replacement under an old ID.
+#[test]
+fn a_restart_keeps_the_recorded_binding_and_rejects_unknown_continuations() {
+    let (_temp, root, db) = restartable_host_dirs();
+    let host = start_recording_host(db.clone(), false);
+    let sid = send_turn(&local_port(&host, &root), "first", None, "hello").session_id;
+    runtime().block_on(host.shutdown());
+    let answers = Sandboxes::default();
+    let host = start_observed_host(db, false, answers.clone());
+    let service = Arc::new(crate::host::channel1::HostAgentSessionService::new(
+        build_window_host_agent_executor(host.clone()),
+    ));
+    let in_folder = |root: PathBuf| {
+        po_client::features::session_ports::HostClient::duplex_service(
+            service.clone(),
+            FOLDER.into(),
+            Arc::new(move |_| Some(root.clone())),
+            crate::agent::contract::session_port::MachineKind::RemoteHost,
+            None,
+        )
+    };
+    let client = || in_folder(root.clone());
+    let turn = |id: &str, session: &str, provider: Option<&str>| SubmitTurn {
+        request_id: id.into(),
+        session_id: Some(session.into()),
+        provider_id: provider.map(str::to_owned),
+        parts: vec![InputPart::Text {
+            text: "continue".into(),
+        }],
+        ..Default::default()
+    };
+    let new = SubmitTurn {
+        session_id: None,
+        ..turn("no-agent", "", None)
+    };
+    assert_eq!(
+        client().submit(new).unwrap_err().code,
+        SessionPortErrorCode::InvalidInput
+    );
+    for (request, target, provider, code) in [
+        ("blank", " ", "codex", SessionPortErrorCode::InvalidInput),
+        (
+            "wrong",
+            sid.as_str(),
+            "puppyone-agent",
+            SessionPortErrorCode::Conflict,
+        ),
+        (
+            "missing",
+            "missing-saved-session",
+            "codex",
+            SessionPortErrorCode::NotFound,
+        ),
+    ] {
+        let error = client()
+            .submit(turn(request, target, Some(provider)))
+            .unwrap_err();
+        assert_eq!(error.code, code);
+        let receipt = service
+            .handle(
+                FOLDER,
+                crate::workspace::hosts::agent_session::protocol::AgentSessionRequest::Receipt {
+                    request_id: request.into(),
+                },
+            )
+            .unwrap();
+        assert!(matches!(
+            receipt,
+            crate::workspace::hosts::agent_session::protocol::AgentSessionResponse::Receipt {
+                run: None
+            }
+        ));
+    }
+    assert!(answers.lock().unwrap().is_empty());
+    let port = client();
+    port.get_runs(&sid).unwrap();
+    let other = root.join("other");
+    std::fs::create_dir(&other).unwrap();
+    let error = in_folder(other)
+        .submit(turn("wrong-root", &sid, Some("codex")))
+        .unwrap_err();
+    assert_eq!(error.code, SessionPortErrorCode::Conflict);
+    let error = client()
+        .submit(turn("wrong-live", &sid, Some("puppyone-agent")))
+        .unwrap_err();
+    assert_eq!(error.code, SessionPortErrorCode::Conflict);
+    let receipt = port.submit(turn("continue", &sid, None)).unwrap();
+    assert_eq!(receipt.provider_id.as_deref(), Some("codex"));
+    assert_eq!(receipt.session_id, sid);
+    assert_eq!(port.list_sessions(10).unwrap().len(), 1);
     runtime().block_on(host.shutdown());
 }
 

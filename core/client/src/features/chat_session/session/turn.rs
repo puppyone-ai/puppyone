@@ -8,8 +8,8 @@ use super::references::InlineReferences;
 use super::state::UnifiedSessionState;
 use crate::agent::contract::dto::AgentProjection;
 use crate::agent::contract::session_port::{
-    InputPart, QuestionAnswerEntry, SessionControlAction, SessionPortError, SessionPortErrorCode,
-    SessionVisibility, SubmitTurn,
+    InputPart, QuestionAnswerEntry, SessionBindingMode, SessionControlAction, SessionPortError,
+    SessionPortErrorCode, SessionVisibility, SubmitTurn,
 };
 use crate::features::chat_session::QuestionResolution;
 
@@ -157,7 +157,14 @@ impl UnifiedSessionController {
             visibility,
             parts,
         };
-        if let Err(error) = turn.validate_for(&snap.capabilities) {
+        let validation = if matches!(snap.binding_mode, SessionBindingMode::Restoring { .. }) {
+            Err(SessionPortError::conflict(
+                "Wait for the Host to confirm the chat's Agent.",
+            ))
+        } else {
+            turn.validate_for(&snap.capabilities)
+        };
+        if let Err(error) = validation {
             if let Some(inline) = inline {
                 self.core
                     .references

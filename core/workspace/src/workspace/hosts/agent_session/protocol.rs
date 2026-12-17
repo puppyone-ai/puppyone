@@ -243,6 +243,10 @@ pub enum AgentSessionResponse {
         sessions: Vec<SessionSummary>,
     },
     Runs {
+        /// Authoritative session identity, even when no turns are present.
+        /// Older Hosts only sent `runs`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<SessionSummary>,
         runs: Vec<DurableRun>,
     },
     Run {

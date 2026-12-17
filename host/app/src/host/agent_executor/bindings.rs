@@ -14,6 +14,7 @@ pub(super) fn recovered_run_id(folder: &str, session: &str, native: &str) -> Str
 
 #[derive(Clone, Debug)]
 pub(super) struct BoundSession {
+    pub(super) runtime_id: String,
     pub(super) root_path: String,
     pub(super) agent_session_id: String,
     pub(super) subscription_id: String,

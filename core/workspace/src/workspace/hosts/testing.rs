@@ -339,6 +339,7 @@ pub mod agent_peer {
                     Response::Run { run }
                 }
                 Request::GetRuns { session_id } => Response::Runs {
+                    session: None,
                     runs: runs.iter().filter(|r|r.session_id == session_id).cloned().collect(),
                 },
                 Request::ListSessions { .. } => Response::Sessions {

@@ -33,7 +33,7 @@ use super::presentation::{
     AgentChatTabPresentation, agent_state, build_task_bar, chat_view, tab_presentation,
 };
 use super::session::{UnifiedSessionController, UnifiedSessionState};
-use crate::agent::contract::runtime::Runtime;
+use crate::agent::contract::provider_catalog::{ProviderId, resolve_provider_id_or_keep};
 use crate::agent::contract::session_port::{
     AgentControllerState, AgentSessionPort, SessionClosePolicy,
 };
@@ -333,17 +333,21 @@ impl UnifiedChatConversation {
         self.last_presentation.as_ref()
     }
 
-    pub fn retained_info(&self) -> (Option<String>, Runtime, Option<String>, String) {
+    pub fn retained_info(&self) -> (Option<String>, ProviderId, Option<String>, String) {
         let presentation = self.presentation().cloned();
         let snap = self.controller().snapshot();
+        // Preserve even an uninstalled Agent. A status-only tab awaiting
+        // its first history reply has no product mark yet.
+        let runtime = snap
+            .selected_provider_id
+            .as_deref()
+            .map(resolve_provider_id_or_keep)
+            .unwrap_or_default();
         (
             snap.selected_provider_id,
-            presentation
-                .as_ref()
-                .and_then(|p| p.runtime_icon_key.as_deref())
-                .and_then(Runtime::from_icon_key)
-                .unwrap_or(Runtime::PUPPYONE),
-            presentation.as_ref().and_then(|p| p.session_id.clone()),
+            runtime,
+            snap.session_id
+                .or_else(|| presentation.as_ref().and_then(|p| p.session_id.clone())),
             presentation.map(|p| p.title).unwrap_or_default(),
         )
     }
@@ -494,7 +498,14 @@ impl UnifiedChatConversation {
             window,
             cx,
         );
-        self.drive_setup(window, cx);
+        // Only a verified chat may apply routing preferences or discover
+        // controls. Its transcript does not wait for CLI inspection.
+        if !matches!(
+            initial.binding_mode,
+            crate::agent::contract::session_port::SessionBindingMode::Restoring { .. }
+        ) {
+            self.drive_setup(window, cx);
+        }
         let chat = self.read_chat(Some(cx));
         let presentation = tab_presentation(&chat.session, &chat.view);
         if self.last_presentation.as_ref() != Some(&presentation) {

@@ -720,7 +720,6 @@ impl Library {
         folder_id: &str,
         history: &[crate::agent::contract::session_port::SessionSummary],
     ) -> bool {
-        use crate::agent::contract::runtime::Runtime;
         use crate::workspace::hosts::status_client::is_safe_opaque_session_id;
 
         let machine = Machine::remote(device_id);
@@ -772,9 +771,7 @@ impl Library {
                 .as_deref()
                 .filter(|id| !id.trim().is_empty() && *id != STATUS_ONLY_RUNTIME);
             session.saved = Some(RetainedItem::Chat {
-                runtime: provider
-                    .map(Into::into)
-                    .unwrap_or_else(|| Runtime::PUPPYONE.to_provider_id()),
+                runtime: provider.map(Into::into).unwrap_or_default(),
                 thread: Some(item.id.clone()),
                 title: session.title.clone(),
                 runtime_id: provider.map(str::to_owned),
@@ -800,7 +797,6 @@ impl Library {
         sessions: &[crate::workspace::hosts::status_client::RemoteSessionEntry],
         keep_missing: impl Fn(&str) -> bool,
     ) -> (bool, Vec<String>) {
-        use crate::agent::contract::runtime::Runtime;
         let dev_lower = device_id.to_lowercase();
         let machine = Machine::remote(dev_lower.clone());
         let mut changed = false;
@@ -866,7 +862,7 @@ impl Library {
             session.title = title.clone();
             session.updated_at_ms = updated_ms;
             session.saved = Some(RetainedItem::Chat {
-                runtime: Runtime::PUPPYONE.to_provider_id(),
+                runtime: Default::default(),
                 thread: Some(remote.session_id.clone()),
                 title,
                 runtime_id: Some(STATUS_ONLY_RUNTIME.into()),
@@ -912,7 +908,6 @@ impl Library {
         &mut self,
         sessions: &[crate::features::hosts::LocalRemoteSessionInfo],
     ) -> bool {
-        use crate::agent::contract::runtime::Runtime;
         let mut changed = false;
         for info in sessions {
             if info.state == crate::workspace::hosts::status_client::RemoteSessionState::Closed {
@@ -942,10 +937,12 @@ impl Library {
             session.remote_initiated = true;
             session.updated_at_ms = updated_ms;
             session.saved = Some(RetainedItem::Chat {
-                runtime: Runtime::PUPPYONE.to_provider_id(),
+                // Status only tells us the workspace and ID. The local Host
+                // will identify the Agent when the card is opened.
+                runtime: Default::default(),
                 thread: Some(info.session_id.clone()),
                 title: String::new(),
-                runtime_id: Some("puppyone-agent".into()),
+                runtime_id: None,
             });
             self.cards.push(Card::of(Machine::Local, None, session));
             changed = true;
@@ -1005,8 +1002,7 @@ impl Library {
             let Some(agent) = chat
                 .provider_id
                 .as_deref()
-                .map(crate::features::cloud::agent_compute::cloud_computer_agent)
-                .unwrap_or_else(|| Some(crate::features::cloud::agent_compute::built_in_agent()))
+                .and_then(crate::features::cloud::agent_compute::cloud_computer_agent)
             else {
                 continue;
             };

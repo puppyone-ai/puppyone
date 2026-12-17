@@ -120,9 +120,8 @@ impl Listed {
 
 /// The runtime of a conversation started with provider `id`.
 fn runtime_of(id: Option<&str>, providers: &[ProviderCapability]) -> RuntimeDescriptor {
-    let provider = id
-        .and_then(|id| providers.iter().find(|p| p.id == id))
-        .or_else(|| providers.first());
+    // Installed products can change. History does not change with them.
+    let provider = id.and_then(|id| providers.iter().find(|p| p.id == id));
     match provider {
         Some(provider) => RuntimeDescriptor {
             id: provider.id.clone(),
@@ -133,6 +132,7 @@ fn runtime_of(id: Option<&str>, providers: &[ProviderCapability]) -> RuntimeDesc
         None => RuntimeDescriptor {
             id: id.unwrap_or_default().to_owned(),
             display_name: id.unwrap_or_default().to_owned(),
+            icon_key: id.map(str::to_owned),
             ..RuntimeDescriptor::default()
         },
     }

@@ -3057,18 +3057,24 @@ impl AgentBenchLauncher {
         device_id: &str,
         folder_id: &str,
         tab_root: &std::path::Path,
-        session_id: Option<&str>,
+        saved: (&str, Option<&str>),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Rc<dyn AgentBenchItem>, String> {
         let (hosts, device_name, prompt) = Self::remote_host(device_id, folder_id, cx)?;
+        let (sid, expected) = saved;
+        let port = crate::features::session_ports::LazyRemoteAgentSessionPort::new(
+            hosts,
+            folder_id.to_owned(),
+            device_name,
+        );
+        // Status-feed placeholders have no provider until GetRuns answers.
+        let expected = expected.filter(|id| !id.is_empty() && *id != "remote-host");
+        port.restore_saved_session(sid.to_owned(), expected.map(str::to_owned))
+            .map_err(|e| e.message)?;
         let start = machine_pool::RemoteChat::Restore {
-            port: crate::features::session_ports::LazyRemoteAgentSessionPort::new(
-                hosts,
-                folder_id.to_owned(),
-                device_name,
-            ),
-            session: session_id.map(str::to_owned),
+            port,
+            session: sid.to_owned(),
         };
         let item = self
             .pool
@@ -3080,19 +3086,25 @@ impl AgentBenchLauncher {
     fn reopen(
         &mut self,
         root: &std::path::Path,
-        tab: Id,
+        _tab: Id,
         item: &RetainedItem,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Rc<dyn AgentBenchItem>, String> {
         if let Some((device_id, folder_id)) = MachineId::remote_target_from_tab_root(root) {
             let (device_id, folder_id) = (device_id.to_owned(), folder_id.to_owned());
-            if let RetainedItem::Chat { thread, .. } = item {
+            if let RetainedItem::Chat {
+                thread, runtime_id, ..
+            } = item
+            {
+                let sid = thread.as_deref().ok_or_else(|| {
+                    crate::localization::t("agent.history.openError.sessionNotFound").to_string()
+                })?;
                 return self.remote_host_chat_for(
                     &device_id,
                     &folder_id,
                     root,
-                    thread.as_deref(),
+                    (sid, runtime_id.as_deref()),
                     window,
                     cx,
                 );
@@ -3131,7 +3143,7 @@ impl AgentBenchLauncher {
                     )?;
                     return Ok(Rc::new(item));
                 }
-                self.hosted_chat_for(&project_id, root, tab, thread.as_deref(), window, cx)
+                Err(crate::localization::t("native.agent.removed").to_string())
             }
             RetainedItem::Chat {
                 runtime,
@@ -3142,9 +3154,12 @@ impl AgentBenchLauncher {
                 if item.is_removed_provider() {
                     return Err(crate::localization::t("native.agent.removed").to_string());
                 }
-                // A chat retained before it ran on the Agent service names a
-                // provider thread, not an Agent session: it reopens new.
-                let thread = thread.clone().filter(|_| runtime_id.is_some());
+                // Even a legacy thread must be verified by the Host. Never
+                // erase a saved ID to make it look like a new draft.
+                let thread = thread.clone();
+                if thread.is_some() && runtime_id.is_none() && runtime.is_empty() {
+                    return self.chat(root, "", thread, window, cx);
+                }
                 let runtime_id = runtime_id.clone().or_else(|| {
                     self.installations
                         .iter()

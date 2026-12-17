@@ -104,6 +104,7 @@ fn build_computers_sorts_latest_first_and_attaches_space_metadata() {
 
 #[test]
 fn host_session_info_maps_agents_falls_back_title_and_filters_unknown_provider() {
+    use po_client::features::session_ports::cloud_computer::built_in_agent;
     // This test calls the mapper without constructing the mobile client.
     po_provider_catalog::install();
     assert!(!built_in_agent().is_empty());
@@ -111,10 +112,15 @@ fn host_session_info_maps_agents_falls_back_title_and_filters_unknown_provider()
     let built_in_chat = SessionSummary {
         id: "s-1".into(),
         title: Some("   ".into()),
-        provider_id: None,
+        provider_id: Some(built_in_agent()),
         updated_at: "2026-12-11T01:00:00Z".into(),
         ..Default::default()
     };
+    let unknown = SessionSummary {
+        provider_id: None,
+        ..built_in_chat.clone()
+    };
+    assert!(host_session_info("comp-1", &unknown).is_none());
     let info = host_session_info("comp-1", &built_in_chat).expect("built-in session");
     assert_eq!(info.title, "New chat");
     assert_eq!(info.agent_id, built_in_agent());

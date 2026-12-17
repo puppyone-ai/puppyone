@@ -326,16 +326,21 @@ impl RunSessions {
             .get(session_id)
             .is_some_and(|s| s.listed);
         if !listed {
-            let runs = port.get_runs(session_id)?;
-            let mut sessions = self.sessions.lock().unwrap();
-            let session = sessions.entry(session_id.to_owned()).or_default();
-            session.listed = true;
-            for run in &runs {
-                session.upsert(run);
-            }
-            self.publish(session);
+            self.install_listing(session_id, &port.get_runs(session_id)?);
         }
         Ok(self.runs(session_id))
+    }
+
+    /// A complete history reply (including an empty chat), unlike an
+    /// incremental cloud history page. Do not issue another GetRuns.
+    pub fn install_listing(&self, session_id: &str, runs: &[DurableRun]) {
+        let mut sessions = self.sessions.lock().unwrap();
+        let session = sessions.entry(session_id.to_owned()).or_default();
+        session.listed = true;
+        for run in runs {
+            session.upsert(run);
+        }
+        self.publish(session);
     }
 
     /// Reads the already-published display feed for `session_id` without
@@ -388,14 +393,7 @@ impl RunSessions {
             .get(session_id)
             .is_some_and(|s| s.listed);
         if !listed {
-            let runs = port.get_runs(session_id)?;
-            let mut sessions = self.sessions.lock().unwrap();
-            let session = sessions.entry(session_id.to_owned()).or_default();
-            session.listed = true;
-            for run in &runs {
-                session.upsert(run);
-            }
-            self.publish(session);
+            self.install_listing(session_id, &port.get_runs(session_id)?);
         }
         // What the reader has not seen yet goes out at once; only a reader
         // that is up to date waits for the running turn's next events.
