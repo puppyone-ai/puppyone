@@ -103,6 +103,10 @@ pub struct MachineScreen {
     /// This Mac's monitor stays dark until the person turns it on, and stays on
     /// for this window until they turn it off.
     this_display_on: bool,
+    /// What this window last saw of other machines: a small still (never This
+    /// Mac's, never after the person switched it off) or that it has no screen.
+    /// Memory only; the overview never connects to refresh it.
+    seen: std::collections::HashMap<crate::workspace::machine::ConnectionTarget, Seen>,
     display_id: Option<String>,
     capabilities: Option<crate::workspace::screen::ScreenCapabilities>,
     failure: Option<crate::workspace::screen::ScreenFailure>,
@@ -172,6 +176,22 @@ pub struct MachineScreen {
 
 impl EventEmitter<CloudScreenEvent> for MachineScreen {}
 
+enum Seen {
+    Frame { surface: ScreenSurface, at_ms: i64 },
+    NoScreen,
+}
+
+/// The overview's view of one machine. Only `Live` is a stream.
+pub enum Glance {
+    Live(AnyElement),
+    /// A still this window saw, and when (Unix ms).
+    Last(AnyElement, i64),
+    Off,
+    Asleep,
+    Starting,
+    NoScreen,
+}
+
 impl MachineScreen {
     pub fn new(
         preferences: Entity<PreferencesStore>,
@@ -192,6 +212,11 @@ impl MachineScreen {
             if let Some(old) = s.surface.take() {
                 old.drop_gpu_resources(cx);
             }
+            for (_, seen) in s.seen.drain() {
+                if let Seen::Frame { surface, .. } = seen {
+                    surface.drop_gpu_resources(cx);
+                }
+            }
         })
         .detach();
         let computers = computer_mode::global(&preferences, cx);
@@ -205,6 +230,7 @@ impl MachineScreen {
             personal: None,
             this_display: false,
             this_display_on: false,
+            seen: Default::default(),
             display_id: None,
             capabilities: None,
             failure: None,
@@ -582,6 +608,7 @@ impl MachineScreen {
             self.requested_resolution = motion::DESKTOP;
         }
         self.enter_this_display(this_display, cx);
+        self.note_sandbox(cx);
         self.settle_visibility(was_shown, cx);
         cx.notify();
     }
@@ -601,6 +628,7 @@ impl MachineScreen {
         target.set_cached(sandbox.clone());
         let was_shown = self.is_shown(cx);
         self.sandbox = sandbox;
+        self.note_sandbox(cx);
         self.settle_visibility(was_shown, cx);
         cx.notify();
     }
@@ -788,6 +816,9 @@ impl MachineScreen {
         }
         if self.this_display_active() {
             self.this_display_on = false;
+        }
+        if let Some(key) = self.bound_machine() {
+            self.forget(&key, cx);
         }
         self.display_sleeping = true;
         self.resolution_menu_open = false;
@@ -1044,37 +1075,113 @@ impl MachineScreen {
         )
     }
 
-    /// The overview may borrow only this exact, already-bound stream. Never
-    /// re-label a delayed frame with a newly selected computer's name.
-    pub(crate) fn overview_picture(
+    /// The machine this screen is bound to now, as the overview names it.
+    pub(super) fn bound_machine(&self) -> Option<crate::workspace::machine::ConnectionTarget> {
+        use crate::workspace::machine::ConnectionTarget;
+        if let Some((device, _)) = &self.personal {
+            return Some(ConnectionTarget::Remote(device.clone()));
+        }
+        if self.local.is_some() {
+            return None;
+        }
+        if let Some(target) = &self.target {
+            return Some(ConnectionTarget::Cloud(target.project_id().to_owned()));
+        }
+        self.this_display_active()
+            .then_some(ConnectionTarget::Local)
+    }
+
+    /// A small still of the frame that is going away, unless the person
+    /// switched the display off or it is This Mac's own screen.
+    fn remember_frame(&mut self, surface: &ScreenSurface, cx: &mut App) {
+        use crate::workspace::machine::ConnectionTarget;
+        let Some(key) = self
+            .bound_machine()
+            .filter(|k| *k != ConnectionTarget::Local)
+        else {
+            return;
+        };
+        if self.display_sleeping {
+            return;
+        }
+        if let Some(still) = surface.still(480) {
+            let at_ms = crate::clock::now_ms();
+            if let Some(Seen::Frame { surface, .. }) = self.seen.insert(
+                key,
+                Seen::Frame {
+                    surface: still,
+                    at_ms,
+                },
+            ) {
+                surface.drop_gpu_resources(cx);
+            }
+        }
+    }
+
+    fn forget(&mut self, key: &crate::workspace::machine::ConnectionTarget, cx: &mut App) {
+        if let Some(Seen::Frame { surface, .. }) = self.seen.remove(key) {
+            surface.drop_gpu_resources(cx);
+        }
+    }
+
+    /// A Cloud Computer reports whether it has a desktop at all.
+    fn note_sandbox(&mut self, cx: &mut App) {
+        use crate::workspace::machine::ConnectionTarget;
+        let Some(target) = &self.target else {
+            return;
+        };
+        let key = ConnectionTarget::Cloud(target.project_id().to_owned());
+        let none = matches!(
+            self.sandbox.availability(),
+            ScreenAvailability::PlanRequired | ScreenAvailability::Install { pending: false }
+        );
+        if none {
+            self.forget(&key, cx);
+            self.seen.insert(key, Seen::NoScreen);
+        } else if matches!(self.seen.get(&key), Some(Seen::NoScreen)) {
+            self.seen.remove(&key);
+        }
+    }
+
+    /// What the overview may show for `target` without connecting to it: the
+    /// bound live picture, its state, or what this window last saw of it.
+    pub(crate) fn glance(
         &self,
         target: &crate::workspace::machine::ConnectionTarget,
         radius: f32,
         cx: &App,
-    ) -> Option<AnyElement> {
-        use crate::workspace::machine::ConnectionTarget;
-        let bound = match target {
-            ConnectionTarget::Remote(id) => self
-                .personal
-                .as_ref()
-                .is_some_and(|(device, _)| device == id),
-            ConnectionTarget::Cloud(id) => {
-                self.personal.is_none()
-                    && self.local.is_none()
-                    && self.target.as_ref().is_some_and(|t| t.project_id() == id)
+    ) -> Glance {
+        if self.bound_machine().as_ref() == Some(target) {
+            if self.live(cx)
+                && let Some(surface) = &self.surface
+            {
+                return Glance::Live(
+                    surface
+                        .paint_contained(radius)
+                        .size_full()
+                        .into_any_element(),
+                );
             }
-            ConnectionTarget::Local => self.this_display_active(),
-        };
-        if !bound || !self.is_shown(cx) || !self.live(cx) {
-            return None;
+            if self.display_sleeping {
+                return Glance::Off;
+            }
+            match self.state(cx) {
+                ScreenState::Asleep => return Glance::Asleep,
+                ScreenState::Provisioning => return Glance::Starting,
+                _ => {}
+            }
         }
-        Some(
-            self.surface
-                .as_ref()?
-                .paint_contained(radius)
-                .size_full()
-                .into_any_element(),
-        )
+        match self.seen.get(target) {
+            Some(Seen::Frame { surface, at_ms }) => Glance::Last(
+                surface
+                    .paint_contained(radius)
+                    .size_full()
+                    .into_any_element(),
+                *at_ms,
+            ),
+            Some(Seen::NoScreen) => Glance::NoScreen,
+            None => Glance::Off,
+        }
     }
 
     /// Where the screen is this frame over the main area at `stage`.

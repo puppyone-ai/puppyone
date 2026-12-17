@@ -95,20 +95,11 @@ impl AgentSidebar {
             .into_iter()
             .map(|m| {
                 let mut activities = Vec::<Activity>::new();
-                let mut recent = Vec::<(Option<i64>, Activity)>::new();
+                let mut latest: Option<i64> = None;
                 let mut waiting = false;
                 if !m.creating && m.remote_online != Some(false) {
                     for card in self.overview_cards(s, &m.machine, cx) {
-                        let shown = self.card_presentation(s, card, cx);
-                        recent.push((
-                            shown.updated_at_ms,
-                            Activity {
-                                icon: shown.agent_icon_key,
-                                mark: s.card_mark(card),
-                                title: shown.title,
-                                card: card.id.clone(),
-                            },
-                        ));
+                        latest = latest.max(self.card_presentation(s, card, cx).updated_at_ms);
                         let mark = s.card_mark(card);
                         waiting |= mark == Some(Mark::Waiting);
                         let Some(icon) = s
@@ -139,21 +130,7 @@ impl AgentSidebar {
                 }
                 activities.sort_by_key(|a| std::cmp::Reverse(a.mark));
                 activities.truncate(3);
-                recent.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-                let last_active = recent
-                    .first()
-                    .and_then(|(at, _)| *at)
-                    .or_else(|| m.entry.as_ref().and_then(|e| e.updated));
-                let kind = match &m.machine {
-                    // The caption already names This Mac; the face says what it runs.
-                    Machine::Local => platform_name(std::env::consts::OS)
-                        .unwrap_or_else(|| tr("puppytwo.machine.thisComputer").into()),
-                    Machine::Cloud(_) => tr("puppytwo.machine.cloudComputer").into(),
-                    Machine::Remote(device) => crate::features::hosts::current(cx)
-                        .and_then(|c| c.other_device(device))
-                        .and_then(|d| platform_name(&d.platform))
-                        .unwrap_or_default(),
-                };
+                let last_active = latest.or_else(|| m.entry.as_ref().and_then(|e| e.updated));
                 Computer {
                     machine: m.machine,
                     key: m.key,
@@ -161,31 +138,22 @@ impl AgentSidebar {
                     identity: m.identity,
                     offline: m.remote_online == Some(false),
                     creating: m.creating,
-                    waiting,
+                    connecting: m.connecting,
+                    // The same signal as the computer's dot in the sidebar.
+                    waiting: waiting || m.summary.waiting > 0,
                     activities,
-                    kind,
-                    recent: recent.into_iter().take(3).map(|(_, a)| a).collect(),
                     last_active: model::format_compact_time(last_active),
                 }
             })
             .collect()
     }
 
+    /// "2h ago" for a Unix-millisecond time, as the sidebar writes it.
+    pub(in crate::app) fn compact_time(at_ms: i64) -> Option<String> {
+        model::format_compact_time(Some(at_ms))
+    }
+
     pub(in crate::app) fn overview_glyph(icon: Option<&str>, t: &Theme) -> Div {
         card_mark::inline_agent_glyph(icon, visuals::sidebar().rail_icon, t)
     }
-}
-
-/// Operating systems are proper names in every language.
-fn platform_name(platform: &str) -> Option<SharedString> {
-    let p = platform.to_ascii_lowercase();
-    Some(if p.contains("win") {
-        "Windows".into()
-    } else if p.contains("mac") || p.contains("darwin") {
-        "macOS".into()
-    } else if p.contains("linux") {
-        "Linux".into()
-    } else {
-        return None;
-    })
 }

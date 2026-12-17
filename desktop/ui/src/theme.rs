@@ -447,6 +447,10 @@ pub fn screen_overlay_ink() -> Rgba {
 pub fn screen_overlay_muted() -> Rgba {
     rgba(visuals::screen().muted)
 }
+/// The quietest words on a dark monitor.
+pub fn screen_hint() -> Rgba {
+    rgba(visuals::screen().hint)
+}
 pub fn screen_overlay_border() -> Rgba {
     rgba(visuals::screen().border)
 }

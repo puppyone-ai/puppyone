@@ -480,6 +480,7 @@ impl CloudScreen {
             cancel.cancel();
         }
         if let Some(old) = self.surface.take() {
+            self.remember_frame(&old, cx);
             old.drop_gpu_resources(cx);
         }
     }

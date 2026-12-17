@@ -1073,18 +1073,18 @@ fn check_agent_screen(cx: &mut TestAppContext, custom: bool) {
         draw(cx);
         assert!(cx.debug_bounds("cloud-screen-stage").is_none());
         view.read_with(cx, |s, cx| {
+            use crate::features::cloud::Glance;
             let screen = s.cloud.read(cx).screen.read(cx);
-            assert!(
-                screen
-                    .overview_picture(&Machine::cloud("project-a"), 0., cx)
-                    .is_some()
-            );
-            assert!(
-                screen
-                    .overview_picture(&Machine::cloud("project-b"), 0., cx)
-                    .is_none()
-            );
-            assert!(screen.overview_picture(&Machine::Local, 0., cx).is_none());
+            let glance = |m: &Machine| screen.glance(m, 0., cx);
+            assert!(matches!(
+                glance(&Machine::cloud("project-a")),
+                Glance::Live(_)
+            ));
+            assert!(!matches!(
+                glance(&Machine::cloud("project-b")),
+                Glance::Live(_)
+            ));
+            assert!(!matches!(glance(&Machine::Local), Glance::Live(_)));
         });
         let tile = cx.debug_bounds("ade-overview-screen-project-a").unwrap();
         cx.simulate_click(tile.center(), Modifiers::none());
@@ -1095,6 +1095,20 @@ fn check_agent_screen(cx: &mut TestAppContext, custom: bool) {
             count,
             "overview reuses the stream"
         );
+        // Leaving the machine keeps a dimmed still for the overview, nothing live.
+        view.update(cx, |s, cx| {
+            let screen = s.cloud.read(cx).screen.clone();
+            screen.update(cx, |screen, cx| screen.set_target(None, cx));
+        });
+        view.read_with(cx, |s, cx| {
+            use crate::features::cloud::Glance;
+            let screen = s.cloud.read(cx).screen.read(cx);
+            assert!(matches!(
+                screen.glance(&Machine::cloud("project-a"), 0., cx),
+                Glance::Last(..)
+            ));
+        });
+        assert_eq!(connections.load(Ordering::Acquire), count);
     }
     if custom {
         let count = connections.load(Ordering::Acquire);

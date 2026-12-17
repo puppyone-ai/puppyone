@@ -111,8 +111,16 @@ fn overview_round_trip_keeps_the_draft_and_drawer_and_never_captures_on_entry(
     // The chat no longer carries an overview button; the sidebar owns it.
     assert!(cx.debug_bounds("ade-overview-toggle").is_none());
     click(cx, "agent-sidebar-overview");
-    // No picture yet: the tile describes the computer instead of staying blank.
-    assert!(cx.debug_bounds("ade-overview-face-local").is_some());
+    // No picture yet: a dark monitor says why, and nothing connects for it.
+    view.read_with(cx, |s, cx| {
+        let glance =
+            s.cloud
+                .read(cx)
+                .screen
+                .read(cx)
+                .glance(&crate::app::sessions::Machine::Local, 0., cx);
+        assert!(matches!(glance, crate::features::cloud::Glance::Off));
+    });
     click(cx, "ade-overview-screen-local");
     // This Mac uses the same monitor, dark until the person turns it on.
     assert!(cx.debug_bounds("cloud-screen-sleep-surface").is_some());
@@ -218,7 +226,15 @@ fn this_mac_screen_has_the_monitor_controls_and_stays_dark_until_power(cx: &mut 
     assert!(cx.debug_bounds("cloud-screen-modal-backdrop").is_none());
     // The overview may now borrow This Mac's picture.
     command(&view, cx, Command::ToggleOverview);
-    assert!(cx.debug_bounds("ade-overview-face-local").is_none());
+    view.read_with(cx, |s, cx| {
+        let glance =
+            s.cloud
+                .read(cx)
+                .screen
+                .read(cx)
+                .glance(&crate::app::sessions::Machine::Local, 0., cx);
+        assert!(matches!(glance, crate::features::cloud::Glance::Live(_)));
+    });
     command(&view, cx, Command::ToggleOverview);
     click(cx, "cloud-screen-power");
     view.read_with(cx, |s, cx| {

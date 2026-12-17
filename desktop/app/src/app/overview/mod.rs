@@ -42,11 +42,10 @@ pub(super) struct Computer {
     pub title: SharedString,
     pub offline: bool,
     pub creating: bool,
+    pub connecting: bool,
     pub waiting: bool,
     pub activities: Vec<Activity>,
-    /// Without a picture, the tile reads as this computer's latest work.
-    pub kind: SharedString,
-    pub recent: Vec<Activity>,
+    /// When it last worked, beside an idle computer's name.
     pub last_active: Option<String>,
 }
 
