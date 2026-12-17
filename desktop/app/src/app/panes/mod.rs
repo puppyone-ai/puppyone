@@ -101,6 +101,8 @@ pub(in crate::app) struct PaneFrames {
     pub start: Option<Rect>,
     /// The right sidebar's frame on screen, while it shows.
     pub end: Option<Rect>,
+    /// A full-width surface may suppress both the drawer and its pull-out lane.
+    pub end_hidden: bool,
     /// Explicit 4-state presentation phase of the left Explorer pane.
     #[cfg_attr(not(test), allow(dead_code))]
     pub start_phase: PanePhase,
@@ -566,6 +568,7 @@ impl PaneLayout {
             layout,
             start: (start > 0.5).then(|| frame(rail, start)),
             end: (end > 0.5).then(|| frame(room - end, end)),
+            end_hidden: false,
             start_phase: motion.phases.0,
             end_phase: motion.phases.1,
             running: clock.running(),

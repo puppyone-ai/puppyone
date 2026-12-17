@@ -530,6 +530,9 @@ impl Shell {
                         p.sidebar_collapsed = stored.explorer_collapsed;
                         p.explorer_width = Some(stored.explorer_width);
                     }
+                    PaneChange::Resize(Side::End) if p.workspace_view == WorkspaceView::Agent => {
+                        p.ade_drawer_width = Some(stored.right_width);
+                    }
                     PaneChange::Resize(Side::End) => p.right_sidebar_width = stored.right_width,
                 },
                 cx,

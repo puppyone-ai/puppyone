@@ -38,6 +38,17 @@ pub(super) struct ScreenLayers {
     pub flying: Option<AnyElement>,
 }
 
+impl ScreenLayers {
+    pub(super) fn new(screen: Option<AnyElement>, floating: bool) -> Self {
+        let (live, flying) = if floating {
+            (None, screen)
+        } else {
+            (screen, None)
+        };
+        Self { live, flying }
+    }
+}
+
 /// Shared handles needed to render the complete Context-first **IDE Shell**
 /// (`WorkspaceView::Files`).
 pub(super) struct IdeShellHandles<'a> {
@@ -68,6 +79,7 @@ pub(in crate::app) struct TopChromeState {
 /// Shared handles needed to render the complete Agent-first **ADE Shell**
 /// (`WorkspaceView::Agent`).
 pub(super) struct AdeShellHandles<'a> {
+    pub overview: Option<AnyElement>,
     pub template: super::template_view::Frame,
     pub chrome: &'a Entity<chrome::WindowChrome>,
     pub panes: &'a Entity<panes::PaneLayout>,
@@ -255,7 +267,7 @@ pub(super) fn render_ide_shell(
 ///
 /// Returns `(layers, bench_has_header)`.
 pub(super) fn render_ade_shell(
-    handles: AdeShellHandles<'_>,
+    mut handles: AdeShellHandles<'_>,
     frame: ViewFrame<'_>,
     screens: ScreenLayers,
     window: &mut Window,
@@ -267,7 +279,7 @@ pub(super) fn render_ade_shell(
         "ADE Shell never reserves IDE ProjectSwitcherRail width"
     );
     let mut layers = Vec::with_capacity(10);
-    let (body, bench_has_header) = render_agent_body(&handles, &frame, window, cx);
+    let (body, bench_has_header) = render_agent_body(&mut handles, &frame, window, cx);
     layers.push(body);
     if let Some(live) = screens.live {
         layers.push(live);
@@ -400,10 +412,10 @@ fn render_files_body(
 
 /// Puppy Two's Agent-first (`Agent`) three-pane body:
 /// - Start: `AgentSidebarColumn` (`AgentSidebar` backed by `Sessions`)
-/// - Main: global `AgentBench` (cards & split panes — never covered by `CloudScreen`)
-/// - End: `RightSidebar` rendering `ContextDrawer` (`Files | Screen | History`)
+/// - Main: `AgentBench` (cards & split panes), workspace notice or All computers
+/// - End: `RightSidebar` rendering `ContextDrawer` (`Screen | Files`) outside the overview
 fn render_agent_body(
-    handles: &AdeShellHandles<'_>,
+    handles: &mut AdeShellHandles<'_>,
     frame: &ViewFrame<'_>,
     window: &mut Window,
     cx: &App,
@@ -446,6 +458,8 @@ fn render_agent_body(
         }
         .into_any_element()
     });
+    let overview = handles.overview.is_some();
+    let notice = handles.overview.take().or(notice);
     // Both standard and custom layouts can delegate Row 1 to AgentBench.
     let next_top_state = TopChromeState {
         window_top: frame.headerless,
@@ -551,7 +565,9 @@ fn render_agent_body(
         }
         return (
             root.into_any_element(),
-            handles.chat_notice.is_none() && handles.agent_bench.read(cx).has_top_header(),
+            !overview
+                && handles.chat_notice.is_none()
+                && handles.agent_bench.read(cx).has_top_header(),
         );
     }
     let mut stack = panes::PaneStack::new();
@@ -582,7 +598,13 @@ fn render_agent_body(
         agent_bench.cached(fill()).into_any_element()
     };
     let main = if let Some(b) = bar {
-        b.agent_main_pane(frame.plane.is_none(), main, bench_has_header, window, cx)
+        b.agent_main_pane(
+            frame.plane.is_none(),
+            main,
+            overview || bench_has_header,
+            window,
+            cx,
+        )
     } else {
         main
     };

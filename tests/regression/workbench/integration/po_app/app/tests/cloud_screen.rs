@@ -1066,6 +1066,36 @@ fn check_agent_screen(cx: &mut TestAppContext, custom: bool) {
         layout.auxiliary
     );
 
+    if !custom {
+        use crate::app::sessions::Machine;
+        let count = connections.load(Ordering::Acquire);
+        command(&view, cx, Command::ToggleOverview);
+        draw(cx);
+        assert!(cx.debug_bounds("cloud-screen-stage").is_none());
+        view.read_with(cx, |s, cx| {
+            let screen = s.cloud.read(cx).screen.read(cx);
+            assert!(
+                screen
+                    .overview_picture(&Machine::cloud("project-a"), 0., cx)
+                    .is_some()
+            );
+            assert!(
+                screen
+                    .overview_picture(&Machine::cloud("project-b"), 0., cx)
+                    .is_none()
+            );
+            assert!(screen.overview_picture(&Machine::Local, 0., cx).is_none());
+        });
+        let tile = cx.debug_bounds("ade-overview-screen-project-a").unwrap();
+        cx.simulate_click(tile.center(), Modifiers::none());
+        draw(cx);
+        assert!(cx.debug_bounds("cloud-screen-live").is_some());
+        assert_eq!(
+            connections.load(Ordering::Acquire),
+            count,
+            "overview reuses the stream"
+        );
+    }
     if custom {
         let count = connections.load(Ordering::Acquire);
         use_afterglow(&view, cx, true);
@@ -1091,6 +1121,9 @@ fn check_agent_screen(cx: &mut TestAppContext, custom: bool) {
             view.read_with(cx, |s, cx| {
                 let screen = s.cloud.read(cx).screen.read(cx);
                 assert!(screen.has_live_frame());
+                let destination = screen.drawer_display(s.frame.layout.auxiliary);
+                assert_eq!(point(px(destination.x), px(destination.y)), display.origin);
+                assert_eq!(size(px(destination.w), px(destination.h)), display.size);
                 assert_eq!(screen.pointer_at(action.center()), None);
                 assert_eq!(
                     screen.pointer_at(display.origin + point(px(1.), px(1.))),
@@ -1264,8 +1297,8 @@ fn ade_drawer_one_click_install_screen_handles_paid_gate_and_live_upgrade(
         .debug_bounds("inspector-tab-screen")
         .expect("Screen tab visible beside Files for Cloud Computer");
     assert!(
-        f32::from(screen_tab.origin.x) > f32::from(files_tab.origin.x),
-        "Screen tab must appear to the right of Files"
+        screen_tab.right() <= files_tab.left(),
+        "Screen is the first resource, followed by Files"
     );
     cx.simulate_click(screen_tab.center(), Modifiers::none());
     draw(cx);

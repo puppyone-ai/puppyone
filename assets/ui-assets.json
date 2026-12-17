@@ -13,6 +13,14 @@
     "src/components/loading/index.tsx": "fc17b1c20c4cb6d7b0b04a78d302c97032739a56e04b19b0201b3bcc81c93fdd"
   },
   "icons": {
+    "add": {
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"white\" stroke-width=\"{stroke}\" stroke-linecap=\"round\" data-product-icon=\"add\"><path d=\"M5 12h14M12 5v14\"/></svg>",
+      "strokeScale": 1
+    },
+    "computers": {
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"white\" stroke-width=\"{stroke}\" data-product-icon=\"computers\"><rect x=\"3\" y=\"3\" width=\"7\" height=\"7\" rx=\"1.8\"/><rect x=\"14\" y=\"3\" width=\"7\" height=\"7\" rx=\"1.8\"/><rect x=\"3\" y=\"14\" width=\"7\" height=\"7\" rx=\"1.8\"/><rect x=\"14\" y=\"14\" width=\"7\" height=\"7\" rx=\"1.8\"/></svg>",
+      "strokeScale": 1
+    },
     "home": {
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"white\" stroke-width=\"{stroke}\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-puppyone-home\" aria-hidden=\"true\" data-product-icon=\"home\"><path d=\"M15 21h4a2 2 0 0 0 2-2v-9a2 2 0 0 0-.709-1.528l-7-6a2 2 0 0 0-2.582 0l-7 6A2 2 0 0 0 3 10v9a2 2 0 0 0 2 2h4v-8a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1z\"></path></svg>",
       "strokeScale": 1.1

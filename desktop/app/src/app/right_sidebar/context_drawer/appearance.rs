@@ -107,7 +107,7 @@ impl ContextDrawer {
             .px(px(visuals::spacing().normal))
             .gap(px(visuals::spacing().inline))
             .items_center()
-            .bg(t.canvas)
+            .bg(t.auxiliary())
             .border_b_1()
             .border_color(t.divider)
             .child(
@@ -624,7 +624,7 @@ impl ContextDrawer {
             .id("inspector-computer-appearance")
             .debug_selector(|| "inspector-computer-appearance".into())
             .size_full()
-            .bg(t.canvas)
+            .bg(t.auxiliary())
             .child(back_bar)
             .child(
                 div()

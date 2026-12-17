@@ -1715,9 +1715,13 @@ impl AgentSidebar {
             &key,
             mark,
             display_name,
-            t.ink_secondary(),
+            if self.overview {
+                t.ink_tertiary()
+            } else {
+                t.ink_secondary()
+            },
             count,
-            Some((is_folded, frame)),
+            (!self.overview).then_some((is_folded, frame)),
             on_toggle,
             trailing,
             vec![more_action, new_chat],
@@ -1741,6 +1745,10 @@ impl AgentSidebar {
         .on_click(cx.listener(move |s, e: &ClickEvent, _, cx| {
             s.menu = None;
             s.customizing = None;
+            if s.overview {
+                cx.emit(AgentSidebarEvent::EnterComputer(inspect_machine.clone()));
+                return;
+            }
             if let Machine::Remote(ref dev_id) = inspect_machine {
                 s.choose_remote_project(dev_id, e.position(), cx);
                 return;
@@ -1961,7 +1969,11 @@ impl AgentSidebar {
 
         let mut next_layout = {
             let s = self.sessions.read(cx);
-            let machines = self.resolve_machines(s, &cloud_entries, cx);
+            let machines = if self.overview {
+                self.overview_scope(s, &cloud_entries, cx)
+            } else {
+                self.resolve_machines(s, &cloud_entries, cx)
+            };
             self.build_layout_for_mode(
                 mode,
                 s,

@@ -17,8 +17,7 @@ use gpui_kit::{base::h_flex, component::Sizable as _};
 use po_ui_templates::surface::{Node, Slot};
 
 impl ContextDrawer {
-    /// Row 1 (`v3.html` Design B, streamlined):
-    /// `[ComputerMark 20px] [ComputerName] [•]   Files  Screen         ···`
+    /// Identity and its menu stay together; resource switches hug the trailing edge.
     pub(super) fn render_frame(
         &self,
         root: &Node,
@@ -50,7 +49,7 @@ impl ContextDrawer {
         };
 
         let tab_pill = |id: &'static str, selector: &'static str, selected: bool, label: String| {
-            let fg = if selected { t.text } else { t.muted };
+            let fg = if selected { t.text } else { t.ink_tertiary() };
             let bg = if selected {
                 selected_bg
             } else {
@@ -70,9 +69,14 @@ impl ContextDrawer {
                 .items_center()
                 .rounded(px(metric::SIDEBAR_ROW_RADIUS))
                 .bg(bg)
-                .text_size(px(ty.content))
+                .flex_none()
+                .text_size(px(ty.meta))
                 .line_height(px(ty.line_height))
-                .font_weight(FontWeight::NORMAL)
+                .font_weight(if selected {
+                    FontWeight::MEDIUM
+                } else {
+                    FontWeight::NORMAL
+                })
                 .text_color(fg)
                 .cursor(theme::navigation_cursor())
                 .hover(move |s| s.bg(hover_bg).text_color(t.text))
@@ -216,7 +220,7 @@ impl ContextDrawer {
                     .line_height(px(ty.line_height))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(t.text)
-                    .child(location.clone()),
+                    .child(computer.label.clone()),
             )
             .when(computer.running, |d| {
                 d.child(
@@ -249,12 +253,13 @@ impl ContextDrawer {
                     unselected_hover_bg
                 })
             })
-            .child(
-                Icon::new("ellipsis")
-                    .with_size(px(15.))
-                    .stroke(1.7)
-                    .color(if more_highlighted { t.text } else { t.muted }),
-            );
+            .child(Icon::new("ellipsis").with_size(px(15.)).stroke(1.7).color(
+                if more_highlighted {
+                    t.text
+                } else {
+                    t.ink_tertiary()
+                },
+            ));
 
         let can_install_screen =
             hosted && self.context.cloud_screen.read(cx).can_install_screen(cx);
@@ -263,7 +268,7 @@ impl ContextDrawer {
         let host = cx.weak_entity();
         let history_title = history_label.clone();
         let actions_menu = PopoverMenu::new("inspector-computer-more-menu")
-            .anchor(Anchor::TopRight)
+            .anchor(Anchor::TopLeft)
             .offset(px(metric::MENU_PADDING))
             .open(self.actions_menu_open)
             .on_open_change({
@@ -283,58 +288,63 @@ impl ContextDrawer {
                     .variant(MenuVariant::SidebarAction)
                     .min_w(px(192.))
                     .keyboard_navigation();
-                for (mode, selector, icon_name, label_key) in [
-                    (
-                        AdeFilesView::Grid,
-                        "inspector-menu-view-grid",
-                        "layout-grid",
-                        "ade.files.view.icons",
-                    ),
-                    (
-                        AdeFilesView::List,
-                        "inspector-menu-view-list",
-                        "list",
-                        "ade.files.view.list",
-                    ),
-                    (
-                        AdeFilesView::Tree,
-                        "inspector-menu-view-tree",
-                        "list-tree",
-                        "ade.files.view.outline",
-                    ),
-                ] {
-                    let host = host.clone();
-                    menu = menu.item(
-                        MenuItem::new(tr(label_key))
-                            .selector(selector)
-                            .icon(icon_name)
-                            .checked(current_view == mode)
+                if files_selected {
+                    for (mode, selector, icon_name, label_key) in [
+                        (
+                            AdeFilesView::Grid,
+                            "inspector-menu-view-grid",
+                            "layout-grid",
+                            "ade.files.view.icons",
+                        ),
+                        (
+                            AdeFilesView::List,
+                            "inspector-menu-view-list",
+                            "list",
+                            "ade.files.view.list",
+                        ),
+                        (
+                            AdeFilesView::Tree,
+                            "inspector-menu-view-tree",
+                            "list-tree",
+                            "ade.files.view.outline",
+                        ),
+                    ] {
+                        let host = host.clone();
+                        menu = menu.item(
+                            MenuItem::new(tr(label_key))
+                                .selector(selector)
+                                .icon(icon_name)
+                                .checked(current_view == mode)
+                                .on_click(move |_, cx| {
+                                    let _ = host.update(cx, |s, cx| {
+                                        s.actions_menu_open = false;
+                                        s.files_browser
+                                            .update(cx, |fb, cx| fb.set_view_mode(mode, cx));
+                                        cx.emit(ContextDrawerEvent::OpenFiles);
+                                    });
+                                }),
+                        );
+                    }
+                    menu = menu.item({
+                        let host = host.clone();
+                        MenuItem::new(tr("settings.files.showHidden"))
+                            .selector("inspector-menu-show-hidden")
+                            .icon("eye")
+                            .checked(show_hidden_files)
                             .on_click(move |_, cx| {
                                 let _ = host.update(cx, |s, cx| {
                                     s.actions_menu_open = false;
-                                    s.files_browser
-                                        .update(cx, |fb, cx| fb.set_view_mode(mode, cx));
-                                    cx.emit(ContextDrawerEvent::OpenFiles);
+                                    s.preferences.update(cx, |p, cx| {
+                                        p.change(
+                                            |p| p.files.show_hidden_files = !show_hidden_files,
+                                            cx,
+                                        )
+                                    });
                                 });
-                            }),
-                    );
+                            })
+                    });
+                    menu = menu.separator();
                 }
-                menu = menu.item({
-                    let host = host.clone();
-                    MenuItem::new(tr("settings.files.showHidden"))
-                        .selector("inspector-menu-show-hidden")
-                        .icon("eye")
-                        .checked(show_hidden_files)
-                        .on_click(move |_, cx| {
-                            let _ = host.update(cx, |s, cx| {
-                                s.actions_menu_open = false;
-                                s.preferences.update(cx, |p, cx| {
-                                    p.change(|p| p.files.show_hidden_files = !show_hidden_files, cx)
-                                });
-                            });
-                        })
-                });
-                menu = menu.separator();
                 let open_history = {
                     let host = host.clone();
                     move |_: &mut Window, cx: &mut App| {
@@ -362,7 +372,6 @@ impl ContextDrawer {
                     }
                 };
                 menu = menu
-                    .item(history_item)
                     .item(
                         MenuItem::new(tr("puppytwo.inspector.settings"))
                             .selector("inspector-menu-settings")
@@ -370,6 +379,7 @@ impl ContextDrawer {
                             .checked(settings_selected)
                             .on_click(open_inline_settings),
                     )
+                    .item(history_item)
                     .separator();
                 if hosted {
                     if can_install_screen {
@@ -567,17 +577,10 @@ impl ContextDrawer {
         }
         let header = header
             .child(computer_chip)
-            .child(
-                h_flex()
-                    .flex_shrink_0()
-                    .ml(px(visuals::spacing().tight))
-                    .items_center()
-                    .gap(px(visuals::spacing().micro))
-                    .child(files_tab)
-                    .when_some(screen_tab, |d, tab| d.child(tab)),
-            )
+            .child(actions_menu)
             .child(spacer)
-            .child(actions_menu);
+            .children(screen_tab)
+            .child(files_tab);
         let mut header = Some(header);
         parts::children(root, |n| match n.slot {
             Slot::DrawerHeader => Some(

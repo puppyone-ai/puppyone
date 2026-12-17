@@ -40,6 +40,7 @@ pub enum Command {
     RetryProjectOpen,
     CloseProjectFailure,
     ToggleExplorer,
+    ToggleOverview,
     ToggleRightSidebar,
     /// Toggle Files panel in Agent view Inspector Drawer (or Explorer in Files view).
     ToggleFiles,

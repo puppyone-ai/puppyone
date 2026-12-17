@@ -105,6 +105,10 @@ impl Shell {
         {
             self.frame.focus.focus(window, cx);
         }
+        if view != WorkspaceView::Agent {
+            self.dismiss_overview(cx);
+            self.agent.overview.cancel_flight();
+        }
         self.applied_view = view;
         let is_agent = view == WorkspaceView::Agent;
         // Clear any transient IDE/Homepage popovers and context menus on every
@@ -1316,6 +1320,9 @@ impl Shell {
         use sessions::SessionsEvent;
         match event {
             SessionsEvent::Activated { generation } => {
+                if self.agent.overview.open() && self.active_context(cx).is_current(*generation) {
+                    self.dismiss_overview(cx);
+                }
                 let active = self.active_context(cx);
                 if !active.is_current(*generation) {
                     return;
@@ -1400,6 +1407,12 @@ impl Shell {
             window,
             cx,
         );
+        cx.observe(&self.agent.sidebar, |s, _, cx| {
+            if s.agent.overview.open() {
+                cx.notify();
+            }
+        })
+        .detach();
         self.ensure_host_status_feed(cx);
         let prefs = self.prefs.store.clone();
         cx.observe(&prefs, |s, _, cx| s.ensure_host_status_feed(cx))
@@ -1610,6 +1623,8 @@ impl Shell {
     ) {
         use agent_sidebar::{AgentSidebarEvent, InspectComputerSurface};
         match event {
+            AgentSidebarEvent::ToggleOverview => self.toggle_overview(window, cx),
+            AgentSidebarEvent::EnterComputer(machine) => self.enter_computer(machine, window, cx),
             AgentSidebarEvent::NewThread => {
                 return self.command(Command::NewThread, window, cx);
             }
@@ -1662,6 +1677,7 @@ impl Shell {
                 }
             }
             AgentSidebarEvent::InspectComputer { machine, surface } => {
+                self.dismiss_overview(cx);
                 if let sessions::Machine::Cloud(project_id) = machine
                     && self.cloud.read(cx).catalog.read(cx).is_creating(project_id)
                 {
@@ -1703,6 +1719,21 @@ impl Shell {
                             return;
                         };
                         if matches!(surface, InspectComputerSurface::Screen) {
+                            if sessions.read(cx).active_machine() != *machine
+                                && let Some(folder) = host
+                                    .entry_project(
+                                        sessions
+                                            .read(cx)
+                                            .selected_remote_folder(device_id)
+                                            .as_deref(),
+                                    )
+                                    .map(|p| p.id.clone())
+                            {
+                                self.enter_remote_path(
+                                    device_id, &folder, *surface, false, window, cx,
+                                );
+                                return;
+                            }
                             if sessions.read(cx).active_machine() != *machine {
                                 self.show_remote_machine(device_id, window, cx);
                             }
@@ -1724,9 +1755,8 @@ impl Shell {
                             .unwrap_or_else(|| self.inspect_local_root(cx));
                         self.sync_local_workspace_silently(local_root, window, cx);
                         self.sidebar.update(cx, |s, cx| match surface {
-                            InspectComputerSurface::Files | InspectComputerSurface::Screen => {
-                                s.open_files(cx)
-                            }
+                            InspectComputerSurface::Files => s.open_files(cx),
+                            InspectComputerSurface::Screen => s.open_screen(cx),
                             InspectComputerSurface::Settings => s.open_computer_settings(cx),
                         });
                     }
@@ -3007,6 +3037,9 @@ impl Shell {
     /// The window came forward or went behind.
     pub(in crate::app) fn window_activated(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let active = window.is_window_active();
+        if !active {
+            self.agent.overview.cycling = false;
+        }
         self.chrome.update(cx, |_, cx| cx.notify());
         if self.agent.bench_has_header && self.is_agent_view(cx) {
             self.agent.bench.update(cx, |_, cx| cx.notify());
