@@ -235,7 +235,8 @@ measurements! {
     row_inset, trailing_inset, mark_gap, unread_weight, two_line_gap, stride_extra, rail_width, mark_size, tile_size,
     action_stroke, detail_stroke, footer_stroke, disclosure_stroke,
     detail_icon, muted_icon, footer_icon, rail_icon, refresh_icon,
-    led_outer, led_core, attention_outer, attention_dot, account_attention_dot, more_dot, swatch, swatch_fill
+    led_outer, led_core, attention_outer, attention_dot, account_attention_dot, more_dot, swatch, swatch_fill,
+    overview_min_width, overview_max_width, overview_gap, overview_inset, overview_caption, overview_flight_ms
 }
 measurements! {
     Bench, 0.0..=1024.,
@@ -310,7 +311,7 @@ pub struct Indicators {
 }
 
 measurements! { Tints, 0.0..=1.,
-    code_header, diff_added, diff_removed, approval_border, approval_backdrop, approval_icon, disabled_text, disabled_surface, hover, placeholder, focus, lane_track, grid, now_line, code_tint, dark_sidebar, sidebar_threshold,
+    code_header, diff_added, diff_removed, approval_border, approval_backdrop, approval_icon, disabled_text, disabled_surface, hover, placeholder, focus, lane_track, grid, overview_livery, now_line, code_tint, dark_sidebar, sidebar_threshold,
     location_muted, computer_color, nav_selected, nav_hover, minimap_fallback,
     tree_hover, tree_gradient_start, tree_gradient_end,
     sidebar_search, filter_active, filter_idle, spinner_track, remote_badge,

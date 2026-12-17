@@ -502,6 +502,7 @@ impl MachineScreen {
             .unwrap_or_default();
         self.target = target;
         if !same_project {
+            self.live_display_rect.set(None);
             self.shown = handoff_from_connecting;
             self.expanded = false;
             self.interactive = false;
@@ -568,6 +569,7 @@ impl MachineScreen {
         }
         self.shown = false;
         self.expanded = false;
+        self.live_display_rect.set(None);
         self.resolution_menu_open = false;
         self.screenshot_copied = false;
         self.shutter_flash = None;
@@ -588,6 +590,7 @@ impl MachineScreen {
             return;
         }
         self.expanded = next;
+        self.live_display_rect.set(None);
         self.resolution_menu_open = false;
         // Fullscreen adaptive resolution: step up automatically to crisp 1440×900
         // in fullscreen modal when the user hasn't locked a custom preset, and
@@ -947,6 +950,55 @@ impl MachineScreen {
             effects_active: false,
         };
         self.render_live(entity, &layout, cx)
+    }
+
+    /// A template can move the viewport below the controls. Prefer its exact
+    /// painted bounds; use the standard fit until the first drawer prepaint.
+    pub(crate) fn drawer_display(&self, stage: Rect) -> Rect {
+        if self.shown
+            && !self.expanded
+            && self.drawer_skin.is_some()
+            && let Some(rect) = self.live_display_rect.get()
+        {
+            return rect;
+        }
+        motion::on_stage(
+            stage,
+            motion::aspect(self.frame_dims().or(self.last_frame_dims)),
+        )
+    }
+
+    /// The overview may borrow only this exact, already-bound stream. Never
+    /// re-label a delayed frame with a newly selected computer's name.
+    pub(crate) fn overview_picture(
+        &self,
+        target: &crate::workspace::machine::ConnectionTarget,
+        radius: f32,
+        cx: &App,
+    ) -> Option<AnyElement> {
+        use crate::workspace::machine::ConnectionTarget;
+        let bound = match target {
+            ConnectionTarget::Remote(id) => self
+                .personal
+                .as_ref()
+                .is_some_and(|(device, _)| device == id),
+            ConnectionTarget::Cloud(id) => {
+                self.personal.is_none()
+                    && self.local.is_none()
+                    && self.target.as_ref().is_some_and(|t| t.project_id() == id)
+            }
+            ConnectionTarget::Local => false,
+        };
+        if !bound || !self.is_shown(cx) || !self.live(cx) {
+            return None;
+        }
+        Some(
+            self.surface
+                .as_ref()?
+                .paint_contained(radius)
+                .size_full()
+                .into_any_element(),
+        )
     }
 
     /// Where the screen is this frame over the main area at `stage`.
@@ -1372,7 +1424,7 @@ impl Render for MachineScreen {
             .relative()
             .size_full()
             .overflow_hidden()
-            .when(self.drawer_skin.is_none(), |d| d.bg(t.canvas))
+            .when(self.drawer_skin.is_none(), |d| d.bg(t.auxiliary()))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::on_mouse_down))

@@ -12,7 +12,8 @@ mod default_panes;
 /// Pane width defaults & minimums shared between persisted preferences and layout.
 pub mod pane {
     pub use super::default_panes::{
-        DEFAULT_AGENT_WIDTH, DEFAULT_EXPLORER_WIDTH, DEFAULT_RIGHT_SIDEBAR_WIDTH,
+        DEFAULT_ADE_DRAWER_WIDTH, DEFAULT_AGENT_WIDTH, DEFAULT_EXPLORER_WIDTH,
+        DEFAULT_RIGHT_SIDEBAR_WIDTH,
     };
     pub const MIN_EXPLORER_WIDTH: f32 = 220.;
     pub const MIN_RIGHT_SIDEBAR_WIDTH: f32 = 320.;

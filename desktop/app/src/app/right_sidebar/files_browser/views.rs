@@ -300,7 +300,7 @@ impl FilesBrowser {
                     Icon::new("search")
                         .with_size(px(14.))
                         .stroke(1.5)
-                        .color(t.muted),
+                        .color(t.ink_tertiary()),
                 )
                 .child(div().flex_1().min_w_0().child(input))
                 .child(
@@ -455,7 +455,7 @@ impl FilesBrowser {
             };
             let house = is_root && quiet_root;
             let content = if house {
-                super::root_crumb_mark("ade-files-crumb-root", label, t.muted, t.text)
+                super::root_crumb_mark("ade-files-crumb-root", label, t.ink_tertiary(), t.text)
             } else {
                 label.into_any_element()
             };
@@ -471,14 +471,9 @@ impl FilesBrowser {
                     .px(px(visuals::spacing().compact))
                     .py(px(visuals::spacing().stroke))
                     .rounded(px(visuals::corners().control))
-                    .text_size(px(ty.left.content))
+                    .text_size(px(ty.left.meta))
                     .line_height(px(ty.left.line_height))
-                    .font_weight(if is_here {
-                        FontWeight::MEDIUM
-                    } else {
-                        FontWeight::NORMAL
-                    })
-                    .text_color(if is_here { t.text } else { t.muted })
+                    .text_color(t.ink_tertiary())
                     .cursor(theme::clickable_cursor())
                     .hover(move |s| s.bg(hover_bg).text_color(t.text))
                     .on_click(cx.listener(move |s, _, _, cx| {
@@ -490,6 +485,7 @@ impl FilesBrowser {
 
         let search_btn = div()
             .id("ade-files-search-toggle")
+            .group("ade-files-search-toggle")
             .debug_selector(|| "ade-files-search-toggle".into())
             .w(px(26.))
             .h(px(26.))
@@ -505,7 +501,8 @@ impl FilesBrowser {
                 Icon::new("search")
                     .with_size(px(15.))
                     .stroke(1.5)
-                    .color(t.muted),
+                    .color(t.ink_tertiary())
+                    .group_hover_color("ade-files-search-toggle", t.text),
             );
 
         let root = self.skin.root(Region::Files);

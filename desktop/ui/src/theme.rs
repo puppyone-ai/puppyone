@@ -1663,15 +1663,9 @@ impl Theme {
             self.auxiliary()
         }
     }
-    /// Right auxiliary workbench material (`--po-surface-auxiliary`):
-    /// shares `canvas` with the editor in the ADE View, or uses the shaded
-    /// `sidebar` surface in the IDE View.
+    /// Both sidebars use one material. The central ADE conversation stays on canvas.
     pub fn auxiliary(&self) -> Rgba {
-        if self.agent_stage {
-            self.canvas
-        } else {
-            self.sidebar
-        }
+        self.sidebar
     }
 
     // The quiet ink ladder. Text and icons at rest take one of four inks,
@@ -1714,8 +1708,8 @@ pub mod document_page {
 }
 pub mod pane {
     pub use po_contracts::ui_preferences::pane::{
-        DEFAULT_AGENT_WIDTH, DEFAULT_EXPLORER_WIDTH, DEFAULT_RIGHT_SIDEBAR_WIDTH,
-        MIN_EXPLORER_WIDTH, MIN_RIGHT_SIDEBAR_WIDTH,
+        DEFAULT_ADE_DRAWER_WIDTH, DEFAULT_AGENT_WIDTH, DEFAULT_EXPLORER_WIDTH,
+        DEFAULT_RIGHT_SIDEBAR_WIDTH, MIN_EXPLORER_WIDTH, MIN_RIGHT_SIDEBAR_WIDTH,
     };
     pub const MAX_EXPLORER_WIDTH: f32 = 520.;
     pub const MIN_MAIN_PANE_WIDTH: f32 = 320.;

@@ -211,14 +211,9 @@ impl ContextDrawer {
                 .px(px(visuals::spacing().compact))
                 .py(px(visuals::spacing().stroke))
                 .rounded(px(visuals::corners().control))
-                .text_size(px(ty.left.content))
+                .text_size(px(ty.left.meta))
                 .line_height(px(ty.left.line_height))
-                .font_weight(if is_here {
-                    FontWeight::MEDIUM
-                } else {
-                    FontWeight::NORMAL
-                })
-                .text_color(if is_here { t.text } else { t.muted });
+                .text_color(t.ink_tertiary());
             if !is_here {
                 seg = seg
                     .cursor(theme::clickable_cursor())
@@ -232,7 +227,12 @@ impl ContextDrawer {
                     }));
             }
             trail = trail.child(seg.child(if house {
-                root_crumb_mark("context-preview-crumb-root", label, t.muted, t.text)
+                root_crumb_mark(
+                    "context-preview-crumb-root",
+                    label,
+                    t.ink_tertiary(),
+                    t.text,
+                )
             } else {
                 label.into_any_element()
             }));
@@ -288,13 +288,13 @@ impl ContextDrawer {
             .px(px(visuals::spacing().inline))
             .gap(px(visuals::spacing().micro))
             .items_center()
-            .bg(t.canvas)
+            .bg(t.sidebar)
             .child(back_btn)
             .child(fwd_btn)
             .child(trail);
         v_flex()
             .size_full()
-            .bg(t.canvas)
+            .bg(t.sidebar)
             .child(bar)
             .child(div().relative().flex_1().min_h_0().w_full().child(editor))
             .into_any_element()
@@ -307,7 +307,7 @@ impl ContextDrawer {
             .id("inspector-empty-preview")
             .debug_selector(|| "inspector-empty-preview".into())
             .size_full()
-            .bg(t.canvas)
+            .bg(t.sidebar)
             .items_center()
             .justify_center()
             .p(px(visuals::spacing().outer))

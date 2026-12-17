@@ -3,8 +3,8 @@
 //! and Agent cores:
 //! - [`FilesRightShell`] (`WorkspaceView::Files` and HTML File Mode): renders
 //!   `AgentBench`, `SourceControl`, `CloudHistory`, and `HostTools`.
-//! - [`ContextDrawer`] (`WorkspaceView::Agent`): renders the two-row v3 B
-//!   computer drawer (`[Computer] Files | Screen | History | Settings`) over
+//! - [`ContextDrawer`] (`WorkspaceView::Agent`): renders the computer drawer
+//!   (`[Computer] …                         Screen | Files`) over
 //!   `Explorer`, `EditorArea`, `CloudScreen`, `SourceControl`, `CloudHistory`,
 //!   and `HostTools`.
 //!
@@ -383,9 +383,10 @@ impl RightSidebar {
     }
 
     fn screen_tab_available(&self, cx: &App) -> bool {
-        self.context_drawer.read(cx).remote_device(cx).is_some()
-            || (self.host.read(cx).project.is_some()
-                && crate::features::flags::cloud_screen_enabled(&self.preferences, cx))
+        self.context_drawer.read(cx).screen_tab_available(cx)
+    }
+    pub(super) fn local_picture(&self, cx: &App) -> Option<AnyElement> {
+        self.context_drawer.read(cx).local_picture(cx)
     }
     fn screen_live_available(&self, cx: &App) -> bool {
         self.screen_tab_available(cx) && self.context.cloud_screen.read(cx).entry_available(cx)
@@ -395,7 +396,7 @@ impl RightSidebar {
     }
 
     /// Falls back from `Surface::Screen` to `Surface::Files` whenever the active
-    /// computer has no Right Sidebar Screen tab (local computer, or experiment off).
+    /// computer has no Screen tab (e.g. a disabled Cloud Screen experiment).
     fn guard_screen_surface(&mut self, cx: &App) -> bool {
         if self.screen_tab_available(cx) {
             return false;
@@ -521,7 +522,9 @@ impl RightSidebar {
         self.context
             .cloud_screen
             .update(cx, |s, cx| s.bind_personal(remote, cx));
+        let local = self.context_drawer.read(cx).local_computer(cx);
         let connecting_cloud = !personal
+            && !local
             && !self.home_visible
             && self.shows(Surface::Screen, cx)
             && self.screen_tab_available(cx)
@@ -529,7 +532,8 @@ impl RightSidebar {
         self.context.cloud_screen.update(cx, |s, cx| {
             s.set_pending_cloud_project(connecting_cloud, cx)
         });
-        let wants_screen = !self.home_visible
+        let wants_screen = !local
+            && !self.home_visible
             && self.shows(Surface::Screen, cx)
             && (self.screen_live_available(cx) || connecting_cloud);
         let screen = self.context.cloud_screen.read(cx);
@@ -722,9 +726,8 @@ impl RightSidebar {
         self.open_preview(cx);
     }
 
-    /// Opens the ADE View right Context Drawer on `Screen` (`CloudScreen` or
-    /// its activation prompt), falling back to `Files` when the active computer
-    /// has no Screen tab.
+    /// Opens the ADE Screen (local snapshot, live screen or its activation
+    /// prompt), falling back to Files if Screen is unavailable.
     pub fn open_screen(&mut self, cx: &mut Context<Self>) {
         if !self.screen_tab_available(cx) {
             return self.open_files(cx);
@@ -732,7 +735,7 @@ impl RightSidebar {
         self.set_surface(Surface::Screen, cx);
         self.set_open(true, cx);
         self.sync_screen_visibility(cx);
-        if self.is_agent_shell() && self.context_drawer.read(cx).remote_device(cx).is_none() {
+        if self.is_agent_shell() && self.hosted_project(cx).is_some() {
             cx.emit(SidebarEvent::ComputeSurfaceOpened);
         }
         cx.notify();
@@ -784,31 +787,14 @@ impl RightSidebar {
 
     /// ⌘J (`ToggleRightSidebar`):
     /// - In `Files` view (or File Mode): close `AgentBench` when it shows, else reveal it.
-    /// - In `Agent` view: toggle the right Context Drawer, defaulting to `Files`
-    ///   whenever reopening from secondary surfaces (`Changes` / `History`) or
-    ///   non-drawer surfaces.
+    /// - In `Agent` view: resume previews, the browser or computer settings;
+    ///   otherwise start on Screen.
     pub fn toggle_agent(&mut self, cx: &mut Context<Self>) {
         if self.is_agent_shell() {
             if self.open(cx) {
                 return self.set_open(false, cx);
             }
-            if !matches!(
-                self.surface,
-                Surface::Files
-                    | Surface::Preview
-                    | Surface::Browser
-                    | Surface::Screen
-                    | Surface::ComputerSettings
-            ) || (self.surface == Surface::Screen && !self.screen_tab_available(cx))
-            {
-                self.set_surface(Surface::Files, cx);
-            }
-            self.set_open(true, cx);
-            if self.needs_cloud_compute(cx) {
-                cx.emit(SidebarEvent::ComputeSurfaceOpened);
-            }
-            cx.notify();
-            return;
+            return self.reopen_drawer(cx);
         }
         if self.open(cx) && self.surface == Surface::Agent {
             return self.set_open(false, cx);
@@ -923,24 +909,26 @@ impl RightSidebar {
         self.set_open(false, cx);
     }
 
-    /// Pulled out from the window edge, the sidebar opens on its surface; a
-    /// hosted Project's History only opens from its Header entry. In ADE View,
-    /// pulling out a closed drawer defaults to `Files` rather than `Changes`.
+    /// The keyboard, computer button and edge gesture reopen the same resource.
+    fn reopen_drawer(&mut self, cx: &mut Context<Self>) {
+        if !matches!(
+            self.surface,
+            Surface::Preview | Surface::Browser | Surface::ComputerSettings
+        ) {
+            return self.open_screen(cx);
+        }
+        self.set_open(true, cx);
+        if self.needs_cloud_compute(cx) {
+            cx.emit(SidebarEvent::ComputeSurfaceOpened);
+        }
+        cx.notify();
+    }
+
     pub fn pulled_out(&mut self, cx: &mut Context<Self>) {
         if self.is_agent_shell() {
-            if !matches!(
-                self.surface,
-                Surface::Files
-                    | Surface::Preview
-                    | Surface::Browser
-                    | Surface::Screen
-                    | Surface::ComputerSettings
-            ) || (self.surface == Surface::Screen && !self.screen_tab_available(cx))
-            {
-                self.surface = Surface::Files;
-                self.agent_surface = Surface::Files;
-            }
-        } else if matches!(
+            return self.reopen_drawer(cx);
+        }
+        if matches!(
             self.surface,
             Surface::CloudHistory
                 | Surface::HostTools

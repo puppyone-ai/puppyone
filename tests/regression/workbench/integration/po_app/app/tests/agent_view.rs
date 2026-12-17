@@ -67,6 +67,129 @@ fn the_ade_view_opens_on_the_computer_grid(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn overview_round_trip_keeps_the_draft_and_drawer_and_never_captures_on_entry(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_resize(size(px(1280.), px(800.)));
+    command(&view, cx, Command::ToggleFiles);
+    let initial = view.read_with(cx, |s, cx| {
+        assert!(s.right_shows(Surface::Files, cx));
+        (
+            s.agent.sessions.read(cx).shown().unwrap().to_owned(),
+            s.frame.layout.auxiliary.w,
+        )
+    });
+    let click = |cx: &mut VisualTestContext, id| {
+        let b = cx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"));
+        cx.simulate_click(b.center(), Modifiers::none());
+        cx.run_until_parked();
+        draw(cx);
+    };
+    let previous_focus =
+        view.read_with(cx, |s, cx| s.panes.read(cx).focus(panes::Side::End).clone());
+    cx.update(|w, cx| previous_focus.focus(w, cx));
+    command(&view, cx, Command::ToggleOverview);
+    assert!(cx.debug_bounds("ade-overview-grid").is_some());
+    assert!(cx.debug_bounds("ade-overview-add").is_some());
+    assert!(cx.debug_bounds("inspector-drawer-header").is_none());
+    assert!(
+        cx.debug_bounds("agent-sidebar-machine-empty-local")
+            .is_none()
+    );
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    cx.update(|w, _| assert!(previous_focus.is_focused(w)));
+    view.read_with(cx, |s, cx| {
+        assert!(!s.agent.overview.open());
+        assert!(s.right_shows(Surface::Files, cx));
+        assert_eq!(s.frame.layout.auxiliary.w, initial.1);
+    });
+    click(cx, "ade-overview-toggle");
+    click(cx, "ade-overview-screen-local");
+    assert!(cx.debug_bounds("ade-local-screen").is_some());
+    assert!(cx.debug_bounds("ade-overview-flight").is_none());
+    view.read_with(cx, |s, cx| {
+        assert_eq!(s.agent.sessions.read(cx).shown(), Some(initial.0.as_str()));
+        assert!(s.right_shows(Surface::Screen, cx));
+        assert!(!s.cloud.read(cx).screen_shown(cx));
+        assert!(s.sidebar.read(cx).local_picture(cx).is_none());
+    });
+    command(&view, cx, Command::ToggleOverview);
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert!(cx.debug_bounds("ade-local-screen").is_some());
+    command(&view, cx, Command::ToggleOverview);
+    command(
+        &view,
+        cx,
+        Command::SetWorkspaceView(crate::features::settings::WorkspaceView::Files),
+    );
+    assert!(!view.read_with(cx, |s, _| s.agent.overview.open()));
+}
+
+#[gpui::test]
+fn overview_drawer_resize_is_independent_of_the_ide_agent_column(cx: &mut TestAppContext) {
+    use crate::features::settings::WorkspaceView;
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_resize(size(px(1500.), px(800.)));
+    command(&view, cx, Command::ToggleRightSidebar);
+    let width =
+        |cx: &mut VisualTestContext| view.read_with(cx, |s, cx| s.panes.read(cx).right().width);
+    assert_eq!(width(cx), theme::pane::DEFAULT_ADE_DRAWER_WIDTH);
+    view.update(cx, |s, cx| {
+        s.panes.update(cx, |p, cx| {
+            p.resize_by_keyboard(panes::Side::End, panes::ResizeIntent::Decrease, false, cx)
+        });
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let resized = width(cx);
+    assert!(resized > theme::pane::DEFAULT_ADE_DRAWER_WIDTH);
+    command(&view, cx, Command::SetWorkspaceView(WorkspaceView::Files));
+    assert_eq!(width(cx), theme::pane::DEFAULT_RIGHT_SIDEBAR_WIDTH);
+    command(&view, cx, Command::SetWorkspaceView(WorkspaceView::Agent));
+    assert_eq!(width(cx), resized);
+    assert!(cx.debug_bounds("ade-local-screen").is_some());
+}
+
+#[gpui::test]
+fn overview_moves_one_screen_between_the_grid_and_the_drawer(cx: &mut TestAppContext) {
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    command(&view, cx, Command::ToggleOverview);
+    let tile = cx.debug_bounds("ade-overview-screen-local").unwrap();
+    cx.simulate_click(tile.center(), Modifiers::none());
+    draw(cx);
+    let flight = cx
+        .debug_bounds("ade-overview-flight")
+        .expect("forward flight");
+    let header = cx.debug_bounds("inspector-drawer-header").unwrap();
+    view.read_with(cx, |s, _| {
+        let layout = s.frame.layout;
+        assert_eq!(layout.editor.right(), layout.auxiliary.x);
+        assert!(header.left() >= px(layout.auxiliary.x));
+    });
+    // The click itself can draw a frame before this sample. The moving
+    // preview must start on the tile, not jump to the far edge of the window.
+    assert!(flight.intersects(&tile), "tile={tile:?}, flight={flight:?}");
+    command(&view, cx, Command::ToggleOverview);
+    draw(cx);
+    assert!(
+        cx.debug_bounds("ade-overview-flight").is_some(),
+        "reverse flight"
+    );
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    draw(cx);
+    assert!(cx.debug_bounds("ade-overview-flight").is_none());
+    assert!(cx.debug_bounds("ade-overview-screen-local").is_some());
+}
+
+#[gpui::test]
 fn default_cloud_access_goes_from_sign_in_to_the_personal_machine_sheet(cx: &mut TestAppContext) {
     use crate::features::cloud::account;
     use crate::features::settings::{LeftSidebarLayout, Page};
@@ -323,9 +446,7 @@ fn inspector_drawer_toggles_files_preview_changes_and_auto_opens_on_file_open(
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
 
-    // Toggle Files drawer open and verify Row 1 places Computer first, then
-    // Local computers show only Files in Row 1 (no Screen tab), with
-    // History/Changes and Settings tucked under `...`.
+    // File navigation is explicit, even with Screen as the primary tab.
     command(&view, cx, Command::ToggleFiles);
     draw(cx);
     view.update(cx, |s, cx| {
@@ -337,20 +458,17 @@ fn inspector_drawer_toggles_files_preview_changes_and_auto_opens_on_file_open(
     let computer_bounds = cx
         .debug_bounds("inspector-computer-identity")
         .expect("v3 Design B leading computer identity");
-    let files_bounds = cx
-        .debug_bounds("inspector-tab-files")
-        .expect("Files tab");
-    assert!(
-        cx.debug_bounds("inspector-tab-screen").is_none(),
-        "local computers never display a Screen tab in the Right Sidebar"
-    );
+    let files_bounds = cx.debug_bounds("inspector-tab-files").expect("Files tab");
+    let screen_bounds = cx.debug_bounds("inspector-tab-screen").unwrap();
     let more_bounds = cx
         .debug_bounds("inspector-computer-more")
         .expect("Computer actions overflow button");
     assert!(
-        files_bounds.origin.x > computer_bounds.origin.x
-            && more_bounds.origin.x > files_bounds.origin.x,
-        "Row 1 places Computer first, then Files, then overflow `...` on the right"
+        computer_bounds.right() <= more_bounds.left()
+            && more_bounds.right() < screen_bounds.left()
+            && screen_bounds.right() <= files_bounds.left()
+            && header_bounds.right() - files_bounds.right() <= px(12.),
+        "identity and menu on the left; Screen, Files at the trailing edge"
     );
     assert!(
         more_bounds.right() <= header_bounds.right(),
@@ -371,6 +489,7 @@ fn inspector_drawer_toggles_files_preview_changes_and_auto_opens_on_file_open(
         cx.debug_bounds("inspector-menu-history").is_some(),
         "History/Changes item appears inside `...` menu"
     );
+    assert!(cx.debug_bounds("inspector-menu-show-hidden").is_some());
     let settings_item = cx
         .debug_bounds("inspector-menu-settings")
         .expect("Settings item appears inside `...` menu");
@@ -398,18 +517,25 @@ fn inspector_drawer_toggles_files_preview_changes_and_auto_opens_on_file_open(
         assert!(s.right_shows(Surface::Git, cx));
     });
 
-    // Attempting to open Screen on a local folder falls back cleanly to Files
-    // on canvas ground while keeping AgentBench on the main canvas.
+    // Local Screen offers a snapshot, but never opens a remote transport.
     view.update(cx, |s, cx| {
         s.sidebar.update(cx, |sb, cx| sb.open_screen(cx));
     });
     draw(cx);
     view.read_with(cx, |s, cx| {
         use crate::ui::appearance::ActiveAppearance as _;
-        assert!(s.right_shows(Surface::Files, cx));
-        assert_eq!(s.sidebar.read(cx).surface_bg(cx), cx.palette().canvas);
+        assert!(s.right_shows(Surface::Screen, cx));
+        assert!(!s.cloud.read(cx).screen_shown(cx));
+        assert_eq!(s.sidebar.read(cx).surface_bg(cx), cx.palette().sidebar);
     });
-    assert!(cx.debug_bounds("inspector-tab-screen").is_none());
+    assert!(cx.debug_bounds("ade-snapshot").is_some());
+    cx.simulate_click(more_bounds.center(), Modifiers::none());
+    draw(cx);
+    assert!(cx.debug_bounds("inspector-menu-settings").is_some());
+    assert!(cx.debug_bounds("inspector-menu-view-grid").is_none());
+    assert!(cx.debug_bounds("inspector-menu-show-hidden").is_none());
+    cx.simulate_keystrokes("escape");
+    draw(cx);
 
     // Return to Files via the Files resource tab, then close.
     let files_tab = cx.debug_bounds("inspector-tab-files").unwrap().center();
@@ -865,10 +991,7 @@ fn right_sidebar_toggle_button_expands_and_collapses_from_same_top_right_spot(
     let files_tab_bounds = cx
         .debug_bounds("inspector-tab-files")
         .expect("Files tab renders inside open inspector header");
-    assert!(
-        cx.debug_bounds("inspector-tab-screen").is_none(),
-        "local computer header omits Screen tab"
-    );
+    assert!(cx.debug_bounds("inspector-tab-screen").unwrap().right() <= files_tab_bounds.left());
     let more_btn_bounds = cx
         .debug_bounds("inspector-computer-more")
         .expect("Overflow menu button renders inside open inspector header");
@@ -1078,7 +1201,7 @@ fn right_sidebar_toggle_button_expands_and_collapses_from_same_top_right_spot(
         });
     });
 
-    // Opening Changes in ADE View, collapsing, and expanding defaults back to Files.
+    // Reopening after Changes uses the primary computer surface.
     command(&view, cx, Command::Changes);
     draw(cx);
     view.read_with(cx, |s, cx| {
@@ -1091,8 +1214,8 @@ fn right_sidebar_toggle_button_expands_and_collapses_from_same_top_right_spot(
     draw(cx);
     view.read_with(cx, |s, cx| {
         assert!(
-            s.right_shows(Surface::Files, cx),
-            "expanding the ADE View right sidebar defaults to Files, not Changes"
+            s.right_shows(Surface::Screen, cx),
+            "expanding the ADE View right sidebar defaults to Screen, not Changes"
         );
     });
 }
@@ -1127,16 +1250,16 @@ fn right_sidebar_header_ground_matches_active_surface_and_skips_double_inset(
         assert_eq!(s.editor.read(cx).chrome_inset(cx), 0.);
     });
 
-    // Files surface shares the editor canvas ground in ADE View.
+    // Files and the embedded tree match the left sidebar.
     command(&view, cx, Command::ToggleFiles);
     draw(cx);
     view.read_with(cx, |s, cx| {
         let t = cx.palette();
         assert!(s.right_shows(Surface::Files, cx));
-        assert_eq!(t.auxiliary(), t.canvas);
+        assert_eq!(t.auxiliary(), t.sidebar);
         assert_ne!(t.sidebar, t.canvas);
-        assert_eq!(s.sidebar.read(cx).surface_bg(cx), t.canvas);
-        assert_eq!(s.explorer.view.read(cx).painted_ground(cx), t.canvas);
+        assert_eq!(s.sidebar.read(cx).surface_bg(cx), t.sidebar);
+        assert_eq!(s.explorer.view.read(cx).painted_ground(cx), t.sidebar);
     });
 
     // ADE View keeps the left sidebar's 0.5px hairline divider while widening
@@ -1156,7 +1279,7 @@ fn right_sidebar_header_ground_matches_active_surface_and_skips_double_inset(
         crate::theme::metric::PEER_DIVIDER_WIDTH
     );
 
-    // Preview surface also uses canvas ground.
+    // Preview keeps the sidebar ground around the document.
     view.update_in(cx, |s, w, cx| {
         s.explorer_event(&ExplorerEvent::Open(note.clone()), w, cx);
     });
@@ -1165,16 +1288,16 @@ fn right_sidebar_header_ground_matches_active_surface_and_skips_double_inset(
     view.read_with(cx, |s, cx| {
         let t = cx.palette();
         assert!(s.right_shows(Surface::Preview, cx));
-        assert_eq!(s.sidebar.read(cx).surface_bg(cx), t.canvas);
+        assert_eq!(s.sidebar.read(cx).surface_bg(cx), t.sidebar);
     });
 
-    // Changes surface shares the editor canvas ground matching SourceControl.
+    // Changes shares the same drawer material.
     command(&view, cx, Command::Changes);
     draw(cx);
     view.read_with(cx, |s, cx| {
         let t = cx.palette();
         assert!(s.right_shows(Surface::Git, cx));
-        assert_eq!(s.sidebar.read(cx).surface_bg(cx), t.canvas);
+        assert_eq!(s.sidebar.read(cx).surface_bg(cx), t.sidebar);
     });
 
     // Switching back to IDE View restores the shaded right auxiliary sidebar
@@ -5328,9 +5451,12 @@ fn left_sidebar_layout_routes_between_grid_tree_rail_sections_and_two_line_via_e
         "ComputerGrid tile must be a 32×32 icon-only square: tile={grid_local:?}"
     );
     assert_eq!(grid_header.size.height, px(32.));
+    let overview = cx.debug_bounds("agent-sidebar-overview").unwrap();
+    assert_eq!(overview.size, grid_local.size);
+    assert!(overview.right() <= grid_local.left());
     assert!(
-        (grid_local.center().x - grid_card_mark.center().x).abs() < px(0.5),
-        "First ComputerGrid square and chat Provider logo align on the shared x=30 icon axis: tile={grid_local:?}, card={grid_card_mark:?}"
+        (overview.center().x - grid_card_mark.center().x).abs() < px(0.5),
+        "The overview leads the computer row on the same axis as chat icons"
     );
     assert!(
         grid_local.top() - grid_bounds.top() <= px(8.),
@@ -5862,6 +5988,28 @@ fn computer_grid_tile_click_switches_chat_and_right_computer_atomically(
         cx.debug_bounds("toggle-right-sidebar-local").is_some(),
         "top-right Computer badge switches back to Local emblem"
     );
+
+    // Highlight does not activate a workspace. Release, not the key press,
+    // commits the switch and opens its drawer instead of changing the draft.
+    cx.simulate_modifiers_change(Modifiers::alt());
+    cx.simulate_keystrokes("alt-s");
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        assert_eq!(s.agent.overview.selected, Some(Machine::cloud("project-a")));
+        assert_eq!(s.agent.sessions.read(cx).active_machine(), Machine::Local);
+        assert!(!s.panes.read(cx).right().open);
+    });
+    cx.simulate_modifiers_change(Modifiers::none());
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        assert!(!s.agent.overview.open());
+        assert_eq!(
+            s.agent.sessions.read(cx).active_machine(),
+            Machine::cloud("project-a")
+        );
+        assert_eq!(s.sidebar.read(cx).hosted_project(cx), Some("project-a"));
+        assert!(s.panes.read(cx).right().open);
+    });
 }
 
 #[gpui::test]

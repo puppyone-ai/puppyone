@@ -671,7 +671,7 @@ impl Render for FilesBrowser {
             .size_full()
             .min_h_0()
             .when(!self.skin.has_background(Region::Drawer), |d| {
-                d.bg(t.canvas)
+                d.bg(t.sidebar)
             })
             .when(
                 !self.search_open

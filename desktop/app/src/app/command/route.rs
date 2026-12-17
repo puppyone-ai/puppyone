@@ -22,6 +22,188 @@ impl Shell {
             self.push_explorer_host(window, cx);
         }
     }
+    pub(in crate::app) fn dismiss_overview(&mut self, cx: &mut Context<Self>) {
+        if !self.agent.overview.open() {
+            return;
+        }
+        self.agent.overview.selected = None;
+        self.agent.overview.return_focus = None;
+        self.agent.overview.cycling = false;
+        self.agent.overview.cancel_flight();
+        self.agent
+            .sidebar
+            .update(cx, |s, cx| s.set_overview(false, cx));
+        cx.notify();
+    }
+
+    pub(in crate::app) fn toggle_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_agent_view(cx)
+            || self.file_mode()
+            || self.modal(cx)
+            || self.agent.bench.read(cx).dialog_open()
+        {
+            return;
+        }
+        if self.agent.overview.open() {
+            let focus = self.agent.overview.return_focus.take();
+            self.dismiss_overview(cx);
+            if let Some(focus) = focus {
+                focus.focus(window, cx);
+            }
+            return;
+        }
+        let current = self.agent.sessions.read(cx).active_machine();
+        self.agent.overview.return_focus = window.focused(cx);
+        self.set_popover(None, cx);
+        self.cloud.update(cx, |cloud, cx| {
+            cloud.release_screen_control(cx);
+            cloud.set_screen_expanded(false, cx);
+        });
+        let returning = (!cx.reduce_motion() && self.right_shows(Surface::Screen, cx))
+            .then(|| {
+                self.agent
+                    .sidebar
+                    .read(cx)
+                    .computers(cx)
+                    .into_iter()
+                    .find(|m| m.machine == current)
+            })
+            .flatten();
+        self.agent.overview.show(current, returning);
+        self.agent
+            .sidebar
+            .update(cx, |s, cx| s.set_overview(true, cx));
+        self.frame.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    pub(in crate::app) fn enter_computer(
+        &mut self,
+        machine: &sessions::Machine,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use agent_sidebar::{AgentSidebarEvent, InspectComputerSurface};
+        if !self.agent.overview.open() || self.modal(cx) {
+            return;
+        }
+        // Re-resolve on activation: the catalog or the account may have
+        // changed since the key press or before a pointer click arrived.
+        let Some(m) = self
+            .agent
+            .sidebar
+            .read(cx)
+            .computers(cx)
+            .into_iter()
+            .find(|m| &m.machine == machine)
+        else {
+            return;
+        };
+        if m.creating {
+            self.agent_sidebar_event(&AgentSidebarEvent::ShowCreatingMachineStatus, window, cx);
+            return;
+        }
+        if m.offline {
+            return;
+        }
+        self.dismiss_overview(cx);
+        if self.agent.sessions.read(cx).active_machine() != *machine {
+            self.agent_sidebar_event(
+                &AgentSidebarEvent::InspectComputer {
+                    machine: machine.clone(),
+                    surface: InspectComputerSurface::Screen,
+                },
+                window,
+                cx,
+            );
+        } else {
+            // Keep this exact draft, workspace and stream when returning.
+            if !self.right_shows(Surface::Screen, cx) {
+                self.sidebar.update(cx, |s, cx| s.open_screen(cx));
+            }
+            if self.agent.sessions.read(cx).shown().is_some() {
+                self.agent
+                    .bench
+                    .update(cx, |b, cx| b.focus_active(window, cx));
+            }
+        }
+        if !cx.reduce_motion()
+            && self.agent.sessions.read(cx).active_machine() == *machine
+            && self.sidebar.read(cx).viewing_screen(cx)
+        {
+            self.agent.overview.fly_in(m);
+        }
+        cx.notify();
+    }
+
+    pub(in crate::app) fn overview_key(
+        &mut self,
+        e: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let k = &e.keystroke;
+        let mods = k.modifiers;
+        let cycle = mods.alt && k.key == "s";
+        if (!cycle && !self.agent.overview.open())
+            || mods.platform
+            || mods.control
+            || mods.shift
+            || !self.is_agent_view(cx)
+            || self.file_mode()
+            || self.modal(cx)
+            || self.cloud.read(cx).screen_interactive(cx)
+            || self.agent.bench.read(cx).dialog_open()
+        {
+            return;
+        }
+        if cycle {
+            if !self.agent.overview.open() {
+                self.toggle_overview(window, cx);
+            }
+            self.agent.overview.cycling = true;
+        } else if !self.frame.focus.is_focused(window) {
+            return;
+        }
+        match if cycle { "cycle" } else { k.key.as_str() } {
+            "escape" => self.toggle_overview(window, cx),
+            key @ ("cycle" | "left" | "right" | "up" | "down") => {
+                self.agent
+                    .overview
+                    .move_highlight(key, &self.agent.sidebar.read(cx).computers(cx));
+                cx.notify();
+            }
+            "enter" => {
+                if let Some(m) = self.agent.overview.selected.clone() {
+                    self.enter_computer(&m, window, cx);
+                }
+            }
+            digit if matches!(digit.as_bytes(), [b'1'..=b'9']) => {
+                let index = usize::from(k.key.as_bytes()[0] - b'1');
+                if let Some(m) = self.agent.sidebar.read(cx).computers(cx).get(index) {
+                    self.enter_computer(&m.machine, window, cx);
+                }
+            }
+            _ => return,
+        }
+        window.prevent_default();
+        cx.stop_propagation();
+    }
+
+    pub(in crate::app) fn overview_modifiers(
+        &mut self,
+        e: &ModifiersChangedEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !e.modifiers.alt
+            && std::mem::take(&mut self.agent.overview.cycling)
+            && let Some(m) = self.agent.overview.selected.clone()
+        {
+            self.enter_computer(&m, window, cx);
+        }
+    }
+
     pub fn command(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
         crate::platform::watchdog::activity("shell.command");
         if command == Command::QuitApp {
@@ -36,6 +218,7 @@ impl Shell {
                 command,
                 Command::Home
                     | Command::ToggleExplorer
+                    | Command::ToggleOverview
                     | Command::ToggleRightSidebar
                     | Command::ToggleFiles
                     | Command::TogglePreview
@@ -62,6 +245,19 @@ impl Shell {
             if self.file_mode() && matches!(command, Command::ProjectMenu | Command::LocationMenu) {
                 return;
             }
+        }
+        if self.agent.overview.open()
+            && matches!(
+                command,
+                Command::NewThread
+                    | Command::ToggleFiles
+                    | Command::ToggleRightSidebar
+                    | Command::TogglePreview
+                    | Command::Changes
+                    | Command::CloudHistory
+            )
+        {
+            self.dismiss_overview(cx);
         }
         match command {
             Command::Minimize => {
@@ -242,6 +438,7 @@ impl Shell {
             Command::CloseProjectFailure => {
                 self.close_modal(|m| matches!(m, Modal::ProjectFailure { .. }), cx);
             }
+            Command::ToggleOverview => self.toggle_overview(window, cx),
             Command::ToggleExplorer => {
                 self.panes.update(cx, |p, cx| p.toggle_explorer(cx));
             }
@@ -389,6 +586,7 @@ impl Shell {
                 });
             }
             // With no dialog open, Escape closes a menu, external drop prompt, or Cloud conflict comparison.
+            Command::Escape if self.agent.overview.open() => self.toggle_overview(window, cx),
             Command::Escape if self.editor.read(cx).open_pane_menu(cx).is_some() => {
                 if let Some(editor) = self.editor.read(cx).open_pane_menu(cx) {
                     editor.update(cx, |e, cx| e.dismiss_pane_menu(window, cx));

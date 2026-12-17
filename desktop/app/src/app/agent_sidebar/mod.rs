@@ -58,6 +58,7 @@ mod layout;
 mod list;
 mod model;
 mod motion;
+mod overview;
 mod path_groups;
 mod rail;
 mod remote_projects;
@@ -75,6 +76,8 @@ pub(in crate::app) enum InspectComputerSurface {
 
 /// What Puppy Two's Agent sidebar asks of the window shell.
 pub(in crate::app) enum AgentSidebarEvent {
+    ToggleOverview,
+    EnterComputer(Machine),
     /// Opens a fresh chat on the active card's computer (or `This Mac` when nothing is selected).
     NewThread,
     /// Opens ADE View's "New cloud machine" sheet (`ade-new-machine/v1.html`).
@@ -194,6 +197,7 @@ enum Naming {
 }
 
 pub(super) struct AgentSidebar {
+    overview: bool,
     sessions: Entity<Sessions>,
     catalog: Entity<CloudCatalog>,
     preferences: Entity<PreferencesStore>,
@@ -294,6 +298,7 @@ impl AgentSidebar {
         cx.observe(&templates, |s, _, cx| s.mark_dirty(cx)).detach();
         let view = templates.read(cx).resolve(&preferences.read(cx).state);
         let sidebar = Self {
+            overview: false,
             sessions,
             catalog,
             preferences,
@@ -400,7 +405,7 @@ impl AgentSidebar {
 
     // ------------------------------------------------------------ commands
 
-    fn show_card(
+    pub(in crate::app) fn show_card(
         &mut self,
         id: &str,
         focus: Option<String>,

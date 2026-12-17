@@ -453,7 +453,7 @@ impl ContextDrawer {
             .size_full()
             .relative()
             .when(!skin.has_background(Region::ComputerSettings), |d| {
-                d.bg(t.canvas)
+                d.bg(t.auxiliary())
             })
             .children(skin.background(Region::ComputerSettings))
             .child(
