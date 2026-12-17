@@ -14,6 +14,8 @@ mod recents;
 mod status_feed;
 mod status_reporter;
 mod tools;
+mod visibility;
+use crate::workspace::hosts::status_client::is_removed;
 #[allow(unused_imports)]
 pub use crate::agent::contract::session_status::HOST_VIRTUAL_WINDOW_ID;
 #[allow(unused_imports)]
@@ -110,15 +112,19 @@ fn account_key(binding: &crate::cloud::auth::model::Binding) -> String {
 pub fn current(cx: &App) -> Option<&HostCatalog> {
     let catalog = read(cx)?;
     let (_, binding) = crate::features::cloud::account::broker_and_binding(cx)?;
-    (catalog.loaded() && catalog.authority.as_ref() == Some(&account_key(&binding)))
-        .then_some(catalog)
+    (!is_removed(&binding)
+        && catalog.loaded()
+        && catalog.authority.as_ref() == Some(&account_key(&binding)))
+    .then_some(catalog)
 }
 
 /// The signed-in account's Hosts pool, or `None` when signed out.
 pub fn account_hosts(cx: &mut App) -> Option<Arc<Hosts>> {
     let (broker, binding) = crate::features::cloud::account::broker_and_binding(cx)?;
     let authority = account_key(&binding);
-    if read(cx).is_some_and(|c| c.reauth && c.authority.as_ref() == Some(&authority)) {
+    if is_removed(&binding)
+        || read(cx).is_some_and(|c| c.reauth && c.authority.as_ref() == Some(&authority))
+    {
         return None;
     }
     if let Some(current) = cx.try_global::<AccountHosts>() {
@@ -195,6 +201,8 @@ pub struct HostCatalog {
     /// The access side for that session.
     hosts: Option<Arc<Hosts>>,
     registry: MachineRegistry,
+    visibility: visibility::Visibility,
+    reporting_pause: bool,
     loaded: bool,
     error: bool,
     reading: bool,
@@ -221,6 +229,8 @@ pub fn global(cx: &mut App) -> Entity<HostCatalog> {
         authority: None,
         hosts: None,
         registry: MachineRegistry::default(),
+        visibility: Default::default(),
+        reporting_pause: false,
         loaded: false,
         error: false,
         reading: false,
@@ -250,9 +260,15 @@ pub fn read(cx: &App) -> Option<&HostCatalog> {
 
 /// Machine-level state until a verified home or explicitly chosen path opens.
 pub fn machine_notice(device: &str, cx: &App) -> &'static str {
-    let Some(catalog) = current(cx) else { return "hosts.folder.denied" };
-    let Some(host) = catalog.other_device(device) else { return "hosts.folder.denied" };
-    if !catalog.reachable(host, cx) {
+    let Some(catalog) = current(cx) else {
+        return "hosts.folder.denied";
+    };
+    let Some(host) = catalog.other_device(device) else {
+        return "hosts.folder.denied";
+    };
+    if host.paused() {
+        "hosts.sharing.paused"
+    } else if !catalog.reachable(host, cx) {
         "hosts.catalog.offline"
     } else if host.shared_paths().next().is_none() {
         "hosts.paths.shareHere"
@@ -279,14 +295,23 @@ impl HostCatalog {
         if self.authority.as_ref() != Some(&authority) {
             self.reset();
             self.authority = Some(authority.clone());
+            self.visibility = visibility::Visibility::load(
+                &crate::platform::data_dir(),
+                binding.environment.api(),
+                &binding.user,
+            );
             let agents = crate::features::cloud::agent_compute::store::global_computer_agents(cx);
             self.registry.set_managed(agents.read(cx).linked_hosts());
             self.hosts = Some(Hosts::new(Arc::new(BrokerCloud {
                 broker,
-                binding,
+                binding: binding.clone(),
                 cancel: Default::default(),
             })));
             cx.notify();
+        }
+        if !self.reauth && is_removed(&binding) {
+            self.end_access(cx);
+            return;
         }
         let stale = self.read_at.is_none_or(|at| at.elapsed() >= REFRESH);
         if self.reauth || !visible || self.reading || !(retry || stale) {
@@ -305,6 +330,10 @@ impl HostCatalog {
             let result = task.await;
             let _ = this.update(cx, |s, cx| {
                 if s.epoch != epoch || s.authority.as_ref() != Some(&authority) {
+                    return;
+                }
+                if is_removed(&binding) {
+                    s.end_access(cx);
                     return;
                 }
                 s.reading = false;
@@ -328,17 +357,11 @@ impl HostCatalog {
                         }
                         s.registry.replace_devices(devices);
                         s.error = false;
+                        s.reconcile_pause(cx);
                     }
                     Err(error) if error.code == "computer_removed" => {
-                        // No previous grants or connections survive a refused sign-in.
-                        if let Some(pool) = cx.try_global::<AccountHosts>()
-                            && pool.authority == authority
-                        {
-                            pool.hosts.close_all();
-                            cx.remove_global::<AccountHosts>();
-                        }
-                        s.reset();
-                        s.reauth = true;
+                        s.end_access(cx);
+                        return;
                     }
                     // Keep what this account already answered.
                     Err(_) => s.error = true,
@@ -348,7 +371,76 @@ impl HostCatalog {
         })
         .detach();
     }
+    fn end_access(&mut self, cx: &mut Context<Self>) {
+        if let Some(pool) = cx.try_global::<AccountHosts>()
+            && self.authority.as_ref() == Some(&pool.authority)
+        {
+            pool.hosts.close_all();
+            cx.remove_global::<AccountHosts>();
+        }
+        self.reset();
+        self.reauth = true;
+        cx.notify();
+    }
+
+    // The local Host has already stopped or resumed serving. Publish only
+    // that fact, never take orders from the catalog. Retry on a later refresh.
+    fn reconcile_pause(&mut self, cx: &mut Context<Self>) {
+        if self.reporting_pause || self.fixture || self.reauth {
+            return;
+        }
+        let Some((broker, binding)) = crate::features::cloud::account::broker_and_binding(cx)
+        else {
+            return;
+        };
+        let authority = account_key(&binding);
+        let Some(link) = read_link(cx) else { return };
+        let Some(status) = link.status.as_ref() else {
+            return;
+        };
+        let Some(device) = self.this_registration() else {
+            return;
+        };
+        let paused = status.paused;
+        if self.authority.as_ref() != Some(&authority)
+            || link.local_machine(Some(&binding)).current.as_ref() != Some(&device.id)
+            || device.inbound_paused != Some(!paused)
+        {
+            return;
+        }
+        let target = device.id.clone();
+        self.reporting_pause = true;
+        let task = cx.background_executor().spawn(async move {
+            BrokerCloud {
+                broker,
+                binding,
+                cancel: Default::default(),
+            }
+            .report_pause(&target, paused)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |s, cx| {
+                if s.authority.as_ref() != Some(&authority) || s.reauth {
+                    return;
+                }
+                s.reporting_pause = false;
+                if result.is_ok() {
+                    // Re-read even if the user toggled again during the request.
+                    s.epoch += 1;
+                    s.reading = false;
+                    s.ensure(true, true, true, cx);
+                } else if result.is_err_and(|e| e.code == "computer_removed") {
+                    s.end_access(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
     fn reset(&mut self) {
+        self.visibility = Default::default();
+        self.reporting_pause = false;
         if let Some(hosts) = self.hosts.take() {
             hosts.close_all();
         }
@@ -366,7 +458,9 @@ impl HostCatalog {
     /// The access side for the signed-in account, once read for it.
     /// Captures and tests: the catalog of `#homepage-computers-visual-smoke`.
     #[cfg(any(test, feature = "dev-capture"))]
-    pub fn install_fixture(&mut self, catalog: &serde_json::Value, this_device: &str) {
+    pub fn install_fixture(&mut self, catalog: &serde_json::Value, this_device: &str, cx: &App) {
+        self.authority = crate::features::cloud::account::broker_and_binding(cx)
+            .map(|(_, binding)| account_key(&binding));
         self.registry.replace_devices(
             crate::workspace::hosts::remote::parse_catalog(catalog).unwrap_or_default(),
         );
@@ -397,34 +491,59 @@ impl HostCatalog {
     pub fn reading(&self) -> bool {
         self.reading
     }
-    /// Recheck the route and the sign-in even after a native confirmation.
-    pub fn removable(&self, device: &str, cx: &App) -> bool {
-        self.removal_scope(device, cx).is_some()
+    pub fn sidebar_hidden(&self, device: &str) -> bool {
+        self.visibility.hidden(device)
     }
 
-    pub fn removal_scope(&self, device: &str, cx: &App) -> Option<(String, uuid::Uuid, String)> {
+    pub fn set_sidebar_hidden(&mut self, device: &str, hidden: bool, cx: &mut Context<Self>) {
+        let Some((_, binding)) = crate::features::cloud::account::broker_and_binding(cx) else {
+            return;
+        };
+        if !self.loaded()
+            || self.authority.as_ref() != Some(&account_key(&binding))
+            || is_removed(&binding)
+            || self
+                .other_device(device)
+                .is_none_or(|d| d.managed_by.is_some())
+        {
+            return;
+        }
+        self.action_error = self
+            .visibility
+            .set(device, hidden)
+            .err()
+            .map(|_| "hosts.settings.visibilityFailed");
+        cx.notify();
+    }
+
+    /// Recheck the route and the sign-in even after a native confirmation.
+    pub fn can_revoke(&self, device: &str, cx: &App) -> bool {
+        self.revocation_scope(device, cx).is_some()
+    }
+
+    pub fn revocation_scope(&self, device: &str, cx: &App) -> Option<(String, uuid::Uuid, String)> {
         if !self.loaded() || self.error || self.other_device(device)?.managed_by.is_some() {
             return None;
         }
         let (_, binding) = crate::features::cloud::account::broker_and_binding(cx)?;
         let authority = account_key(&binding);
-        if self.authority.as_ref() != Some(&authority) {
+        if is_removed(&binding) || self.authority.as_ref() != Some(&authority) {
             return None;
         }
         Some((
             authority,
             self.registry.local().machine_id?,
-            self.this_device()?.to_owned(),
+            self.this_registration()?.id.clone(),
         ))
     }
 
     /// `host:revoke-device` after the owner's confirmation: the computer
     /// leaves the owner's computers and the catalog is read again.
-    pub fn remove_device(&mut self, device: String, cx: &mut Context<Self>) {
+    pub fn revoke_access(&mut self, device: String, cx: &mut Context<Self>) {
         let Some(hosts) = self
             .hosts
             .clone()
-            .filter(|_| !self.pending && self.removable(&device, cx))
+            .filter(|_| !self.pending && self.can_revoke(&device, cx))
         else {
             return;
         };
@@ -456,7 +575,8 @@ impl HostCatalog {
                         }
                         s.ensure(true, true, true, cx);
                     }
-                    Err(_) => s.action_error = Some("hosts.settings.removeFailure"),
+                    Err(e) if e.code == "computer_removed" => s.end_access(cx),
+                    Err(_) => s.action_error = Some("hosts.settings.revokeFailed"),
                 }
                 cx.notify();
             });
@@ -560,7 +680,8 @@ impl HostCatalog {
 
     /// A more recent disconnect from the status feed vetoes a stale catalog.
     pub fn reachable(&self, device: &Device, cx: &App) -> bool {
-        device.online
+        !device.paused()
+            && device.online
             && !read_status_feed(cx)
                 .and_then(|feed| feed.device(&device.id))
                 .is_some_and(|state| !state.online)

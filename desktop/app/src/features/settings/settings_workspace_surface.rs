@@ -73,7 +73,6 @@ pub struct SettingsWorkspaceSurface {
     pub(super) create_new_menu: Option<super::main::CreateNewMenu>,
     /// Computer access: the computer whose actions are open (id, name,
     /// this computer, where), and the catalog and host it follows.
-    pub(super) computer_menu: Option<(String, String, Point<Pixels>)>,
     pub(super) computers: Vec<Subscription>,
     /// Host Server draft of `.puppyone/config.json`, the saved document it
     /// was derived from, and its branch fields.
@@ -125,7 +124,9 @@ impl SettingsWorkspaceSurface {
         if matches!(page, Page::Space | Page::SpaceSettings) {
             self.load_space(cx);
         }
-        if page == Page::OtherComputers {
+        if page == Page::OtherComputers
+            || (page == Page::Account && crate::features::flags::host_devices_available(cx))
+        {
             self.read_computers(cx);
         }
         if page == Page::CloudComputer {
@@ -399,7 +400,6 @@ impl SettingsWorkspaceSurface {
             patterns,
             copied: None,
             create_new_menu: None,
-            computer_menu: None,
             computers: Vec::new(),
             hosting_draft: Default::default(),
             hosting_base: None,

@@ -240,10 +240,24 @@ impl AgentSidebar {
         let group = SharedString::from(id);
         self.tile_frame(group.clone(), id.into(), size, false, t)
             .group(group.clone())
-            .tooltip(tooltip(tr("puppytwo.place.newCloudMachine")))
-            .on_click(cx.listener(|s, _, _, cx| {
-                s.menu = None;
-                cx.emit(AgentSidebarEvent::NewCloudMachine);
+            .tooltip(tooltip(tr(
+                if crate::features::flags::host_devices_enabled(&self.preferences, cx)
+                    && crate::features::cloud::account::has_account(cx)
+                {
+                    "hosts.settings.add"
+                } else {
+                    "puppytwo.place.newCloudMachine"
+                },
+            )))
+            .on_click(cx.listener(|s, e: &ClickEvent, _, cx| {
+                if crate::features::flags::host_devices_enabled(&s.preferences, cx)
+                    && crate::features::cloud::account::has_account(cx)
+                {
+                    s.open_menu(MenuTarget::AddComputer, e.position(), cx);
+                } else {
+                    s.menu = None;
+                    cx.emit(AgentSidebarEvent::NewCloudMachine);
+                }
             }))
             .child(
                 Icon::new("plus")

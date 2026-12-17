@@ -120,6 +120,11 @@ fn default_cloud_access_goes_from_sign_in_to_the_personal_machine_sheet(cx: &mut
     cx.update(|_, cx| account::install_fixture(broker, browser, cx));
     settle_cloud(&view, cx, "signed in", &|_, cx| account::has_account(cx));
     add(cx);
+    assert!(cx.debug_bounds("agent-sidebar-add-personal").is_some());
+    let cloud = cx.debug_bounds("agent-sidebar-add-cloud").unwrap();
+    cx.simulate_click(cloud.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
     assert!(cx.debug_bounds("ade-new-cloud-machine").is_some());
     settle_cloud(
         &view,
@@ -199,6 +204,7 @@ fn computer_add_stays_visible_and_follows_account_and_cloud_setup(cx: &mut TestA
     assert!(add.left() >= local.right());
     assert_eq!(add.size, local.size);
     click_add("agent-sidebar-grid-add", cx);
+    click_add("agent-sidebar-add-cloud", cx);
     view.read_with(cx, |s, cx| {
         assert!(s.has_dialog("Task(Settings)", cx));
         let settings = s.dialogs.read(cx).settings.read(cx);
@@ -215,6 +221,7 @@ fn computer_add_stays_visible_and_follows_account_and_cloud_setup(cx: &mut TestA
     });
     command(&view, cx, Command::Escape);
     click_add("agent-sidebar-grid-add", cx);
+    click_add("agent-sidebar-add-cloud", cx);
     assert!(cx.debug_bounds("ade-new-cloud-machine").is_some());
 }
 

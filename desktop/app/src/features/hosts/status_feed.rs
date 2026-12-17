@@ -13,6 +13,9 @@ use gpui::*;
 use std::{sync::Arc, time::Duration};
 
 enum FeedMessage {
+    Retired {
+        epoch: u64,
+    },
     Reconciled {
         epoch: u64,
         devices: Vec<RemoteDeviceStatuses>,
@@ -229,6 +232,10 @@ impl HostStatusFeed {
                     backoff = Duration::from_secs(1);
                 }
 
+                if super::is_removed(&binding) {
+                    let _ = tx.try_send(FeedMessage::Retired { epoch });
+                    break;
+                }
                 tokio::time::sleep(backoff).await;
             }
         });
@@ -258,7 +265,12 @@ impl HostStatusFeed {
                     return;
                 }
                 s.reconciling = false;
-                if let Ok(devices) = result {
+                if s.account
+                    .as_ref()
+                    .is_some_and(|(_, b)| super::is_removed(b))
+                {
+                    s.handle_message(FeedMessage::Retired { epoch }, cx);
+                } else if let Ok(devices) = result {
                     s.apply_reconcile(devices, cx);
                 }
             });
@@ -286,6 +298,17 @@ impl HostStatusFeed {
 
     fn handle_message(&mut self, msg: FeedMessage, cx: &mut Context<Self>) {
         match msg {
+            FeedMessage::Retired { epoch } if epoch == self.epoch => {
+                // Stop this stream. Only a matching refused login may clear the
+                // account catalog. A newer login has a different authority.
+                let authority = self.authority.clone();
+                self.ensure(false, cx);
+                super::global(cx).update(cx, |catalog, cx| {
+                    if authority.is_some() && catalog.authority == authority && !catalog.reauth {
+                        catalog.end_access(cx);
+                    }
+                });
+            }
             FeedMessage::Reconciled { epoch, devices } if epoch == self.epoch => {
                 self.apply_reconcile(devices, cx);
             }

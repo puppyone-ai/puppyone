@@ -220,7 +220,7 @@ fn removal_key(binding: &Binding) -> RefusedLogin {
     )
 }
 
-fn is_removed(binding: &Binding) -> bool {
+pub fn is_removed(binding: &Binding) -> bool {
     let key = removal_key(binding);
     REMOVED
         .lock()
@@ -228,18 +228,32 @@ fn is_removed(binding: &Binding) -> bool {
         .unwrap_or(false)
 }
 
-/// Records a Cloud refusal of this computer. `device_revoked` also drops the
-/// local key (it can never sign again); either way this sign-in sends nothing
-/// more until the person signs in again.
-pub fn note_caller_refusal(binding: &Binding, error: &AuthError) {
-    let Some(code) = removal_code(error) else {
-        return;
-    };
-    if code == "device_revoked" {
+/// A late response for an old key must never forget a newer registration.
+pub(super) fn note_signed_refusal(
+    binding: &Binding,
+    headers: &[(String, String)],
+    error: &AuthError,
+) {
+    if removal_code(error) == Some("device_revoked")
+        && let Some((_, device)) = headers
+            .iter()
+            .find(|(key, _)| key == super::identity::CALLER_DEVICE_HEADER)
+    {
         let identity = identity_for_binding(binding);
         if let Some(owner) = identity.existing_for(&binding.user) {
+            if &owner.device_id != device {
+                return;
+            }
             identity.forget(&owner);
         }
+    }
+    note_caller_refusal(binding, error);
+}
+
+/// Refusals retire only this exact broker login. Network errors remain retryable.
+pub fn note_caller_refusal(binding: &Binding, error: &AuthError) {
+    if removal_code(error).is_none() {
+        return;
     }
     if let Ok(mut removed) = REMOVED.lock() {
         let key = removal_key(binding);
@@ -287,7 +301,7 @@ pub fn report_session_status(
     };
     let result = broker.request_scoped_with_headers(binding, &request, &headers, cancel);
     if let Err(ref err) = result {
-        note_caller_refusal(binding, err);
+        note_signed_refusal(binding, &headers, err);
     }
     result
 }
@@ -315,7 +329,7 @@ pub fn report_session_snapshot(
     };
     let result = broker.request_scoped_with_headers(binding, &request, &headers, cancel);
     if let Err(ref err) = result {
-        note_caller_refusal(binding, err);
+        note_signed_refusal(binding, &headers, err);
     }
     result
 }
@@ -339,7 +353,7 @@ pub fn renew_window_heartbeat(
     };
     let result = broker.request_scoped_with_headers(binding, &request, &headers, cancel);
     if let Err(ref err) = result {
-        note_caller_refusal(binding, err);
+        note_signed_refusal(binding, &headers, err);
     }
     result
 }
@@ -378,7 +392,7 @@ pub fn fetch_statuses(
     };
     let result = broker.request_scoped_with_headers(binding, &request, &headers, cancel);
     if let Err(ref err) = result {
-        note_caller_refusal(binding, err);
+        note_signed_refusal(binding, &headers, err);
     }
     let value = result?;
     parse_statuses_response(&value).ok_or(AuthError::InvalidResponse)
@@ -519,7 +533,7 @@ pub fn stream_status_events(
     let mut sink = status_stream_sink(on_connected, on_event);
     let result = broker.stream_with_headers(binding, &request, &headers, cancel, &mut sink);
     if let Err(ref err) = result {
-        note_caller_refusal(binding, err);
+        note_signed_refusal(binding, &headers, err);
     }
     result
 }

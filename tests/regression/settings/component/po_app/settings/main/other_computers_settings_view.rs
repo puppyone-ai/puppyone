@@ -100,7 +100,7 @@ impl Fixture {
     fn catalog(&mut self, devices: serde_json::Value, this: &str) {
         self.cx.update(|_, cx| {
             hosts::global(cx).update(cx, |c, cx| {
-                c.install_fixture(&serde_json::json!({ "devices": devices }), this);
+                c.install_fixture(&serde_json::json!({ "devices": devices }), this, cx);
                 cx.notify();
             })
         });
@@ -289,6 +289,8 @@ fn remote_status_and_permissions_describe_the_machine_without_opening_it() {
     remote["platform"] = "win32".into();
     f.catalog(serde_json::json!([remote]), THIS);
     assert!(f.said("Online") && f.said("CNM"));
+    assert!(f.said("Hide from sidebar") && f.said("Manage devices"));
+    assert!(!f.said("Revoke access"));
     assert!(f.said("Windows · 2 shared folders") && f.said("Can edit (1) · Agent (1)"));
     assert!(!f.said("Terminal") && !f.said("Notes") && !f.said("Last online"));
     remote["state"] = "paused".into();
