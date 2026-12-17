@@ -31,6 +31,9 @@ impl Sessions {
             return false;
         }
         self.navigation.last.retain(|m, _| *m == Machine::Local);
+        if self.forget_remote_threads(|_| true) {
+            self.persist();
+        }
         self.remote_states.clear();
         self.remote_unread.clear();
         self.recent.retain(|id| {

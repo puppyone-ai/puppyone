@@ -33,6 +33,7 @@ pub fn snapshot(handle: &AgentHostHandle) -> Result<Value, String> {
     let observed = match tokio::runtime::Handle::try_current() {
         Ok(current) => current.block_on(statuses),
         Err(_) => runtime().block_on(statuses),
-    };
+    }
+    .ok_or_else(|| "agent_unavailable".to_owned())?;
     serde_json::to_value(observed).map_err(|e| e.to_string())
 }

@@ -91,7 +91,6 @@ pub struct RemoteDeviceStatuses {
     pub window_online: bool,
     #[serde(default)]
     pub last_seen_at: Option<String>,
-    #[serde(default)]
     pub sessions: Vec<RemoteSessionStatus>,
 }
 
@@ -389,13 +388,16 @@ pub fn parse_statuses_response(value: &Value) -> Option<Vec<RemoteDeviceStatuses
     let devices = value.get("devices")?.as_array()?;
     let mut out = Vec::with_capacity(devices.len());
     for item in devices {
-        if let Ok(mut dev) = serde_json::from_value::<RemoteDeviceStatuses>(item.clone()) {
-            dev.id = dev.id.to_lowercase();
-            for session in &mut dev.sessions {
-                session.folder_id = session.folder_id.to_lowercase();
-            }
-            out.push(dev);
+        if item["id"].as_str().is_none_or(str::is_empty) {
+            continue;
         }
+        // Never replace an identified device's inventory with a malformed one.
+        let mut dev = serde_json::from_value::<RemoteDeviceStatuses>(item.clone()).ok()?;
+        dev.id = dev.id.to_lowercase();
+        for session in &mut dev.sessions {
+            session.folder_id = session.folder_id.to_lowercase();
+        }
+        out.push(dev);
     }
     Some(out)
 }
@@ -577,7 +579,7 @@ pub trait StatusTransport: Send + Sync {
 }
 
 /// Pure, testable P4 + P6 status reporting engine for Machine A's Window:
-/// - Filters strictly to active shared-with-agent folders (never `$HOME` or unshared);
+/// - Filters strictly to active shared-with-agent folders (including verified personal Home);
 /// - Deduplicates repeated streaming commits while coarse state is unchanged;
 /// - Keeps reported revisions strictly monotonic;
 /// - Tracks reconnect/failure recovery so a full `complete: true` snapshot reconciles state.
@@ -657,7 +659,7 @@ impl StatusReporterCore {
         }
 
         let Some((device_id, folder_id)) = resolve_folder(&obs.workspace_root) else {
-            // Session is outside shared-with-agent folders (or in `$HOME`).
+            // Session is outside shared-with-agent folders.
             // If it was previously reported before the folder was unshared, clear it.
             if let Some((prev_device, prev_folder, _, prev_rev)) =
                 self.last_sent.remove(&obs.session_id)
@@ -710,7 +712,7 @@ impl StatusReporterCore {
     }
 
     /// Sends a full `complete: true` snapshot for `device_id` containing ONLY
-    /// live sessions located inside shared-with-agent folders (never `$HOME`).
+    /// live sessions located inside shared-with-agent folders.
     pub fn send_full_snapshot<F>(
         &mut self,
         device_id: &str,
@@ -795,6 +797,8 @@ pub struct RemoteDeviceEntry {
     pub online: bool,
     pub window_online: bool,
     pub last_seen_at: Option<String>,
+    /// Presence and individual SSE events can arrive before the first inventory.
+    pub inventory_loaded: bool,
     pub sessions: std::collections::HashMap<String, RemoteSessionEntry>,
 }
 
@@ -1032,6 +1036,7 @@ impl RemoteStatusStore {
                     online: dev.online,
                     window_online: dev.window_online,
                     last_seen_at: dev.last_seen_at,
+                    inventory_loaded: true,
                     sessions: next_sessions,
                 },
             );
@@ -1072,6 +1077,7 @@ impl RemoteStatusStore {
                             online,
                             window_online: window_online.unwrap_or(online),
                             last_seen_at: None,
+                            inventory_loaded: false,
                             sessions: std::collections::HashMap::new(),
                         });
                 entry.online = online;
@@ -1123,6 +1129,7 @@ impl RemoteStatusStore {
                             online: true,
                             window_online: true,
                             last_seen_at: None,
+                            inventory_loaded: false,
                             sessions: std::collections::HashMap::new(),
                         });
 

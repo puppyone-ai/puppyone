@@ -48,15 +48,29 @@ fn status_updates_cannot_retarget_an_existing_conversation() {
     };
     assert!(
         library
-            .reconcile_remote_host_sessions("studio", &[entry.clone()])
+            .reconcile_remote_host_sessions("studio", &[entry.clone()], |_| false)
             .0
     );
     entry.folder_id = "other".into();
     entry.title = Some("Unrelated".into());
-    assert!(!library.reconcile_remote_host_sessions("studio", &[entry]).0);
+    assert!(
+        !library
+            .reconcile_remote_host_sessions("studio", &[entry], |_| false)
+            .0
+    );
     let session = &library.cards[0].sessions[0];
     assert_eq!(session.remote_folder.as_deref(), Some("notes"));
     assert_eq!(session.title, "Original");
+    let id = session.id.clone();
+    assert!(
+        !library
+            .reconcile_remote_host_sessions("studio", &[], |s| s == id)
+            .0
+    );
+    let (changed, removed) = library.reconcile_remote_host_sessions("studio", &[], |_| false);
+    assert!(changed);
+    assert_eq!(removed, vec![id]);
+    assert!(library.cards.is_empty());
 }
 
 #[test]
@@ -820,4 +834,28 @@ fn uncustomised_cloud_machines_never_share_a_color() {
     let after = lib.resolve_computer_identities(&id_refs[..3]);
     assert_eq!(before, after);
     assert!(COMPUTER_COLORS[1..].contains(&after[&ids[2]].color));
+}
+
+#[test]
+fn presence_refresh_does_not_delete_a_chat_started_on_this_client() {
+    let mut library = Library::default();
+    let mut chat = session("Work");
+    chat.remote_device = Some("cnm".into());
+    chat.remote_folder = Some("home".into());
+    let card = Card::of(Machine::remote("cnm"), None, chat);
+    let id = card.id.clone();
+    library.insert_first(card);
+    let (changed, removed) = library.reconcile_remote_host_sessions("cnm", &[], |_| false);
+    assert!(!changed && removed.is_empty());
+    assert_eq!(
+        library.card(&id).unwrap().sessions[0].thread_id(),
+        Some("thread-Work")
+    );
+    assert!(
+        library
+            .remove_remote_threads("other", |_, _| true)
+            .is_empty()
+    );
+    assert_eq!(library.remove_remote_threads("cnm", |_, _| true).len(), 1);
+    assert!(library.card(&id).is_none());
 }

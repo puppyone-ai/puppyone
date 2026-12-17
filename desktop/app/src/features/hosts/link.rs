@@ -31,6 +31,9 @@ pub struct SharedFolder {
     pub name: String,
     pub writable: bool,
     pub root_path: PathBuf,
+    /// Verified by this Host's registry. Older Hosts fail closed.
+    #[serde(default)]
+    pub personal_home: bool,
     #[serde(default)]
     pub execution: Execution,
 }
@@ -135,18 +138,12 @@ impl super::status_reporter::StatusSource for HostStatuses {
         &self,
     ) -> futures_util::future::BoxFuture<
         'static,
-        Vec<crate::agent::contract::session_status::SessionStatusObservation>,
+        Option<Vec<crate::agent::contract::session_status::SessionStatusObservation>>,
     > {
         let peer = self.peer.lock().unwrap().clone();
         Box::pin(async move {
-            let Some(peer) = peer else {
-                return Vec::new();
-            };
-            peer.call("sessionStatuses", json!({}))
-                .await
-                .ok()
-                .and_then(|statuses| serde_json::from_value(statuses).ok())
-                .unwrap_or_default()
+            let statuses = peer?.call("sessionStatuses", json!({})).await.ok()?;
+            serde_json::from_value(statuses).ok()
         })
     }
 }
@@ -563,6 +560,12 @@ impl HostLink {
     pub fn ensure(&mut self, start: bool, cx: &mut Context<Self>) {
         if self.peer.as_ref().is_some_and(|p| !p.is_closed()) || self.connecting {
             return;
+        }
+
+        // Reconnecting, even to identical grants, needs a fresh inventory.
+        // No publisher can send an empty snapshot while the peer is missing.
+        if self.statuses.peer.lock().unwrap().take().is_some() {
+            super::agent_scope::shared_agent_scope(cx).sync_from_status(None);
         }
 
         // A computer that shares something restarts its host when the App opens.

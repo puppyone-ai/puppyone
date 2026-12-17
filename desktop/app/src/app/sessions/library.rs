@@ -26,6 +26,9 @@ pub(super) const STORE_KEY: &str = "__puppytwo_sidebar_library__";
 pub(super) const VERSION: u8 = 3;
 /// Removed cloud session identifiers remembered so server polling never resurrects them.
 const DISMISSED_CLOUD_LIMIT: usize = 500;
+/// Existing persisted marker for a row discovered only through the status feed.
+/// Opening and saving a real conversation replaces it with its provider.
+const STATUS_ONLY_RUNTIME: &str = "remote-host";
 /// Sessions one card shows side by side: as many as its panes.
 pub const CARD_SESSIONS: usize = MAX_PANES;
 
@@ -699,12 +702,13 @@ impl Library {
     ///
     /// - Offline devices keep their entries in `sessions` as `Unknown`, so
     ///   they are NEVER deleted here.
-    /// - Only sessions removed from `RemoteStatusStore` (via `Closed` or a
-    ///   `complete: true` snapshot) are pruned.
+    /// - The feed owns only its sleeping placeholders. It does not own the
+    ///   user's retained threads, open panes or drafts.
     pub fn reconcile_remote_host_sessions(
         &mut self,
         device_id: &str,
         sessions: &[crate::workspace::hosts::status_client::RemoteSessionEntry],
+        keep_missing: impl Fn(&str) -> bool,
     ) -> (bool, Vec<String>) {
         use crate::agent::contract::runtime::Runtime;
         let dev_lower = device_id.to_lowercase();
@@ -772,39 +776,47 @@ impl Library {
                 runtime: Runtime::PUPPYONE.to_provider_id(),
                 thread: Some(remote.session_id.clone()),
                 title,
-                runtime_id: Some("remote-host".into()),
+                runtime_id: Some(STATUS_ONLY_RUNTIME.into()),
             });
             self.cards.push(Card::of(machine.clone(), None, session));
             changed = true;
         }
 
-        // Remove sleeping remote sessions that the server confirmed closed/absent.
+        let removed_ids = self.remove_remote_threads(device_id, |s, thread| {
+            !present.contains(thread)
+                && !keep_missing(&s.id)
+                && matches!(
+                    &s.saved,
+                    Some(RetainedItem::Chat { runtime_id: Some(id), .. })
+                        if id == STATUS_ONLY_RUNTIME
+                )
+        });
+        (changed || !removed_ids.is_empty(), removed_ids)
+    }
+
+    /// Removal of a machine/account is distinct from a missing status.
+    pub(super) fn remove_remote_threads(
+        &mut self,
+        device_id: &str,
+        remove: impl Fn(&Session, &str) -> bool,
+    ) -> Vec<String> {
         let mut removed_ids = Vec::new();
         for card in &mut self.cards {
-            if !matches!(&card.machine, Machine::Remote(d) if d.eq_ignore_ascii_case(&dev_lower)) {
+            if !matches!(&card.machine, Machine::Remote(d) if d.eq_ignore_ascii_case(device_id)) {
                 continue;
             }
-            let before = card.sessions.len();
             card.sessions.retain(|s| {
-                let keep = match s.thread_id() {
-                    Some(tid) => present.contains(tid),
-                    None => true, // keep brand-new unsent remote draft
-                };
-                if !keep {
+                if s.thread_id().is_some_and(|thread| remove(s, thread)) {
                     removed_ids.push(s.id.clone());
+                    return false;
                 }
-                keep
+                true
             });
-            if card.sessions.len() != before {
-                changed = true;
-            }
         }
-        let before_cards = self.cards.len();
-        self.cards.retain(|c| !c.sessions.is_empty());
-        if self.cards.len() != before_cards {
-            changed = true;
+        if !removed_ids.is_empty() {
+            self.cards.retain(|c| !c.sessions.is_empty());
         }
-        (changed, removed_ids)
+        removed_ids
     }
 
     /// Reconciles local sessions on `This Mac` that were initiated by another

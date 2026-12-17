@@ -193,6 +193,11 @@ impl Registry {
                 .any(|r| self.mine(r, owner) && r.state == "active")
         })
     }
+    /// Only the native Host can designate its own canonical personal Home.
+    pub(super) fn verified_home(&self, row: &Row) -> bool {
+        row.personal_home && self.personal_home.as_ref() == Some(&row.root_path)
+    }
+
     /// The owner's active folders here, for its own status.
     pub fn list(&self, owner: &Owner) -> Vec<Row> {
         self.load()
@@ -435,12 +440,11 @@ pub struct Shared {
 }
 impl Folders for Shared {
     fn is_personal_home(&self, folder: &str, root: &Path) -> bool {
-        self.registry.personal_home.as_deref() == Some(root)
-            && self.owner.lock().unwrap().as_ref().is_some_and(|owner| {
-                self.registry
-                    .resolve(owner, folder)
-                    .is_some_and(|row| row.personal_home && row.root_path == root)
-            })
+        self.owner.lock().unwrap().as_ref().is_some_and(|owner| {
+            self.registry
+                .resolve(owner, folder)
+                .is_some_and(|row| row.root_path == root && self.registry.verified_home(&row))
+        })
     }
     fn resolve(&self, folder: &str) -> Option<Grant> {
         let owner = self.owner.lock().unwrap().clone()?;

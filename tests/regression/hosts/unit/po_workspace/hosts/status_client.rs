@@ -408,6 +408,7 @@ fn device_before_catalog_respects_mute_and_keeps_unread_until_seen() {
         assert!(store.apply_stream_event(None, event).is_empty());
     }
     assert!(store.device("mac").unwrap().window_online);
+    assert!(!store.device("mac").unwrap().inventory_loaded);
     assert!(store.is_device_muted("mac"));
     let status = |revision, state| HostStatusStreamEvent::Status {
         device_id: "mac".into(),
@@ -684,4 +685,18 @@ fn late_identity_resolution_drops_only_the_loopback_and_its_unread_status() {
     assert!(!store.is_unread("here", "same-session"));
     assert!(store.is_unread("away", "same-session"));
     assert!(store.device("away").is_some());
+}
+
+#[test]
+fn only_a_valid_sessions_array_can_replace_the_inventory() {
+    let mut store = RemoteStatusStore::new();
+    for device in [
+        json!({"id": "mac"}),
+        json!({"id": "mac", "sessions": [null]}),
+    ] {
+        assert!(parse_statuses_response(&json!({"devices": [device]})).is_none());
+    }
+    let empty = parse_statuses_response(&json!({"devices": [{"id": "mac", "sessions": []}]}));
+    store.apply_reconcile(None, empty.unwrap());
+    assert!(store.device("mac").unwrap().inventory_loaded);
 }

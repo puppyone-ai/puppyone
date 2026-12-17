@@ -198,3 +198,14 @@ fn recovery_requires_a_unique_personal_registration_or_verified_absence() {
     assert!(check(json!({"devices":[{}]})).is_err());
     assert!(check(json!({})).is_err());
 }
+
+#[test]
+fn disconnected_host_is_not_a_complete_empty_inventory() {
+    use crate::features::hosts::status_reporter::StatusSource;
+    let statuses = HostStatuses::default();
+    assert!(
+        crate::workspace::hosts::remote::runtime()
+            .block_on(statuses.snapshot())
+            .is_none()
+    );
+}
