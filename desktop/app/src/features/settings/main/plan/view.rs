@@ -389,6 +389,34 @@ impl SettingsWorkspaceSurface {
                         .into_any_element(),
                 );
             }
+            if !holding.cancel_at_period_end && controller.target.is_none() {
+                if controller.confirming_stop {
+                    actions.push(
+                        Button::new("plan-abort-stop")
+                            .label(tr("settings.plan.cancel"))
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                s.plan_page.controller.confirming_stop = false;
+                                cx.notify();
+                            }))
+                            .into_any_element(),
+                    );
+                }
+                actions.push(
+                    Button::new("plan-stop-renewal")
+                        .label(tr(if controller.stop_requested {
+                            "native.plan.confirming"
+                        } else if controller.confirming_stop {
+                            "native.plan.confirmStop"
+                        } else {
+                            "native.plan.stopRenewal"
+                        }))
+                        .disabled(
+                            controller.acting || snapshot.loading || controller.stop_requested,
+                        )
+                        .on_click(cx.listener(|s, _, _, cx| s.stop_renewal(cx)))
+                        .into_any_element(),
+                );
+            }
             if portal {
                 actions.push(
                     Button::new("plan-invoices")

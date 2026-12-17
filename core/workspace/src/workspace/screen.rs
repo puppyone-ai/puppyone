@@ -120,6 +120,7 @@ async fn read(socket: &mut HostTunnel) -> Result<Value, ScreenFailure> {
     let data: Value = serde_json::from_str(&text).map_err(|_| Failed)?;
     if data["type"] == "error" {
         return Err(match data["code"].as_str() {
+            Some("desktop_plan_required") => PlanRequired,
             Some("disabled") => Disabled,
             Some("busy") => Busy,
             Some("no_desktop" | "display") => NoDesktop,

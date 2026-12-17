@@ -194,7 +194,9 @@ impl Transport for Recorded {
                 "expires_at": "2026-10-30T12:00:00Z"});
         let operation = json!({"id": "op", "org_id": "o", "kind": "checkout",
                 "state": "pending", "terminal": false});
-        let reply = if request.path.ends_with("/checkout") {
+        let reply = if request.path.ends_with("/subscription/cancel") {
+            json!({"ok": true, "cancel_at_period_end": true})
+        } else if request.path.ends_with("/checkout") {
             json!({"checkout_url": "https://checkout.example/session", "quote": quote,
                     "operation": operation})
         } else if request.path.ends_with("/change") {
@@ -243,6 +245,7 @@ fn billing_calls_use_the_organizations_routes_with_their_intent_keys() {
             "desktop:seat-change:k4".into(),
         )
         .unwrap();
+    client.stop_renewal("o", "desktop:stop:k5".into()).unwrap();
     let sent = transport.0.lock().unwrap();
     let calls: Vec<_> = sent
         .iter()
@@ -285,10 +288,16 @@ fn billing_calls_use_the_organizations_routes_with_their_intent_keys() {
                 Some("desktop:seat-change:k4"),
                 Some(json!({"quote_id": "q", "operation_id": "operation-1"}))
             ),
+            (
+                "POST",
+                "/billing/organizations/o/subscription/cancel",
+                Some("desktop:stop:k5"),
+                Some(json!({"cancel_at_period_end": true}))
+            ),
         ]
     );
     assert!(client.quote_plan("o/1", "team", 3, "k".into()).is_err());
-    assert_eq!(sent.len(), 4, "an unsafe organization id is never sent");
+    assert_eq!(sent.len(), 5, "an unsafe organization id is never sent");
 }
 
 #[test]

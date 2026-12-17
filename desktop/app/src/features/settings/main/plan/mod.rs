@@ -53,6 +53,8 @@ struct Controller {
     /// Customer Portal was opened in the browser: force a fresh read when the
     /// window regains focus so card/cancellation changes bypass the 30 s cache.
     portal_opened: bool,
+    confirming_stop: bool,
+    stop_requested: bool,
 }
 /// Where a change is confirmed: in the row of the plan it moves to, in the
 /// current plan's people panel, or beside the scheduled change it keeps
@@ -152,7 +154,10 @@ impl SettingsWorkspaceSurface {
     pub(super) fn plan_reader(
         &self,
         cx: &App,
-    ) -> (bool, Option<crate::workspace::cloud::machines::CloudMachine>) {
+    ) -> (
+        bool,
+        Option<crate::workspace::cloud::machines::CloudMachine>,
+    ) {
         #[cfg(feature = "dev-capture")]
         if let Some(space) = &self.plan_page.lab {
             return (true, Some(space.clone()));
@@ -335,6 +340,17 @@ impl SettingsWorkspaceSurface {
                     return;
                 }
                 s.plan_page.snapshot = settle_billing(&namespace, &org, cached, loaded, cx);
+                if s.plan_page
+                    .snapshot
+                    .summary
+                    .as_ref()
+                    .is_some_and(|summary| {
+                        summary.cancel_at_period_end || !summary.portal_available
+                    })
+                {
+                    s.plan_page.controller.confirming_stop = false;
+                    s.plan_page.controller.stop_requested = false;
+                }
                 if let (Some((expected_id, expected_qty)), Some(summary)) = (
                     s.plan_page.controller.add_on.expected.as_ref(),
                     s.plan_page.snapshot.summary.as_ref(),
@@ -774,8 +790,50 @@ impl SettingsWorkspaceSurface {
         })
         .detach();
     }
-    /// `openPortal`: invoices, and leaving a paid plan, live with the
-    /// payment provider.
+    fn stop_renewal(&mut self, cx: &mut Context<Self>) {
+        let (Some(client), Some((namespace, org))) = (
+            crate::features::cloud::billing_client(cx),
+            self.plan_page.context.clone(),
+        ) else {
+            return;
+        };
+        let controller = &mut self.plan_page.controller;
+        if controller.acting || self.plan_page.snapshot.can_manage_billing != Some(true) {
+            return;
+        }
+        if !controller.confirming_stop {
+            controller.confirming_stop = true;
+            cx.notify();
+            return;
+        }
+        controller.confirming_stop = false;
+        controller.acting = true;
+        controller.error = None;
+        let intent = format!("stop-renewal:{org}");
+        let key = controller.keys.key(&intent, "stop-renewal");
+        let scope_epoch = self.plan_page.scope_epoch;
+        let task = cx.background_spawn(async move { client.stop_renewal(&org, key) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |s, cx| {
+                if !s.plan_scope_current(scope_epoch, &namespace, cx) {
+                    return;
+                }
+                s.plan_page.controller.acting = false;
+                if result.is_ok() {
+                    s.plan_page.controller.keys.forget(&intent);
+                    s.plan_page.controller.stop_requested = true;
+                    s.load_plan(true, cx);
+                } else {
+                    s.plan_page.controller.error = Some("native.plan.stopFailed");
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+    /// `openPortal`: invoices and payment methods live with the payment provider.
     fn open_portal(&mut self, cx: &mut Context<Self>) {
         let (Some(client), Some((namespace, org))) = (
             crate::features::cloud::billing_client(cx),

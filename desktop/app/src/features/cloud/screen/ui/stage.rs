@@ -282,6 +282,9 @@ impl CloudScreen {
             live_viewport = live_viewport.child(monitor_notice(
                 "cloud-screen-failed-surface",
                 tr(match self.failure {
+                    Some(crate::workspace::screen::ScreenFailure::PlanRequired) => {
+                        "hosts.screen.planRequired"
+                    }
                     Some(crate::workspace::screen::ScreenFailure::Disabled) => {
                         "hosts.screen.disabled"
                     }
