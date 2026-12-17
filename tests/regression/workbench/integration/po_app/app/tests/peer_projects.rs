@@ -3,7 +3,7 @@
 use super::*;
 use crate::agent::contract::session_port::{
     DurableRun, DurableRunState, MachineCapabilities, ProviderCapability, SessionPortError,
-    SubmitTurn,
+    SessionSummary, SubmitTurn,
 };
 use crate::workspace::hosts::{
     agent_session::{
@@ -36,6 +36,7 @@ struct Computer {
     index: usize,
     root: std::path::PathBuf,
     turns: std::sync::Mutex<Vec<SubmitTurn>>,
+    history: std::sync::Mutex<Vec<SessionSummary>>,
     no_agents: std::sync::atomic::AtomicBool,
     changes: tokio::sync::watch::Sender<u64>,
     catalog_reads: std::sync::atomic::AtomicUsize,
@@ -99,7 +100,12 @@ impl Channel1Handler for Computer {
                     ),
                 ]),
             },
-            Request::ListSessions { .. } => Response::Sessions { sessions: vec![] },
+            Request::ListSessions { .. } => {
+                assert_eq!(folder, PROJECTS[self.index], "never list a files-only folder");
+                Response::Sessions {
+                    sessions: self.history.lock().unwrap().clone(),
+                }
+            }
             Request::Submit { turn } => {
                 let root = root.expect("the host resolves the project");
                 assert_eq!(root, self.root.join(folder));
@@ -161,6 +167,7 @@ fn account(root: &std::path::Path) -> Arc<Account> {
             index: i,
             root: root.join(DEVICES[i]),
             turns: Default::default(),
+            history: Default::default(),
             no_agents: Default::default(),
             changes: tokio::sync::watch::channel(0).0,
             catalog_reads: Default::default(),
@@ -427,6 +434,14 @@ fn check(here: usize, discovery: bool, cx: &mut TestAppContext) {
         pending["devices"][2]["folders"] = json!([]);
         update(cx, &pending);
         click(cx, TILE[2]);
+        // This thread exists only in the Windows Host's durable history.
+        // The Mac has neither a saved card nor a live status for it.
+        fleet.endpoints[2].history.lock().unwrap().push(SessionSummary {
+            id: "saved-on-windows".into(),
+            title: Some("Earlier conversation".into()),
+            provider_id: Some("on-2".into()),
+            ..Default::default()
+        });
         let mut ready = fleet.catalog.clone();
         ready["devices"][2]["folders"][0]["is_home"] = json!(true);
         update(cx, &ready);
@@ -437,9 +452,60 @@ fn check(here: usize, discovery: bool, cx: &mut TestAppContext) {
         view.read_with(cx, |s, cx| {
             assert_eq!(s.agent.sessions.read(cx).remote_chat_folder(DEVICES[2], cx).as_deref(), Some(PROJECTS[2]));
         });
+        settle_cloud(&view, cx, "restore Windows history without a live status", &|s, cx| {
+            s.agent.sessions.read(cx).library().cards.iter().any(|card| {
+                card.sessions.iter().any(|item| item.thread_id() == Some("saved-on-windows"))
+            })
+        });
+        let check_history = |cx: &mut VisualTestContext, stage: &str| {
+            draw(cx);
+            assert!(
+                cx.debug_bounds("agent-sidebar-row-0").is_some(),
+                "the chat row disappeared during {stage}"
+            );
+            view.read_with(cx, |s, cx| {
+                let sessions = s.agent.sessions.read(cx);
+                let cards: Vec<_> = sessions.library().cards.iter().filter(|card| {
+                    sessions.listed(card) && card.sessions.iter().any(|item| {
+                        item.thread_id() == Some("saved-on-windows")
+                            && item.remote_device.as_deref() == Some(DEVICES[2])
+                            && item.remote_folder.as_deref() == Some(PROJECTS[2])
+                    })
+                }).collect();
+                assert_eq!(cards.len(), 1);
+                assert_eq!(cards[0].title(), Some("Earlier conversation"));
+                cards[0].id.clone()
+            })
+        };
+        let saved = check_history(cx, "initial load");
+        view.update_in(cx, |s, _, cx| s.sidebar.update(cx, |sb, cx| sb.open_files(cx)));
+        cx.run_until_parked();
+        draw(cx);
+        for tab in ["inspector-tab-screen", "inspector-tab-files"] {
+            click(cx, tab);
+            cx.update(|_, cx| {
+                crate::features::hosts::host_status_feed(cx).update(cx, |feed, cx| {
+                    feed.mark_seen(DEVICES[2], "saved-on-windows", cx);
+                });
+            });
+            cx.run_until_parked();
+            draw(cx);
+            assert_eq!(check_history(cx, tab), saved);
+        }
+        let mut reconnecting = ready.clone();
+        reconnecting["devices"][2]["online"] = json!(false);
+        update(cx, &reconnecting);
+        assert_eq!(check_history(cx, "disconnect"), saved);
+        view.read_with(cx, |s, cx| {
+            assert!(!s.agent.sessions.read(cx).chat_visible(cx), "no offline channel");
+        });
+        update(cx, &ready);
+        assert_eq!(check_history(cx, "reconnect"), saved);
         click(cx, "agent-sidebar-grid-machine-local");
+        assert!(cx.debug_bounds("agent-sidebar-row-0").is_none());
         click(cx, TILE[2]);
         verify(2, PROJECTS[2], cx);
+        assert_eq!(check_history(cx, "machine switch"), saved);
         return;
     }
     if here == 0 {

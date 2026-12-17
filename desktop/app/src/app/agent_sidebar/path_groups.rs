@@ -86,9 +86,12 @@ impl AgentSidebar {
                     34.,
                     SidebarRowKind::MachineStatus(status),
                 );
-                return true;
-            }
-            if flat && host.shared_paths().next().is_none() {
+                // Presence may briefly drop while the viewer reconnects.
+                // Keep showing known chats for still-authorized paths below.
+                if host.shared_paths().next().is_none() {
+                    return true;
+                }
+            } else if flat && host.shared_paths().next().is_none() {
                 builder.push_row(
                     format!("unshared:{device}"),
                     34.,

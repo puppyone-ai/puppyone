@@ -21,6 +21,7 @@ pub(in crate::app) enum ChatNotice {
     Offline { platform: String, name: String },
 }
 mod library;
+mod remote_history;
 mod persistence;
 mod state;
 
@@ -123,6 +124,7 @@ pub(in crate::app) struct Sessions {
     workbench: Entity<AgentBench>,
     launcher: Entity<AgentBenchLauncher>,
     library: Library,
+    remote_history: Option<(u64, Task<()>)>,
     /// The saved library has been read (nothing is saved before).
     loaded: bool,
     /// The automatic blank tab must not navigate to the OS home directory
@@ -228,6 +230,7 @@ impl Sessions {
             workbench,
             launcher,
             library: Library::default(),
+            remote_history: None,
             loaded: false,
             waiting_for_launch: false,
             saved: None,
@@ -260,7 +263,11 @@ impl Sessions {
                 _ => None,
             })
             .collect();
-        let mut changed = false;
+        let before = self.library.dismissed_remote.len();
+        self.library
+            .dismissed_remote
+            .retain(|(device, _)| !revoked(device));
+        let mut changed = before != self.library.dismissed_remote.len();
         for id in devices {
             for sid in self.library.remove_remote_threads(&id, |_, _| true) {
                 self.unread.remove(&sid);

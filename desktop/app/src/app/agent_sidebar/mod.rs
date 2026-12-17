@@ -110,8 +110,8 @@ pub(in crate::app) enum AgentSidebarEvent {
     /// Refreshes a folded Cloud Computer's session list over the lightweight
     /// Control Plane when the user expands its sidebar group (zero sandbox wake).
     SyncCloudSessions(String),
-    /// Lazily fetches real session titles over Channel 1 (`list_sessions`) when
-    /// the user expands a remote physical computer in the sidebar.
+    /// Refreshes device status on expansion. Only entering an authorized
+    /// path requests its conversation history from the Host.
     SyncRemoteSessions(String),
     /// Opens the Cloud project's "Add to chat" flow for `project_id` (ADE cloud machine menu):
     /// straight on one app's steps, or the list of apps (`None`).
