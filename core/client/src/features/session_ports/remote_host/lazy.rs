@@ -1,9 +1,9 @@
 //! [`LazyRemoteAgentSessionPort`]: a chat on another computer that opens
 //! before the computer answers, unified over [`HostClient::remote_ssh`].
 use crate::agent::contract::session_port::{
-    AgentSessionPort, DisplayRead, DurableRun, MachineCapabilities, RunEvent, RunSource,
-    SessionCommand, SessionCommandOutcome, SessionControlAction, SessionPortError, SessionStatus,
-    SessionSummary, SubmitTurn,
+    AgentCatalogMode, AgentSessionPort, DisplayRead, DurableRun, MachineCapabilities, RunEvent,
+    RunSource, SessionCommand, SessionCommandOutcome, SessionControlAction, SessionPortError,
+    SessionStatus, SessionSummary, SubmitTurn,
 };
 use crate::features::session_ports::host::HostClient;
 use crate::workspace::hosts::remote::{Hosts, runtime};
@@ -32,6 +32,15 @@ struct Discovery {
 }
 
 impl LazyRemoteAgentSessionPort {
+    /// Verify identity on a worker before enabling the first follow-up.
+    pub fn restore_saved_session(
+        &self,
+        session: String,
+        expected: Option<String>,
+    ) -> Result<(), SessionPortError> {
+        self.inner.restore_saved_session(session, expected)
+    }
+
     pub fn new(hosts: Arc<Hosts>, folder_id: String, device_name: String) -> Self {
         Self {
             inner: HostClient::remote_ssh(hosts, folder_id, device_name),
@@ -45,6 +54,9 @@ impl AgentSessionPort for LazyRemoteAgentSessionPort {
         let mut state = self.discovery.lock().unwrap();
         if let Some(caps) = self.inner.cached_capabilities() {
             return caps;
+        }
+        if self.inner.restoring() {
+            return MachineCapabilities::remote_host(Vec::new());
         }
         if !state.pending && state.retry_at.is_none_or(|deadline| Instant::now() >= deadline) {
             state.pending = true;
@@ -65,6 +77,28 @@ impl AgentSessionPort for LazyRemoteAgentSessionPort {
     }
 
     fn submit(&self, turn: SubmitTurn) -> Result<DurableRun, SessionPortError> {
+        // A sleeping cloud computer serves its history without a live Host.
+        // Verify the binding on this worker when it first wakes for a turn.
+        if let Some(sid) = turn.session_id.as_deref() {
+            if self.inner.bound_session_id().is_none() {
+                self.inner
+                    .open_saved_session(sid, turn.provider_id.as_deref())?;
+            }
+        } else if self.inner.bound_session_id().is_none() {
+            if let Some(agent) = &turn.provider_id {
+                self.inner.select_provider(agent);
+            } else {
+                // A phone can send from a blank draft before discovery has
+                // answered. Only a single choice is unambiguous here.
+                let catalog = self.inner.agent_catalog(AgentCatalogMode::Summary, false)?;
+                let [agent] = catalog.capabilities.providers.as_slice() else {
+                    return Err(SessionPortError::invalid_input(
+                        "Choose an Agent before starting a chat.",
+                    ));
+                };
+                self.inner.select_provider(&agent.id);
+            }
+        }
         self.inner.submit(turn)
     }
 
@@ -94,6 +128,10 @@ impl AgentSessionPort for LazyRemoteAgentSessionPort {
 
     fn command(&self, command: SessionCommand) -> Result<SessionCommandOutcome, SessionPortError> {
         self.inner.command(command)
+    }
+
+    fn retry(&self) -> Result<(), SessionPortError> {
+        self.inner.retry()
     }
 
     fn close_session(&self) {

@@ -111,6 +111,24 @@ impl Channel1Handler for Computer {
                     sessions: self.history.lock().unwrap().clone(),
                 }
             }
+            Request::GetRuns { session_id } if session_id == "same-session" => {
+                let agent = format!("on-{}", self.index);
+                Response::Runs {
+                    session: Some(SessionSummary {
+                        id: session_id.clone(),
+                        provider_id: Some(agent.clone()),
+                        ..Default::default()
+                    }),
+                    runs: vec![DurableRun {
+                        id: "initial".into(),
+                        session_id,
+                        provider_id: Some(agent),
+                        prompt: "identify".into(),
+                        state: DurableRunState::Succeeded,
+                        ..Default::default()
+                    }],
+                }
+            }
             Request::Submit { turn } => {
                 let root = root.expect("the host resolves the project");
                 assert_eq!(root, self.root.join(folder));
@@ -726,6 +744,65 @@ fn check(here: usize, discovery: bool, cx: &mut TestAppContext) {
         cx.run_until_parked();
         draw(cx);
         assert_eq!(fleet.endpoints[i].turns.lock().unwrap().len(), 1);
+        if here == 0 && i == 1 {
+            use crate::agent::contract::session_port::SessionBindingMode;
+            use crate::features::agent_bench::ItemKind;
+            use crate::features::chat_session::UnifiedChatConversation;
+            // Exercise the actual retained-tab entry point, not a pre-bound
+            // test port. The first advertised Agent is deliberately wrong.
+            let (sessions, bench) =
+                view.read_with(cx, |s, _| (s.agent.sessions.clone(), s.agent.bench.clone()));
+            let card = sessions.read_with(cx, |s, _| {
+                s.library()
+                    .cards
+                    .iter()
+                    .find(|card| {
+                        card.sessions.iter().any(|session| {
+                            session.thread_id() == Some("same-session")
+                                && session.remote_device.as_deref() == Some(device)
+                        })
+                    })
+                    .unwrap()
+                    .id
+                    .clone()
+            });
+            let tab = sessions.read_with(cx, |s, _| s.tabs_for_test(&card))[0];
+            bench.update(cx, |w, cx| w.close_tab(tab, cx));
+            cx.run_until_parked();
+            assert!(!sessions.read_with(cx, |s, _| s.is_open_for_test(&card)));
+            sessions.update_in(cx, |s, window, cx| s.show_for_test(&card, window, cx));
+            cx.run_until_parked();
+            draw(cx);
+            let chat = bench.read_with(cx, |w, _| {
+                w.active_item_view(ItemKind::Chat)
+                    .unwrap()
+                    .downcast::<UnifiedChatConversation>()
+                    .ok()
+                    .unwrap()
+            });
+            let ctrl = chat.read_with(cx, |chat, _| chat.controller().clone());
+            settle_cloud(&view, cx, "reopened tab is bound", &|_, _| {
+                matches!(
+                    ctrl.snapshot().binding_mode,
+                    SessionBindingMode::BoundSaved { .. }
+                )
+            });
+            assert_eq!(
+                ctrl.snapshot().selected_provider_id,
+                Some(format!("on-{i}"))
+            );
+            ctrl.set_draft("identify".into());
+            ctrl.submit_draft().unwrap();
+            settle_cloud(
+                &view,
+                cx,
+                "follow-up reaches the original Agent",
+                &|_, _| fleet.endpoints[i].turns.lock().unwrap().len() == 2,
+            );
+            let turns = fleet.endpoints[i].turns.lock().unwrap();
+            assert_eq!(turns[1].session_id.as_deref(), Some("same-session"));
+            assert_eq!(turns[1].provider_id, turns[0].provider_id);
+        }
         click(cx, "agent-sidebar-grid-machine-local");
         click(cx, TILE[i]);
         verify(i, folder, cx);

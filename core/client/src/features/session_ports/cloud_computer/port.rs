@@ -240,6 +240,11 @@ impl AgentSessionPort for CloudComputerSessionPort {
         }
         let choice = self.choice.lock().unwrap().clone();
         let agent = choice.agent.clone();
+        if turn.session_id.is_some() && turn.provider_id.as_ref().is_some_and(|id| id != &agent) {
+            return Err(SessionPortError::conflict(
+                "This chat is bound to another Agent.",
+            ));
+        }
         turn.provider_id = Some(choice.agent);
         turn.model_id = turn.model_id.or(choice.model);
         turn.effort = turn.effort.or(choice.effort);
@@ -287,6 +292,14 @@ impl AgentSessionPort for CloudComputerSessionPort {
 
     fn status(&self, session_id: Option<&str>) -> SessionStatus {
         let mut status = self.sessions.status(session_id);
+        // A cloud port is scoped to a specific Agent, not a catalog default.
+        status.runtime_id = Some(self.agent());
+        if let Some(host) = self.host.lock().unwrap().as_ref() {
+            let live = host.status(session_id);
+            status.binding_mode = live.binding_mode;
+            status.loading |= live.loading;
+            status.diagnostic = live.diagnostic;
+        }
         if status.controls.is_empty() {
             let choice = self.choice.lock().unwrap().clone();
             let caps = self.capabilities();
@@ -299,6 +312,17 @@ impl AgentSessionPort for CloudComputerSessionPort {
             }
         }
         status
+    }
+
+    fn retry(&self) -> Result<(), SessionPortError> {
+        // Retry only an already reached Host; history must not wake a machine.
+        let host = self
+            .host
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or_else(|| SessionPortError::unavailable("The computer is not connected."))?;
+        host.retry()
     }
 
     fn read_display(
@@ -336,6 +360,17 @@ impl AgentSessionPort for CloudComputerSessionPort {
             // to provision or wake compute. Only explicit commands reach a Host.
             let page = history.client.read_host_chat_events(&device_id, sid, after_seq)
                 .map_err(map_history_error)?;
+            let agent = self.agent();
+            let provider = &page.session.provider_id;
+            if page.session.id != sid
+                || provider.trim().is_empty()
+                || (provider != &agent
+                    && super::catalog::cloud_computer_agent(provider).as_ref() != Some(&agent))
+            {
+                return Err(SessionPortError::conflict(
+                    "Unexpected chat or Agent in cloud history.",
+                ));
+            }
             let runs = {
                 let mut folds = history.folds.lock().unwrap();
                 let fold = folds.entry(sid.to_owned()).or_default();

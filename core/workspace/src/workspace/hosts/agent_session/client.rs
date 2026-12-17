@@ -402,11 +402,29 @@ impl RemoteAgentSessionClient {
     }
 
     pub async fn get_runs(&self, session_id: String) -> Result<Vec<DurableRun>, SessionPortError> {
+        self.session_runs(session_id).await.map(|(_, runs)| runs)
+    }
+
+    pub async fn session_runs(
+        &self,
+        session_id: String,
+    ) -> Result<(Option<SessionSummary>, Vec<DurableRun>), SessionPortError> {
         match self
-            .request(AgentSessionRequest::GetRuns { session_id })
+            .request(AgentSessionRequest::GetRuns {
+                session_id: session_id.clone(),
+            })
             .await?
         {
-            AgentSessionResponse::Runs { runs } => Ok(runs),
+            AgentSessionResponse::Runs { session, runs } => {
+                if session.as_ref().is_some_and(|s| s.id != session_id)
+                    || runs.iter().any(|r| r.session_id != session_id)
+                {
+                    return Err(SessionPortError::conflict(
+                        "Unexpected chat in history reply.",
+                    ));
+                }
+                Ok((session, runs))
+            }
             _ => Err(SessionPortError::unavailable("Unexpected runs reply.")),
         }
     }

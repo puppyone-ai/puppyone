@@ -122,16 +122,13 @@ impl UnifiedSessionState {
 
     /// Active provider descriptor from `capabilities.providers`.
     pub fn active_provider(&self) -> Option<&ProviderCapability> {
-        if let Some(selected) = self.selected_provider_id.as_deref()
-            && let Some(found) = self
-                .capabilities
-                .providers
-                .iter()
-                .find(|p| p.id == selected)
-        {
-            return Some(found);
+        match self.selected_provider_id.as_deref() {
+            Some(id) => self.capabilities.providers.iter().find(|p| p.id == id),
+            None if self.session_id.is_none() && !self.binding_mode.is_locked() => {
+                self.capabilities.providers.first()
+            }
+            None => None,
         }
-        self.capabilities.providers.first()
     }
 
     /// Effective display name of the current owner (for `TaskBar` / `ReadOnlyTaskDock`).

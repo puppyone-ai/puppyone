@@ -313,15 +313,19 @@ impl AgentBenchLauncher {
             self.clear_history_opening(tab, cx);
             return;
         };
-        let agent = crate::features::cloud::agent_compute::cloud_computer_agent(
+        let Some(agent) = crate::features::cloud::agent_compute::cloud_computer_agent(
             target.payload.runtime_id.as_str(),
-        )
-        .unwrap_or_else(crate::features::cloud::agent_compute::built_in_agent);
-        let thread = if target.payload.runtime_id == "cloud-pi" {
-            None
-        } else {
-            Some(target.id.as_str())
+        ) else {
+            workbench.update(cx, |w, cx| w.cancel_creation(permit, cx));
+            self.clear_history_opening(tab, cx);
+            self.set_launch_error(
+                LauncherSlot::Tab(tab),
+                crate::localization::t("native.agent.removed").into(),
+                cx,
+            );
+            return;
         };
+        let thread = Some(target.id.as_str());
         match self.pool.computer_chat_for_project(
             &project_id,
             &root,
@@ -372,7 +376,7 @@ impl AgentBenchLauncher {
             device_id,
             folder_id,
             &root,
-            Some(target.id.as_str()),
+            (target.id.as_str(), Some(target.payload.runtime_id.as_str())),
             window,
             cx,
         ) {

@@ -126,7 +126,9 @@ fn merge(
     merged.owner_user_id = merged.team.owner_user_id.clone();
     merged.owner_name = merged.team.owner_name.clone();
     merged.title_hint = status.title_hint;
-    if status.runtime_id.is_some() {
+    if status.binding_mode.is_locked() {
+        merged.selected_provider_id = status.binding_mode.runtime_id().map(str::to_owned);
+    } else if status.runtime_id.is_some() {
         merged.selected_provider_id = status.runtime_id;
     }
     merged.runtime_label_override = status.runtime_label;
@@ -195,8 +197,12 @@ impl UnifiedSessionController {
         wake: Wake,
     ) -> Self {
         let capabilities = port.capabilities();
-        let selected_provider_id = capabilities.providers.first().map(|p| p.id.clone());
         let opens_saved = session_id.is_some();
+        let selected_provider_id = capabilities
+            .providers
+            .first()
+            .filter(|_| !opens_saved)
+            .map(|p| p.id.clone());
         let state = UnifiedSessionState {
             capabilities,
             session_id,
@@ -235,6 +241,9 @@ impl UnifiedSessionController {
     /// picked on a blank Cloud draft): its capabilities, status and display
     /// are read from the new port from now on.
     pub fn switch_port(&self, next_port: Arc<dyn AgentSessionPort>) {
+        if self.snapshot().session_id.is_some() {
+            return;
+        }
         let next_caps = next_port.capabilities();
         let next_provider = next_caps.providers.first().map(|p| p.id.clone());
         *self.core.port.lock().unwrap() = next_port.clone();
@@ -290,7 +299,11 @@ impl UnifiedSessionController {
         // A lazy port can report providers after new() or switch_port().
         // Give the draft the same initial selection as an already warm port.
         // The bound runtime from status still takes precedence in merge().
-        if base.selected_provider_id.is_none() {
+        if base.selected_provider_id.is_none()
+            && base.session_id.is_none()
+            && status.session_id.is_none()
+            && !status.binding_mode.is_locked()
+        {
             base.selected_provider_id = base.capabilities.providers.first().map(|p| p.id.clone());
         }
         let pushes = self.core.pushes.load(Ordering::SeqCst);

@@ -27,6 +27,12 @@ pub enum SessionBindingMode {
     BoundNew {
         runtime_id: String,
     },
+    /// History is being verified. The saved hint is for presentation and
+    /// comparison only; no turn may be sent until the Host has answered.
+    Restoring {
+        session_id: String,
+        expected_runtime_id: Option<String>,
+    },
     BoundSaved {
         session_id: String,
         runtime_id: String,
@@ -41,6 +47,10 @@ impl SessionBindingMode {
     pub fn runtime_id(&self) -> Option<&str> {
         match self {
             Self::Unbound => None,
+            Self::Restoring {
+                expected_runtime_id,
+                ..
+            } => expected_runtime_id.as_deref(),
             Self::BoundNew { runtime_id } | Self::BoundSaved { runtime_id, .. } => {
                 Some(runtime_id.as_str())
             }
@@ -49,7 +59,9 @@ impl SessionBindingMode {
 
     pub fn session_id(&self) -> Option<&str> {
         match self {
-            Self::BoundSaved { session_id, .. } => Some(session_id.as_str()),
+            Self::Restoring { session_id, .. } | Self::BoundSaved { session_id, .. } => {
+                Some(session_id.as_str())
+            }
             _ => None,
         }
     }

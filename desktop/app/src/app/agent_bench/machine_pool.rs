@@ -40,7 +40,7 @@ pub(super) enum RemoteChat {
     },
     Restore {
         port: LazyRemoteAgentSessionPort,
-        session: Option<String>,
+        session: String,
     },
 }
 
@@ -371,7 +371,7 @@ impl MachinePool {
                 controller
             }
             RemoteChat::Restore { port, session } => {
-                UnifiedSessionController::new(Arc::new(port), session, current_user, wake)
+                UnifiedSessionController::new(Arc::new(port), Some(session), current_user, wake)
             }
         };
         let conversation = cx.new(|cx| {

@@ -16,7 +16,7 @@ use crate::agent::contract::dto::{
     RuntimeReadiness, SessionMetadata,
 };
 use crate::agent::contract::session_port::{
-    AgentControllerPhase, AgentControllerState, ReplicaStatus,
+    AgentControllerPhase, AgentControllerState, ReplicaStatus, SessionBindingMode,
 };
 use crate::features::chat_session::{AgentChatViewModel, ChatPolicy, chat_view_model};
 use crate::localization::t;
@@ -59,7 +59,7 @@ fn agent_state_from_status(
         .selected_provider_id
         .clone()
         .or_else(|| active.map(|p| p.id.clone()))
-        .unwrap_or_else(|| "puppyone-agent".into());
+        .unwrap_or_default();
     let display_name = snapshot
         .runtime_label_override
         .clone()
@@ -69,7 +69,7 @@ fn agent_state_from_status(
         .runtime_icon_override
         .clone()
         .or_else(|| active.and_then(|p| p.icon_key.clone()))
-        .or_else(|| Some("puppyone-agent".into()));
+        .or_else(|| snapshot.selected_provider_id.clone());
     let descriptor = RuntimeDescriptor {
         id: runtime_id.clone(),
         display_name,
@@ -193,6 +193,10 @@ pub(crate) fn chat_view(
     }
     if !snapshot.capabilities.reports_session_state {
         status_decides(&mut view, snapshot, reveal_loading);
+    }
+    if matches!(snapshot.binding_mode, SessionBindingMode::Restoring { .. }) {
+        view.submission_pending = true;
+        view.configuration_disabled = true;
     }
     // The controller has already reconciled the machine and its display.
     // Provider inspection affects configuration, not the lifetime of this turn.
@@ -327,11 +331,13 @@ fn status_presentation(snapshot: &UnifiedSessionState) -> AgentChatTabPresentati
     let runtime_label = snapshot
         .runtime_label_override
         .clone()
-        .or_else(|| provider.map(|p| p.display_name.clone()));
+        .or_else(|| provider.map(|p| p.display_name.clone()))
+        .or_else(|| snapshot.selected_provider_id.clone());
     let runtime_icon_key = snapshot
         .runtime_icon_override
         .clone()
-        .or_else(|| provider.and_then(|p| p.icon_key.clone()));
+        .or_else(|| provider.and_then(|p| p.icon_key.clone()))
+        .or_else(|| snapshot.selected_provider_id.clone());
     let title = snapshot
         .title_hint
         .as_deref()
