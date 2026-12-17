@@ -919,7 +919,7 @@
   "puppytwo.inspector.screen": "屏幕",
   "puppytwo.inspector.screenEmptyDetail": "将项目发布到云电脑，或打开本机 Computer Mode 工作区，即可在这里与 Agent 并排查看并接管实时桌面。",
   "puppytwo.inspector.screenEmptyTitle": "当前工作区暂无实时桌面屏幕",
-  "puppytwo.inspector.screenLocked": "需升级 / 充值",
+  "puppytwo.inspector.screenLocked": "需要付费席位",
   "puppytwo.inspector.screenNotActivated": "未激活",
   "puppytwo.inspector.screenReady": "就绪",
   "puppytwo.inspector.screenUnavailable": "不可用",
