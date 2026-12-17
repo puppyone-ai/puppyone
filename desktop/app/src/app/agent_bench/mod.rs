@@ -3015,7 +3015,7 @@ impl AgentBenchLauncher {
     }
 
     /// Revalidate both identities and today's grant before opening history or a chat.
-    fn remote_host(
+    pub(super) fn remote_host(
         device_id: &str,
         folder_id: &str,
         cx: &App,
