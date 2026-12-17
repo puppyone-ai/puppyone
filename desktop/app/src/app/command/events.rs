@@ -1090,6 +1090,9 @@ impl Shell {
             Some(name),
             cx,
         );
+        self.agent.sessions.update(cx, |sessions, cx| {
+            sessions.load_remote_history(&device_id, &resolved_folder, cx);
+        });
         let already_bound = self
             .files(cx)
             .workspace
@@ -1116,7 +1119,7 @@ impl Shell {
     /// Reconciles remote computer session statuses from the Cloud status table
     /// when the user expands a remote computer in the sidebar. Opens ZERO SSH
     /// tunnels so computers with >16 shared folders never hit `MAX_TUNNELS_PER_DEVICE`.
-    /// Tunnels open strictly on demand when clicking into a specific session.
+    /// Only the active path loads its history over the Host connection.
     fn sync_remote_sessions(&mut self, _device_id: String, cx: &mut Context<Self>) {
         if self.file_mode() || !crate::features::flags::host_devices_enabled(&self.prefs.store, cx)
         {
