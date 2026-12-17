@@ -870,12 +870,6 @@ impl SettingsWorkspaceSurface {
             (true, true) => "native.plan.otherPlans",
         };
         let controller = &self.plan_page.controller;
-        let portal = self
-            .plan_page
-            .snapshot
-            .summary
-            .as_ref()
-            .is_some_and(|s| s.portal_available);
         // While a change is paid or settled nothing else is offered.
         let paying = controller.polling.is_some();
         let busy = controller.acting || self.plan_page.snapshot.loading;
@@ -902,9 +896,9 @@ impl SettingsWorkspaceSurface {
                 Reader::SignedOut => Offer::SignIn,
                 Reader::Unread | Reader::Member => Offer::Nothing,
                 Reader::Owner if open || paying => Offer::Nothing,
-                // Leaving a paid plan is a cancellation, which lives with
-                // invoices at the payment provider.
-                Reader::Owner if plan.id == PlanId::Free => Offer::MoveToFree,
+                // Use the current plan's stop-renewal confirmation, never a
+                // second cancellation path via the purchase-gated Portal.
+                Reader::Owner if plan.id == PlanId::Free => Offer::Nothing,
                 Reader::Owner if !(sellable && plan.purchasable && plan.catalog_plan.is_some()) => {
                     Offer::ComingSoon
                 }
@@ -934,15 +928,6 @@ impl SettingsWorkspaceSurface {
             let action: Option<AnyElement> = match offer {
                 Offer::SignIn => Some(self.sign_in_to_choose(plan.id, cx).into_any_element()),
                 Offer::Nothing => None,
-                Offer::MoveToFree => Some(
-                    Button::new("plan-move-to-free")
-                        .variant(ButtonVariant::Ghost)
-                        .label(tr("settings.plan.moveToFree"))
-                        .trailing(Icon::new("external-link").small())
-                        .disabled(busy || !portal)
-                        .on_click(cx.listener(|s, _, _, cx| s.open_portal(cx)))
-                        .into_any_element(),
-                ),
                 Offer::ComingSoon => Some(
                     div()
                         .text_color(t.subtle)
@@ -1072,9 +1057,7 @@ impl SettingsWorkspaceSurface {
             }
             // Chosen, paid for, or not the reader's to buy: the foot keeps
             // its height so the tiles stay level.
-            Offer::Nothing | Offer::MoveToFree => {
-                div().h(px(theme::control_compact())).into_any_element()
-            }
+            Offer::Nothing => div().h(px(theme::control_compact())).into_any_element(),
         };
         let hover_border = theme::mix(t.accent, t.border, 0.42);
         let hover_bg = theme::mix(t.selected, t.panel, 0.72);
@@ -1369,7 +1352,6 @@ fn computer_hours_note(hours: pricing::ComputerHours) -> Option<SettingsNote> {
 enum Offer {
     SignIn,
     Nothing,
-    MoveToFree,
     ComingSoon,
     Choose { upgrade: bool },
 }
