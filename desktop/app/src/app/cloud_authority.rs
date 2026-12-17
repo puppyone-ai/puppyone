@@ -18,10 +18,13 @@ use crate::{
         appearance::ActiveAppearance,
         components::{Button, ButtonVariant, Dialog},
     },
-    workspace::cloud::opening::{Failure, Recovery},
+    workspace::cloud::{
+        failure,
+        opening::{Failure, Recovery},
+    },
 };
 use gpui::{prelude::*, *};
-use gpui_kit::base::h_flex;
+use gpui_kit::base::v_flex;
 
 pub(super) fn account_key(cx: &App) -> Option<String> {
     crate::features::cloud::account::broker_and_binding(cx)
@@ -51,8 +54,10 @@ impl WindowCloud {
         // `formatCloudMessage(failure.message)`: the reason's own copy.
         let message = tr(&format!("cloud.message.{}", failure.code)).to_owned();
         let mut dialog = Dialog::new("cloud-open-recovery")
-            .width(420.)
-            .title(tr("cloud.opening.failedTitle"))
+            .width(480.)
+            .title(tr(
+                failure::title(failure.code).unwrap_or("cloud.opening.failedTitle")
+            ))
             .focus_handle(self.dialog_focus.clone())
             .on_close(move |_, cx| {
                 let _ = host.update(cx, |s, cx| {
@@ -60,12 +65,11 @@ impl WindowCloud {
                     cx.notify();
                 });
             })
-            // `.desktop-dialog-error`.
             .child(
                 div()
                     .text_size(px(theme::ty().ui.meta))
                     .line_height(px(18.))
-                    .text_color(t.danger)
+                    .text_color(t.text)
                     .child(message),
             )
             .children(self.cloud_failure_diagnostic(failure, cx));
@@ -144,14 +148,14 @@ impl WindowCloud {
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
-        .join(" · ");
+        .join("\n");
         let copied = self.recovery_copied;
         let copy = text.clone();
         Some(
-            h_flex()
-                .mt(px(8.))
-                .gap(px(8.))
-                .items_baseline()
+            v_flex()
+                .mt(px(12.))
+                .gap(px(6.))
+                .items_start()
                 .text_size(px(theme::ty().ui.meta))
                 .line_height(px(18.))
                 .text_color(t.muted)
@@ -165,6 +169,7 @@ impl WindowCloud {
                 .child(
                     div()
                         .id("cloud-open-diagnostic-copy")
+                        .debug_selector(|| "cloud-open-diagnostic-copy".into())
                         .flex_none()
                         .underline()
                         .cursor(theme::clickable_cursor())

@@ -405,6 +405,25 @@ fn cloud_computer_screen_messages_resolve_in_every_product_locale() {
         }
     }
 }
+#[test]
+fn cloud_start_recovery_messages_exist_in_every_native_catalog() {
+    for (locale, catalog) in native()["catalogs"].as_object().unwrap() {
+        for key in [
+            "cloud.recovery.hoursTitle",
+            "cloud.recovery.billingTitle",
+            "cloud.recovery.permissionTitle",
+            "cloud.message.workspace-hours-exhausted",
+            "cloud.message.workspace-billing-pending",
+            "cloud.message.workspace-billing-conflict",
+            "cloud.message.workspace-billing-unavailable",
+            "cloud.message.workspace-start-conflict",
+            "cloud.message.workspace-start-failed",
+        ] {
+            assert!(catalog[key].is_string(), "{locale} lacks {key}");
+        }
+    }
+}
+
 /// `cloudOpeningFailureClassification`: every message the opening table
 /// names, and the diagnostic copy, exists in every product locale.
 #[test]

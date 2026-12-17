@@ -55,6 +55,13 @@ pub const REASONS: &[&str] = &[
     "workbench_connection_unavailable",
     "workbench_plan_required",
     "workbench_hours_exhausted",
+    "runtime_credit_insufficient",
+    "workbench_billing_pending",
+    "workbench_billing_conflict",
+    "workbench_billing_unavailable",
+    "workbench_start_conflict",
+    "workbench_start_failed",
+    "workbench_busy",
     "repository_target_mismatch",
     "workbench_provider_not_configured",
     "workbench_provider_authentication",
@@ -251,8 +258,15 @@ fn opening_reason(code: &str) -> Option<(&'static str, Action, bool)> {
         "workbench_disk_lost" => ("workspace-disk-lost", Action::Retry),
         "workbench_unavailable" => ("project-unavailable", Action::None),
         "workbench_plan_required" => ("workspace-plan-required", Action::Account),
-        // Out of computer hours: the Plan page sells more.
-        "workbench_hours_exhausted" => ("workspace-hours-exhausted", Action::Account),
+        "workbench_hours_exhausted" | "runtime_credit_insufficient" => {
+            ("workspace-hours-exhausted", Action::Account)
+        }
+        "workbench_billing_pending" => ("workspace-billing-pending", Action::Retry),
+        "workbench_billing_conflict" => ("workspace-billing-conflict", Action::None),
+        "workbench_billing_unavailable" => ("workspace-billing-unavailable", Action::Retry),
+        "workbench_start_conflict" => ("workspace-start-conflict", Action::Retry),
+        "workbench_start_failed" => ("workspace-start-failed", Action::Retry),
+        "workbench_busy" => ("service-busy", Action::Retry),
         "repository_target_mismatch" => ("project-response-mismatch", Action::None),
         "workbench_provider_not_configured" | "workbench_provider_authentication" => {
             ("workspace-not-configured", Action::None)
@@ -283,6 +297,11 @@ pub fn connection(status: Option<u16>, reason: Option<&str>) -> Option<&'static 
 /// `cloudFailureTitle`.
 pub fn title(code: &str) -> Option<&'static str> {
     Some(match code {
+        "workspace-hours-exhausted" => "cloud.recovery.hoursTitle",
+        "workspace-billing-pending"
+        | "workspace-billing-conflict"
+        | "workspace-billing-unavailable" => "cloud.recovery.billingTitle",
+        "workspace-access-denied" | "project-access-denied" => "cloud.recovery.permissionTitle",
         "connection-unreachable" => "cloud.recovery.connectionTitle",
         "connection-timeout" => "cloud.recovery.timeoutTitle",
         c if c.starts_with("access-check-") => "cloud.recovery.accessCheckTitle",
@@ -320,10 +339,26 @@ pub fn describe(
                 Action::None,
             );
         }
-        Some(402) => return make("workspace-plan-required", Action::Account),
+        Some(402) => {
+            return make(
+                if matches!(
+                    reason,
+                    Some("workbench_hours_exhausted" | "runtime_credit_insufficient")
+                ) {
+                    "workspace-hours-exhausted"
+                } else {
+                    "workspace-plan-required"
+                },
+                Action::Account,
+            );
+        }
         _ => {}
     }
     if let Some((code, action, reopen)) = reason.and_then(opening_reason) {
+        // An explicit non-retryable operation can still offer Plan or Account.
+        if action == Action::Retry && !reopen && retryable == Some(false) {
+            return make(code, Action::None);
+        }
         return Described {
             reopen,
             ..make(code, action)

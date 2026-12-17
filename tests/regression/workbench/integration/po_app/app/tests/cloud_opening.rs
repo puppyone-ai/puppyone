@@ -963,6 +963,24 @@ fn injected_opening_failures_reach_the_recovery_with_the_product_code(cx: &mut T
         ),
         (
             "/workbench",
+            Error::Response(402, Some("runtime_credit_insufficient"), Default::default()),
+            "workspace-hours-exhausted",
+            Recovery::Account,
+        ),
+        (
+            "/workbench",
+            Error::Response(503, Some("workbench_billing_pending"), Default::default()),
+            "workspace-billing-pending",
+            Recovery::Retry,
+        ),
+        (
+            "/workbench",
+            Error::Response(503, Some("workbench_billing_conflict"), Default::default()),
+            "workspace-billing-conflict",
+            Recovery::None,
+        ),
+        (
+            "/workbench",
             Error::Http(402),
             "workspace-plan-required",
             Recovery::Account,
@@ -1101,7 +1119,7 @@ fn a_failed_opening_names_its_code_and_request_for_a_report(cx: &mut TestAppCont
     use crate::cloud::auth::{Error, model::Diagnostic};
     let diagnostic = Diagnostic::read(
         &serde_json::json!({"data": {"code": "workbench_disk_lost", "retryable": true}}),
-        Some("req-7f3a"),
+        Some("01234567-89ab-4def-8123-456789abcdef"),
     );
     let base = cloud_project_responder();
     let responder: crate::cloud::auth::Responder = std::sync::Arc::new(move |request| {
@@ -1130,17 +1148,34 @@ fn a_failed_opening_names_its_code_and_request_for_a_report(cx: &mut TestAppCont
         s.has_dialog("CloudRecovery", cx)
     });
     draw(cx);
-    assert!(cx.debug_bounds("cloud-open-diagnostic").is_some());
+    let details = cx
+        .debug_bounds("cloud-open-diagnostic")
+        .expect("details drawn");
+    let copy = cx
+        .debug_bounds("cloud-open-diagnostic-copy")
+        .expect("copy action drawn");
+    assert!(copy.top() >= details.bottom());
+    cx.simulate_click(copy.center(), gpui::Modifiers::none());
+    let text = cx
+        .read_from_clipboard()
+        .and_then(|item| item.text())
+        .unwrap();
+    assert_eq!(text.lines().count(), 2);
+    assert!(text.contains("workbench_disk_lost"));
+    assert!(text.contains("01234567-89ab-4def-8123-456789abcdef"));
     let failure = view.read_with(cx, |s, cx| s.cloud.read(cx).recovery.clone().unwrap().1);
     assert_eq!(failure.code, "workspace-disk-lost");
     assert_eq!(
         failure.diagnostic(),
-        Some((Some("workbench_disk_lost".into()), Some("req-7f3a".into())))
+        Some((
+            Some("workbench_disk_lost".into()),
+            Some("01234567-89ab-4def-8123-456789abcdef".into())
+        ))
     );
     let lines = crate::platform::diagnostics::recorded("[cloud-opening] request failed");
     let line = lines
         .iter()
-        .find(|l| l["fields"]["request_id"] == "req-7f3a")
+        .find(|l| l["fields"]["request_id"] == "01234567-89ab-4def-8123-456789abcdef")
         .expect("the opening's log line");
     assert_eq!(line["fields"]["stage"], "status");
     assert_eq!(line["fields"]["code"], "workbench_disk_lost");

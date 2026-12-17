@@ -339,3 +339,59 @@ fn connection_failures_describe_the_boundary_not_a_cause() {
         None
     );
 }
+
+#[test]
+fn a_billing_or_start_failure_never_suggests_asking_for_project_access() {
+    for status in [402, 503] {
+        for reason in ["runtime_credit_insufficient", "workbench_hours_exhausted"] {
+            let result = describe(Some(status), Some(reason), Some(false), Stage::Workspace);
+            assert_eq!(
+                (result.code, result.action),
+                ("workspace-hours-exhausted", Action::Account)
+            );
+            assert_eq!(result.reason, Some(reason));
+            assert_eq!(title(result.code), Some("cloud.recovery.hoursTitle"));
+        }
+    }
+    for (reason, code, action) in [
+        (
+            "workbench_billing_pending",
+            "workspace-billing-pending",
+            Action::Retry,
+        ),
+        (
+            "workbench_billing_conflict",
+            "workspace-billing-conflict",
+            Action::None,
+        ),
+        (
+            "workbench_billing_unavailable",
+            "workspace-billing-unavailable",
+            Action::Retry,
+        ),
+        (
+            "workbench_start_conflict",
+            "workspace-start-conflict",
+            Action::Retry,
+        ),
+        (
+            "workbench_start_failed",
+            "workspace-start-failed",
+            Action::Retry,
+        ),
+        ("workbench_busy", "service-busy", Action::Retry),
+    ] {
+        let result = describe(Some(503), Some(reason), None, Stage::Workspace);
+        assert_eq!(
+            (result.code, result.action, result.reason),
+            (code, action, Some(reason))
+        );
+        assert!(!result.reopen);
+        let blocked = describe(Some(503), Some(reason), Some(false), Stage::Workspace);
+        assert_eq!(blocked.action, Action::None);
+        assert_eq!(
+            d(Some(403), Some(reason), Stage::Workspace),
+            ("workspace-access-denied", Action::None)
+        );
+    }
+}

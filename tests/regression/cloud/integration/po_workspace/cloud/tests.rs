@@ -186,6 +186,24 @@ fn an_opening_follows_the_server_phase_and_keeps_its_reason() {
             opening::Recovery::Account,
         ),
         (
+            "workbench_billing_pending",
+            true,
+            "workspace-billing-pending",
+            opening::Recovery::Retry,
+        ),
+        (
+            "workbench_billing_conflict",
+            false,
+            "workspace-billing-conflict",
+            opening::Recovery::None,
+        ),
+        (
+            "workbench_billing_unavailable",
+            false,
+            "workspace-billing-unavailable",
+            opening::Recovery::None,
+        ),
+        (
             "workbench_preparing",
             true,
             "workspace-preparing",
