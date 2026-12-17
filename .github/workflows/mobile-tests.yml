@@ -1,10 +1,15 @@
 name: Mobile acceptance
 
-# PRs join the required Build check. Push results stay independent of desktop promotion.
+# PRs and release candidates use the caller's complete diff. Ordinary
+# integration pushes, nightly checks and manual runs remain independent.
 on:
   workflow_call:
+    inputs:
+      selected_plan:
+        type: string
+        default: ''
   push:
-    branches: [qubits, main]
+    branches: [qubits]
   schedule:
     - cron: '0 18 * * *'
   workflow_dispatch:
@@ -14,14 +19,16 @@ permissions:
 
 jobs:
   plan:
+    if: inputs.selected_plan != '' || github.event_name != 'push' || !contains(github.event.head_commit.message, '[full-ci]')
     runs-on: ubuntu-24.04
     outputs:
-      plan: ${{ steps.plan.outputs.plan }}
+      plan: ${{ inputs.selected_plan || steps.plan.outputs.plan }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
       - name: Select the verification plan
+        if: inputs.selected_plan == ''
         id: plan
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -109,7 +116,7 @@ jobs:
 
   verify:
     needs: [plan, ios, android, phone-targets]
-    if: always()
+    if: always() && needs.plan.result != 'skipped'
     runs-on: ubuntu-24.04
     steps:
       - name: Require selected mobile tests

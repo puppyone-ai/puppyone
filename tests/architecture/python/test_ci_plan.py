@@ -32,7 +32,7 @@ class RoutingTests(unittest.TestCase):
 
     def test_crate_selection_and_rename_union(self):
         result = select('desktop/ui/src/chat.rs', 'tests/regression/chat/component/po_app/ui/chat.rs')
-        self.assertEqual(result['pr_packages'], ['po-app', 'po-ui'])
+        self.assertEqual(result['pr_packages'], ['po-app', 'po-file-bench', 'po-ui'])
         self.assertTrue(result['quick'])
         self.assertFalse(result['mobile'])
         self.assertTrue(result['mac'] and result['windows'])
@@ -75,12 +75,17 @@ class RoutingTests(unittest.TestCase):
 
     def test_targeted_push_and_full_candidate_have_different_receipts(self):
         push = select('desktop/app/src/main.rs', event='push')
-        self.assertTrue(push['receipt'])
-        self.assertEqual(push['sections'], ['native', 'workspace'])
+        self.assertFalse(push['receipt'])
+        self.assertEqual(push['sections'], ['quick'])
+        self.assertEqual(push['pr_packages'], ['po-app'])
+        shared = select('Cargo.lock', event='push')
+        self.assertTrue(shared['receipt'])
+        self.assertEqual(shared['sections'], ['native', 'workspace'])
         for kwargs in [dict(full=True), dict(branch='main'), dict(branch='release/v1')]:
             full = select('mobile/ios/Page.swift', event='push', **kwargs)
             self.assertTrue(full['full'] and full['receipt'] and full['windows'] and full['packages'])
-            self.assertFalse(full['linux_packages'] or full['linux'] or full['mobile'])
+            self.assertFalse(full['linux_packages'] or full['linux'])
+            self.assertEqual(full['mobile'], kwargs.get('branch') != 'release/v1')
             self.assertEqual(full['sections'], ['native', 'workspace', 'release'])
         pr = select('README.md', branch='main', full=True)
         self.assertFalse(pr['full'] or pr['receipt'])
@@ -96,6 +101,27 @@ class RoutingTests(unittest.TestCase):
         for event, branch in [('push', 'qubits'), ('pull_request', 'main'), ('workflow_dispatch', 'main')]:
             with self.assertRaises(ValueError):
                 select('core/x', reuse='full', branch=branch, event=event)
+
+    def test_candidate_covers_the_whole_release_and_promotion_runs_no_second_matrix(self):
+        files = ['core/client/src/lib.rs', 'tools/release/identity.py', 'mobile/ios/App.swift']
+        candidate = select(*files, event='push', full=True, release_base='b' * 40)
+        self.assertTrue(all(candidate[k] for k in ('linux', 'linux_packages', 'windows', 'packages',
+                                                  'mac', 'mobile', 'host', 'receipt', 'full')))
+        self.assertEqual(candidate['release_base'], 'b' * 40)
+        results = {name: {'result': 'skipped'} for name in ('host', 'mobile', 'macos', 'cross-platform', 'receipt')}
+        results['fast-gate'] = {'result': 'success'}
+        for event, reuse in [('pull_request', 'promotion'), ('push', 'full')]:
+            result = select(*files, event=event, branch='main', reuse=reuse)
+            self.assertTrue(result['desktop'])
+            self.assertFalse(any(result[k] for k in ('windows', 'linux', 'mac', 'packages', 'linux_packages', 'mobile', 'host')))
+            results['receipt']['result'] = 'success' if event == 'push' else 'skipped'
+            ci_plan.validate_jobs(result, results)
+            with self.assertRaises(ValueError):
+                ci_plan.validate_jobs(candidate, results)
+        with self.assertRaises(ValueError):
+            select(*files, event='pull_request', reuse='promotion', packages=True)
+        with self.assertRaises(ValueError):
+            select(*files, event='push', reuse='promotion')
 
     def test_specialist_work_is_independent(self):
         self.assertFalse(select('tests/performance/editor/bench/po_file_bench/test.rs')['desktop'])
@@ -117,9 +143,9 @@ class RoutingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ci_plan.validate_jobs(select('Cargo.lock', event='push', full=True), jobs)
         release = select('Cargo.lock', event='push', full=True)
-        selected = {k: {'result': 'skipped' if k in ('mobile', 'host') else 'success'} for k in jobs}
+        selected = {k: {'result': 'success'} for k in jobs}
         ci_plan.validate_jobs(release, selected)
-        for name in ('receipt', 'macos', 'cross-platform'):
+        for name in ('receipt', 'macos', 'cross-platform', 'host', 'mobile'):
             with self.assertRaises(ValueError):
                 ci_plan.validate_jobs(release, {**selected, name: {'result': 'skipped'}})
 
