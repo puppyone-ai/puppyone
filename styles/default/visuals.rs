@@ -288,7 +288,7 @@ pub fn visuals(dark: bool) -> Visuals {
             led_sleep: 0xff9f0aff,
             shadow: if dark { 0x00000073 } else { 0x0000002e },
             pill_shadow: 0x00000059,
-            veil: 0x00000024,
+            veil: 0x0000008c,
             overlay: 0x161618de,
             hover: 0x222226f5,
             ink: 0xfffffffa,

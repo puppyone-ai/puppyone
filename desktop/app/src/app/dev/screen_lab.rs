@@ -2,7 +2,8 @@
 //! fixture account, whose Cloud Computer streams a desktop fixture over RFB.
 //! `row`: the screen closed, its Computer button in the Header; `preview`:
 //! the button's live preview while Claude Code works there; `stage`: open
-//! over the main area; `close`: open, then closed (⌘W, or a file opened), so
+//! over the main area; `reveal-<percent>`: sample the veil over a fixture
+//! without requesting control; `close`: open, then closed (⌘W, or a file opened), so
 //! it fades back to the files while Claude Code works;
 //! `asleep`; `off` (its desktop stream turned off). The capture waits for
 //! the screen to settle where the state puts it.
@@ -15,7 +16,9 @@ const DESKTOP: (u32, u32) = (1440, 900);
 
 fn state(case: &str) -> &str {
     let case = case.trim_start_matches("cloud-screen-");
-    case.rsplit_once('-').map_or(case, |(state, _)| state)
+    case.strip_suffix("-light")
+        .or_else(|| case.strip_suffix("-dark"))
+        .unwrap_or(case)
 }
 
 fn responder(state: &'static str) -> Responder {
@@ -261,7 +264,12 @@ fn screen() -> ScreenResponder {
 
 impl Shell {
     pub fn lab_cloud_screen(&mut self, case: &str, cx: &mut Context<Self>) {
+        let reveal = state(case)
+            .strip_prefix("reveal-")
+            .and_then(|s| s.parse::<u8>().ok())
+            .filter(|p| *p <= 100);
         let state: &'static str = match state(case) {
+            _ if reveal.is_some() => "stage",
             "preview" => "preview",
             "stage" => "stage",
             "close" => "close",
@@ -312,7 +320,12 @@ impl Shell {
                         if state == "close" {
                             s.cloud.update(cx, |c, cx| c.close_screen(cx));
                         } else {
-                            screen.update(cx, |sc, cx| sc.open_for_lab(cx));
+                            screen.update(cx, |sc, cx| {
+                                sc.open_for_lab(cx);
+                                if let Some(percent) = reveal {
+                                    sc.preview_reveal_for_lab(percent, cx);
+                                }
+                            });
                         }
                         cx.notify();
                         return true;
@@ -341,7 +354,9 @@ impl Shell {
         let settled = match state(case) {
             "asleep" => screen.is_asleep_for_lab(),
             "off" => true,
-            "stage" => screen.has_live_frame() && self.cloud.read(cx).screen_shown(cx),
+            name if name == "stage" || name.starts_with("reveal-") => {
+                screen.has_live_frame() && self.cloud.read(cx).screen_shown(cx)
+            }
             "preview" => {
                 screen.has_live_frame()
                     && screen.operator_for_lab().is_some()

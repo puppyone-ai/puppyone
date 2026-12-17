@@ -219,6 +219,7 @@
   "cloud.presence.working": "En cours",
   "cloud.presence.you": "Vous",
   "cloud.sandbox.screen.asleepWorking": "{name} travaille en arrière-plan · Cliquer pour réveiller",
+  "cloud.sandbox.screen.controlHint": "Cliquez où vous voulez pour prendre le contrôle",
   "cloud.sandbox.screen.displayAsleep": "Écran en veille · Cliquer pour réveiller",
   "cloud.sandbox.screen.displayOptions": "Options d'affichage",
   "cloud.sandbox.screen.powerSleep": "Mettre l'écran en veille",

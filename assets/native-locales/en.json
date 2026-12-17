@@ -219,6 +219,7 @@
   "cloud.presence.working": "Working",
   "cloud.presence.you": "You",
   "cloud.sandbox.screen.asleepWorking": "{name} is working in background · Click to wake",
+  "cloud.sandbox.screen.controlHint": "Click anywhere to take control",
   "cloud.sandbox.screen.displayAsleep": "Display asleep · Click to wake",
   "cloud.sandbox.screen.displayOptions": "Display options",
   "cloud.sandbox.screen.powerSleep": "Sleep display",

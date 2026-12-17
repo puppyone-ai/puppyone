@@ -219,6 +219,7 @@
   "cloud.presence.working": "작업 중",
   "cloud.presence.you": "나",
   "cloud.sandbox.screen.asleepWorking": "{name}이(가) 백그라운드에서 작업 중 · 클릭하여 화면 켜기",
+  "cloud.sandbox.screen.controlHint": "화면을 클릭하여 제어",
   "cloud.sandbox.screen.displayAsleep": "화면 꺼짐 · 클릭하여 켜기",
   "cloud.sandbox.screen.displayOptions": "디스플레이 옵션",
   "cloud.sandbox.screen.powerSleep": "화면 끄기",
