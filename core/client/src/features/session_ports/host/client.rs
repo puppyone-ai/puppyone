@@ -28,6 +28,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use tokio::task::JoinHandle;
 
+mod follow;
+
 type WakeListener = Arc<dyn Fn() + Send + Sync>;
 
 /// Transport seam opening one Channel 1 [`AgentSessionClient`] to a PuppyOne
@@ -481,7 +483,7 @@ impl HostClient {
         let active_runs = self.shared.sessions.runs(&session_id);
         for run in active_runs {
             if run.state.is_active() {
-                self.ensure_push_subscription(run.session_id.clone(), run.id.clone(), run.sequence);
+                self.ensure_push_subscription(&run);
             }
         }
         *self.shared.initialized.lock().unwrap() = true;
@@ -761,56 +763,6 @@ impl HostClient {
 
     fn notify_listeners(&self) {
         notify_shared(&self.shared);
-    }
-
-    fn ensure_push_subscription(&self, session_id: String, run_id: String, after_seq: u64) {
-        if session_id.is_empty() || run_id.is_empty() {
-            return;
-        }
-        let Ok(client) = self.client() else {
-            return;
-        };
-        let mut subs = self.shared.subscriptions.lock().unwrap();
-        if let Some(existing) = subs.get(&run_id)
-            && !existing.is_finished()
-        {
-            return;
-        }
-        let weak: Weak<Shared> = Arc::downgrade(&self.shared);
-        let run_key = run_id.clone();
-        let handle = runtime().spawn(async move {
-            let Ok(mut sub) = client.subscribe_run_events(run_id.clone(), after_seq).await else {
-                return;
-            };
-            let sub_id = sub.subscription_id.clone();
-            let is_push = sub.is_push;
-            while let Some(event) = sub.events.recv().await {
-                let Some(shared) = weak.upgrade() else {
-                    break;
-                };
-                let terminal = matches!(
-                    event.kind,
-                    crate::agent::contract::session_port::RunEventKind::Terminal { .. }
-                ) || matches!(
-                    event.kind,
-                    crate::agent::contract::session_port::RunEventKind::StateChanged { state, .. }
-                        if state.is_terminal()
-                );
-                if shared.sessions.apply_pushed_event(&session_id, &event) {
-                    notify_shared(&shared);
-                }
-                if terminal {
-                    break;
-                }
-            }
-            if is_push {
-                let _ = client.unsubscribe_events(sub_id).await;
-            }
-            if let Some(shared) = weak.upgrade() {
-                shared.subscriptions.lock().unwrap().remove(&run_id);
-            }
-        });
-        subs.insert(run_key, handle);
     }
 
     fn stage_files_command(
@@ -1221,11 +1173,7 @@ impl AgentSessionPort for HostClient {
                 self.shared.draft.previews.lock().unwrap().clear();
                 self.shared.sessions.track(&run);
                 if run.state.is_active() {
-                    self.ensure_push_subscription(
-                        run.session_id.clone(),
-                        run.id.clone(),
-                        run.sequence,
-                    );
+                    self.ensure_push_subscription(&run);
                 }
                 self.notify_listeners();
                 Ok(run)
@@ -1281,7 +1229,7 @@ impl AgentSessionPort for HostClient {
         let run = self.with_client(|c| async move { c.control(owned_run_id, action).await })?;
         self.shared.sessions.track(&run);
         if run.state.is_active() {
-            self.ensure_push_subscription(run.session_id.clone(), run.id.clone(), run.sequence);
+            self.ensure_push_subscription(&run);
         }
         self.notify_listeners();
         Ok(run)
@@ -1371,11 +1319,7 @@ impl AgentSessionPort for HostClient {
                     if let Ok(runs) = loader.shared.sessions.ensure_listed(&loader, &sid) {
                         for run in &runs {
                             if run.state.is_active() {
-                                loader.ensure_push_subscription(
-                                    run.session_id.clone(),
-                                    run.id.clone(),
-                                    run.sequence,
-                                );
+                                loader.ensure_push_subscription(run);
                             }
                         }
                     }
@@ -1391,11 +1335,7 @@ impl AgentSessionPort for HostClient {
             let runs = self.shared.sessions.ensure_listed(self, effective_sid)?;
             for run in &runs {
                 if run.state.is_active() {
-                    self.ensure_push_subscription(
-                        run.session_id.clone(),
-                        run.id.clone(),
-                        run.sequence,
-                    );
+                    self.ensure_push_subscription(run);
                 }
             }
             self.shared

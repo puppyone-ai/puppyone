@@ -70,6 +70,100 @@ fn reconnects_to_read_the_receipt_after_submit_loses_the_reply() {
     assert_eq!(connector.0.load(Ordering::SeqCst), 2);
 }
 
+/// The last text was delivered, but the transport disappeared before the final push.
+struct LostTerminal(AtomicU64);
+impl Channel1Connector for LostTerminal {
+    fn machine_kind(&self) -> MachineKind {
+        MachineKind::Local
+    }
+    fn connect(&self) -> BoxFuture<'static, Result<AgentSessionClient, SessionPortError>> {
+        let attempt = self.0.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async move {
+            let (client, server) = tokio::io::duplex(8192);
+            tokio::spawn(async move {
+                let mut server = BufReader::new(server);
+                let mut run = DurableRun {
+                    id: "job".into(),
+                    session_id: "chat".into(),
+                    request_id: "once".into(),
+                    state: DurableRunState::Running,
+                    sequence: 7,
+                    assistant_text: "answer".into(),
+                    ..Default::default()
+                };
+                for op in 0..if attempt == 0 { 2 } else { 1 } {
+                    let mut line = String::new();
+                    server.read_line(&mut line).await.unwrap();
+                    let wire: WireRequest = serde_json::from_str(&line).unwrap();
+                    let result = match (attempt, op, wire.request) {
+                        (0, 0, AgentSessionRequest::Submit { .. }) => {
+                            AgentSessionResponse::Run { run: run.clone() }
+                        }
+                        (0, 1, AgentSessionRequest::SubscribeEvents { after_seq: 7, .. }) => {
+                            AgentSessionResponse::Subscribed {
+                                subscription_id: "sub".into(),
+                            }
+                        }
+                        (1, 0, AgentSessionRequest::Receipt { request_id }) => {
+                            assert_eq!(request_id, "once");
+                            run.sequence += 1;
+                            run.state = DurableRunState::Succeeded;
+                            AgentSessionResponse::Receipt {
+                                run: Some(run.clone()),
+                            }
+                        }
+                        _ => panic!("recovery must only read the accepted request's receipt"),
+                    };
+                    let reply = WireResponse {
+                        id: wire.id,
+                        error: None,
+                        push: None,
+                        result: Some(result),
+                    };
+                    let mut frame = serde_json::to_vec(&reply).unwrap();
+                    frame.push(b'\n');
+                    server.get_mut().write_all(&frame).await.unwrap();
+                }
+            });
+            Ok(AgentSessionClient::new(client).with_negotiated_protocol(2, Vec::new()))
+        })
+    }
+}
+
+#[test]
+fn a_lost_terminal_push_reconciles_without_resending_the_turn() {
+    let connector = Arc::new(LostTerminal(AtomicU64::new(0)));
+    let port = HostClient::from_connector(connector.clone());
+    let (wake, notified) = std::sync::mpsc::channel();
+    let unsubscribe = port
+        .subscribe_wake(Arc::new(move || {
+            let _ = wake.send(());
+        }))
+        .unwrap();
+    let receipt = port
+        .submit(SubmitTurn {
+            request_id: "once".into(),
+            parts: vec![InputPart::Text {
+                text: "test".into(),
+            }],
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(receipt.state.is_active());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while port.status(Some("chat")).running {
+        notified
+            .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+            .expect("stale running badge after a lost terminal push");
+    }
+    let display = port.shared.sessions.current_projection(Some("chat"));
+    assert!(display.running_turn().is_none());
+    assert_eq!(display.messages.last().unwrap().text, "answer");
+    assert!(!display.messages.last().unwrap().streaming);
+    assert_eq!(connector.0.load(Ordering::SeqCst), 2);
+    unsubscribe();
+}
+
 /// A Host with `antigravity` and `codex`, where `claude` is installed
 /// but signed out. `answers_one` is a Host that understands the
 /// per-runtime question; one that predates it answers with everything.

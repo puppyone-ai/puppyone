@@ -174,7 +174,7 @@ impl HostRunSink {
                     if delta.is_empty() {
                         return false;
                     }
-                    run.assistant_text.push_str(delta);
+                    run.append_reply(delta);
                 }
                 RunEventKind::ToolStarted { tool }
                 | RunEventKind::ToolUpdated { tool }
@@ -228,6 +228,33 @@ impl HostRunSink {
             notify_signal(&self.signal);
         }
         emitted
+    }
+
+    /// Message completion is not a run terminal. Use the existing reset frame
+    /// so pre-boundary clients need no new wire-event discriminator.
+    pub(crate) fn complete_reply(&self, bytes: usize) {
+        use crate::agent::contract::session_port::ReplyPhase;
+        let mut folders = self.folders.lock().unwrap();
+        let Some(store) = folders.get_mut(&self.folder_id) else {
+            return;
+        };
+        let Some(run) = store.runs_by_id.get_mut(&self.run_id) else {
+            return;
+        };
+        if run.state.is_terminal()
+            || run.assistant_text.len() != bytes
+            || run.reply_phase == Some(ReplyPhase::Completed)
+        {
+            return;
+        }
+        run.reply_phase = Some(ReplyPhase::Completed);
+        let mut snapshot = Box::new(run.clone());
+        snapshot.sequence += 1;
+        let (event, session) =
+            store.append_event(&self.run_id, RunEventKind::Reset { run: snapshot });
+        publish_event_to_subscribers(&self.subscribers, &self.folder_id, &session, &event);
+        drop(folders);
+        notify_signal(&self.signal);
     }
 
     /// A native permission without a matching activity left the pending set.

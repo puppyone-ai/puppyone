@@ -374,8 +374,15 @@ fn adjacent_tools_of_a_turn_group_in_order_within_a_bound() {
     assert_eq!(rows[0].part_ids, ["tool:bash", "tool:read"]);
     assert_eq!(rows[1].part_ids, ["assistant:one"]);
     assert_eq!(rows[2].part_ids, ["tool:grep"]);
-    assert_eq!(rows[0].row.estimated_height, 68.);
+    assert_eq!(rows[0].row.estimated_height, 34., "one settled summary");
     assert_eq!(rows[2].row.estimated_height, 34.);
+    let mut live = fixture();
+    live[1]["status"] = json!("running");
+    assert_eq!(
+        grouped(live)[0].row.estimated_height,
+        68.,
+        "summary plus live preview"
+    );
     let many: Vec<Value> = (0..AGENT_TOOL_GROUP_LIMIT * 2 + 3)
         .map(|i| {
             tool_part(

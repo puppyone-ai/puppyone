@@ -5,9 +5,7 @@
 use super::super::activity::agent_activity_views::{
     ActivityShell, ActivityView, ShellDetail, StepSubject, activity_view,
 };
-use super::super::activity::agent_tool_steps::{
-    AgentToolStepSegment, agent_tool_step_segments, agent_work_summary, folds_into_work_summary,
-};
+use super::super::activity::agent_tool_steps::{AgentToolStepSegment, agent_tool_step_segments};
 use super::super::activity::folding_policy::StepGroupKind;
 use super::super::activity::viewed_images::render_viewed_images_strip;
 use super::super::elements::{
@@ -17,6 +15,7 @@ use super::super::elements::{
 };
 use super::super::markdown;
 use super::super::theme::AgentTheme;
+use super::super::tool_group_presentation::{live_preview, progress_summary, single_bucket};
 use super::view::{TranscriptEvent, TranscriptModel, TranscriptView, on_transcript_click};
 use crate::agent::contract::dto::Part;
 use crate::theme;
@@ -473,11 +472,8 @@ impl TranscriptModel {
         }
     }
 
-    /// `AgentToolActivityGroup`: one quiet line per step; consecutive settled
-    /// exploration steps or shell commands fold into one summary row. Once
-    /// the whole run is settled and would draw two lines or more, it folds in
-    /// place into one sentence (`Ran 2 commands, edited 1 file ›`) that opens
-    /// onto those lines.
+    /// One stable disclosure per run. Status changes update its text and the
+    /// live preview; only a user gesture opens the history.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn render_tool_group(
         &mut self,
@@ -522,13 +518,10 @@ impl TranscriptModel {
             }
             return rows.into_any_element();
         }
-        let segments = agent_tool_step_segments(parts);
-        // The space under a group is its row's gap (`row_gap`), which knows
-        // whether answer text follows it.
         let group = v_flex().min_w_0().mx(px(visuals::tools().outer_margin));
-        if !folds_into_work_summary(parts, &segments) {
-            return self
-                .render_tool_segments(group, segments, row_index, row_id, weak, window, cx)
+        if let [part] = parts {
+            return group
+                .child(self.render_activity(row_index, row_id, part, true, false, weak, window, cx))
                 .into_any_element();
         }
 
@@ -541,7 +534,7 @@ impl TranscriptModel {
         let (toggle, splice) = (key.clone(), row_id.to_string());
         let line = work_summary_line(
             format!("tool-work-{key}"),
-            agent_work_summary(parts),
+            progress_summary(parts),
             disclosure,
             &a,
         )
@@ -552,18 +545,25 @@ impl TranscriptModel {
         .on_click(on_transcript_click(weak, move |s, _, _, cx| {
             s.toggle_tool_fold(&toggle, &splice, cx);
         }));
-        // Folded, the run still shows the images its steps looked at; open,
-        // each step shows its own.
-        let viewed_strip = if open {
-            None
-        } else {
+        let mut group = group.child(line);
+        // While closing, keep the outgoing body as the only owner of its steps.
+        // Mounting the preview too would duplicate live controls and image cards.
+        if !disclosure.visible(open) {
+            let preview = live_preview(parts);
+            let hidden: Vec<_>;
+            let strip_parts = if let Some(live) = preview {
+                hidden = parts.iter().filter(|p| p.id != live.id).cloned().collect();
+                hidden.as_slice()
+            } else {
+                parts
+            };
             let weak_open = weak.clone();
             let open_file: OpenFile = Rc::new(move |path, _, cx| {
                 let _ = weak_open.update(cx, |_, cx| cx.emit(TranscriptEvent::OpenFile(path)));
             });
-            render_viewed_images_strip(
+            let strip = render_viewed_images_strip(
                 &key,
-                parts,
+                strip_parts,
                 self.input.workspace_root.as_deref(),
                 self.input.media_source.as_ref(),
                 Some(open_file),
@@ -571,19 +571,33 @@ impl TranscriptModel {
                 &a,
                 window,
                 cx,
-            )
-        };
-        let mut group = group.child(line).children(viewed_strip);
-        if disclosure.visible(open) {
-            let body = self.render_tool_segments(
-                v_flex().min_w_0().mt(px(visuals::spacing().micro)),
-                segments,
-                row_index,
-                row_id,
-                weak,
-                window,
-                cx,
             );
+            if let Some(part) = preview {
+                group = group.child(
+                    self.render_activity(row_index, row_id, part, true, false, weak, window, cx),
+                );
+            }
+            group = group.children(strip);
+        } else {
+            let mut body = v_flex().min_w_0().mt(px(visuals::spacing().micro));
+            if single_bucket(parts) {
+                for part in parts {
+                    body =
+                        body.child(self.render_activity(
+                            row_index, row_id, part, true, false, weak, window, cx,
+                        ));
+                }
+            } else {
+                body = self.render_tool_segments(
+                    body,
+                    agent_tool_step_segments(parts),
+                    row_index,
+                    row_id,
+                    weak,
+                    window,
+                    cx,
+                );
+            }
             group = group.child(disclosure_reveal(
                 body.into_any_element(),
                 disclosure,

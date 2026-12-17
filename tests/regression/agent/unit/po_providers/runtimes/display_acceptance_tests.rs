@@ -549,6 +549,59 @@ fn malformed_display_items_keep_diagnostics_and_allow_later_native_completion() 
 
 /// `does not silently clip claude / pi / acp final text in the adapter`.
 #[test]
+fn native_message_boundaries_are_not_execution_outcomes() {
+    use crate::agent::contract::{dto::AgentProjection, session_port::IncrementalRunProjector};
+    use crate::agent::protocols::acp::acp_event_normalizer::AcpEventNormalizer;
+    let text = "检查 completed 🐾";
+    for provider in ["codex", "claude", "pi", "acp"] {
+        let events = match provider {
+            "codex" => normalize_codex_notification(&json!({"method":"item/completed","params":{
+                "threadId":"native-session", "turnId":"turn", "item":{"id":"m", "type":"agentMessage", "text":text}
+            }})),
+            "claude" => normalize_claude_message(
+                &json!({"type":"assistant", "message":{"id":"m", "content":[{"type":"text", "text":text}]}}),
+                &mut ClaudeEventState::new(Some("turn"), false),
+            ),
+            "pi" => normalize_pi_rpc_event(
+                &json!({"type":"message_end", "message":{"role":"assistant", "content":[{"type":"text", "text":text}]}}),
+                &mut PiEventState::new(Some("turn"), None, "pi", "Pi"),
+            ),
+            _ => {
+                let mut n = AcpEventNormalizer::new(Some("turn"));
+                n.normalize(&json!({"sessionId":"native-session", "update":{"sessionUpdate":"agent_message_chunk", "content":{"type":"text", "text":text}}}));
+                n.complete_assistant(Some("native-session"))
+            }
+        };
+        let actor = actor();
+        actor.dispatch(json!({"type":"adapter.attached"})).unwrap();
+        append(
+            &actor,
+            provider,
+            json!({"type":"turn.started","turnId":"turn","payload":{"prompt":"review"}}),
+        );
+        for event in events {
+            append(&actor, provider, event);
+        }
+        let display = AgentProjection::project(&actor.display(), None).unwrap();
+        assert_eq!(display.running_turn(), Some("turn"), "{provider}");
+        let mut projector = IncrementalRunProjector::new(Some("turn".into()));
+        let step = projector.observe(&display);
+        assert_eq!(step.completed_reply_bytes, Some(text.len()), "{provider}");
+        assert!(step.terminal.is_none(), "{provider}");
+        append(
+            &actor,
+            provider,
+            json!({"type":"turn.completed", "turnId":"turn","payload":{"status":"completed"}}),
+        );
+        assert_eq!(
+            actor.control()["execution"]["nativeOutcome"],
+            "completed",
+            "{provider}"
+        );
+    }
+}
+
+#[test]
 fn no_adapter_clips_a_long_final_answer() {
     use crate::agent::protocols::acp::acp_event_normalizer::AcpEventNormalizer;
     let text = format!("{}END", "a".repeat(40_000));

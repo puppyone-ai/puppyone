@@ -194,7 +194,17 @@ pub(crate) fn chat_view(
     if !snapshot.capabilities.reports_session_state {
         status_decides(&mut view, snapshot, reveal_loading);
     }
-    // Never replace the provider's in-flight reply with an idle transport flag.
+    // The controller has already reconciled the machine and its display.
+    // Provider inspection affects configuration, not the lifetime of this turn.
+    view.running = snapshot.running();
+    view.working = view.running || snapshot.submitting;
+    view.presentation.running = view.running;
+    if !snapshot.waiting_approval() {
+        view.approval = None;
+    }
+    if !snapshot.waiting_question() {
+        view.question = None;
+    }
     view.approval_resolving |= snapshot.resolving;
     view.question_resolving |= snapshot.resolving;
     if snapshot.stopping || snapshot.is_teammate_readonly() {
@@ -220,8 +230,6 @@ fn status_decides(
         snapshot.loading && empty_runs
     };
     view.startup_loading = show_loading;
-    view.working = running;
-    view.running = running;
     view.submission_pending = snapshot.submitting;
     // Delayed-reveal machines (Cloud Control Plane) keep the composer
     // interactive for drafting while the session's runs load.
@@ -297,7 +305,6 @@ pub(super) fn build_task_bar(
 /// What the Workbench shows for the chat's tab.
 pub(super) fn tab_presentation(
     snapshot: &UnifiedSessionState,
-    agent: &AgentControllerState,
     view: &AgentChatViewModel,
 ) -> AgentChatTabPresentation {
     if snapshot.capabilities.reports_session_state {
@@ -308,10 +315,8 @@ pub(super) fn tab_presentation(
             runtime_icon_key: p.runtime_icon_key.clone(),
             session_id: p.session_id.clone(),
             status_code: p.status_code.clone(),
-            running: p.running,
-            waiting: agent.control.as_ref().is_some_and(|c| {
-                !c.interaction.approvals.is_empty() || !c.interaction.questions.is_empty()
-            }),
+            running: snapshot.running() || snapshot.submitting,
+            waiting: snapshot.waiting_approval() || snapshot.waiting_question(),
         };
     }
     status_presentation(snapshot)

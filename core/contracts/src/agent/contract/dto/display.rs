@@ -619,9 +619,30 @@ impl AgentProjection {
     pub fn display(&self) -> &AgentDisplay {
         &self.display
     }
-    /// `projection.runningTurnId` when non-empty.
+    /// A partial frame may omit the turn. If it does include a matching
+    /// terminal record, a stale pointer cannot make its output live again.
     pub fn running_turn(&self) -> Option<&str> {
-        self.running_turn_id.as_deref().filter(|id| !id.is_empty())
+        let id = self
+            .running_turn_id
+            .as_deref()
+            .filter(|id| !id.is_empty())?;
+        if let Some(turn) = self.turns.iter().rev().find(|t| t.id == id)
+            && (turn.completed_at_sequence.is_some()
+                || matches!(
+                    turn.status.as_str(),
+                    "completed"
+                        | "failed"
+                        | "interrupted"
+                        | "cancelled"
+                        | "canceled"
+                        | "stopped"
+                        | "succeeded"
+                        | "outcome-unknown"
+                ))
+        {
+            return None;
+        }
+        Some(id)
     }
     /// Whether nothing has been committed: no rows, parts, messages or
     /// activities.

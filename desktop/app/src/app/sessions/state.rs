@@ -4,6 +4,29 @@
 //! an idle shell could not close).
 use crate::features::agent_bench::{GlobalTab, ItemKind, ItemStatus, RetainedItem};
 
+/// P3 reports a thread, not a Run. Retire only a hint already observed when
+/// the direct session finished. Never compare these counters to Channel 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct RemoteObservation {
+    pub version: (u64, u64),
+    pub state: crate::workspace::hosts::status_client::RemoteSessionState,
+}
+
+impl RemoteObservation {
+    pub fn after(
+        self,
+        retired: Option<(u64, u64)>,
+    ) -> Option<crate::workspace::hosts::status_client::RemoteSessionState> {
+        use crate::workspace::hosts::status_client::RemoteSessionState::*;
+        if matches!(self.state, Running | NeedsApproval | NeedsAnswer)
+            && retired.is_some_and(|version| self.version <= version)
+        {
+            return None;
+        }
+        Some(self.state)
+    }
+}
+
 /// An Agent conversation's state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AgentState {

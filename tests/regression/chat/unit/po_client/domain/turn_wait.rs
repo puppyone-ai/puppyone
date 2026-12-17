@@ -81,6 +81,34 @@ fn the_chat_is_told_when_to_look_again() {
 }
 
 #[test]
+fn only_visible_reply_text_from_this_turn_retires_the_no_reply_clock() {
+    use crate::agent::contract::dto::Part;
+    let (session, mut agent) = running(Vec::new());
+    for (turn, text, streaming, silent) in [
+        ("older", "done", false, false),
+        ("turn-1", "  \n", true, false),
+        ("turn-1", "started", true, true),
+        ("turn-1", "done", false, true),
+    ] {
+        agent.projection.parts = vec![Arc::new(Part {
+            kind: "assistant".into(),
+            turn_id: Some(turn.into()),
+            text: text.into(),
+            streaming,
+            ..Default::default()
+        })];
+        let result = quiet_turn(&session, &agent, Some(121 * SECOND));
+        assert_eq!(result.wait, (!silent).then_some(TurnWait::Unresponsive));
+        if silent {
+            assert_eq!(
+                quiet_turn(&session, &agent, Some(SECOND)),
+                QuietTurn::default()
+            );
+        }
+    }
+}
+
+#[test]
 fn a_running_hook_is_named_however_long_it_runs() {
     let (session, agent) = running(vec![
         step("cmd", "command", "cargo test", "completed", "command"),

@@ -157,6 +157,28 @@ impl TranscriptModel {
         let role = if align_right { "user" } else { "assistant" };
         let footer_selector = format!("agent-{role}-footer:{part_id}");
         if suppress_content {
+            use crate::features::chat_session::domain::turn_feedback::{
+                TurnFeedback, turn_feedback,
+            };
+            let display = &self.input.projection;
+            let streaming = self.input.working
+                && !align_right
+                && display.connection_status.is_none()
+                && self.input.submission_stage.is_none()
+                && layout.find(Slot::Indicator).is_none()
+                && turn_feedback(display) == TurnFeedback::Streaming(part_id);
+            let dots = streaming.then(|| {
+                div()
+                    .debug_selector(|| "agent-reply-dots".into())
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .pl(px(visuals::chat().content_inset))
+                    .child(
+                        super::super::elements::dots("agent-reply-progress", a.loader)
+                            .label(t("agent.activity.working")),
+                    )
+            });
             if let Some(button) = copy_node {
                 // Reserve the eventual button height. Partial output cannot be copied.
                 return MessageActions {
@@ -167,6 +189,7 @@ impl TranscriptModel {
                                 .height_px()
                                 .map(f32::from)
                                 .unwrap_or(visuals::chat().footer_height)))
+                            .children(dots)
                             .into_any_element(),
                     ),
                     ..Default::default()
@@ -179,6 +202,7 @@ impl TranscriptModel {
                         .w_full()
                         .mt(px(visuals::chat().footer_gap))
                         .h(px(visuals::chat().footer_height))
+                        .children(dots)
                         .into_any_element(),
                 ),
                 ..Default::default()

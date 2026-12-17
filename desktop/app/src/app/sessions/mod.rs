@@ -76,6 +76,14 @@ use crate::workspace::machine::WorkspaceTarget;
 /// The same thread ID on a different machine or in another folder is unrelated.
 type RemoteSessionKey = (String, String, String);
 
+fn remote_key(session: &Session) -> Option<RemoteSessionKey> {
+    Some((
+        session.remote_device.as_deref()?.to_lowercase(),
+        session.remote_folder.as_deref()?.to_lowercase(),
+        session.thread_id()?.to_owned(),
+    ))
+}
+
 /// What the store tells the window.
 pub(in crate::app) enum SessionsEvent {
     /// A card came to the front; the window's files/ContextDrawer follow the
@@ -142,8 +150,8 @@ pub(in crate::app) struct Sessions {
     pending_cloud_card: Option<PendingCloudCard>,
     navigation: context::WorkspaceStore,
     /// Latest status for the original device, folder and thread.
-    remote_states:
-        HashMap<RemoteSessionKey, crate::workspace::hosts::status_client::RemoteSessionState>,
+    remote_states: HashMap<RemoteSessionKey, state::RemoteObservation>,
+    retired_remote: HashMap<RemoteSessionKey, (u64, u64)>,
     /// Unread markers for remote sessions (`Finished` while not shown).
     remote_unread: HashSet<RemoteSessionKey>,
     /// Cloud Machine looks being saved in the cloud, and their retry clock.
@@ -237,6 +245,7 @@ impl Sessions {
             pending_cloud_card: None,
             navigation: Default::default(),
             remote_states: HashMap::new(),
+            retired_remote: HashMap::new(),
             remote_unread: HashSet::new(),
             appearance_outbox: Default::default(),
             #[cfg(feature = "dev-capture")]
@@ -289,7 +298,13 @@ impl Sessions {
                     entry.folder_id.to_lowercase(),
                     entry.session_id.clone(),
                 );
-                next_states.insert(key.clone(), entry.state);
+                next_states.insert(
+                    key.clone(),
+                    state::RemoteObservation {
+                        version: (entry.generation, entry.revision),
+                        state: entry.state,
+                    },
+                );
                 if store.is_unread(dev_id, &entry.session_id) {
                     next_unread.insert(key);
                 }
@@ -312,6 +327,8 @@ impl Sessions {
                 !active_devices.contains(&id.to_lowercase()) && catalog.other_device(id).is_none()
             });
         }
+        self.retired_remote
+            .retain(|key, _| next_states.contains_key(key) || !active_devices.contains(&key.0));
         let states_changed = self.remote_states != next_states || self.remote_unread != next_unread;
         self.remote_states = next_states;
         self.remote_unread = next_unread;
@@ -817,15 +834,16 @@ impl Sessions {
         card: &Card,
     ) -> Option<crate::workspace::hosts::status_client::RemoteSessionState> {
         let front = self.focused(card).or(card.sessions.first())?;
-        let device = front.remote_device.as_deref()?;
-        let thread = front.thread_id()?;
+        self.remote_hint(&remote_key(front)?)
+    }
+
+    fn remote_hint(
+        &self,
+        key: &RemoteSessionKey,
+    ) -> Option<crate::workspace::hosts::status_client::RemoteSessionState> {
         self.remote_states
-            .get(&(
-                device.to_lowercase(),
-                front.remote_folder.as_ref()?.to_lowercase(),
-                thread.to_owned(),
-            ))
-            .copied()
+            .get(key)?
+            .after(self.retired_remote.get(key).copied())
     }
 
     /// Whether any session in `card` on `This Mac` was initiated by another
@@ -844,16 +862,9 @@ impl Sessions {
         if local_mark.is_some() {
             return local_mark;
         }
-        let s = self.library.session(session)?;
-        let device = s.remote_device.as_deref()?;
-        let thread = s.thread_id()?;
-        let key = (
-            device.to_lowercase(),
-            s.remote_folder.as_ref()?.to_lowercase(),
-            thread.to_owned(),
-        );
+        let key = remote_key(self.library.session(session)?)?;
         use crate::workspace::hosts::status_client::RemoteSessionState;
-        match self.remote_states.get(&key).copied() {
+        match self.remote_hint(&key) {
             Some(RemoteSessionState::NeedsApproval | RemoteSessionState::NeedsAnswer) => {
                 Some(Mark::Waiting)
             }
@@ -980,8 +991,16 @@ impl Sessions {
                 .is_some_and(|c| self.library.card_of(&id).is_some_and(|card| card.id == c));
             let live = self.live.get_mut(&id).expect("listed above");
             let activity_changed = live.state.busy() != state.busy();
-            if live.state.busy() && !state.busy() && !seen {
-                self.unread.insert(id.clone());
+            if live.state.busy() && !state.busy() {
+                if !seen {
+                    self.unread.insert(id.clone());
+                }
+                if matches!(state, State::Agent(AgentState::Idle | AgentState::Failed))
+                    && let Some(key) = self.library.session(&id).and_then(remote_key)
+                    && let Some(hint) = self.remote_states.get(&key)
+                {
+                    self.retired_remote.insert(key, hint.version);
+                }
             }
             live.state = state;
             live.seen = Some(tab.clone());

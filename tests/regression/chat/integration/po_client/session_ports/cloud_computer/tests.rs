@@ -1023,6 +1023,45 @@ fn sleeping_cloud_computer_lists_sessions_and_reads_history_without_waking() {
     assert_eq!(*cloud.opened.lock().unwrap(), 0, "403 must not fall back to waking");
 }
 
+#[test]
+fn message_completion_without_text_survives_cloud_replay_and_late_status() {
+    use crate::workspace::cloud::agent_compute_api::{
+        HostChatEventRecord, HostChatEventsPage, HostChatSessionRecord,
+    };
+    let mut history = history::CloudHistoryFold::default();
+    let mut apply = |seq, kind: &str, item: &str, payload: Value| {
+        history.apply_page(&HostChatEventsPage {
+            session: HostChatSessionRecord {
+                id: "thread".into(),
+                ..Default::default()
+            },
+            events: vec![HostChatEventRecord {
+                sequence: seq,
+                kind: kind.into(),
+                turn_id: Some("turn".into()),
+                item_id: Some(item.into()),
+                envelope: json!({ "payload": payload }),
+                ..Default::default()
+            }],
+            last_sequence: seq,
+        });
+        history.runs().remove(0)
+    };
+    let first = apply(1, "assistant.delta", "a", json!({"delta":"first"}));
+    assert!(first.reply_streaming());
+    let sealed = apply(2, "assistant.completed", "a", json!({}));
+    assert!(sealed.state.is_active() && !sealed.reply_streaming());
+    assert_eq!(sealed.assistant_text, "first");
+    assert!(apply(3, "assistant.delta", "b", json!({"delta":"next"})).reply_streaming());
+    assert!(apply(4, "assistant.completed", "a", json!({})).reply_streaming());
+    let done = apply(5, "turn.completed", "b", json!({}));
+    assert!(!done.reply_streaming());
+    assert_eq!(
+        apply(6, "approval.requested", "late", json!({})).state,
+        DurableRunState::Succeeded
+    );
+}
+
 /// A cloud computer's recorded turn that failed keeps why, in the words its
 /// events carry: the end's own words, else the last error the Agent
 /// reported in it. A turn that recovered from an error and ended well
