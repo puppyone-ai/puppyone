@@ -57,7 +57,11 @@ pub struct RelayRoute {
 pub struct Device {
     #[serde(default, deserialize_with = "relay_routes")]
     pub routes: Option<Vec<RelayRoute>>,
+    /// Canonical DeviceId after catalog normalization.
     pub id: String,
+    /// Replaceable authority address. Legacy catalogs used id for both.
+    #[serde(default)]
+    pub registration_id: String,
     pub name: String,
     #[serde(default)]
     pub platform: String,
@@ -116,6 +120,18 @@ fn relay_routes<'de, D: serde::Deserializer<'de>>(
 }
 
 impl Device {
+    pub fn registration(&self) -> &str {
+        if self.registration_id.is_empty() {
+            &self.id
+        } else {
+            &self.registration_id
+        }
+    }
+
+    pub fn matches_address(&self, id: &str) -> bool {
+        self.id.eq_ignore_ascii_case(id) || self.registration().eq_ignore_ascii_case(id)
+    }
+
     pub fn paused(&self) -> bool {
         self.state == "paused"
     }
@@ -217,10 +233,33 @@ pub fn parse_catalog(value: &Value) -> Result<Vec<Device>, HostError> {
     let mut seen = std::collections::HashSet::new();
     Ok(devices
         .iter()
-        .filter_map(|d| serde_json::from_value::<Device>(d.clone()).ok())
-        .filter(|d| uuid(&d.id) && d.state != "revoked" && seen.insert(d.id.to_ascii_lowercase()))
+        .filter_map(|row| {
+            let mut d = serde_json::from_value::<Device>(row.clone()).ok()?;
+            if !uuid(&d.id)
+                || d.state == "revoked"
+                || row
+                    .get("registration_id")
+                    .is_some_and(|_| !d.registration_id.eq_ignore_ascii_case(&d.id))
+            {
+                return None;
+            }
+            d.id.make_ascii_lowercase();
+            d.registration_id = d.id.clone();
+            if let Some(identity) = row.get("device_id") {
+                let id = identity.as_str()?;
+                if id.starts_with("vm:") && id.len() > 3 {
+                    d.managed_by = Some("cloud".into());
+                    d.id = id.to_owned();
+                } else {
+                    if !uuid(id) || uuid::Uuid::parse_str(id).ok()?.is_nil() {
+                        return None;
+                    }
+                    d.id = id.to_ascii_lowercase();
+                }
+            }
+            seen.insert(d.id.clone()).then_some(d)
+        })
         .map(|mut d| {
-            d.id = d.id.to_lowercase();
             if let Some(routes) = &mut d.routes {
                 if !d.online {
                     routes.clear();
@@ -609,7 +648,24 @@ impl Hosts {
     /// binding survives reconnect. Never wait for a slot opening this catalog.
     pub fn observe_catalog(&self, devices: &[Device]) {
         let slots = self.slots.lock().unwrap().clone();
-        let bindings = self.devices_by_folder.lock().unwrap().clone();
+        // A legacy tab may still be bound to the registration. Upgrade only
+        // when this exact grant and folder are both present in this snapshot.
+        let bindings = {
+            let mut bindings = self.devices_by_folder.lock().unwrap();
+            for d in devices
+                .iter()
+                .filter(|d| d.registration() != d.id && d.managed_by.is_none())
+            {
+                for folder in &d.folders {
+                    if let Some(owner) = bindings.get_mut(&folder.id)
+                        && owner.eq_ignore_ascii_case(d.registration())
+                    {
+                        owner.clone_from(&d.id);
+                    }
+                }
+            }
+            bindings.clone()
+        };
         for (folder, slot) in slots {
             let Ok(mut current) = slot.try_lock() else {
                 continue;
@@ -674,7 +730,7 @@ impl Hosts {
         }
         self.bind_folder(&device.id, folder)?;
         let key = new_key();
-        let (id, line) = (device.id.clone(), public_line(&key));
+        let (id, line) = (device.registration().to_owned(), public_line(&key));
         let issued = self
             .blocking(move |cloud| cloud.certificate(&id, &line))
             .await?;

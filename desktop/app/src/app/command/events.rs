@@ -1869,7 +1869,7 @@ impl Shell {
                     return;
                 }
                 if let Some(project_id) =
-                    crate::workspace::machine::MachineId::cloud_project_from_tab_root(root)
+                    crate::workspace::machine::ConnectionTarget::cloud_project_from_tab_root(root)
                 {
                     let rows = &self.explorer.session.read(cx).tree().rows;
                     if let Some(rel_path) = resolve_cloud_agent_file_relative(&clean, rows) {
@@ -1977,7 +1977,9 @@ impl Shell {
                 }
                 if self.is_agent_view(cx) && !self.agent.sessions.read(cx).has_pending_card() {
                     if let Some(project_id) =
-                        crate::workspace::machine::MachineId::cloud_project_from_tab_root(root)
+                        crate::workspace::machine::ConnectionTarget::cloud_project_from_tab_root(
+                            root,
+                        )
                     {
                         self.sync_cloud_workspace_silently(project_id.to_owned(), None, window, cx);
                     } else if *root != crate::platform::paths::home_dir()
@@ -2023,7 +2025,7 @@ impl Shell {
                     return;
                 }
                 if let Some(project_id) =
-                    crate::workspace::machine::MachineId::cloud_project_from_tab_root(root)
+                    crate::workspace::machine::ConnectionTarget::cloud_project_from_tab_root(root)
                 {
                     let reason = if *submit {
                         WakeReason::Submit

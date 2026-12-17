@@ -619,7 +619,7 @@ fn typing_intent_wakes_sleeping_cloud_compute_silently_in_background(cx: &mut Te
     assert_eq!(workbench_calls.load(Ordering::SeqCst), 0);
 
     // Simulate debounced TypingIntent emitted by UnifiedChatConversation.
-    let cloud_root = crate::workspace::machine::MachineId::cloud_tab_root("project-a");
+    let cloud_root = crate::workspace::machine::ConnectionTarget::cloud_tab_root("project-a");
     view.update_in(cx, |s, w, cx| {
         s.agent_bench_event(
             &crate::features::agent_bench::AgentBenchEvent::CloudComputeIntent {

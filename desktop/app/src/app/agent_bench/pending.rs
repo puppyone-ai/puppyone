@@ -14,7 +14,7 @@ use crate::{
         components::{Button, ButtonVariant},
         loading::{LoaderSize, LoadingMark, Tone},
     },
-    workspace::machine::MachineId,
+    workspace::machine::ConnectionTarget,
 };
 use gpui::{prelude::*, *};
 use gpui_kit::base::{h_flex, v_flex};
@@ -28,7 +28,7 @@ impl AgentBenchLauncher {
         pending: &PendingCard,
         cx: &App,
     ) -> Option<AnyElement> {
-        let project_id = MachineId::cloud_project_from_tab_root(&pending.root)?.to_owned();
+        let project_id = ConnectionTarget::cloud_project_from_tab_root(&pending.root)?.to_owned();
         let t = cx.palette();
         let state = self.pool.state(&project_id);
         let machine_label = self.resolve_cloud_machine_label(&project_id, cx);

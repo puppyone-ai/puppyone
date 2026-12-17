@@ -44,7 +44,7 @@ impl AgentBenchLauncher {
         } else if cloud {
             launcher_placeholder(active)
         } else {
-            root.filter(|p| MachineId::from_tab_root(p).is_local())
+            root.filter(|p| ConnectionTarget::from_tab_root(p).is_local())
                 .and_then(crate::features::chat_session::local_prompt)
                 .unwrap_or_else(|| launcher_placeholder(active))
         };

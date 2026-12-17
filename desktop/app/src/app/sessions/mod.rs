@@ -199,6 +199,9 @@ impl Sessions {
             s.workbench_event(event, window, cx)
         })
         .detach();
+        let directory = crate::features::hosts::global(cx);
+        cx.observe(&directory, |s, _, cx| s.upgrade_remote_addresses(cx))
+            .detach();
         let host_status_feed = crate::features::hosts::host_status_feed(cx);
         cx.observe(&host_status_feed, |s, _, cx| {
             s.on_remote_status_feed_changed(cx)
@@ -278,6 +281,26 @@ impl Sessions {
         changed
     }
 
+    // The library and account catalog can finish loading in either order.
+    fn upgrade_remote_addresses(&mut self, cx: &mut Context<Self>) {
+        let Some(catalog) = crate::features::hosts::current(cx).filter(|c| !c.error()) else {
+            return;
+        };
+        let mut changed = false;
+        for peer in catalog.others().filter(|d| d.id != d.registration()) {
+            changed |= self
+                .library
+                .upgrade_remote_address(peer.registration(), &peer.id);
+            changed |= self
+                .navigation
+                .upgrade_remote_address(peer.registration(), &peer.id);
+        }
+        if changed {
+            self.persist();
+            cx.notify();
+        }
+    }
+
     /// Reconciles remote computers' P3 coarse session statuses into `Library`
     /// under `Machine::Remote(device_id)` without ever stealing focus.
     fn on_remote_status_feed_changed(&mut self, cx: &mut Context<Self>) {
@@ -289,7 +312,11 @@ impl Sessions {
         let mut next_unread = HashSet::new();
         let mut changed = false;
         let mut active_devices = HashSet::new();
-        for (dev_id, dev) in store.devices() {
+        let directory = crate::features::hosts::current(cx);
+        for (address, dev) in store.devices() {
+            let dev_id = directory
+                .and_then(|c| c.other_device(address))
+                .map_or(address.as_str(), |d| d.id.as_str());
             active_devices.insert(dev_id.to_lowercase());
             let entries: Vec<_> = dev.sessions.values().cloned().collect();
             for entry in &entries {
@@ -305,7 +332,7 @@ impl Sessions {
                         state: entry.state,
                     },
                 );
-                if store.is_unread(dev_id, &entry.session_id) {
+                if store.is_unread(address, &entry.session_id) {
                     next_unread.insert(key);
                 }
             }
@@ -393,6 +420,7 @@ impl Sessions {
                     if !catalog_entries.is_empty() {
                         self.sync_cloud_appearances(&catalog_entries, cx);
                     }
+                    self.upgrade_remote_addresses(cx);
                     self.refresh(cx);
                     self.ensure_started(window, cx);
                 }

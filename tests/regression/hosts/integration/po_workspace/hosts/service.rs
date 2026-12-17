@@ -33,6 +33,11 @@ impl Person for App {
             .unwrap()
             .push((method.into(), route.into(), body.clone()));
         Ok(match (method, route) {
+            ("POST", "/hosts/devices")
+                if body.as_ref().is_some_and(|v| v.get("identity").is_some()) =>
+            {
+                json!({"device_id": body.unwrap()["identity"]["device_id"], "registration_id": DEVICE})
+            }
             ("POST", "/hosts/devices") => json!({"device_id": DEVICE}),
             ("POST", _) => {
                 let body = body.unwrap();

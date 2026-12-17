@@ -1,5 +1,5 @@
 //! Local sidebar preferences never change discovery, credentials or grants.
-//! A marker per registration avoids overwriting another window's preferences.
+//! A marker per DeviceId avoids overwriting another window's preferences.
 use std::{
     collections::HashSet,
     fs, io,

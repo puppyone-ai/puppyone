@@ -832,10 +832,10 @@ impl HostLink {
     /// Profile identity is an IPC fact. Only its registration aliases
     /// require the exact account and deployment currently lent to the Host.
     pub(super) fn local_machine(&self, binding: Option<&Binding>) -> super::LocalMachine {
-        let machine_id = self.status.as_ref().and_then(|s| s.machine_id);
+        let device_id = self.status.as_ref().and_then(|s| s.machine_id);
         let Some(binding) = binding else {
             return super::LocalMachine {
-                machine_id,
+                device_id,
                 ..Default::default()
             };
         };
@@ -847,7 +847,7 @@ impl HostLink {
             .is_some_and(|(_, lent)| lent == binding)
         {
             return super::LocalMachine {
-                machine_id,
+                device_id,
                 resolving: true,
                 ..Default::default()
             };
@@ -872,7 +872,7 @@ impl HostLink {
             })
             .map(|old| old.device_id.to_ascii_lowercase());
         super::LocalMachine {
-            machine_id,
+            device_id,
             resolving: !recovering
                 && (self.connecting || self.announcing)
                 && status
@@ -1198,7 +1198,7 @@ impl HostLink {
             let revision = crate::workspace::hosts::remote::parse_catalog(&catalog)
                 .map_err(|e| e.code)?
                 .into_iter()
-                .find(|d| d.id == device && (!personal || d.state == "active"))
+                .find(|d| d.registration() == device && (!personal || d.state == "active"))
                 .and_then(|d| {
                     d.folders.into_iter().find(|f| {
                         f.id == id && (!personal || (f.state == "active" && f.access().read))

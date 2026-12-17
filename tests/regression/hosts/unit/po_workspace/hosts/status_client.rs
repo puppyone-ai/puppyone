@@ -430,6 +430,14 @@ fn device_before_catalog_respects_mute_and_keeps_unread_until_seen() {
             .is_empty()
     );
     assert!(store.is_unread("MAC", "task"));
+    let mut early = store.clone();
+    assert!(early.bind_registration("mac", "stable"));
+    assert!(!early.bind_registration("mac", "stable"));
+    assert!(early.device("mac").is_none());
+    assert_eq!(early.device("stable").unwrap().device_id, "stable");
+    assert!(early.is_device_muted("stable"));
+    assert!(early.is_unread("stable", "task"));
+    assert!(early.session("stable", "task").is_some());
     store.mark_seen("Mac", "task");
     assert!(!store.is_unread("mac", "task"));
     store.set_device_muted("MAC", false);

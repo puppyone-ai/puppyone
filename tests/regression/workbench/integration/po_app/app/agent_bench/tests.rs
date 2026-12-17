@@ -2797,7 +2797,7 @@ fn l1_launcher_cloud_accepts_pasted_and_dropped_images_enforces_limits_and_forwa
         testing::install(&store, &computer, cx);
     });
 
-    let cloud_root = MachineId::cloud_tab_root("project-a");
+    let cloud_root = ConnectionTarget::cloud_tab_root("project-a");
     workbench.update(cx, |w, _| w.set_global_tabs(true));
     launcher.update(cx, |l, cx| {
         l.show_local(crate::platform::paths::home_dir(), cx);
@@ -2929,7 +2929,7 @@ fn l1_launcher_cloud_allows_image_only_submit_without_text(cx: &mut TestAppConte
         testing::install(&store, &computer, cx);
     });
 
-    let cloud_root = MachineId::cloud_tab_root("project-b");
+    let cloud_root = ConnectionTarget::cloud_tab_root("project-b");
     workbench.update(cx, |w, _| w.set_global_tabs(true));
     launcher.update(cx, |l, cx| {
         l.show_local(crate::platform::paths::home_dir(), cx);
@@ -2981,7 +2981,7 @@ fn reopening_a_cloud_computer_cli_card_shows_it_at_once_and_wakes_nothing(cx: &m
         let store = crate::features::cloud::global_computer_agents(cx);
         testing::install(&store, &computer, cx);
     });
-    let cloud_root = MachineId::cloud_tab_root("proj-bondi");
+    let cloud_root = ConnectionTarget::cloud_tab_root("proj-bondi");
     workbench.update(cx, |w, _| w.set_global_tabs(true));
     launcher.update(cx, |l, cx| {
         l.open_cloud_project_for_test("proj-bondi");

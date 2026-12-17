@@ -172,14 +172,14 @@ fn only_the_bound_local_host_can_identify_this_computer(cx: &mut gpui::TestAppCo
         assert!(l.local_machine(Some(&next)).resolving);
         let profile = uuid::Uuid::new_v4();
         l.status.as_mut().unwrap().machine_id = Some(profile);
-        assert_eq!(l.local_machine(None).machine_id, Some(profile));
+        assert_eq!(l.local_machine(None).device_id, Some(profile));
         assert!(l.local_machine(None).current.is_none());
         let s = l.status.as_mut().unwrap();
         s.previous_registration.as_mut().unwrap().account_id = "another".into();
         assert!(!l.local_machine(Some(&binding)).contains("older"));
         *l.account.lock().unwrap() = None;
         let detached = l.local_machine(Some(&binding));
-        assert_eq!(detached.machine_id, Some(profile));
+        assert_eq!(detached.device_id, Some(profile));
         assert!(detached.resolving && detached.current.is_none());
     });
 }

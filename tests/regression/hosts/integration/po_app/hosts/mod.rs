@@ -69,7 +69,7 @@ fn the_catalog_keeps_what_it_knew_and_removes_through_one_request(cx: &mut TestA
         c.ensure(true, true, true, cx);
         c.set_local(
             LocalMachine {
-                machine_id: Some(uuid::Uuid::new_v4()),
+                device_id: Some(uuid::Uuid::new_v4()),
                 current: Some(THIS.into()),
                 ..Default::default()
             },
@@ -155,7 +155,7 @@ fn the_catalog_keeps_what_it_knew_and_removes_through_one_request(cx: &mut TestA
     settle(cx, |cx| catalog.read_with(cx, |c, _| c.reauth));
     catalog.update(cx, |c, cx| {
         c.ensure(true, true, true, cx);
-        assert!(c.registry.local().machine_id.is_some());
+        assert!(c.registry.local().device_id.is_some());
         assert!(!c.reading && !c.loaded() && c.devices().is_empty() && c.hosts.is_none());
     });
 }
@@ -194,7 +194,7 @@ fn local_resolution_excludes_loopback_without_merging_names_or_paths(cx: &mut Te
         c.set_local(
             LocalMachine {
                 current: Some(THIS.to_ascii_uppercase()),
-                machine_id: Some(uuid::Uuid::new_v4()),
+                device_id: Some(uuid::Uuid::new_v4()),
                 previous: Some(previous.into()),
                 resolving: false,
             },
@@ -246,9 +246,9 @@ fn local_resolution_excludes_loopback_without_merging_names_or_paths(cx: &mut Te
         assert!(c.remote_agent_for(THIS, Some(folder)).is_some());
         assert!(c.remote_agent_for(OFFICE, Some(folder)).is_none());
         assert!(c.registry.local().previous.is_none());
-        let profile = c.registry.local().machine_id.unwrap();
+        let profile = c.registry.local().device_id.unwrap();
         c.reset();
         assert_eq!(c.this_device(), None);
-        assert_eq!(c.registry.local().machine_id, Some(profile));
+        assert_eq!(c.registry.local().device_id, Some(profile));
     });
 }

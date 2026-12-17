@@ -71,10 +71,14 @@ impl CloudScreen {
             else {
                 return;
             };
+            let Some(peer) = crate::features::hosts::read(cx).and_then(|c| c.other_device(device))
+            else {
+                return;
+            };
             Connector::Personal {
                 broker,
                 binding,
-                device: device.clone(),
+                device: peer.registration().to_owned(),
                 display: self.display_id.clone(),
             }
         } else {

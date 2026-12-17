@@ -194,7 +194,8 @@ fn machine_record(root: &Path, select_previous: Option<uuid::Uuid>) -> std::io::
     result
 }
 
-/// Local IPC identity only. It never signs requests or leaves the computer.
+/// Stable DeviceId of this Host profile. Shared with the account on registration.
+/// The UUID is public metadata and cannot authorize an operation.
 pub fn local_machine_id(host_root: &Path) -> std::io::Result<uuid::Uuid> {
     machine_record(&host_identity_root(host_root), None)
 }

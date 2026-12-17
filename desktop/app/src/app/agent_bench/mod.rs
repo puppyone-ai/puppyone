@@ -59,7 +59,7 @@ use crate::features::terminal::TerminalItem;
 use crate::ui::components::Icon;
 use crate::ui::form_input::{InputEvent, PastedFiles, TextInput};
 use crate::wake::Wake;
-use crate::workspace::machine::MachineId;
+use crate::workspace::machine::ConnectionTarget;
 use gpui::{prelude::*, *};
 use gpui_kit::component::Sizable as _;
 use state::{
@@ -556,7 +556,7 @@ impl AgentBenchLauncher {
     fn local_only_roots(roots: Vec<PathBuf>) -> Vec<PathBuf> {
         roots
             .into_iter()
-            .filter(|r| MachineId::from_tab_root(r).is_local())
+            .filter(|r| ConnectionTarget::from_tab_root(r).is_local())
             .collect()
     }
 
@@ -588,7 +588,7 @@ impl AgentBenchLauncher {
         if self.is_remote_slot(slot, root) {
             return None;
         }
-        if let Some(id) = root.and_then(MachineId::cloud_project_from_tab_root) {
+        if let Some(id) = root.and_then(ConnectionTarget::cloud_project_from_tab_root) {
             return Some(id.to_owned());
         }
         if let Some(id) = self.pages.get(&slot).and_then(|p| p.target.cloud_id()) {
@@ -669,7 +669,7 @@ impl AgentBenchLauncher {
         {
             let slot = LauncherSlot::of(group, Some(tab));
             self.page_mut(slot, cx).target = DraftTarget::Cloud(project_id.clone());
-            let cloud_root = MachineId::cloud_tab_root(&project_id);
+            let cloud_root = ConnectionTarget::cloud_tab_root(&project_id);
             workbench.update(cx, |wb, cx| {
                 wb.set_launcher_root(tab, cloud_root, cx);
             });
@@ -741,7 +741,7 @@ impl AgentBenchLauncher {
         if let Some(workbench) = self.workbench.upgrade()
             && workbench.read(cx).is_global_tabs()
         {
-            let cloud_root = MachineId::cloud_tab_root(project_id);
+            let cloud_root = ConnectionTarget::cloud_tab_root(project_id);
             let tabs_to_revert: Vec<Id> = workbench
                 .read(cx)
                 .global_tabs(cx)
@@ -841,7 +841,7 @@ impl AgentBenchLauncher {
         };
         let is_global = workbench.read(cx).is_global_tabs();
         let tab_root = if is_global {
-            MachineId::cloud_tab_root(&sign_in.project)
+            ConnectionTarget::cloud_tab_root(&sign_in.project)
         } else {
             let Some(root) = self
                 .pool
@@ -1000,8 +1000,7 @@ impl AgentBenchLauncher {
                     .global_tabs(cx)
                     .into_iter()
                     .filter(|t| {
-                        MachineId::cloud_project_from_tab_root(&t.root)
-                            == Some(project_id)
+                        ConnectionTarget::cloud_project_from_tab_root(&t.root) == Some(project_id)
                     })
                     .map(|t| (t.tab, t.launcher))
                     .collect();
@@ -1046,11 +1045,12 @@ impl AgentBenchLauncher {
                     .read(cx)
                     .global_tabs(cx)
                     .into_iter()
-                    .filter(|t| !MachineId::from_tab_root(&t.root).is_local())
+                    .filter(|t| !ConnectionTarget::from_tab_root(&t.root).is_local())
                     .map(|t| {
                         (
                             t.tab,
-                            t.launcher && MachineId::cloud_project_from_tab_root(&t.root).is_some(),
+                            t.launcher
+                                && ConnectionTarget::cloud_project_from_tab_root(&t.root).is_some(),
                         )
                     })
                     .collect();
@@ -1257,7 +1257,7 @@ impl AgentBenchLauncher {
         };
         let is_global = workbench.read(cx).is_global_tabs();
         let tab_root = if is_global {
-            MachineId::cloud_tab_root(project_id)
+            ConnectionTarget::cloud_tab_root(project_id)
         } else {
             let Some(root) = self
                 .pool
@@ -1920,7 +1920,7 @@ impl AgentBenchLauncher {
         };
         if root
             .as_deref()
-            .is_some_and(|r| !MachineId::from_tab_root(r).is_local())
+            .is_some_and(|r| !ConnectionTarget::from_tab_root(r).is_local())
         {
             return;
         }
@@ -2337,7 +2337,7 @@ impl AgentBenchLauncher {
         };
         let is_global = workbench.read(cx).is_global_tabs();
         let tab_root = if is_global {
-            MachineId::cloud_tab_root(project_id)
+            ConnectionTarget::cloud_tab_root(project_id)
         } else {
             let Some(root) = self.pool.isolated_root_for(project_id)
                 .or_else(|| workbench.read(cx).root().cloned())
@@ -2411,7 +2411,7 @@ impl AgentBenchLauncher {
         };
         let is_global = workbench.read(cx).is_global_tabs();
         let tab_root = if is_global {
-            MachineId::cloud_tab_root(project_id)
+            ConnectionTarget::cloud_tab_root(project_id)
         } else {
             let Some(root) = self
                 .pool
@@ -2674,7 +2674,7 @@ impl AgentBenchLauncher {
         };
         let is_global = workbench.read(cx).is_global_tabs();
         let tab_root = if is_global {
-            MachineId::cloud_tab_root(&project_id)
+            ConnectionTarget::cloud_tab_root(&project_id)
         } else {
             let Some(root) = self
                 .pool
@@ -2826,7 +2826,7 @@ impl AgentBenchLauncher {
             else {
                 return;
             };
-            if !MachineId::from_tab_root(&root).is_local() {
+            if !ConnectionTarget::from_tab_root(&root).is_local() {
                 return;
             }
             if let Some(tab) = tab
@@ -3085,7 +3085,7 @@ impl AgentBenchLauncher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Rc<dyn AgentBenchItem>, String> {
-        if let Some((device_id, folder_id)) = MachineId::remote_target_from_tab_root(root) {
+        if let Some((device_id, folder_id)) = ConnectionTarget::remote_target_from_tab_root(root) {
             let (device_id, folder_id) = (device_id.to_owned(), folder_id.to_owned());
             if let RetainedItem::Chat { thread, .. } = item {
                 return self.remote_host_chat_for(
@@ -3098,7 +3098,7 @@ impl AgentBenchLauncher {
                 );
             }
         }
-        let cloud_project = MachineId::cloud_project_from_tab_root(root)
+        let cloud_project = ConnectionTarget::cloud_project_from_tab_root(root)
             .map(str::to_owned)
             .or_else(|| self.pool.isolated_project());
         match item {
@@ -3252,7 +3252,7 @@ impl AgentBenchHost for Entity<AgentBenchLauncher> {
             l.active_cloud_target = view
                 .root
                 .as_deref()
-                .and_then(MachineId::cloud_project_from_tab_root)
+                .and_then(ConnectionTarget::cloud_project_from_tab_root)
                 .map(str::to_owned)
                 .or_else(|| l.pool.isolated_project());
             l.shown.root = view.root;
