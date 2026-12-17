@@ -69,14 +69,14 @@ struct HomeView: View {
     }
 }
 
-/// Two lines: hello in ink, then in grey what needs you (or what's going on, or that this is how they were).
+/// Show a second line only when there is something to report.
 private struct Greeting: View {
     @Environment(AppStore.self) private var store
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(hello).foregroundStyle(PO.ink)
-            Text(news).foregroundStyle(PO.subtle)
+            if let news { Text(news).foregroundStyle(PO.subtle) }
         }
         .font(PO.hero)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -94,20 +94,19 @@ private struct Greeting: View {
         return name.isEmpty ? part : "\(part), \(name)"
     }
 
-    private var news: String {
-        let computers = store.directory.computers
+    private var news: String? {
         if store.account?.state == .offline {
             return store.directory.syncedAt.map { String(localized: "No connection. As they were at \($0.formatted(date: .omitted, time: .shortened)).") }
                 ?? String(localized: "No connection.")
         }
         if case .failed = store.loadState { return String(localized: "Couldn’t load your computers.") }
         if store.loadState != .ready { return String(localized: "Getting your computers…") }
-        if computers.isEmpty { return String(localized: "Get your Agents a computer.") }
+        if store.directory.computers.isEmpty { return String(localized: "Get your Agents a computer.") }
         let asks = store.asks.count
         if asks > 0 { return asks == 1 ? String(localized: "1 thing needs you.") : String(localized: "\(asks) things need you.") }
         let working = store.directory.allChats.filter { $0.st == .working }.count
         if working > 0 { return working == 1 ? String(localized: "1 Agent is working.") : String(localized: "\(working) Agents are working.") }
-        return computers.count == 1 ? String(localized: "Your Agents are on 1 computer.") : String(localized: "Your Agents are on \(computers.count) computers.")
+        return nil
     }
 }
 
