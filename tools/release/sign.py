@@ -16,6 +16,7 @@ product's names:
   `APPLE_KEYCHAIN_PROFILE`.
 """
 import base64
+import json
 import re
 import secrets
 import subprocess
@@ -144,10 +145,24 @@ def sign(target, identity, keychain_path=None):
         base += ['--sign', '-']
     for path in nested:
         _run(base + [str(path)])
-    runtime = ['--options', 'runtime'] if identity and target.suffix == '.app' else []
+    runtime = ['--options', 'runtime'] if identity and target.suffix in ('.app', '.dylib') else []
     _run(base + runtime + [str(target)])
     _run(['codesign', '--verify', '--strict', '--verbose=2']
          + (['--deep'] if target.suffix == '.app' else []) + [str(target)])
+
+
+def _notary_issues(submission, credentials):
+    """Report Apple's file-level errors, never command arguments or download URLs."""
+    try:
+        result = subprocess.run(['xcrun', 'notarytool', 'log', submission, *credentials],
+                                text=True, capture_output=True, timeout=60)
+        if result.returncode == 0:
+            issues = json.loads(result.stdout).get('issues') or []
+            return '\n'.join(json.dumps({key: issue.get(key) for key in ('severity', 'path', 'message')})
+                             for issue in issues[:50] if isinstance(issue, dict))
+    except (OSError, subprocess.TimeoutExpired, ValueError, AttributeError, TypeError):
+        pass
+    return 'Notary issue log unavailable'
 
 
 def notarize(target, mode, env):
@@ -167,9 +182,17 @@ def notarize(target, mode, env):
         if target.suffix == '.app':
             upload = Path(directory) / f'{target.stem}.zip'
             _run(['ditto', '-c', '-k', '--keepParent', str(target), str(upload)])
-        result = _run(['xcrun', 'notarytool', 'submit', str(upload), '--wait', *credentials])
-        if not re.search(r'status:\s*Accepted', result):
-            raise SystemExit(f'Notarization was not accepted for {target.name}:\n{result}')
+        try:
+            result = _run(['xcrun', 'notarytool', 'submit', str(upload), '--wait', *credentials])
+        except SystemExit as failed:
+            result = str(failed)
+        else:
+            if re.search(r'status:\s*Accepted\b', result):
+                result = None
+        if result is not None:
+            match = re.search(r'(?m)^\s*id:\s*([a-fA-F0-9-]{36})\s*$', result)
+            details = _notary_issues(match[1], credentials) if match else 'Missing submission ID'
+            raise SystemExit(f'Notarization was not accepted for {target.name}:\n{result}\n{details}')
     _run(['xcrun', 'stapler', 'staple', str(target)])
     _run(['xcrun', 'stapler', 'validate', str(target)])
 
