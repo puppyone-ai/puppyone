@@ -104,6 +104,11 @@ jobs:
         run: python3 -B tools/ci_quick.py
       - name: Run workspace tests (L1 unit + L2 component + L3 integration)
         if: "!inputs.quick"
+        env:
+          # Match test_runner.isolated_test_environment: dependencies of the
+          # app tests are built without cfg(test) and must not offer user Home.
+          PUPPYONE_ISOLATED_HOST: "1"
+          PUPPYONE_RUST_DATA_DIR: ${{ runner.temp }}/desktop-workspace-tests
         run: |
           if [[ "$RUNNER_OS" == "Linux" ]]; then
             export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="python3 $PWD/.github/scripts/desktop-app-tests.py"
@@ -163,8 +168,9 @@ jobs:
     if: inputs.packages || github.workflow == 'Rust cross-platform CI'
     needs: windows-webview-probes
     runs-on: windows-2025
-    # Cold dual-version builds can exceed an hour even before installation.
-    timeout-minutes: 100
+    # Two cold app + native SDK builds have taken 95 min before installation.
+    # Reserve time for packaging, the update probe and the lifecycle checks.
+    timeout-minutes: 180
     env:
       PYTHONUTF8: "1"
     defaults:
