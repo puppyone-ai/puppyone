@@ -513,6 +513,11 @@ impl ComposerView {
             }
             self.shown_draft = draft;
         }
+        // Submit clears the draft before the Host takes its staged files.
+        // Don't reinsert those files into the next draft during that gap.
+        if state.submitting {
+            return;
+        }
         // New path references become mentions (`AgentPromptEditor`).
         let existing: Vec<String> = self.input.read(cx).token_ids(cx);
         let insertions: Vec<(String, String)> = state
