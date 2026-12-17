@@ -168,6 +168,12 @@ fn overview_moves_one_screen_between_the_grid_and_the_drawer(cx: &mut TestAppCon
     let flight = cx
         .debug_bounds("ade-overview-flight")
         .expect("forward flight");
+    let header = cx.debug_bounds("inspector-drawer-header").unwrap();
+    view.read_with(cx, |s, _| {
+        let layout = s.frame.layout;
+        assert_eq!(layout.editor.right(), layout.auxiliary.x);
+        assert!(header.left() >= px(layout.auxiliary.x));
+    });
     // The click itself can draw a frame before this sample. The moving
     // preview must start on the tile, not jump to the far edge of the window.
     assert!(flight.intersects(&tile), "tile={tile:?}, flight={flight:?}");

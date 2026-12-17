@@ -88,6 +88,11 @@ impl Overview {
     pub fn open(&self) -> bool {
         self.selected.is_some()
     }
+    /// The preview is the shared motion. Lay out the destination immediately
+    /// so the ordinary edge slide cannot clip its header or reflow the chat.
+    pub fn flying_in(&self) -> bool {
+        !self.open() && self.flight.is_some()
+    }
     pub fn cancel_flight(&mut self) {
         self.flight = None;
     }

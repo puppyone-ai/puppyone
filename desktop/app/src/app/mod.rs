@@ -627,10 +627,11 @@ impl Render for Shell {
         let headerless =
             !home && !file && self.prefs.store.read(cx).state.experimental.hidden_header;
         let header_h = if headerless { 0. } else { theme::HEADER };
-        let mut panes =
-            self.panes
-                .read(cx)
-                .frames_with_header(w, h, rail, header_h, cx.reduce_motion());
+        let settle = cx.reduce_motion() || self.agent.overview.flying_in();
+        let mut panes = self
+            .panes
+            .read(cx)
+            .frames_with_header(w, h, rail, header_h, settle);
         if is_agent && !file {
             self.agent.overview.arrange(&mut panes, w);
         }

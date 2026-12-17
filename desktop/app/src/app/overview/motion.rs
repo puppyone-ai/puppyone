@@ -86,6 +86,8 @@ impl Scene<'_> {
         let flight = self.agent.overview.flight.as_ref()?;
         let glass = self.computer_glass(&flight.computer, cx);
         let fade = ((1. - progress) * 5.).min(1.);
+        let mut backdrop = frame.layout.editor;
+        backdrop.w = (frame.w - backdrop.x).max(0.);
         Some(
             div()
                 .absolute()
@@ -93,6 +95,11 @@ impl Scene<'_> {
                 .when(!returning, |d| {
                     d.child(at(target).bg(cx.palette().sidebar).opacity(fade))
                 })
+                .child(
+                    at(backdrop)
+                        .bg(cx.palette().canvas)
+                        .opacity((1. - progress).powi(3)),
+                )
                 .child(
                     at(rect)
                         .debug_selector(|| "ade-overview-flight".into())
