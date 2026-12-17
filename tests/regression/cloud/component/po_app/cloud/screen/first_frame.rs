@@ -37,6 +37,68 @@ fn one_valid_frame_finishes_connecting_without_a_transport_callback(cx: &mut Tes
 }
 
 #[gpui::test]
+fn takeover_requires_a_live_authorized_target_and_respects_reduced_motion(cx: &mut TestAppContext) {
+    use super::ScreenCommand;
+    use crate::cloud::auth::model::{Binding, Environment};
+    use crate::workspace::screen::ScreenCapabilities;
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let preferences = cx.new(|cx| PreferencesStore::controlled(cx).0);
+        CloudScreen::new(preferences, window, cx)
+    });
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    view.update_in(cx, |s, window, cx| {
+        s.bind_personal_account(
+            Some((
+                "test".into(),
+                Binding {
+                    environment: Environment::new(
+                        "http://127.0.0.1:8000/api/v1",
+                        "http://127.0.0.1:3000",
+                    )
+                    .unwrap(),
+                    user: "test".into(),
+                    instance: Default::default(),
+                    epoch: 1,
+                },
+            )),
+            cx,
+        );
+        s.shown = true;
+        let (tx, rx) = async_channel::bounded(4);
+        s.command_tx = Some(tx);
+        s.phase = StreamPhase::Connecting;
+        s.present_payload(
+            FramePayload::Cpu(ScreenFrame {
+                width: 1,
+                height: 1,
+                bgra: vec![0, 0, 0, 255],
+            }),
+            cx,
+        );
+        s.take_control(window, cx);
+        assert!(!s.interactive && s.control_reveal.is_none() && rx.is_empty());
+        s.capabilities = Some(ScreenCapabilities {
+            control: true,
+            ..Default::default()
+        });
+        s.display_sleeping = true;
+        s.take_control(window, cx);
+        assert!(!s.interactive && rx.is_empty());
+        s.display_sleeping = false;
+        s.take_control_at((0.15, 0.8), window, cx);
+        assert!(s.interactive && s.control_reveal.is_none());
+        assert!(matches!(rx.try_recv(), Ok(ScreenCommand::Control(true))));
+        s.take_control(window, cx);
+        assert!(rx.is_empty());
+        s.release_control(cx);
+        assert!(matches!(rx.try_recv(), Ok(ScreenCommand::Control(false))));
+        rx.close();
+        s.take_control(window, cx);
+        assert!(!s.interactive && s.control_reveal.is_none());
+    });
+}
+
+#[gpui::test]
 fn machine_screen_preserves_same_machine_and_drops_old_frame_on_machine_or_account_change(
     cx: &mut TestAppContext,
 ) {

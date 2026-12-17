@@ -115,6 +115,7 @@ pub struct MachineScreen {
     /// Full-window lightbox modal state (enlarged screen with top-right `×`).
     expanded: bool,
     interactive: bool,
+    control_reveal: Option<ui::reveal::Reveal>,
     /// Active transport and rolling FPS / bitrate / loss telemetry for diagnostics.
     transport: Option<ActiveTransport>,
     fallback_note: Option<&'static str>,
@@ -182,6 +183,7 @@ impl MachineScreen {
         })
         .detach();
         cx.on_release(|s, cx| {
+            s.clear_control_reveal(cx);
             if let Some(old) = s.surface.take() {
                 old.drop_gpu_resources(cx);
             }
@@ -207,6 +209,7 @@ impl MachineScreen {
             shown: false,
             expanded: false,
             interactive: false,
+            control_reveal: None,
             transport: None,
             fallback_note: None,
             stream_stats: transport::StreamStats::default(),
@@ -657,16 +660,35 @@ impl MachineScreen {
     }
 
     pub fn take_control(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_control()
+        self.take_control_at((0.5, 0.5), window, cx);
+    }
+
+    fn clear_control_reveal(&mut self, cx: &mut App) {
+        if let Some(reveal) = self.control_reveal.take() {
+            reveal.release(cx);
+        }
+    }
+
+    fn take_control_at(&mut self, origin: (f32, f32), window: &mut Window, cx: &mut Context<Self>) {
+        if self.interactive
+            || !self.can_control()
             || !self.is_shown(cx)
             || self.display_sleeping
             || self.phase != StreamPhase::Connected
+            || self.surface.is_none()
         {
             return;
         }
-        self.resolution_menu_open = false;
         if self.personal.is_some() {
             self.send_cmd(ScreenCommand::Control(true));
+            if self.command_tx.as_ref().is_none_or(|tx| tx.is_closed()) {
+                return;
+            }
+        }
+        self.resolution_menu_open = false;
+        self.clear_control_reveal(cx);
+        if !cx.reduce_motion() {
+            self.control_reveal = Some(ui::reveal::Reveal::new(origin, theme::screen_veil()));
         }
         self.interactive = true;
         self.focus.focus(window, cx);
@@ -808,6 +830,7 @@ impl MachineScreen {
     }
 
     pub fn release_control(&mut self, cx: &mut Context<Self>) {
+        self.clear_control_reveal(cx);
         self.release_inputs();
         if self.interactive {
             if self.personal.is_some() {
@@ -1238,6 +1261,13 @@ impl MachineScreen {
     #[cfg(feature = "dev-capture")]
     pub fn open_for_lab(&mut self, cx: &mut Context<Self>) {
         self.show(cx);
+    }
+
+    #[cfg(feature = "dev-capture")]
+    pub(crate) fn preview_reveal_for_lab(&mut self, percent: u8, cx: &mut Context<Self>) {
+        self.clear_control_reveal(cx);
+        self.control_reveal = Some(ui::reveal::Reveal::sample(percent));
+        cx.notify();
     }
 
     #[cfg(feature = "dev-capture")]

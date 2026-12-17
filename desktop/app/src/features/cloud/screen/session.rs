@@ -455,6 +455,7 @@ impl CloudScreen {
     }
 
     pub(super) fn teardown_active_handles(&mut self, cx: &mut Context<Self>) {
+        self.clear_control_reveal(cx);
         self.release_inputs();
         self.interactive = false;
         self.command_tx = None;

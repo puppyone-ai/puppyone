@@ -3,7 +3,8 @@
 //! live screen over the main area (`.shell`) as it grows in or fades out,
 //! and the main area's `Take control` / `Release control`, for
 //! [`super::super::CloudScreen`].
-use super::motion::{Place, STAGE_RADIUS, bezel_rect, modal_bezel_rect};
+use super::motion::{Place, bezel_rect, modal_bezel_rect};
+use crate::geometry::Rect;
 use crate::theme::visuals;
 use crate::{
     features::{
@@ -221,7 +222,7 @@ impl CloudScreen {
                         )
                     })
                     .when(on_stage && !self.display_sleeping, |d| {
-                        d.children(self.stage_controls(entity))
+                        d.children(self.stage_controls(entity, rect, shot, cx))
                     });
         } else if stream_off {
             let enable = entity.clone();
@@ -482,10 +483,15 @@ impl CloudScreen {
         }
     }
 
-    /// Over the open screen: `Take control` on hover while view-only, or
-    /// Connecting while the stream comes back. Active control stays unobstructed
-    /// (`Release control` lives in the bottom toolbar).
-    fn stage_controls(&self, entity: &Entity<Self>) -> Option<AnyElement> {
+    /// The picture itself is the control target, not the surrounding bezel or
+    /// any letterboxing. Release stays in the toolbar and on Escape.
+    fn stage_controls(
+        &self,
+        entity: &Entity<Self>,
+        rect: Rect,
+        shot: Rect,
+        cx: &App,
+    ) -> Option<AnyElement> {
         let ty = theme::ty().ui;
         if self.phase != StreamPhase::Connected {
             return Some(
@@ -506,40 +512,70 @@ impl CloudScreen {
             );
         }
 
-        if self.interactive {
+        let picture = div()
+            .absolute()
+            .left(px(shot.x - rect.x))
+            .top(px(shot.y - rect.y))
+            .w(px(shot.w))
+            .h(px(shot.h))
+            .overflow_hidden();
+        if let Some(reveal) = self.control_reveal.as_ref().and_then(|r| r.element(cx)) {
+            return Some(picture.child(reveal).into_any_element());
+        }
+        if self.interactive || !self.can_control() {
             return None;
         }
 
         let take = entity.clone();
+        let generation = self.generation;
+        let hint = tr("cloud.sandbox.screen.controlHint");
+        let target = div()
+            .id("cloud-screen-take-control")
+            .debug_selector(|| "cloud-screen-take-control".into())
+            .role(Role::Button)
+            .aria_label(hint)
+            .test_support()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(theme::screen_veil())
+            .cursor(theme::clickable_cursor())
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(move |event, window, cx| {
+                cx.stop_propagation();
+                if matches!(event, ClickEvent::Mouse(e) if e.down.button != MouseButton::Left) {
+                    return;
+                }
+                let origin = if matches!(event, ClickEvent::Keyboard(_)) {
+                    (0.5, 0.5)
+                } else {
+                    let at = event.position();
+                    (
+                        ((f32::from(at.x) - shot.x) / shot.w).clamp(0., 1.),
+                        ((f32::from(at.y) - shot.y) / shot.h).clamp(0., 1.),
+                    )
+                };
+                take.update(cx, |s, cx| {
+                    if s.generation == generation {
+                        s.take_control_at(origin, window, cx);
+                    }
+                });
+            })
+            .child(
+                div()
+                    .debug_selector(|| "cloud-screen-control-hint".into())
+                    .min_w_0()
+                    .px(px(visuals::spacing().panel))
+                    .text_center()
+                    .text_size(px(ty.meta))
+                    .text_color(theme::screen_overlay_ink())
+                    .child(hint),
+            );
         Some(
-            div()
-                .absolute()
-                .inset_0()
-                .rounded(px(STAGE_RADIUS))
-                .flex()
-                .items_center()
-                .justify_center()
-                .group_hover("cloud-screen-live", |s| s.bg(theme::screen_veil()))
-                .child(
-                    pill()
-                        .id("cloud-screen-take-control")
-                        .debug_selector(|| "cloud-screen-take-control".into())
-                        .h(px(36.))
-                        .px(px(visuals::spacing().panel))
-                        .gap(px(visuals::spacing().control))
-                        .text_size(px(ty.control))
-                        .opacity(0.)
-                        .group_hover("cloud-screen-live", |s| s.opacity(1.))
-                        .hover(|s| s.bg(theme::screen_overlay_hover()))
-                        .cursor(theme::clickable_cursor())
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(move |_, window, cx| {
-                            cx.stop_propagation();
-                            take.update(cx, |s, cx| s.take_control(window, cx));
-                        })
-                        .child(Icon::new("mouse-pointer-2").with_size(px(14.)).stroke(2.))
-                        .child(tr("cloud.sandbox.screen.take-control")),
-                )
+            picture
+                .child(target)
                 .when(self.is_local(), |d| {
                     let sleep = entity.clone();
                     d.child(

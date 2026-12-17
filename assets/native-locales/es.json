@@ -219,6 +219,7 @@
   "cloud.presence.working": "Trabajando",
   "cloud.presence.you": "Tú",
   "cloud.sandbox.screen.asleepWorking": "{name} está trabajando en segundo plano · Clic para despertar",
+  "cloud.sandbox.screen.controlHint": "Haz clic en la pantalla para tomar el control",
   "cloud.sandbox.screen.displayAsleep": "Pantalla suspendida · Clic para despertar",
   "cloud.sandbox.screen.displayOptions": "Opciones de pantalla",
   "cloud.sandbox.screen.powerSleep": "Suspender pantalla",

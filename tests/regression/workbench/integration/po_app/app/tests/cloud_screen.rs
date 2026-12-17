@@ -740,24 +740,30 @@ fn explicit_take_control_gates_rfb_input_and_releases_on_escape_or_button(cx: &m
     });
     draw(cx);
 
-    // 1. Default view-only mode: `Take control` shows, `interactive` is false,
-    //    and clicking on the live stage sends NO RFB pointer packet.
+    // The first click is local, even away from the caption. Only a new press
+    // after takeover may reach the remote desktop.
     view.read_with(cx, |s, cx| {
         assert!(!s.cloud.read(cx).screen_interactive(cx));
     });
-    assert!(cx.debug_bounds("cloud-screen-take-control").is_some());
+    let target = cx.debug_bounds("cloud-screen-take-control").unwrap();
     let live = cx.debug_bounds("cloud-screen-live").unwrap();
-    // Off the centre, where `Take control` sits.
+    let caption = cx.debug_bounds("cloud-screen-control-hint").unwrap();
+    assert!(caption.size.width < target.size.width);
     let probe_pt = point(live.origin.x + px(40.), live.origin.y + px(40.));
     let stage = cx.debug_bounds("cloud-screen-stage").unwrap();
     let margin_pt = point(stage.origin.x + px(8.), stage.center().y);
-    cx.simulate_click(probe_pt, Modifiers::none());
+    assert!(target.contains(&probe_pt) && !caption.contains(&probe_pt));
+    assert!(!target.contains(&margin_pt));
+    cx.simulate_click(margin_pt, Modifiers::none());
     draw(cx);
-    std::thread::sleep(Duration::from_millis(25));
+    view.read_with(cx, |s, cx| assert!(!s.cloud.read(cx).screen_interactive(cx)));
+    cx.simulate_mouse_down(probe_pt, MouseButton::Left, Modifiers::none());
+    draw(cx);
+    view.read_with(cx, |s, cx| assert!(!s.cloud.read(cx).screen_interactive(cx)));
+    cx.simulate_mouse_up(probe_pt, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
     assert_eq!(pointer_packets.load(Ordering::Acquire), 0);
-
-    // 2. Clicking `Take control` enables input forwarding and swaps to `Release control`.
-    click_selector(cx, "cloud-screen-take-control");
     view.read_with(cx, |s, cx| {
         assert!(s.cloud.read(cx).screen_interactive(cx));
     });
@@ -1118,6 +1124,12 @@ fn check_agent_screen(cx: &mut TestAppContext, custom: bool) {
         assert!(cx.read_from_clipboard().is_some());
         click_selector(cx, "cloud-screen-expand");
         assert!(cx.debug_bounds("cloud-screen-modal-backdrop").is_some());
+        let picture = cx.debug_bounds("cloud-screen-live").unwrap();
+        cx.simulate_click(picture.bottom_right() - point(px(6.), px(6.)), Modifiers::none());
+        draw(cx);
+        assert!(cx.debug_bounds("cloud-screen-modal-backdrop").is_some());
+        view.read_with(cx, |s, cx| assert!(s.cloud.read(cx).screen_interactive(cx)));
+        click_selector(cx, "cloud-screen-release-control");
         click_selector(cx, "cloud-screen-expand");
         assert!(cx.debug_bounds("drawer-screen-page").is_some());
         assert!(cx.debug_bounds("cloud-screen-modal-backdrop").is_none());

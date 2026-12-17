@@ -219,6 +219,7 @@
   "cloud.presence.working": "作業中",
   "cloud.presence.you": "あなた",
   "cloud.sandbox.screen.asleepWorking": "{name} はバックグラウンドで作業中 · クリックして復帰",
+  "cloud.sandbox.screen.controlHint": "画面をクリックして操作",
   "cloud.sandbox.screen.displayAsleep": "ディスプレイはスリープ中 · クリックして復帰",
   "cloud.sandbox.screen.displayOptions": "表示オプション",
   "cloud.sandbox.screen.powerSleep": "ディスプレイをスリープ",

@@ -477,7 +477,7 @@ pub fn screen_stage_shadow(dark: bool) -> Rgba {
 pub fn screen_pill_shadow() -> Rgba {
     rgba(visuals::screen().pill_shadow)
 }
-/// `.veil` on hover: the open screen dims under `Take control`.
+/// View-only control veil, shared by the resting picture and its reveal.
 pub fn screen_veil() -> Rgba {
     rgba(visuals::screen().veil)
 }

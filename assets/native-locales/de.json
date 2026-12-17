@@ -219,6 +219,7 @@
   "cloud.presence.working": "Aktiv",
   "cloud.presence.you": "Du",
   "cloud.sandbox.screen.asleepWorking": "{name} arbeitet im Hintergrund · Klicken zum Aufwecken",
+  "cloud.sandbox.screen.controlHint": "Zum Steuern ins Bild klicken",
   "cloud.sandbox.screen.displayAsleep": "Bildschirm im Ruhezustand · Klicken zum Aufwecken",
   "cloud.sandbox.screen.displayOptions": "Anzeigeoptionen",
   "cloud.sandbox.screen.powerSleep": "Bildschirm ausschalten",

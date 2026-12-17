@@ -216,7 +216,7 @@ impl Lab {
             } else {
                 let shell_view = cx.new(|cx| {
                     let mut view = crate::app::Shell::new(window, cx);
-                    if shell.starts_with("home-") {
+                    if shell.starts_with("home-") || shell.starts_with("cloud-screen-") {
                         view.command(
                             crate::app::Command::SetWorkspaceView(
                                 crate::features::settings::WorkspaceView::Files,

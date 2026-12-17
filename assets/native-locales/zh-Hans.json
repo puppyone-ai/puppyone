@@ -219,6 +219,7 @@
   "cloud.presence.working": "正在工作",
   "cloud.presence.you": "你",
   "cloud.sandbox.screen.asleepWorking": "{name} 正在后台运行 · 点击亮屏查看",
+  "cloud.sandbox.screen.controlHint": "点击画面任意位置即可控制",
   "cloud.sandbox.screen.displayAsleep": "屏幕已息屏 · 点击亮屏",
   "cloud.sandbox.screen.displayOptions": "显示设置",
   "cloud.sandbox.screen.powerSleep": "息屏（后台继续运行）",
