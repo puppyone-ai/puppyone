@@ -106,9 +106,16 @@ struct ComputerPage: View {
                         typing: $boxFocus, identifier: "files-search", leading: icon("magnifyingglass", label: "Search"),
                         canSend: false, send: {}, sends: false) { EmptyView() }
         case .screen:
-            ScreenComposer(c: c, draft: draft, focus: $boxFocus) {
-                openKeyboard = true
-                fullScreen = true
+            if c.canStartChat {
+                ScreenComposer(c: c, draft: draft, focus: $boxFocus) {
+                    openKeyboard = true
+                    fullScreen = true
+                }
+            } else if store.inputEnabled(c.id) {
+                Button("Keyboard") {
+                    openKeyboard = true
+                    fullScreen = true
+                }.buttonStyle(QuietButtonStyle())
             }
         }
     }

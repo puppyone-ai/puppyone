@@ -1,5 +1,16 @@
 import Foundation
 
+@MainActor protocol MachineDirectorySink: AnyObject {
+    func didReadMachines(loaded: Bool, failed: Bool)
+}
+
+extension AppStore: MachineDirectorySink {
+    func didReadMachines(loaded: Bool, failed: Bool) {
+        directory.personalLoaded = loaded
+        directory.personalFailed = failed
+    }
+}
+
 /// Where the person is: the computer they were in last time, and what waits for them on the others.
 extension AppStore {
     /// The app opens where the person left off: inside the computer they were in (Home one Back away), or Home.
@@ -7,11 +18,12 @@ extension AppStore {
     /// on the computer's chats: opening the app never opens a Files or Screen that would wake it.
     func restorePlace() {
         guard !navigator.restoredPlace, signedIn, loadState == .ready else { return }
+        if preferences.lastComputer?.hasPrefix("device:") == true && !directory.personalLoaded { return }
         navigator.restoredPlace = true
         guard navigator.path.isEmpty, let cid = preferences.lastComputer else { return }
         if directory.computer(cid) != nil {
             navigator.openComputer(cid)
-        } else {
+        } else if !cid.hasPrefix("device:") || !directory.personalFailed {
             preferences.lastComputer = nil
         }
     }

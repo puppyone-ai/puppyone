@@ -14,6 +14,17 @@ final class ScreenFeed {
     var poster: CGImage?
     /// The remote display, in its pixels.
     var size: CGSize = .zero
+    var displays: [String] = []
+    var canControl = false
+
+    func selectDisplay(_ id: String) {
+        revokeInput?()
+        canControl = false
+        image = nil
+        live?.selectDisplay(id: id)
+    }
+
+    func control(_ enabled: Bool) -> Bool { live?.enableInput(enabled: enabled) == true }
     @ObservationIgnored private var live: LiveScreen?
     @ObservationIgnored private var listener: ScreenListener?
     @ObservationIgnored private var users = 0
@@ -30,8 +41,10 @@ final class ScreenFeed {
         let l = ScreenListener(
             onState: { [weak self] next in
                 guard let self, token == self.generation else { return }
-                if !ScreenStatus(next).live { self.revokeInput?() }
                 self.state = self.live?.state() ?? next
+                self.displays = self.live?.displays() ?? []
+                self.canControl = self.live?.canControl() == true
+                if !ScreenStatus(next).live || !self.canControl { self.revokeInput?() }
             },
             onFrame: { [weak self] image, size in
                 guard let self, token == self.generation else { return }
@@ -42,7 +55,11 @@ final class ScreenFeed {
         listener = l
         live = try? screenService.openScreen(computerId: cid, rgba: false, events: l)
         l.bind(live)
-        if let live { state = live.state() } else { state = .failed(message: String(localized: "The screen couldn’t open.")) }
+        if let live {
+            state = live.state()
+            canControl = live.canControl()
+            displays = live.displays()
+        } else { state = .failed(message: String(localized: "The screen couldn’t open.")) }
         l.pull()
     }
 
@@ -58,6 +75,8 @@ final class ScreenFeed {
         generation += 1
         revokeInput?()
         state = .opening(stage: "")
+        canControl = false
+        displays = []
         if let image { poster = image }
         live?.leave()
         live = nil
@@ -84,7 +103,28 @@ final class ScreenFeed {
 }
 
 /// The core's calls arrive on its threads; pictures are made there and handed to the main actor.
-final class ScreenListener: ScreenEvents, Sendable {
+final class ScreenListener: ScreenEvents, VideoOutput, Sendable {
+    private let decoder = OSAllocatedUnfairLock(uncheckedState: VideoDecoder())
+    private let pending = OSAllocatedUnfairLock(initialState: false)
+
+    func decode(data: Data, generation: UInt64) -> VideoSize? {
+        guard let image = decoder.withLockUnchecked({ $0.image(data, generation: generation) }) else { return nil }
+        // Decode every reference frame but only queue one pending presentation.
+        let busy = pending.withLock { flag in
+            let old = flag
+            flag = true
+            return old
+        }
+        if !busy {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                defer { self.pending.withLock { $0 = false } }
+                guard self.liveBox.withLock({ $0 }) != nil else { return }
+                self.onFrame(image, CGSize(width: image.width, height: image.height))
+            }
+        }
+        return VideoSize(width: UInt32(image.width), height: UInt32(image.height))
+    }
     private let liveBox = OSAllocatedUnfairLock<LiveScreen?>(initialState: nil)
     private let onState: @MainActor @Sendable (ScreenState) -> Void
     private let onFrame: @MainActor @Sendable (CGImage, CGSize) -> Void

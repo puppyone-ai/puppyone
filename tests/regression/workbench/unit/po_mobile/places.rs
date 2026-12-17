@@ -24,6 +24,31 @@ fn directory_hints_follow_the_history_fold_without_granting_approval() {
 }
 
 #[test]
+fn machine_discovery_is_independent_of_folder_access_and_alias_order() {
+    use po_client::features::machine_directory::MachineDirectory;
+    use po_workspace::workspace::hosts::{remote::parse_catalog, testing::DEVICE};
+    let mut dir = MachineDirectory::default();
+    let load = dir.begin().unwrap();
+    assert!(dir.begin().is_none());
+    let rows = parse_catalog(&serde_json::json!({"devices":[
+        {"id": DEVICE,"name":"Mac","online":true,"state":"active","folders":[]},
+        {"id":"12134816-c549-4a0d-9608-88ae1778aad8","name":"Mac","online":false,"state":"active"},
+        {"id":"02020202-1223-4a88-92d0-000000000000","name":"VM","managed_by":"cloud"},
+        {"id":"03030303-1223-4a88-92d0-000000000000","name":"Gone","state":"revoked"}
+    ]})).unwrap();
+    assert_eq!(dir.finish(load, Some(rows)), Some(true));
+    assert_eq!(dir.peers().count(), 2);
+    let peer = dir.peer(DEVICE).unwrap();
+    assert!(peer.reachable() && peer.paths.is_empty());
+    assert_eq!(dir.finish(load, None), Some(false));
+    assert!(dir.failed && dir.peer(DEVICE).is_none());
+    assert_eq!(dir.peers().count(), 2);
+    assert!(dir.link("project", Some(DEVICE.to_owned())));
+    assert_eq!(dir.peers().count(), 1);
+    assert_eq!(dir.finish(load, Some(vec![])), None);
+}
+
+#[test]
 fn a_new_computer_goes_to_the_own_space_first() {
     let spaces = [space("team", false, true), space("me", true, true)];
     assert_eq!(space_for_new(&spaces).map(|s| s.id.as_str()), Some("me"));

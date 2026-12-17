@@ -109,7 +109,11 @@ struct ComputerFiles: View {
                     .accessibilityIdentifier("computer-history")
                 }
             }
-            if c.status == .offline {
+            if c.paused {
+                Notice(title: "Access paused", text: "Resume computer access on \(c.name).")
+            } else if c.noPaths && c.status.isUp {
+                Notice(title: "No folders shared", text: "Share a folder on \(c.name) to browse its files here.")
+            } else if c.status == .offline {
                 Notice(title: "\(c.name) is offline", text: "Files show again when it’s back. Last seen \(c.seen ?? "a while ago").")
             } else if c.status == .creating {
                 Notice(title: "Setting up \(c.name)…", text: nil, busy: true)
@@ -117,7 +121,7 @@ struct ComputerFiles: View {
                 FilesWaiting(cid: c.id, name: c.name)
             } else if let path {
                 FolderContents(cid: c.id, path: path, query: query) { name in go(path + [name]) }
-                    .id(path)
+                    .id(c.isPersonalHost ? [c.id] + c.folderLabels.keys.sorted() + path : path)
                     .transition(.opacity)
             } else if let rootError {
                 Notice(title: "Couldn’t read files", text: rootError, retry: { Task { await start() } })

@@ -39,6 +39,7 @@
 
 /// `crate::features::…` (`src/features`).
 pub mod features {
+    pub mod machine_directory;
     /// `crate::features::chat_session` (`src/features/chat_session`): the
     /// logic half; the views stay in desktop.
     pub mod chat_session {

@@ -6,6 +6,8 @@ import Observation
 final class ChatDirectory {
     var computers: [Computer]
     var spaces: [SpaceInfo] = []
+    var personalLoaded = false
+    var personalFailed = false
     var chatsById: [String: ChatModel] = [:]
     var chatOrder: [String] = []
     var presence: [String: Presence] = [:]
@@ -99,5 +101,7 @@ final class ChatDirectory {
         chatOrder = []
         presence = [:]
         syncedAt = nil
+        personalLoaded = false
+        personalFailed = false
     }
 }

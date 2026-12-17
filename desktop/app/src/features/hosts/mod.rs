@@ -184,7 +184,7 @@ pub fn refresh_catalog(enabled: bool, retry: bool, cx: &mut App) {
     });
 }
 
-use crate::workspace::machine::{LocalMachine, MachineRegistry};
+use crate::workspace::machine::{LocalMachine, MachineRegistry, PeerView};
 
 /// `CATALOG_REFRESH_MS`: presence changes while the page is open.
 pub const REFRESH: Duration = Duration::from_secs(30);
@@ -254,7 +254,7 @@ pub fn machine_notice(device: &str, cx: &App) -> &'static str {
     let Some(host) = catalog.other_device(device) else { return "hosts.folder.denied" };
     if !catalog.reachable(host, cx) {
         "hosts.catalog.offline"
-    } else if host.shared_paths().next().is_none() {
+    } else if PeerView::new(host, false).paths.is_empty() {
         "hosts.paths.shareHere"
     } else {
         "hosts.paths.choose"
@@ -560,10 +560,10 @@ impl HostCatalog {
 
     /// A more recent disconnect from the status feed vetoes a stale catalog.
     pub fn reachable(&self, device: &Device, cx: &App) -> bool {
-        device.online
-            && !read_status_feed(cx)
-                .and_then(|feed| feed.device(&device.id))
-                .is_some_and(|state| !state.online)
+        let disconnected = read_status_feed(cx)
+            .and_then(|feed| feed.device(&device.id))
+            .is_some_and(|state| !state.online);
+        PeerView::new(device, disconnected).reachable()
     }
 
     pub fn machine_detail(&self, device: &Device, online: bool) -> String {
@@ -574,7 +574,7 @@ impl HostCatalog {
             "linux" => "Linux",
             _ => "",
         };
-        let count = device.shared_paths().count();
+        let count = PeerView::new(device, false).paths.len();
         let scope = if !online {
             t("hosts.paths.offline").to_string()
         } else if count == 1 {

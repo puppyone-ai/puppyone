@@ -120,7 +120,7 @@ private struct IslandPanel: View {
                         .font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .background(Capsule().fill(.white.opacity(0.15)))
-                .disabled(!store.screenStatus(computer.id).live)
+                .disabled(!store.canEnableInput(computer.id))
                 Button(action: fullScreen) {
                     Image(systemName: "arrow.up.left.and.arrow.down.right").font(.subheadline.weight(.medium)).frame(width: 44, height: 44)
                 }
@@ -337,7 +337,7 @@ struct FullScreenView: View {
                     Label(mine ? "Disable Input" : "Enable Input", systemImage: mine ? "arrow.uturn.backward" : "hand.raised.fill").padding(.horizontal, 6)
                 }
                 .buttonStyle(.glass)
-                .disabled(!store.screenStatus(cid).live)
+                .disabled(!store.canEnableInput(cid))
             }
             .padding(.horizontal, 16).padding(.top, 8)
         }

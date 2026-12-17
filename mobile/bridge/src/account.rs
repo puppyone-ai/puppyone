@@ -71,6 +71,7 @@ pub(crate) fn start(shared: &Arc<Shared>, browser: async_channel::Receiver<Brows
             s.events.changed(Change::Account);
             if binding.is_some() && binding != previous {
                 crate::places::refresh(&s);
+                crate::personal::refresh(&s);
             }
             previous = binding;
             if updates.changed().await.is_err() {

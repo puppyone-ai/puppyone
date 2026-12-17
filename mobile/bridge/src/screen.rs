@@ -17,6 +17,8 @@ use po_workspace::workspace::cloud::sandbox::{
 };
 use po_workspace::workspace::cloud::screen::{FrameSink, ScreenCommand, ScreenFrame, keys, rfb};
 
+mod personal;
+pub use personal::{VideoOutput, VideoSize};
 use crate::files::{self, FilesState};
 use crate::{MobileError, Shared};
 
@@ -62,6 +64,7 @@ pub trait ScreenEvents: Send + Sync {
 
 struct Inner {
     shared: Arc<Shared>,
+    personal: Option<personal::Personal>,
     computer_id: String,
     rgba: bool,
     events: Arc<dyn ScreenEvents>,
@@ -84,6 +87,8 @@ impl Inner {
         }
     }
     fn send(&self, command: ScreenCommand) {
+        if self.personal.as_ref().is_some_and(|peer| !peer.enabled.load(Ordering::Acquire)
+            || !peer.allowed.load(Ordering::Acquire) || !peer.current(&self.shared)) { return; }
         if let Some(tx) = self.commands.lock().unwrap().as_ref() {
             let _ = tx.try_send(command);
         }
@@ -111,10 +116,21 @@ pub struct LiveScreen {
 }
 
 pub(crate) fn open(shared: &Arc<Shared>, computer_id: String, rgba: bool, events: Arc<dyn ScreenEvents>) -> Result<Arc<LiveScreen>, MobileError> {
+    if computer_id.starts_with("device:") { return Err(MobileError::Configuration); }
+    create(shared, computer_id, rgba, events, None)
+}
+
+pub(crate) fn open_personal(shared: &Arc<Shared>, computer_id: String, events: Arc<dyn ScreenEvents>, output: Arc<dyn VideoOutput>) -> Result<Arc<LiveScreen>, MobileError> {
+    let peer = personal::Personal::new(shared, &computer_id, output)?;
+    create(shared, computer_id, false, events, Some(peer))
+}
+
+fn create(shared: &Arc<Shared>, computer_id: String, rgba: bool, events: Arc<dyn ScreenEvents>, personal: Option<personal::Personal>) -> Result<Arc<LiveScreen>, MobileError> {
     if shared.broker.signed_in_binding().is_none() {
         return Err(MobileError::Failed { reason: "Signed out.".into() });
     }
     let inner = Arc::new(Inner {
+        personal,
         shared: shared.clone(),
         computer_id,
         rgba,
@@ -142,9 +158,16 @@ fn start(inner: &Arc<Inner>, reason: Option<WakeReason>, reopen: bool) {
     let cancel = Cancellation::default();
     std::mem::replace(&mut *inner.cancel.lock().unwrap(), cancel.clone()).cancel();
     *inner.commands.lock().unwrap() = None;
+    if let Some(peer) = &inner.personal {
+        peer.enabled.store(false, Ordering::Release);
+        peer.allowed.store(false, Ordering::Release);
+    }
     inner.set(ScreenState::Opening { stage: String::new() });
     let inner = inner.clone();
     crate::runtime::get().spawn(async move {
+        if inner.personal.is_some() {
+            return personal::stream(inner, run, cancel).await;
+        }
         if let Some(target) = workspace_target(&inner, run, reason, reopen).await {
             stream(&inner, run, target, cancel).await;
         }
@@ -252,6 +275,31 @@ async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) 
 
 #[uniffi::export]
 impl LiveScreen {
+    pub fn displays(&self) -> Vec<String> {
+        self.inner.personal.as_ref().map(|p| p.displays.lock().unwrap().clone()).unwrap_or_default()
+    }
+
+    pub fn select_display(&self, id: String) {
+        let Some(peer) = &self.inner.personal else { return };
+        if self.inner.closed.load(Ordering::Acquire) || !self.displays().contains(&id) { return; }
+        *peer.display.lock().unwrap() = Some(id);
+        start(&self.inner, None, false);
+    }
+
+    pub fn can_control(&self) -> bool {
+        !self.inner.closed.load(Ordering::Acquire) && matches!(self.state(), ScreenState::Live { .. })
+            && self.inner.personal.as_ref().is_none_or(|p| p.allowed.load(Ordering::Acquire) && p.current(&self.inner.shared))
+    }
+
+    pub fn enable_input(&self, enabled: bool) -> bool {
+        if enabled && !self.can_control() { return false; }
+        let Some(peer) = &self.inner.personal else { return true };
+        peer.enabled.store(false, Ordering::Release);
+        let ok = self.inner.commands.lock().unwrap().as_ref().is_some_and(|tx| tx.try_send(ScreenCommand::Control(enabled)).is_ok());
+        peer.enabled.store(ok && enabled, Ordering::Release);
+        ok
+    }
+
     pub fn state(&self) -> ScreenState {
         self.inner.state.lock().unwrap().clone()
     }

@@ -20,6 +20,11 @@ struct HomeView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         Greeting()
+                        if store.directory.personalFailed {
+                            Button("Couldn’t refresh personal computers. Retry") { store.refreshPersonal() }
+                                .font(PO.note).foregroundStyle(PO.muted).padding(.horizontal, 24).frame(minHeight: 44)
+                                .accessibilityIdentifier("retry-computers")
+                        }
                         if store.directory.computers.isEmpty {
                             EmptyHome()
                         } else {
@@ -258,9 +263,11 @@ private struct ComputerTile: View {
         .buttonStyle(TileStyle())
         .accessibilityIdentifier("computer-\(c.id)")
         .contextMenu {
-            Button { store.navigator.startNewChat(c.id, folder: nil) } label: { Label("New Chat", systemImage: "square.and.pencil") }
+            if c.canStartChat {
+                Button { store.navigator.startNewChat(c.id, folder: nil) } label: { Label("New Chat", systemImage: "square.and.pencil") }
+            }
             Button { store.navigator.openComputer(c.id, tab: .files) } label: { Label("Files", systemImage: "folder") }
-            if c.isCloud {
+            if c.hasScreenRoute {
                 Button { store.navigator.openComputer(c.id, tab: .screen) } label: { Label("Screen", systemImage: "display") }
             }
         }
@@ -350,7 +357,7 @@ private struct EmptyHome: View {
                 .accessibilityIdentifier("home-new")
 
                 Button { store.navigator.path.append(.useOwnComputer) } label: {
-                    Text("Your own Mac or PC shows up here once you sign in to PuppyOne on it.")
+                    Text("Sign in to PuppyOne on your Mac or PC and enable computer access.")
                         .font(PO.note)
                         .foregroundStyle(PO.subtle)
                         .multilineTextAlignment(.center)

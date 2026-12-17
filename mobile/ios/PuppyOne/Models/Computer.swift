@@ -63,7 +63,10 @@ struct Computer: Decodable, Identifiable, Hashable {
     // Granted folders use stable IDs; sample folders already have display names.
     var folders: [String]
     var folderLabels: [String: String] = [:]
+    var paused = false
     var isPersonalHost: Bool { !isCloud && id.hasPrefix("device:") }
+    var hasScreenRoute: Bool { isCloud || isPersonalHost }
+    var noPaths: Bool { isPersonalHost && folderLabels.isEmpty }
     var canStartChat: Bool { !isPersonalHost || (status.isUp && !folders.isEmpty) }
     func label(for folder: String) -> String { folderLabels[folder] ?? folder }
     func validFolder(_ id: String?) -> String? {

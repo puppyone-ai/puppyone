@@ -1,5 +1,8 @@
 package ai.puppyone.mobile.ui
 
+import ai.puppyone.mobile.model.listEntries
+import ai.puppyone.mobile.model.readEntry
+
 // A computer's files and saved versions through the shared core, read the way desktop reads them:
 // files live from its Cloud Workspace (opening them may wake it), saved versions from the Control Plane.
 
@@ -154,14 +157,13 @@ fun CoreFilesTab(store: Store, c: Computer) {
     val kids = remember(c.id) { mutableStateMapOf<String, List<FileEntry>>() }
     val opened = remember(c.id) { mutableStateMapOf<String, Boolean>() }
     val scope = rememberCoroutineScope()
-    suspend fun loadKids(path: String) { runCatching { store.core?.listFiles(c.id, path) }.getOrNull()?.let { kids[path] = it } }
+    suspend fun loadKids(path: String) { runCatching { store.listEntries(c.id, path) }.onSuccess { kids[path] = it }.onFailure { error = it.message } }
     suspend fun load() {
-        val core = store.core ?: return
         try {
-            val rows = core.listFiles(c.id, "")
+            val rows = store.listEntries(c.id, "")
             root = rows; error = null
             // The first folder starts open.
-            if (opened.isEmpty()) rows.firstOrNull { it.folder }?.let { opened[it.path] = true }
+            if (!c.personal && opened.isEmpty()) rows.firstOrNull { it.folder }?.let { opened[it.path] = true }
             opened.filterValues { it }.keys.forEach { loadKids(it) }
         } catch (e: Exception) { error = e.text() }
     }
@@ -172,7 +174,8 @@ fun CoreFilesTab(store: Store, c: Computer) {
             state != FilesState.Ready -> OpeningState(store, c.id)
             root != null -> {
                 val rows = root!!
-                if (rows.isEmpty()) Empty(R.drawable.ms_folder_filled, "No files yet", "Files Agents make on ${c.name} show here.")
+                if (rows.isEmpty() && c.personal) Empty(R.drawable.ms_folder_filled, "No folders shared", "Share a folder on ${c.name} to browse files here.")
+                else if (rows.isEmpty()) Empty(R.drawable.ms_folder_filled, "No files yet", "Files Agents make on ${c.name} show here.")
                 rows.forEach { e ->
                     if (e.folder) {
                         val open = opened[e.path] == true
@@ -219,13 +222,14 @@ fun CoreFolderScreen(store: Store, cid: String, path: List<String>) {
     var rows by remember(cid, path) { mutableStateOf<List<FileEntry>?>(null) }
     var error by remember(cid, path) { mutableStateOf<String?>(null) }
     FilesReady(store, cid) {
-        try { rows = store.core?.listFiles(cid, path.joinToString("/")); error = null } catch (e: Exception) { error = e.text() }
+        try { rows = store.listEntries(cid, path.joinToString("/")); error = null } catch (e: Exception) { error = e.text() }
     }
     val state = store.filesState[cid] ?: FilesState.Closed
     Scaffold(
         topBar = { BackBar(store, { TwoLine(path.lastOrNull() ?: "", store.computer(cid)?.name ?: "") }) },
         floatingActionButton = {
-            ExtendedFloatingActionButton(onClick = { store.push(Route.NewChatR(cid, path.joinToString("/"))) },
+            if (path.size == 1 && store.computer(cid)?.personal == true && store.computer(cid)?.canSend(path.first()) == true)
+                ExtendedFloatingActionButton(onClick = { store.push(Route.NewChatR(cid, path.first())) },
                 icon = { Sym(R.drawable.ms_edit_square, tint = MaterialTheme.colorScheme.onPrimaryContainer) }, text = { Text("New chat here") })
         },
     ) { pad ->
@@ -251,13 +255,15 @@ fun CoreFileScreen(store: Store, cid: String, path: List<String>) {
     var content by remember(cid, path) { mutableStateOf<FileContent?>(null) }
     var error by remember(cid, path) { mutableStateOf<String?>(null) }
     FilesReady(store, cid) {
-        try { content = store.core?.readFile(cid, path.joinToString("/")); error = null } catch (e: Exception) { error = e.text() }
+        try { content = store.readEntry(cid, path); error = null } catch (e: Exception) { error = e.text() }
     }
     val state = store.filesState[cid] ?: FilesState.Closed
     val ctx = LocalContext.current
     var menu by remember { mutableStateOf(false) }
     val name = path.lastOrNull() ?: ""
-    val ask = { store.push(Route.NewChatR(cid, path.dropLast(1).joinToString("/"), "看一下 $name：")) }
+    val grant = path.firstOrNull()?.takeIf { store.computer(cid)?.personal == true }
+    val relative = path.drop(if (grant != null) 1 else 0).joinToString("/")
+    val ask = { store.push(Route.NewChatR(cid, grant, "看一下 $relative：")) }
     Scaffold(topBar = {
         BackBar(store, { TwoLine(name, store.computer(cid)?.name ?: "") }) {
             Box {

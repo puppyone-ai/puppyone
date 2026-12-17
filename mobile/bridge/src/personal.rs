@@ -6,10 +6,7 @@ use po_client::features::session_ports::remote_host::LazyRemoteAgentSessionPort;
 use po_contracts::agent::contract::session_port::AgentSessionPort;
 use po_workspace::cloud::auth::model::Binding;
 use po_workspace::workspace::Workspace;
-use po_workspace::workspace::hosts::{
-    device,
-    remote::{Device, Hosts},
-};
+use po_workspace::workspace::hosts::{device, protocol::Capability, remote::Hosts};
 
 use crate::{
     ChatEvents, FileContent, FileEntry, LiveChat, MobileError, SessionInfo, Shared, blocking, chat,
@@ -21,6 +18,9 @@ pub struct PersonalComputerInfo {
     pub id: String,
     pub name: String,
     pub online: bool,
+    pub paused: bool,
+    pub platform: String,
+    pub last_seen_at: Option<String>,
     pub folders: Vec<SharedFolderInfo>,
 }
 
@@ -59,35 +59,93 @@ pub(crate) async fn catalog(shared: Arc<Shared>) -> Result<Vec<PersonalComputerI
         .hosts;
     // UniFFI's executor need not have a Tokio runtime.
     let pool = hosts.clone();
-    let devices = crate::runtime::get()
-        .spawn(async move { pool.catalog().await })
-        .await
-        .map_err(|_| unavailable())?
-        .map_err(|_| unavailable())?;
-    if shared.broker.signed_in_binding().as_ref() != Some(&account) {
+    let revision = shared.places.lock().unwrap().peers.begin();
+    if let Some(revision) = revision {
+        loop {
+            let pool = pool.clone();
+            let result = crate::runtime::get()
+                .spawn(async move { pool.catalog().await })
+                .await
+                .ok()
+                .and_then(Result::ok);
+            let again = {
+                let mut state = shared.places.lock().unwrap();
+                if shared.broker.signed_in_binding().as_ref() != Some(&account) {
+                    return Err(unavailable());
+                }
+                state
+                    .peers
+                    .finish(revision, result)
+                    .ok_or_else(unavailable)?
+            };
+            shared.events.changed(crate::Change::Computers);
+            if !again {
+                break;
+            }
+        }
+    }
+    let state = shared.places.lock().unwrap();
+    if state.peers.failed {
         return Err(unavailable());
     }
-    Ok(devices
-        .iter()
-        .filter_map(|device| computer(&shared, &account, &hosts, device))
-        .collect())
+    Ok(project(&shared, &account, &hosts, &state))
+}
+
+pub(crate) fn refresh(shared: &Arc<Shared>) {
+    let s = shared.clone();
+    crate::runtime::get().spawn(async move {
+        let _ = catalog(s).await;
+    });
+}
+
+#[derive(uniffi::Record)]
+pub struct MachineSnapshot {
+    pub cloud: Vec<crate::ComputerInfo>,
+    pub personal: Vec<PersonalComputerInfo>,
+    pub personal_failed: bool,
+    pub personal_loaded: bool,
+}
+
+pub(crate) fn snapshot(shared: &Arc<Shared>) -> MachineSnapshot {
+    let binding = shared.broker.signed_in_binding();
+    let access = shared.agents.current_access();
+    let state = shared.places.lock().unwrap();
+    let personal = match (binding, access) {
+        (Some(account), Some(access)) => project(shared, &account, &access.hosts, &state),
+        _ => vec![],
+    };
+    MachineSnapshot {
+        cloud: state.computers.clone(),
+        personal,
+        personal_failed: state.peers.failed,
+        personal_loaded: state.peers.loaded,
+    }
+}
+
+fn project(
+    shared: &Arc<Shared>,
+    account: &Binding,
+    hosts: &Arc<Hosts>,
+    state: &places::State,
+) -> Vec<PersonalComputerInfo> {
+    state
+        .peers
+        .peers()
+        .map(|view| computer(shared, account, hosts, view, state.peers.failed))
+        .collect()
 }
 
 fn computer(
     shared: &Arc<Shared>,
     account: &Binding,
     hosts: &Arc<Hosts>,
-    device: &Device,
-) -> Option<PersonalComputerInfo> {
-    if device.managed_by.is_some() {
-        return None;
-    }
-    let mut ids = std::collections::HashSet::new();
+    view: po_workspace::workspace::machine::PeerView<'_>,
+    stale: bool,
+) -> PersonalComputerInfo {
+    let device = view.device;
+    let online = view.reachable() && !stale;
     let mut folders = Vec::new();
-    for f in device.shared_paths() {
-        if !ids.insert(&f.id) {
-            return None;
-        }
+    for f in view.paths {
         folders.push(SharedFolderInfo {
             id: f.id.clone(),
             label: device.path_label(f),
@@ -104,20 +162,38 @@ fn computer(
             }),
         });
     }
-    (!folders.is_empty()).then(|| PersonalComputerInfo {
+    PersonalComputerInfo {
         id: format!("device:{}", device.id),
         name: device.name.clone(),
-        online: device.online,
+        online,
+        paused: device.paused(),
+        platform: device.platform.clone(),
+        last_seen_at: device.last_seen_at.clone(),
         folders,
-    })
+    }
 }
 
 impl SharedFolder {
     fn current(&self) -> Result<Arc<Shared>, MobileError> {
-        self.owner
+        let shared = self
+            .owner
             .upgrade()
             .filter(|s| s.broker.signed_in_binding().as_ref() == Some(&self.account))
-            .ok_or_else(unavailable)
+            .ok_or_else(unavailable)?;
+        let need = if self.agent {
+            Capability::Agent
+        } else {
+            Capability::Read
+        };
+        shared
+            .places
+            .lock()
+            .unwrap()
+            .peers
+            .peer(&self.device)
+            .and_then(|v| v.path(&self.folder, need))
+            .ok_or_else(unavailable)?;
+        Ok(shared)
     }
 
     fn port(&self) -> Result<Arc<LazyRemoteAgentSessionPort>, MobileError> {

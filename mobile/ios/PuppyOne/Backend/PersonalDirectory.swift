@@ -4,51 +4,25 @@ import Foundation
 @MainActor
 final class PersonalDirectory {
     private var devices: [PersonalComputerInfo] = []
-    private var generation = 0
-    private var loading = false
-    private var again = false
-    private var account: String?
+    func apply(_ snapshot: MachineSnapshot) {
+        devices = snapshot.personal
+    }
 
     var computers: [Computer] {
         devices.map { device in
-            var computer = Computer(id: device.id, name: device.name, shape: "macbook", color: "#667780",
+            let shape = ["windows", "win32"].contains(device.platform) ? "thinkpad" : "macbook"
+            var computer = Computer(id: device.id, name: device.name, shape: shape, color: "#667780",
                                     kind: "local", status: device.online ? .online : .offline,
+                                    hw: device.platform, seen: device.lastSeenAt.flatMap(Chat.parseDate).map(Chat.compactTime),
                                     folders: device.folders.filter(\.agent).map(\.id))
+            computer.paused = device.paused
             computer.folderLabels = Dictionary(uniqueKeysWithValues: device.folders.map { ($0.id, $0.label) })
             return computer
         }
     }
 
     func reset() {
-        generation += 1
         devices = []
-        account = nil
-        loading = false
-        again = false
-    }
-
-    func refresh(_ core: Mobile, publish: @escaping @MainActor () -> Void) {
-        guard core.account().state == .signedIn else { return }
-        if account != core.account().email { reset() }
-        account = core.account().email
-        if loading {
-            again = true
-            return
-        }
-        loading = true
-        let token = generation
-        Task {
-            repeat {
-                again = false
-                let result = try? await core.personalComputers()
-                guard token == generation else { return }
-                if let result, core.account().state == .signedIn, core.account().email == account {
-                    devices = result
-                    publish()
-                }
-            } while again
-            loading = false
-        }
     }
 
     func folder(_ cid: String, _ id: String?, agent: Bool = false) throws -> SharedFolder {

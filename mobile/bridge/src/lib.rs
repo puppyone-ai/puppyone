@@ -42,9 +42,9 @@ pub use markdown::{
     MdAlign, MdBlockInfo, MdCellInfo, MdFileKind, MdSpanInfo, MdSpanKind, MdTableRowInfo,
     parse_markdown,
 };
-pub use personal::{PersonalComputerInfo, SharedFolder, SharedFolderInfo};
+pub use personal::{MachineSnapshot, PersonalComputerInfo, SharedFolder, SharedFolderInfo};
 pub use places::{ComputerKind, ComputerInfo, ComputeStatus, LoadState, SessionActivity, SessionInfo, SpaceInfo};
-pub use screen::{LiveScreen, ScreenEvents, ScreenImage, ScreenState};
+pub use screen::{LiveScreen, ScreenEvents, ScreenImage, ScreenState, VideoOutput, VideoSize};
 
 uniffi::setup_scaffolding!();
 
@@ -179,6 +179,7 @@ impl Mobile {
     /// Reloads the account's Spaces and computers.
     pub fn refresh(&self) {
         places::refresh(&self.shared);
+        personal::refresh(&self.shared);
     }
     pub fn load_state(&self) -> LoadState {
         self.shared.places.lock().unwrap().load.clone()
@@ -186,6 +187,10 @@ impl Mobile {
     pub fn spaces(&self) -> Vec<SpaceInfo> {
         self.shared.places.lock().unwrap().spaces.clone()
     }
+    pub fn machine_snapshot(&self) -> MachineSnapshot {
+        personal::snapshot(&self.shared)
+    }
+    pub fn refresh_personal(&self) { personal::refresh(&self.shared); }
     pub async fn personal_computers(&self) -> Result<Vec<PersonalComputerInfo>, MobileError> {
         personal::catalog(self.shared.clone()).await
     }
@@ -278,6 +283,10 @@ impl Mobile {
 
     /// Opens the computer's live screen (opening its files first, as
     /// desktop does). `rgba`: hand pictures over as RGBA instead of BGRA.
+    pub fn open_personal_screen(&self, computer_id: String, events: Arc<dyn ScreenEvents>, output: Arc<dyn VideoOutput>) -> Result<Arc<LiveScreen>, MobileError> {
+        screen::open_personal(&self.shared, computer_id, events, output)
+    }
+
     pub fn open_screen(
         &self,
         computer_id: String,

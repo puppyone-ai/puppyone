@@ -46,7 +46,10 @@ final class Navigator {
     /// The folder each computer's Files tab is in, so it is still there after a chat or another tab.
     var filesPath: [String: [String]] = [:]
     var islandExpanded = false
-    var tookOver: Set<String> = []
+    @ObservationIgnored var releaseInput: ((String) -> Void)?
+    var tookOver: Set<String> = [] {
+        didSet { for id in oldValue.subtracting(tookOver) { releaseInput?(id) } }
+    }
     /// Whether this launch already went back to where the person left off (`AppStore.restorePlace`).
     @ObservationIgnored var restoredPlace = false
 
@@ -95,6 +98,27 @@ final class Navigator {
 
     func removeChatRoutes(_ chatId: String) {
         path.removeAll { $0 == .chat(chatId) }
+    }
+
+    func revokeFolders(on computer: Computer, paths: Set<String>, agents: Set<String>) {
+        let cid = computer.id
+        if let folder = filesPath[cid]?.first, paths.contains(folder) { filesPath[cid] = [] }
+        if let selected = computer.validFolder(chatFolder[cid]), agents.contains(selected) {
+            drafts[cid]?.chat = ""
+            // Retain the invalid selection until the person explicitly picks a new grant.
+            chatFolder[cid] = selected
+        }
+        if let place = newChatPlace, place.cid == cid, let folder = place.folder, agents.contains(folder) {
+            showNewChat = false
+            clearNewChatDraft()
+        }
+        path.removeAll { route in
+            switch route {
+            case .folder(let id, let parts), .file(let id, let parts):
+                return id == cid && parts.first.map(paths.contains) == true
+            default: return false
+            }
+        }
     }
 
     func removeComputerRoutes(_ cid: String) {

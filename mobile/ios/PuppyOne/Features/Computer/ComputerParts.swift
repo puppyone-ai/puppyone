@@ -29,8 +29,8 @@ extension ComputerTab {
         }
     }
 
-    /// Phones see cloud computers' screens only, so your own computer is its chats and files.
-    static func tabs(for c: Computer) -> [ComputerTab] { c.isCloud ? allCases : [.chats, .files] }
+    /// Screen access belongs to the machine, not its shared paths.
+    static func tabs(for c: Computer) -> [ComputerTab] { c.hasScreenRoute ? allCases : [.chats, .files] }
 }
 
 /// The title: this computer, its name with ⌄ (tap: the other computers above the page) and, when it is asleep,
@@ -195,7 +195,10 @@ struct ComputerChatList: View {
             PersonalChatsButton(computer: c, folder: folder).id(folder)
         }
         if chats.isEmpty {
-            if c.canSend(in: folder) { ComputerGreeting(c: c, suggest: suggest) }
+            if c.isPersonalHost && !c.canStartChat {
+                Notice(title: c.paused ? "Access paused" : c.status == .offline ? "Computer offline" : "No Agent access",
+                       text: c.status.isUp ? "Allow Agents in a shared folder on \(c.name). Screen sharing is separate." : nil)
+            } else if c.canSend(in: folder) { ComputerGreeting(c: c, suggest: suggest) }
         } else {
             VStack(alignment: .leading, spacing: 0) {
                 LazyVStack(spacing: 0) {

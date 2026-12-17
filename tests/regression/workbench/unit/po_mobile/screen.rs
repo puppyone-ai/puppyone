@@ -50,6 +50,7 @@ fn make_screen(
     let events = RecordingScreenEvents::new();
     let (tx, rx) = async_channel::bounded::<ScreenCommand>(64);
     let inner = Arc::new(Inner {
+        personal: None,
         shared,
         computer_id: "comp-1".into(),
         rgba,
