@@ -205,6 +205,11 @@ impl AgentSidebar {
                 }
                 MachineRoute::Relay(dev) => {
                     let Some(catalog) = catalog else { continue };
+                    // Keep the current destination visible until the user leaves it.
+                    // Hiding a shortcut must not interrupt a live chat or screen.
+                    if catalog.sidebar_hidden(&dev.id) && s.active_machine() != machine {
+                        continue;
+                    }
                     let dev_id = dev.id.to_ascii_lowercase();
                     let online = catalog.reachable(dev, cx);
                     let muted = feed.is_some_and(|f| f.is_device_muted(&dev_id));

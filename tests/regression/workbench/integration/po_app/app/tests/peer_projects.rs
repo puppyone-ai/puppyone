@@ -260,7 +260,7 @@ fn check(here: usize, discovery: bool, cx: &mut TestAppContext) {
     cx.update(|_, cx| {
         crate::features::hosts::global(cx).update(cx, |c, cx| {
             c.install(hosts.clone(), parse_catalog(&fleet.catalog).unwrap(), cx);
-            c.install_fixture(&fleet.catalog, DEVICES[here]);
+            c.install_fixture(&fleet.catalog, DEVICES[here], cx);
         })
     });
     cx.run_until_parked();
@@ -318,13 +318,46 @@ fn check(here: usize, discovery: bool, cx: &mut TestAppContext) {
         let update = |cx: &mut VisualTestContext, data: &Value| {
             cx.update(|_, cx| {
                 crate::features::hosts::global(cx).update(cx, |c, cx| {
-                    c.install_fixture(data, DEVICES[here]);
+                    c.install_fixture(data, DEVICES[here], cx);
                     cx.notify();
                 });
             });
             cx.run_until_parked();
             draw(cx);
         };
+        // Visibility belongs to this sidebar, independent of grants and platform.
+        let mut linux = fleet.catalog.clone();
+        linux["devices"][2]["platform"] = json!("linux");
+        update(cx, &linux);
+        for remote in [1, 2] {
+            for hidden in [true, false] {
+                cx.update(|_, cx| {
+                    crate::features::hosts::global(cx).update(cx, |c, cx| {
+                        c.set_sidebar_hidden(DEVICES[here], true, cx);
+                        assert!(!c.sidebar_hidden(DEVICES[here]));
+                        c.set_sidebar_hidden(DEVICES[remote], hidden, cx);
+                        assert_eq!(c.sidebar_hidden(DEVICES[remote]), hidden);
+                        assert_eq!(c.others().count(), 2);
+                        assert!(
+                            c.other_device(DEVICES[remote])
+                                .unwrap()
+                                .shared_paths()
+                                .any(|f| f.agent())
+                        );
+                    });
+                });
+                cx.run_until_parked();
+                draw(cx);
+                assert_eq!(cx.debug_bounds(TILE[remote]).is_none(), hidden);
+                update(cx, &linux);
+                assert_eq!(cx.debug_bounds(TILE[remote]).is_none(), hidden);
+                if hidden {
+                    click(cx, "agent-sidebar-grid-add");
+                    click(cx, "agent-sidebar-restore-computer");
+                    assert!(cx.debug_bounds(TILE[remote]).is_some());
+                }
+            }
+        }
         let mut no_paths = fleet.catalog.clone();
         no_paths["devices"][1]["folders"] = json!([]);
         no_paths["devices"][1]["name"] = json!("Studio");
@@ -705,7 +738,7 @@ fn check(here: usize, discovery: bool, cx: &mut TestAppContext) {
                 .remove(0);
             cx.update(|_, cx| {
                 crate::features::hosts::global(cx).update(cx, |c, cx| {
-                    c.install_fixture(&reduced, DEVICES[here]);
+                    c.install_fixture(&reduced, DEVICES[here], cx);
                     cx.notify();
                 });
             });

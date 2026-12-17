@@ -842,7 +842,7 @@ impl Shell {
                 crate::features::cloud::account::install_fixture(broker, browser, cx);
                 crate::features::hosts::global(cx).update(cx, |h, cx| {
                     h.ensure(true, false, false, cx);
-                    h.install_fixture(&catalog, "11111111-1111-4111-8111-111111111111");
+                    h.install_fixture(&catalog, "11111111-1111-4111-8111-111111111111", cx);
                     cx.notify();
                 });
             }
@@ -894,7 +894,7 @@ impl Shell {
                         "state": "active", "folders": []},
                 ]});
                 crate::features::hosts::global(cx).update(cx, |h, cx| {
-                    h.install_fixture(&catalog, THIS);
+                    h.install_fixture(&catalog, THIS, cx);
                     cx.notify();
                 });
                 // This computer's own folders, three of them shared.

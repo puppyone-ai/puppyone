@@ -174,6 +174,7 @@ const STATUS_MARK: f32 = 16.;
 /// What a card's, Space's, or Computer's menu acts on.
 #[derive(Clone, Debug, PartialEq)]
 enum MenuTarget {
+    AddComputer,
     Card(String),
     Space(String),
     LocalMachine,
@@ -1204,6 +1205,63 @@ impl AgentSidebar {
             .variant(MenuVariant::SidebarAction)
             .w(px(204.));
         match &open.target {
+            MenuTarget::AddComputer => {
+                let cloud = this.clone();
+                let settings = this.clone();
+                menu = menu
+                    .item(
+                        MenuItem::new(tr("puppytwo.place.newCloudMachine"))
+                            .selector("agent-sidebar-add-cloud")
+                            .icon("plus")
+                            .on_click(move |_, cx| {
+                                let _ = cloud.update(cx, |s, cx| {
+                                    s.menu = None;
+                                    cx.emit(AgentSidebarEvent::NewCloudMachine);
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                    .item(
+                        MenuItem::new(tr("hosts.settings.add"))
+                            .selector("agent-sidebar-add-personal")
+                            .icon("monitor")
+                            .on_click(move |_, cx| {
+                                let _ = settings.update(cx, |s, cx| {
+                                    s.menu = None;
+                                    cx.emit(AgentSidebarEvent::OpenSettings(Page::OtherComputers));
+                                    cx.notify();
+                                });
+                            }),
+                    );
+                if let Some(catalog) = crate::features::hosts::current(cx) {
+                    for peer in catalog.others().filter(|d| catalog.sidebar_hidden(&d.id)) {
+                        let id = peer.id.clone();
+                        let sidebar = this.clone();
+                        let label = crate::localization::tf(
+                            "hosts.settings.showNamed",
+                            &[(
+                                "host",
+                                crate::localization::bidi_isolate(&catalog.device_label(peer))
+                                    .into(),
+                            )],
+                        );
+                        menu = menu.item(
+                            MenuItem::new(label)
+                                .icon("eye")
+                                .selector("agent-sidebar-restore-computer")
+                                .on_click(move |_, cx| {
+                                    let _ = sidebar.update(cx, |s, cx| {
+                                        s.menu = None;
+                                        crate::features::hosts::global(cx).update(cx, |c, cx| {
+                                            c.set_sidebar_hidden(&id, false, cx)
+                                        });
+                                        s.mark_dirty(cx);
+                                    });
+                                }),
+                        );
+                    }
+                }
+            }
             MenuTarget::Card(id) => {
                 let card = s.library().card(id)?;
                 let card_machine = card.machine.clone();
@@ -1528,6 +1586,26 @@ impl AgentSidebar {
                                 s.mark_dirty(cx);
                             });
                         }),
+                );
+                let hide_id = device_id.clone();
+                let sidebar = this.clone();
+                let hidden = crate::features::hosts::current(cx)?.sidebar_hidden(device_id);
+                menu = menu.item(
+                    MenuItem::new(tr(if hidden {
+                        "hosts.settings.show"
+                    } else {
+                        "hosts.settings.hide"
+                    }))
+                    .selector("agent-sidebar-hide-computer")
+                    .icon(if hidden { "eye" } else { "eye-off" })
+                    .on_click(move |_, cx| {
+                        let _ = sidebar.update(cx, |s, cx| {
+                            s.menu = None;
+                            crate::features::hosts::global(cx)
+                                .update(cx, |c, cx| c.set_sidebar_hidden(&hide_id, !hidden, cx));
+                            s.mark_dirty(cx);
+                        });
+                    }),
                 );
             }
             MenuTarget::CloudMachine(project_id) => {

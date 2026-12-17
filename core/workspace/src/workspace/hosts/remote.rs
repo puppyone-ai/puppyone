@@ -64,6 +64,9 @@ pub struct Device {
     /// Provider association, never an authorization decision.
     #[serde(default)]
     pub managed_by: Option<String>,
+    /// Absent on servers that cannot synchronize the inbound pause setting.
+    #[serde(default)]
+    pub inbound_paused: Option<bool>,
     /// "active" or "paused".
     #[serde(default)]
     pub state: String,
@@ -258,7 +261,7 @@ pub trait Cloud: Send + Sync {
     fn catalog(&self) -> Result<Value, HostError>;
     /// `POST /hosts/devices/{device}/ssh-certificate`.
     fn certificate(&self, device: &str, public_key: &str) -> Result<Value, HostError>;
-    /// `DELETE /hosts/devices/{device}`: one of the owner's computers, removed.
+    /// Signed revocation only. An earlier server may purge history on DELETE.
     fn revoke(&self, device: &str) -> Result<Value, HostError>;
     /// The origin a tunnel uses when the certificate names no gateway.
     fn origin(&self) -> url::Url;
@@ -304,6 +307,49 @@ pub struct BrokerCloud {
     pub binding: Binding,
     pub cancel: Cancellation,
 }
+impl BrokerCloud {
+    /// Sign the action and target together. Never fall back to legacy DELETE
+    /// on an older server, where it could also purge the computer's history.
+    fn access(&self, device: &str, action: &str) -> Result<Value, HostError> {
+        if !uuid(device) {
+            return Err(HostError::new("invalid_request"));
+        }
+        let headers = super::status_client::caller_headers_for_account(
+            &self.broker,
+            &self.binding,
+            &format!("{action}-access"),
+            device,
+            &self.cancel,
+        )
+        .map_err(|e| auth_failure(&e))?;
+        let request = ApiRequest {
+            idempotency_key: None,
+            method: reqwest::Method::POST,
+            path: format!("/hosts/devices/{device}/access/{action}"),
+            query: vec![],
+            body: None,
+        };
+        let result = self.broker.request_scoped_with_headers(
+            &self.binding,
+            &request,
+            &headers,
+            &self.cancel,
+        );
+        if let Err(ref error) = result {
+            super::status_client::note_signed_refusal(&self.binding, &headers, error);
+        }
+        result.map_err(|e| auth_failure(&e))
+    }
+
+    pub fn report_pause(&self, device: &str, paused: bool) -> Result<(), HostError> {
+        let result = self.access(device, if paused { "pause" } else { "resume" })?;
+        if result["paused"] != paused {
+            return Err(HostError::new("invalid_response"));
+        }
+        Ok(())
+    }
+}
+
 impl Cloud for BrokerCloud {
     fn catalog(&self) -> Result<Value, HostError> {
         let request = ApiRequest {
@@ -348,24 +394,16 @@ impl Cloud for BrokerCloud {
             &self.cancel,
         );
         if let Err(ref err) = result {
-            super::status_client::note_caller_refusal(&self.binding, err);
+            super::status_client::note_signed_refusal(&self.binding, &headers, err);
         }
         result.map_err(|e| auth_failure(&e))
     }
     fn revoke(&self, device: &str) -> Result<Value, HostError> {
-        if !uuid(device) {
-            return Err(HostError::new("invalid_request"));
+        let result = self.access(device, "revoke")?;
+        if result["revoked"].as_bool().is_none() {
+            return Err(HostError::new("invalid_response"));
         }
-        let request = ApiRequest {
-            idempotency_key: None,
-            method: reqwest::Method::DELETE,
-            path: format!("/hosts/devices/{device}"),
-            query: vec![],
-            body: None,
-        };
-        self.broker
-            .request_scoped(&self.binding, &request, &self.cancel)
-            .map_err(|e| auth_failure(&e))
+        Ok(result)
     }
     fn origin(&self) -> url::Url {
         let api = url::Url::parse(self.binding.environment.api()).expect("validated API");
@@ -389,7 +427,7 @@ impl Cloud for BrokerCloud {
             self.broker
                 .host_tunnel_with_headers(&self.binding, url, &headers, &self.cancel);
         if let Err(ref err) = result {
-            super::status_client::note_caller_refusal(&self.binding, err);
+            super::status_client::note_signed_refusal(&self.binding, &headers, err);
         }
         result
             .map(|socket| Box::new(socket) as Box<dyn Socket>)

@@ -2432,6 +2432,7 @@ impl Shell {
             // no longer has this peer, an earlier network error cannot keep
             // the window bound to it.
             if catalog.is_some()
+                || crate::features::hosts::read(cx).is_some_and(|c| c.reauth)
                 || !crate::features::flags::host_devices_enabled(&self.prefs.store, cx)
             {
                 self.show_remote_machine(&device_id, window, cx);

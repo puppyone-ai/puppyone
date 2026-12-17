@@ -744,6 +744,26 @@ impl HostLink {
                 self.refresh(cx);
             }
             "revoked" => {
+                // A delayed Host event for an earlier alias/login must not
+                // clear the new account. Confirm retirement with the broker.
+                let Some((_, binding)) = crate::features::cloud::account::broker_and_binding(cx)
+                else {
+                    return;
+                };
+                if data["accountId"].as_str() != Some(binding.user.as_str())
+                    || !self
+                        .local_machine(Some(&binding))
+                        .current
+                        .as_ref()
+                        .is_some_and(|id| data["deviceId"].as_str() == Some(id.as_str()))
+                {
+                    return;
+                }
+                super::global(cx).update(cx, |catalog, cx| {
+                    catalog.epoch += 1;
+                    catalog.reading = false;
+                    catalog.ensure(true, true, true, cx);
+                });
                 for root in data["roots"].as_array().into_iter().flatten() {
                     if let Some(root) = root.as_str() {
                         self.marks.push((PathBuf::from(root), None));
@@ -1359,7 +1379,10 @@ impl HostLink {
             return;
         }
         self.call("setPaused", json!({"paused": paused}), cx, |s, _, cx| {
-            s.refresh(cx)
+            s.refresh_then(cx, |cx| {
+                // Read the link after this update releases its GPUI borrow.
+                cx.defer(|cx| super::refresh_catalog(true, true, cx));
+            })
         });
     }
 }

@@ -201,6 +201,7 @@ impl SettingsWorkspaceSurface {
                     .children(error),
             )
             .children(credits)
+            .children(self.device_security(t, cx))
             .into_any_element()
     }
     /// `AccountAICredits`: the available balance and the top-up packs.
