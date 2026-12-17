@@ -154,6 +154,19 @@ fn concurrent_starts_choose_one_identity_and_never_overwrite_invalid_state() {
 }
 
 #[test]
+fn ios_new_profiles_use_application_support_without_replacing_a_legacy_identity() {
+    let container = tempfile::tempdir().unwrap();
+    let home = container.path();
+    let support = home.join("Library/Application Support/PuppyOne");
+    assert_eq!(ios_data_dir(home), support);
+    assert!(!support.exists());
+    let legacy = home.join(".puppyone-gpui");
+    std::fs::create_dir(&legacy).unwrap();
+    assert_eq!(ios_data_dir(home), legacy);
+    assert_eq!(isolated_host_root(ios_data_dir(home), &legacy), legacy.join("isolated-host"));
+}
+
+#[test]
 fn isolation_and_ipc_identity_do_not_create_a_second_personal_profile() {
     let dir = tempfile::tempdir().unwrap();
     let personal = dir.path().join("personal");

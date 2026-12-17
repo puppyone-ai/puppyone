@@ -2,6 +2,7 @@
 //!
 //! Directory layout per OS:
 //! - macOS: `~/Library/Application Support/PuppyOne GPUI` (unchanged for upgrade compatibility)
+//! - iOS: the app container's `Library/Application Support/PuppyOne` (keep existing profiles)
 //! - Windows: `%LOCALAPPDATA%\PuppyOne GPUI` (Electron user data in `%APPDATA%`)
 //! - Linux: `$XDG_DATA_HOME/puppyone-gpui` / `$XDG_CONFIG_HOME/puppyone-gpui` / `$XDG_CACHE_HOME/puppyone-gpui`
 //!
@@ -23,6 +24,12 @@ mod imp {
     use super::Channel;
     use std::path::{Path, PathBuf};
 
+    #[cfg(target_os = "ios")]
+    pub(super) fn data_dir() -> PathBuf {
+        static PROFILE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+        PROFILE.get_or_init(|| super::ios_data_dir(&super::home_dir())).clone()
+    }
+    #[cfg(not(target_os = "ios"))]
     pub(super) fn data_dir() -> PathBuf {
         super::home_dir().join(".puppyone-gpui")
     }
@@ -40,6 +47,20 @@ mod imp {
     }
     pub(super) fn electron_user_data(channel: Channel) -> Option<PathBuf> {
         Some(electron_user_data_under(&super::home_dir(), channel))
+    }
+}
+
+/// New iOS profiles belong in Library, not directly in the sandbox root. Never
+/// abandon a previous registration or tombstone if the old profile is locked.
+/// An environment override would also change the saved sign-in's Keychain key.
+#[cfg(any(target_os = "ios", test))]
+fn ios_data_dir(home: &Path) -> PathBuf {
+    let legacy = home.join(".puppyone-gpui");
+    match std::fs::symlink_metadata(&legacy) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            home.join("Library/Application Support/PuppyOne")
+        }
+        _ => legacy,
     }
 }
 

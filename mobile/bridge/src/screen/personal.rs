@@ -104,6 +104,29 @@ impl H264Decoder for Video {
     }
 }
 
+pub(super) fn connection_failure(error: ScreenFailure) -> ScreenState {
+    use po_workspace::cloud::auth::Error;
+    use po_workspace::workspace::hosts::status_client::removal_code;
+    use ScreenFailure::*;
+    let message = match error {
+        Disabled => return ScreenState::Off,
+        NoDesktop => return ScreenState::NoDesktop { pending: false },
+        Caller(e) | Signaling(e) if removal_code(&e).is_some() =>
+            "Access from this device was revoked. Sign in again.",
+        Caller(Error::SecureStorage) =>
+            "Could not verify this device's local identity. Unlock it and retry.",
+        Caller(Error::Expired | Error::InvalidCredentials | Error::SessionChanged)
+        | Signaling(Error::Expired | Error::InvalidCredentials | Error::SessionChanged) =>
+            "This device's sign-in is no longer valid. Sign in again.",
+        Caller(_) => "This device could not register for computer access. Check the connection and retry.",
+        Signaling(_) => "Could not reach the screen relay. Check the connection and retry.",
+        Offline => "The other computer did not respond to the screen request.",
+        Busy => "Screen busy. Close any other viewer and retry.",
+        _ => "Could not connect to this display.",
+    };
+    ScreenState::Failed { message: message.into() }
+}
+
 pub(super) async fn stream(inner: Arc<Inner>, run: u64, cancel: Cancellation) {
     let Some(peer) = &inner.personal else { return };
     if !peer.current(&inner.shared) {
@@ -122,21 +145,7 @@ pub(super) async fn stream(inner: Arc<Inner>, run: u64, cancel: Cancellation) {
     }
     let session = match session {
         Ok(s) => s,
-        Err(ScreenFailure::Disabled) => return inner.set(ScreenState::Off),
-        Err(ScreenFailure::NoDesktop) => {
-            return inner.set(ScreenState::NoDesktop { pending: false });
-        }
-        Err(ScreenFailure::Offline) => return inner.set(ScreenState::Unavailable),
-        Err(ScreenFailure::Busy) => {
-            return inner.set(ScreenState::Failed {
-                message: "Screen busy.".into(),
-            });
-        }
-        Err(_) => {
-            return inner.set(ScreenState::Failed {
-                message: "Could not connect to this display.".into(),
-            });
-        }
+        Err(error) => return inner.set(connection_failure(error)),
     };
     let (
         ConnectedScreen::WebRtc {

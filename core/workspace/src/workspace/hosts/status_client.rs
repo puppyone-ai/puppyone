@@ -148,7 +148,7 @@ pub fn caller_headers_for_account(
             .caller_proof_headers(&owner, scope, target)
             .map_err(|_| AuthError::Unavailable);
     }
-    let refused: std::cell::RefCell<Option<AuthError>> = std::cell::RefCell::new(None);
+    let mut refused = None;
     let owner = identity.register_for(&binding.user, false, |public_key| {
         let name = crate::platform::environment::hostname();
         let request = ApiRequest {
@@ -165,30 +165,30 @@ pub fn caller_headers_for_account(
         let body = broker
             .request_scoped(binding, &request, cancel)
             .map_err(|e| {
-                let text = format!("{e:?}");
-                *refused.borrow_mut() = Some(e);
-                text
+                refused = Some(e);
+                "Caller registration failed".to_owned()
             })?;
         body["device_id"]
             .as_str()
+            .filter(|id| id.len() == 36 && uuid::Uuid::parse_str(id).is_ok())
             .map(str::to_owned)
-            .ok_or_else(|| "missing device_id".to_owned())
+            .ok_or_else(|| {
+                refused = Some(AuthError::InvalidResponse);
+                "Invalid device registration".to_owned()
+            })
     });
     let owner: Owner = match owner {
         Ok(owner) => owner,
         Err(_) => {
-            let error = refused.into_inner().unwrap_or(AuthError::Unavailable);
+            // A local identity error is not network loss. Repeating the request cannot repair it.
+            let error = refused.unwrap_or(AuthError::SecureStorage);
             note_caller_refusal(binding, &error);
-            return Err(if removal_code(&error).is_some() {
-                error
-            } else {
-                AuthError::Unavailable
-            });
+            return Err(error);
         }
     };
     identity
         .caller_proof_headers(&owner, scope, target)
-        .map_err(|_| AuthError::Unavailable)
+        .map_err(|_| AuthError::SecureStorage)
 }
 
 /// `device_revoked` / `session_revoked`, when the Cloud refused for one of them.

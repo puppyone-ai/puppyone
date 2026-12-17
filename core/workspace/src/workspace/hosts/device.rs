@@ -119,6 +119,14 @@ pub fn open(
     hosts: Arc<Hosts>,
     opened: Opened,
 ) -> Result<(Arc<Workspace>, Vec<crate::model::Node>)> {
+    let workspace = workspace(hosts, opened)?;
+    let root = workspace.list(Path::new(""))?;
+    Ok((workspace, root))
+}
+
+/// Bind the same authorized provider without a redundant root listing. The first
+/// real operation still passes through the Host's per-folder permission checks.
+pub fn workspace(hosts: Arc<Hosts>, opened: Opened) -> Result<Arc<Workspace>> {
     let writable = opened.writable;
     let descriptor = Descriptor {
         storage: storage(&opened.api, &opened.account, &opened.device, &opened.folder)?,
@@ -154,9 +162,7 @@ pub fn open(
         hub: Arc::default(),
         availability: Arc::new(Mutex::new(Availability::Online)),
     });
-    let workspace = Workspace::from_provider(provider)?;
-    let root = workspace.list(Path::new(""))?;
-    Ok((workspace, root))
+    Workspace::from_provider(provider)
 }
 
 fn wire(path: &RelativePath) -> Result<String> {
@@ -221,6 +227,12 @@ impl FileVersion {
 
 impl DeviceFolder {
     fn error(&self, error: HostError) -> Error {
+        match error.code.as_str() {
+            "caller_identity" => return Error::new(ErrorKind::PermissionDenied, "Could not verify this device's local identity. Unlock it and retry."),
+            "caller_session" => return Error::new(ErrorKind::PermissionDenied, "This device's sign-in is no longer valid. Sign in again."),
+            "caller_registration" => return Error::new(ErrorKind::Io, "This device could not register for computer access. Check the connection and retry."),
+            _ => {}
+        }
         if error.outcome_unknown {
             return Error::new(
                 ErrorKind::OutcomeUnknown,

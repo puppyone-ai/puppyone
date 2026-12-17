@@ -174,17 +174,12 @@ fn computer(
 }
 
 impl SharedFolder {
-    fn current(&self) -> Result<Arc<Shared>, MobileError> {
+    fn current(&self, need: Capability) -> Result<Arc<Shared>, MobileError> {
         let shared = self
             .owner
             .upgrade()
             .filter(|s| s.broker.signed_in_binding().as_ref() == Some(&self.account))
             .ok_or_else(unavailable)?;
-        let need = if self.agent {
-            Capability::Agent
-        } else {
-            Capability::Read
-        };
         shared
             .places
             .lock()
@@ -197,7 +192,7 @@ impl SharedFolder {
     }
 
     fn port(&self) -> Result<Arc<LazyRemoteAgentSessionPort>, MobileError> {
-        self.current()?;
+        self.current(Capability::Agent)?;
         if !self.agent {
             return Err(unavailable());
         }
@@ -212,7 +207,7 @@ impl SharedFolder {
     }
 
     fn workspace(&self) -> Result<Arc<Workspace>, MobileError> {
-        self.current()?;
+        self.current(Capability::Read)?;
         let opened = device::Opened {
             api: self.account.environment.api().to_owned(),
             account: self.account.user.clone(),
@@ -222,8 +217,7 @@ impl SharedFolder {
             host: self.host.clone(),
             writable: false,
         };
-        device::open(self.hosts.clone(), opened)
-            .map(|(ws, _)| ws)
+        device::workspace(self.hosts.clone(), opened)
             .map_err(|e| MobileError::Failed {
                 reason: e.to_string(),
             })
@@ -238,7 +232,7 @@ impl SharedFolder {
         events: Arc<dyn ChatEvents>,
     ) -> Result<Arc<LiveChat>, MobileError> {
         chat::open_personal(
-            &self.current()?,
+            &self.current(Capability::Agent)?,
             self.account.clone(),
             self.port()?,
             session_id,
@@ -252,7 +246,7 @@ impl SharedFolder {
                 .port()?
                 .list_sessions(100)
                 .map_err(|e| MobileError::Failed { reason: e.message })?;
-            self.current()?;
+            self.current(Capability::Agent)?;
             let cid = format!("device:{}", self.device);
             Ok(rows
                 .iter()
@@ -266,7 +260,7 @@ impl SharedFolder {
     pub async fn list_files(self: Arc<Self>, path: String) -> Result<Vec<FileEntry>, MobileError> {
         blocking(move || {
             let rows = files::list_workspace(self.workspace()?.as_ref(), &path)?;
-            self.current()?;
+            self.current(Capability::Read)?;
             Ok(rows)
         })
         .await
@@ -275,7 +269,7 @@ impl SharedFolder {
     pub async fn read_file(self: Arc<Self>, path: String) -> Result<FileContent, MobileError> {
         blocking(move || {
             let content = files::read_workspace(self.workspace()?.as_ref(), &path)?;
-            self.current()?;
+            self.current(Capability::Read)?;
             Ok(content)
         })
         .await

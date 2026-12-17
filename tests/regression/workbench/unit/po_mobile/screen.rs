@@ -69,6 +69,27 @@ fn make_screen(
 }
 
 #[test]
+fn only_an_explicit_target_denial_reports_screen_off() {
+    use po_workspace::cloud::auth::Error;
+    use po_workspace::workspace::screen::ScreenFailure;
+    use super::personal::connection_failure;
+
+    assert_eq!(connection_failure(ScreenFailure::Disabled), ScreenState::Off);
+    for (error, detail) in [
+        (ScreenFailure::Caller(Error::SecureStorage), "identity"),
+        (ScreenFailure::Caller(Error::Http(403)), "register"),
+        (ScreenFailure::Signaling(Error::Timeout), "relay"),
+        (ScreenFailure::Signaling(Error::Expired), "sign-in"),
+        (ScreenFailure::Busy, "busy"),
+    ] {
+        let ScreenState::Failed { message } = connection_failure(error) else {
+            panic!("unexpected state for {error:?}");
+        };
+        assert!(message.contains(detail), "{message}");
+    }
+}
+
+#[test]
 fn open_requires_signed_in_account() {
     let (broker, _browser, _control) = sign_in_fixture();
     let shared = Arc::new(Shared {

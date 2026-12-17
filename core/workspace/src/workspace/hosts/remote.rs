@@ -298,6 +298,24 @@ pub fn auth_failure(error: &AuthError) -> HostError {
     }
 }
 
+/// A caller failure happens before the target even gets a chance to authorize a folder.
+/// In particular a 403 here is not evidence that the folder was revoked.
+fn caller_failure(error: AuthError) -> HostError {
+    let mut failure = auth_failure(&error);
+    if super::status_client::removal_code(&error).is_some() {
+        return failure;
+    }
+    failure.code = match error {
+        AuthError::SecureStorage => "caller_identity",
+        AuthError::Expired | AuthError::InvalidCredentials | AuthError::SessionChanged => "caller_session",
+        _ if failure.status == 401 => "caller_session",
+        _ => "caller_registration",
+    }.into();
+    // Registration did not write a file. An ambiguous response concerns only the registration.
+    failure.outcome_unknown = false;
+    failure
+}
+
 /// The access side through the account's broker.
 pub struct BrokerCloud {
     pub broker: Arc<Broker>,
@@ -333,7 +351,7 @@ impl Cloud for BrokerCloud {
             device,
             &self.cancel,
         )
-        .map_err(|e| auth_failure(&e))?;
+        .map_err(caller_failure)?;
         let request = ApiRequest {
             idempotency_key: None,
             method: reqwest::Method::POST,
@@ -384,7 +402,7 @@ impl Cloud for BrokerCloud {
             folder,
             &self.cancel,
         )
-        .map_err(|e| auth_failure(&e))?;
+        .map_err(caller_failure)?;
         let result =
             self.broker
                 .host_tunnel_with_headers(&self.binding, url, &headers, &self.cancel);
@@ -770,7 +788,9 @@ impl Hosts {
                     return Ok(value);
                 }
                 Err(error) => {
-                    let retry = matches!(error.status, 0 | 502 | 504) && attempt + 1 < attempts;
+                    let retry = !error.code.starts_with("caller_")
+                        && matches!(error.status, 0 | 502 | 504)
+                        && attempt + 1 < attempts;
                     last = error;
                     if !retry {
                         break;
