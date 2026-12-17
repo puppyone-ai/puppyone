@@ -11,6 +11,7 @@
 //! reports what was dropped where.
 use super::header::window_drag_area;
 use super::*;
+use crate::theme::visuals;
 use crate::ui::agent_brand_mark::{LauncherIdentity, monochrome_mark};
 use crate::ui::components::{Icon, IconButton};
 use gpui_kit::component::Sizable as _;
@@ -51,16 +52,21 @@ fn drag_pill(icon: Option<&str>, title: SharedString, grab: Point<Pixels>, cx: &
         .ml(grab.x - px(18.))
         .mt(grab.y + px(10.))
         .max_w(px(240.))
-        .gap(px(7.))
-        .px(px(9.))
-        .py(px(5.))
+        .gap(px(visuals::spacing().control))
+        .px(px(visuals::spacing().field))
+        .py(px(visuals::spacing().compact))
         .rounded(px(theme::metric::SIDEBAR_ROW_RADIUS))
         .bg(t.panel_raised)
         .shadow(vec![theme::elevation_low(&t)])
         .opacity(0.95)
         .text_size(px(theme::ty().left.content))
         .text_color(t.text)
-        .child(agent_mark(icon, t.text, &t))
+        .child(agent_mark(
+            icon,
+            t.text,
+            &t,
+            visuals::components().pane_header.mark,
+        ))
         .child(div().min_w_0().truncate().child(title))
 }
 
@@ -82,13 +88,13 @@ const PANE_ACTION_ICON: f32 = 13.;
 /// An Agent's monochrome product mark, the shell's (`LauncherIdentity::brand`
 /// reads any other key as the shell), or a chat bubble for none: tinted to the
 /// exact `color` of the chat header title so logo and title share one quiet tone.
-pub fn agent_mark(icon_key: Option<&str>, color: Rgba, t: &Theme) -> AnyElement {
+fn agent_mark(icon_key: Option<&str>, color: Rgba, t: &Theme, edge: f32) -> AnyElement {
     match icon_key.map(LauncherIdentity::brand) {
         Some(LauncherIdentity::Brand(runtime)) => {
-            monochrome_mark(runtime, t.dark, 14., color, t.agent()).into_any_element()
+            monochrome_mark(runtime, t.dark, edge, color, t.agent()).into_any_element()
         }
         Some(LauncherIdentity::Shell) => Icon::new("square-terminal")
-            .with_size(px(14.))
+            .with_size(px(edge))
             .stroke(1.6)
             .color(color)
             .into_any_element(),
@@ -174,7 +180,7 @@ impl AgentBench {
                 (icon, item.title().into())
             }
             _ => (
-                self.host.as_ref().and_then(|h| h.draft_icon_key(cx)),
+                self.host.as_ref().and_then(|h| h.draft_icon_key(tab, cx)),
                 new_chat(),
             ),
         }
@@ -212,6 +218,7 @@ impl AgentBench {
         group: Id,
         tab: Option<Id>,
         content_size: (f32, f32),
+        metrics: crate::features::ui_templates::PaneHeaderStyle,
         window_top: bool,
         leading: Option<AnyElement>,
         trailing: Option<AnyElement>,
@@ -234,7 +241,7 @@ impl AgentBench {
                 bar.bg(theme::template_color(bg))
             })
             .debug_selector(move || format!("workbench-pane-bar-{group}"))
-            .h(px(theme::HEADER))
+            .h(px(metrics.header_height))
             .w_full()
             .min_w_0()
             .flex_shrink_0()
@@ -275,79 +282,95 @@ impl AgentBench {
                 .min_w_0()
                 .h_full()
                 .items_center()
-                .pl(px(if has_leading || compact { 0. } else { 8. }))
-                .pr(px(if has_trailing { 0. } else { 8. }))
-                .gap(px(2.))
+                .pl(px(if has_leading || compact {
+                    0.
+                } else {
+                    metrics.header_leading
+                }))
+                .pr(px(if has_trailing {
+                    0.
+                } else {
+                    metrics.header_trailing
+                }))
+                .gap(px(visuals::spacing().micro))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |s, _, _, cx| s.activate_group(group, cx)),
                 );
+            let mut native_header = None;
             if started {
                 let (icon, title) = self.pane_identity(tab, cx);
-                // Match left-sidebar card ink (`t.sidebar_text`) for both the
-                // chat title and its monochrome Agent logo so the pane header
-                // feels calm and unified with the sidebar.
                 let header_color = if let Some(ink) = ink {
                     ink
                 } else if active || panes <= 1 {
-                    t.sidebar_text
+                    if metrics.header_secondary {
+                        t.sidebar_text
+                    } else {
+                        t.text
+                    }
                 } else {
                     t.muted
                 };
                 // Only the 22px grip itself swaps from the Agent's mark into a
                 // drag handle on hover, so hovering the window title drag strip
                 // or the top-right Computer trigger never disturbs the mark.
-                let mark = agent_mark(icon.as_deref(), header_color, &t);
-                let drag = PaneDrag {
-                    tab,
-                    title: title.clone(),
-                    icon: icon.clone(),
-                    grab: Point::default(),
+                let drag_title = title.clone();
+                let mark_key = icon.clone();
+                let grip = move |header_color| {
+                    let mark =
+                        agent_mark(mark_key.as_deref(), header_color, &t, metrics.header_mark);
+                    let drag = PaneDrag {
+                        tab,
+                        title: drag_title,
+                        icon: mark_key,
+                        grab: Point::default(),
+                    };
+                    let grip_hover = SharedString::from(format!("workbench-pane-grip-{group}"));
+                    let handle = div()
+                        .id(("pane-grip", group))
+                        .group(grip_hover.clone())
+                        .debug_selector(move || format!("workbench-pane-grip-{group}"))
+                        .relative()
+                        .flex_shrink_0()
+                        .size(px(GRIP))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(theme::metric::TOOLBAR_ACTION_RADIUS))
+                        .cursor(CursorStyle::OpenHand)
+                        .hover(|s| s.bg(t.hover))
+                        .tooltip(crate::ui::components::tooltip(crate::localization::t(
+                            "puppytwo.pane.dragToMove",
+                        )))
+                        .child(
+                            div()
+                                .group_hover(grip_hover.clone(), |s| s.invisible())
+                                .child(mark),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .invisible()
+                                .group_hover(grip_hover, |s| s.visible())
+                                .child(
+                                    Icon::new("grip-vertical")
+                                        .with_size(px(PANE_ACTION_ICON))
+                                        .stroke(PANE_ACTION_STROKE)
+                                        .color(header_color),
+                                ),
+                        )
+                        .on_drag(drag, |drag, grab, _, cx| {
+                            cx.new(|_| PaneDrag {
+                                grab,
+                                ..drag.clone()
+                            })
+                        });
+                    handle.into_any_element()
                 };
-                let grip_hover = SharedString::from(format!("workbench-pane-grip-{group}"));
-                let handle = div()
-                    .id(("pane-grip", group))
-                    .group(grip_hover.clone())
-                    .debug_selector(move || format!("workbench-pane-grip-{group}"))
-                    .relative()
-                    .flex_shrink_0()
-                    .size(px(GRIP))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(theme::metric::TOOLBAR_ACTION_RADIUS))
-                    .cursor(CursorStyle::OpenHand)
-                    .hover(|s| s.bg(t.hover))
-                    .tooltip(crate::ui::components::tooltip(crate::localization::t(
-                        "puppytwo.pane.dragToMove",
-                    )))
-                    .child(
-                        div()
-                            .group_hover(grip_hover.clone(), |s| s.invisible())
-                            .child(mark),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .invisible()
-                            .group_hover(grip_hover, |s| s.visible())
-                            .child(
-                                Icon::new("grip-vertical")
-                                    .with_size(px(PANE_ACTION_ICON))
-                                    .stroke(PANE_ACTION_STROKE)
-                                    .color(header_color),
-                            ),
-                    )
-                    .on_drag(drag, |drag, grab, _, cx| {
-                        cx.new(|_| PaneDrag {
-                            grab,
-                            ..drag.clone()
-                        })
-                    });
                 // The chat's own type size: the name reads as the chat's line.
                 let name_text = if compact && !is_terminal {
                     icon.as_deref()
@@ -357,22 +380,85 @@ impl AgentBench {
                 } else {
                     title
                 };
+                let location = self
+                    .host
+                    .as_ref()
+                    .filter(|_| metrics.location == po_theme::visuals::Location::Pane)
+                    .and_then(|host| host.pane_location(tab, cx));
                 let name = div()
                     .min_w_0()
                     .truncate()
                     .text_size(px(theme::ty().left.content))
                     .text_color(header_color)
-                    .child(name_text);
-                pane_bar = pane_bar.child(div().pl(px(3.)).child(handle)).child(
-                    title_bar
-                        .debug_selector(move || format!("workbench-pane-name-{group}"))
-                        .flex()
-                        .flex_1()
+                    .child(name_text.clone());
+                let location = location.map(|place| {
+                    // A narrow pane can fit a machine name, but not a string of
+                    // individually ellipsized path segments. Keep a single label.
+                    let narrow = content_size.0 < 520. * theme::ty().left.content / 14.;
+                    let mut label = place.machine;
+                    if !narrow {
+                        for segment in place.segments {
+                            label.push_str(" › ");
+                            label.push_str(&segment);
+                        }
+                    }
+                    h_flex()
+                        .id(("pane-location", group))
+                        .debug_selector(move || format!("workbench-pane-location-{group}"))
                         .min_w_0()
+                        .overflow_hidden()
                         .items_center()
-                        .pl(px(4.))
-                        .child(name),
-                );
+                        .ml(px(if narrow { 12. } else { 24. }))
+                        .gap(px(visuals::spacing().inline))
+                        .text_size(px((theme::ty().left.content - 1.).max(11.)))
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(ink.unwrap_or_else(|| theme::location_ink(&t)))
+                        .cursor(CursorStyle::Arrow)
+                        .child(
+                            crate::ui::components::ComputerMark::from_identity(&place.identity)
+                                .size(14.)
+                                .ink(ink.unwrap_or(t.ink_tertiary()), t.dark),
+                        )
+                        .child(div().min_w_0().truncate().child(label))
+                });
+                let caption = title_bar
+                    .debug_selector(move || format!("workbench-pane-name-{group}"))
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |s, event: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            s.open_context_menu(
+                                super::menus::ContextMenu::Tab {
+                                    tab,
+                                    at: event.position,
+                                    previous_focus: window.focused(cx),
+                                },
+                                cx,
+                            );
+                        }),
+                    );
+                native_header = Some(po_ui_templates::native::PaneHeaderUi {
+                    inks: crate::features::ui_templates::inks(&t),
+                    ink: header_color,
+                    active: active || panes <= 1,
+                    terminal: is_terminal,
+                    compact,
+                    width: content_size.0,
+                    height: metrics.header_height,
+                    gap: metrics.header_title_gap,
+                    control_gap: visuals::spacing().micro,
+                    mark_inset: visuals::spacing().mark,
+                    title: name_text,
+                    title_view: Some(name),
+                    location,
+                    grip: Some(Box::new(grip)),
+                    caption: Some(caption),
+                    actions: None,
+                });
             } else {
                 pane_bar = pane_bar.child(
                     title_bar
@@ -386,9 +472,9 @@ impl AgentBench {
                 _ => false,
             };
             // An ended terminal offers to start again.
-            if restartable {
+            let restart = if restartable {
                 has_pane_actions = true;
-                pane_bar = pane_bar.child(
+                Some(
                     IconButton::new(
                         ("pane-restart", group),
                         Icon::new("rotate-ccw")
@@ -406,8 +492,10 @@ impl AgentBench {
                         };
                         item.restart(cx);
                     })),
-                );
-            }
+                )
+            } else {
+                None
+            };
             // A new chat not sent offers only its launcher's own action
             // (Switch to terminal); standalone empty chats show no pane chrome
             // (`split` / `close`) in the header.
@@ -425,23 +513,28 @@ impl AgentBench {
                     pane_bar = pane_bar.child(
                         div()
                             .flex_shrink_0()
-                            .when(has_trailing && panes <= 1, |d| d.mr(px(4.)))
+                            .when(has_trailing && panes <= 1, |d| {
+                                d.mr(px(visuals::spacing().tight))
+                            })
                             .child(action),
                     );
                 }
                 if panes > 1 {
                     has_pane_actions = true;
-                    pane_bar =
-                        pane_bar.child(h_flex().flex_shrink_0().items_center().gap(px(1.)).child(
-                            pane_action(
+                    pane_bar = pane_bar.child(
+                        h_flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .gap(px(visuals::spacing().stroke))
+                            .child(pane_action(
                                 group,
                                 PaneAction::Close,
                                 AgentBenchEvent::Close(tab),
                                 None,
                                 action_color,
                                 cx,
-                            ),
-                        ));
+                            )),
+                    );
                 }
             } else {
                 // Quiet persistent controls, right to left: close the pane,
@@ -468,7 +561,7 @@ impl AgentBench {
                     h_flex()
                         .flex_shrink_0()
                         .items_center()
-                        .gap(px(f32::from(header.gap).min(6.))),
+                        .gap(px(f32::from(header.gap_px()).min(6.))),
                     false,
                 );
                 for node in &header.children {
@@ -493,7 +586,27 @@ impl AgentBench {
                         ));
                     }
                 }
-                pane_bar = pane_bar.child(actions);
+                let mut ui = native_header.expect("started pane has a header");
+                ui.actions = Some(
+                    h_flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(ui.control_gap))
+                        .children(restart)
+                        .child(actions)
+                        .into_any_element(),
+                );
+                let render = skin
+                    .regions
+                    .pane_header
+                    .expect("Default supplies the pane header");
+                let custom = render(&mut ui);
+                // If omitted, retain the drag handles and the bound action group.
+                pane_bar = pane_bar
+                    .children(ui.mark())
+                    .child(custom)
+                    .children(ui.caption.take())
+                    .children(ui.actions.take());
             }
             bar = bar.child(pane_bar);
         } else if window_top {
@@ -512,7 +625,7 @@ impl AgentBench {
                     .flex_none()
                     .w(px(1.))
                     .h(px(14.))
-                    .mx(px(6.))
+                    .mx(px(visuals::spacing().inline))
                     .bg(t.shell_divider),
             );
         }

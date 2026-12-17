@@ -3,20 +3,16 @@
 //! hidden at rest, revealed when hovering the message or briefly after copying,
 //! showing Copy (raw source text/Markdown) and the localized message timestamp.
 use super::super::theme::AgentTheme;
-use super::view::{CONTENT_INSET, TranscriptModel, TranscriptView, on_transcript_click};
+use super::view::{TranscriptModel, TranscriptView, on_transcript_click};
 use crate::agent::contract::dto::Part;
 use crate::localization::t;
 use crate::theme;
+use crate::theme::visuals;
 use crate::ui::components::Icon;
 use gpui::{prelude::*, *};
 use gpui_kit::{base::h_flex, component::Sizable as _};
 use std::time::Duration;
 
-/// Fixed height of the reserved message action/timestamp strip beneath every
-/// user bubble and AI reply.
-pub(super) const MESSAGE_FOOTER_HEIGHT: f32 = 22.;
-/// Vertical gap between the message body/bubble and its reserved footer strip.
-pub(super) const MESSAGE_FOOTER_TOP_GAP: f32 = 4.;
 /// Duration the `Copied` checkmark feedback stays visible after clicking Copy.
 const COPIED_FEEDBACK_DURATION: Duration = Duration::from_millis(1600);
 
@@ -135,7 +131,7 @@ impl TranscriptModel {
     }
 
     /// Renders the fixed-height reserved footer row beneath a user prompt or
-    /// AI reply. Always reserves [`MESSAGE_FOOTER_HEIGHT`] so hovering or
+    /// AI reply. Always reserves the configured footer height so hovering or
     /// finishing a stream never shifts transcript geometry.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn render_message_footer(
@@ -170,7 +166,7 @@ impl TranscriptModel {
                                 .paint
                                 .height_px()
                                 .map(f32::from)
-                                .unwrap_or(MESSAGE_FOOTER_HEIGHT)))
+                                .unwrap_or(visuals::chat().footer_height)))
                             .into_any_element(),
                     ),
                     ..Default::default()
@@ -181,8 +177,8 @@ impl TranscriptModel {
                     div()
                         .debug_selector(move || footer_selector)
                         .w_full()
-                        .mt(px(MESSAGE_FOOTER_TOP_GAP))
-                        .h(px(MESSAGE_FOOTER_HEIGHT))
+                        .mt(px(visuals::chat().footer_gap))
+                        .h(px(visuals::chat().footer_height))
                         .into_any_element(),
                 ),
                 ..Default::default()
@@ -201,7 +197,7 @@ impl TranscriptModel {
                 .debug_selector(move || selector)
                 .flex_none()
                 .text_size(px(m.left.meta))
-                .line_height(px(16.))
+                .line_height(px(visuals::lines().dense))
                 .text_color(a.text_meta);
             time.when_some(layout.find(Slot::Timestamp), |d, n| n.paint.apply(d, true))
                 .child(label)
@@ -243,9 +239,11 @@ impl TranscriptModel {
                 .accessibility_label(tip)
                 .debug_selector(move || copy_selector)
                 .group(btn_group)
-                .size(px(MESSAGE_FOOTER_HEIGHT))
-                .when(!align_right && copy_node.is_none(), |d| d.ml(px(-4.)))
-                .rounded(px(6.))
+                .size(px(visuals::chat().footer_height))
+                .when(!align_right && copy_node.is_none(), |d| {
+                    d.ml(px(-visuals::spacing().tight))
+                })
+                .rounded(px(visuals::corners().button))
                 .flex_none()
                 .flex()
                 .items_center()
@@ -275,10 +273,10 @@ impl TranscriptModel {
         let mut bar = h_flex()
             .debug_selector(move || footer_selector)
             .w_full()
-            .mt(px(MESSAGE_FOOTER_TOP_GAP))
-            .h(px(MESSAGE_FOOTER_HEIGHT))
+            .mt(px(visuals::chat().footer_gap))
+            .h(px(visuals::chat().footer_height))
             .items_center()
-            .gap(px(6.))
+            .gap(px(visuals::spacing().inline))
             .when(!copied, |d| {
                 d.opacity(0.).group_hover(group, |s| s.opacity(1.))
             });
@@ -286,13 +284,13 @@ impl TranscriptModel {
         if align_right {
             bar = bar
                 .justify_end()
-                .pr(px(2.))
+                .pr(px(visuals::spacing().micro))
                 .children(time_el)
                 .children(copy_el);
         } else {
             bar = bar
                 .justify_start()
-                .px(px(CONTENT_INSET))
+                .px(px(visuals::chat().content_inset))
                 .children(copy_el)
                 .children(time_el);
         }
@@ -305,37 +303,5 @@ impl TranscriptModel {
 }
 
 #[cfg(test)]
-mod unit_tests {
-    use super::format_message_time_at;
-    use chrono::{Local, TimeZone};
-
-    #[test]
-    fn message_timestamp_shows_time_today_and_date_with_time_for_earlier_days() {
-        let now = Local
-            .with_ymd_and_hms(2026, 12, 4, 15, 0, 0)
-            .single()
-            .expect("local time")
-            .timestamp_millis();
-        let same_day = Local
-            .with_ymd_and_hms(2026, 12, 4, 14, 37, 0)
-            .single()
-            .expect("local time")
-            .timestamp_millis();
-        let earlier = Local
-            .with_ymd_and_hms(2026, 12, 3, 14, 37, 0)
-            .single()
-            .expect("local time")
-            .timestamp_millis();
-
-        let today_text = format_message_time_at(same_day, now);
-        let earlier_text = format_message_time_at(earlier, now);
-        assert!(
-            today_text.contains("37"),
-            "same-day timestamp should carry minute: {today_text:?}"
-        );
-        assert!(
-            earlier_text.contains("37") && earlier_text.len() > today_text.len(),
-            "earlier-day timestamp should include date alongside time: {earlier_text:?} vs {today_text:?}"
-        );
-    }
-}
+#[path = "../../../../../../../tests/regression/chat/unit/po_app/ui/transcript/message_footer.rs"]
+mod unit_tests;

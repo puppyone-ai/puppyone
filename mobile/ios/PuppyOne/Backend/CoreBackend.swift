@@ -63,7 +63,7 @@ private final class CoreAgentsListener: AgentsEvents, Sendable {
 /// Live backend backed by UniFFI `po-mobile` (`Mobile` + `MobileAgents`).
 @MainActor
 final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService, FileBrowser, ScreenService, PersonalAgents,
-                         ComputerProvisioning {
+                         ComputerProvisioning, PushRegistration {
     let initialState: BackendInitialState
     let syncsRemoteHistory = true
     /// `LiveChat.send` takes text only.
@@ -81,7 +81,8 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
     var terminal: (any TerminalService)? { nil }
     var localContent: (any LocalContent)? { nil }
 
-    private let core: Mobile?
+    let core: Mobile?
+    let personal = PersonalDirectory()
     private var personalAgentsClient: MobileAgents?
     private var computerNames: [String: String] = [:]
     private weak var sink: (any BackendSink)?
@@ -176,6 +177,9 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
             notifyAgentsChanged(cid, copiedCode: nil)
             return
         }
+        // Restore may have completed before CoreEvents.bind or sink attachment.
+        handle(.account)
+        handle(.computers)
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-PuppyOneSignIn") {
             Task {
@@ -195,11 +199,19 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
     func handle(_ change: Change) {
         guard let core else { return }
         switch change {
+        case .accountReset:
+            personal.reset()
+            knownComputerIds.removeAll()
+            sink?.backendDidUpdateAccount(AccountInfo(state: .signedOut, email: nil, error: nil), signedIn: false)
         case .account:
             let account = core.account()
             let signedIn = account.state == .signedIn || account.state == .offline
-            if !signedIn && account.state != .restoring { knownComputerIds.removeAll() }
+            if !signedIn && account.state != .restoring {
+                personal.reset()
+                knownComputerIds.removeAll()
+            }
             sink?.backendDidUpdateAccount(account, signedIn: signedIn)
+            if signedIn { refreshPersonal() }
         case .openUrl(let url):
             sink?.backendDidOpenSignInURL(URL(string: url))
         case .closeBrowser:
@@ -211,7 +223,7 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
             computerNames = Dictionary(uniqueKeysWithValues: next.map { ($0.id, $0.name) })
             let newlyAdded = next.filter { !knownComputerIds.contains($0.id) }
             knownComputerIds = Set(next.map(\.id))
-            sink?.backendDidUpdateComputers(next, spaces: spaces, loadState: loadState)
+            sink?.backendDidUpdateComputers(next + personal.computers, spaces: spaces, loadState: loadState)
             for c in newlyAdded { core.loadSessions(computerId: c.id) }
         case .sessions(let cid):
             let rows = core.sessions(computerId: cid)
@@ -236,8 +248,18 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
 
     // MARK: ComputerDirectory
 
-    func refresh() { core?.refresh() }
-    func loadSessions(computerId: String) { core?.loadSessions(computerId: computerId) }
+    func refresh() {
+        core?.refresh()
+        refreshPersonal()
+    }
+
+    func refreshPersonal() {
+        if let core { personal.refresh(core) { [weak self] in self?.handle(.computers) } }
+    }
+
+    func loadSessions(computerId: String) {
+        if !computerId.hasPrefix("device:") { core?.loadSessions(computerId: computerId) }
+    }
 
     // MARK: ChatService
 
@@ -249,6 +271,10 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
     func openChat(chat: ChatModel, onChange: @escaping @MainActor @Sendable () -> Void) throws -> any ChatHandle {
         guard let core else { throw MobileError.Configuration }
         let session = chat.sessionId ?? (chat.id.hasPrefix("new-") ? nil : chat.id)
+        if chat.c.hasPrefix("device:") {
+            let grant = try personal.folder(chat.c, chat.f, agent: true)
+            return try CoreChatHandle(live: grant.openChat(sessionId: session, events: ChatListener(onChange: onChange)))
+        }
         let cliId = chat.a == AgentKind.puppy.rawValue ? nil : chat.a
         let live = try core.openChat(
             computerId: chat.c,
@@ -275,6 +301,7 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
     // MARK: FileBrowser
 
     func openFiles(computerId: String, again: Bool) -> FilesState {
+        if computerId.hasPrefix("device:") { return .ready }
         guard let core else { return .closed }
         core.openFiles(computerId: computerId, again: again)
         return core.filesState(computerId: computerId)
@@ -299,11 +326,13 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
     func createProgress(computerId: String) -> Double? { nil }
 
     func listFiles(computerId: String, path: String) async throws -> [FileEntry] {
+        if computerId.hasPrefix("device:") { return try await personal.list(computerId, path: path) }
         guard let core else { return [] }
         return try await core.listFiles(computerId: computerId, path: path)
     }
 
     func readFile(computerId: String, path: String) async throws -> FileContent {
+        if computerId.hasPrefix("device:") { return try await personal.read(computerId, path: path) }
         guard let core else { return .noPreview(kind: "file") }
         return try await core.readFile(computerId: computerId, path: path)
     }
@@ -329,11 +358,13 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
     // MARK: PersonalAgents
 
     func agentsInfo(computerId: String, computerName: String) -> ComputerAgentsInfo? {
+        guard !computerId.hasPrefix("device:") else { return nil }
         computerNames[computerId] = computerName
         return personalAgentsClient?.computerInfo(computerId: computerId, computerName: computerName)
     }
 
     func probeAgents(computerId: String) {
+        guard !computerId.hasPrefix("device:") else { return }
         personalAgentsClient?.probeStatus(computerId: computerId)
         notifyAgentsChanged(computerId, copiedCode: nil)
     }
@@ -360,11 +391,6 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
 
     func cancelCliSignIn(computerId: String) {
         personalAgentsClient?.cancelSignIn(computerId: computerId)
-        notifyAgentsChanged(computerId, copiedCode: nil)
-    }
-
-    func logoutCli(computerId: String, cliId: String) {
-        personalAgentsClient?.logout(computerId: computerId, cliId: cliId)
         notifyAgentsChanged(computerId, copiedCode: nil)
     }
 }

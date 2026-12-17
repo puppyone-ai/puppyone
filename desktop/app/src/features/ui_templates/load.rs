@@ -1,15 +1,23 @@
 //! File work stays off the UI thread. Each package is read through directory
 //! handles, with a bounded number of views and bytes. Ignore all other assets.
-use super::{Artwork, Catalog, SidebarView, Views, builtin, watch::Revision};
+use super::{Artwork, Catalog, SidebarView, Views};
+#[cfg(test)]
+use super::{builtin, watch::Revision};
 use cap_std::{ambient_authority, fs::Dir};
+use po_ui_templates::bundle::{Bundle, IMAGE_LIMIT, PORTRAIT_AREA, image_name};
+use po_ui_templates::package;
+#[cfg(test)]
 use po_ui_templates::{
-    bundle::{Adaptive, Bundle, IMAGE_LIMIT, asset_limit, image_name, PORTRAIT_AREA},
+    bundle::{Adaptive, asset_limit},
     live::{self, Package},
-    package::{self, MAX_BYTES, Manifest},
+    package::{MAX_BYTES, Manifest},
 };
-use std::{collections::BTreeMap, io::Read, path::Path, sync::Arc};
+#[cfg(test)]
+use std::io::Read;
+use std::{collections::BTreeMap, path::Path, sync::Arc};
 
 // Preserve room for the previous 32 local installations after seeding.
+#[cfg(test)]
 const MAX_PACKAGES: usize = 48;
 
 pub(super) fn root_dir(path: &Path) -> Result<Dir, String> {
@@ -19,12 +27,14 @@ pub(super) fn root_dir(path: &Path) -> Result<Dir, String> {
     }
     Dir::open_ambient_dir(path, ambient_authority()).map_err(|e| e.to_string())
 }
+#[cfg(test)]
 fn directory(parent: &Dir, name: &str) -> Result<Dir, String> {
     if !parent.symlink_metadata(name).is_ok_and(|m| m.is_dir()) {
         return Err(format!("expected a regular directory: {name}"));
     }
     parent.open_dir(name).map_err(|e| e.to_string())
 }
+#[cfg(test)]
 fn read(parent: &Dir, name: &str, limit: usize) -> Result<Vec<u8>, String> {
     let meta = parent
         .symlink_metadata(name)
@@ -45,6 +55,7 @@ fn read(parent: &Dir, name: &str, limit: usize) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+#[cfg(test)]
 fn artwork(
     dir: &Dir,
     previous: Option<&Arc<Artwork>>,
@@ -93,6 +104,7 @@ fn decode_image(
     Ok(Arc::new(Artwork { bytes, image }))
 }
 
+#[cfg(test)]
 fn load_package(
     root: &Dir,
     id: &str,
@@ -141,8 +153,15 @@ fn load_package(
         let file = format!("{name}.json");
         revision.track(root, format!("{id}/agent_sidebar/{file}"));
         let data = read(&sidebar, &file, MAX_BYTES)?;
-        let spec = package::decode(&data, builtin(&name).map(|v| &v.spec))
-            .map_err(|e| format!("{file}: {e}"))?;
+        // Only the historical v1 decoder has an ungrouped header by default.
+        let mut base = builtin(&name).map(|v| v.spec.clone());
+        if name == "computer_grid"
+            && id != "default"
+            && let Some(b) = &mut base
+        {
+            b.machine_header = Some(Default::default());
+        }
+        let spec = package::decode(&data, base.as_ref()).map_err(|e| format!("{file}: {e}"))?;
         let artwork = if spec.has_wallpaper() {
             if cover.is_none() {
                 revision.track(root, format!("{id}/agent_sidebar/{}", package::WALLPAPER));
@@ -163,6 +182,7 @@ fn load_package(
 
 /// A failed edit retains exactly that package's last good version. Missing
 /// package directories are removals and must never retain the old selection.
+#[cfg(test)]
 pub(super) fn scan(root: &Dir, old: &Catalog, revision: &mut Revision) -> Result<Catalog, String> {
     revision.track(root, "");
     let mut catalog = Catalog::default();
@@ -205,8 +225,8 @@ pub(super) fn scan(root: &Dir, old: &Catalog, revision: &mut Revision) -> Result
     Ok(catalog)
 }
 
-/// All packages, including the shipped examples, use the same validation,
-/// image digest checks, size budgets and last-good snapshot.
+/// Decode legacy regression fixtures before entering the native resolver.
+#[cfg(test)]
 pub(super) fn load_bundle(
     id: &str,
     data: &[u8],
@@ -249,6 +269,33 @@ pub(super) fn load_bundle(
     } else {
         (Bundle::parse(data, id)?, None)
     };
+    let (views, mut installed) = resolve(id, light, dark, None, old, |area, file| {
+        if version < 3 && !area.is_empty() {
+            asset(area, package::WALLPAPER)
+        } else {
+            asset(area, file)
+        }
+    })?;
+    installed.manifest = Some(blake3::hash(data));
+    if let Some(program) = program {
+        installed.themed = true;
+        Arc::make_mut(&mut installed.skin).program = Some(program.clone());
+        if let Some((_, skin)) = &mut installed.dark {
+            Arc::make_mut(skin).program = Some(program);
+        }
+    }
+    Ok((views, Some(installed)))
+}
+
+/// Resolve Rust views and their assets. Package formats stay in the test adapter.
+pub(super) fn resolve(
+    id: &str,
+    light: Bundle,
+    dark: Option<Bundle>,
+    native: Option<super::native::Functions>,
+    old: &Catalog,
+    mut asset: impl FnMut(&str, &str) -> Result<Vec<u8>, String>,
+) -> Result<(Views, super::skin::Installed), String> {
     // A theme, its layouts and both sets of assets succeed or fail together.
     let family = if let Some(theme) = &light.theme {
         let night = dark
@@ -264,73 +311,81 @@ pub(super) fn load_bundle(
     } else {
         None
     };
-    let themed = program.is_some() || family.is_some() || !light.templates.is_empty();
+    let themed = super::native::is_developer_id(id)
+        || native.is_some()
+        || family.is_some()
+        || !light.templates.is_empty();
     let old = old.bundles.get(id);
     let mut total = 0;
     let mut assets = BTreeMap::new();
-    let mut resolve =
-        |manifest: Bundle,
-         preview_name: &str,
-         previous: Option<&Arc<super::Skin>>|
-         -> Result<_, String> {
-            let mut skin = super::Skin {
-                program: program.clone(),
-                activity: manifest.activity.map(Arc::new),
-                layouts: super::official().layouts.clone(),
-                panels: manifest.panels,
-                ..Default::default()
-            };
-            skin.layouts.extend(manifest.templates);
-            for (area, digest) in manifest.images {
-                let key = (area.clone(), digest.clone());
-                if let Some(shared) = assets.get(&key) {
-                    skin.art.insert(area, Arc::clone(shared));
-                    continue;
-                }
-                let name = if version >= 3 {
-                    image_name(&area, &digest)?
-                } else {
-                    package::WALLPAPER.to_string()
-                };
-                let bytes = asset(&area, &name)?;
-                total += bytes.len();
-                if total > IMAGE_LIMIT {
-                    return Err("package artwork exceeds 2 MiB".into());
-                }
-                let asset = decode_image(
-                    bytes,
-                    previous.and_then(|s| s.art.get(&area)),
-                    Some(&digest),
-                    area == PORTRAIT_AREA,
-                )?;
-                assets.insert(key, asset.clone());
-                skin.art.insert(area, asset);
-            }
-            skin.preview = asset("", preview_name)
-                .ok()
-                .or_else(|| asset("", "preview.jpg").ok())
-                .and_then(|bytes| {
-                    decode_art(bytes, previous.and_then(|s| s.preview.as_ref()), None).ok()
-                });
-            let views = manifest
-                .sidebar
-                .into_iter()
-                .map(|(name, spec)| {
-                    let artwork = skin
-                        .art
-                        .get("agent_sidebar")
-                        .filter(|_| spec.has_wallpaper())
-                        .cloned();
-                    (name, Arc::new(SidebarView { spec, artwork }))
-                })
-                .collect::<Views>();
-            Ok((views, Arc::new(skin)))
+    let mut resolve = |manifest: Bundle,
+                       night: bool,
+                       preview_name: &str,
+                       previous: Option<&Arc<super::Skin>>|
+     -> Result<_, String> {
+        let reference = super::skin::reference(night);
+        let mut skin = super::Skin {
+            dark: night,
+            native,
+            activity: manifest
+                .activity
+                .map(Arc::new)
+                .or_else(|| reference.activity.clone()),
+            visuals: reference.visuals.clone(),
+            layouts: reference.layouts.clone(),
+            panels: manifest.panels,
+            ..Default::default()
         };
-    let (views, skin) = resolve(light, "preview-light.jpg", old.map(|b| &b.skin))?;
+        for (region, layout) in manifest.templates {
+            skin.set_layout_from(&reference, region, layout)?;
+        }
+        for (area, digest) in manifest.images {
+            let key = (area.clone(), digest.clone());
+            if let Some(shared) = assets.get(&key) {
+                skin.art.insert(area, Arc::clone(shared));
+                continue;
+            }
+            let name = image_name(&area, &digest)?;
+            let bytes = asset(&area, &name)?;
+            total += bytes.len();
+            if total > IMAGE_LIMIT {
+                return Err("package artwork exceeds 2 MiB".into());
+            }
+            let asset = decode_image(
+                bytes,
+                previous.and_then(|s| s.art.get(&area)),
+                Some(&digest),
+                area == PORTRAIT_AREA,
+            )?;
+            assets.insert(key, asset.clone());
+            skin.art.insert(area, asset);
+        }
+        skin.preview = asset("", preview_name)
+            .ok()
+            .or_else(|| asset("", "preview.jpg").ok())
+            .and_then(|bytes| {
+                decode_art(bytes, previous.and_then(|s| s.preview.as_ref()), None).ok()
+            });
+        let views = manifest
+            .sidebar
+            .into_iter()
+            .map(|(name, spec)| {
+                let artwork = skin
+                    .art
+                    .get("agent_sidebar")
+                    .filter(|_| spec.has_wallpaper())
+                    .cloned();
+                (name, Arc::new(SidebarView { spec, artwork }))
+            })
+            .collect::<Views>();
+        Ok((views, Arc::new(skin)))
+    };
+    let (views, skin) = resolve(light, false, "preview-light.jpg", old.map(|b| &b.skin))?;
     let dark = dark
         .map(|b| {
             resolve(
                 b,
+                true,
                 "preview-dark.jpg",
                 old.and_then(|p| p.dark.as_ref().map(|(_, s)| s)),
             )
@@ -338,12 +393,13 @@ pub(super) fn load_bundle(
         .transpose()?;
     Ok((
         views,
-        Some(super::skin::Installed {
-            manifest: blake3::hash(data),
+        super::skin::Installed {
+            #[cfg(test)]
+            manifest: None,
             themed,
             family,
             skin,
             dark,
-        }),
+        },
     ))
 }

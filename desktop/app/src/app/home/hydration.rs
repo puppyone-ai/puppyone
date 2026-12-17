@@ -17,9 +17,7 @@ impl Homepage {
     /// on and the page shows.
     pub(in crate::app) fn read_hosts(&mut self, retry: bool, cx: &mut Context<Self>) {
         let enabled = crate::features::flags::host_devices_enabled(&self.preferences, cx);
-        let visible = self.session.home;
-        self.hosts
-            .update(cx, |h, cx| h.ensure(enabled, visible, retry, cx));
+        crate::features::hosts::discover(enabled, retry, cx);
     }
 
     /// This computer's own sharing (`HomepageComputers`): what it offers, its
@@ -33,13 +31,6 @@ impl Homepage {
             link.update(cx, |l, cx| {
                 l.sync_account(cx);
                 l.ensure(false, cx);
-            });
-        }
-        let device = account.as_deref().and_then(|a| link.read(cx).device_for(a));
-        if !fixture && self.hosts.read(cx).this_device != device {
-            self.hosts.update(cx, |h, cx| {
-                h.this_device = device;
-                cx.notify();
             });
         }
         let own: Option<HashSet<String>> = link

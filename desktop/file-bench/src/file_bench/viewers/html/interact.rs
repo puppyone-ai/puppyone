@@ -1227,5 +1227,5 @@ impl Render for Waiting {
 }
 
 #[cfg(test)]
-#[path = "link_tests.rs"]
+#[path = "../../../../../../tests/regression/editor/integration/po_file_bench/viewers/html/link_tests.rs"]
 mod integration_tests;

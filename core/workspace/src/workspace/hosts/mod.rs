@@ -25,7 +25,7 @@ pub mod connector;
 pub mod control;
 pub mod device;
 #[cfg(all(test, feature = "live-tests"))]
-#[path = "acceptance.rs"]
+#[path = "../../../../../tests/regression/hosts/live/po_workspace/hosts/acceptance.rs"]
 pub(crate) mod e2e_live_tests;
 pub mod exec;
 pub mod files;
@@ -36,6 +36,7 @@ pub mod process;
 pub mod protocol;
 pub mod registry;
 pub mod remote;
+mod screen;
 pub mod service;
 pub mod ssh;
 pub mod status_client;
@@ -43,12 +44,5 @@ pub mod status_client;
 pub mod testing;
 
 #[cfg(test)]
-mod unit_tests {
-    #[test]
-    fn only_one_turns_the_build_flag_on() {
-        assert!(super::build_flag_on(Some("1")));
-        for off in [None, Some("0"), Some("false"), Some(""), Some("true"), Some("11")] {
-            assert!(!super::build_flag_on(off), "{off:?}");
-        }
-    }
-}
+#[path = "../../../../../tests/regression/hosts/unit/po_workspace/hosts/mod.rs"]
+mod unit_tests;

@@ -1,0 +1,338 @@
+use super::super::testing::{FOLDER, fake};
+use super::*;
+
+#[test]
+fn old_and_new_catalogs_keep_same_name_paths_separate_without_implicit_home_access() {
+    use super::super::testing::DEVICE;
+    let second = "81470e89-f28e-46de-a978-60e7b9938c64";
+    let mut catalog = serde_json::json!({"devices": [{
+        "id": DEVICE, "name": "CNM", "platform": "windows", "state": "active", "online": true,
+        "folders": [
+            {"id": FOLDER, "name": "site", "state": "active", "capabilities": ["folder.read"]},
+            {"id": second, "name": "site", "state": "active",
+                "capabilities": ["folder.read", "folder.write", "folder.agent"]}
+        ]
+    }]});
+    let legacy = parse_catalog(&catalog).unwrap();
+    catalog["devices"][0]["sharing_scope"] = serde_json::json!("folders");
+    assert_eq!(legacy, parse_catalog(&catalog).unwrap());
+    catalog["devices"][0]["sharing_scope"] = serde_json::json!("unknown");
+    let device = parse_catalog(&catalog).unwrap().pop().unwrap();
+    assert!(device.entry_project(None).is_none());
+    let first = device.entry_project(Some(FOLDER)).unwrap();
+    let other = device.entry_project(Some(second)).unwrap();
+    assert_ne!(device.path_label(first), device.path_label(other));
+    assert!(!first.agent() && other.agent());
+    assert!(
+        device
+            .resolve_folder(Some("site"), Capability::Read)
+            .is_none()
+    );
+    assert!(
+        device
+            .resolve_folder(Some("~"), Capability::Agent)
+            .is_none()
+    );
+    let mut offline = device.clone();
+    offline.online = false;
+    assert_eq!(offline.shared_paths().count(), 2);
+    assert!(offline.entry_project(Some(second)).is_none());
+    assert!(
+        offline
+            .resolve_folder(Some(second), Capability::Agent)
+            .is_none()
+    );
+}
+
+#[test]
+fn a_folder_cannot_change_devices_on_reconnect_or_cross_channels() {
+    use super::super::testing::DEVICE;
+    let other = "81470e89-f28e-46de-a978-60e7b9938c64";
+    let temp = tempfile::tempdir().unwrap();
+    let cloud = fake(temp.path().to_owned());
+    let hosts = Hosts::new(cloud.clone());
+    hosts.bind_folder(other, FOLDER).unwrap();
+    hosts
+        .bind_folder(&other.to_uppercase(), &FOLDER.to_uppercase())
+        .unwrap();
+    assert!(hosts.bind_folder(DEVICE, FOLDER).is_err());
+    assert!(runtime().block_on(hosts.access(FOLDER)).is_err());
+    assert!(cloud.tunnels.lock().unwrap().is_empty());
+    let fresh = Hosts::new(cloud);
+    runtime().block_on(fresh.access(FOLDER)).unwrap();
+    assert!(fresh.bind_folder(other, FOLDER).is_err());
+    fresh.close(FOLDER);
+    assert!(fresh.bind_folder(other, FOLDER).is_err());
+}
+
+/// Opening a folder on another computer end to end, in memory: catalog,
+/// certificate, tunnel and SSH; one connection serves every request, and
+/// an offline computer or a refused tunnel says why.
+#[test]
+fn a_folder_on_another_computer_opens_through_the_cloud_tunnel() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
+    std::fs::write(root.join("note.md"), "hello").unwrap();
+    let cloud = fake(root.clone());
+    let hosts = Hosts::new(cloud.clone());
+    runtime().block_on(async {
+        let devices = hosts.catalog().await.unwrap();
+        assert_eq!(devices.len(), 1);
+        assert_eq!(
+            devices[0].folders[0].capabilities,
+            [
+                Capability::Read,
+                Capability::Write,
+                Capability::Shell,
+                Capability::Git
+            ]
+        );
+        assert!(devices[0].folders[0].writable());
+        // Git rides the files channel as named operations.
+        let status = hosts
+            .request(
+                FOLDER,
+                &Request::Git(super::super::git::GitRequest {
+                    op: "status".into(),
+                    ..Default::default()
+                }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(status["isRepo"], false);
+        let read = hosts
+            .request(
+                FOLDER,
+                &Request::Read {
+                    path: "note.md".into(),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(read["content_base64"], "aGVsbG8=");
+        hosts
+            .request(
+                FOLDER,
+                &Request::Write {
+                    path: "new.md".into(),
+                    content_base64: "aGk=".into(),
+                    expected_revision: Some(None),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(root.join("new.md")).unwrap(), "hi");
+        assert_eq!(
+            *cloud.tunnels.lock().unwrap(),
+            [format!(
+                "wss://api.puppyone.ai/api/v1/hosts/folders/{FOLDER}/tunnel"
+            )]
+        );
+        hosts.close(FOLDER);
+        *cloud.online.lock().unwrap() = false;
+        let offline = hosts
+            .request(
+                FOLDER,
+                &Request::List {
+                    path: String::new(),
+                },
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(offline.code, "device_offline");
+        *cloud.online.lock().unwrap() = true;
+        *cloud.refuse.lock().unwrap() = Some("device_busy");
+        let busy = hosts
+            .request(
+                FOLDER,
+                &Request::List {
+                    path: String::new(),
+                },
+            )
+            .await
+            .unwrap_err();
+        assert_eq!((busy.code.as_str(), busy.status), ("device_busy", 503));
+        assert!(hosts.access("../etc").await.is_err());
+    });
+}
+
+/// A read survives a lost connection (it is asked again on a new one);
+/// a write is sent exactly once. A definite denial ends a watch.
+#[test]
+fn a_read_survives_a_lost_connection_and_a_write_is_sent_once() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
+    std::fs::write(root.join("note.md"), "hello").unwrap();
+    let cloud = fake(root.clone());
+    let hosts = Hosts::new(cloud.clone());
+    runtime().block_on(async {
+        *cloud.lose.lock().unwrap() = 2;
+        let read = hosts
+            .request(
+                FOLDER,
+                &Request::Read {
+                    path: "note.md".into(),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(read["content_base64"], "aGVsbG8=");
+        assert_eq!(cloud.tunnels.lock().unwrap().len(), 3);
+        hosts.close(FOLDER);
+        cloud.tunnels.lock().unwrap().clear();
+        *cloud.lose.lock().unwrap() = 1;
+        let lost = hosts
+            .request(
+                FOLDER,
+                &Request::Write {
+                    path: "new.md".into(),
+                    content_base64: "aGk=".into(),
+                    expected_revision: Some(None),
+                },
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(
+            (lost.code.as_str(), lost.status),
+            ("network_unavailable", 0)
+        );
+        assert_eq!(cloud.tunnels.lock().unwrap().len(), 1);
+        assert!(!root.join("new.md").exists());
+    });
+    // A denial ends the watch for good.
+    *cloud.refuse.lock().unwrap() = Some("folder_unavailable");
+    let events = Mutex::new(Vec::new());
+    runtime().block_on(hosts.watch(FOLDER, |event| {
+        events.lock().unwrap().push(event);
+        true
+    }));
+    let events = events.into_inner().unwrap();
+    assert!(
+        matches!(events.as_slice(), [FolderEvent::Unavailable(error)] if error.code == "folder_unavailable"),
+        "{events:?}"
+    );
+}
+
+/// A watch reports changes, and after the computer was out of reach it
+/// asks for a rescan; an unshared folder ends it.
+#[test]
+fn a_remote_watch_reports_changes_and_rescans_after_an_outage() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
+    let cloud = fake(root.clone());
+    let hosts = Hosts::new(cloud.clone());
+    let (events, received) = std::sync::mpsc::channel();
+    let watcher = hosts.clone();
+    runtime().spawn(async move {
+        watcher
+            .watch(FOLDER, move |event| events.send(event).is_ok())
+            .await
+    });
+    // The host begins every watch with a rescan.
+    let first = received.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(
+        matches!(first, FolderEvent::Change { reset: true, .. }),
+        "{first:?}"
+    );
+    std::fs::write(root.join("changed.md"), "x").unwrap();
+    // The change itself, or a rescan that covers it.
+    let changed = received.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(
+        matches!(&changed, FolderEvent::Change { paths, reset } if *reset || paths.iter().any(|p| p == "changed.md")),
+        "{changed:?}"
+    );
+    hosts.close(FOLDER);
+    let mut seen = Vec::new();
+    while let Ok(event) = received.recv_timeout(Duration::from_secs(10)) {
+        let reset = event
+            == FolderEvent::Change {
+                paths: vec![],
+                reset: true,
+            };
+        seen.push(event);
+        if reset {
+            break;
+        }
+    }
+    assert!(
+        matches!(seen.first(), Some(FolderEvent::Offline(_))),
+        "{seen:?}"
+    );
+    assert!(
+        matches!(seen.last(), Some(FolderEvent::Change { reset: true, .. })),
+        "{seen:?}"
+    );
+}
+
+#[test]
+fn idle_tunnels_are_evicted_after_inactivity_and_reopened_on_demand() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
+    let cloud = fake(root.clone());
+    let hosts = Hosts::new(cloud.clone());
+    runtime().block_on(async {
+        // Open a tunnel on demand, then drop our borrowed handle.
+        let access = hosts.access(FOLDER).await.unwrap();
+        assert_eq!(cloud.tunnels.lock().unwrap().len(), 1);
+        // While a caller still holds `access` (strong_count > 1), eviction keeps it open!
+        assert_eq!(hosts.evict_idle_tunnels(Duration::ZERO).await, 0);
+        drop(access);
+        // Once idle with no active borrows, eviction closes and releases the slot.
+        assert_eq!(hosts.evict_idle_tunnels(Duration::ZERO).await, 1);
+        // Subsequent access reopens cleanly on demand.
+        let _reopened = hosts.access(FOLDER).await.unwrap();
+        assert_eq!(cloud.tunnels.lock().unwrap().len(), 2);
+    });
+}
+
+#[test]
+fn relay_epochs_belong_to_one_machine_and_unknown_transports_fail_closed() {
+    let machine = uuid::Uuid::new_v4();
+    let other = uuid::Uuid::new_v4();
+    let boot = uuid::Uuid::new_v4();
+    let snapshot = |kind: &str| {
+        serde_json::json!({"devices":[
+            {"id":machine,"name":"CNM","online":true,"state":"active",
+             "routes":[{"kind":kind,"instance_id":boot,"epoch":uuid::Uuid::new_v4()}]},
+            {"id":other,"name":"CNM","online":false,"state":"active","routes":[]}
+        ]})
+    };
+    let a = parse_catalog(&snapshot("relay")).unwrap();
+    let b = parse_catalog(&snapshot("relay")).unwrap();
+    assert_eq!(a.len(), 2);
+    assert_eq!(a[0].id, b[0].id);
+    assert!(a[0].online);
+    assert!(!a[1].online);
+    assert_ne!(a[0].routes, b[0].routes);
+    assert!(!parse_catalog(&snapshot("unknown")).unwrap()[0].online);
+}
+
+#[test]
+fn only_one_explicit_home_is_preferred_and_never_replaces_a_remembered_path() {
+    use super::super::testing::DEVICE;
+    let home = "81470e89-f28e-46de-a978-60e7b9938c64";
+    let mut data = json!({"devices":[{
+        "id":DEVICE, "name":"CNM", "state":"active", "online":true, "folders":[
+            {"id":FOLDER,"name":"Home","state":"active","capabilities":["folder.read"]},
+            {"id":home,"name":"Home","state":"active","is_home":true,
+             "capabilities":["folder.read","folder.write","folder.agent"]}
+        ]
+    }]});
+    let device = parse_catalog(&data).unwrap().pop().unwrap();
+    assert_eq!(device.entry_project(None).unwrap().id, home);
+    assert_eq!(device.entry_project(Some(FOLDER)).unwrap().id, FOLDER);
+    assert!(device.entry_project(Some("withdrawn")).is_none());
+    data["devices"][0]["managed_by"] = json!("cloud");
+    assert!(
+        parse_catalog(&data).unwrap()[0]
+            .entry_project(None)
+            .is_none()
+    );
+    data["devices"][0]["managed_by"] = Value::Null;
+    data["devices"][0]["folders"][0]["is_home"] = json!(true);
+    assert!(
+        parse_catalog(&data).unwrap()[0]
+            .entry_project(None)
+            .is_none()
+    );
+}

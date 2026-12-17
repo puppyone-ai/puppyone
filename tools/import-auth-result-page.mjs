@@ -7,7 +7,8 @@
 import path from 'node:path';
 import {readFileSync, writeFileSync} from 'node:fs';
 import {pathToFileURL, fileURLToPath} from 'node:url';
-import {productRoot, productCommit} from './product-source.mjs';
+import {resolveProductRoot, productCommit} from './product-source.mjs';
+const productRoot = resolveProductRoot();
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const auth=path.join(productRoot,'electron/main/auth');
 const {PAGE_COPY}=await import(pathToFileURL(path.join(auth,'loopback-callback-copy.mjs')).href);

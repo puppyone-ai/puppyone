@@ -45,6 +45,14 @@ pub enum Controls {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Header {
+    /// One machine title with home chats and flat folder groups below it.
+    #[serde(default, skip_serializing_if = "crate::paint::is_default")]
+    pub group_by_path: bool,
+    /// Medium preset, stored in half-pixels to preserve fractional type sizes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_size_half_px: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count_size_half_px: Option<u8>,
     pub height_px: u8,
     pub after_title: Vec<Button>,
     pub trailing: Vec<Button>,
@@ -54,6 +62,9 @@ pub struct Header {
 impl Default for Header {
     fn default() -> Self {
         Self {
+            group_by_path: false,
+            title_size_half_px: None,
+            count_size_half_px: None,
             height_px: 32,
             after_title: vec![More],
             trailing: vec![NewChat],
@@ -272,6 +283,15 @@ impl View {
         if let Some(header) = &self.machine_header {
             if !(32..=48).contains(&header.height_px) || header.trailing_gap_px > 12 {
                 return Err("header height must be 32..48 and trailing gap 0..12".into());
+            }
+            if header
+                .title_size_half_px
+                .is_some_and(|v| !(22..=36).contains(&v))
+                || header
+                    .count_size_half_px
+                    .is_some_and(|v| !(20..=32).contains(&v))
+            {
+                return Err("machine title must be 11..18px and count 10..16px".into());
             }
             let count = |button| {
                 header

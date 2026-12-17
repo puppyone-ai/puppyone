@@ -35,6 +35,14 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some((target, message)) = pumped.device_failure
+            && let Some((device, folder)) = target.remote_target()
+            && self.active_context(cx).matches_remote(device, folder)
+        {
+            self.explorer
+                .session
+                .update(cx, |e, cx| e.fail_device(device, folder, message, cx));
+        }
         if let Some((path, message)) = pumped.failure {
             self.session.project.update(cx, |p, _| {
                 if p.record
@@ -70,10 +78,7 @@ impl Shell {
                     p.record.pending_new_hosted_chat = None;
                 }
             });
-            let reason = failure
-                .reason
-                .map(str::to_owned)
-                .unwrap_or_else(|| failure.code.to_owned());
+            let reason = failure_sentence(failure.code, failure.reason);
             self.explorer
                 .session
                 .update(cx, |e, cx| e.fail_switch(&project, reason.clone(), cx));
@@ -115,13 +120,10 @@ impl Shell {
             }
         }
         if let Some((ws, nodes)) = pumped.entered {
-            self.agent
-                .sessions
-                .update(cx, |s, cx| s.bind_workspace(&ws, cx));
-            if self.session.active_context.workspace().is_none()
-                && let Some(target) = ws.target()
-            {
-                self.session.active_context.browse_workspace(target);
+            if let Some(target) = ws.target() {
+                self.agent
+                    .sessions
+                    .update(cx, |s, cx| s.browse_workspace(target, cx));
             }
             if let Some(root) = ws.local_root() {
                 self.finish_import_opening(root, true, cx);
@@ -413,7 +415,7 @@ impl Shell {
             device: self.session.project.read(cx).device(cx),
             opening: self.opening(cx),
             file_mode: self.file_mode(),
-            home_requested: self.session.project.read(cx).home,
+            home_requested: !self.is_agent_view(cx) && self.session.project.read(cx).home,
             entries: self.session.project.read(cx).record.entries,
             fixture: self.session.project.read(cx).record.fixture,
         };
@@ -435,11 +437,8 @@ impl Shell {
             s.set_cloud_context(opening_cloud.clone(), active_cloud_name, cx)
         });
         let sidebar_hosted = if self.is_agent_view(cx) {
-            if self.session.active_context.workspace().is_some() {
-                self.session
-                    .active_context
-                    .hosted_project()
-                    .map(str::to_owned)
+            if self.active_context(cx).workspace().is_some() {
+                self.active_context(cx).hosted_project().map(str::to_owned)
             } else {
                 hosted_id.or_else(|| opening_cloud.clone())
             }
@@ -513,20 +512,46 @@ impl Shell {
     }
     /// Store the committed pane layout (`setExplorerWidth`,
     /// `setSidebarCollapsed`, `setRightSidebarWidth`).
-    pub(in crate::app) fn persist_panes(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::app) fn persist_panes(
+        &mut self,
+        change: crate::app::panes::PaneChange,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::app::panes::{PaneChange, Side};
         if self.file_mode() {
             return;
         }
         let stored = self.panes.read(cx).stored();
         self.prefs.store.update(cx, |store, cx| {
             store.change(
-                |p| {
-                    p.sidebar_collapsed = stored.explorer_collapsed;
-                    p.explorer_width = stored.explorer_width;
-                    p.right_sidebar_width = stored.right_width;
+                |p| match change {
+                    PaneChange::Toggle => p.sidebar_collapsed = stored.explorer_collapsed,
+                    PaneChange::Resize(Side::Start) => {
+                        p.sidebar_collapsed = stored.explorer_collapsed;
+                        p.explorer_width = Some(stored.explorer_width);
+                    }
+                    PaneChange::Resize(Side::End) => p.right_sidebar_width = stored.right_width,
                 },
                 cx,
             )
         });
     }
 }
+
+/// What a person reads about a failed Cloud opening: the product's sentence
+/// for its code (`cloud.message.workspace-access-denied`), not the allowlisted
+/// diagnostic beside it (`workbench_access_denied`). A code with no sentence
+/// falls back to the diagnostic.
+fn failure_sentence(code: &str, reason: Option<&str>) -> String {
+    let key = format!("cloud.message.{code}");
+    let message = crate::localization::t(&key);
+    if message == key {
+        reason.unwrap_or(code).to_owned()
+    } else {
+        message.to_owned()
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../../../tests/regression/workbench/unit/po_app/app/command/pump.rs"]
+mod unit_tests;

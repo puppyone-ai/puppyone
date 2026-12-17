@@ -1,0 +1,223 @@
+//! The client's machine directory. Discovery publishes metadata, never opens
+//! a connection. One directory per client, one remote snapshot per sign-in.
+//! A local profile is still here when the account snapshot is empty.
+use super::MachineId;
+use crate::workspace::{
+    cloud::catalog::CloudEntry,
+    hosts::{
+        protocol::Capability,
+        remote::{Device, Folder},
+    },
+};
+use std::collections::HashSet;
+use uuid::Uuid;
+
+/// IPC supplies the private profile id even without a login. Enrollment
+/// aliases are meaningful only for the authenticated owner and deployment.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LocalMachine {
+    pub machine_id: Option<Uuid>,
+    pub current: Option<String>,
+    pub previous: Option<String>,
+    pub resolving: bool,
+}
+
+impl LocalMachine {
+    pub fn contains(&self, device: &str) -> bool {
+        self.current
+            .iter()
+            .chain(&self.previous)
+            .any(|id| !id.is_empty() && id.eq_ignore_ascii_case(device))
+    }
+}
+
+/// Classification of a device registration. A historical local alias has
+/// no route. A VM may only be selected by its authorized project.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MachineRoute<'a> {
+    LocalIpc(&'a LocalMachine),
+    Relay(&'a Device),
+    VmGateway(&'a CloudEntry),
+}
+
+impl MachineRoute<'_> {
+    pub fn target(self) -> MachineId {
+        match self {
+            Self::LocalIpc(_) => MachineId::Local,
+            Self::Relay(d) => MachineId::remote(d.id.to_ascii_lowercase()),
+            Self::VmGateway(project) => MachineId::cloud(project.id.clone()),
+        }
+    }
+}
+
+/// Keep the wire snapshot intact. Local aliases and VM links can arrive
+/// after the snapshot, in either order. No folder or capability is copied
+/// from a suppressed route to another.
+#[derive(Default)]
+pub struct MachineRegistry {
+    local: LocalMachine,
+    devices: Vec<Device>,
+    managed: HashSet<String>,
+}
+
+impl MachineRegistry {
+    pub fn local(&self) -> &LocalMachine {
+        &self.local
+    }
+
+    pub fn devices(&self) -> &[Device] {
+        &self.devices
+    }
+
+    /// An authority boundary invalidates every account-derived identifier.
+    pub fn clear_account(&mut self) {
+        self.devices.clear();
+        self.managed.clear();
+        self.local = LocalMachine {
+            machine_id: self.local.machine_id,
+            ..Default::default()
+        };
+    }
+
+    /// Keep known aliases through a transient reconnect of this profile.
+    /// A completed answer (including a revocation) replaces them immediately.
+    pub fn observe_local(&mut self, mut next: LocalMachine) -> bool {
+        if next.machine_id.is_none() {
+            next.machine_id = self.local.machine_id;
+        }
+        if self.local == next
+            || (next.resolving
+                && self.local.current.is_some()
+                && self.local.machine_id == next.machine_id)
+        {
+            return false;
+        }
+        self.local = next;
+        true
+    }
+
+    pub fn set_managed(&mut self, links: HashSet<String>) -> bool {
+        let links: HashSet<String> = links
+            .into_iter()
+            .map(|mut id| {
+                id.make_ascii_lowercase();
+                id
+            })
+            .collect();
+        if self.managed == links {
+            return false;
+        }
+        self.managed = links;
+        true
+    }
+
+    pub fn replace_devices(&mut self, devices: Vec<Device>) {
+        let mut seen = HashSet::new();
+        self.devices = devices
+            .into_iter()
+            .filter_map(|mut device| {
+                device.id.make_ascii_lowercase();
+                (!device.id.is_empty()
+                    && device.state != "revoked"
+                    && seen.insert(device.id.clone()))
+                .then_some(device)
+            })
+            .collect();
+    }
+
+    pub fn remove_device(&mut self, id: &str) -> Option<Device> {
+        let pos = self
+            .devices
+            .iter()
+            .position(|d| d.id.eq_ignore_ascii_case(id))?;
+        Some(self.devices.remove(pos))
+    }
+
+    fn personal(&self, d: &Device) -> bool {
+        d.managed_by.is_none() && !self.managed.contains(&d.id)
+    }
+
+    fn registration(&self, id: &str) -> Option<&Device> {
+        self.devices
+            .iter()
+            .find(|d| d.id.eq_ignore_ascii_case(id) && self.personal(d))
+    }
+
+    /// Status streams may announce a new device before the next catalog.
+    /// An event can refresh the directory, but it cannot create a route.
+    pub fn excludes_status(&self, id: &str) -> bool {
+        self.local.resolving
+            || self.local.contains(id)
+            || self.managed.contains(&id.to_ascii_lowercase())
+            || self
+                .devices
+                .iter()
+                .any(|d| d.id.eq_ignore_ascii_case(id) && d.managed_by.is_some())
+    }
+
+    pub fn is_peer(&self, d: &Device) -> bool {
+        !self.local.resolving && !self.local.contains(&d.id) && self.personal(d)
+    }
+
+    pub fn this_registration(&self) -> Option<&Device> {
+        self.registration(self.local.current.as_deref()?)
+    }
+
+    /// For display/selection. Always prefer IPC for the verified current
+    /// enrollment. Callers holding a remote grant must use relay() instead.
+    pub fn device_route(&self, id: &str) -> Option<MachineRoute<'_>> {
+        if self.local.resolving {
+            return None;
+        }
+        if self
+            .local
+            .current
+            .as_deref()
+            .is_some_and(|d| d.eq_ignore_ascii_case(id))
+        {
+            return Some(MachineRoute::LocalIpc(&self.local));
+        }
+        if self.local.contains(id) {
+            return None;
+        }
+        self.registration(id).map(MachineRoute::Relay)
+    }
+
+    pub fn peers(&self) -> impl Iterator<Item = &Device> {
+        self.devices.iter().filter(|d| self.is_peer(d))
+    }
+
+    /// Local comes first. VM creation placeholders belong to the view, never
+    /// the registry. Project admission is supplied by the project catalog.
+    pub fn routes<'a>(
+        &'a self,
+        projects: &'a [CloudEntry],
+    ) -> impl Iterator<Item = MachineRoute<'a>> {
+        let mut seen = HashSet::new();
+        std::iter::once(MachineRoute::LocalIpc(&self.local))
+            .chain(
+                projects
+                    .iter()
+                    .filter(move |p| !p.id.is_empty() && seen.insert(&p.id))
+                    .map(MachineRoute::VmGateway),
+            )
+            .chain(self.peers().map(MachineRoute::Relay))
+    }
+
+    pub fn relay(&self, id: &str) -> Option<&Device> {
+        match self.device_route(id)? {
+            MachineRoute::Relay(device) => Some(device),
+            _ => None,
+        }
+    }
+
+    pub fn resolve_path(
+        &self,
+        id: &str,
+        folder: Option<&str>,
+        need: Capability,
+    ) -> Option<(&Device, &Folder)> {
+        let device = self.relay(id)?;
+        Some((device, device.resolve_folder(folder, need)?))
+    }
+}

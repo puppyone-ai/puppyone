@@ -12,6 +12,7 @@ use super::{
     },
     reference::local_image_path,
 };
+use crate::theme::visuals;
 use crate::ui::components::tooltip;
 use gpui::{prelude::*, *};
 use gpui_kit::base::h_flex;
@@ -89,7 +90,12 @@ pub(super) fn try_render_paragraph_with_images(
     }
     flush_text(&mut text_buf, &mut segments);
 
-    let mut col = div().flex().flex_col().w_full().min_w_0().gap(px(8.));
+    let mut col = div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .min_w_0()
+        .gap(px(visuals::spacing().normal));
     let mut rendered_any_image = false;
     let mut idx = 0usize;
     while idx < segments.len() {
@@ -112,7 +118,12 @@ pub(super) fn try_render_paragraph_with_images(
                 idx += 1;
             }
             Segment::Image(..) => {
-                let mut row = h_flex().w_full().min_w_0().flex_wrap().items_start().gap(px(8.));
+                let mut row = h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .flex_wrap()
+                    .items_start()
+                    .gap(px(visuals::spacing().normal));
                 let mut row_count = 0usize;
                 while idx < segments.len() {
                     let Segment::Image(src, alt) = segments[idx] else {
@@ -192,8 +203,7 @@ fn render_single_image(
     // Prefer unified Channel 2 (`WorkspaceMediaSource`) whenever available so
     // Local, Remote Host (`russh`), and Cloud render identically off-thread.
     if let Some(media_source) = cx.media_source.as_ref()
-        && let Some(rel_path) =
-            normalize_workspace_media_path(src, cx.workspace_root.as_deref())
+        && let Some(rel_path) = normalize_workspace_media_path(src, cx.workspace_root.as_deref())
     {
         match get_workspace_image(media_source, &rel_path, cx.window, cx.app) {
             MediaLoadState::Pending => return Some(render_pending_image(&a, cx, path)),
@@ -239,11 +249,14 @@ fn render_pending_image(
     path: &str,
 ) -> AnyElement {
     div()
-        .id(SharedString::from(format!("{}:{path}:image-pending", cx.key)))
+        .id(SharedString::from(format!(
+            "{}:{path}:image-pending",
+            cx.key
+        )))
         .debug_selector(|| "agent-markdown-image-pending".into())
         .w(px(160.))
         .h(px(96.))
-        .rounded(px(10.))
+        .rounded(px(visuals::corners().panel))
         .bg(a.code_surface)
         .into_any_element()
 }
@@ -293,7 +306,7 @@ fn render_inline_image_card(
         .id(id)
         .debug_selector(move || selector)
         .max_w(px(max_w))
-        .rounded(px(10.))
+        .rounded(px(visuals::corners().panel))
         .overflow_hidden()
         .bg(a.code_surface)
         .cursor(CursorStyle::PointingHand)

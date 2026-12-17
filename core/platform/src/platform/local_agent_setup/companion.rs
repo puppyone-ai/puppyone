@@ -208,5 +208,5 @@ fn read_bundle_identity_with_cancel(plist: &Path, cancel: &AtomicBool) -> Option
 }
 
 #[cfg(test)]
-#[path = "companion/tests.rs"]
+#[path = "../../../../../tests/regression/platform/integration/po_platform/local_agent_setup/companion/tests.rs"]
 mod integration_tests;

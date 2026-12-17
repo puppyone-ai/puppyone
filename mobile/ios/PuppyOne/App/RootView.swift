@@ -3,7 +3,6 @@ import SwiftUI
 /// The app's root: sign-in, or the stack that starts at your computers.
 struct RootView: View {
     @Environment(AppStore.self) var store
-    @Namespace private var zoom
 
     var body: some View {
         @Bindable var store = store
@@ -46,7 +45,6 @@ struct RootView: View {
                     switch route {
                     case .chat(let id): ChatView(id: id)
                     case .computer(let cid): ComputerPage(cid: cid)
-                    case .computerDetails(let cid): ComputerView(cid: cid, start: store.navigator.computerTab[cid] ?? .files)
                     case .computerSettings(let cid): ComputerSettingsView(cid: cid)
                     case .history(let cid): ComputerHistoryView(cid: cid)
                     case .folder(let cid, let path): FolderPage(cid: cid, path: path)
@@ -71,28 +69,12 @@ struct RootView: View {
                     }
                 }
         }
-        .environment(\.zoomSpace, zoom)
+        .onChange(of: navigator.path) { store.rememberPlace() }
         #if DEBUG
         .task { await openFromLaunchArguments() }
         #endif
         .sheet(isPresented: $navigator.showNewChat) { NewChatSheet() }
         .overlay(alignment: .top) { IslandScreen() }
         .statusBarHidden(store.islandChat != nil && store.navigator.islandExpanded)
-    }
-}
-
-extension EnvironmentValues {
-    /// Where Home's computers and their pages meet, so a computer zooms open into its page and back.
-    @Entry var zoomSpace: Namespace.ID? = nil
-}
-
-extension View {
-    /// Home's computer that its page zooms out of.
-    @ViewBuilder func zoomSource(_ id: String, in space: Namespace.ID?) -> some View {
-        if let space { matchedTransitionSource(id: id, in: space) } else { self }
-    }
-    /// A computer's page, zooming out of that computer on Home.
-    @ViewBuilder func zoomFrom(_ id: String, in space: Namespace.ID?) -> some View {
-        if let space { navigationTransition(.zoom(sourceID: id, in: space)) } else { self }
     }
 }

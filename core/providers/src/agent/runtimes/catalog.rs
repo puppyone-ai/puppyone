@@ -83,5 +83,5 @@ fn legacy_hooks() {
 }
 
 #[cfg(test)]
-#[path = "catalog_tests.rs"]
+#[path = "../../../../../tests/regression/agent/unit/po_providers/runtimes/catalog_tests.rs"]
 mod unit_tests;

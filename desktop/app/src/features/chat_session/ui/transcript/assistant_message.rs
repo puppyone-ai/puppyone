@@ -2,19 +2,15 @@
 //! unified streaming Markdown flow with progressive disclosure and terminal notices.
 use super::super::markdown;
 use super::super::theme::AgentTheme;
-use super::view::{
-    CONTENT_INSET, TranscriptEvent, TranscriptModel, TranscriptView, on_transcript_click,
-};
+use super::view::{TranscriptEvent, TranscriptModel, TranscriptView, on_transcript_click};
 use crate::agent::contract::dto::Part;
 use crate::features::chat_session::domain::markdown_policy::initial_window_cow;
 use crate::localization::t;
+use crate::theme::visuals;
 use crate::theme::{self, metric};
 use crate::ui::appearance::ActiveAppearance;
 use gpui::{prelude::*, *};
 use std::rc::Rc;
-
-/// Top padding of an answer's row.
-pub(super) const ANSWER_TOP: f32 = 2.;
 
 impl TranscriptModel {
     /// `AgentMessagePart` for the Agent: the answer stays in one unified
@@ -45,11 +41,16 @@ impl TranscriptModel {
         } else {
             initial_window_cow(&text)
         };
-        let body: &str = if text.is_empty() && streaming {
-            "…"
-        } else {
-            shown.as_ref()
-        };
+        // While the first streaming paragraph is still buffered or before the
+        // first token arrives, collapse the entire placeholder row to 0px (no
+        // `…`, no top padding, no reserved 26px footer) so no phantom gap opens
+        // underneath the live status header.
+        let body: &str = shown.as_ref();
+        if body.is_empty() && streaming && part.terminal_state.is_none() {
+            return div()
+                .debug_selector(move || format!("agent-assistant-body:{id}"))
+                .into_any_element();
+        }
         let language = self.resolved_language(&id, &part.text);
         let terminal = part
             .terminal_state
@@ -133,7 +134,7 @@ impl TranscriptModel {
                 palette,
                 &id,
                 row_index,
-                (content_width - 2. * CONTENT_INSET - inset).max(1.),
+                (content_width - 2. * visuals::chat().content_inset - inset).max(1.),
                 streaming,
                 Some(language.as_ref()),
                 selection,
@@ -147,22 +148,22 @@ impl TranscriptModel {
         let body = div()
             .relative()
             .w_full()
-            .pt(px(ANSWER_TOP))
+            .pt(px(visuals::chat().answer_top))
             .child(
                 div()
                     .debug_selector({
                         let selector = format!("agent-assistant-body:{id}");
                         move || selector
                     })
-                    .px(px(CONTENT_INSET))
+                    .px(px(visuals::chat().content_inset))
                     .children(markdown_body),
             )
             .children(terminal.map(|(state, label)| {
                 let selector = format!("agent-reply-state:{label}");
                 div()
                     .debug_selector(move || selector)
-                    .px(px(CONTENT_INSET))
-                    .mt(px(4.))
+                    .px(px(visuals::chat().content_inset))
+                    .mt(px(visuals::spacing().tight))
                     .text_size(px(m.left.meta))
                     .text_color(if state == "failed" {
                         palette.danger
@@ -176,7 +177,7 @@ impl TranscriptModel {
                 let row = row_id.to_owned();
                 let answer = id.clone();
                 d.child(
-                    div().px(px(CONTENT_INSET)).flex().child(
+                    div().px(px(visuals::chat().content_inset)).flex().child(
                         div()
                             .id(SharedString::from(format!("agent-md-disclosure-{id}")))
                             .debug_selector(move || {
@@ -187,9 +188,9 @@ impl TranscriptModel {
                                 };
                                 format!("agent-md-disclosure:{}", t(key))
                             })
-                            .mt(px(8.))
+                            .mt(px(visuals::spacing().normal))
                             .h(px(theme::control()))
-                            .px(px(9.))
+                            .px(px(visuals::spacing().field))
                             .flex()
                             .items_center()
                             .flex_none()
@@ -227,7 +228,7 @@ impl TranscriptModel {
                 d.child(
                     div()
                         .debug_selector(|| "agent-reply-partial".into())
-                        .px(px(12.))
+                        .px(px(visuals::spacing().section))
                         .text_size(px(m.left.meta))
                         .text_color(a.text_muted)
                         .child(t("agent.message.partial")),

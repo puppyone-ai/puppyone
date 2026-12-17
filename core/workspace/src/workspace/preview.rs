@@ -157,5 +157,5 @@ impl Seek for PreviewReader {
 }
 
 #[cfg(test)]
-#[path = "preview/tests.rs"]
+#[path = "../../../../tests/regression/workspace/integration/po_workspace/preview/tests.rs"]
 mod integration_tests;

@@ -3,6 +3,7 @@
 use super::theme::AgentTheme;
 use crate::localization::{Arg, bidi_isolate, t, tf};
 use crate::theme;
+use crate::theme::visuals;
 use crate::ui::agent_brand_mark::{AgentMark, brand_image, svg_path};
 use crate::ui::appearance::ActiveAppearance;
 use crate::ui::components::Icon;
@@ -81,7 +82,7 @@ impl Render for EmptyStateView {
             .size_full()
             .items_center()
             .justify_center()
-            .gap(px(12.))
+            .gap(px(visuals::spacing().section))
             .child(
                 div()
                     .id("agent-panel-empty-logo")

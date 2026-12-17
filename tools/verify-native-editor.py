@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 """Verify the shipping native editor contracts, without opening OS windows.
 
-Replaces the retired native-editor-probe, whose input adapter was removed
-when the application adopted src/editor. This executes the production
-editor's tests, not a second editor implementation. Real OS IME/visual and
+Runs the production editor tests in po-file-bench. Real OS IME/visual and
 cross-platform acceptance remain separate.
 """
 from datetime import datetime

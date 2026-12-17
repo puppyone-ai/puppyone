@@ -1,7 +1,7 @@
 //! Window-level authoritative navigation state (`ActiveContext`) shared across
 //! ADE View (`WorkspaceView::Agent`) and IDE View (`WorkspaceView::Files`).
 //!
-//! Architecture (`src/app/ARCHITECTURE.md`):
+//! Context switching invariants:
 //! - Single Source of Truth for `(generation, machine, workspace, card, intent)`.
 //! - Every user-initiated navigation synchronously advances `generation` on frame 0.
 //! - Late async completions (Cloud handshake, history fetch, directory listing)
@@ -58,7 +58,6 @@ impl ActiveContext {
         self.generation
     }
 
-    #[allow(dead_code)] // Not wired up yet (or only used by tests).
     pub fn machine(&self) -> &MachineId {
         &self.machine
     }
@@ -67,12 +66,10 @@ impl ActiveContext {
         self.workspace.as_ref()
     }
 
-    #[allow(dead_code)] // Not wired up yet (or only used by tests).
     pub fn card(&self) -> Option<&str> {
         self.card.as_deref()
     }
 
-    #[allow(dead_code)] // Not wired up yet (or only used by tests).
     pub fn intent(&self) -> &ContextIntent {
         &self.intent
     }
@@ -107,18 +104,28 @@ impl ActiveContext {
         self.generation
     }
 
+    /// A selected computer need not expose a workspace. No target here is
+    /// deliberately different from the local home directory.
+    pub fn browse_remote_machine(&mut self, device: &str) {
+        self.generation = self.generation.wrapping_add(1).max(1);
+        self.machine = MachineId::remote(device);
+        self.workspace = None;
+        self.card = None;
+        self.intent = ContextIntent::BrowseFiles;
+    }
+
     /// Synchronously advances the window's active context to browse `workspace`
     /// directly (IDE View or explicit folder/Cloud project navigation).
     pub fn browse_workspace(&mut self, workspace: WorkspaceTarget) -> u64 {
         self.generation = self.generation.wrapping_add(1).max(1);
         self.machine = workspace.machine();
         self.workspace = Some(workspace);
+        self.card = None;
         self.intent = ContextIntent::BrowseFiles;
         self.generation
     }
 
     /// Whether an async completion minted at `generation` is still current.
-    #[allow(dead_code)] // Not wired up yet (or only used by tests).
     pub fn is_current(&self, generation: u64) -> bool {
         self.generation == generation
     }
@@ -145,61 +152,5 @@ impl ActiveContext {
 }
 
 #[cfg(test)]
-mod unit_tests {
-    use super::*;
-    use core::prelude::v1::test;
-
-    #[test]
-    fn rapid_machine_switches_fence_stale_generations_and_keep_latest_intent() {
-        let mut ctx = ActiveContext::default();
-        let g1 = ctx.activate_card(
-            "card-local".into(),
-            WorkspaceTarget::Local(PathBuf::from("/tmp/proj")),
-        );
-        assert_eq!(ctx.machine(), &MachineId::Local);
-        assert_eq!(ctx.intent(), &ContextIntent::ShowCard("card-local".into()));
-        assert!(ctx.matches_local(Path::new("/tmp/proj")));
-        assert!(!ctx.matches_cloud("cloud-a"));
-
-        let g2 = ctx.activate_card("card-a".into(), WorkspaceTarget::Cloud("cloud-a".into()));
-        assert!(g2 > g1);
-        assert!(!ctx.is_current(g1), "superseded local nav is fenced");
-        assert!(ctx.is_current(g2));
-        assert!(ctx.matches_cloud("cloud-a"));
-        assert_eq!(ctx.card(), Some("card-a"));
-
-        let g3 = ctx.activate_card("card-b".into(), WorkspaceTarget::Cloud("cloud-b".into()));
-        assert!(g3 > g2);
-        assert!(!ctx.is_current(g2), "late Cloud A completion cannot hijack Cloud B");
-        assert!(ctx.is_current(g3));
-        assert!(ctx.matches_cloud("cloud-b"));
-        assert_eq!(ctx.intent(), &ContextIntent::ShowCard("card-b".into()));
-
-        let g4 = ctx.activate_card(
-            "card-remote".into(),
-            WorkspaceTarget::Remote {
-                device_id: "dev-a".into(),
-                folder_id: "folder-a".into(),
-            },
-        );
-        assert!(g4 > g3);
-        assert_eq!(ctx.machine(), &MachineId::remote("dev-a"));
-        assert!(ctx.matches_remote("dev-a", "folder-a"));
-        assert!(!ctx.matches_cloud("cloud-b"));
-    }
-
-    #[test]
-    fn explicit_new_draft_is_distinct_from_showing_an_existing_card() {
-        let mut ctx = ActiveContext::default();
-        ctx.activate_new_draft(
-            Some("draft-1".into()),
-            WorkspaceTarget::Cloud("cloud-a".into()),
-        );
-        assert_eq!(ctx.intent(), &ContextIntent::NewDraft);
-        assert_eq!(ctx.hosted_project(), Some("cloud-a"));
-
-        ctx.activate_card("hist-1".into(), WorkspaceTarget::Cloud("cloud-b".into()));
-        assert_eq!(ctx.intent(), &ContextIntent::ShowCard("hist-1".into()));
-        assert_eq!(ctx.hosted_project(), Some("cloud-b"));
-    }
-}
+#[path = "../../../../tests/regression/workbench/unit/po_app/app/active_context.rs"]
+mod unit_tests;

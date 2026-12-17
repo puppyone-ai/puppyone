@@ -69,5 +69,5 @@ pub fn match_product_font_smoothing() {
 }
 
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../tests/regression/platform/unit/po_platform/window/tests.rs"]
 mod unit_tests;

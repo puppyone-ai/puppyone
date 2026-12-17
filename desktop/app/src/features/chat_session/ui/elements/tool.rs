@@ -8,18 +8,9 @@ use super::super::activity::agent_activity_views::{
 use super::super::theme::AgentTheme;
 use super::*;
 use crate::theme;
+use crate::theme::visuals;
 use crate::ui::components::Icon;
 use gpui_kit::base::h_flex;
-
-/// Step-row typography and icon geometry: uniform 14px left icon column and
-/// 14px right hover-chevron slot; sizes come from the single source in `elements/mod.rs`.
-const STEP_ICON_SIZE: f32 = TOOL_ICON;
-const STEP_ICON_STROKE: f32 = 1.65;
-const STEP_ROW_HEIGHT: f32 = 26.;
-const NESTED_STEP_ROW_HEIGHT: f32 = 24.;
-const STEP_FONT_SIZE: f32 = TOOL_STEP_FONT_SIZE;
-const STEP_LINE_HEIGHT: f32 = TOOL_STEP_LINE_HEIGHT;
-const STEP_META_FONT_SIZE: f32 = TOOL_DETAIL_FONT_SIZE;
 
 /// `AgentToolGlyph`: one calm 14px Lucide icon per tool type, uniformly gray;
 /// switches to a spinning ring (`loader-circle`) while the step is actively
@@ -33,7 +24,7 @@ pub fn tool_glyph(
     let id: SharedString = id.into();
     if active {
         return Icon::new("loader-circle")
-            .with_size(px(STEP_ICON_SIZE))
+            .with_size(px(visuals::tools().icon))
             .stroke(1.85)
             .color(color)
             .spinning(ElementId::Name(format!("{id}-spin").into()))
@@ -51,8 +42,8 @@ pub fn tool_glyph(
         AgentToolGlyphKind::Generic => "wrench",
     };
     Icon::new(name)
-        .with_size(px(STEP_ICON_SIZE))
-        .stroke(STEP_ICON_STROKE)
+        .with_size(px(visuals::tools().icon))
+        .stroke(visuals::tools().icon_stroke)
         .color(color)
         .into_any_element()
 }
@@ -60,8 +51,8 @@ pub fn tool_glyph(
 /// Compass icon for folded `Explored` rows in the uniform left icon column.
 pub fn explore_icon(a: &AgentTheme) -> AnyElement {
     Icon::new("compass")
-        .with_size(px(STEP_ICON_SIZE))
-        .stroke(STEP_ICON_STROKE)
+        .with_size(px(visuals::tools().icon))
+        .stroke(visuals::tools().icon_stroke)
         .color(a.tool_step)
         .into_any_element()
 }
@@ -69,8 +60,8 @@ pub fn explore_icon(a: &AgentTheme) -> AnyElement {
 /// Terminal icon for folded `Ran N commands` rows in the uniform left icon column.
 pub fn command_group_icon(a: &AgentTheme) -> AnyElement {
     Icon::new("square-terminal")
-        .with_size(px(STEP_ICON_SIZE))
-        .stroke(STEP_ICON_STROKE)
+        .with_size(px(visuals::tools().icon))
+        .stroke(visuals::tools().icon_stroke)
         .color(a.tool_step)
         .into_any_element()
 }
@@ -84,13 +75,13 @@ pub fn step_icon(id: impl Into<SharedString>, icon: StepIcon, a: &AgentTheme) ->
             tool_glyph(id, kind, active, color)
         }
         StepIcon::Brain => Icon::new("brain")
-            .with_size(px(STEP_ICON_SIZE))
-            .stroke(STEP_ICON_STROKE)
+            .with_size(px(visuals::tools().icon))
+            .stroke(visuals::tools().icon_stroke)
             .color(a.tool_step)
             .into_any_element(),
         StepIcon::ListTodo => Icon::new("list-todo")
-            .with_size(px(STEP_ICON_SIZE))
-            .stroke(STEP_ICON_STROKE)
+            .with_size(px(visuals::tools().icon))
+            .stroke(visuals::tools().icon_stroke)
             .color(a.tool_step)
             .into_any_element(),
     }
@@ -128,8 +119,8 @@ pub fn step_line(props: StepLine, a: &AgentTheme) -> Stateful<Div> {
         .child(props.title);
     let chevron_visible = props.expanded || props.disclosure.animating;
     let chevron_slot = div()
-        .w(px(STEP_ICON_SIZE))
-        .h(px(STEP_ICON_SIZE))
+        .w(px(visuals::tools().icon))
+        .h(px(visuals::tools().icon))
         .flex_none()
         .flex()
         .items_center()
@@ -137,7 +128,7 @@ pub fn step_line(props: StepLine, a: &AgentTheme) -> Stateful<Div> {
         .when(props.expandable, |d| {
             let angle = props.disclosure.openness * std::f32::consts::FRAC_PI_2;
             let chevron = Icon::new("chevron-right")
-                .with_size(px(STEP_ICON_SIZE))
+                .with_size(px(visuals::tools().icon))
                 .stroke(1.7)
                 .color(a.tool_step)
                 .when(angle > 0.001, |icon| icon.rotate(angle));
@@ -152,15 +143,15 @@ pub fn step_line(props: StepLine, a: &AgentTheme) -> Stateful<Div> {
         .w_full()
         .min_w_0()
         .h(px(if props.nested {
-            NESTED_STEP_ROW_HEIGHT
+            visuals::tools().nested_height
         } else {
-            STEP_ROW_HEIGHT
+            visuals::tools().row_height
         }))
-        .px(px(ROW_PADDING))
-        .gap(px(8.))
-        .rounded(px(ROW_RADIUS))
-        .text_size(px(STEP_FONT_SIZE))
-        .line_height(px(STEP_LINE_HEIGHT))
+        .px(px(visuals::tools().row_padding))
+        .gap(px(visuals::tools().group_gap))
+        .rounded(px(visuals::tools().row_radius))
+        .text_size(px(visuals::tools().step_font))
+        .line_height(px(visuals::tools().step_line))
         .text_color(verb_color)
         .when(props.expandable, |d| {
             d.cursor(theme::clickable_cursor())
@@ -168,8 +159,8 @@ pub fn step_line(props: StepLine, a: &AgentTheme) -> Stateful<Div> {
         })
         .child(
             div()
-                .w(px(STEP_ICON_SIZE))
-                .h(px(STEP_ICON_SIZE))
+                .w(px(visuals::tools().icon))
+                .h(px(visuals::tools().icon))
                 .flex_none()
                 .flex()
                 .items_center()
@@ -213,12 +204,12 @@ pub fn work_summary_line(
         .group(group.clone())
         .w_full()
         .min_w_0()
-        .h(px(STEP_ROW_HEIGHT))
-        .px(px(ROW_PADDING))
-        .gap(px(4.))
-        .rounded(px(ROW_RADIUS))
-        .text_size(px(STEP_FONT_SIZE))
-        .line_height(px(STEP_LINE_HEIGHT))
+        .h(px(visuals::tools().row_height))
+        .px(px(visuals::tools().row_padding))
+        .gap(px(visuals::spacing().tight))
+        .rounded(px(visuals::tools().row_radius))
+        .text_size(px(visuals::tools().step_font))
+        .line_height(px(visuals::tools().step_line))
         .text_color(a.text_meta)
         .cursor(theme::clickable_cursor())
         .hover(move |s| s.bg(a.row_hover))
@@ -231,7 +222,7 @@ pub fn work_summary_line(
         )
         .child(
             Icon::new("chevron-right")
-                .with_size(px(STEP_ICON_SIZE - 1.))
+                .with_size(px(visuals::tools().icon - 1.))
                 .stroke(1.7)
                 .color(a.text_meta)
                 .group_hover_color(group, a.text_muted)
@@ -245,7 +236,7 @@ pub fn subject_element(subject: &StepSubject, a: &AgentTheme) -> AnyElement {
         h_flex()
             .min_w_0()
             .items_baseline()
-            .gap(px(6.))
+            .gap(px(visuals::spacing().inline))
             .overflow_hidden()
     };
     let context = |text: String| {
@@ -277,7 +268,7 @@ pub fn subject_element(subject: &StepSubject, a: &AgentTheme) -> AnyElement {
                     .min_w_0()
                     .truncate()
                     .font_family(theme::mono())
-                    .text_size(px(STEP_META_FONT_SIZE))
+                    .text_size(px(visuals::tools().detail_font))
                     .child(text.clone()),
             )
             .children(scope.clone().map(context))
@@ -297,7 +288,7 @@ pub fn metadata_element(metadata: &StepMetadata, a: &AgentTheme) -> Option<AnyEl
             div()
                 .flex_none()
                 .whitespace_nowrap()
-                .text_size(px(STEP_META_FONT_SIZE))
+                .text_size(px(visuals::tools().detail_font))
                 .text_color(a.tool_step)
                 .child(text.clone())
                 .into_any_element(),
@@ -307,10 +298,10 @@ pub fn metadata_element(metadata: &StepMetadata, a: &AgentTheme) -> Option<AnyEl
             deletions,
         } => Some(
             h_flex()
-                .gap(px(5.))
+                .gap(px(visuals::spacing().compact))
                 .flex_shrink_0()
                 .whitespace_nowrap()
-                .text_size(px(STEP_META_FONT_SIZE))
+                .text_size(px(visuals::tools().detail_font))
                 .child(div().text_color(a.diff_added_text).child(additions.clone()))
                 .child(
                     div()

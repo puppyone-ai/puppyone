@@ -5,6 +5,7 @@ use super::drag::{self, DropIntent};
 use super::header_layout::{self as metrics, Mode};
 use super::*;
 use crate::agent::contract::runtime::Runtime;
+use crate::theme::visuals;
 use crate::ui::agent_brand_mark::{LauncherIdentity, launcher_icon};
 use crate::ui::appearance::ActiveAppearance;
 use crate::ui::components::Icon;
@@ -398,8 +399,8 @@ impl AgentBench {
                     // left grid (`HEADER_PADDING_INLINE` 6 + 10 = 16).
                     div()
                         .h_full()
-                        .pl(px(10.))
-                        .pr(px(7.))
+                        .pl(px(visuals::spacing().content))
+                        .pr(px(visuals::spacing().control))
                         .flex_shrink_0()
                         .flex()
                         .items_center()
@@ -411,7 +412,7 @@ impl AgentBench {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .pr(px(24.))
+                            .pr(px(visuals::spacing().outer))
                             .truncate()
                             .child(label.clone()),
                     )

@@ -32,6 +32,40 @@ pub(crate) struct Cloud {
     pub opened: AtomicUsize,
     /// Times its status was read.
     pub reads: AtomicUsize,
+    /// Owner-readable records exist independently of the live Channel 1 session.
+    history: Mutex<HashMap<String, History>>,
+    pub history_reads: Mutex<Vec<String>>,
+}
+
+#[derive(Default)]
+struct History {
+    session: Value,
+    events: Vec<Value>,
+}
+
+impl History {
+    fn append(&mut self, run: &DurableRun) {
+        let mut emit = |kind: &str, payload: Value| {
+            self.events.push(json!({
+                "sequence": self.events.len() + 1, "schema_version": 1,
+                "kind": kind, "turn_id": run.id, "emitted_at": run.updated_at,
+                "envelope": {"type": kind, "turnId": run.id, "payload": payload},
+            }));
+        };
+        emit("turn.started", json!({"prompt": run.prompt, "submissionId": run.request_id}));
+        if !run.assistant_text.is_empty() {
+            emit("assistant.completed", json!({"text": run.assistant_text}));
+        }
+        for tool in &run.tools {
+            emit("tool.started", json!(tool));
+        }
+        match run.state {
+            DurableRunState::WaitingApproval => emit("approval.requested", json!({})),
+            DurableRunState::Succeeded => emit("turn.completed", json!({"status": "completed"})),
+            other => panic!("unsupported test history state: {other:?}"),
+        }
+        self.session["last_sequence"] = json!(self.events.len());
+    }
 }
 
 impl Cloud {
@@ -40,6 +74,8 @@ impl Cloud {
             running: AtomicBool::new(running),
             opened: AtomicUsize::new(0),
             reads: AtomicUsize::new(0),
+            history: Mutex::default(),
+            history_reads: Mutex::default(),
         })
     }
 
@@ -63,6 +99,26 @@ impl services::Transport for Cloud {
             self.reads.fetch_add(1, Ordering::SeqCst);
             return Ok(self.computer());
         }
+        if request.path.ends_with("/chat-apps/sessions") {
+            return Ok(json!({"sessions": [], "runs": []}));
+        }
+        let sessions = format!("/hosts/devices/{DEVICE}/chat-history/sessions");
+        if request.path == sessions {
+            let history = self.history.lock().unwrap();
+            let records: Vec<_> = history.values().map(|row| &row.session).collect();
+            return Ok(json!({"sessions": records}));
+        }
+        if let Some(id) = request.path.strip_prefix(&format!("{sessions}/"))
+            .and_then(|path| path.strip_suffix("/events"))
+        {
+            self.history_reads.lock().unwrap().push(id.to_owned());
+            let history = self.history.lock().unwrap();
+            let row = history.get(id).ok_or(Error::Status(404))?;
+            let after = request.query.iter().find(|(k, _)| k == "after")
+                .map(|(_, value)| value.parse::<usize>().unwrap()).unwrap_or(0);
+            let events = row.events.get(after..).unwrap_or_default();
+            return Ok(json!({"session": row.session, "events": events, "last_sequence": row.events.len()}));
+        }
         Err(Error::Status(404))
     }
 }
@@ -70,11 +126,14 @@ impl services::Transport for Cloud {
 /// The cloud computer's Host: it offers only the CLIs signed in there, each
 /// with one model; a turn answers with the Agent and prompt it ran.
 pub(crate) struct CloudHost {
+    cloud: Arc<Cloud>,
     signed_in: Mutex<Vec<String>>,
     /// The `(agent, prompt)` of every turn it ran.
     pub turns: Mutex<Vec<(String, String)>>,
     /// Number of inline image attachments received on each turn.
     pub turn_images: Mutex<Vec<usize>>,
+    /// Actual session selected by Channel 1, not the ID shown by the window.
+    pub turn_sessions: Mutex<Vec<String>>,
     /// Pre-seeded sessions listed over Channel 1 (`list_sessions`).
     sessions: Mutex<Vec<SessionSummary>>,
     /// Pre-seeded runs served over Channel 1 (`get_runs` / `open_session`).
@@ -101,6 +160,15 @@ impl CloudHost {
     /// `list_sessions` and `open_session` return them over Channel 1.
     pub fn seed_session(&self, summary: SessionSummary, runs: Vec<DurableRun>) {
         let id = summary.id.clone();
+        let mut history = History {
+            session: json!({"id": id, "title": summary.title, "provider_id": summary.provider_id,
+                            "updated_at": summary.updated_at}),
+            ..History::default()
+        };
+        for run in &runs {
+            history.append(run);
+        }
+        self.cloud.history.lock().unwrap().insert(id.clone(), history);
         self.sessions.lock().unwrap().push(summary);
         self.runs.lock().unwrap().insert(id, runs);
     }
@@ -138,6 +206,7 @@ impl HostAgentExecutor for CloudHost {
             cli
         };
         let prompt = ctx.turn.prompt_text();
+        self.turn_sessions.lock().unwrap().push(ctx.session_id.clone());
         self.turns
             .lock()
             .unwrap()
@@ -146,8 +215,22 @@ impl HostAgentExecutor for CloudHost {
             .lock()
             .unwrap()
             .push(ctx.turn.image_attachments().len());
+        let assistant_text = format!("{agent} ran {prompt}");
+        let mut history = self.cloud.history.lock().unwrap();
+        let row = history.entry(ctx.session_id.clone()).or_insert_with(|| History {
+            session: json!({"id": ctx.session_id, "provider_id": agent, "title": prompt}),
+            ..History::default()
+        });
+        row.append(&DurableRun {
+            id: ctx.run_id,
+            request_id: ctx.turn.request_id,
+            state: DurableRunState::Succeeded,
+            prompt,
+            assistant_text: assistant_text.clone(),
+            ..DurableRun::default()
+        });
         Ok(HostExecutionOutput {
-            assistant_text: format!("{agent} ran {prompt}"),
+            assistant_text,
             tools: Vec::new(),
             state: DurableRunState::Succeeded,
             error_code: None,
@@ -194,10 +277,13 @@ pub(crate) struct Computer {
 pub(crate) fn computer(running: bool, signed_in: &[&str]) -> Computer {
     let root_dir = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(root_dir.path()).unwrap();
+    let cloud = Cloud::new(running);
     let host = Arc::new(CloudHost {
+        cloud: cloud.clone(),
         signed_in: Mutex::new(Vec::new()),
         turns: Mutex::default(),
         turn_images: Mutex::default(),
+        turn_sessions: Mutex::default(),
         sessions: Mutex::default(),
         runs: Mutex::default(),
         opened_sessions: Mutex::default(),
@@ -205,7 +291,6 @@ pub(crate) fn computer(running: bool, signed_in: &[&str]) -> Computer {
     for agent in signed_in {
         host.sign_in(agent);
     }
-    let cloud = Cloud::new(running);
     let access = Access {
         client: Client::new(cloud.clone()),
         hosts: Hosts::new(fake_with_agent_executor(root, host.clone())),

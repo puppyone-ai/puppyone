@@ -1,5 +1,5 @@
-# qubits-dev only. Keep these defaults out of qubits and release branches.
-# Explicit environment variables still take precedence (set the flag to 0 to opt out).
+# Cargo source runs use the Qubits test environment, including Other computers.
+# Published builds set their own rollout gate and bundle their cloud endpoints.
 [env]
 PUPPYONE_HOST_DEVICES_ENABLED = "1"
 VITE_DESKTOP_CLOUD_API_URL = "https://qubits-api.puppyone.ai/api/v1"

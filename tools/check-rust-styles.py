@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Export every shipped style with the public author tool and compare the data."""
+"""Verify the native registry. Historical exporter fixtures are opt-in."""
 import argparse
 import json
 import os
@@ -29,7 +29,12 @@ def files(root):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--write", action="store_true", help="refresh generated manifests and images")
+    parser.add_argument("--legacy", action="store_true", help="check the historical package fixtures")
     args = parser.parse_args()
+    if not args.legacy and not args.write:
+        subprocess.run(["cargo", "test", "--locked", "-p", "po-app", "--bin", "puppy-one-rust",
+                        "--features", "dev-capture", "ui_templates::native::"], cwd=ROOT, check=True)
+        return
     with tempfile.TemporaryDirectory() as temp:
         out = Path(temp)
         export(STYLES / "default", out / "official", False)
@@ -39,6 +44,13 @@ def main():
             checked.write_bytes(official)
         if checked.read_bytes() != official:
             raise SystemExit("Official's exported workbench is stale")
+        # Retain the historical sidecar fixtures for migration tests.
+        for name, view in json.loads(official)["sidebar"].items():
+            path = BUILTINS / "official/agent_sidebar" / f"{name}.json"
+            if not path.exists() or json.loads(path.read_bytes()) != view:
+                if not args.write:
+                    raise SystemExit(f"Official's exported sidebar is stale: {name}")
+                path.write_text(json.dumps(view, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         presets = BUILTINS / "presets"
         for source in sorted(STYLES.iterdir()):
             if source.is_dir() and not (source / "main.rs").exists():
@@ -70,7 +82,7 @@ def main():
         stale = [str(p) for p in expected.keys() | actual.keys() if expected.get(p) != actual.get(p)]
         if stale:
             raise SystemExit(f"Run tools/check-rust-styles.py --write. Stale files {sorted(stale)}")
-        for name in ["afterglow", "ink", "midnight", "roomy", "studio"]:
+        for name in ["afterglow", "ink", "midnight", "roomy", "studio", "website"]:
             export(EXAMPLES / name, out / name)
     print("Checked Official, preset packages and previous author examples.")
 

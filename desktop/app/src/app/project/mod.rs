@@ -15,12 +15,13 @@ mod preparation;
 
 use super::session::DocumentSession;
 use crate::documents::Intent;
+use crate::features::settings::{PreferencesStore, WorkspaceView};
 use crate::file_bench::workbench::resource_operations::Outcome;
-use crate::features::settings::PreferencesStore;
 use crate::model::Node;
 use crate::workspace;
 use crate::workspace::Workspace;
 use crate::workspace::cloud::opening::Failure;
+use crate::workspace::machine::WorkspaceTarget;
 use gpui::{prelude::*, *};
 use std::{path::PathBuf, sync::Arc};
 
@@ -75,15 +76,9 @@ pub(super) struct WindowProject {
     pub reconnecting: bool,
     /// The visual fixture project shows (captures and tests start on it).
     pub fixture: bool,
-    /// Local folder switch triggered from Puppy Two's Agent sidebar: the Agent
-    /// workbench switches immediately while the file workspace reloads quietly
-    /// in the background without a blocking full-window preparation overlay.
-    pub silent_local_switch: Option<PathBuf>,
-    /// Cloud Machine switch triggered from ADE View (blank chat place menu or
-    /// Agent sidebar): the composer/sidebar update optimistically while the
-    /// hosted workspace connects quietly in the background without a blocking
-    /// full-window preparation overlay.
-    pub silent_cloud_switch: Option<String>,
+    /// Only a matching sidebar navigation may suppress the window-wide
+    /// preparation surface and focus handoff. A normal project open never does.
+    silent_switch: Option<WorkspaceTarget>,
     /// File/folder creation clicked while an optimistic ADE switch or quiet
     /// Cloud lease recovery was still entering the target workspace.
     pub pending_create: Option<(crate::features::create_new::Entry, PathBuf)>,
@@ -103,6 +98,7 @@ pub(super) enum ProjectEvent {
 pub(super) struct Pumped {
     /// A local project that could not open, and why.
     pub failure: Option<(PathBuf, String)>,
+    pub device_failure: Option<(WorkspaceTarget, String)>,
     /// A Cloud opening that failed: the Project and why.
     pub cloud_failure: Option<(String, Failure)>,
     /// Live server boot stage of an in-flight Cloud opening: `(project_id, stage)`.
@@ -242,19 +238,25 @@ impl ProjectLifecycle {
             || files.preparing_root().is_some()
             || files.preparing_device().is_some()
     }
-    /// A local folder or Cloud Machine switch from ADE View is loading in the
-    /// background without blocking the live Agent canvas.
+    /// The right drawer owns the pending state for Agent sidebar navigation.
     pub fn silent_opening(&self, cx: &App) -> bool {
         let files = self.files(cx);
-        let silent_local = self.record.silent_local_switch.is_some()
-            && files.cloud_opening().is_none()
-            && files.preparing_device().is_none()
-            && files.preparing_root().is_some();
-        let silent_cloud = self.record.silent_cloud_switch.is_some()
-            && files.preparing_root().is_none()
-            && files.preparing_device().is_none()
-            && files.cloud_opening().is_some();
-        silent_local || silent_cloud
+        match self.record.silent_switch.as_ref() {
+            Some(WorkspaceTarget::Local(root)) => files.preparing_root() == Some(root.as_path()),
+            Some(WorkspaceTarget::Cloud(id)) => {
+                self.record.cloud.as_ref() == Some(id) && files.cloud_opening().is_some()
+            }
+            Some(WorkspaceTarget::Remote {
+                device_id,
+                folder_id,
+            }) => {
+                files.preparing_device() == Some(folder_id.as_str())
+                    && self.record.device.as_ref().is_some_and(|(remote, _)| {
+                        remote.device == *device_id && remote.folder == *folder_id
+                    })
+            }
+            None => false,
+        }
     }
     /// `RestoringWorkspaceScreen`: while the launch reopens the last Project
     /// the window shows a quiet loading mark, never the Homepage.
@@ -268,10 +270,12 @@ impl ProjectLifecycle {
     /// document to open first opens once the project is in.
     pub fn pump(&mut self, cx: &mut Context<Self>) -> Pumped {
         let previous = self.files(cx).opened().map(|(id, _)| id.to_owned());
+        let pending_device = self.files(cx).preparing_device().is_some();
         let mut pumped = self.docs.update(cx, |d, _| {
             d.poll();
             Pumped {
                 failure: d.root_failure.take(),
+                device_failure: None,
                 cloud_failure: None,
                 cloud_boot_stage: d.cloud_boot_stage(),
                 close_refused: std::mem::take(&mut d.close_refused),
@@ -283,17 +287,26 @@ impl ProjectLifecycle {
                 revealed: None,
             }
         });
+        if pending_device
+            && self.files(cx).preparing_device().is_none()
+            && let Some(target @ WorkspaceTarget::Remote { .. }) = self.record.silent_switch.clone()
+            && let Some(message) = self.files(cx).error.clone()
+            && self.files(cx).tree_update.is_none()
+        {
+            self.record.silent_switch = None;
+            self.record.pending_create = None;
+            pumped.device_failure = Some((target, message));
+        }
         if pumped.failure.is_some() {
             self.record.restoring_open = false;
-            self.record.silent_local_switch = None;
-            self.record.silent_cloud_switch = None;
+            self.record.silent_switch = None;
             self.record.pending_create = None;
         }
         if self.record.restoring_open && self.files(cx).workspace.is_some() {
             self.record.restoring_open = false;
         }
         if let Some(failure) = self.docs.update(cx, |d, _| d.take_cloud_failure()) {
-            self.record.silent_cloud_switch = None;
+            self.record.silent_switch = None;
             self.record.pending_create = None;
             pumped.cloud_failure = Some((self.record.cloud.clone().unwrap_or_default(), failure));
         }
@@ -309,8 +322,7 @@ impl ProjectLifecycle {
         if let Some(nodes) = self.docs.update(cx, |d, _| d.tree_update.take()) {
             let ws = self.files(cx).workspace.clone().unwrap();
             self.record.name = ws.name().to_owned();
-            self.record.silent_local_switch = None;
-            self.record.silent_cloud_switch = None;
+            self.record.silent_switch = None;
             // A quiet reopen rebinds what shows; nothing was entered.
             if !reopened {
                 self.record.entries += 1;
@@ -454,7 +466,6 @@ impl ProjectLifecycle {
     /// Switch to a remembered project (`onSelectProject`): the one shown
     /// leaves the Homepage; another starts opening.
     pub fn open_project(&mut self, path: PathBuf, cx: &mut Context<Self>) -> bool {
-        self.record.silent_local_switch = None;
         self.open_project_inner(path, false, cx)
     }
     /// Switches the underlying file workspace to local `path` without covering
@@ -462,24 +473,32 @@ impl ProjectLifecycle {
     pub fn open_project_silently(&mut self, path: PathBuf, cx: &mut Context<Self>) -> bool {
         self.open_project_inner(path, true, cx)
     }
-    /// Cancels any in-flight Cloud Machine open (for example when the user
-    /// switches back to `This Mac` in ADE View before Cloud finishes connecting).
-    pub fn cancel_cloud_opening(&mut self, cx: &mut Context<Self>) {
+    pub fn cancel_superseded(&mut self, next: &WorkspaceTarget, cx: &mut Context<Self>) {
+        if self
+            .record
+            .silent_switch
+            .as_ref()
+            .is_some_and(|target| target != next)
+        {
+            self.record.open_first = None;
+            self.cancel_workspace_opening(cx);
+        }
+    }
+    /// Returning to the current workspace supersedes any in-flight switch.
+    pub fn cancel_workspace_opening(&mut self, cx: &mut Context<Self>) {
         self.awaiting_session = None;
         self.awaiting_session_silent = false;
-        self.record.silent_cloud_switch = None;
+        self.record.silent_switch = None;
         self.record.pending_agent_session = None;
         self.record.pending_new_hosted_chat = None;
         self.record.pending_create = None;
-        if self.files(cx).cloud_opening().is_some() {
-            self.docs.update(cx, |d, _| d.cancel_cloud());
-        }
+        self.docs.update(cx, |d, _| d.cancel_workspace_opening());
         cx.notify();
     }
     fn open_project_inner(&mut self, path: PathBuf, silent: bool, cx: &mut Context<Self>) -> bool {
         self.awaiting_session = None;
         self.awaiting_session_silent = false;
-        self.record.silent_cloud_switch = None;
+        self.record.silent_switch = None;
         self.record.pending_agent_session = None;
         self.record.pending_new_hosted_chat = None;
         if !silent {
@@ -495,10 +514,10 @@ impl ProjectLifecycle {
             .is_some_and(|ws| ws.local_root() == Some(path.as_path()))
         {
             self.home = false;
-            self.record.silent_local_switch = None;
+            self.record.silent_switch = None;
         } else if !self.picking && !files.navigation_blocked() {
             self.home = false;
-            self.record.silent_local_switch = silent.then(|| path.clone());
+            self.record.silent_switch = silent.then(|| WorkspaceTarget::Local(path.clone()));
             // `ProjectNavigation.select`: a newer choice replaces the one
             // still opening.
             self.docs
@@ -565,20 +584,19 @@ impl ProjectLifecycle {
             && self.record.authority == account
             && account.is_some()
         {
-            self.record.silent_cloud_switch = silent.then_some(project);
+            self.record.silent_switch = silent.then_some(WorkspaceTarget::Cloud(project));
             cx.notify();
             return Ok(());
         }
         self.record.cloud = Some(project.clone());
         self.record.device = None;
-        self.record.silent_local_switch = None;
         self.record.authority = account;
         let Some((broker, binding)) = crate::features::cloud::account::broker_and_binding(cx)
         else {
-            self.record.silent_cloud_switch = None;
+            self.record.silent_switch = None;
             return Err(crate::localization::t("cloud.message.project-sign-in-required").into());
         };
-        self.record.silent_cloud_switch = silent.then(|| project.clone());
+        self.record.silent_switch = silent.then(|| WorkspaceTarget::Cloud(project.clone()));
         self.docs
             .update(cx, |d, _| d.open_cloud(broker, binding, project));
         cx.notify();
@@ -603,6 +621,23 @@ impl ProjectLifecycle {
         folder_id: &str,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
+        self.open_device_inner(device_id, folder_id, false, cx)
+    }
+    pub fn open_device_silently(
+        &mut self,
+        device_id: &str,
+        folder_id: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        self.open_device_inner(device_id, folder_id, true, cx)
+    }
+    fn open_device_inner(
+        &mut self,
+        device_id: &str,
+        folder_id: &str,
+        silent: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
         let Some((_, binding)) = crate::features::cloud::account::broker_and_binding(cx) else {
             return Err(crate::localization::t("cloud.message.project-sign-in-required").into());
         };
@@ -612,6 +647,10 @@ impl ProjectLifecycle {
             .remote_folder_for(device_id, Some(folder_id))
             .ok_or_else(denied)?;
         let hosts = catalog.hosts().ok_or_else(denied)?;
+        self.record.silent_switch = silent.then(|| WorkspaceTarget::Remote {
+            device_id: remote.device.clone(),
+            folder_id: remote.folder.clone(),
+        });
         if self.files(cx).preparing_device() == Some(remote.folder.as_str())
             && self
                 .record
@@ -622,6 +661,7 @@ impl ProjectLifecycle {
             return Ok(());
         }
         self.awaiting_session = None;
+        self.awaiting_session_silent = false;
         let opened = crate::workspace::hosts::device::Opened {
             api: binding.environment.api().to_owned(),
             account: binding.user.clone(),
@@ -731,8 +771,8 @@ impl ProjectLifecycle {
     }
     /// The hosted Project's authority under `current` (the account now, or
     /// `None` with Cloud off). When it no longer holds, the opening in
-    /// flight is cancelled; `Some(true)` when a Cloud project on screen
-    /// leaves for the Homepage.
+    /// flight is cancelled; `Some(true)` when an active workspace was
+    /// revoked. Only IDE returns to its Homepage.
     pub fn revoke_authority(
         &mut self,
         current: Option<String>,
@@ -742,11 +782,14 @@ impl ProjectLifecycle {
             return None;
         }
         self.record.authority = None;
+        if self.files(cx).preparing_device().is_some() {
+            self.cancel_workspace_opening(cx);
+        }
         self.docs.update(cx, |d, _| d.cancel_cloud());
         let hosted = self.hosted(cx).is_some() || self.device(cx).is_some();
         if hosted {
             self.docs.update(cx, |d, _| d.deactivate());
-            self.home = true;
+            self.home = self.preferences.read(cx).state.workspace_view == WorkspaceView::Files;
         }
         self.record.cloud = None;
         self.record.device = None;

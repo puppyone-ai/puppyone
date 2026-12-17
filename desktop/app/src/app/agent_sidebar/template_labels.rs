@@ -39,7 +39,7 @@ impl AgentSidebar {
                 .library()
                 .cards
                 .iter()
-                .filter(|c| c.machine == active && s.listed(c))
+                .filter(|c| s.matches_scope(c) && s.listed(c))
             {
                 let id = opaque(window, &c.id);
                 if !ids.remove(&id) {

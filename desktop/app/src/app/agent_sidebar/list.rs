@@ -9,6 +9,7 @@ use super::layout::{
 };
 use super::*;
 use crate::app::command::Escape;
+use crate::theme::visuals;
 use po_ui_templates::sidebar::Source;
 
 impl AgentSidebar {
@@ -70,28 +71,17 @@ impl AgentSidebar {
                 .is_some_and(|space| hit(&space.name))
     }
 
-    /// Enter in the search shows the first card found: This Mac's before
-    /// the Cloud Machines', a Space's before the loose ones.
+    /// Keyboard selection uses the same ordered rows as pointer selection.
+    /// A matching title on another machine must never win a scoped search.
     fn open_first_match(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(query) = self.query(cx) else {
+        if self.query(cx).is_none() {
             return;
-        };
-        let s = self.sessions.read(cx);
-        let library = s.library();
-        let rank = |card: &Card| {
-            let space = card
-                .space
-                .as_deref()
-                .and_then(|id| library.spaces.iter().position(|sp| sp.id == id))
-                .unwrap_or(usize::MAX);
-            (card.machine != Machine::Local, space)
-        };
-        let first = library
-            .cards
-            .iter()
-            .filter(|c| s.listed(c) && Self::card_matches(s, c, &query))
-            .min_by_key(|c| rank(c))
-            .map(|c| c.id.clone());
+        }
+        self.ensure_layout(window, cx);
+        let first = self.layout.rows.iter().find_map(|row| match &row.kind {
+            SidebarRowKind::Card { card_id, .. } => Some(card_id.clone()),
+            _ => None,
+        });
         if let Some(id) = first {
             self.show_card(&id, None, window, cx);
         }
@@ -112,8 +102,8 @@ impl AgentSidebar {
             .min_w_0()
             .pl(px(metric::SIDEBAR_ROW_LEFT_GAP))
             .pr(px(metric::SIDEBAR_ROW_RIGHT_GAP))
-            .pt(px(2.))
-            .pb(px(4.))
+            .pt(px(visuals::spacing().micro))
+            .pb(px(visuals::spacing().tight))
             .child(
                 h_flex()
                     .id("agent-sidebar-new-thread")
@@ -150,7 +140,7 @@ impl AgentSidebar {
                             .child(
                                 Icon::new("square-pen")
                                     .with_size(px(ROW_MARK))
-                                    .stroke(1.8)
+                                    .stroke(visuals::sidebar().action_stroke)
                                     .color(t.muted)
                                     .group_hover_color(group.clone(), t.text),
                             ),
@@ -186,15 +176,15 @@ impl AgentSidebar {
             .debug_selector(|| "agent-sidebar-search".into())
             .flex_shrink_0()
             .mx(px(metric::SIDEBAR_ROW_LEFT_GAP))
-            .mt(px(2.))
-            .mb(px(4.))
+            .mt(px(visuals::spacing().micro))
+            .mb(px(visuals::spacing().tight))
             .h(px(SEARCH_HEIGHT))
             .pl(px(metric::SIDEBAR_ROW_CONTENT_LEFT + 2.))
             .pr(px(metric::SIDEBAR_ROW_CONTENT_RIGHT))
-            .gap(px(4.))
+            .gap(px(visuals::spacing().tight))
             .items_center()
             .rounded(px(metric::SIDEBAR_ROW_RADIUS))
-            .bg(theme::alpha(t.hover, 0.7))
+            .bg(theme::alpha(t.hover, visuals::tints().sidebar_search))
             .text_size(px(theme::ty().left.meta))
             .text_color(t.ink_tertiary())
             .cursor(CursorStyle::IBeam)
@@ -203,7 +193,7 @@ impl AgentSidebar {
             .child(
                 Icon::new("search")
                     .with_size(px(HEADING_GLYPH - 1.))
-                    .stroke(1.8)
+                    .stroke(visuals::sidebar().action_stroke)
                     .color(t.ink_tertiary()),
             )
             .child(div().flex_1().min_w_0().child(self.search.clone()))
@@ -251,7 +241,7 @@ impl AgentSidebar {
                     .debug_selector(move || chip_selector.clone())
                     .flex_shrink_0()
                     .items_center()
-                    .gap(px(3.))
+                    .gap(px(visuals::spacing().mark))
                     .text_size(px(theme::ty().left.meta))
                     .font_weight(FontWeight::NORMAL)
                     .text_color(color)
@@ -356,7 +346,7 @@ impl AgentSidebar {
                                     Icon::new("chevron-right")
                                         .rotate(frame.openness * std::f32::consts::FRAC_PI_2)
                                         .small()
-                                        .stroke(1.8)
+                                        .stroke(visuals::sidebar().action_stroke)
                                         .color(t.muted)
                                         .group_hover_color(group.clone(), t.text),
                                 ),
@@ -406,7 +396,7 @@ impl AgentSidebar {
                         Icon::new("chevron-right")
                             .rotate(frame.openness * std::f32::consts::FRAC_PI_2)
                             .small()
-                            .stroke(1.8)
+                            .stroke(visuals::sidebar().action_stroke)
                             .color(t.ink_tertiary())
                             .group_hover_color(group.clone(), t.muted),
                     )
@@ -443,7 +433,7 @@ impl AgentSidebar {
                     .flex_1()
                     .min_w_0()
                     .items_center()
-                    .gap(px(4.))
+                    .gap(px(visuals::spacing().tight))
                     .when(has_actions && trailing.is_empty(), |d| {
                         d.group_hover(group.clone(), move |s| s.pr(px(action_reserve)))
                     })
@@ -455,7 +445,7 @@ impl AgentSidebar {
                 d.child(
                     h_flex()
                         .flex_shrink_0()
-                        .gap(px(6.))
+                        .gap(px(visuals::spacing().inline))
                         .items_center()
                         .when(has_actions, |d| {
                             d.group_hover(group.clone(), |s| s.invisible())
@@ -618,8 +608,8 @@ impl AgentSidebar {
                 .child(
                     Icon::new("chevron-right")
                         .rotate(frame.openness * std::f32::consts::FRAC_PI_2)
-                        .with_size(px(11.))
-                        .stroke(2.)
+                        .with_size(px(visuals::sidebar().detail_icon))
+                        .stroke(visuals::sidebar().disclosure_stroke)
                         .color(t.ink_tertiary()),
                 )
         });
@@ -638,7 +628,7 @@ impl AgentSidebar {
         let trailing = (!trailing_marks.is_empty()).then(|| {
             h_flex()
                 .flex_shrink_0()
-                .gap(px(6.))
+                .gap(px(visuals::spacing().inline))
                 .items_center()
                 .when(has_actions, |d| {
                     d.group_hover(group.clone(), |s| s.invisible())
@@ -647,19 +637,38 @@ impl AgentSidebar {
         });
         let selector = format!("agent-sidebar-heading-{key}");
         let fold_space = place.space.clone().filter(|_| !ghost && fold.is_some());
+        let metrics = self
+            .layout
+            .mode
+            .group_heading
+            .filter(|_| place.space.is_some());
+        // The grouped frame has already reserved its top margin. A compact
+        // subheading instead shares a fixed row between top inset and label.
+        let top = if metrics.is_some() {
+            0.
+        } else {
+            visuals::spacing()
+                .inline
+                .min((SUBHEADING_HEIGHT - theme::ty().left.meta).max(0.))
+        };
         let mut row = h_flex()
             .id(group.clone())
             .when(!ghost, |d| d.debug_selector(move || selector.clone()))
             .group(group.clone())
             .relative()
-            .h(px(26.))
+            .h(px(metrics.map_or(SUBHEADING_HEIGHT - top, |h| h.height)))
             .pl(px(metric::SIDEBAR_ROW_CONTENT_LEFT))
             .pr(px(metric::SIDEBAR_ROW_CONTENT_RIGHT))
-            .gap(px(4.))
+            .gap(px(visuals::spacing().tight))
             .items_center()
             .rounded(px(metric::SIDEBAR_ROW_RADIUS))
             .text_size(px(theme::ty().left.meta))
-            .text_color(t.ink_tertiary());
+            .text_color(t.ink_tertiary())
+            .when_some(metrics, |d, h| {
+                d.pl(px(h.padding))
+                    .text_size(px(theme::ty().left.content - 1.))
+                    .text_color(theme::location_ink(t))
+            });
         if !ghost {
             row = row.when_some(fold_space.filter(|_| renaming.is_none()), |d, space| {
                 d.cursor(theme::clickable_cursor())
@@ -671,7 +680,7 @@ impl AgentSidebar {
         }
         div()
             .w_full()
-            .pt(px(6.))
+            .pt(px(top))
             .child(
                 row.child(label)
                     .children(inline_count)
@@ -720,7 +729,9 @@ impl AgentSidebar {
             vec![
                 RowActionButton::new(
                     SharedString::from(format!("agent-sidebar-space-new-{space_id}")),
-                    Icon::new("plus").small().stroke(1.8),
+                    Icon::new("plus")
+                        .small()
+                        .stroke(visuals::sidebar().action_stroke),
                 )
                 .label(tr("puppytwo.sidebar.newChatHere"))
                 .no_tooltip()
@@ -849,7 +860,7 @@ impl AgentSidebar {
             children.push(self.render_card_row(
                 s,
                 card,
-                &place,
+                None,
                 *index,
                 CardRowStyle::Standard,
                 None,
@@ -948,7 +959,7 @@ impl AgentSidebar {
             body.push(self.render_card_row(
                 s,
                 card,
-                &loose,
+                None,
                 *index,
                 CardRowStyle::Standard,
                 None,
@@ -1012,15 +1023,15 @@ impl AgentSidebar {
                         "agent-sidebar-local-filter-{key}"
                     )))
                     .flex_shrink_0()
-                    .px(px(5.))
-                    .py(px(1.))
-                    .rounded(px(4.))
+                    .px(px(visuals::spacing().compact))
+                    .py(px(visuals::spacing().stroke))
+                    .rounded(px(visuals::corners().chip))
                     .text_size(px(theme::ty().left.meta))
                     .cursor(theme::clickable_cursor())
                     .bg(if active_filter {
-                        theme::alpha(t.accent, 0.16)
+                        theme::alpha(t.accent, visuals::tints().filter_active)
                     } else {
-                        theme::alpha(t.muted, 0.12)
+                        theme::alpha(t.muted, visuals::tints().filter_idle)
                     })
                     .text_color(if active_filter {
                         t.accent
@@ -1043,7 +1054,9 @@ impl AgentSidebar {
             .child(
                 RowActionButton::new(
                     SharedString::from(format!("agent-sidebar-new-chat-{key}")),
-                    Icon::new("plus").small().stroke(1.8),
+                    Icon::new("plus")
+                        .small()
+                        .stroke(visuals::sidebar().action_stroke),
                 )
                 .label(tr("puppytwo.sidebar.newChat"))
                 .no_tooltip()
@@ -1095,7 +1108,6 @@ impl AgentSidebar {
             cx.emit(AgentSidebarEvent::InspectComputer {
                 machine: Machine::Local,
                 surface: InspectComputerSurface::Files,
-                new_chat: true,
             });
         }))
     }
@@ -1140,7 +1152,7 @@ impl AgentSidebar {
             trailing.push(
                 Spinner::new(
                     SharedString::from(format!("agent-sidebar-cloud-opening-{key}")),
-                    theme::alpha(t.muted, 0.35),
+                    theme::alpha(t.muted, visuals::tints().spinner_track),
                     t.text,
                 )
                 .into_any_element(),
@@ -1173,7 +1185,9 @@ impl AgentSidebar {
             .child(
                 RowActionButton::new(
                     SharedString::from(format!("agent-sidebar-cloud-new-{key}")),
-                    Icon::new("plus").small().stroke(1.8),
+                    Icon::new("plus")
+                        .small()
+                        .stroke(visuals::sidebar().action_stroke),
                 )
                 .label(tr("puppytwo.sidebar.newChat"))
                 .no_tooltip()
@@ -1216,7 +1230,8 @@ impl AgentSidebar {
             t,
         )
         .when(arrive_alpha > 0.005, |d| {
-            d.rounded(px(7.)).bg(theme::alpha(t.text, arrive_alpha))
+            d.rounded(px(visuals::corners().field))
+                .bg(theme::alpha(t.text, arrive_alpha))
         })
         .when(!pinned, |d| d.debug_selector(move || selector.clone()))
         .cursor(theme::clickable_cursor())
@@ -1233,7 +1248,6 @@ impl AgentSidebar {
             cx.emit(AgentSidebarEvent::InspectComputer {
                 machine: Machine::Cloud(inspect_id.clone()),
                 surface: InspectComputerSurface::Files,
-                new_chat: true,
             });
         }))
     }
@@ -1333,12 +1347,12 @@ impl AgentSidebar {
                     })
                     .flex_shrink_0()
                     .items_center()
-                    .gap(px(4.))
+                    .gap(px(visuals::spacing().tight))
                     .child(Spinner::new(
                         SharedString::from(format!(
                             "agent-sidebar-creating-spinner-{prefix}-{key_base}"
                         )),
-                        theme::alpha(t.muted, 0.35),
+                        theme::alpha(t.muted, visuals::tints().spinner_track),
                         t.text,
                     ))
                     .child(
@@ -1388,8 +1402,8 @@ impl AgentSidebar {
         if muted {
             trailing.push(
                 Icon::new("bell-off")
-                    .with_size(px(12.))
-                    .stroke(1.7)
+                    .with_size(px(visuals::sidebar().muted_icon))
+                    .stroke(visuals::sidebar().detail_stroke)
                     .color(t.ink_tertiary())
                     .into_any_element(),
             );
@@ -1412,7 +1426,9 @@ impl AgentSidebar {
             actions.push(
                 RowActionButton::new(
                     SharedString::from(format!("agent-sidebar-remote-new-{key}")),
-                    Icon::new("plus").small().stroke(1.8),
+                    Icon::new("plus")
+                        .small()
+                        .stroke(visuals::sidebar().action_stroke),
                 )
                 .label(tr("puppytwo.sidebar.newChat"))
                 .no_tooltip()
@@ -1459,15 +1475,8 @@ impl AgentSidebar {
                 s.open_menu(MenuTarget::RemoteMachine(right_id.clone()), e.position, cx);
             }),
         )
-        .on_click(cx.listener(move |s, _, _, cx| {
-            s.menu = None;
-            s.customizing = None;
-            s.sync_remote_sessions(&inspect_id, cx);
-            cx.emit(AgentSidebarEvent::InspectComputer {
-                machine: Machine::Remote(inspect_id.clone()),
-                surface: InspectComputerSurface::Files,
-                new_chat: false,
-            });
+        .on_click(cx.listener(move |s, e: &ClickEvent, _, cx| {
+            s.choose_remote_project(&inspect_id, e.position(), cx);
         }))
     }
 
@@ -1637,7 +1646,7 @@ impl AgentSidebar {
             trailing.push(
                 Spinner::new(
                     SharedString::from(format!("agent-sidebar-section-opening-{key}")),
-                    theme::alpha(t.muted, 0.35),
+                    theme::alpha(t.muted, visuals::tints().spinner_track),
                     t.text,
                 )
                 .into_any_element(),
@@ -1665,7 +1674,9 @@ impl AgentSidebar {
         .into_any_element();
         let new_chat = RowActionButton::new(
             SharedString::from(format!("agent-sidebar-section-new-{key}")),
-            Icon::new("plus").small().stroke(1.8),
+            Icon::new("plus")
+                .small()
+                .stroke(visuals::sidebar().action_stroke),
         )
         .label(tr("puppytwo.sidebar.newChat"))
         .no_tooltip()
@@ -1715,7 +1726,8 @@ impl AgentSidebar {
         .h(px(layout::section_heading_height()))
         .font_weight(FontWeight::MEDIUM)
         .when(arrive_alpha > 0.005, |d| {
-            d.rounded(px(7.)).bg(theme::alpha(t.text, arrive_alpha))
+            d.rounded(px(visuals::corners().field))
+                .bg(theme::alpha(t.text, arrive_alpha))
         })
         .when(!pinned, |d| d.debug_selector(move || selector.clone()))
         .cursor(theme::clickable_cursor())
@@ -1726,17 +1738,16 @@ impl AgentSidebar {
                 s.open_menu(menu_target.clone(), e.position, cx);
             }),
         )
-        .on_click(cx.listener(move |s, _, _, cx| {
+        .on_click(cx.listener(move |s, e: &ClickEvent, _, cx| {
             s.menu = None;
             s.customizing = None;
-            let new_chat = !inspect_machine.is_remote();
             if let Machine::Remote(ref dev_id) = inspect_machine {
-                s.sync_remote_sessions(dev_id, cx);
+                s.choose_remote_project(dev_id, e.position(), cx);
+                return;
             }
             cx.emit(AgentSidebarEvent::InspectComputer {
                 machine: inspect_machine.clone(),
                 surface: InspectComputerSurface::Files,
-                new_chat,
             });
         }))
     }
@@ -1775,7 +1786,7 @@ impl AgentSidebar {
         let glyph = if expanded {
             Icon::new("chevron-up")
                 .small()
-                .stroke(1.8)
+                .stroke(visuals::sidebar().action_stroke)
                 .color(t.ink_tertiary())
                 .group_hover_color(group.clone(), t.text)
                 .into_any_element()
@@ -1783,14 +1794,14 @@ impl AgentSidebar {
             let dots_selector = format!("agent-sidebar-show-more-dots-{machine_key}");
             let dot = |group: SharedString| {
                 div()
-                    .size(px(3.5))
+                    .size(px(visuals::sidebar().more_dot))
                     .rounded_full()
                     .bg(t.ink_tertiary())
                     .group_hover(group, |s| s.bg(t.text))
             };
             h_flex()
                 .debug_selector(move || dots_selector.clone())
-                .gap(px(3.))
+                .gap(px(visuals::spacing().mark))
                 .items_center()
                 .child(dot(group.clone()))
                 .child(dot(group.clone()))
@@ -1948,7 +1959,7 @@ impl AgentSidebar {
             window.request_animation_frame();
         }
 
-        let next_layout = {
+        let mut next_layout = {
             let s = self.sessions.read(cx);
             let machines = self.resolve_machines(s, &cloud_entries, cx);
             self.build_layout_for_mode(
@@ -1962,6 +1973,12 @@ impl AgentSidebar {
                 cx,
             )
         };
+        if self.view.groups_by_path()
+            && self.preferences.read(cx).state.experimental.left_sidebar_template.is_none()
+            && let Some(spaces) = crate::features::cloud::global_machines_read(cx)
+        {
+            next_layout.group_computers(&self.sessions.read(cx).active_machine(), spaces.machines());
+        }
         let anchor = (self.layout.mode != mode).then(|| self.list_state.logical_scroll_top());
         layout::sync_list_state(
             &self.list_state,
@@ -1988,6 +2005,11 @@ impl AgentSidebar {
         let Some(q) = query else {
             return true;
         };
+        if machine.is_remote() {
+            return s.library().cards.iter().any(|card| {
+                card.machine == *machine && s.listed(card) && Self::card_matches(s, card, q)
+            });
+        }
         for space in s.library().spaces_of(machine) {
             let place = Place {
                 machine: space.machine.clone(),
@@ -2313,6 +2335,14 @@ impl AgentSidebar {
                 .pl(px(metric::SIDEBAR_ROW_LEFT_GAP))
                 .pr(px(metric::SIDEBAR_ROW_RIGHT_GAP))
         };
+        let heading_frame = || match self.layout.mode.group_heading {
+            Some(h) => div()
+                .w_full()
+                .min_w_0()
+                .px(px(h.inset))
+                .pt(px(h.margin_top)),
+            None => h_pad(div()),
+        };
         match &row.kind {
             SidebarRowKind::MachineHeading {
                 machine_idx,
@@ -2397,7 +2427,7 @@ impl AgentSidebar {
             SidebarRowKind::CloudStatusBanner { failed, top_pad } => {
                 let cloud_mark = Icon::product(ProductIcon::Cloud)
                     .with_size(px(HEADING_GLYPH))
-                    .stroke(1.7)
+                    .stroke(visuals::sidebar().detail_stroke)
                     .color(t.ink_tertiary())
                     .into_any_element();
                 let heading = if *failed {
@@ -2436,7 +2466,7 @@ impl AgentSidebar {
                         vec![
                             Spinner::new(
                                 "agent-sidebar-cloud-loading-spinner",
-                                theme::alpha(t.muted, 0.35),
+                                theme::alpha(t.muted, visuals::tints().spinner_track),
                                 t.muted,
                             )
                             .into_any_element(),
@@ -2461,7 +2491,7 @@ impl AgentSidebar {
                 frame,
                 indent,
             } => {
-                h_pad(div())
+                heading_frame()
                     .child(div().w_full().min_w_0().pl(px(*indent)).child(
                         self.space_heading_element(
                             space_id, name, machine, *folded, *summary, *frame, false, t, cx,
@@ -2469,6 +2499,20 @@ impl AgentSidebar {
                     ))
                     .into_any_element()
             }
+            SidebarRowKind::MachineStatus(status) => div()
+                .debug_selector(|| "agent-sidebar-offline".into())
+                .w_full()
+                .h(px(34.))
+                .px(px(visuals::spacing().panel))
+                .flex()
+                .items_center()
+                .text_size(px((theme::ty().left.content - 1.).max(11.)))
+                .text_color(t.muted)
+                .child(div().min_w_0().truncate().child(status.clone()))
+                .into_any_element(),
+            SidebarRowKind::PathHeading(path) => heading_frame()
+                .child(self.path_heading(path, s, t, cx))
+                .into_any_element(),
             SidebarRowKind::ChatsHeading {
                 machine,
                 key,
@@ -2493,7 +2537,7 @@ impl AgentSidebar {
                 .into_any_element(),
             SidebarRowKind::Card {
                 card_id,
-                place,
+                place: _,
                 display_index,
                 style,
                 indent,
@@ -2502,24 +2546,28 @@ impl AgentSidebar {
                 let Some(card) = s.library().card(card_id) else {
                     return div().into_any_element();
                 };
-                h_pad(div())
-                    .child(
-                        div()
-                            .w_full()
-                            .min_w_0()
-                            .pl(px(*indent))
-                            .child(self.render_card_row(
-                                s,
-                                card,
-                                place,
-                                *display_index,
-                                *style,
-                                subtitle.as_ref(),
-                                false,
-                                t,
-                                cx,
-                            )),
-                    )
+                // Indent content inside the selection, keeping every highlight aligned.
+                let inset = (self.view.groups_by_path()
+                    && matches!(style, CardRowStyle::Standard)
+                    && self.card_template().is_none())
+                .then_some(*indent);
+                let frame = if inset.is_some() {
+                    div().w_full().min_w_0().px(px(visuals::spacing().normal))
+                } else {
+                    h_pad(div()).pl(px(metric::SIDEBAR_ROW_LEFT_GAP + *indent))
+                };
+                frame
+                    .child(self.render_card_row(
+                        s,
+                        card,
+                        inset,
+                        *display_index,
+                        *style,
+                        subtitle.as_ref(),
+                        false,
+                        t,
+                        cx,
+                    ))
                     .into_any_element()
             }
             SidebarRowKind::ShowMore {
@@ -2552,6 +2600,11 @@ impl AgentSidebar {
                 key,
                 indent,
             } => h_pad(div())
+                .when(self.view.groups_by_path(), |d| {
+                    d.pl(px(
+                        visuals::spacing().panel - metric::SIDEBAR_ROW_CONTENT_LEFT
+                    ))
+                })
                 .child(
                     div()
                         .w_full()

@@ -1,0 +1,101 @@
+use super::*;
+use crate::cloud::auth::ScreenSocket;
+use crate::workspace::cloud::screen::{H264Decoder, webrtc::run_session_tokio};
+use puppyone_stream::{
+    Access,
+    peer::{StreamOptions, run_with_policy},
+};
+use std::time::{Duration, Instant};
+use tokio::time::timeout;
+
+#[test]
+fn machine_screen_h264_is_decodable_on_the_software_viewer() {
+    let (slot, _) = FrameSlot::pair();
+    let mut dec = CpuDecoder {
+        slot: slot.clone(),
+        decoder: Some(openh264::decoder::Decoder::new().unwrap()),
+    };
+    let mut enc = puppyone_stream::encoder::H264Encoder::open(640, 360, 30, 1500).unwrap();
+    let frame = [15u8, 80, 225, 255].repeat(640 * 360);
+    let idr = enc.encode_bgra(&frame, 640, 360, true, false).unwrap();
+    assert!(dec.decode_annex_b(&idr));
+    #[cfg(not(target_os = "macos"))]
+    let FramePayload::Cpu(image) = slot.take().unwrap();
+    #[cfg(target_os = "macos")]
+    let image = match slot.take().unwrap() {
+        FramePayload::Cpu(image) => image,
+        FramePayload::Hardware(_) => panic!("expected CPU frame"),
+    };
+    assert_eq!(
+        (image.width, image.height, image.bgra.len()),
+        (640, 360, 640 * 360 * 4)
+    );
+    assert!(image.bgra[0] < image.bgra[1] && image.bgra[1] < image.bgra[2]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn machine_screen_personal_sender_to_desktop_viewer() {
+    // Real ICE, DTLS, H.264 and the production decoder. No desktop or OS input.
+    let start = Instant::now();
+    let (viewer, host) = ScreenSocket::pair();
+    let (to_host, from_viewer) = tokio::sync::mpsc::channel(64);
+    let (to_viewer, mut from_host) = tokio::sync::mpsc::unbounded_channel();
+    let (write, read) = host.into_split();
+    let bridge = tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                msg=read.recv()=> {
+                    let Some(data)=msg else{break};
+                    if to_host.send(serde_json::from_slice(&data).unwrap()).await.is_err(){break}
+                }
+                msg=from_host.recv()=>{
+                    let Some(signal)=msg else{break};
+                    if write.send(serde_json::to_vec(&signal).unwrap()).await.is_err(){break}
+                }
+            }
+        }
+    });
+    let server = tokio::spawn(run_with_policy(
+        StreamOptions {
+            display: "test".into(),
+            test_pattern: true,
+            fps: 30,
+            bitrate_kbps: 4000,
+        },
+        from_viewer,
+        to_viewer,
+        Access::View,
+    ));
+    let (cmd, rx) = async_channel::bounded(8);
+    let (slot, wake) = FrameSlot::pair();
+    let client = tokio::spawn(run_session_tokio(viewer, vec![], rx, || {}, slot.clone()));
+    timeout(Duration::from_secs(10), wake.recv())
+        .await
+        .expect("watchdog")
+        .expect("client stopped");
+    let first = start.elapsed();
+    let dims = match slot.take().unwrap() {
+        FramePayload::Cpu(frame) => (frame.width, frame.height),
+        #[cfg(target_os = "macos")]
+        FramePayload::Hardware(pixel) => pixel.dims(),
+    };
+    assert_eq!(dims, (1024, 768));
+    eprintln!("first personal frame {dims:?} in {first:?}");
+    cmd.send(ScreenCommand::Control(true)).await.unwrap();
+    timeout(Duration::from_secs(3), wake.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    drop(cmd);
+    timeout(Duration::from_secs(5), client)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    timeout(Duration::from_secs(5), server)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    bridge.abort();
+}

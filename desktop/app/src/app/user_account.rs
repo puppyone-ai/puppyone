@@ -28,8 +28,7 @@ pub(in crate::app) enum UserAccountState {
 
 /// Resolves the current user account state for any view shell.
 pub(in crate::app) fn state(cx: &App) -> UserAccountState {
-    let available =
-        flags::account_available(cx) && auth::status(cx) != Some(Status::Restoring);
+    let available = flags::account_available(cx) && auth::status(cx) != Some(Status::Restoring);
     if !available {
         return UserAccountState::Unavailable;
     }

@@ -16,6 +16,7 @@ use crate::render_service::{
     self,
     html_snapshot::{self, HtmlSnapshotRequest, HtmlSnapshotState, extract_html_title},
 };
+use crate::theme::visuals;
 use crate::ui::components::{Icon, tooltip};
 use crate::{theme, ui::loading};
 use gpui::{prelude::*, *};
@@ -112,10 +113,10 @@ pub(super) fn render_inline_artifact_card(
         )))
         .debug_selector(move || toggle_selector.into())
         .items_center()
-        .gap(px(4.))
-        .px(px(7.))
+        .gap(px(visuals::spacing().tight))
+        .px(px(visuals::spacing().control))
         .h(px(22.))
-        .rounded(px(5.))
+        .rounded(px(visuals::corners().control))
         .cursor(CursorStyle::PointingHand)
         .text_size(px(caption))
         .text_color(a.text_muted)
@@ -149,10 +150,10 @@ pub(super) fn render_inline_artifact_card(
     .flex()
     .flex_row()
     .items_center()
-    .gap(px(4.))
-    .px(px(7.))
+    .gap(px(visuals::spacing().tight))
+    .px(px(visuals::spacing().control))
     .h(px(22.))
-    .rounded(px(5.))
+    .rounded(px(visuals::corners().control))
     .cursor(CursorStyle::PointingHand)
     .text_size(px(caption))
     .text_color(link_ink)
@@ -191,7 +192,7 @@ pub(super) fn render_inline_artifact_card(
         .items_center()
         .justify_center()
         .size(px(22.))
-        .rounded(px(5.))
+        .rounded(px(visuals::corners().control))
         .cursor(CursorStyle::PointingHand)
         .hover(move |s| s.bg(hover_bg))
         .on_mouse_down(MouseButton::Left, |_, _, cx| {
@@ -219,11 +220,11 @@ pub(super) fn render_inline_artifact_card(
     let header = h_flex()
         .w_full()
         .min_h(px(32.))
-        .px(px(10.))
-        .py(px(5.))
+        .px(px(visuals::spacing().content))
+        .py(px(visuals::spacing().compact))
         .justify_between()
         .items_center()
-        .gap(px(8.))
+        .gap(px(visuals::spacing().normal))
         .border_b_1()
         .border_color(a.border_subtle)
         .bg(a.code_header_surface)
@@ -232,7 +233,7 @@ pub(super) fn render_inline_artifact_card(
                 .min_w_0()
                 .flex_1()
                 .items_center()
-                .gap(px(6.))
+                .gap(px(visuals::spacing().inline))
                 .child(
                     Icon::new(icon_name)
                         .with_size(px(13.))
@@ -250,9 +251,9 @@ pub(super) fn render_inline_artifact_card(
                 )
                 .child(
                     div()
-                        .px(px(5.))
-                        .py(px(1.))
-                        .rounded(px(4.))
+                        .px(px(visuals::spacing().compact))
+                        .py(px(visuals::spacing().stroke))
+                        .rounded(px(visuals::corners().chip))
                         .bg(badge_bg)
                         .text_size(px((caption - 1.).max(9.)))
                         .font_family(theme::mono())
@@ -264,7 +265,7 @@ pub(super) fn render_inline_artifact_card(
             h_flex()
                 .flex_shrink_0()
                 .items_center()
-                .gap(px(4.))
+                .gap(px(visuals::spacing().tight))
                 .child(toggle_btn)
                 .child(open_btn)
                 .child(copy_btn),
@@ -291,7 +292,7 @@ pub(super) fn render_inline_artifact_card(
         .overflow_hidden()
         .border_1()
         .border_color(a.border_subtle)
-        .rounded(px(10.))
+        .rounded(px(visuals::corners().panel))
         .bg(a.code_surface)
         .child(header)
         .child(body)
@@ -319,7 +320,7 @@ fn render_svg_stage(
         .debug_selector(|| "agent-markdown-svg-preview".into())
         .w_full()
         .min_h(px(96.))
-        .p(px(12.))
+        .p(px(visuals::spacing().section))
         .flex()
         .items_center()
         .justify_center()

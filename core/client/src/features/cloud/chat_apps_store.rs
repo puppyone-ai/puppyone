@@ -141,8 +141,6 @@ pub struct AddFlow {
     pub channels: Option<SlackChannels>,
     /// Slack: the channel picked (its id).
     pub channel: Option<String>,
-    /// Slack: who may ask in the channel picked.
-    pub who: WhoCanAsk,
     /// Slack: this Cloud has no channel list; the invite line and the knock.
     pub legacy: bool,
     deadline_ms: i64,
@@ -163,7 +161,6 @@ impl AddFlow {
             reconnecting_chat: None,
             channels: None,
             channel: None,
-            who: WhoCanAsk::Members,
             legacy: false,
             deadline_ms: 0,
         }
@@ -1379,16 +1376,6 @@ impl CloudChatsCore {
         }
     }
 
-    pub fn pick_who(&mut self, who: WhoCanAsk) -> ChatsEffects {
-        if let Some(flow) = &mut self.flow {
-            flow.who = who;
-        }
-        ChatsEffects {
-            notify: true,
-            ..Default::default()
-        }
-    }
-
     pub fn bind(&mut self, locale: String) -> ChatsEffects {
         let (Some(scope), Some(flow)) = (&self.scope, &mut self.flow) else {
             return ChatsEffects::default();
@@ -1410,7 +1397,7 @@ impl CloudChatsCore {
                 project: scope.project.clone(),
                 connection,
                 channel,
-                who: flow.who,
+                who: WhoCanAsk::Members,
                 locale,
             }],
             notify: true,
@@ -1648,6 +1635,13 @@ impl CloudChatsCore {
         let Some(scope) = &self.scope else {
             return ChatsEffects::default();
         };
+        if self
+            .session_links
+            .get(session_id)
+            .is_some_and(|s| s.platform == Platform::Slack)
+        {
+            return ChatsEffects::default();
+        }
         let previous = self.session_links.get(session_id).map(|s| s.synced);
         let mut notify = false;
         if let Some(link) = self.session_links.get_mut(session_id) {
@@ -1679,6 +1673,12 @@ struct ProjectChatSessions {
 
 /// Blocking work requested by [`ChatSessionIndexCore`].
 pub enum IndexJob {
+    RefreshSession {
+        expected_key: String,
+        project_id: String,
+        session_id: String,
+        client: Client,
+    },
     RefreshProject {
         expected_key: String,
         project_id: String,
@@ -1696,6 +1696,17 @@ pub enum IndexJob {
 impl IndexJob {
     pub fn run(self) -> IndexDone {
         match self {
+            Self::RefreshSession {
+                expected_key,
+                project_id,
+                session_id,
+                client,
+            } => IndexDone::RefreshSession {
+                result: client.session_origin(&project_id, &session_id),
+                expected_key,
+                project_id,
+                session_id,
+            },
             Self::RefreshProject {
                 expected_key,
                 project_id,
@@ -1723,6 +1734,12 @@ impl IndexJob {
 
 /// Completed [`IndexJob`] handed back to [`ChatSessionIndexCore::finish`].
 pub enum IndexDone {
+    RefreshSession {
+        expected_key: String,
+        project_id: String,
+        session_id: String,
+        result: services::Result<ChatSessions>,
+    },
     RefreshProject {
         expected_key: String,
         project_id: String,
@@ -1800,7 +1817,7 @@ impl ChatSessionIndexCore {
     }
 
     pub fn store_project(&mut self, project_id: &str, data: ChatSessions) {
-        let entry = ProjectChatSessions {
+        let mut entry = ProjectChatSessions {
             can_manage: data.can_manage,
             sessions: data
                 .sessions
@@ -1813,6 +1830,20 @@ impl ChatSessionIndexCore {
                 .map(|r| (r.run_id.clone(), r))
                 .collect(),
         };
+        // A later, truncated project refresh must not erase an opened Slack
+        // conversation's attribution or turn it into an ordinary chat.
+        if let Some(previous) = self.projects.remove(project_id) {
+            for (id, link) in previous.sessions {
+                if link.platform == Platform::Slack {
+                    entry.sessions.entry(id).or_insert(link);
+                }
+            }
+            for (id, origin) in previous.runs {
+                if origin.platform == Platform::Slack {
+                    entry.runs.entry(id).or_insert(origin);
+                }
+            }
+        }
         self.projects.insert(project_id.to_owned(), entry);
     }
 
@@ -1825,6 +1856,26 @@ impl ChatSessionIndexCore {
     pub fn set_fixture_sessions(&mut self, project_id: &str, data: ChatSessions) {
         self.fixture_projects.insert(project_id.to_owned());
         self.store_project(project_id, data);
+    }
+
+    pub fn refresh_session(
+        &mut self,
+        project_id: &str,
+        session_id: &str,
+        account_key: &str,
+        client: Client,
+    ) -> Option<IndexJob> {
+        #[cfg(any(test, feature = "test-support", feature = "dev-capture"))]
+        if self.fixture_projects.contains(project_id) {
+            return None;
+        }
+        self.sync_account(account_key);
+        Some(IndexJob::RefreshSession {
+            expected_key: account_key.to_owned(),
+            project_id: project_id.to_owned(),
+            session_id: session_id.to_owned(),
+            client,
+        })
     }
 
     pub fn refresh_project(
@@ -1855,11 +1906,11 @@ impl ChatSessionIndexCore {
         synced: bool,
         client: Option<Client>,
     ) -> (bool, Option<IndexJob>) {
-        let previous = self
-            .projects
-            .get(project_id)
-            .and_then(|p| p.sessions.get(session_id))
-            .map(|s| s.synced);
+        let link = self.session_link(project_id, session_id);
+        if link.is_some_and(|s| s.platform == Platform::Slack) {
+            return (false, None);
+        }
+        let previous = link.map(|s| s.synced);
         let mut notify = false;
         if let Some(link) = self
             .projects
@@ -1886,6 +1937,33 @@ impl ChatSessionIndexCore {
     /// Applies a completed [`IndexJob`]. Returns `true` if subscribers should be notified.
     pub fn finish(&mut self, done: IndexDone) -> bool {
         match done {
+            IndexDone::RefreshSession {
+                expected_key,
+                project_id,
+                session_id,
+                result,
+            } => {
+                if self.account_key.as_deref() != Some(expected_key.as_str()) {
+                    return false;
+                }
+                let Ok(data) = result else { return false };
+                let Some(link) = data
+                    .sessions
+                    .into_iter()
+                    .find(|s| s.session_id == session_id)
+                else {
+                    return false;
+                };
+                let entry = self.projects.entry(project_id).or_default();
+                entry.can_manage = data.can_manage;
+                for run in data.runs {
+                    if run.session_id == session_id && run.platform == link.platform {
+                        entry.runs.insert(run.run_id.clone(), run);
+                    }
+                }
+                entry.sessions.insert(session_id, link);
+                true
+            }
             IndexDone::RefreshProject {
                 expected_key,
                 project_id,
@@ -1929,190 +2007,5 @@ impl ChatSessionIndexCore {
 }
 
 #[cfg(test)]
-mod unit_tests {
-    use super::*;
-    use crate::cloud::auth::model::ApiRequest;
-    use serde_json::{Value, json};
-    use std::sync::{Arc, Mutex};
-
-    struct ScriptedChatServer {
-        link_state: Mutex<String>,
-        link_failure: Mutex<Option<String>>,
-        fail_sync: Mutex<bool>,
-    }
-
-    impl services::Transport for ScriptedChatServer {
-        fn request(&self, request: ApiRequest) -> services::Result<Value> {
-            if request.path.ends_with("/chat-apps") {
-                return Ok(json!({
-                    "can_manage": true,
-                    "platforms": ["telegram", "slack", "wecom"],
-                    "mentions": {"telegram": "@PuppyBot"},
-                    "required_scopes": {"slack": ["files:read", "channels:history"]},
-                    "connections": [],
-                    "conversations": []
-                }));
-            }
-            if request.path.ends_with("/chat-apps/sessions") {
-                return Ok(json!({
-                    "can_manage": true,
-                    "sessions": [{
-                        "thread_id": "th-1",
-                        "conversation_id": "c-1",
-                        "session_id": "s-1",
-                        "platform": "telegram",
-                        "chat_name": "Team Ops",
-                        "chat_kind": "group",
-                        "synced": true
-                    }],
-                    "runs": []
-                }));
-            }
-            if request.path.contains("/chat-apps/sessions/") && request.path.ends_with("/sync") {
-                if *self.fail_sync.lock().unwrap() {
-                    return Err(Error::Status(500));
-                }
-                return Ok(json!({
-                    "thread_id": "th-1",
-                    "conversation_id": "c-1",
-                    "session_id": "s-1",
-                    "platform": "telegram",
-                    "chat_name": "Team Ops",
-                    "chat_kind": "group",
-                    "synced": false
-                }));
-            }
-            if request.path.ends_with("/chat-apps/links") && request.method == reqwest::Method::POST
-            {
-                let platform = request
-                    .body
-                    .as_ref()
-                    .and_then(|b| b["platform"].as_str())
-                    .unwrap_or("telegram");
-                if platform == "slack" {
-                    return Ok(json!({
-                        "link": {
-                            "id": "l-slack",
-                            "purpose": "install",
-                            "platform": "slack",
-                            "expires_at": "2099-01-01T00:00:00Z",
-                            "state": "waiting"
-                        },
-                        "install_url": "https://slack.com/oauth/v2/authorize?client_id=1"
-                    }));
-                }
-                return Ok(json!({
-                    "link": {
-                        "id": "l-tg",
-                        "purpose": "bind",
-                        "platform": "telegram",
-                        "expires_at": "2099-01-01T00:00:00Z",
-                        "state": "waiting"
-                    },
-                    "links": {
-                        "group": "https://t.me/PuppyBot?startgroup=123456",
-                        "dm": "https://t.me/PuppyBot?start=123456"
-                    }
-                }));
-            }
-            if request.path.contains("/chat-apps/links/") {
-                let state = self.link_state.lock().unwrap().clone();
-                let failure = self.link_failure.lock().unwrap().clone();
-                return Ok(json!({
-                    "id": "l-slack",
-                    "purpose": "install",
-                    "platform": "slack",
-                    "expires_at": "2099-01-01T00:00:00Z",
-                    "state": state,
-                    "failure": failure,
-                    "failure_team": "Acme"
-                }));
-            }
-            Ok(Value::Null)
-        }
-    }
-
-    fn drive(core: &mut CloudChatsCore, mut fx: ChatsEffects, now_ms: i64) -> ChatsEffects {
-        let mut combined = ChatsEffects::default();
-        while !fx.jobs.is_empty() {
-            let jobs = std::mem::take(&mut fx.jobs);
-            combined.open_urls.extend(std::mem::take(&mut fx.open_urls));
-            combined.activate_app |= fx.activate_app;
-            for job in jobs {
-                let next = core.finish(job.run(), now_ms);
-                fx.merge(next);
-            }
-        }
-        combined.merge(fx);
-        combined
-    }
-
-    #[test]
-    fn slack_install_failure_and_session_index_sync_rollback_work_without_gpui() {
-        let server = Arc::new(ScriptedChatServer {
-            link_state: Mutex::new("pending".into()),
-            link_failure: Mutex::new(None),
-            fail_sync: Mutex::new(true),
-        });
-        let client = Client::new(server.clone());
-        let now = 1_700_000_000_000i64;
-
-        let mut chats = CloudChatsCore::new();
-        let fx = chats.attach(Some(ChatsScope {
-            key: "test\np1".into(),
-            project: "p1".into(),
-            client: client.clone(),
-            fixture: true,
-        }));
-        drive(&mut chats, fx, now);
-        assert!(chats.available() && chats.can_manage);
-
-        // Slack install opens trusted OAuth URL and moves to Stage::Installing.
-        chats.open_add();
-        chats.choose(Platform::Slack);
-        let fx = chats.slack_add();
-        let out = drive(&mut chats, fx, now);
-        assert_eq!(
-            out.open_urls,
-            vec!["https://slack.com/oauth/v2/authorize?client_id=1"]
-        );
-        assert_eq!(chats.flow.as_ref().unwrap().stage, Stage::Installing);
-
-        // Backend marks OAuth link failed(taken) -> app activates & stops waiting.
-        *server.link_state.lock().unwrap() = "failed".into();
-        *server.link_failure.lock().unwrap() = Some("taken".into());
-        let fx = chats.refresh();
-        let poll = drive(&mut chats, fx, now + 3000);
-        assert!(poll.activate_app);
-        assert_eq!(
-            chats.flow.as_ref().unwrap().stage,
-            Stage::InstallFailed(SlackInstallFailure::Taken {
-                team: Some("Acme".into())
-            })
-        );
-
-        // ChatSessionIndexCore loads project sessions and rolls back optimistic sync on error.
-        let mut index = ChatSessionIndexCore::new();
-        let job = index
-            .refresh_project("p1", "acct-1", client.clone())
-            .unwrap();
-        assert!(index.finish(job.run()));
-        assert!(index.session_link("p1", "s-1").unwrap().synced);
-
-        let (notify, job) = index.set_sync("p1", "s-1", false, Some(client));
-        assert!(notify);
-        assert!(!index.session_link("p1", "s-1").unwrap().synced);
-        assert!(index.finish(job.unwrap().run()));
-        // Rolled back to true after 500 error.
-        assert!(index.session_link("p1", "s-1").unwrap().synced);
-    }
-
-    #[test]
-    fn each_app_has_its_own_number_of_steps() {
-        let steps = |p, ready| AddFlow::new(p).steps(ready);
-        assert_eq!(steps(Platform::Telegram, false), 2);
-        assert_eq!(steps(Platform::Slack, false), 3);
-        assert_eq!(steps(Platform::Slack, true), 2);
-        assert_eq!(steps(Platform::Wecom, false), 3);
-    }
-}
+#[path = "../../../../../tests/regression/cloud/unit/po_client/cloud/chat_apps_store.rs"]
+mod unit_tests;

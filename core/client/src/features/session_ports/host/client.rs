@@ -2,16 +2,15 @@
 //! [`RunSource`] identically across local Unix socket, remote SSH relay, and
 //! in-process duplex Host transports.
 use crate::agent::contract::dto::{
-    AttachmentInputCapability, Capabilities, DraftReference, Model, ModelCapabilities,
-    ReferenceInputCapabilities, RuntimeCatalogEntry, RuntimeDescriptor, RuntimeInspection,
-    RuntimeReadiness, SessionControl, SessionMetadata, WorkspaceInputCapability,
+    AttachmentInputCapability, Capabilities, DraftReference, ReferenceInputCapabilities,
+    RuntimeInspection, RuntimeReadiness, SessionControl, SessionMetadata, WorkspaceInputCapability,
 };
 use crate::agent::contract::protocol::StageFile;
 use crate::agent::contract::session_port::{
-    AgentControllerPhase, AgentControllerState, AgentSessionPort, AgentSessionPreparation,
-    DisplayRead, DurableRun, DurableRunState, InputPart, MachineCapabilities, MachineKind,
-    ModelConnectionsRead, ProviderAccountStatus, ProviderCapability, ReplicaStatus, RunEvent,
-    RunSessions, RunSource, SessionBindingMode, SessionCommand, SessionCommandOutcome,
+    AgentAvailability, AgentCatalogMode, AgentControllerPhase, AgentControllerState,
+    AgentSessionPort, AgentSessionPreparation, DisplayRead, DurableRun, DurableRunState, InputPart,
+    MachineCapabilities, MachineKind, ModelConnectionsRead, ProviderAccountStatus, ReplicaStatus,
+    RunEvent, RunSessions, RunSource, SessionBindingMode, SessionCommand, SessionCommandOutcome,
     SessionControlAction, SessionPortError, SessionPortErrorCode, SessionStatus, SessionSummary,
     StageReferenceInput, SubmitTurn,
 };
@@ -77,7 +76,7 @@ impl Channel1Connector for LocalSocketTransport {
         Box::pin(async move {
             let (client, welcome) = connect_local_socket_with_welcome(&dir, &folder_id).await?;
             if let Some(expected_version) = expected.as_deref()
-                && welcome.host_version.trim() != expected_version.trim()
+                && !welcome.compatible(expected_version)
             {
                 return Err(SessionPortError::unavailable(
                     "PuppyOne Host is updating to match this App build. Try again in a moment.",
@@ -287,6 +286,12 @@ struct SelectedControls {
     mode: Option<String>,
 }
 
+struct DraftAttachments {
+    epoch: String,
+    references: Mutex<Vec<DraftReference>>,
+    previews: Mutex<HashMap<String, String>>,
+}
+
 struct Shared {
     connector: Arc<dyn Channel1Connector>,
     client: Mutex<Option<AgentSessionClient>>,
@@ -296,9 +301,7 @@ struct Shared {
     binding_mode: Mutex<SessionBindingMode>,
     initialized: Mutex<bool>,
     preparation: Mutex<AgentSessionPreparation>,
-    reference_epoch: String,
-    staged_references: Mutex<Vec<DraftReference>>,
-    reference_previews: Mutex<HashMap<String, String>>,
+    draft: Arc<DraftAttachments>,
     sessions: Arc<RunSessions>,
     listeners: Mutex<Vec<(u64, WakeListener)>>,
     next_listener: AtomicU64,
@@ -316,6 +319,44 @@ impl Drop for Shared {
     }
 }
 
+/// A snapshot belongs to the connection that produced it. Keeping the
+/// receiver alive retains that link, without polling or a second tunnel.
+pub struct HostCatalog {
+    pub capabilities: MachineCapabilities,
+    pub updates: CatalogUpdates,
+}
+
+pub struct CatalogUpdates {
+    changes: tokio::sync::watch::Receiver<()>,
+    client: HostClient,
+}
+
+impl CatalogUpdates {
+    pub async fn changed(&mut self) -> bool {
+        self.changes.changed().await.is_ok()
+    }
+
+    pub fn client(&self) -> HostClient {
+        self.client.clone()
+    }
+}
+
+fn normalize_catalog(caps: &mut MachineCapabilities) {
+    let mut ids = std::collections::HashSet::new();
+    if let Some(rows) = &mut caps.agent_list {
+        rows.retain(|row| !row.id.trim().is_empty() && ids.insert(row.id.clone()));
+        ids.clear();
+    }
+    caps.providers.retain(|p| {
+        !p.id.trim().is_empty()
+            && ids.insert(p.id.clone())
+            && caps.agent_list.as_ref().is_none_or(|rows| {
+                rows.iter()
+                    .any(|row| row.id == p.id && row.availability == AgentAvailability::Ready)
+            })
+    });
+}
+
 /// Unified Channel 1 Host client for local, remote, cloud, and in-process Hosts.
 #[derive(Clone)]
 pub struct HostClient {
@@ -324,6 +365,21 @@ pub struct HostClient {
 
 impl HostClient {
     pub fn from_connector(connector: Arc<dyn Channel1Connector>) -> Self {
+        let draft = Arc::new(DraftAttachments {
+            epoch: format!("ch1-{}", uuid::Uuid::new_v4()),
+            references: Mutex::default(),
+            previews: Mutex::default(),
+        });
+        Self::with_draft(connector, draft)
+    }
+
+    /// A different conversation for the same composer and folder. Only its
+    /// unsent attachments follow it, never the runtime, controls or session.
+    pub fn new_session_for_draft(&self) -> Self {
+        Self::with_draft(self.shared.connector.clone(), self.shared.draft.clone())
+    }
+
+    fn with_draft(connector: Arc<dyn Channel1Connector>, draft: Arc<DraftAttachments>) -> Self {
         Self {
             shared: Arc::new(Shared {
                 connector,
@@ -334,9 +390,7 @@ impl HostClient {
                 binding_mode: Mutex::new(SessionBindingMode::Unbound),
                 initialized: Mutex::new(false),
                 preparation: Mutex::new(AgentSessionPreparation::Idle),
-                reference_epoch: format!("ch1-{}", uuid::Uuid::new_v4()),
-                staged_references: Mutex::default(),
-                reference_previews: Mutex::default(),
+                draft,
                 sessions: Arc::new(RunSessions::new(None)),
                 listeners: Mutex::default(),
                 next_listener: AtomicU64::new(1),
@@ -455,6 +509,40 @@ impl HostClient {
     /// the last submitted turn).
     pub fn bound_session_id(&self) -> Option<String> {
         self.shared.bound_session_id.lock().unwrap().clone()
+    }
+
+    /// A retained chat can be inspected on every workbench notification.
+    /// Reading its last advertisement must never open a transport.
+    pub(crate) fn cached_capabilities(&self) -> Option<MachineCapabilities> {
+        self.shared.cached_capabilities.lock().unwrap().clone()
+    }
+
+    /// One machine-scoped discovery API for local IPC, peer SSH and reached
+    /// cloud computers. Subscribe before issuing the request so a concurrent
+    /// install or login cannot land between the reply and registration.
+    pub fn agent_catalog(
+        &self,
+        mode: AgentCatalogMode,
+        refresh: bool,
+    ) -> Result<HostCatalog, SessionPortError> {
+        let (mut caps, changes) = self.with_client(move |client| async move {
+            let changes = client.catalog_changes();
+            let caps = client.query_capabilities(None, refresh, Some(mode)).await?;
+            Ok((caps, changes))
+        })?;
+        normalize_catalog(&mut caps);
+        if mode == AgentCatalogMode::Detailed && self.chat_runtime().is_none() {
+            *self.shared.cached_capabilities.lock().unwrap() = Some(caps.clone());
+            *self.shared.initialized.lock().unwrap() = true;
+            self.notify_listeners();
+        }
+        Ok(HostCatalog {
+            capabilities: caps,
+            updates: CatalogUpdates {
+                changes,
+                client: self.clone(),
+            },
+        })
     }
 
     /// Triggers an immediate capabilities discovery (populates local
@@ -654,7 +742,8 @@ impl HostClient {
     fn fetch_capabilities(&self, refresh: bool) -> Result<MachineCapabilities, SessionPortError> {
         let mut caps = match self.chat_runtime() {
             Some(runtime_id) => self.runtime_capabilities(&runtime_id, refresh)?,
-            None => self.with_client(|c| async move { c.capabilities().await })?,
+            None => self
+                .with_client(|c| async move { c.query_capabilities(None, refresh, None).await })?,
         };
         if self.shared.connector.machine_kind() == MachineKind::Local {
             let mut local_caps = MachineCapabilities::local(caps.providers.clone(), true, true);
@@ -780,12 +869,12 @@ impl HostClient {
                 path: rel_path,
             });
         }
-        let epoch = self.shared.reference_epoch.clone();
+        let epoch = self.shared.draft.epoch.clone();
         let staged = self.with_client(|c| async move { c.stage_references(epoch, inputs).await })?;
         let added = staged.len();
         {
-            let mut refs = self.shared.staged_references.lock().unwrap();
-            let mut previews = self.shared.reference_previews.lock().unwrap();
+            let mut refs = self.shared.draft.references.lock().unwrap();
+            let mut previews = self.shared.draft.previews.lock().unwrap();
             for (idx, item) in staged.into_iter().enumerate() {
                 if let Some((_, Some(data_url))) = local_previews.get(idx) {
                     previews.insert(item.id.clone(), data_url.clone());
@@ -834,7 +923,7 @@ impl HostClient {
             self.with_client(|c| async move { c.resolve_workspace_references(normalized).await })?;
         let added = resolved.len();
         {
-            let mut refs = self.shared.staged_references.lock().unwrap();
+            let mut refs = self.shared.draft.references.lock().unwrap();
             for item in resolved {
                 if !refs.iter().any(|existing| existing.id == item.id) {
                     refs.push(item);
@@ -954,77 +1043,12 @@ pub fn inspection_from_capabilities(
     caps: &MachineCapabilities,
     selected_runtime_id: Option<&str>,
 ) -> RuntimeInspection {
-    let runtimes: Vec<RuntimeCatalogEntry> = caps
-        .providers
-        .iter()
-        .map(|p| RuntimeCatalogEntry {
-            descriptor: RuntimeDescriptor {
-                id: p.id.clone(),
-                display_name: p.display_name.clone(),
-                icon_key: p.icon_key.clone(),
-                ..RuntimeDescriptor::default()
-            },
-            readiness: RuntimeReadiness {
-                runtime_id: Some(p.id.clone()),
-                provider: p.id.clone(),
-                status: "ready".into(),
-                code: "READY".into(),
-                selectable: Some(true),
-                ..RuntimeReadiness::default()
-            },
-        })
-        .collect();
-    // An asked runtime is that runtime or nothing: never another Agent's
-    // models under its name.
-    let active = match selected_runtime_id {
-        Some(id) => caps.providers.iter().find(|p| p.id == id),
-        None => caps.providers.first(),
-    };
-    let (runtime, readiness, models, modes) = if let Some(provider) = active {
-        let descriptor = RuntimeDescriptor {
-            id: provider.id.clone(),
-            display_name: provider.display_name.clone(),
-            icon_key: provider.icon_key.clone(),
-            ..RuntimeDescriptor::default()
-        };
-        let readiness = RuntimeReadiness {
-            runtime_id: Some(provider.id.clone()),
-            provider: provider.id.clone(),
-            status: "ready".into(),
-            code: "READY".into(),
-            selectable: Some(true),
-            ..RuntimeReadiness::default()
-        };
-        let models = provider_models(provider);
-        let modes = if provider.modes.is_empty() {
-            None
-        } else {
-            Some(
-                provider
-                    .modes
-                    .iter()
-                    .enumerate()
-                    .map(|(idx, mode_id)| crate::agent::contract::dto::Mode {
-                        id: mode_id.clone(),
-                        display_name: mode_id.clone(),
-                        description: String::new(),
-                        is_default: idx == 0,
-                    })
-                    .collect(),
-            )
-        };
-        (Some(descriptor), Some(readiness), models, modes)
-    } else {
-        // The Host's word on why the asked runtime has no provider here.
-        let readiness = caps
-            .runtime_readiness
-            .as_deref()
-            .filter(|r| r.runtime_id.as_deref().is_none_or(|id| Some(id) == selected_runtime_id))
-            .filter(|_| selected_runtime_id.is_some())
-            .cloned();
-        (None, readiness, Vec::new(), None)
-    };
-    let capabilities = Some(Capabilities {
+    let mut inspection =
+        crate::features::chat_session::domain::runtime_inventory::runtime_inventory(
+            caps,
+            selected_runtime_id,
+        );
+    inspection.capabilities = Some(Capabilities {
         streaming_text: true,
         structured_tool_events: true,
         command_output_streaming: true,
@@ -1036,8 +1060,8 @@ pub fn inspection_from_capabilities(
         steer: caps.supports_steer,
         attachments: true,
         context_references: true,
-        model_selection: !models.is_empty(),
-        mode_selection: active.is_some_and(|p| !p.modes.is_empty()),
+        model_selection: !inspection.models.is_empty(),
+        mode_selection: !inspection.mode_list().is_empty(),
         reference_inputs: Some(ReferenceInputCapabilities {
             schema_version: 1,
             workspace: WorkspaceInputCapability {
@@ -1064,46 +1088,12 @@ pub fn inspection_from_capabilities(
         }),
         ..Capabilities::default()
     });
-    RuntimeInspection {
-        runtimes: Some(runtimes),
-        selected_runtime_id: active.map(|p| p.id.clone()),
-        runtime,
-        readiness,
-        models,
-        modes,
-        capabilities,
-        ..RuntimeInspection::default()
-    }
-}
-
-fn provider_models(provider: &ProviderCapability) -> Vec<Model> {
-    provider
-        .resolved_models()
-        .into_iter()
-        .map(|info| Model {
-            id: info.id.clone(),
-            model: info.id.clone(),
-            display_name: info.display_name.unwrap_or_else(|| info.id.clone()),
-            description: info.description.unwrap_or_default(),
-            is_default: info.is_default,
-            provider_id: Some(provider.id.clone()),
-            model_id: Some(info.id),
-            variants: (!info.reasoning_efforts.is_empty()).then_some(info.reasoning_efforts),
-            default_variant: info.default_reasoning_effort,
-            model_capabilities: Some(ModelCapabilities {
-                text: "supported".into(),
-                tools: "supported".into(),
-                images: "supported".into(),
-                reasoning: Some("supported".into()),
-            }),
-            ..Model::default()
-        })
-        .collect()
+    inspection
 }
 
 impl AgentSessionPort for HostClient {
     fn capabilities(&self) -> MachineCapabilities {
-        if let Some(cached) = self.shared.cached_capabilities.lock().unwrap().clone() {
+        if let Some(cached) = self.cached_capabilities() {
             return cached;
         }
         if self.shared.connector.machine_kind() == MachineKind::Local {
@@ -1131,6 +1121,16 @@ impl AgentSessionPort for HostClient {
     }
 
     fn submit(&self, mut turn: SubmitTurn) -> Result<DurableRun, SessionPortError> {
+        // A stale picker or a late controller update cannot reroute a bound
+        // conversation, even if the replacement is a valid provider here.
+        if let Some(bound) = self.chat_runtime() {
+            if turn.provider_id.as_ref().is_some_and(|id| id != &bound) {
+                return Err(SessionPortError::conflict(
+                    "This chat is bound to another Agent.",
+                ));
+            }
+            turn.provider_id = Some(bound);
+        }
         {
             let mut selected = self.shared.selected.lock().unwrap();
             if turn.provider_id.is_some() {
@@ -1182,7 +1182,7 @@ impl AgentSessionPort for HostClient {
             }
         }
         let staged: Vec<DraftReference> = {
-            let mut guard = self.shared.staged_references.lock().unwrap();
+            let mut guard = self.shared.draft.references.lock().unwrap();
             std::mem::take(&mut *guard)
         };
         if !staged.is_empty() {
@@ -1218,7 +1218,7 @@ impl AgentSessionPort for HostClient {
                 if !run.session_id.is_empty() {
                     *self.shared.bound_session_id.lock().unwrap() = Some(run.session_id.clone());
                 }
-                self.shared.reference_previews.lock().unwrap().clear();
+                self.shared.draft.previews.lock().unwrap().clear();
                 self.shared.sessions.track(&run);
                 if run.state.is_active() {
                     self.ensure_push_subscription(
@@ -1232,7 +1232,7 @@ impl AgentSessionPort for HostClient {
             }
             Err(err) => {
                 if !staged.is_empty() {
-                    *self.shared.staged_references.lock().unwrap() = staged;
+                    *self.shared.draft.references.lock().unwrap() = staged;
                 }
                 Err(err)
             }
@@ -1300,11 +1300,10 @@ impl AgentSessionPort for HostClient {
         if status.controls.is_empty()
             && let Some(caps) = caps.as_ref()
         {
-            let provider = selected
-                .provider_id
-                .as_deref()
-                .and_then(|pid| caps.providers.iter().find(|p| p.id == pid))
-                .or_else(|| caps.providers.first());
+            let provider = match selected.provider_id.as_deref() {
+                Some(pid) => caps.providers.iter().find(|p| p.id == pid),
+                None => caps.providers.first(),
+            };
             if let Some(provider) = provider {
                 status.controls = provider.session_controls(
                     selected.model.as_deref(),
@@ -1315,7 +1314,8 @@ impl AgentSessionPort for HostClient {
         }
         let previews: Vec<(String, String)> = self
             .shared
-            .reference_previews
+            .draft
+            .previews
             .lock()
             .unwrap()
             .iter()
@@ -1328,7 +1328,7 @@ impl AgentSessionPort for HostClient {
                 c.reports_session_state = true;
                 c
             });
-            let refs = self.shared.staged_references.lock().unwrap().clone();
+            let refs = self.shared.draft.references.lock().unwrap().clone();
             status.agent = Some(Box::new(self.build_local_agent_state(
                 effective_sid,
                 &effective_caps,
@@ -1465,14 +1465,14 @@ impl AgentSessionPort for HostClient {
             }
             SessionCommand::RemoveReference { id } => {
                 let token = {
-                    let mut refs = self.shared.staged_references.lock().unwrap();
+                    let mut refs = self.shared.draft.references.lock().unwrap();
                     let removed = refs
                         .iter()
                         .position(|r| r.id == id)
                         .map(|idx| refs.remove(idx));
                     removed.and_then(|r| r.token).unwrap_or_else(|| id.clone())
                 };
-                self.shared.reference_previews.lock().unwrap().remove(&id);
+                self.shared.draft.previews.lock().unwrap().remove(&id);
                 let _ = self.with_client(|c| async move { c.revoke_references(vec![token]).await });
                 self.notify_listeners();
                 Ok(SessionCommandOutcome::Done)
@@ -1518,249 +1518,5 @@ impl RunSource for HostClient {
 }
 
 #[cfg(test)]
-mod integration_tests {
-    use super::*;
-    use crate::workspace::hosts::agent_session::protocol::{
-        AgentSessionRequest, AgentSessionResponse, WireRequest, WireResponse,
-    };
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-
-    struct DroppedReply(AtomicU64);
-    impl Channel1Connector for DroppedReply {
-        fn machine_kind(&self) -> MachineKind {
-            MachineKind::RemoteHost
-        }
-        fn connect(&self) -> BoxFuture<'static, Result<AgentSessionClient, SessionPortError>> {
-            let attempt = self.0.fetch_add(1, Ordering::SeqCst);
-            Box::pin(async move {
-                let (client, server) = tokio::io::duplex(8192);
-                tokio::spawn(async move {
-                    let mut server = BufReader::new(server);
-                    let mut line = String::new();
-                    server.read_line(&mut line).await.unwrap();
-                    let request: WireRequest = serde_json::from_str(&line).unwrap();
-                    if attempt == 0 {
-                        assert!(matches!(
-                            request.request,
-                            AgentSessionRequest::Submit { .. }
-                        ));
-                        return;
-                    }
-                    let AgentSessionRequest::Receipt { request_id } = request.request else {
-                        panic!("only a receipt lookup is safe after dispatch");
-                    };
-                    let receipt = WireResponse {
-                        id: request.id,
-                        error: None,
-                        push: None,
-                        result: Some(AgentSessionResponse::Receipt {
-                            run: Some(DurableRun {
-                                id: "accepted".into(),
-                                session_id: "s".into(),
-                                request_id,
-                                state: DurableRunState::Succeeded,
-                                ..Default::default()
-                            }),
-                        }),
-                    };
-                    let mut line = serde_json::to_vec(&receipt).unwrap();
-                    line.push(b'\n');
-                    server.get_mut().write_all(&line).await.unwrap();
-                });
-                Ok(AgentSessionClient::new(client))
-            })
-        }
-    }
-
-    #[test]
-    fn reconnects_to_read_the_receipt_after_submit_loses_the_reply() {
-        let connector = Arc::new(DroppedReply(AtomicU64::new(0)));
-        let port = HostClient::from_connector(connector.clone());
-        let run = port
-            .submit(SubmitTurn {
-                request_id: "unique".into(),
-                parts: vec![InputPart::Text {
-                    text: "once".into(),
-                }],
-                ..Default::default()
-            })
-            .unwrap();
-        assert_eq!(run.id, "accepted");
-        assert_eq!(run.request_id, "unique");
-        assert_eq!(connector.0.load(Ordering::SeqCst), 2);
-    }
-
-    /// A Host with `antigravity` and `codex`, where `claude` is installed
-    /// but signed out. `answers_one` is a Host that understands the
-    /// per-runtime question; one that predates it answers with everything.
-    struct Machine {
-        answers_one: bool,
-        asked: Mutex<Vec<(Option<String>, bool)>>,
-    }
-
-    impl crate::workspace::hosts::agent_session::Channel1Handler for Machine {
-        fn handle_with_root(
-            &self,
-            _folder: &str,
-            _root: Option<std::path::PathBuf>,
-            request: AgentSessionRequest,
-        ) -> Result<AgentSessionResponse, SessionPortError> {
-            let AgentSessionRequest::Capabilities {
-                runtime_id,
-                refresh,
-            } = request
-            else {
-                return Err(SessionPortError::unsupported("only capabilities"));
-            };
-            self.asked.lock().unwrap().push((runtime_id.clone(), refresh));
-            let provider = |id: &str, model: &str| ProviderCapability {
-                id: id.into(),
-                display_name: id.into(),
-                models: vec![model.into()],
-                ..ProviderCapability::default()
-            };
-            let mut caps = MachineCapabilities::local(
-                vec![provider("antigravity", "gemini-3"), provider("codex", "gpt-5.5")],
-                true,
-                true,
-            );
-            if let Some(id) = runtime_id.filter(|_| self.answers_one) {
-                caps.providers.retain(|p| p.id == id);
-                caps.runtime_readiness = Some(Box::new(if id == "claude" {
-                    RuntimeReadiness {
-                        runtime_id: Some(id.clone()),
-                        provider: id,
-                        status: "installed-not-authenticated".into(),
-                        code: "AUTHENTICATION_REQUIRED".into(),
-                        message: "Sign in to Claude Code.".into(),
-                        ..RuntimeReadiness::default()
-                    }
-                } else {
-                    RuntimeReadiness {
-                        runtime_id: Some(id.clone()),
-                        provider: id,
-                        status: "ready".into(),
-                        code: "READY".into(),
-                        ..RuntimeReadiness::default()
-                    }
-                }));
-            }
-            Ok(AgentSessionResponse::Capabilities { capabilities: caps })
-        }
-    }
-
-    fn client_of(answers_one: bool) -> (HostClient, Arc<Machine>) {
-        let machine = Arc::new(Machine {
-            answers_one,
-            asked: Mutex::default(),
-        });
-        let client = HostClient::duplex_service(
-            machine.clone(),
-            "/workspace".into(),
-            Arc::new(|_| Some("/workspace".into())),
-            MachineKind::Local,
-            Some("/workspace".into()),
-        );
-        (client, machine)
-    }
-
-    fn models(inspection: &RuntimeInspection) -> Vec<String> {
-        inspection.models.iter().map(|m| m.id.clone()).collect()
-    }
-
-    /// A model check asks the Host about that one Agent, passes `refresh`
-    /// on, and gets that Agent's models or the reason it cannot run here
-    /// (a sign-in), never another Agent's.
-    #[test]
-    fn a_model_check_asks_about_its_agent_alone() {
-        let (client, machine) = client_of(true);
-        let codex = client.inspect_runtime("codex", true).unwrap();
-        assert_eq!(models(&codex), ["gpt-5.5"]);
-        assert_eq!(codex.selected_runtime_id.as_deref(), Some("codex"));
-        assert_eq!(codex.readiness.unwrap().code, "READY");
-
-        let claude = client.inspect_runtime("claude", false).unwrap();
-        assert!(claude.models.is_empty(), "never another Agent's models");
-        assert!(claude.runtime.is_none());
-        assert_eq!(claude.selected_runtime_id.as_deref(), Some("claude"));
-        assert_eq!(claude.readiness.unwrap().code, "AUTHENTICATION_REQUIRED");
-
-        assert_eq!(
-            *machine.asked.lock().unwrap(),
-            [(Some("codex".to_owned()), true), (Some("claude".to_owned()), false)]
-        );
-    }
-
-    /// A Host that predates the per-runtime question answers with every
-    /// Agent: the check keeps only the asked one, and an Agent missing from
-    /// the answer is a failed check, not the first Agent's models.
-    #[test]
-    fn a_model_check_on_an_older_host_keeps_only_its_agent() {
-        let (client, _) = client_of(false);
-        let codex = client.inspect_runtime("codex", false).unwrap();
-        assert_eq!(models(&codex), ["gpt-5.5"]);
-        let claude = client.inspect_runtime("claude", false).unwrap();
-        assert!(claude.models.is_empty());
-        let readiness = claude.readiness.unwrap();
-        assert_ne!(readiness.status, "ready");
-        assert_eq!(readiness.runtime_id.as_deref(), Some("claude"));
-    }
-
-    /// A chat bound to an Agent reads that Agent's capabilities alone when
-    /// it prepares or opens a saved conversation; a chat with no Agent yet
-    /// still reads every Agent.
-    #[test]
-    fn a_chat_reads_only_its_own_agents_capabilities() {
-        let (client, machine) = client_of(true);
-        client.discover(false).unwrap();
-        client.select_provider("codex");
-        client.discover(true).unwrap();
-        let caps = client.capabilities();
-        assert_eq!(
-            caps.providers.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
-            ["codex"]
-        );
-        assert_eq!(
-            *machine.asked.lock().unwrap(),
-            [(None, false), (Some("codex".to_owned()), true)]
-        );
-    }
-
-    /// The chat's own state never shows another Agent's models when its
-    /// Agent is missing (signed out): it shows why instead.
-    #[test]
-    fn a_signed_out_agent_never_borrows_the_first_agents_models() {
-        let mut caps = MachineCapabilities::local(
-            vec![ProviderCapability {
-                id: "antigravity".into(),
-                models: vec!["gemini-3".into()],
-                ..ProviderCapability::default()
-            }],
-            true,
-            true,
-        );
-        let unasked = inspection_from_capabilities(&caps, Some("claude"));
-        assert!(unasked.models.is_empty());
-        assert!(unasked.runtime.is_none());
-        assert!(unasked.readiness.is_none(), "nothing said yet, nothing shown");
-        caps.runtime_readiness = Some(Box::new(RuntimeReadiness {
-            runtime_id: Some("claude".into()),
-            provider: "claude".into(),
-            status: "installed-not-authenticated".into(),
-            code: "AUTHENTICATION_REQUIRED".into(),
-            ..RuntimeReadiness::default()
-        }));
-        let told = inspection_from_capabilities(&caps, Some("claude"));
-        assert!(told.models.is_empty());
-        assert_eq!(told.readiness.unwrap().code, "AUTHENTICATION_REQUIRED");
-        // Another runtime's readiness is not this one's.
-        assert!(inspection_from_capabilities(&caps, Some("codex")).readiness.is_none());
-        // With no Agent asked, the first one stands (a chat before its pick).
-        assert_eq!(
-            inspection_from_capabilities(&caps, None)
-                .runtime
-                .map(|r| r.id),
-            Some("antigravity".into())
-        );
-    }
-}
+#[path = "../../../../../../tests/regression/chat/integration/po_client/session_ports/host/client.rs"]
+mod integration_tests;

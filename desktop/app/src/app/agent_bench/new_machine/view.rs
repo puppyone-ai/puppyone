@@ -6,6 +6,7 @@
 use super::{BootDetail, BootStep, NewCloudMachine, NewMachineSheet, OwnerChoice, Phase};
 use crate::app::dialogs::DialogKey;
 use crate::localization::{Arg, t as tr, tf};
+use crate::theme::visuals;
 use crate::theme::{self, Theme};
 use crate::ui::{
     appearance::ActiveAppearance,
@@ -23,7 +24,7 @@ use gpui_kit::{
 };
 use std::time::Duration;
 
-const SHEET_WIDTH: f32 = 432.;
+use po_ui_templates::surface::{Region, Slot};
 const HERO_MARK_SIZE: f32 = 72.;
 
 impl NewCloudMachine {
@@ -46,7 +47,28 @@ impl NewCloudMachine {
             .or_else(|| teams.first())
             .cloned();
         let booting = matches!(sheet.phase, Phase::Booting { .. });
-        let width = px(SHEET_WIDTH).min(viewport.width - px(32.));
+        let store = crate::features::ui_templates::global(cx);
+        let choice = self
+            .launcher
+            .read(cx)
+            .preferences
+            .as_ref()
+            .and_then(|prefs| {
+                prefs
+                    .read(cx)
+                    .state
+                    .experimental
+                    .workbench_template
+                    .as_deref()
+            });
+        let skin = store.read(cx).skin(choice);
+        let layout = skin.layout(Region::NewMachine);
+        let node = &layout.root;
+        let width = px(f32::from(
+            layout.metrics.width.expect("resolved sheet width"),
+        ))
+        .min((viewport.width - px(32.)).max(px(0.)));
+        let part = |slot| &node.find(slot).expect("validated sheet part").paint;
 
         let body = match &sheet.phase {
             Phase::Pick => self.render_pick_body(
@@ -77,24 +99,52 @@ impl NewCloudMachine {
             ),
         };
 
+        let header = self.render_top_bar(&t, cx);
+        let hero = self.render_hero(sheet, booting, &t, cx);
         let surface = SurfaceFrame::dialog("ade-new-cloud-machine")
             .debug_selector(|| "ade-new-cloud-machine".into())
-            .radius(14.)
+            .when_some(node.paint.background, |s, bg| {
+                s.fill(theme::template_color(bg))
+            })
+            .when_some(node.paint.radius_px(), |s, r| s.radius(f32::from(r)))
             .w(width)
-            .max_h(viewport.height - px(32.))
+            .max_h((viewport.height - px(32.)).max(px(0.)))
             .child(
                 v_flex()
                     .w_full()
-                    .pt(px(14.))
-                    .pb(px(18.))
+                    .gap(px(node.gap_px().into()))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|s, _, window, cx| s.finish_edit_name(window, cx)),
                     )
-                    .child(self.render_top_bar(&t, cx))
-                    .child(self.render_hero(sheet, booting, &t, cx))
-                    .child(div().w_full().px(px(18.)).child(body)),
+                    .map(|frame| {
+                        let header = part(Slot::MachineHeader)
+                            .apply(div().w_full(), false)
+                            .child(header);
+                        let hero = part(Slot::MachineHero)
+                            .apply(div().w_full(), false)
+                            .child(hero);
+                        let body = part(Slot::MachineBody)
+                            .apply(div().w_full(), false)
+                            .child(body);
+                        if let Some(render) = skin.regions.new_machine {
+                            let mut ui = po_ui_templates::native::NewMachineUi {
+                                inks: crate::features::ui_templates::inks(&t),
+                                booting,
+                                header: Some(header.into_any_element()),
+                                hero: Some(hero.into_any_element()),
+                                body: Some(body.into_any_element()),
+                            };
+                            frame
+                                .child(render(&mut ui))
+                                .children(ui.header)
+                                .children(ui.body)
+                        } else {
+                            frame.child(header).child(hero).child(body)
+                        }
+                    }),
             );
+        let surface = node.paint.apply(surface, false);
 
         let host = cx.weak_entity();
         BaseDialog::new(cx)
@@ -116,12 +166,11 @@ impl NewCloudMachine {
         h_flex()
             .w_full()
             .h(px(22.))
-            .px(px(18.))
             .items_center()
             .justify_between()
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(px(visuals::labels().meta))
                     .text_color(t.muted)
                     .child(tr("ade.newMachine.title")),
             )
@@ -178,7 +227,7 @@ impl NewCloudMachine {
                 .absolute()
                 .right(px(-2.))
                 .bottom(px(-2.))
-                .size(px(24.))
+                .size(px(visuals::bench().machine_badge))
                 .rounded_full()
                 .bg(badge_bg)
                 .border_1()
@@ -202,7 +251,7 @@ impl NewCloudMachine {
         let logo_slot = div()
             .id("ade-new-machine-hero-logo")
             .relative()
-            .size(px(82.))
+            .size(px(visuals::bench().machine_icon))
             .flex()
             .items_center()
             .justify_center()
@@ -215,8 +264,6 @@ impl NewCloudMachine {
 
         div()
             .w_full()
-            .pt(px(12.))
-            .pb(px(4.))
             .flex()
             .items_center()
             .justify_center()
@@ -260,10 +307,10 @@ impl NewCloudMachine {
         let name_field = div()
             .id("ade-new-machine-name")
             .debug_selector(|| "ade-new-machine-name".into())
-            .w(px(240.))
-            .h(px(30.))
-            .px(px(6.))
-            .rounded(px(7.))
+            .w(px(visuals::bench().field_width))
+            .h(px(visuals::bench().field_height))
+            .px(px(visuals::spacing().inline))
+            .rounded(px(visuals::corners().field))
             .border_1()
             .border_color(if editing { focus_border } else { clear_border })
             .when(editing, |d| d.bg(focus_bg))
@@ -280,14 +327,14 @@ impl NewCloudMachine {
         let name_block = v_flex()
             .w_full()
             .items_center()
-            .gap(px(2.))
-            .mt(px(6.))
-            .mb(px(14.))
+            .gap(px(visuals::spacing().micro))
+            .mt(px(visuals::spacing().inline))
+            .mb(px(visuals::components().launcher.new_machine_gap))
             .child(name_field)
             .child(
                 div()
                     .debug_selector(|| "ade-new-machine-real-model".into())
-                    .text_size(px(12.))
+                    .text_size(px(visuals::labels().meta))
                     .text_color(t.muted)
                     .child(real_subtitle),
             );
@@ -307,9 +354,9 @@ impl NewCloudMachine {
             };
             let hover_bg = t.hover;
             let sel_bg = t.selected;
-            let mut shape_grid = v_flex().w_full().gap(px(5.));
+            let mut shape_grid = v_flex().w_full().gap(px(visuals::spacing().compact));
             for chunk in ComputerShape::CLOUD_PICKER_ORDER.chunks(6) {
-                let mut row = h_flex().w_full().gap(px(5.));
+                let mut row = h_flex().w_full().gap(px(visuals::spacing().compact));
                 for &shape in chunk {
                     let selected = shape == sheet.shape;
                     let tip = tr(shape.label_key()).to_owned();
@@ -319,13 +366,11 @@ impl NewCloudMachine {
                                 "ade-new-machine-shape-{}",
                                 shape.id()
                             )))
-                            .debug_selector(move || {
-                                format!("ade-new-machine-shape-{}", shape.id())
-                            })
+                            .debug_selector(move || format!("ade-new-machine-shape-{}", shape.id()))
                             .flex_1()
                             .min_w_0()
-                            .h(px(34.))
-                            .rounded(px(7.))
+                            .h(px(visuals::bench().choice_height))
+                            .rounded(px(visuals::corners().field))
                             .bg(if selected { sel_bg } else { tile_bg })
                             .border(px(if selected { 1.5 } else { 1. }))
                             .border_color(if selected {
@@ -340,11 +385,7 @@ impl NewCloudMachine {
                             .hover(move |s| s.bg(if selected { sel_bg } else { hover_bg }))
                             .tooltip(tooltip(tip))
                             .on_click(cx.listener(move |s, _, _, cx| s.select_shape(shape, cx)))
-                            .child(
-                                ComputerMark::new(shape, sheet.color)
-                                    .size(21.)
-                                    .still(true),
-                            ),
+                            .child(ComputerMark::new(shape, sheet.color).size(21.).still(true)),
                     );
                 }
                 for _ in chunk.len()..6 {
@@ -353,7 +394,11 @@ impl NewCloudMachine {
                 shape_grid = shape_grid.child(row);
             }
 
-            let mut color_row = h_flex().w_full().justify_center().gap(px(8.)).items_center();
+            let mut color_row = h_flex()
+                .w_full()
+                .justify_center()
+                .gap(px(visuals::spacing().normal))
+                .items_center();
             for (idx, &hex) in COMPUTER_COLORS.iter().enumerate() {
                 let selected = hex == sheet.color;
                 let ring_color = if selected {
@@ -388,10 +433,10 @@ impl NewCloudMachine {
                 .id("ade-new-machine-appearance-panel")
                 .debug_selector(|| "ade-new-machine-appearance-panel".into())
                 .w_full()
-                .mb(px(14.))
-                .p(px(10.))
-                .gap(px(10.))
-                .rounded(px(10.))
+                .mb(px(visuals::components().launcher.new_machine_gap))
+                .p(px(visuals::spacing().content))
+                .gap(px(visuals::spacing().content))
+                .rounded(px(visuals::bench().hero_radius))
                 .bg(panel_bg)
                 .border_1()
                 .border_color(t.divider)
@@ -401,16 +446,20 @@ impl NewCloudMachine {
         });
 
         // Full-bleed horizontal divider.
-        let divider = div().mx(px(-18.)).h(px(1.)).bg(t.divider).mb(px(10.));
+        let divider = div()
+            .mx(px(-visuals::spacing().dialog))
+            .h(px(1.))
+            .bg(t.divider)
+            .mb(px(visuals::spacing().content));
 
         // "For" ownership radio cards.
-        let mut owner_section = v_flex().w_full().gap(px(2.)).child(
+        let mut owner_section = v_flex().w_full().gap(px(visuals::spacing().micro)).child(
             div()
-                .text_size(px(12.))
+                .text_size(px(visuals::labels().meta))
                 .text_color(t.muted)
-                .mx(px(2.))
-                .mt(px(2.))
-                .mb(px(4.))
+                .mx(px(visuals::spacing().micro))
+                .mt(px(visuals::spacing().micro))
+                .mb(px(visuals::spacing().tight))
                 .child(tr("ade.newMachine.for")),
         );
 
@@ -426,7 +475,7 @@ impl NewCloudMachine {
                         .color(t.muted)
                         .into_any_element(),
                     div()
-                        .text_size(px(13.))
+                        .text_size(px(visuals::labels().body))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(t.text)
                         .child(tr("ade.newMachine.justMe"))
@@ -483,14 +532,14 @@ impl NewCloudMachine {
             .w_full()
             .items_center()
             .justify_end()
-            .gap(px(8.))
-            .mt(px(16.))
+            .gap(px(visuals::spacing().normal))
+            .mt(px(visuals::spacing().panel))
             .child(
                 Button::new("ade-new-machine-cancel")
                     .debug_selector(|| "ade-new-machine-cancel".into())
                     .variant(ButtonVariant::Secondary)
                     .label(tr("ade.newMachine.cancel"))
-                    .h(px(30.))
+                    .h(px(visuals::bench().field_height))
                     .on_click(cx.listener(|s, _, _, cx| s.dismiss(cx))),
             )
             .child(
@@ -498,7 +547,7 @@ impl NewCloudMachine {
                     .debug_selector(|| "ade-new-machine-submit".into())
                     .variant(ButtonVariant::Solid)
                     .label(turn_on_label)
-                    .h(px(30.))
+                    .h(px(visuals::bench().field_height))
                     .disabled(!can_submit)
                     .on_click(cx.listener(|s, _, window, cx| s.submit(window, cx))),
             );
@@ -513,9 +562,9 @@ impl NewCloudMachine {
                 d.child(
                     div()
                         .debug_selector(|| "ade-new-machine-error".into())
-                        .mt(px(8.))
-                        .px(px(8.))
-                        .text_size(px(12.))
+                        .mt(px(visuals::spacing().normal))
+                        .px(px(visuals::spacing().normal))
+                        .text_size(px(visuals::labels().meta))
                         .text_color(t.danger)
                         .child(err),
                 )
@@ -549,10 +598,10 @@ impl NewCloudMachine {
             .debug_selector(move || id.into())
             .w_full()
             .items_center()
-            .gap(px(10.))
-            .px(px(8.))
-            .py(px(7.))
-            .rounded(px(9.))
+            .gap(px(visuals::spacing().content))
+            .px(px(visuals::spacing().normal))
+            .py(px(visuals::spacing().control))
+            .rounded(px(visuals::bench().owner_radius))
             .cursor(theme::clickable_cursor())
             .when(selected, |d| d.bg(sel_bg))
             .when(!selected, |d| d.hover(move |s| s.bg(hover_bg)))
@@ -567,13 +616,18 @@ impl NewCloudMachine {
                     .child(icon),
             )
             .child(
-                v_flex().flex_1().min_w_0().gap(px(2.)).child(title).child(
-                    div()
-                        .text_size(px(12.))
-                        .line_height(relative(1.45))
-                        .text_color(t.muted)
-                        .child(detail),
-                ),
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(visuals::spacing().micro))
+                    .child(title)
+                    .child(
+                        div()
+                            .text_size(px(visuals::labels().meta))
+                            .line_height(relative(1.45))
+                            .text_color(t.muted)
+                            .child(detail),
+                    ),
             )
             .child(radio)
             .into_any_element()
@@ -588,7 +642,7 @@ impl NewCloudMachine {
         cx: &Context<Self>,
     ) -> AnyElement {
         let heading = div()
-            .text_size(px(13.))
+            .text_size(px(visuals::labels().body))
             .font_weight(FontWeight::MEDIUM)
             .text_color(t.text)
             .truncate()
@@ -604,10 +658,10 @@ impl NewCloudMachine {
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(px(3.))
-                .rounded(px(5.))
-                .px(px(5.))
-                .py(px(1.))
+                .gap(px(visuals::spacing().mark))
+                .rounded(px(visuals::corners().control))
+                .px(px(visuals::spacing().compact))
+                .py(px(visuals::spacing().stroke))
                 .bg(theme::alpha(t.text, 0.06))
                 .cursor(theme::clickable_cursor())
                 .hover({
@@ -617,7 +671,7 @@ impl NewCloudMachine {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(
                     div()
-                        .text_size(px(11.5))
+                        .text_size(px(visuals::labels().note))
                         .text_color(t.muted)
                         .max_w(px(110.))
                         .truncate()
@@ -651,13 +705,13 @@ impl NewCloudMachine {
                     for entry in &teams_list {
                         let id = entry.id.clone();
                         let host = host.clone();
-                        let mut item = MenuItem::new(entry.name.clone())
-                            .icon("users")
-                            .on_click(move |_, cx| {
+                        let mut item = MenuItem::new(entry.name.clone()).icon("users").on_click(
+                            move |_, cx| {
                                 let _ = host.update(cx, |s, cx| {
                                     s.select_owner(OwnerChoice::Team(id.clone()), cx);
                                 });
-                            });
+                            },
+                        );
                         if entry.id == active_id {
                             item = item.selected(true);
                         }
@@ -671,7 +725,7 @@ impl NewCloudMachine {
 
         h_flex()
             .items_center()
-            .gap(px(6.))
+            .gap(px(visuals::spacing().inline))
             .min_w_0()
             .child(heading)
             .when_some(team_switcher, |d, el| d.child(el))
@@ -698,7 +752,11 @@ impl NewCloudMachine {
         let sel_bg = t.selected;
         let sel_border = theme::alpha(t.text, 0.35);
 
-        let mut chips = h_flex().w_full().flex_wrap().gap(px(6.)).items_center();
+        let mut chips = h_flex()
+            .w_full()
+            .flex_wrap()
+            .gap(px(visuals::spacing().inline))
+            .items_center();
         for (idx, member) in members.iter().enumerate() {
             let selected = sheet.invited_user_ids.contains(&member.user_id);
             let uid = member.user_id.clone();
@@ -711,9 +769,9 @@ impl NewCloudMachine {
                     .id(SharedString::from(selector.clone()))
                     .debug_selector(move || selector.clone())
                     .h(px(26.))
-                    .pl(px(4.))
-                    .pr(px(8.))
-                    .gap(px(5.))
+                    .pl(px(visuals::spacing().tight))
+                    .pr(px(visuals::spacing().normal))
+                    .gap(px(visuals::spacing().compact))
                     .items_center()
                     .rounded_full()
                     .bg(if selected { sel_bg } else { t.panel })
@@ -729,7 +787,7 @@ impl NewCloudMachine {
                         div()
                             .max_w(px(130.))
                             .truncate()
-                            .text_size(px(12.))
+                            .text_size(px(visuals::labels().meta))
                             .text_color(t.text)
                             .child(label),
                     )
@@ -752,9 +810,9 @@ impl NewCloudMachine {
                     .id(SharedString::from(selector.clone()))
                     .debug_selector(move || selector.clone())
                     .h(px(26.))
-                    .pl(px(8.))
-                    .pr(px(6.))
-                    .gap(px(5.))
+                    .pl(px(visuals::spacing().normal))
+                    .pr(px(visuals::spacing().inline))
+                    .gap(px(visuals::spacing().compact))
                     .items_center()
                     .rounded_full()
                     .bg(sel_bg)
@@ -770,7 +828,7 @@ impl NewCloudMachine {
                         div()
                             .max_w(px(160.))
                             .truncate()
-                            .text_size(px(12.))
+                            .text_size(px(visuals::labels().meta))
                             .text_color(t.text)
                             .child(email.clone()),
                     )
@@ -791,15 +849,15 @@ impl NewCloudMachine {
         let has_chips = !members.is_empty() || !sheet.invited_emails.is_empty();
         let invite_row = h_flex()
             .w_full()
-            .gap(px(6.))
+            .gap(px(visuals::spacing().inline))
             .items_center()
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .h(px(28.))
-                    .px(px(8.))
-                    .rounded(px(7.))
+                    .px(px(visuals::spacing().normal))
+                    .rounded(px(visuals::corners().field))
                     .bg(t.panel)
                     .border_1()
                     .border_color(t.divider)
@@ -820,16 +878,16 @@ impl NewCloudMachine {
             .id("ade-new-machine-collaborators")
             .debug_selector(|| "ade-new-machine-collaborators".into())
             .w_full()
-            .mt(px(4.))
-            .p(px(10.))
-            .gap(px(8.))
-            .rounded(px(9.))
+            .mt(px(visuals::spacing().tight))
+            .p(px(visuals::spacing().content))
+            .gap(px(visuals::spacing().normal))
+            .rounded(px(visuals::bench().owner_radius))
             .bg(box_bg)
             .border_1()
             .border_color(t.divider)
             .child(
                 div()
-                    .text_size(px(11.5))
+                    .text_size(px(visuals::labels().note))
                     .text_color(t.muted)
                     .child(tr("ade.newMachine.inviteHeading")),
             );
@@ -838,7 +896,7 @@ impl NewCloudMachine {
         } else {
             panel = panel.child(
                 div()
-                    .text_size(px(11.5))
+                    .text_size(px(visuals::labels().note))
                     .line_height(relative(1.4))
                     .text_color(t.subtle)
                     .child(tr("ade.newMachine.noTeammatesYet")),
@@ -887,9 +945,9 @@ impl NewCloudMachine {
         let mut steps_list = v_flex()
             .debug_selector(|| "ade-new-machine-boot-steps".into())
             .w_full()
-            .mt(px(10.))
-            .mb(px(4.))
-            .gap(px(2.));
+            .mt(px(visuals::spacing().content))
+            .mb(px(visuals::spacing().tight))
+            .gap(px(visuals::spacing().micro));
         for (rank, slug, label) in steps_spec {
             let done = rank < active_rank;
             let now = rank == active_rank && error.is_none();
@@ -916,9 +974,9 @@ impl NewCloudMachine {
             let primary_row = h_flex()
                 .w_full()
                 .min_h(px(24.))
-                .gap(px(10.))
+                .gap(px(visuals::spacing().content))
                 .items_center()
-                .text_size(px(13.))
+                .text_size(px(visuals::labels().body))
                 .text_color(if done || now { t.text } else { t.muted })
                 .child(
                     div()
@@ -944,7 +1002,7 @@ impl NewCloudMachine {
                     d.child(
                         div()
                             .flex_none()
-                            .text_size(px(11.5))
+                            .text_size(px(visuals::labels().note))
                             .text_color(t.muted)
                             .child(elapsed_label.clone()),
                     )
@@ -961,16 +1019,16 @@ impl NewCloudMachine {
                     format!("ade-new-machine-step-{slug}-{st}")
                 })
                 .w_full()
-                .px(px(8.))
-                .py(px(3.))
+                .px(px(visuals::spacing().normal))
+                .py(px(visuals::spacing().mark))
                 .child(primary_row);
             if now {
                 row_block = row_block.child(
                     div()
                         .debug_selector(|| "ade-new-machine-boot-detail".into())
-                        .pl(px(26.))
-                        .pt(px(1.))
-                        .text_size(px(11.5))
+                        .pl(px(visuals::spacing().tree))
+                        .pt(px(visuals::spacing().stroke))
+                        .text_size(px(visuals::labels().note))
                         .line_height(relative(1.4))
                         .text_color(t.muted)
                         .child(tr(current_detail.label_key())),
@@ -990,26 +1048,31 @@ impl NewCloudMachine {
                 v_flex()
                     .w_full()
                     .items_center()
-                    .gap(px(2.))
-                    .mt(px(8.))
+                    .gap(px(visuals::spacing().micro))
+                    .mt(px(visuals::spacing().normal))
                     .child(
                         div()
                             .debug_selector(|| "ade-new-machine-boot-title".into())
-                            .text_size(px(15.))
+                            .text_size(px(visuals::labels().title))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(t.text)
                             .child(heading),
                     )
-                    .child(div().text_size(px(12.)).text_color(t.muted).child(subtitle)),
+                    .child(
+                        div()
+                            .text_size(px(visuals::labels().meta))
+                            .text_color(t.muted)
+                            .child(subtitle),
+                    ),
             )
             .child(steps_list)
             .when_some(error.map(str::to_owned), |d, err| {
                 d.child(
                     div()
                         .debug_selector(|| "ade-new-machine-boot-error".into())
-                        .mt(px(6.))
-                        .px(px(8.))
-                        .text_size(px(12.))
+                        .mt(px(visuals::spacing().inline))
+                        .px(px(visuals::spacing().normal))
+                        .text_size(px(visuals::labels().meta))
                         .text_color(t.danger)
                         .child(err),
                 )
@@ -1018,13 +1081,13 @@ impl NewCloudMachine {
                 h_flex()
                     .w_full()
                     .items_center()
-                    .gap(px(8.))
-                    .mt(px(14.))
+                    .gap(px(visuals::spacing().normal))
+                    .mt(px(visuals::components().launcher.new_machine_gap))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_size(px(12.))
+                            .text_size(px(visuals::labels().meta))
                             .line_height(relative(1.45))
                             .text_color(t.muted)
                             .child(boot_note),
@@ -1035,8 +1098,10 @@ impl NewCloudMachine {
                                 .debug_selector(|| "ade-new-machine-retry".into())
                                 .variant(ButtonVariant::Solid)
                                 .label(tr("ade.newMachine.retry"))
-                                .h(px(30.))
-                                .on_click(cx.listener(|s, _, window, cx| s.retry_connect(window, cx))),
+                                .h(px(visuals::bench().field_height))
+                                .on_click(
+                                    cx.listener(|s, _, window, cx| s.retry_connect(window, cx)),
+                                ),
                         )
                     })
                     .child(
@@ -1044,7 +1109,7 @@ impl NewCloudMachine {
                             .debug_selector(|| "ade-new-machine-keep-working".into())
                             .variant(ButtonVariant::Secondary)
                             .label(tr("ade.newMachine.keepWorking"))
-                            .h(px(30.))
+                            .h(px(visuals::bench().field_height))
                             .on_click(cx.listener(|s, _, _, cx| s.dismiss(cx))),
                     ),
             )

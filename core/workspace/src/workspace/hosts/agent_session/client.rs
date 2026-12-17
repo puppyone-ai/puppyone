@@ -18,7 +18,7 @@ use std::sync::{
 };
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 const FALLBACK_POLL_INTERVAL: Duration = Duration::from_millis(50);
@@ -95,6 +95,7 @@ pub struct RemoteAgentSessionClient {
     subscriptions: ActiveSubscriptions,
     negotiated: Arc<Mutex<Option<MachineCapabilities>>>,
     negotiated_protocol: NegotiatedProtocol,
+    catalog_changes: watch::Receiver<()>,
     next_id: Arc<AtomicU64>,
     closed: Arc<AtomicBool>,
 }
@@ -105,7 +106,9 @@ impl RemoteAgentSessionClient {
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
         let (read, write) = tokio::io::split(stream);
+        let (catalog_tx, catalog_changes) = watch::channel(());
         let client = Self {
+            catalog_changes,
             send: spawn_writer(write),
             pending: Arc::default(),
             pending_subscriptions: Arc::default(),
@@ -127,6 +130,9 @@ impl RemoteAgentSessionClient {
                 };
                 if let Some(push) = frame.push {
                     match push {
+                        WirePush::AgentCatalogChanged => {
+                            catalog_tx.send_replace(());
+                        }
                         WirePush::RunEvents {
                             subscription_id,
                             events,
@@ -326,7 +332,7 @@ impl RemoteAgentSessionClient {
     }
 
     pub async fn capabilities(&self) -> Result<MachineCapabilities, SessionPortError> {
-        self.query_capabilities(None, false).await
+        self.query_capabilities(None, false, None).await
     }
 
     /// The manifest for `runtime_id` alone: the Host inspects only that
@@ -337,16 +343,25 @@ impl RemoteAgentSessionClient {
         runtime_id: String,
         refresh: bool,
     ) -> Result<MachineCapabilities, SessionPortError> {
-        self.query_capabilities(Some(runtime_id), refresh).await
+        self.query_capabilities(Some(runtime_id), refresh, None)
+            .await
     }
 
-    async fn query_capabilities(
+    pub fn catalog_changes(&self) -> watch::Receiver<()> {
+        let mut changes = self.catalog_changes.clone();
+        changes.mark_unchanged();
+        changes
+    }
+
+    pub async fn query_capabilities(
         &self,
         runtime_id: Option<String>,
         refresh: bool,
+        catalog: Option<crate::agent::contract::session_port::AgentCatalogMode>,
     ) -> Result<MachineCapabilities, SessionPortError> {
         match self
             .request(AgentSessionRequest::Capabilities {
+                catalog,
                 runtime_id,
                 refresh,
             })

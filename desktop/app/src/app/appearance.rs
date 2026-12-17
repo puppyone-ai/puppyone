@@ -81,13 +81,36 @@ impl WindowPreferences {
         if appearance {
             self.apply(window, cx);
         }
-        // `useDesktopExplorerFrame`.
+        (appearance, self.pane_changes(&p))
+    }
+
+    /// The Agent grid has its own starting width. Respect an explicit
+    /// resize across style changes and never infer geometry from sorting.
+    pub fn initial_width(p: &Preferences) -> f32 {
+        use crate::theme::pane::{DEFAULT_AGENT_WIDTH, DEFAULT_EXPLORER_WIDTH};
+        if p.workspace_view != WorkspaceView::Agent {
+            return DEFAULT_EXPLORER_WIDTH;
+        }
+        crate::theme::visuals::components()
+            .sidebar
+            .width
+            .unwrap_or_else(|| {
+                if p.experimental.left_sidebar_layout
+                    == crate::features::settings::LeftSidebarLayout::ComputerGrid
+                {
+                    DEFAULT_AGENT_WIDTH
+                } else {
+                    DEFAULT_EXPLORER_WIDTH
+                }
+            })
+    }
+    pub fn pane_changes(&mut self, p: &Preferences) -> Option<StoredPanes> {
         let stored = StoredPanes {
             explorer_collapsed: p.sidebar_collapsed,
-            explorer_width: p.explorer_width,
+            explorer_width: p.explorer_width.unwrap_or_else(|| Self::initial_width(p)),
             right_width: p.right_sidebar_width,
         };
-        (appearance, self.panes.changed(stored).copied())
+        self.panes.changed(stored).copied()
     }
     /// Project persisted appearance/locale preferences onto the process-wide
     /// theme, type scale and catalog. `System` follows the window
@@ -120,6 +143,7 @@ impl WindowPreferences {
         }
         let sub_theme = crate::features::sub_theme_catalog::worn(&p, self.dark, cx);
         crate::ui::appearance::Appearance::new(self.dark, &sub_theme, scale, p.pointer_cursors)
+            .with_visuals(crate::features::ui_templates::selected_visuals(&p, self.dark, cx))
             .with_fonts(p.fonts.normalized())
             .with_agent_stage(p.workspace_view == WorkspaceView::Agent)
             .apply(Some(window), cx);

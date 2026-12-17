@@ -16,8 +16,11 @@ mod integration_tests {
     use super::*;
 
     #[cfg(unix)]
+    #[path = "../../../../../tests/regression/agent/integration/po_agent/transports/lifecycle_tests.rs"]
     mod lifecycle_tests;
+    #[path = "../../../../../tests/regression/agent/integration/po_agent/transports/managed_process_tests.rs"]
     mod managed_process_tests;
+    #[path = "../../../../../tests/regression/agent/integration/po_agent/transports/tests.rs"]
     mod tests;
 }
 
@@ -27,5 +30,6 @@ mod e2e_native_tests {
     #[allow(unused_imports)]
     use super::*;
 
+    #[path = "../../../../../tests/regression/agent/native/po_agent/transports/seatbelt_tests.rs"]
     mod seatbelt_tests;
 }

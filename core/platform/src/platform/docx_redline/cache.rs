@@ -226,5 +226,5 @@ fn weight(key: &Key, model: &Presentation) -> usize {
     bytes
 }
 #[cfg(test)]
-#[path = "cache/tests.rs"]
+#[path = "../../../../../tests/regression/platform/unit/po_platform/docx_redline/cache/tests.rs"]
 mod unit_tests;

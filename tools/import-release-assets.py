@@ -12,8 +12,6 @@ import sys
 import zlib
 
 root = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(root / 'tools'))
-from product_source import product_root  # noqa: E402
 
 ASSETS = {
     'assets/brand/puppy/puppy-app-image.png': 'puppy-app-image.png',
@@ -125,19 +123,18 @@ def derive_gpui_dev_icon(base_png: bytes, ts_dev_png: bytes) -> bytes:
     return encode_png_rgba(width, height, out)
 
 
-product = product_root()
 target = root / 'assets/release'
 stale = []
 for source, name in ASSETS.items():
-    data = (product / source).read_bytes()
+    data = (root / source).read_bytes()
     if not (target / name).is_file() or (target / name).read_bytes() != data:
         stale.append(name)
         if '--check' not in sys.argv:
             (target / name).write_bytes(data)
 
 derived_bytes = derive_gpui_dev_icon(
-    (product / 'assets/brand/puppy/puppy-app-image.png').read_bytes(),
-    (product / 'assets/brand/puppy/puppy-app-image-dev.png').read_bytes(),
+    (root / 'assets/brand/puppy/puppy-app-image.png').read_bytes(),
+    (root / 'assets/brand/puppy/puppy-app-image-dev.png').read_bytes(),
 )
 derived_path = target / DERIVED_GPUI_DEV_ICON
 if not derived_path.is_file() or derived_path.read_bytes() != derived_bytes:

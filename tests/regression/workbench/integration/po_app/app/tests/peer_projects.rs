@@ -1,0 +1,697 @@
+//! Three independent Host endpoints. Each window selects the other two from
+//! the real sidebar. Both channels cross the same in-memory gateway and SSH.
+use super::*;
+use crate::agent::contract::session_port::{
+    DurableRun, DurableRunState, MachineCapabilities, ProviderCapability, SessionPortError,
+    SubmitTurn,
+};
+use crate::workspace::hosts::{
+    agent_session::{
+        Channel1Handler,
+        protocol::{AgentSessionRequest as Request, AgentSessionResponse as Response},
+    },
+    files::{Folders, Grant},
+    lines::HostError,
+    protocol::Capability,
+    remote::{Cloud, Hosts, Socket, parse_catalog},
+    testing::{ACCOUNT, Fake, fake_computer},
+};
+use core::prelude::v1::test;
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+const DEVICES: [&str; 3] = [
+    "aaaa0000-0000-4111-8111-000000000001",
+    "aaaa0000-0000-4111-8111-000000000002",
+    "aaaa0000-0000-4111-8111-000000000003",
+];
+const PROJECTS: [&str; 3] = [
+    "bbbb0000-0000-4111-8111-000000000001",
+    "bbbb0000-0000-4111-8111-000000000002",
+    "bbbb0000-0000-4111-8111-000000000003",
+];
+const NOTES: &str = "eeee0000-0000-4111-8111-000000000003";
+
+struct Computer {
+    index: usize,
+    root: std::path::PathBuf,
+    turns: std::sync::Mutex<Vec<SubmitTurn>>,
+    no_agents: std::sync::atomic::AtomicBool,
+    changes: tokio::sync::watch::Sender<u64>,
+    catalog_reads: std::sync::atomic::AtomicUsize,
+}
+
+impl Folders for Computer {
+    fn resolve(&self, folder: &str) -> Option<Grant> {
+        let capabilities = if folder == PROJECTS[self.index] {
+            vec![Capability::Read, Capability::Write, Capability::Agent]
+        } else if self.index == 2 && folder == NOTES {
+            vec![Capability::Read]
+        } else {
+            return None;
+        };
+        Some(Grant {
+            root: self.root.join(folder),
+            active: true,
+            capabilities,
+        })
+    }
+}
+
+impl Channel1Handler for Computer {
+    fn catalog_changes(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
+        Some(self.changes.subscribe())
+    }
+
+    fn handle_with_root(
+        &self,
+        folder: &str,
+        root: Option<std::path::PathBuf>,
+        req: Request,
+    ) -> Result<Response, SessionPortError> {
+        if matches!(
+            req,
+            Request::Capabilities {
+                catalog: Some(_),
+                ..
+            }
+        ) {
+            self.catalog_reads
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        Ok(match req {
+            Request::Capabilities { .. }
+                if self.no_agents.load(std::sync::atomic::Ordering::SeqCst) =>
+            {
+                Response::Capabilities {
+                    capabilities: MachineCapabilities::remote_host(vec![]),
+                }
+            }
+            Request::Capabilities { .. } => Response::Capabilities {
+                capabilities: MachineCapabilities::remote_host(vec![
+                    ProviderCapability::from_catalog("first", "First", None, vec![], vec![]),
+                    ProviderCapability::from_catalog(
+                        format!("on-{}", self.index),
+                        "Other agent",
+                        None,
+                        vec!["small".into(), format!("large-{}", self.index)],
+                        vec!["review".into()],
+                    ),
+                ]),
+            },
+            Request::ListSessions { .. } => Response::Sessions { sessions: vec![] },
+            Request::Submit { turn } => {
+                let root = root.expect("the host resolves the project");
+                assert_eq!(root, self.root.join(folder));
+                assert_eq!(turn.prompt_text(), "identify");
+                self.turns.lock().unwrap().push(turn.clone());
+                Response::Run {
+                    run: DurableRun {
+                        id: "same-run".into(),
+                        session_id: "same-session".into(),
+                        request_id: turn.request_id,
+                        sequence: 1,
+                        assistant_text: std::fs::read_to_string(root.join("identity.txt")).unwrap(),
+                        state: DurableRunState::Succeeded,
+                        ..Default::default()
+                    },
+                }
+            }
+            _ => return Err(SessionPortError::unsupported("unexpected peer request")),
+        })
+    }
+}
+
+struct Account {
+    catalog: Value,
+    computers: Vec<Arc<Fake>>,
+    endpoints: Vec<Arc<Computer>>,
+}
+impl Cloud for Account {
+    fn catalog(&self) -> Result<Value, HostError> {
+        Ok(self.catalog.clone())
+    }
+    fn certificate(&self, device: &str, key: &str) -> Result<Value, HostError> {
+        let i = DEVICES.iter().position(|id| *id == device).unwrap();
+        self.computers[i].certificate(device, key)
+    }
+    fn revoke(&self, _: &str) -> Result<Value, HostError> {
+        unreachable!()
+    }
+    fn origin(&self) -> url::Url {
+        self.computers[0].origin()
+    }
+    fn tunnel(&self, url: &url::Url) -> Result<Box<dyn Socket>, HostError> {
+        let folder = url.path_segments().unwrap().nth(4).unwrap();
+        let i = if folder == NOTES {
+            2
+        } else {
+            PROJECTS.iter().position(|id| *id == folder).unwrap()
+        };
+        self.computers[i].tunnel(url)
+    }
+}
+
+fn account(root: &std::path::Path) -> Arc<Account> {
+    let mut devices = vec![];
+    let mut computers = vec![];
+    let mut endpoints = vec![];
+    for i in 0..3 {
+        let computer = Arc::new(Computer {
+            index: i,
+            root: root.join(DEVICES[i]),
+            turns: Default::default(),
+            no_agents: Default::default(),
+            changes: tokio::sync::watch::channel(0).0,
+            catalog_reads: Default::default(),
+        });
+        let mut folders = vec![json!({
+            "id":PROJECTS[i],"name":"product","state":"active",
+            "capabilities":["folder.read","folder.write","folder.agent"]
+        })];
+        if i == 2 {
+            folders.push(
+                json!({"id":NOTES,"name":"notes","state":"active","capabilities":["folder.read"]}),
+            );
+            folders.push(json!({"id":"cccc0000-0000-4111-8111-000000000003","name":"withdrawn","state":"paused","capabilities":["folder.read"]}));
+        }
+        for f in &folders {
+            let id = f["id"].as_str().unwrap();
+            let path = computer.root.join(id);
+            std::fs::create_dir_all(&path).unwrap();
+            std::fs::write(path.join("identity.txt"), format!("{}/{id}", DEVICES[i])).unwrap();
+        }
+        let (name, platform) = if i == 0 {
+            ("Studio", "darwin")
+        } else {
+            ("Office PC", "windows")
+        };
+        devices.push(json!({"id":DEVICES[i],"name":name,"platform":platform,"online":true,"state":"active","folders":folders}));
+        endpoints.push(computer.clone());
+        computers.push(fake_computer(DEVICES[i], computer.clone(), Some(computer)));
+    }
+    Arc::new(Account {
+        catalog: json!({"devices":devices}),
+        computers,
+        endpoints,
+    })
+}
+
+#[gpui::test]
+fn mac_controls_both_windows_projects(cx: &mut TestAppContext) {
+    check(0, false, cx)
+}
+#[gpui::test]
+fn windows_controls_mac_and_the_second_windows(cx: &mut TestAppContext) {
+    check(1, false, cx)
+}
+#[gpui::test]
+fn second_windows_controls_mac_and_the_first_windows(cx: &mut TestAppContext) {
+    check(2, false, cx)
+}
+
+#[gpui::test]
+fn discovery_precedes_path_grants_and_survives_offline_and_last_path_removal(
+    cx: &mut TestAppContext,
+) {
+    check(0, true, cx);
+}
+
+fn check(here: usize, discovery: bool, cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
+    let fleet = account(&root);
+    let hosts = Hosts::new(fleet.clone());
+    let (view, cx) = setup(cx);
+    cx.update(|_, cx| {
+        cx.set_reduce_motion(true);
+        crate::features::flags::open_host_devices_rollout(cx);
+    });
+    let (broker, browser) =
+        crate::cloud::auth::responding_account_fixture(cloud_project_responder());
+    crate::cloud::auth::relogin(&broker, ACCOUNT);
+    view.update(cx, |s, cx| {
+        s.session
+            .project
+            .update(cx, |p, _| p.record.fixture = false);
+        s.prefs.store.update(cx, |p, _| {
+            p.state.experimental.left_sidebar_layout =
+                crate::features::settings::LeftSidebarLayout::ComputerGrid;
+            p.state.experimental.cloud_workspace = false;
+            p.state.experimental.host_devices = true;
+        });
+    });
+    command(
+        &view,
+        cx,
+        Command::SetWorkspaceView(crate::features::settings::WorkspaceView::Agent),
+    );
+    cx.update(|_, cx| crate::features::cloud::account::install_fixture(broker, browser, cx));
+    settle_cloud(&view, cx, "login", &|_, cx| {
+        crate::features::cloud::account::has_account(cx)
+    });
+    cx.update(|_, cx| {
+        crate::features::hosts::global(cx).update(cx, |c, cx| {
+            c.install(hosts.clone(), parse_catalog(&fleet.catalog).unwrap(), cx);
+            c.install_fixture(&fleet.catalog, DEVICES[here]);
+        })
+    });
+    cx.run_until_parked();
+    draw(cx);
+    const TILE: [&str; 3] = [
+        "agent-sidebar-grid-machine-aaaa0000-0000-4111-8111-000000000001",
+        "agent-sidebar-grid-machine-aaaa0000-0000-4111-8111-000000000002",
+        "agent-sidebar-grid-machine-aaaa0000-0000-4111-8111-000000000003",
+    ];
+    assert!(cx.debug_bounds(TILE[here]).is_none());
+    view.read_with(cx, |_, cx| {
+        let catalog = crate::features::hosts::current(cx).unwrap();
+        assert_eq!(catalog.others().count(), 2);
+        let labels: std::collections::HashSet<_> =
+            catalog.others().map(|d| catalog.device_label(d)).collect();
+        assert_eq!(
+            labels.len(),
+            2,
+            "same-name Windows PCs need distinct labels"
+        );
+    });
+    let click = |cx: &mut VisualTestContext, id: &'static str| {
+        let b = cx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"));
+        cx.simulate_click(b.center(), Modifiers::none());
+        cx.run_until_parked();
+        draw(cx);
+    };
+    let verify = |i: usize, folder: &str, cx: &mut VisualTestContext| {
+        settle_cloud(&view, cx, "bound project", &|s, cx| {
+            assert!(s.files(cx).error.is_none(), "{:?}", s.files(cx).error);
+            s.active_context(cx).matches_remote(DEVICES[i], folder)
+                && s.explorer
+                    .session
+                    .read(cx)
+                    .workspace()
+                    .is_some_and(|w| w.matches_remote(DEVICES[i], folder))
+        });
+        view.read_with(cx, |s, cx| {
+            let explorer = s.explorer.session.read(cx);
+            let workspace = explorer.workspace().unwrap();
+            let bytes = workspace
+                .read_head(std::path::Path::new("identity.txt"), 256)
+                .unwrap();
+            assert_eq!(
+                String::from_utf8(bytes).unwrap(),
+                format!("{}/{folder}", DEVICES[i])
+            );
+        });
+    };
+    const NOTES_ROW: &str = "agent-sidebar-path-aaaa0000-0000-4111-8111-000000000003-eeee0000-0000-4111-8111-000000000003";
+    const PRODUCT_ROW: &str = "agent-sidebar-path-aaaa0000-0000-4111-8111-000000000003-bbbb0000-0000-4111-8111-000000000003";
+    if discovery {
+        let update = |cx: &mut VisualTestContext, data: &Value| {
+            cx.update(|_, cx| {
+                crate::features::hosts::global(cx).update(cx, |c, cx| {
+                    c.install_fixture(data, DEVICES[here]);
+                    cx.notify();
+                });
+            });
+            cx.run_until_parked();
+            draw(cx);
+        };
+        let mut no_paths = fleet.catalog.clone();
+        no_paths["devices"][1]["folders"] = json!([]);
+        no_paths["devices"][1]["name"] = json!("Studio");
+        no_paths["devices"][1]["platform"] = json!("darwin");
+        no_paths["devices"][2]["managed_by"] = json!("cloud");
+        let mut duplicate = no_paths["devices"][1].clone();
+        duplicate["id"] = json!(DEVICES[1].to_uppercase());
+        no_paths["devices"].as_array_mut().unwrap().push(duplicate);
+        update(cx, &no_paths);
+        assert!(cx.debug_bounds(TILE[2]).is_none(), "cloud alias");
+        view.read_with(cx, |_, cx| {
+            assert_eq!(
+                crate::features::hosts::current(cx)
+                    .unwrap()
+                    .others()
+                    .count(),
+                1
+            );
+        });
+        let empty = |cx: &mut VisualTestContext, message: &str| {
+            view.read_with(cx, |s, cx| {
+                assert_eq!(s.active_context(cx).machine().remote_id(), Some(DEVICES[1]));
+                assert!(s.active_context(cx).workspace().is_none());
+                assert!(s.active_context(cx).card().is_none());
+                assert!(s.agent.sessions.read(cx).shown().is_none());
+                assert!(!s.agent.sessions.read(cx).chat_visible(cx));
+                assert!(s.explorer.session.read(cx).workspace().is_none());
+                assert_eq!(
+                    crate::features::hosts::machine_notice(DEVICES[1], cx),
+                    message
+                );
+            });
+        };
+        click(cx, TILE[1]);
+        empty(cx, "hosts.paths.shareHere");
+        let mut asleep = no_paths.clone();
+        asleep["devices"][1]["online"] = json!(false);
+        update(cx, &asleep);
+        empty(cx, "hosts.catalog.offline");
+        click(cx, "agent-sidebar-grid-machine-local");
+        click(cx, TILE[1]);
+        empty(cx, "hosts.catalog.offline");
+        update(cx, &fleet.catalog);
+        empty(cx, "hosts.paths.choose");
+        assert!(fleet.computers[1].tunnels.lock().unwrap().is_empty());
+        let endpoint = &fleet.endpoints[1];
+        endpoint
+            .no_agents
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        click(cx, TILE[1]);
+        verify(1, PROJECTS[1], cx);
+        click(cx, "launcher-composer-input");
+        cx.simulate_input("keep this draft");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        draw(cx);
+        assert!(cx.debug_bounds("launcher-remote-unavailable").is_some());
+        assert!(cx.debug_bounds("launcher-model-default").is_none());
+        assert!(endpoint.turns.lock().unwrap().is_empty());
+        endpoint
+            .no_agents
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        click(cx, "launcher-setup-action");
+        assert!(cx.debug_bounds("launcher-agent-on-1").is_some());
+        click(cx, "launcher-agent-on-1");
+        let before = endpoint
+            .catalog_reads
+            .load(std::sync::atomic::Ordering::SeqCst);
+        endpoint
+            .no_agents
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        endpoint.changes.send_replace(1);
+        settle_cloud(&view, cx, "Host catalog notification", &|_, _| {
+            endpoint
+                .catalog_reads
+                .load(std::sync::atomic::Ordering::SeqCst)
+                > before
+        });
+        cx.run_until_parked();
+        draw(cx);
+        assert!(cx.debug_bounds("launcher-remote-unavailable").is_some());
+        assert!(cx.debug_bounds("launcher-agent-on-1").is_none());
+        assert!(endpoint.turns.lock().unwrap().is_empty());
+        endpoint
+            .no_agents
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        click(cx, "launcher-setup-action");
+        assert!(cx.debug_bounds("launcher-agent-on-1").is_some());
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        draw(cx);
+        assert!(
+            endpoint.turns.lock().unwrap().is_empty(),
+            "retry must not send the draft"
+        );
+        update(cx, &no_paths);
+        empty(cx, "hosts.paths.shareHere");
+        let mut removed = no_paths;
+        removed["devices"].as_array_mut().unwrap().retain(|d| d["id"] == DEVICES[0]);
+        update(cx, &removed);
+        assert!(cx.debug_bounds(TILE[1]).is_none());
+        view.read_with(cx, |s, cx| assert!(s.active_context(cx).machine().is_local()));
+
+        // The second Windows machine appears before its signed home.
+        // Enter only after that exact machine supplies the grant.
+        let mut pending = fleet.catalog.clone();
+        pending["devices"][2]["folders"] = json!([]);
+        update(cx, &pending);
+        click(cx, TILE[2]);
+        let mut ready = fleet.catalog.clone();
+        ready["devices"][2]["folders"][0]["is_home"] = json!(true);
+        update(cx, &ready);
+        verify(2, PROJECTS[2], cx);
+        draw(cx);
+        assert!(cx.debug_bounds(PRODUCT_ROW).is_none(), "home needs no heading");
+        assert!(cx.debug_bounds(NOTES_ROW).is_some(), "keep the other group");
+        view.read_with(cx, |s, cx| {
+            assert_eq!(s.agent.sessions.read(cx).remote_chat_folder(DEVICES[2], cx).as_deref(), Some(PROJECTS[2]));
+        });
+        click(cx, "agent-sidebar-grid-machine-local");
+        click(cx, TILE[2]);
+        verify(2, PROJECTS[2], cx);
+        return;
+    }
+    if here == 0 {
+        click(cx, "launcher-folder");
+        assert!(cx.debug_bounds("place-path-aaaa0000-0000-4111-8111-000000000001-bbbb0000-0000-4111-8111-000000000001").is_none());
+        assert!(cx.debug_bounds("place-path-aaaa0000-0000-4111-8111-000000000003-cccc0000-0000-4111-8111-000000000003").is_none());
+        click(
+            cx,
+            "place-path-aaaa0000-0000-4111-8111-000000000003-eeee0000-0000-4111-8111-000000000003",
+        );
+        view.read_with(cx, |s, cx| {
+            assert!(s.active_context(cx).machine().is_local())
+        });
+        click(
+            cx,
+            "place-path-aaaa0000-0000-4111-8111-000000000002-bbbb0000-0000-4111-8111-000000000002",
+        );
+        verify(1, PROJECTS[1], cx);
+        view.read_with(cx, |s, cx| {
+            assert!(s.agent.sessions.read(cx).chat_visible(cx))
+        });
+        click(cx, "agent-sidebar-grid-machine-local");
+    }
+    for i in (0..3).filter(|i| *i != here) {
+        let device = DEVICES[i];
+        let folder = PROJECTS[i];
+        let old = view.read_with(cx, |s, cx| s.active_context(cx).clone());
+        click(cx, TILE[i]);
+        if i == 2 {
+            view.read_with(cx, |s, cx| assert_eq!(s.active_context(cx), &old));
+            assert!(fleet.computers[i].tunnels.lock().unwrap().is_empty());
+            assert!(
+                cx.debug_bounds("agent-sidebar-project-aaaa0000-0000-4111-8111-000000000003-cccc0000-0000-4111-8111-000000000003")
+                .is_none()
+            );
+            click(
+                cx,
+                "agent-sidebar-project-aaaa0000-0000-4111-8111-000000000003-eeee0000-0000-4111-8111-000000000003",
+            );
+            verify(i, NOTES, cx);
+            view.read_with(cx, |s, cx| {
+                assert!(!s.agent.sessions.read(cx).chat_visible(cx))
+            });
+            assert!(cx.debug_bounds(NOTES_ROW).is_some());
+            assert!(cx.debug_bounds(PRODUCT_ROW).is_some());
+            assert!(cx.debug_bounds("agent-sidebar-path-aaaa0000-0000-4111-8111-000000000003-cccc0000-0000-4111-8111-000000000003").is_none());
+            click(cx, PRODUCT_ROW);
+        }
+        verify(i, folder, cx);
+        let chosen = view.read_with(cx, |s, cx| {
+            let sessions = s.agent.sessions.read(cx);
+            assert!(sessions.chat_visible(cx));
+            let card = sessions.library().card(sessions.shown().unwrap()).unwrap();
+            let session = &card.sessions[0];
+            assert_eq!(session.remote_device.as_deref(), Some(device));
+            session.remote_folder.clone().unwrap()
+        });
+        assert_eq!(chosen, folder);
+        view.read_with(cx, |s, cx| {
+            let badge = s.sidebar.read(cx).active_computer_badge(None, false, cx);
+            assert!(
+                badge.location.0.ends_with(" › product"),
+                "{:?}",
+                badge.location
+            );
+        });
+        assert!(hosts.display_path(DEVICES[here], folder).is_none());
+        let shared = hosts
+            .display_path(device, folder)
+            .expect("authorized root hint");
+        assert!(shared.ends_with(folder), "{shared}");
+        if i == 2 {
+            click(cx, NOTES_ROW);
+            verify(i, NOTES, cx);
+            view.read_with(cx, |s, cx| {
+                assert!(!s.agent.sessions.read(cx).chat_visible(cx))
+            });
+            click(cx, PRODUCT_ROW);
+            verify(i, folder, cx);
+        }
+        // Go through the actual launcher, menu and first send. A direct
+        // Channel 1 submit would miss a bypassed picker or a defaulted turn.
+        const CHOICES: [&str; 3] = [
+            "launcher-agent-on-0",
+            "launcher-agent-on-1",
+            "launcher-agent-on-2",
+        ];
+        assert!(cx.debug_bounds("launcher-folder").is_some());
+        click(cx, "launcher-agent-picker");
+        assert!(cx.debug_bounds("launcher-agent-first").is_some());
+        for (other, selector) in CHOICES.iter().enumerate() {
+            assert_eq!(cx.debug_bounds(selector).is_some(), i == other);
+        }
+        click(cx, CHOICES[i]);
+        click(cx, "launcher-model-1");
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        draw(cx);
+        click(cx, "launcher-composer-input");
+        cx.simulate_input("identify");
+        cx.run_until_parked();
+        draw(cx);
+        click(cx, "launcher-send");
+        assert!(cx.debug_bounds("launcher-agent-picker").is_none());
+        settle_cloud(
+            &view,
+            cx,
+            "first turn reaches the selected host",
+            &|_, _| !fleet.endpoints[i].turns.lock().unwrap().is_empty(),
+        );
+        {
+            let turns = fleet.endpoints[i].turns.lock().unwrap();
+            assert_eq!(turns.len(), 1);
+            assert_eq!(turns[0].provider_id, Some(format!("on-{i}")));
+            assert_eq!(turns[0].model_id, Some(format!("large-{i}")));
+            assert_eq!(turns[0].mode_id.as_deref(), Some("review"));
+        }
+        assert!(fleet.endpoints[here].turns.lock().unwrap().is_empty());
+        // The sidebar action must reopen the launcher for this path and
+        // remember its selection without sending a second message.
+        command(&view, cx, Command::NewThread);
+        cx.run_until_parked();
+        draw(cx);
+        click(cx, "launcher-agent-picker");
+        assert!(
+            cx.debug_bounds("launcher-model-1").is_some(),
+            "the first agent has no models"
+        );
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        draw(cx);
+        assert_eq!(fleet.endpoints[i].turns.lock().unwrap().len(), 1);
+        click(cx, "agent-sidebar-grid-machine-local");
+        click(cx, TILE[i]);
+        verify(i, folder, cx);
+        if i == 2 {
+            view.update_in(cx, |s, w, cx| {
+                let delayed = crate::app::agent_sidebar::AgentSidebarEvent::OpenRemoteProject {
+                    device: device.into(),
+                    folder: NOTES.into(),
+                    authority: crate::app::cloud_authority::account_key(cx).unwrap(),
+                    generation: old.generation(),
+                };
+                s.agent_sidebar_event(&delayed, w, cx);
+                assert!(s.active_context(cx).matches_remote(device, folder));
+            });
+            // The remembered project is gone. Its one remaining sibling must
+            // not silently replace it, even on a fresh click from Local.
+            click(cx, "agent-sidebar-grid-machine-local");
+            let mut reduced = fleet.catalog.clone();
+            reduced["devices"][i]["folders"]
+                .as_array_mut()
+                .unwrap()
+                .remove(0);
+            cx.update(|_, cx| {
+                crate::features::hosts::global(cx).update(cx, |c, cx| {
+                    c.install_fixture(&reduced, DEVICES[here]);
+                    cx.notify();
+                });
+            });
+            cx.run_until_parked();
+            draw(cx);
+            click(cx, TILE[i]);
+            view.read_with(cx, |s, cx| {
+                assert!(s.active_context(cx).machine().is_local())
+            });
+            click(
+                cx,
+                "agent-sidebar-project-aaaa0000-0000-4111-8111-000000000003-eeee0000-0000-4111-8111-000000000003",
+            );
+            verify(i, NOTES, cx);
+            view.read_with(cx, |s, cx| {
+                assert!(!s.agent.sessions.read(cx).chat_visible(cx))
+            });
+        }
+    }
+    assert!(fleet.computers[here].tunnels.lock().unwrap().is_empty());
+}
+
+#[test]
+fn retained_snapshots_never_wait_for_an_unresponsive_remote_host() {
+    use crate::agent::contract::session_port::{AgentSessionPort, ProviderCapability};
+    use crate::features::chat_session::UnifiedSessionController;
+    use crate::features::session_ports::LazyRemoteAgentSessionPort;
+    use crate::wake::Wake;
+    use crate::workspace::hosts::testing::{FOLDER, fake_with_handler};
+    use std::sync::{Mutex, mpsc};
+    use std::time::Duration;
+
+    struct SlowHost {
+        requests: mpsc::Sender<()>,
+        release: Mutex<mpsc::Receiver<()>>,
+    }
+
+    impl Channel1Handler for SlowHost {
+        fn handle_with_root(
+            &self,
+            _: &str,
+            _: Option<std::path::PathBuf>,
+            req: Request,
+        ) -> Result<Response, SessionPortError> {
+            if !matches!(req, Request::Capabilities { .. }) {
+                return Err(SessionPortError::unsupported("unexpected request"));
+            }
+            self.requests.send(()).unwrap();
+            self.release
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap();
+            let provider = ProviderCapability::from_catalog("codex", "Codex", None, vec![], vec![]);
+            let caps = MachineCapabilities::remote_host(vec![provider]);
+            Ok(Response::Capabilities { capabilities: caps })
+        }
+    }
+
+    let (requests, seen) = mpsc::channel();
+    let (allow, release) = mpsc::channel();
+    let dir = tempfile::tempdir().unwrap();
+    let handler = SlowHost {
+        requests,
+        release: Mutex::new(release),
+    };
+    let peer = fake_with_handler(dir.path().into(), Some(Arc::new(handler)));
+    let port = Arc::new(LazyRemoteAgentSessionPort::new(
+        Hosts::new(peer),
+        FOLDER.into(),
+        "Slow PC".into(),
+    ));
+    let (notified, ready) = mpsc::channel();
+    let unsubscribe = port
+        .subscribe_wake(Arc::new(move || {
+            let _ = notified.send(());
+        }))
+        .unwrap();
+    let (wake, _changes) = Wake::channel();
+    let controller = UnifiedSessionController::new(port.clone(), None, None, wake);
+    seen.recv_timeout(Duration::from_secs(3))
+        .expect("discovery started");
+    // The remote response is still withheld while the sidebar reads every tab.
+    for _ in 0..50 {
+        assert!(controller.snapshot().capabilities.providers.is_empty());
+    }
+    allow.send(()).unwrap();
+    ready
+        .recv_timeout(Duration::from_secs(3))
+        .expect("discovery woke UI");
+    assert_eq!(
+        controller.snapshot().selected_provider_id.as_deref(),
+        Some("codex")
+    );
+    assert_eq!(port.capabilities().providers[0].id, "codex");
+    assert!(seen.try_recv().is_err(), "only one discovery per cold port");
+    unsubscribe();
+}

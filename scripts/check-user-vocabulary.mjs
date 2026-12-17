@@ -3,7 +3,7 @@
 // User-facing vocabulary gate for `locales/renderer/**`.
 //
 // The rules have a single source: the Vocabulary table in
-// `puppy-issues:document/product-philosophy.md`. Product documentation lives in
+// `puppy-docs:puppyone/product-philosophy.md`. Product documentation lives in
 // another repository, so the derived rules are committed here as a generated
 // artifact and every run that can reach the document verifies the artifact
 // still matches it. The digest covers the table only, so unrelated edits to the
@@ -27,10 +27,10 @@ export const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.met
 export const rulesPath = "scripts/user-vocabulary-rules.json";
 export const baselinePath = "scripts/quality/user-vocabulary-baseline.json";
 export const localesRoot = "locales/renderer";
-export const documentRepository = "puppy-issues";
-export const documentPath = "document/product-philosophy.md";
+export const documentRepository = "puppy-docs";
+export const documentPath = "puppyone/product-philosophy.md";
 export const documentSection = "Vocabulary";
-const candidateDocumentRoots = ["../puppy-issues", "../../puppy-issues"];
+const candidateDocumentRoots = ["../puppy-docs", "../../puppy-docs"];
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main(parseArguments(process.argv.slice(2)));

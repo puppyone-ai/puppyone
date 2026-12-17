@@ -27,14 +27,11 @@ impl LocalHostEndpoint {
     /// For background discovery after HostLink connected. LocalSocketTransport
     /// verifies this version on the worker when it opens the socket.
     pub(crate) fn expected() -> Self {
-        Self { data_dir: crate::platform::data_dir(), host_version: app_version() }
+        Self {
+            data_dir: crate::platform::paths::host_data_dir(),
+            host_version: app_version(),
+        }
     }
-}
-
-/// Whether a running Host is the build this App ships (an App update
-/// replaces an older Host).
-pub fn same_build(host_version: &str, app_version: &str) -> bool {
-    host_version.trim() == app_version.trim()
 }
 
 /// Whether this process runs the engine itself: tests and development
@@ -64,13 +61,15 @@ pub fn start(cx: &mut App) {
 pub const UNAVAILABLE: &str = "PuppyOne Host is starting. Try again in a moment.";
 
 /// Verifies this window can reach the local Host's Channel 1 socket. When no
-/// Host of this build answers, the App starts (or replaces) it and the window
-/// is told to try again.
+/// compatible Host answers, the App requests a connection and the window
+/// is told to try again. Only an absent service may be started.
 pub fn connect_window(cx: &mut App) -> Result<LocalHostEndpoint, String> {
     let mut start = false;
-    let connected = connect_at(&crate::platform::data_dir(), &app_version(), || {
-        start = true
-    });
+    let connected = connect_at(
+        &crate::platform::paths::host_data_dir(),
+        &app_version(),
+        || start = true,
+    );
     if start {
         super::host_link(cx).update(cx, |link, cx| link.ensure(true, cx));
     }
@@ -78,7 +77,7 @@ pub fn connect_window(cx: &mut App) -> Result<LocalHostEndpoint, String> {
 }
 
 /// [`connect_window`] for the Host serving `data_dir`, expected at
-/// `version`; `start` is called when the App must start (or replace) it.
+/// `version`; `start` is called when the App must find the service.
 fn connect_at(
     data_dir: &Path,
     version: &str,
@@ -88,7 +87,7 @@ fn connect_at(
         crate::workspace::hosts::agent_session::probe_local_socket_version(data_dir),
     );
     match probe {
-        Ok(welcome) if same_build(&welcome.host_version, version) => Ok(LocalHostEndpoint {
+        Ok(welcome) if welcome.compatible(version) => Ok(LocalHostEndpoint {
             data_dir: data_dir.to_path_buf(),
             host_version: welcome.host_version,
         }),
@@ -164,5 +163,5 @@ pub fn run(data_dir: &Path, version: &str) -> i32 {
 }
 
 #[cfg(test)]
-#[path = "host_engine_tests.rs"]
+#[path = "../../../../../tests/regression/hosts/integration/po_app/hosts/host_engine_tests.rs"]
 mod integration_tests;

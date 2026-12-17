@@ -1,6 +1,13 @@
 use po_ui_templates::theme::*;
 
 pub fn theme(t: &mut Theme) {
+    let dark = is_dark();
+    let rule = rgba(if dark { 0xe9d6b439 } else { 0x55331c37 });
+    t.style.shell_divider = Some(rule);
+    t.style.sidebar_divider = Some(rule);
+    t.style.composer_focus = Some(rgb(if dark { 0xeea08f } else { 0x963523 }));
+    t.style.surface_terminal = Some(rgb(if dark { 0x26211b } else { 0xfbf8f1 }));
+    t.style.terminal_cursor = Some(rgb(if dark { 0xeea08f } else { 0x963523 }));
     t.style.user_bubble = Some(rgba(0x00000000));
     t.markdown.content_font = Some("ui-serif, \"New York\", \"Iowan Old Style\", Charter, Palatino, \"Songti SC\", Georgia, serif".into());
     if is_dark() {

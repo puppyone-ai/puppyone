@@ -9,16 +9,16 @@ export function inspectRustAcceptanceWorkflow(workflowSource) {
   if (errors.length > 0) return errors;
   requireSnippets(workflowSource, errors, [
     ["pull_request:", "Rust desktop acceptance must run for pull requests"],
-    ["branches: [qubits, main, 'release/**']", "Rust desktop acceptance must run for pushes to every release branch"],
+    ["branches: [qubits, main]", "Rust desktop acceptance must run for pushes to qubits and main"],
     ["cancel-in-progress: ${{ github.event_name == 'pull_request' }}", "a newer push must not cancel the run a release commit needs"],
     ["permissions:\n  contents: read", "Rust desktop acceptance must use a read-only default token"],
     ["tools/verify.py", "Rust desktop acceptance must run the release verification checks"],
     ["tools/check-test-layout.py", "Rust desktop acceptance must enforce the AST test-layout contract"],
     ["node scripts/check-macos-release-config.mjs", "Rust desktop acceptance must test the release tooling before a release needs it"],
-    ["node --test scripts/release-support/tests/*.test.mjs", "Rust desktop acceptance must run the shared release-infrastructure test suite"],
+    ["node --test tests/regression/release/node/*.test.mjs", "Rust desktop acceptance must run the shared release-infrastructure test suite"],
     ["name: Build", "Rust desktop acceptance must provide the required Build status check"],
     ["if: always()", "a failed or skipped acceptance must reach the required Build gate"],
-    ['test "$ACCEPTANCE_RESULT" = success', "acceptance must pass before the Build gate succeeds"],
+    ['python3 -B tools/ci_plan.py --gate', "acceptance must pass before the Build gate succeeds"],
   ]);
   forbidSnippets(workflowSource, errors, [
     ["paths:", "a path filter would leave release commits without the run Internal releases require"],
@@ -38,6 +38,9 @@ export function inspectInternalReleaseWorkflow(workflowSource) {
   workflowSource = normalizeNewlines(workflowSource);
   const errors = inspectSource(workflowSource, "internal release workflow");
   if (errors.length > 0) return errors;
+  // Match the entire allowlist and the rejecting default, not a suffix of a broader case arm.
+  const branchGuard = /^[ \t]*case "\$\{GITHUB_REF\}" in\n[ \t]*refs\/heads\/main \| refs\/heads\/qubits\) ;;\n[ \t]*\*\)\n[ \t]*echo [^\n]+\n[ \t]*exit 1\n[ \t]*;;\n[ \t]*esac$/m;
+  if (!branchGuard.test(workflowSource)) errors.push("the Internal workflow must accept only main and qubits");
   requireSnippets(workflowSource, errors, [
     ["runs-on: macos-15", "the internal build must use the pinned arm64 macOS runner"],
     ["build-windows:", "the Internal workflow must build Windows in its own native job"],
@@ -49,7 +52,6 @@ export function inspectInternalReleaseWorkflow(workflowSource) {
     ["verify-desktop-release-version.mjs", "the Internal build must use the canonical release version verifier"],
     ["actions: read", "the Internal build must have least-privilege access to verify source CI"],
     ["- name: Verify green source branch", "the Internal workflow must reject unverified source commits or other branches"],
-    ["refs/heads/main | refs/heads/qubits | refs/heads/release/*) ;;", "the Internal workflow must accept only main, qubits and release/* branches"],
     ["-f branch=\"${GITHUB_REF_NAME}\"", "the Internal workflow must verify CI on the branch it builds from"],
     ["actions/workflows/rust-tests.yml/runs", "the Internal workflow must verify the exact commit's Rust desktop acceptance result"],
     [".event == \"push\"", "the Internal workflow must require a push CI run on its branch"],

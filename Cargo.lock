@@ -5874,6 +5874,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "nasm-rs"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "706bf8a5e8c8ddb99128c3291d31bd21f4bcde17f0f4c20ec678d85c74faa149"
+dependencies = [
+ "log",
+]
+
+[[package]]
 name = "ndk"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6628,6 +6637,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "openh264"
+version = "0.9.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5a30840cd2b2cd6ae39af2544f66adf55357f68e0e4938a096fe0e9f8f412b59"
+dependencies = [
+ "openh264-sys2",
+ "wide",
+]
+
+[[package]]
+name = "openh264-sys2"
+version = "0.9.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b8de206369120cab1be98e587adad1389e2ec00b63c62cdb3c13238000c1290a"
+dependencies = [
+ "cc",
+ "nasm-rs",
+ "walkdir",
+]
+
+[[package]]
 name = "openssl-probe"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7164,6 +7194,7 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-core-foundation",
  "objc2-core-video",
+ "openh264",
  "pdfium-render",
  "po-agent",
  "po-client",
@@ -7179,6 +7210,8 @@ dependencies = [
  "portable-pty",
  "pulldown-cmark",
  "puppyone-host",
+ "puppyone-stream",
+ "puppyone-ui",
  "raw-window-handle",
  "regex",
  "rusqlite",
@@ -7188,6 +7221,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "similar",
+ "syn 2.0.119",
  "sysinfo",
  "tar",
  "tempfile",
@@ -7235,6 +7269,7 @@ dependencies = [
  "base64",
  "chrono",
  "icu_collator",
+ "po-theme",
  "regex",
  "serde",
  "serde_json",
@@ -7291,12 +7326,16 @@ name = "po-mobile"
 version = "0.1.0"
 dependencies = [
  "async-channel",
+ "ed25519-dalek",
+ "getrandom 0.3.4",
+ "hex",
  "po-client",
  "po-contracts",
  "po-platform",
  "po-provider-catalog",
  "po-workspace",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "tokio",
  "uniffi",
@@ -7439,6 +7478,7 @@ dependencies = [
  "serde_json",
  "syn 2.0.119",
  "tempfile",
+ "url",
  "wasmi",
  "wat",
 ]
@@ -7906,6 +7946,20 @@ dependencies = [
  "url",
  "uuid",
  "zed-reqwest",
+]
+
+[[package]]
+name = "puppyone-stream"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "cc",
+ "openh264",
+ "serde",
+ "serde_json",
+ "tokio",
+ "webrtc",
 ]
 
 [[package]]
@@ -8896,6 +8950,15 @@ name = "ryu"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
+
+[[package]]
+name = "safe_arch"
+version = "1.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "42c6efa15875e6ecb39ca61fb0b0c1a40b84fac5a5ffe71eef7d1000c8eb3f5f"
+dependencies = [
+ "bytemuck",
+]
 
 [[package]]
 name = "salsa20"
@@ -12186,6 +12249,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bae2f2b2b816647a1cab1acc91f5bd20812d53cb344382635ec2181940c8034f"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "wide"
+version = "1.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d920ac99c3c8edce110cb8d07dbb324d6d026011dce85b1e9355b70f0adacc4f"
+dependencies = [
+ "bytemuck",
+ "safe_arch",
 ]
 
 [[package]]

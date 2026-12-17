@@ -439,6 +439,37 @@ fn configure_webview(
         }
 
         let live_browser = content.entry.is_live_url();
+        let restricted = live_browser && content.locked;
+        if restricted {
+            use webview2_com::{
+                DownloadStartingEventHandler,
+                Microsoft::Web::WebView2::Win32::{
+                    COREWEBVIEW2_PERMISSION_STATE_DENY, ICoreWebView2_4,
+                },
+                PermissionRequestedEventHandler,
+            };
+            settings.SetIsWebMessageEnabled(false)?;
+            settings.SetAreDefaultContextMenusEnabled(false)?;
+            let mut token = 0;
+            webview.add_PermissionRequested(
+                &PermissionRequestedEventHandler::create(Box::new(|_, args| {
+                    if let Some(args) = args {
+                        args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?;
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+            webview.cast::<ICoreWebView2_4>()?.add_DownloadStarting(
+                &DownloadStartingEventHandler::create(Box::new(|_, args| {
+                    if let Some(args) = args {
+                        args.SetCancel(true)?;
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+        }
         if !live_browser {
             // Inject IPC bridge + custom scheme fetch shim before any page script executes.
             let init_script = HSTRING::from(WEBVIEW2_INIT_SCRIPT);
@@ -535,27 +566,28 @@ fn configure_webview(
         let locked = content.locked;
         let frames = content.frames.clone();
         let mut nav_token: i64 = 0;
-        webview.add_NavigationStarting(
-            &NavigationStartingEventHandler::create(Box::new(move |_, args| {
-                let Some(args) = args else {
-                    return Ok(());
-                };
-                let uri = {
-                    let mut u = PWSTR::null();
-                    args.Uri(&mut u)?;
-                    take_pwstr(u)
-                };
-                let allowed = allow_navigation(&uri, locked, live_browser, &frames)
-                    || revert_synthetic_uri(&uri).is_some_and(|(_, reverted)| {
-                        allow_navigation(&reverted, locked, live_browser, &frames)
-                    });
-                if !allowed {
-                    args.SetCancel(true)?;
-                }
-                Ok(())
-            })),
-            &mut nav_token,
-        )?;
+        let navigation = NavigationStartingEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else {
+                return Ok(());
+            };
+            let uri = {
+                let mut u = PWSTR::null();
+                args.Uri(&mut u)?;
+                take_pwstr(u)
+            };
+            let allowed = allow_navigation(&uri, locked, live_browser, &frames)
+                || revert_synthetic_uri(&uri).is_some_and(|(_, reverted)| {
+                    allow_navigation(&reverted, locked, live_browser, &frames)
+                });
+            if !allowed {
+                args.SetCancel(true)?;
+            }
+            Ok(())
+        }));
+        webview.add_NavigationStarting(&navigation, &mut nav_token)?;
+        if restricted {
+            webview.add_FrameNavigationStarting(&navigation, &mut nav_token)?;
+        }
 
         // New-window requests open external HTTP(S) links in the default browser.
         let mut new_win_token: i64 = 0;
@@ -569,7 +601,7 @@ fn configure_webview(
                     args.Uri(&mut u)?;
                     take_pwstr(u)
                 };
-                if uri.starts_with("https://") || uri.starts_with("http://") {
+                if !restricted && (uri.starts_with("https://") || uri.starts_with("http://")) {
                     let _ = crate::platform::desktop::open_url(&uri);
                 }
                 args.SetHandled(true)?;
@@ -891,17 +923,24 @@ impl BackendHost {
             ));
 
             // Non-blocking COM controller creation: zero nested Win32 message pump.
+            let private_required = content.locked && content.entry.is_live_url();
             let started = unsafe {
                 if let Ok(env10) = env.cast::<ICoreWebView2Environment10>() {
                     if let Ok(opts) = env10.CreateCoreWebView2ControllerOptions() {
-                        let _ = opts.SetIsInPrivateModeEnabled(true);
+                        if opts.SetIsInPrivateModeEnabled(true).is_err() && private_required {
+                            return fail_mounting(&host_rc);
+                        }
                         if let Ok(opts3) = opts.cast::<ICoreWebView2ControllerOptions3>() {
                             let _ = opts3.SetDefaultBackgroundColor(background);
                         }
                         env10.CreateCoreWebView2ControllerWithOptions(hwnd, &opts, &ctrl_handler)
+                    } else if private_required {
+                        return fail_mounting(&host_rc);
                     } else {
                         env.CreateCoreWebView2Controller(hwnd, &ctrl_handler)
                     }
+                } else if private_required {
+                    return fail_mounting(&host_rc);
                 } else {
                     env.CreateCoreWebView2Controller(hwnd, &ctrl_handler)
                 }
@@ -1127,30 +1166,5 @@ fn fail_mounting(host_rc: &Rc<RefCell<HostInner>>) {
 }
 
 #[cfg(test)]
-mod unit_tests {
-    use super::*;
-
-    #[test]
-    fn webview2_csp_and_html_adaptation_pins_exact_synthetic_origins() {
-        let policy = "default-src 'none'; script-src puppyone-preview:; media-src puppyone-local:;";
-        assert_eq!(
-            adapt_csp_for_webview2(policy),
-            "default-src 'none'; script-src http://puppyone-preview.local; media-src http://puppyone-local.local;"
-        );
-        let html =
-            r#"<base href="puppyone-preview://local/"><img src="puppyone-local://local/a.png">"#;
-        assert_eq!(
-            adapt_html_for_webview2(html),
-            r#"<base href="http://puppyone-preview.local/"><img src="http://puppyone-local.local/a.png">"#
-        );
-        assert_eq!(
-            revert_synthetic_uri("http://puppyone-preview.local/__entry__"),
-            Some((false, "puppyone-preview://local/__entry__".to_owned()))
-        );
-        assert_eq!(
-            revert_synthetic_uri("http://puppyone-local.local/assets/a.png"),
-            Some((true, "puppyone-local://local/assets/a.png".to_owned()))
-        );
-        assert_eq!(revert_synthetic_uri("https://example.com/"), None);
-    }
-}
+#[path = "../../../../../../tests/regression/editor/unit/po_file_bench/web_host/backend/windows/mod.rs"]
+mod unit_tests;

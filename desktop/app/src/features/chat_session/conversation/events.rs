@@ -165,6 +165,18 @@ impl UnifiedChatConversation {
         if !allowed || !view.routing_ready {
             return;
         }
+        if self.slack_link(cx).is_some() {
+            if self.session.private_chat_images().is_none()
+                || snapshot.references.len() != self.session.inline_image_count()
+            {
+                self.drop_notice =
+                    Some(crate::localization::t("native.chatApps.privateRequired").into());
+                cx.notify();
+                return;
+            }
+            cx.emit(UnifiedChatEvent::PrivateCloudChat);
+            return;
+        }
         if let Some(hook) = self.before_submit.clone() {
             match hook(&snapshot, window, cx) {
                 BeforeSubmitOutcome::Proceed => {}

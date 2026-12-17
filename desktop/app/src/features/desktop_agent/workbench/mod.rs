@@ -5,7 +5,7 @@ mod chats;
 #[cfg(feature = "dev-capture")]
 mod lab;
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../../tests/regression/agent/component/po_app/desktop_agent/workbench/tests.rs"]
 mod component_tests;
 
 pub use chats::{AgentChats, OpenFailure};

@@ -1,5 +1,4 @@
 {
-  "checkout": "../../puppyone-baseline-5e87974ef",
   "commit": "5e87974efcfae0c9a83801ccc9add2f2deceb395",
   "inputs": {
     "node_modules/@codemirror/autocomplete/dist/index.js": "2796fb2771a559ee9fbaa65367b96105368dd9ded1bb686df0e005be48801dcd",

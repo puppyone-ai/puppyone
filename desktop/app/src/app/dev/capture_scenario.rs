@@ -38,7 +38,9 @@
 //! Agent), `agent-settled` (its session prepared or failed),
 //! `agent-menu:<runtime id>` (the launcher's session menu open on a detected
 //! Agent, which reads its models), `agent-models` (that read has landed),
-//! `agent-menu-close` (that menu closed again),
+//! `agent-menu-close` (that menu closed again), `agent-preview:<setup id>`
+//! (that menu showing the install of an Agent one install away) and
+//! `agent-install:<setup id>` (its Install pressed),
 //! `agent-prompt:<text>` (the chat sends it), `agent-idle` (no turn
 //! running), `agent-history` (History with discovery allowed) and
 //! `agent-history-open` (its first chat opens), `chat-fixture` (the new chat
@@ -184,6 +186,11 @@ enum Step {
     AgentModels,
     /// `agent-menu-close`: the launcher's session menu closed.
     AgentMenuClose,
+    /// `agent-preview:<setup id>`: the open session menu shows the install of
+    /// an Agent one install away.
+    AgentPreview(String),
+    /// `agent-install:<setup id>`: its Install pressed.
+    AgentInstall(String),
     /// `agent-settled`: the chat's session is prepared, or failed.
     AgentSettled,
     /// `agent-prompt:<text>`: the active chat sends `text`.
@@ -200,6 +207,8 @@ enum Step {
     /// waiting or unread.
     SidebarFixture,
     PresetFixture,
+    /// After chat-fixture: a nested working directory and a second computer.
+    LocationFixture,
     ShowContextDrawer,
     /// `cloud-fixture`: the ADE sidebar lists Cloud Machines, one in use.
     CloudFixture,
@@ -332,6 +341,8 @@ fn parse(text: &str) -> VecDeque<Step> {
                 "agent-menu" => Step::AgentMenu(arg.to_string()),
                 "agent-models" => Step::AgentModels,
                 "agent-menu-close" => Step::AgentMenuClose,
+                "agent-preview" => Step::AgentPreview(arg.to_string()),
+                "agent-install" => Step::AgentInstall(arg.to_string()),
                 "agent-prompt" => Step::AgentPrompt(arg.to_string()),
                 "agent-idle" => Step::AgentIdle,
                 "agent-history" => Step::AgentHistory,
@@ -339,6 +350,7 @@ fn parse(text: &str) -> VecDeque<Step> {
                 "chat-fixture" => Step::ChatFixture,
                 "sidebar-fixture" => Step::SidebarFixture,
                 "preset-fixture" => Step::PresetFixture,
+                "location-fixture" => Step::LocationFixture,
                 "show-context-drawer" => Step::ShowContextDrawer,
                 "cloud-fixture" => Step::CloudFixture,
                 "cloud-computer" => Step::CloudComputer(arg.to_string()),
@@ -353,6 +365,7 @@ fn parse(text: &str) -> VecDeque<Step> {
 }
 pub(in crate::app) struct CaptureScenario {
     steps: VecDeque<Step>,
+    standalone_preset: bool,
     /// When the current `wait:` step began.
     waiting: Option<std::time::Instant>,
     /// Frames painted since the last step, so anchors and layout settle.
@@ -364,8 +377,32 @@ pub(in crate::app) struct CaptureScenario {
 impl CaptureScenario {
     pub fn from_env() -> Option<Self> {
         let text = std::env::var("PUPPYONE_CAPTURE_SCENARIO").ok()?;
+        let steps = parse(&text);
+        // Presets supply their own sessions and chat. There is no project
+        // or Git snapshot to wait for. Mixed scenarios keep the normal gate.
+        let standalone_preset = steps.iter().any(|s| matches!(s, Step::PresetFixture))
+            && steps.iter().all(|s| {
+                // Clearing hover outside the window needs no project data.
+                if matches!(s, Step::Move(x, y) if *x < 0. && *y < 0.) {
+                    return true;
+                }
+                matches!(
+                    s,
+                    Step::PresetFixture
+                        | Step::ChatFixture
+                        | Step::LocationFixture
+                        | Step::ShowContextDrawer
+                        | Step::WorkbenchTemplate(_)
+                        | Step::SidebarTemplate(_, _)
+                        | Step::Wait(_)
+                        | Step::Command(crate::app::Command::SetWorkspaceView(
+                            crate::features::settings::WorkspaceView::Agent
+                        ))
+                )
+            });
         Some(Self {
-            steps: parse(&text),
+            steps,
+            standalone_preset,
             waiting: None,
             frames: 0,
             applying: false,
@@ -413,7 +450,7 @@ impl Shell {
                 && !self.files(cx).busy()
                 && !self.files(cx).folder_busy;
         let git_ready = file || self.context.source_control.read(cx).snapshot.is_some();
-        if !(workspace_ready && git_ready) && !timed_out {
+        if !scenario.standalone_preset && !(workspace_ready && git_ready) && !timed_out {
             return false;
         }
         scenario.frames += 1;
@@ -423,7 +460,7 @@ impl Shell {
         let Some(step) = scenario.steps.front().cloned() else {
             let reading =
                 self.home.read(cx).reading || self.context.source_control.read(cx).reading_detail();
-            return !reading || timed_out;
+            return scenario.standalone_preset || !reading || timed_out;
         };
         if let Step::Wait(ms) = step {
             let began = *scenario.waiting.get_or_insert_with(std::time::Instant::now);
@@ -711,6 +748,24 @@ impl Shell {
                 .agent
                 .launcher
                 .update(cx, |l, cx| l.capture_close_menu(cx)),
+            Step::AgentPreview(setup_id) => {
+                if !self
+                    .agent
+                    .launcher
+                    .update(cx, |l, cx| l.capture_install_preview(setup_id, false, cx))
+                {
+                    return false;
+                }
+            }
+            Step::AgentInstall(setup_id) => {
+                if !self
+                    .agent
+                    .launcher
+                    .update(cx, |l, cx| l.capture_install_preview(setup_id, true, cx))
+                {
+                    return false;
+                }
+            }
             Step::AgentModels => {
                 if !self.agent.launcher.read(cx).capture_models_checked(cx) {
                     return false;
@@ -757,6 +812,39 @@ impl Shell {
                 {
                     return false;
                 }
+            }
+            Step::LocationFixture => {
+                let Some(tab) = self.agent.bench.read(cx).active_tab() else {
+                    return false;
+                };
+                let root = crate::platform::paths::home_dir()
+                    .join("code")
+                    .join("puppyone");
+                self.agent
+                    .bench
+                    .update(cx, |b, cx| b.set_tab_root(tab, root, cx));
+                let catalog = serde_json::json!({"devices": [{
+                    "id": "22222222-2222-4222-8222-222222222222", "name": "ThinkPad",
+                    "platform": "windows", "online": true, "state": "active",
+                    "folders": [{"id":"33333333-3333-4333-8333-333333333333", "name":"site",
+                        "state":"active", "revision":1, "capabilities":["folder.read"]}]
+                }]});
+                let response = catalog.clone();
+                let (broker, browser) = crate::cloud::auth::responding_account_fixture(
+                    std::sync::Arc::new(move |request| {
+                        if request.path.starts_with("/hosts") {
+                            Ok(response.clone())
+                        } else {
+                            Ok(serde_json::json!({"code": 0, "data": []}))
+                        }
+                    }),
+                );
+                crate::features::cloud::account::install_fixture(broker, browser, cx);
+                crate::features::hosts::global(cx).update(cx, |h, cx| {
+                    h.ensure(true, false, false, cx);
+                    h.install_fixture(&catalog, "11111111-1111-4111-8111-111111111111");
+                    cx.notify();
+                });
             }
             Step::SidebarFixture => self.agent.sessions.update(cx, |s, cx| s.lab_fixture(cx)),
             Step::PresetFixture => self.agent.sessions.update(cx, |s, cx| s.lab_preset(cx)),

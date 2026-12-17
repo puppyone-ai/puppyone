@@ -81,13 +81,19 @@ extension Computer {
             shape: v.shape,
             color: v.color,
             kind: v.kind == .cloud ? "cloud" : "local",
-            status: .online,
+            status: .unknown,
             size: nil,
             region: nil,
             hw: nil,
             seen: nil,
             folders: []
         )
+        switch v.compute {
+        case .unknown: status = .unknown
+        case .running: status = .running
+        case .asleep: status = .asleep
+        case .waking: status = .waking
+        }
         space = v.spaceName
         updated = v.updatedMs.map { Date(timeIntervalSince1970: Double($0) / 1000) }
     }
@@ -104,7 +110,7 @@ extension Chat {
             model: nil,
             t: v.title,
             tm: updated.map(Chat.compactTime) ?? "",
-            st: .done,
+            st: v.summaryState,
             turns: []
         )
         self.updated = updated

@@ -129,6 +129,16 @@ fn handle() -> Result<Vec<u8>, String> {
         .map_err(err)?
         .ensure_no_start(&mut store)
         .map_err(err)?;
+    // SDK 1 modules reject unknown fields. Negotiate on the actual module
+    // export, never on a user-supplied manifest or a byte substring.
+    if instance.get_export(&store, "puppyone_colors_v1").is_none() {
+        let mut value: serde_json::Value = serde_json::from_slice(&data).map_err(err)?;
+        if let Some(fields) = value.as_object_mut()
+            && fields.remove("colors").is_some()
+        {
+            data = serde_json::to_vec(&value).map_err(err)?;
+        }
+    }
     let mem = instance
         .get_memory(&store, "memory")
         .ok_or("view missing memory")?;

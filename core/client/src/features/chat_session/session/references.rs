@@ -284,6 +284,16 @@ impl UnifiedSessionController {
             .map(|(_, url)| url)
     }
 
+    /// Copy inline images in composer order for a fresh private chat. Staged
+    /// references are session-bound and must never be silently dropped.
+    pub fn private_chat_images(&self) -> Option<Vec<InlineAttachment>> {
+        let refs = self.core.references.lock().unwrap();
+        refs.list
+            .iter()
+            .map(|r| refs.attachments.get(&r.id).cloned())
+            .collect()
+    }
+
     /// Inline images staged for the next turn.
     pub fn inline_image_count(&self) -> usize {
         self.core.references.lock().unwrap().attachments.len()

@@ -4,7 +4,6 @@
     "desktop": {
       "repository": "puppyone",
       "head": "5e87974efcfae0c9a83801ccc9add2f2deceb395",
-      "checkout": "../../puppyone-baseline-5e87974ef",
       "inputs": {
         "src/features/cloud/files/cloudWorkspaceClient.ts": "d3259c01d7c2269560894d46c8515dac45c24b31b994a42cdbe71ae2b51e9538",
         "src/features/cloud/files/cloudDataPort.ts": "171b55e43ea6b9df7d9e3f7cd4a3e5a537f39167ca19084cf8f22e38ae4d8176",
@@ -25,7 +24,6 @@
     "cloud": {
       "repository": "puppyone-cloud",
       "head": "3e973a21a5e903f2b1398854c0b09007518dd45f",
-      "checkout": "../../puppyone-cloud-qubits",
       "inputs": {
         "backend/src/platform/access/adapters/api/workbench_router.py": "2d494119e4619b00dc3b4c1174727381d1b13320977707e753d88e1f79622965",
         "backend/src/platform/workspace/service.py": "00a36867cb1a8cd7aa37a1572532b7f0f71fefd6b836e63bef84c3d4afd14a09",

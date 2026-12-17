@@ -14,11 +14,11 @@ use crate::agent::contract::dto::{
     DraftReference, EntryType, ReferenceError, ReferenceKind, ReferenceStatus, RuntimeReadiness,
 };
 use crate::agent::contract::session_port::{
-    ArtifactSource, BackgroundProcessInfo, BackgroundProcessOutput, BackgroundProcessState,
-    DurableRun, DurableRunState, DurableToolCall, MachineCapabilities, MachineKind,
-    ModelConnectionsRead, ProviderAccountStatus, ProviderCapability, RunArtifact, RunEvent,
-    RunEventKind, SessionControlAction, SessionPortError, SessionSummary, StageReferenceInput,
-    SubmitTurn, extract_explicit_markdown_artifact_paths,
+    AgentCatalogMode, AgentListing, ArtifactSource, BackgroundProcessInfo, BackgroundProcessOutput,
+    BackgroundProcessState, DurableRun, DurableRunState, DurableToolCall, MachineCapabilities,
+    MachineKind, ModelConnectionsRead, ProviderAccountStatus, ProviderCapability, RunArtifact,
+    RunEvent, RunEventKind, SessionControlAction, SessionPortError, SessionSummary,
+    StageReferenceInput, SubmitTurn, extract_explicit_markdown_artifact_paths,
 };
 use crate::workspace::hosts::lines::Allow;
 use crate::workspace::hosts::protocol::{Capability, is_agent_launcher, relative_path};
@@ -483,6 +483,21 @@ pub trait HostAgentExecutor: Send + Sync {
     }
 
     fn providers(&self) -> Vec<ProviderCapability>;
+
+    fn agent_catalog(
+        &self,
+        _mode: AgentCatalogMode,
+        _refresh: bool,
+    ) -> Result<AgentCatalog, SessionPortError> {
+        Ok(AgentCatalog {
+            providers: self.providers(),
+            listings: None,
+        })
+    }
+
+    fn catalog_changes(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
+        None
+    }
 
     /// One runtime's provider (none when it cannot run here) and its
     /// readiness, inspecting only that runtime; `refresh` rereads it past
@@ -1107,6 +1122,14 @@ enum PollSnapshot {
     Wait,
 }
 
+/// Listings distinguish missing, signed-out and runnable runtimes.
+/// Older and fixture executors can supply just the ready providers.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AgentCatalog {
+    pub providers: Vec<ProviderCapability>,
+    pub listings: Option<Vec<AgentListing>>,
+}
+
 /// Per-host durable Channel 1 session service mounted onto [`super::super::ssh::HostSsh`]
 /// and [`super::local_socket::LocalChannel1Server`].
 pub struct HostAgentSessionService {
@@ -1425,13 +1448,23 @@ impl HostAgentSessionService {
     ) -> Result<AgentSessionResponse, SessionPortError> {
         match request {
             AgentSessionRequest::Capabilities {
-                runtime_id: None, ..
-            } => Ok(AgentSessionResponse::Capabilities {
-                capabilities: self.capabilities(),
-            }),
+                runtime_id: None,
+                refresh,
+                catalog,
+            } => {
+                let result = self
+                    .executor
+                    .agent_catalog(catalog.unwrap_or(AgentCatalogMode::Detailed), refresh)?;
+                let mut capabilities = self.machine_capabilities(result.providers);
+                if catalog.is_some() {
+                    capabilities.agent_list = result.listings;
+                }
+                Ok(AgentSessionResponse::Capabilities { capabilities })
+            }
             AgentSessionRequest::Capabilities {
                 runtime_id: Some(runtime_id),
                 refresh,
+                ..
             } => {
                 if runtime_id.trim().is_empty() || runtime_id.len() > 128 {
                     return Err(SessionPortError::invalid_input("Invalid runtime id."));
@@ -2595,6 +2628,10 @@ impl HostAgentSessionService {
 }
 
 impl crate::workspace::hosts::agent_session::Channel1Handler for HostAgentSessionService {
+    fn catalog_changes(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
+        self.executor.catalog_changes()
+    }
+
     fn revoke_remote(&self, folder: Option<&str>, late_run: Option<&str>) {
         if self.machine_kind != MachineKind::RemoteHost {
             return;

@@ -10,7 +10,7 @@ use crate::workspace::hosts::{
     },
 };
 use gpui::*;
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 
 enum FeedMessage {
     Reconciled {
@@ -27,7 +27,7 @@ enum FeedMessage {
 /// all other physical computers owned by the signed-in account.
 pub struct HostStatusFeed {
     authority: Option<String>,
-    own_device: Option<String>,
+    local: super::LocalMachine,
     account: Option<(Arc<Broker>, Binding)>,
     epoch: u64,
     stream_cancel: Option<Cancellation>,
@@ -44,7 +44,7 @@ pub fn global(cx: &mut App) -> Entity<HostStatusFeed> {
     }
     let entity = cx.new(|_| HostStatusFeed {
         authority: None,
-        own_device: None,
+        local: Default::default(),
         account: None,
         epoch: 0,
         stream_cancel: None,
@@ -52,6 +52,33 @@ pub fn global(cx: &mut App) -> Entity<HostStatusFeed> {
         reconciling: false,
     });
     cx.set_global(FeedService(entity.clone()));
+    let catalog = super::global(cx);
+    entity.update(cx, |_, cx| {
+        cx.observe(&catalog, |feed, catalog, cx| {
+            let catalog = catalog.read(cx);
+            if feed.authority.is_none() {
+                return;
+            }
+            if catalog.reauth || feed.authority != catalog.authority {
+                feed.ensure(false, cx);
+                return;
+            }
+            let hidden: Vec<_> = feed
+                .store
+                .devices()
+                .keys()
+                .filter(|id| catalog.registry().excludes_status(id))
+                .cloned()
+                .collect();
+            if !hidden.is_empty() {
+                for id in hidden {
+                    feed.store.remove_device(&id);
+                }
+                cx.notify();
+            }
+        })
+        .detach();
+    });
     entity
 }
 
@@ -62,10 +89,6 @@ pub fn read(cx: &App) -> Option<&HostStatusFeed> {
 impl HostStatusFeed {
     pub fn store(&self) -> &RemoteStatusStore {
         &self.store
-    }
-
-    pub fn devices(&self) -> &HashMap<String, RemoteDeviceEntry> {
-        self.store.devices()
     }
 
     pub fn device(&self, device_id: &str) -> Option<&RemoteDeviceEntry> {
@@ -95,25 +118,32 @@ impl HostStatusFeed {
     /// Ensures the SSE stream + reconciliation loop is running for the signed-in
     /// account while `enabled` is true. Stops and clears state on sign-out or
     /// when `host_devices_enabled` is turned off.
-    pub fn ensure(&mut self, enabled: bool, own_device: Option<String>, cx: &mut Context<Self>) {
-        self.own_device = own_device;
+    pub fn ensure(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        let local = super::read(cx)
+            .map(|c| c.registry().local().clone())
+            .unwrap_or_default();
+        let enabled = enabled && !local.resolving && !super::read(cx).is_some_and(|c| c.reauth);
+        if local != self.local {
+            for id in local.current.iter().chain(&local.previous) {
+                if self.store.remove_device(id) {
+                    cx.notify();
+                }
+            }
+            self.local = local;
+        }
         let Some((broker, binding)) =
             crate::features::cloud::account::broker_and_binding(cx).filter(|_| enabled)
         else {
             if self.authority.take().is_some() || self.stream_cancel.is_some() {
                 self.stop_stream();
+                self.epoch = self.epoch.wrapping_add(1);
                 self.account = None;
                 self.store.clear();
                 cx.notify();
             }
             return;
         };
-        let authority = format!(
-            "{}|{}|{}",
-            binding.environment.api(),
-            binding.user,
-            binding.epoch
-        );
+        let authority = super::account_key(&binding);
         if self.authority.as_deref() == Some(authority.as_str()) && self.stream_cancel.is_some() {
             return;
         }
@@ -224,10 +254,11 @@ impl HostStatusFeed {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |s, cx| {
+                if s.epoch != epoch {
+                    return;
+                }
                 s.reconciling = false;
-                if s.epoch == epoch
-                    && let Ok(devices) = result
-                {
+                if let Ok(devices) = result {
                     s.apply_reconcile(devices, cx);
                 }
             });
@@ -259,9 +290,19 @@ impl HostStatusFeed {
                 self.apply_reconcile(devices, cx);
             }
             FeedMessage::StreamEvent { epoch, event } if epoch == self.epoch => {
-                let own = self.own_device.clone();
-                let notes = self.store.apply_stream_event(own.as_deref(), event);
+                let (HostStatusStreamEvent::Device { device_id, .. }
+                | HostStatusStreamEvent::Status { device_id, .. }) = &event;
+                if self.local.contains(device_id)
+                    || super::read(cx).is_some_and(|c| c.registry().excludes_status(device_id))
+                {
+                    return;
+                }
+                let device_changed = matches!(&event, HostStatusStreamEvent::Device { .. });
+                let notes = self.store.apply_stream_event(None, event);
                 Self::dispatch_notifications(&notes);
+                if device_changed {
+                    self.refresh_catalog(true, cx);
+                }
                 cx.notify();
             }
             _ => {}
@@ -269,10 +310,24 @@ impl HostStatusFeed {
     }
 
     fn apply_reconcile(&mut self, devices: Vec<RemoteDeviceStatuses>, cx: &mut Context<Self>) {
-        let own = self.own_device.clone();
-        let notes = self.store.apply_reconcile(own.as_deref(), devices);
+        let mut devices = devices;
+        let catalog = super::read(cx);
+        devices.retain(|d| {
+            !self.local.contains(&d.id)
+                && !catalog.is_some_and(|c| c.registry().excludes_status(&d.id))
+        });
+        let notes = self.store.apply_reconcile(None, devices);
         Self::dispatch_notifications(&notes);
+        self.refresh_catalog(false, cx);
         cx.notify();
+    }
+
+    // Status events don't carry folder grants. Refresh the authorized catalog
+    // on device changes and check for stale grants after reconnecting.
+    fn refresh_catalog(&self, force: bool, cx: &mut Context<Self>) {
+        if self.account.is_some() && !cfg!(test) {
+            super::global(cx).update(cx, |catalog, cx| catalog.ensure(true, true, force, cx));
+        }
     }
 
     fn dispatch_notifications(notes: &[StatusNotification]) {
@@ -305,6 +360,7 @@ impl HostStatusFeed {
     }
 
     fn stop_stream(&mut self) {
+        self.reconciling = false;
         if let Some(cancel) = self.stream_cancel.take() {
             cancel.cancel();
         }

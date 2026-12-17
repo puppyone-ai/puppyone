@@ -250,8 +250,8 @@ impl Homepage {
             if !h.session.restoring {
                 h.read_spaces(true, cx);
             }
+            h.read_hosts(true, cx);
             if h.session.home {
-                h.read_hosts(true, cx);
                 h.refresh_local_agents(true, cx);
                 h.refresh_cloud_home_details(true, cx);
             }

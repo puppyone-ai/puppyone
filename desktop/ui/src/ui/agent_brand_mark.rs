@@ -137,7 +137,38 @@ impl LauncherIdentity {
 /// an 18px (14px compact) clipped slot in `--po-text-muted`, the brand's
 /// optical scale and its resting opacity. Hover owners raise the opacity to 1.
 pub fn launcher_icon(identity: LauncherIdentity, compact: bool, dark: bool, color: Rgba) -> Div {
-    let size = if compact { 14. } else { 18. };
+    mark_at(
+        identity,
+        if compact { 14. } else { 18. },
+        compact,
+        dark,
+        color,
+        false,
+    )
+}
+
+/// [`launcher_icon`] drawn at `size` (the session menu's 28px state mark) and,
+/// with `gray`, without its colour (an Agent one install away).
+pub fn launcher_icon_at(
+    identity: LauncherIdentity,
+    size: f32,
+    dark: bool,
+    color: Rgba,
+    gray: bool,
+) -> Div {
+    mark_at(identity, size, size < 16., dark, color, gray)
+}
+
+fn mark_at(
+    identity: LauncherIdentity,
+    size: f32,
+    compact: bool,
+    dark: bool,
+    color: Rgba,
+    gray: bool,
+) -> Div {
+    // Radii and glyphs are drawn for the 18px (14px compact) slot.
+    let ratio = size / if compact { 14. } else { 18. };
     let mut radius = if compact { 3. } else { 4. };
     let mut opacity = if compact { 0.78 } else { 0.72 };
     let mut backing = None;
@@ -168,18 +199,19 @@ pub fn launcher_icon(identity: LauncherIdentity, compact: bool, dark: bool, colo
                         spec.brand.optical_scale
                     };
                     brand_image(runtime, dark, size * scale)
+                        .grayscale(gray)
                         .flex_shrink_0()
                         .into_any_element()
                 }
             }
             None => Icon::new("bot")
-                .with_size(px(if compact { 14. } else { 16. }))
+                .with_size(px(ratio * if compact { 14. } else { 16. }))
                 .stroke(1.6)
                 .color(color)
                 .into_any_element(),
         },
         LauncherIdentity::Shell => Icon::new("square-terminal")
-            .with_size(px(if compact { 14. } else { 16. }))
+            .with_size(px(ratio * if compact { 14. } else { 16. }))
             .stroke(1.6)
             .color(color)
             .into_any_element(),
@@ -191,7 +223,7 @@ pub fn launcher_icon(identity: LauncherIdentity, compact: bool, dark: bool, colo
         .items_center()
         .justify_center()
         .overflow_hidden()
-        .rounded(px(radius))
+        .rounded(px(radius * ratio))
         .opacity(opacity)
         .when_some(backing, |d, bg| d.bg(bg))
         .child(inner)

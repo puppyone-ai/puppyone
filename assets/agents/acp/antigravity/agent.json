@@ -6,6 +6,6 @@
   "authors": ["Google"],
   "icon": "./icon.svg",
   "distribution": {
-    "command": { "cmd": "agy", "args": ["acp"] }
+    "command": { "cmd": "agy", "args": ["acp"], "signInArgs": ["login"] }
   }
 }

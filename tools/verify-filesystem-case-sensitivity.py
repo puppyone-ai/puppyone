@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -10,6 +11,35 @@ import tempfile
 import time
 
 from test_runner import ROOT, run_gate
+
+
+def image_device(image):
+    info = subprocess.check_output(['/usr/bin/hdiutil', 'info', '-plist'], timeout=60)
+    for attached in plistlib.loads(info)['images']:
+        if Path(attached.get('image-path', '')).resolve() == image.resolve():
+            return attached['system-entities'][0]['dev-entry']
+    return None
+
+
+def detach(image, mount, command):
+    # A busy eject can remove the mount point before releasing the image.
+    # Resolve our unique image path again on each retry, never a stale disk ID.
+    for attempt in range(6):
+        device = image_device(image)
+        if device is None:
+            if os.path.ismount(mount):
+                raise RuntimeError(f'Unexpected mount at {mount}')
+            return
+        try:
+            force = ['-force'] if attempt == 5 else []
+            command(['/usr/bin/hdiutil', 'detach', *force, device])
+        except subprocess.CalledProcessError:
+            if attempt == 5 and image_device(image) is not None:
+                raise
+        if image_device(image) is None and not os.path.ismount(mount):
+            return
+        time.sleep(2 * (attempt + 1))
+    raise RuntimeError(f'Failed to release {image}')
 
 
 def main():
@@ -32,20 +62,9 @@ def main():
         (out / 'volume.json').write_text(json.dumps(logs, indent=2) + '\n')
         result.check_returncode()
 
-    def detach():
-        # Spotlight or a test process that just exited can hold the volume for
-        # a moment (hdiutil exits 16, resource busy): retry, then force it.
-        for attempt in range(5):
-            try:
-                command(['/usr/bin/hdiutil', 'detach', str(mount)])
-                return
-            except subprocess.CalledProcessError:
-                time.sleep(2 * (attempt + 1))
-        command(['/usr/bin/hdiutil', 'detach', '-force', str(mount)])
-
+    image = temporary / 'case.dmg'
     try:
         if sys.platform == 'darwin':
-            image = temporary / 'case.dmg'
             command(['/usr/bin/hdiutil', 'create', '-size', '32m', '-fs', 'HFSX',
                      '-volname', 'PuppyoneCaseTests', str(image)])
             command(['/usr/bin/hdiutil', 'attach', '-nobrowse', '-mountpoint',
@@ -73,8 +92,8 @@ def main():
         try:
             # Also handle a successful attach whose command timed out while
             # returning output, before the mounted flag could be set.
-            if mounted or os.path.ismount(mount):
-                detach()
+            if sys.platform == 'darwin' and (image.exists() or os.path.ismount(mount)):
+                detach(image, mount, command)
             shutil.rmtree(temporary)
         except BaseException:
             receipt.unlink(missing_ok=True)

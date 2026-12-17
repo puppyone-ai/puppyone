@@ -2,42 +2,14 @@ name: iOS app
 
 # The iPhone app (mobile/ios) over the shared Rust core:
 #   1. builds the phone bridge (po-mobile) for the iOS simulator and writes its Swift bindings;
-#   2. runs mobile/tools/verify_ios.sh: xcodegen, the Swift unit tests (Debug), the layering
+#   2. runs mobile/tools/verify_ios.sh: xcodegen, Swift unit and UI tests (Debug), the layering
 #      check (check_ios_structure.py) and a Release build. Any compiler warning in our own
 #      Swift fails the run.
 # Streaming stress runs and screenshot comparison stay local (verify_ios.sh --stress --shots):
 # a shared runner's timing and rendering differ too much from a developer Mac to gate on them.
 # It runs only when the app or something the bridge is built from changes.
 on:
-  pull_request:
-    paths:
-      - 'mobile/ios/**'
-      - 'mobile/bridge/**'
-      - 'mobile/bindgen/**'
-      - 'mobile/tools/build_bridge_ios.sh'
-      - 'mobile/tools/verify_ios.sh'
-      - 'mobile/tools/check_ios_structure.py'
-      - 'core/**'
-      - 'vendor/russh/**'
-      - 'assets/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - '.github/workflows/mobile-ios.yml'
-  push:
-    branches: [qubits, main, 'release/**']
-    paths:
-      - 'mobile/ios/**'
-      - 'mobile/bridge/**'
-      - 'mobile/bindgen/**'
-      - 'mobile/tools/build_bridge_ios.sh'
-      - 'mobile/tools/verify_ios.sh'
-      - 'mobile/tools/check_ios_structure.py'
-      - 'core/**'
-      - 'vendor/russh/**'
-      - 'assets/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - '.github/workflows/mobile-ios.yml'
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -99,7 +71,7 @@ jobs:
           udid="$(xcrun simctl create "PuppyOne CI" "iPhone 17")"
           echo "IOS_SIM_ID=$udid" >> "$GITHUB_ENV"
           xcrun simctl list devices | grep "$udid"
-      - name: Unit tests, layering check, Release build
+      - name: Unit and UI tests, layering check, Release build
         run: mobile/tools/verify_ios.sh --results "$RUNNER_TEMP/ios-results"
       - name: Keep the logs and test results
         if: failure()

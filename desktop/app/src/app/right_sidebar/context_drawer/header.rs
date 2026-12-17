@@ -1,7 +1,7 @@
 //! Row 1 header bar and `...` computer actions menu for `ContextDrawer`.
 use super::{ContextDrawer, ContextDrawerEvent, INSPECTOR_HEADER_HEIGHT};
 use crate::features::ui_templates as parts;
-use po_ui_templates::surface::{Node,Slot};
+use crate::theme::visuals;
 use crate::{
     app::{chrome::window_frame::title_bar, header::GitTitlebarStatus, right_sidebar::Surface},
     features::settings::AdeFilesView,
@@ -9,13 +9,12 @@ use crate::{
     theme::{self, metric},
     ui::{
         appearance::ActiveAppearance,
-        components::{
-            ComputerMark, Icon, MenuItem, MenuVariant, PopoverMenu,
-        },
+        components::{ComputerMark, Icon, MenuItem, MenuVariant, PopoverMenu},
     },
 };
 use gpui::{prelude::*, *};
 use gpui_kit::{base::h_flex, component::Sizable as _};
+use po_ui_templates::surface::{Node, Slot};
 
 impl ContextDrawer {
     /// Row 1 (`v3.html` Design B, streamlined):
@@ -29,6 +28,7 @@ impl ContextDrawer {
         let t = cx.palette();
         let ty = theme::ty().left;
         let computer = self.resolve_computer(cx);
+        let (location, hint) = self.computer_location(&computer, cx);
         let hosted = computer.hosted;
         let git_status = if hosted {
             GitTitlebarStatus::default()
@@ -49,10 +49,7 @@ impl ContextDrawer {
             t.hover
         };
 
-        let tab_pill = |id: &'static str,
-                        selector: &'static str,
-                        selected: bool,
-                        label: String| {
+        let tab_pill = |id: &'static str, selector: &'static str, selected: bool, label: String| {
             let fg = if selected { t.text } else { t.muted };
             let bg = if selected {
                 selected_bg
@@ -68,8 +65,8 @@ impl ContextDrawer {
                 .id(id)
                 .debug_selector(move || selector.into())
                 .h(px(theme::control_compact()))
-                .px(px(8.))
-                .gap(px(4.))
+                .px(px(visuals::spacing().normal))
+                .gap(px(visuals::spacing().tight))
                 .items_center()
                 .rounded(px(metric::SIDEBAR_ROW_RADIUS))
                 .bg(bg)
@@ -189,14 +186,15 @@ impl ContextDrawer {
             .debug_selector(|| "inspector-computer-identity".into())
             .group(CHIP_GROUP)
             .accessibility_label(collapse_label)
+            .tooltip(crate::ui::components::tooltip(hint))
             .min_w(px(18.))
             .flex_shrink(1.)
             .overflow_hidden()
             .h(px(theme::control_compact()))
-            .px(px(4.))
+            .px(px(visuals::spacing().tight))
             .flex()
             .flex_row()
-            .gap(px(6.))
+            .gap(px(visuals::spacing().inline))
             .items_center()
             .rounded(px(metric::SIDEBAR_ROW_RADIUS))
             .cursor(theme::clickable_cursor())
@@ -218,7 +216,7 @@ impl ContextDrawer {
                     .line_height(px(ty.line_height))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(t.text)
-                    .child(computer.label.clone()),
+                    .child(location.clone()),
             )
             .when(computer.running, |d| {
                 d.child(
@@ -258,8 +256,10 @@ impl ContextDrawer {
                     .color(if more_highlighted { t.text } else { t.muted }),
             );
 
-        let can_install_screen = hosted && self.context.cloud_screen.read(cx).can_install_screen(cx);
+        let can_install_screen =
+            hosted && self.context.cloud_screen.read(cx).can_install_screen(cx);
         let installing_screen = hosted && self.context.cloud_screen.read(cx).is_installing_screen();
+        let show_hidden_files = self.preferences.read(cx).state.files.show_hidden_files;
         let host = cx.weak_entity();
         let history_title = history_label.clone();
         let actions_menu = PopoverMenu::new("inspector-computer-more-menu")
@@ -319,6 +319,21 @@ impl ContextDrawer {
                             }),
                     );
                 }
+                menu = menu.item({
+                    let host = host.clone();
+                    MenuItem::new(tr("settings.files.showHidden"))
+                        .selector("inspector-menu-show-hidden")
+                        .icon("eye")
+                        .checked(show_hidden_files)
+                        .on_click(move |_, cx| {
+                            let _ = host.update(cx, |s, cx| {
+                                s.actions_menu_open = false;
+                                s.preferences.update(cx, |p, cx| {
+                                    p.change(|p| p.files.show_hidden_files = !show_hidden_files, cx)
+                                });
+                            });
+                        })
+                });
                 menu = menu.separator();
                 let open_history = {
                     let host = host.clone();
@@ -426,14 +441,15 @@ impl ContextDrawer {
             });
 
         let mut body = Some(body);
-        if root.find(Slot::DrawerHeader).is_none() {
+        let render = self.files_browser.read(cx).skin.regions.drawer_header;
+        if render.is_none() && root.find(Slot::DrawerHeader).is_none() {
             let mut files = Some(files_tab.into_any_element());
             let mut screen = screen_tab.map(IntoElement::into_any_element);
             let mut more = Some(actions_menu.into_any_element());
             return parts::children(root, |n| {
                 let control = match n.slot {
                     Slot::ActiveSurface => return Some(parts::viewport(n, body.take()?)),
-                    Slot::ComputerName => return Some(parts::label(n, computer.label.clone())),
+                    Slot::ComputerName => return Some(parts::label(n, location.clone())),
                     Slot::ComputerIcon => ComputerMark::from_identity(&computer.identity)
                         .size(n.paint.width_px().map(f32::from).unwrap_or(18.))
                         .busy(computer.busy, format!("drawer-computer-{}", computer.key))
@@ -519,31 +535,59 @@ impl ContextDrawer {
             .w_full()
             .h(px(INSPECTOR_HEADER_HEIGHT))
             .flex_shrink_0()
-            .pl(px(10.))
-            .pr(px(8.))
             .items_center()
-            .gap(px(6.))
-            .border_b_1()
-            .border_color(t.divider)
+            .border_color(t.divider);
+        if let Some(render) = render {
+            let mut ui = po_ui_templates::native::DrawerHeaderUi {
+                inks: parts::inks(&t),
+                running: computer.running,
+                files_selected,
+                screen_selected,
+                computer: Some(computer_chip.into_any_element()),
+                files: Some(files_tab.into_any_element()),
+                screen: screen_tab.map(IntoElement::into_any_element),
+                more: Some(actions_menu.into_any_element()),
+                drag_area: Some(spacer),
+            };
+            let content = render(&mut ui);
+            let header = header
+                .child(content)
+                .children(ui.files)
+                .children(ui.screen)
+                .children(ui.drag_area)
+                .children(ui.more);
+            return vec![
+                header.into_any_element(),
+                parts::viewport(
+                    root.find(Slot::ActiveSurface)
+                        .expect("validated drawer viewport"),
+                    body.take().unwrap(),
+                ),
+            ];
+        }
+        let header = header
             .child(computer_chip)
             .child(
                 h_flex()
                     .flex_shrink_0()
-                    .ml(px(4.))
+                    .ml(px(visuals::spacing().tight))
                     .items_center()
-                    .gap(px(2.))
+                    .gap(px(visuals::spacing().micro))
                     .child(files_tab)
                     .when_some(screen_tab, |d, tab| d.child(tab)),
             )
             .child(spacer)
-            .child(actions_menu)
-            .into_any_element();
+            .child(actions_menu);
         let mut header = Some(header);
         parts::children(root, |n| match n.slot {
-            Slot::DrawerHeader => header.take(),
+            Slot::DrawerHeader => Some(
+                n.paint
+                    .apply(header.take()?, false)
+                    .gap(px(n.gap_px().into()))
+                    .into_any_element(),
+            ),
             Slot::ActiveSurface => Some(parts::viewport(n, body.take()?)),
             _ => None,
         })
     }
-
 }

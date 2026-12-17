@@ -2,7 +2,7 @@
 //! and `lazy.ts`'s preparation): this window's Channel 1 Host link, each open
 //! project's history source, and the routing every open chat follows. The
 //! hosted Agent's chats are the Cloud feature's.
-use crate::agent::contract::dto::RuntimeInspection;
+use crate::agent::contract::dto::{PromptMention, RuntimeInspection};
 use crate::agent::contract::session_port::{
     AgentControllerPhase, AgentSessionPort, SessionPortError, SessionPortErrorCode,
 };
@@ -276,6 +276,7 @@ impl AgentChats {
                 .clone()
                 .filter(|id| !hidden.contains(id)),
             preferred_route: self.routing.preferred_route(),
+            restore_session_id: None,
         }
     }
 
@@ -329,6 +330,7 @@ impl AgentChats {
         &mut self,
         root: &Path,
         client: HostClient,
+        document: Option<(String, Vec<PromptMention>)>,
         window: &mut Window,
         cx: &mut App,
     ) -> Entity<UnifiedChatConversation> {
@@ -336,7 +338,7 @@ impl AgentChats {
         let (payments, routing) = (self.payments, self.panel_routing());
         let port: Arc<dyn AgentSessionPort> = Arc::new(client);
         let panel = cx.new(|cx| {
-            let mut panel = UnifiedChatConversation::over_port(port, window, cx);
+            let mut panel = UnifiedChatConversation::over_port(port, document, window, cx);
             panel.set_hidden_runtime_ids(hidden, cx);
             panel.set_payments(payments, cx);
             panel.set_routing(routing, cx);
@@ -351,15 +353,12 @@ impl AgentChats {
         self.panels.push((root.to_path_buf(), panel.downgrade()));
     }
 
-    /// Inspects `runtime_id` for `root` (capabilities, models, effort variants,
-    /// and modes) over Channel 1 without creating a session or starting a turn.
-    pub fn inspect_runtime(
+    /// An unbound link to the Host for this authorized local folder.
+    pub(crate) fn catalog_client(
         &mut self,
         root: &Path,
-        runtime_id: &str,
-        refresh: bool,
         cx: &mut App,
-    ) -> Result<LocalBoxFuture<'static, Result<RuntimeInspection, String>>, String> {
+    ) -> Result<HostClient, String> {
         if !self.is_authorized_root(root) {
             return Err("This project is closing.".into());
         }
@@ -372,6 +371,19 @@ impl AgentChats {
         } else {
             self.project_agents(root, cx)?.client.clone()
         };
+        Ok(client)
+    }
+
+    /// Inspects `runtime_id` for `root` (capabilities, models, effort variants,
+    /// and modes) over Channel 1 without creating a session or starting a turn.
+    pub fn inspect_runtime(
+        &mut self,
+        root: &Path,
+        runtime_id: &str,
+        refresh: bool,
+        cx: &mut App,
+    ) -> Result<LocalBoxFuture<'static, Result<RuntimeInspection, String>>, String> {
+        let client = self.catalog_client(root, cx)?;
         let runtime_id = runtime_id.to_owned();
         let (tx, rx) = tokio::sync::oneshot::channel();
         crate::workspace::hosts::remote::runtime().spawn_blocking(move || {
@@ -435,7 +447,7 @@ impl AgentChats {
         let client = self.new_panel_client(root, cx)?;
         client.select_provider(runtime_id);
         let close_client = client.clone();
-        let panel = self.panel_for(root, client, window, cx);
+        let panel = self.panel_for(root, client, None, window, cx);
         panel.update(cx, |p, cx| p.set_seeded_submission(submission, window, cx));
         Ok(UnifiedChatItem::new(panel, root.to_path_buf())
             .with_preferences(self.preferences.clone())
@@ -469,16 +481,9 @@ impl AgentChats {
             return Ok(item);
         }
         let client = self.new_panel_client(root, cx)?;
-        client.select_provider(runtime_id);
-        if let Some(sid) = session_id {
-            let loader = client.clone();
-            let rid = runtime_id.to_owned();
-            crate::workspace::hosts::remote::runtime().spawn_blocking(move || {
-                let _ = loader.open_saved_session(&sid, Some(&rid));
-            });
-        }
+        Self::bind_chat(&client, runtime_id, session_id);
         let close_client = client.clone();
-        let panel = self.panel_for(root, client, window, cx);
+        let panel = self.panel_for(root, client, None, window, cx);
         if let Some(prompt) = initial_prompt {
             panel.update(cx, |p, cx| {
                 p.set_seeded_submission(
@@ -494,6 +499,41 @@ impl AgentChats {
         Ok(UnifiedChatItem::new(panel, root.to_path_buf())
             .with_preferences(self.preferences.clone())
             .with_commit_close(Some(local_commit_close(close_client))))
+    }
+
+    fn bind_chat(client: &HostClient, runtime_id: &str, session_id: Option<String>) {
+        client.select_provider(runtime_id);
+        if let Some(sid) = session_id {
+            let loader = client.clone();
+            let rid = runtime_id.to_owned();
+            crate::workspace::hosts::remote::runtime().spawn_blocking(move || {
+                let _ = loader.open_saved_session(&sid, Some(&rid));
+            });
+        }
+    }
+
+    /// Dedicated window, no project tab and no entry in the user's session library.
+    pub(crate) fn creative_chat(
+        &mut self,
+        root: &Path,
+        runtime: Option<&str>,
+        session: Option<String>,
+        document: Option<(String, Vec<PromptMention>)>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Result<UnifiedChatItem, String> {
+        // One composer per creative folder, but each Agent owns a separate
+        // session. Never rebind a client that may still be restoring a chat.
+        let client = self
+            .project_agents(root, cx)?
+            .client
+            .new_session_for_draft();
+        if let Some(runtime) = runtime {
+            Self::bind_chat(&client, runtime, session);
+        }
+        let panel = self.panel_for(root, client.clone(), document, window, cx);
+        Ok(UnifiedChatItem::new(panel, root.to_owned())
+            .with_commit_close(Some(local_commit_close(client))))
     }
 
     /// Keeps a new chat for `runtime_id` in `root` prepared ahead of its
@@ -512,7 +552,7 @@ impl AgentChats {
         };
         client.select_provider(runtime_id);
         let reserve_client = client.clone();
-        let panel = self.panel_for(root, client, window, cx);
+        let panel = self.panel_for(root, client, None, window, cx);
         self.reserve = Some(Reserve {
             root: root.to_path_buf(),
             runtime_id: runtime_id.to_owned(),
@@ -597,7 +637,7 @@ impl AgentChats {
     ) -> UnifiedChatItem {
         let SavedChat { root, client, .. } = saved;
         let close_client = client.clone();
-        let panel = self.panel_for(&root, client, window, cx);
+        let panel = self.panel_for(&root, client, None, window, cx);
         UnifiedChatItem::new(panel, root)
             .with_preferences(self.preferences.clone())
             .with_commit_close(Some(local_commit_close(close_client)))
@@ -715,196 +755,5 @@ impl AgentChats {
 }
 
 #[cfg(test)]
-mod integration_tests {
-    use super::{AgentChats, OpenFailure};
-    use po_agent::agent::application::agent_requests::AgentRequests;
-    use po_agent::agent::application::tests::harness::{HarnessOptions, create_service_harness};
-    use po_agent::agent::host::agent_host::{
-        AgentHostHandle, AgentHostServices, window_root_authorizer,
-    };
-    use crate::agent::contract::session_port::AgentSessionPreparation;
-    use crate::features::session_ports::install_for_test;
-    use gpui::{AppContext as _, TestAppContext, VisualTestContext};
-    use std::rc::Rc;
-
-    fn start_host() -> AgentHostHandle {
-        AgentHostHandle::start(Box::new(|roots| {
-            let harness = create_service_harness(HarnessOptions::default());
-            Ok(AgentHostServices {
-                requests: AgentRequests {
-                    agent_service: Rc::new(harness.service.clone()),
-                    local_agent_inventory: None,
-                    authorize_workspace_root: window_root_authorizer(roots),
-                    resolve_workspace_resource: None,
-                    attachment_store: None,
-                    pick_workspace_paths: None,
-                },
-                service: harness.service,
-                attachment_store: None,
-            })
-        }))
-        .expect("host")
-    }
-
-    /// Lets the host thread answer until `done` holds.
-    fn settle(cx: &mut VisualTestContext, done: impl Fn(&mut VisualTestContext) -> bool) {
-        for _ in 0..400 {
-            cx.run_until_parked();
-            if done(cx) {
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        assert!(done(cx), "never settled");
-    }
-
-    /// A new chat kept ready prepares its session before any prompt; the
-    /// first prompt goes to it; a chat for another folder replaces it.
-    #[gpui::test]
-    fn a_chat_prepared_ahead_takes_the_first_prompt(cx: &mut TestAppContext) {
-        cx.executor().allow_parking();
-        let host = start_host();
-        let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let one = crate::platform::paths::canonical_user_path(one.path()).unwrap();
-        let two = crate::platform::paths::canonical_user_path(two.path()).unwrap();
-        cx.update(|cx| install_for_test(host.clone(), cx));
-        let chats = cx.new(|_| {
-            let mut chats = AgentChats::new(9);
-            chats.set_roots(vec![one.clone(), two.clone()]);
-            chats
-        });
-        let (_, cx) = cx.add_window_view(|_, _| gpui::Empty);
-        let reserved = |cx: &mut VisualTestContext| {
-            chats.read_with(cx, |c, _| c.reserve.as_ref().map(|r| r.panel.clone()))
-        };
-        cx.update(|window, cx| chats.update(cx, |c, cx| c.reserve(&one, "codex", window, cx)));
-        let panel = reserved(cx).expect("a chat kept ready");
-        settle(cx, |cx| {
-            panel.read_with(cx, |p, _| {
-                p.agent_state().unwrap().session_preparation
-            }) == AgentSessionPreparation::Ready
-        });
-
-        // The same Agent and folder keep it; the first prompt goes to it.
-        cx.update(|window, cx| chats.update(cx, |c, cx| c.reserve(&one, "codex", window, cx)));
-        assert_eq!(reserved(cx).map(|p| p.entity_id()), Some(panel.entity_id()));
-        cx.update(|window, cx| {
-            chats.update(cx, |c, cx| {
-                c.prepare_seeded(&one, "codex", "Hello", window, cx)
-                    .unwrap()
-            })
-        });
-        assert!(reserved(cx).is_none(), "taken by the first prompt");
-        settle(cx, |cx| {
-            panel.read_with(cx, |p, _| {
-                p.agent_state()
-                    .unwrap()
-                    .projection
-                    .messages
-                    .iter()
-                    .any(|m| m.text == "Hello")
-            })
-        });
-
-        // Another folder replaces the chat kept ready.
-        cx.update(|window, cx| chats.update(cx, |c, cx| c.reserve(&one, "codex", window, cx)));
-        let first = reserved(cx).unwrap().entity_id();
-        cx.update(|window, cx| chats.update(cx, |c, cx| c.reserve(&two, "codex", window, cx)));
-        let second = reserved(cx).unwrap().entity_id();
-        assert_ne!(first, second);
-        cx.update(|_, cx| chats.update(cx, |c, _| c.shutdown()));
-        drop(host);
-    }
-
-    /// Staging HTML File Mode context (`@rel_path`, PNG bytes, and prompt) onto
-    /// a local chat panel preserves both references and prompt text cleanly.
-    #[gpui::test]
-    fn html_file_mode_context_stages_workspace_file_png_and_prompt(cx: &mut TestAppContext) {
-        cx.executor().allow_parking();
-        let host = start_host();
-        let dir = tempfile::tempdir().unwrap();
-        let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
-        std::fs::write(root.join("index.html"), "<h1>Hello</h1>").unwrap();
-        cx.update(|cx| install_for_test(host.clone(), cx));
-        let chats = cx.new(|_| {
-            let mut chats = AgentChats::new(10);
-            chats.set_roots(vec![root.clone()]);
-            chats
-        });
-        let (_, cx) = cx.add_window_view(|_, _| gpui::Empty);
-        let item = cx.update(|window, cx| {
-            chats.update(cx, |c, cx| c.prepare(&root, "codex", None, window, cx).unwrap())
-        });
-        use crate::features::agent_bench::AgentBenchItem as _;
-        let panel = item
-            .view()
-            .downcast::<crate::features::chat_session::UnifiedChatConversation>()
-            .expect("unified local chat view");
-        settle(cx, |cx| {
-            panel.read_with(cx, |p, _| p.agent_state().unwrap().initialized)
-        });
-
-        let png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
-        cx.update(|window, cx| {
-            panel.update(cx, |p, cx| {
-                p.stage_html_context(
-                    "index.html",
-                    Some(("capture.png".into(), png)),
-                    "Fix the header spacing",
-                    window,
-                    cx,
-                );
-            });
-        });
-        settle(cx, |cx| {
-            panel.read_with(cx, |p, _| {
-                let (draft, _) = p.debug_staged_summary();
-                draft.contains("Fix the header spacing")
-            })
-        });
-        panel.read_with(cx, |p, _| {
-            let (draft, refs) = p.debug_staged_summary();
-            assert!(draft.contains("Fix the header spacing"), "draft={draft:?}");
-            assert!(
-                refs.iter().any(|r| r.contains("capture.png")),
-                "refs={refs:?}"
-            );
-        });
-        cx.update(|_, cx| chats.update(cx, |c, _| c.shutdown()));
-        drop(host);
-    }
-
-    #[test]
-    fn open_failures_name_their_cause() {
-        let key = |code: &str| {
-            OpenFailure {
-                code: Some(code.into()),
-                retryable: false,
-            }
-            .message_key()
-        };
-        assert_eq!(
-            key("RESUME_TIMED_OUT"),
-            Some("agent.history.openError.timedOut")
-        );
-        assert_eq!(
-            key("WORKSPACE_MISMATCH"),
-            Some("agent.history.openError.workspaceMismatch")
-        );
-        assert_eq!(key("SOMETHING_ELSE"), None);
-        assert_eq!(OpenFailure::default().message_key(), None);
-        for code in [
-            "SESSION_NOT_FOUND",
-            "SOURCE_CHANGED",
-            "HISTORY_READ_FAILED",
-            "AUTH_REQUIRED",
-            "AUTH_EXPIRED",
-            "RUNTIME_UNAVAILABLE",
-            "RESUME_UNSUPPORTED",
-            "PROTOCOL_ERROR",
-        ] {
-            let message = key(code).unwrap();
-            assert_ne!(crate::localization::t(message), message, "{code}");
-        }
-    }
-}
+#[path = "../../../../../../tests/regression/agent/integration/po_app/desktop_agent/workbench/chats.rs"]
+mod integration_tests;

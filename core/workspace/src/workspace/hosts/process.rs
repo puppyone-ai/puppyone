@@ -23,6 +23,57 @@ pub fn state_dir(app_data: &Path) -> PathBuf {
     app_data.join("host-service")
 }
 
+/// Exclusive ownership of a local Host role. During concurrent subprocess
+/// launches a fork can briefly retain a duplicate of the descriptor. Release
+/// the lock at handoff even if that duplicate has not reached exec yet.
+#[must_use]
+pub struct HostLease(std::fs::File, Option<std::fs::File>);
+
+impl Drop for HostLease {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+        if let Some(owner) = &self.1 {
+            let _ = owner.unlock();
+        }
+    }
+}
+
+/// The OS releases this lock on exit, including after a crash. Keep the
+/// handle alive through socket cleanup. A concurrent launcher simply attaches.
+pub fn claim_host(root: &Path) -> std::io::Result<Option<HostLease>> {
+    claim_profile(root, &crate::platform::paths::host_identity_root(root))
+}
+
+fn claim_profile(root: &Path, identity_root: &Path) -> std::io::Result<Option<HostLease>> {
+    // Preserve the physical lock for old binaries. The logical lease spans
+    // a profile switch, before any new engine or IPC listener can start.
+    let Some(owner) = lock_file(identity_root, "host-profile.lock")? else {
+        return Ok(None);
+    };
+    Ok(lock_file(&state_dir(root), "host-process.lock")?.map(|file| HostLease(file, Some(owner))))
+}
+
+/// Only the elected signed-in desktop publishes engine observations.
+/// Standby clients can take over when it quits or signs out.
+pub fn claim_reporter(dir: &Path) -> std::io::Result<Option<HostLease>> {
+    Ok(lock_file(dir, "status-reporter.lock")?.map(|file| HostLease(file, None)))
+}
+
+fn lock_file(dir: &Path, name: &str) -> std::io::Result<Option<std::fs::File>> {
+    crate::platform::fs::create_private_dir_all(dir)?;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(dir.join(name))?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(error)) => Err(error),
+    }
+}
+
 /// Where device keys live on this computer.
 pub fn keys() -> Keys {
     Arc::new(|| Box::new(super::identity::Keychain) as Box<dyn KeyStore>)
@@ -47,9 +98,8 @@ pub struct HostProcessOptions {
     /// Whether the release gate ([`super::AVAILABLE`]) decides: the desktop's
     /// Host obeys it; a headless Host is started on purpose.
     pub gated: bool,
-    /// Only the cloud owner's execution mode can serve Agent requests without
-    /// a guest sandbox. Independent of feature rollout and headless startup.
-    pub cloud_owner: bool,
+    /// Chosen together with the Channel 1 driver by the Host executable.
+    pub agent_authority: super::access::AgentAuthority,
     /// Told the Host's service once it exists (before it starts), for the
     /// parts of the process that ask it who is signed in.
     pub started: Option<HostStartedCallback>,
@@ -68,7 +118,7 @@ impl Default for HostProcessOptions {
             deployment: None,
             gateways: None,
             gated: true,
-            cloud_owner: false,
+            agent_authority: Default::default(),
             started: None,
             stop_on_signals: false,
         }
@@ -103,7 +153,7 @@ pub fn run_host(app_data: &Path, app_version: &str, options: HostProcessOptions)
                 .host_sharing
                 .is_available(),
             sandbox.is_some(),
-            options.cloud_owner,
+            options.agent_authority,
             options.channel1.is_some(),
         );
         let host = HostService::with_access(
@@ -114,6 +164,7 @@ pub fn run_host(app_data: &Path, app_version: &str, options: HostProcessOptions)
             options.keys,
             sandbox,
             supported,
+            options.agent_authority,
         );
         host.set_sharing_available(sharing);
         if let Some(executor) = options.channel1 {
@@ -336,125 +387,5 @@ impl Autostart {
 }
 
 #[cfg(test)]
-mod integration_tests {
-    use super::*;
-
-    #[test]
-    fn the_login_entry_runs_this_program_as_the_host() {
-        let temp = tempfile::tempdir().unwrap();
-        let start = Autostart::mac(temp.path(), Path::new("/Applications/Puppy <One>.app/x"));
-        let plist = &start.contents;
-        assert!(plist.contains("<string>--puppyone-host</string>"));
-        assert!(plist.contains("Puppy &lt;One&gt;"));
-        if start.supported() {
-            assert!(!start.enabled());
-            assert!(start.set(true));
-            assert!(start.enabled());
-            assert!(!start.set(false));
-        }
-        assert_eq!(state_dir(Path::new("/d")), Path::new("/d/host-service"));
-    }
-
-    #[test]
-    fn desktop_login_entries_quote_paths_and_preserve_other_installations() {
-        let temp = tempfile::tempdir().unwrap();
-        let linux = Autostart::xdg(temp.path(), Path::new("/opt/Puppy One/100%/app"));
-        assert!(
-            linux
-                .contents
-                .contains(r#"Exec="/opt/Puppy One/100%%/app" --puppyone-host"#)
-        );
-        assert!(linux.set(true));
-        let other = Autostart::xdg(temp.path(), Path::new("/other/app"));
-        assert!(!other.set(false));
-        assert!(!other.set(true));
-        assert!(linux.enabled());
-        assert!(!linux.set(false));
-        assert!(!Autostart::xdg(temp.path(), Path::new("/bin/foo\nBar")).supported());
-        let win = Autostart::windows(Path::new(r"C:\Program Files\PuppyOne\App.exe"));
-        assert_eq!(
-            win.contents,
-            r#""C:\Program Files\PuppyOne\App.exe" --puppyone-host"#
-        );
-        assert!(!Autostart::windows(Path::new("bad\"path")).supported());
-    }
-
-    fn memory_keys() -> super::super::service::Keys {
-        Arc::new(|| {
-            Box::new(super::super::identity::MemoryKeys::default())
-                as Box<dyn super::super::identity::KeyStore>
-        })
-    }
-
-    /// The desktop's Host shares folders only inside the rollout; a
-    /// headless one is started on purpose and always does.
-    #[test]
-    fn a_host_shares_only_inside_the_rollout() {
-        assert!(!shares(true, false));
-        assert!(shares(true, true));
-        assert!(shares(false, false));
-    }
-
-    /// Outside the rollout the Host still runs (this computer's Agents live
-    /// in it) but shares nothing: it answers its status, takes pausing and
-    /// stopping, ignores the Cloud it is told, refuses every sharing method,
-    /// and never connects; the Host process's own methods still answer.
-    #[test]
-    fn a_host_that_does_not_share_still_answers_and_refuses_sharing() {
-        let temp = tempfile::tempdir().unwrap();
-        let host = HostService::new(state_dir(temp.path()), vec![], "0.6.0", None, memory_keys(), None);
-        host.set_sharing_available(false);
-        host.add_methods(Arc::new(|method, _| {
-            (method == "modelConnectionsChanged").then(|| Ok(serde_json::json!(true)))
-        }));
-        let call = |method: &str, params: serde_json::Value| host.call(method, &params);
-        assert!(call("status", serde_json::json!({})).is_ok());
-        assert_eq!(
-            call("configure", serde_json::json!({"apiBase": "https://api.puppyone.ai/api/v1"})),
-            Ok(serde_json::Value::Null)
-        );
-        assert!(call("status", serde_json::json!({})).unwrap()["deployment"].is_null());
-        for method in ["identityRegister", "registryRegister", "connect", "stopSharing"] {
-            assert_eq!(
-                call(method, serde_json::json!({})),
-                Err(super::super::service::SHARING_UNAVAILABLE.to_owned()),
-                "{method}"
-            );
-        }
-        assert!(call("setPaused", serde_json::json!({"paused": true})).is_ok());
-        assert!(call("execStopAll", serde_json::json!({})).is_ok());
-        assert_eq!(call("modelConnectionsChanged", serde_json::json!({})), Ok(serde_json::json!(true)));
-        host.start();
-        assert_eq!(call("status", serde_json::json!({})).unwrap()["state"], "off");
-        host.dispose();
-    }
-
-    /// A second Host for the same App leaves the one already serving alone.
-    #[test]
-    fn a_second_host_leaves_the_serving_one_alone() {
-        let temp = tempfile::tempdir().unwrap();
-        let dir = state_dir(temp.path());
-        let host = HostService::new(dir.clone(), vec![], "0.4.0", None, memory_keys(), None);
-        let runtime = super::super::remote::runtime();
-        let (stop, _stopped) = tokio::sync::mpsc::unbounded_channel();
-        runtime.spawn(control::serve(dir.clone(), host, stop));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        let (socket_path, token_path) = control::paths(&dir);
-        while !socket_path.exists() || !token_path.exists() {
-            assert!(std::time::Instant::now() < deadline);
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        let token = std::fs::read_to_string(control::paths(&dir).1).unwrap();
-        let second = HostProcessOptions {
-            gated: false,
-            keys: memory_keys(),
-            ..HostProcessOptions::default()
-        };
-        assert_eq!(run_host(temp.path(), "0.4.0", second), 0);
-        // The serving host kept its token: nothing replaced it.
-        assert_eq!(
-            std::fs::read_to_string(control::paths(&dir).1).unwrap(),
-            token
-        );
-    }
-}
+#[path = "../../../../../tests/regression/hosts/integration/po_workspace/hosts/process.rs"]
+mod integration_tests;

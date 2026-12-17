@@ -1,10 +1,10 @@
 //! Centered fallback loading surface rendered on the ADE main canvas only when
 //! no authenticated Cloud Control Plane is available yet (or recovery is needed),
 //! matching PuppyOne's canonical page loading mark (`ProjectPreparation`,
-//! `EditorArea`, `FileMode`). Under the Dual-Plane Cloud Architecture
-//! (`src/app/ARCHITECTURE.md` §1), signed-in Cloud Cards open directly over the
-//! Chat Control Plane at `0ms` without waiting on sandbox boot.
+//! `EditorArea`, `FileMode`). Signed-in Cloud cards open via the chat control
+//! plane without waiting for sandbox boot.
 use super::{AgentBenchLauncher, machine_pool::ConnectionState};
+use crate::theme::visuals;
 use crate::{
     features::agent_bench::PendingCard,
     localization::{Arg, t as tr, tf},
@@ -45,18 +45,18 @@ impl AgentBenchLauncher {
                 v_flex()
                     .w_full()
                     .max_w(px(420.))
-                    .px(px(20.))
-                    .py(px(18.))
-                    .gap(px(12.))
+                    .px(px(visuals::spacing().wide))
+                    .py(px(visuals::spacing().dialog))
+                    .gap(px(visuals::spacing().section))
                     .items_center()
-                    .rounded(px(12.))
+                    .rounded(px(visuals::corners().dialog))
                     .bg(theme::alpha(t.hover, 0.55))
                     .border_1()
                     .border_color(t.divider)
                     .child(
                         div()
                             .text_center()
-                            .text_size(px(13.))
+                            .text_size(px(visuals::labels().body))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(t.danger)
                             .child(detail),
@@ -104,7 +104,7 @@ impl AgentBenchLauncher {
                 .flex()
                 .items_center()
                 .justify_center()
-                .p(px(24.))
+                .p(px(visuals::spacing().outer))
                 .child(body)
                 .into_any_element(),
         )

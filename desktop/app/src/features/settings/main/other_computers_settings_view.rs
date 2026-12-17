@@ -1,7 +1,5 @@
-//! Port of `OtherComputersSettings.tsx` (Settings › Computer access, behind
-//! `HOST_DEVICES_AVAILABLE`): this computer's sharing — pause, its shared
-//! folders, start at login — and the owner's other computers, each of which
-//! can be removed after the system's own confirmation (`host:revoke-device`).
+//! This computer owns permission changes. The other computers only report
+//! status and grants through the account catalog and the live status feed.
 use super::super::settings_workspace_surface::{SettingsEvent, SettingsWorkspaceSurface};
 use super::Page;
 use crate::{
@@ -9,8 +7,8 @@ use crate::{
     localization::{bidi_isolate, t as tr, tf},
     theme::{self, Theme},
     ui::components::{
-        AnchoredMenu, Button, ButtonVariant, Icon, Menu, MenuItem, MutedRow, ProductIcon,
-        SettingRow, SettingsSection, SettingsSubsection, Switch,
+        AnchoredMenu, Button, ButtonVariant, ComputerIdentity, ComputerMark, FolderIcon, Icon,
+        Menu, MenuItem, MutedRow, SettingsNote, SettingsSection, Switch, peer_identity,
     },
 };
 use gpui::{prelude::*, *};
@@ -19,20 +17,33 @@ use gpui_kit::{
     component::Sizable as _,
 };
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Access {
+    Checking,
+    SignedOut,
+    Revoked,
+    Ready,
+}
+
 impl SettingsWorkspaceSurface {
-    /// The page shows: the catalog and this computer's host are read again
-    /// (a host not running is not started for it), and followed.
+    /// Refresh the same discovery state as Home and the workbench.
     pub(in crate::features::settings) fn read_computers(&mut self, cx: &mut Context<Self>) {
         let catalog = hosts::global(cx);
-        catalog.update(cx, |c, cx| c.ensure(true, true, true, cx));
         let link = hosts::host_link(cx);
         link.update(cx, |l, cx| {
+            l.sync_account(cx);
             l.ensure(false, cx);
             l.refresh(cx);
         });
+        hosts::refresh_catalog(true, true, cx);
+        let feed = hosts::host_status_feed(cx);
         self.computers = vec![
+            cx.observe(&feed, |_, _, cx| cx.notify()),
             cx.observe(&catalog, |_, _, cx| cx.notify()),
-            cx.observe(&link, |_, _, cx| cx.notify()),
+            cx.observe(&link, |_, _, cx| {
+                hosts::refresh_catalog(true, false, cx);
+                cx.notify();
+            }),
         ];
     }
     pub(super) fn other_computers(&mut self, t: Theme, cx: &mut Context<Self>) -> AnyElement {
@@ -42,70 +53,103 @@ impl SettingsWorkspaceSurface {
             .as_ref()
             .and_then(|c| c.read(cx).snapshot.as_ref().map(|s| s.status))
             .unwrap_or(Status::SignedOut);
-        let restoring = status == Status::Restoring;
-        let signed_in = crate::features::cloud::account::broker_and_binding(cx).is_some();
-        let mut section = SettingsSection::new(tr(Page::OtherComputers.title()));
-        if !signed_in || restoring {
-            if !restoring {
-                section = section.child(MutedRow::new(tr("hosts.settings.thisComputerDetail")));
-            }
-            let row = h_flex().px(px(10.)).py(px(6.));
-            return section
-                .child(if restoring {
-                    row.child(MutedRow::new(tr("common.status.loading")))
-                } else {
-                    row.child(
-                        Button::new("computers-sign-in")
-                            .variant(ButtonVariant::OutlinePrimary)
-                            .label(tr("settings.account.signInWithBrowser"))
-                            .disabled(self.cloud.is_none())
-                            .on_click(cx.listener(|s, _, _, cx| {
-                                if let Some(cloud) = &s.cloud {
-                                    cloud.read(cx).sign_in();
-                                }
-                            })),
-                    )
-                })
-                .into_any_element();
-        }
-        section
-            .child(self.this_computer(t, cx))
-            .child(self.other_computer_list(t, cx))
-            .children(
-                hosts::read(cx)
-                    .and_then(|c| c.action_error)
-                    .map(|key| MutedRow::new(tr(key)).danger()),
-            )
+        let access = if status == Status::Restoring {
+            Access::Checking
+        } else if hosts::read(cx).is_some_and(|c| c.reauth) {
+            Access::Revoked
+        } else if crate::features::cloud::account::broker_and_binding(cx).is_some() {
+            Access::Ready
+        } else {
+            Access::SignedOut
+        };
+        let remote = if access == Access::Ready {
+            self.other_computer_list(t, cx)
+        } else {
+            access_panel(t).child(MutedRow::new(tr(if access == Access::Checking {
+                "common.status.loading"
+            } else {
+                "hosts.settings.signInList"
+            })))
+        };
+        SettingsSection::new(tr(Page::OtherComputers.title()))
+            .child(access_group(
+                t,
+                "hosts.settings.thisComputer",
+                self.this_computer(t, access, cx),
+            ))
+            .child(access_group(t, "hosts.settings.others", remote))
             .children(self.computer_menu(cx))
             .into_any_element()
     }
-    fn this_computer(&self, t: Theme, cx: &mut Context<Self>) -> SettingsSubsection {
-        let catalog = hosts::read(cx);
+    fn this_computer(&self, t: Theme, access: Access, cx: &mut Context<Self>) -> Div {
+        let available = access == Access::Ready;
+        let catalog = hosts::read(cx).filter(|_| available);
         let link = hosts::read_link(cx);
         let sharing = link.and_then(HostLink::sharing);
-        let this_device = catalog.and_then(|c| c.this_device.clone());
-        let mine = catalog.and_then(|c| {
-            c.devices()
-                .iter()
-                .find(|d| Some(&d.id) == this_device.as_ref())
-        });
-        let rows = hosts::shared_rows(sharing.as_ref(), mine);
-        let local_name = mine.map_or_else(
-            || tr("hosts.settings.thisComputer").to_owned(),
-            |d| d.name.clone(),
-        );
+        let this_device = catalog.and_then(|c| c.this_device().map(str::to_owned));
+        let mine = catalog.and_then(|c| c.this_registration());
+        let rows = available
+            .then(|| hosts::shared_rows(sharing.as_ref(), mine))
+            .flatten();
+        let home_access =
+            mine.and_then(|device| device.shared_paths().find(|f| f.is_home && f.agent()));
+        let local_name = mine
+            .map(|d| d.name.clone())
+            .or_else(|| link.map(|link| link.name.clone()))
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| tr("hosts.settings.thisComputer").to_owned());
         let no_folders =
             hosts::no_folders(rows.as_deref(), sharing.as_ref(), this_device.as_deref());
         let pending = catalog.is_some_and(|c| c.pending);
+        let restart = catalog.is_some_and(|c| c.restart_required);
+        let reconnect = available && link.is_some_and(HostLink::needs_reconnect);
         let outdated = sharing.as_ref().is_some_and(|s| s.state == "outdated");
-        let can_pause = this_device.is_some() && !no_folders && !outdated;
+        let can_extend = available && !restart && !reconnect && !outdated;
         let paused = sharing.as_ref().is_some_and(|s| s.paused);
-        let presence = hosts::sharing_status(sharing.as_ref(), rows.as_ref().map(Vec::len));
-        let mut device = computer_row(t, "this-computer", local_name.clone(), presence);
+        let can_pause = if paused {
+            can_extend && this_device.is_some()
+        } else {
+            !outdated
+                && (this_device.is_some()
+                    || sharing.as_ref().is_some_and(|s| {
+                        s.active.is_some() || s.registered.is_some() || s.device_id.is_some()
+                    }))
+        };
+        let status = sharing.as_ref();
+        let screen_mode = status.and_then(|s| s.screen_mode.as_deref());
+        let online = status.is_some_and(|s| s.state == "online" && !s.paused);
+        let mut device = computer_row(
+            t,
+            "this-computer",
+            ComputerIdentity::local_default(),
+            local_name,
+            if outdated {
+                tr("hosts.catalog.offline")
+            } else {
+                hosts::connection_status(status)
+            },
+            online,
+            None,
+        );
+        if matches!(access, Access::SignedOut | Access::Revoked) {
+            device = device.child(
+                Button::new("computers-sign-in")
+                    .debug_selector(|| "sharing-sign-in".into())
+                    .variant(ButtonVariant::OutlinePrimary)
+                    .label(tr("settings.account.signInWithBrowser"))
+                    .disabled(self.cloud.is_none())
+                    .on_click(|_, _, cx| {
+                        crate::features::cloud::account::sign_in_or_reopen(cx);
+                    }),
+            );
+        }
         if can_pause {
             device = device.child(
                 Button::new("sharing-pause")
                     .debug_selector(|| "sharing-pause".into())
+                    .icon(
+                        Icon::new(if paused { "play" } else { "circle-pause" }).with_size(px(14.)),
+                    )
                     .label(tr(if paused {
                         "hosts.sharing.resume"
                     } else {
@@ -117,39 +161,159 @@ impl SettingsWorkspaceSurface {
                     })),
             );
         }
-        if let Some(id) = this_device.clone() {
-            device = device.child(self.computer_more(id, local_name, true, pending, cx));
+        if reconnect && !restart {
+            device = device.child(
+                Button::new("sharing-reconnect")
+                    .debug_selector(|| "sharing-reconnect".into())
+                    .label(tr("hosts.settings.reconnect"))
+                    .disabled(pending)
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        hosts::host_link(cx).update(cx, |l, cx| l.reconnect(cx));
+                    })),
+            );
         }
-        let mut list = SettingsSubsection::new()
-            .title(tr("hosts.settings.localSharing"))
-            .child(device);
-        if no_folders {
-            list = list.child(MutedRow::new(tr("hosts.settings.emptyFolders")));
+        // Keep the recovery action next to its reason. A refused login must
+        // still allow stopping an existing screen session or pausing access.
+        let reason = match access {
+            Access::Checking => Some("common.status.loading"),
+            Access::SignedOut => Some("hosts.settings.signInLocal"),
+            Access::Revoked => Some("hosts.settings.sessionEnded"),
+            Access::Ready if restart => Some("hosts.settings.restart"),
+            Access::Ready if reconnect => Some("hosts.settings.reconnectHint"),
+            Access::Ready if outdated => Some("hosts.sharing.outdated"),
+            Access::Ready if paused => Some("hosts.settings.resumeHint"),
+            _ => None,
+        };
+        let mut list = access_panel(t).child(device);
+        if let Some(key) = reason {
+            list = list.child(access_note(key));
+        }
+        let add = Button::new("sharing-add-folder")
+            .variant(ButtonVariant::Ghost)
+            .icon(Icon::new("plus").with_size(px(14.)))
+            .label(tr("puppytwo.place.addFolder"))
+            .disabled(!can_extend || pending);
+        let add = if can_extend {
+            add.debug_selector(|| "sharing-add-folder".into())
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::AddSharedFolder)))
+        } else {
+            add
+        };
+        let mut folders = v_flex().w_full().min_w_0().pt(px(8.)).pb(px(10.)).child(
+            h_flex()
+                .w_full()
+                .pl(px(18.))
+                .pr(px(10.))
+                .min_h(px(34.))
+                .gap(px(10.))
+                .justify_between()
+                .text_size(px(theme::ty().ui.body))
+                .text_color(t.text)
+                .child(
+                    div()
+                        .min_w_0()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(tr("hosts.settings.folders")),
+                )
+                .child(add),
+        );
+        if can_extend && !paused && status.is_some_and(|s| s.home_pending) {
+            folders = folders.child(access_note("hosts.paths.homePending"));
+        } else if can_extend && no_folders {
+            folders = folders.child(access_note("hosts.paths.none"));
         }
         for row in rows.into_iter().flatten() {
-            list = list.child(self.folder_row(t, row, pending, cx));
+            let home = home_access.is_some_and(|f| f.id == row.id);
+            folders = folders.child(self.folder_row(t, row, home, pending, cx));
         }
-        if let Some(autostart) =
-            HostLink::autostart().filter(|_| this_device.is_some() && !no_folders)
+        list = list.child(rule(t)).child(folders);
+        if let Some(mode) = screen_mode {
+            let viewing = matches!(mode, "view" | "control");
+            let blocked = reason.or_else(|| {
+                this_device
+                    .is_none()
+                    .then_some("hosts.settings.needsConnection")
+            });
+            let view = Switch::new("host-share-screen", tr("hosts.screen.share"))
+                .checked(viewing)
+                .disabled(!viewing && blocked.is_some())
+                .on_change(|on, _, cx| {
+                    hosts::host_link(cx).update(cx, |l, cx| {
+                        l.set_screen_access(if on { "view" } else { "off" }, cx)
+                    })
+                });
+            let control = Switch::new("host-control-screen", tr("hosts.screen.control"))
+                .checked(mode == "control")
+                .disabled(!viewing || blocked.is_some())
+                .on_change(|on, _, cx| {
+                    hosts::host_link(cx).update(cx, |l, cx| {
+                        l.set_screen_access(if on { "control" } else { "view" }, cx)
+                    })
+                });
+            let view_blocked = blocked.filter(|_| !viewing);
+            list = list.child(rule(t)).child(permission_row(
+                t,
+                "monitor",
+                "hosts.screen.share",
+                view_blocked.is_some(),
+                match view_blocked {
+                    Some(key) => view.opacity(0.5).tooltip(tr(key)),
+                    None => view,
+                },
+            ));
+            if status.is_some_and(|s| s.screen_viewing) {
+                list = list.child(access_note("hosts.screen.viewing"));
+            } else if reason.is_none()
+                && let Some(key) = view_blocked
+            {
+                list = list.child(access_note(key));
+            }
+            let control_blocked =
+                blocked.or_else(|| (!viewing).then_some("hosts.settings.viewFirst"));
+            list = list.child(rule(t)).child(permission_row(
+                t,
+                "mouse-pointer-2",
+                "hosts.screen.control",
+                control_blocked.is_some(),
+                match control_blocked {
+                    Some(key) => control.opacity(0.5).tooltip(tr(key)),
+                    None => control,
+                },
+            ));
+        }
+        if let Some(key) = hosts::read(cx).and_then(|c| c.action_error)
+            && key != "hosts.settings.removeFailure"
         {
+            list = list.child(SettingsNote::new(tr(key)).danger());
+        }
+        if let Some(autostart) = HostLink::autostart().filter(|_| {
+            can_extend
+                && this_device.is_some()
+                && (!no_folders
+                    || sharing.as_ref().is_some_and(|s| {
+                        matches!(s.screen_mode.as_deref(), Some("view" | "control"))
+                    }))
+        }) {
             let surface = cx.weak_entity();
             let on = autostart.enabled();
-            list = list.child(
-                SettingRow::new(tr("hosts.sharing.startAtLogin")).control(
-                    Switch::new("start-at-login", tr("hosts.sharing.startAtLogin"))
-                        .checked(on)
-                        .disabled(pending)
-                        .on_change(move |enabled, _, cx| {
-                            if let Some(failure) = hosts::start_at_login(&autostart, enabled) {
-                                hosts::global(cx).update(cx, |c, cx| {
-                                    c.action_error = Some(failure);
-                                    cx.notify();
-                                });
-                            }
-                            let _ = surface.update(cx, |_, cx| cx.notify());
-                        }),
-                ),
-            );
+            list = list.child(rule(t)).child(permission_row(
+                t,
+                "log-in",
+                "hosts.settings.startAtLogin",
+                pending,
+                Switch::new("start-at-login", tr("hosts.settings.startAtLogin"))
+                    .checked(on)
+                    .disabled(pending)
+                    .on_change(move |enabled, _, cx| {
+                        if let Some(failure) = hosts::start_at_login(&autostart, enabled) {
+                            hosts::global(cx).update(cx, |c, cx| {
+                                c.action_error = Some(failure);
+                                cx.notify();
+                            });
+                        }
+                        let _ = surface.update(cx, |_, cx| cx.notify());
+                    }),
+            ));
         }
         list
     }
@@ -157,61 +321,84 @@ impl SettingsWorkspaceSurface {
         &self,
         t: Theme,
         row: hosts::SharedRow,
+        home: bool,
         pending: bool,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> AnyElement {
         let ty = theme::ty();
         let (folder, name) = (row.id.clone(), row.name.clone());
-        h_flex()
-            .id(SharedString::from(format!("shared-folder-{}", row.id)))
-            .w_full()
-            .min_h(px(32.))
-            .gap(px(8.))
-            .pl(px(36.))
-            .pr(px(10.))
-            .rounded(px(6.))
-            .text_size(px(ty.ui.body))
-            .text_color(t.text)
-            .child(
-                Icon::product(ProductIcon::Folder)
-                    .with_size(px(14.))
-                    .color(t.muted),
-            )
-            .child(div().flex_1().min_w_0().truncate().child(row.name))
-            .child(
-                div()
-                    .text_size(px(ty.ui.meta))
-                    .text_color(t.subtle)
-                    .child(tr(if row.writable {
-                        "hosts.catalog.editable"
-                    } else {
-                        "hosts.catalog.readOnly"
-                    })),
-            )
-            .when(row.manageable, |d| {
-                d.child(
-                    Icon::new("chevron-right")
-                        .with_size(px(13.))
-                        .color(t.subtle),
-                )
-                .when(!pending, |d| {
-                    d.cursor(theme::clickable_cursor())
-                        .hover(|d| d.bg(t.hover))
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            cx.emit(SettingsEvent::FolderSharing {
-                                folder: folder.clone(),
-                                name: name.clone(),
-                            })
-                        }))
-                })
+        let permissions = hosts::permission_labels([row.access]);
+        let selector = format!("shared-folder-{}", row.id);
+        let folder_row = v_flex()
+            .id(SharedString::from(selector.clone()))
+            .debug_selector(move || selector.clone())
+            .when_some(row.path, |d, root| {
+                d.tooltip(crate::ui::components::tooltip(root.display().to_string()))
             })
+            .w_full()
+            .min_w_0()
+            .px(px(10.))
+            .py(px(8.))
+            .gap(px(3.))
+            .rounded(px(8.))
+            .bg(theme::fade(t.text, if t.dark { 0.06 } else { 0.035 }))
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .gap(px(10.))
+                    .child(FolderIcon::blue().size_px(20.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(ty.ui.body))
+                            .text_color(t.text)
+                            .child(row.name),
+                    )
+                    .child(grant_summary(t, permissions))
+                    .when(row.manageable, |d| {
+                        d.child(Icon::new("chevron-right").with_size(px(14.)).color(t.muted))
+                    }),
+            )
+            .when(home, |d| {
+                d.child(
+                    div()
+                        .pl(px(30.))
+                        .pr(px(12.))
+                        .text_size(px(ty.ui.meta))
+                        .line_height(px(ty.ui.meta * 1.4))
+                        .text_color(t.muted)
+                        .child(tr("hosts.paths.homeAccess")),
+                )
+            })
+            .when(row.manageable && !pending, |d| {
+                d.cursor(theme::clickable_cursor())
+                    .hover(|d| d.bg(t.hover))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(SettingsEvent::FolderSharing {
+                            folder: folder.clone(),
+                            name: name.clone(),
+                        })
+                    }))
+            });
+        div()
+            .w_full()
+            .min_w_0()
+            .px(px(12.))
+            .py(px(2.))
+            .child(folder_row)
             .into_any_element()
     }
-    fn other_computer_list(&self, t: Theme, cx: &mut Context<Self>) -> SettingsSubsection {
+    fn other_computer_list(&self, t: Theme, cx: &mut Context<Self>) -> Div {
         let catalog = hosts::read(cx);
         let failed = catalog.is_some_and(|c| c.error());
         let pending = catalog.is_some_and(|c| c.pending);
-        let mut list = SettingsSubsection::new().title(tr("hosts.settings.others"));
+        let mut list = access_panel(t);
+        if catalog.and_then(|c| c.action_error) == Some("hosts.settings.removeFailure") {
+            list = list.child(SettingsNote::new(tr("hosts.settings.removeFailure")).danger());
+        }
         if failed {
             list = list.child(
                 h_flex()
@@ -226,9 +413,9 @@ impl SettingsWorkspaceSurface {
                         Button::new("computers-retry")
                             .label(tr("common.action.retry"))
                             .disabled(catalog.is_some_and(|c| c.reading()))
-                            .on_click(cx.listener(|_, _, _, cx| {
-                                hosts::global(cx).update(cx, |c, cx| c.ensure(true, true, true, cx))
-                            })),
+                            .on_click(
+                                cx.listener(|_, _, _, cx| hosts::refresh_catalog(true, true, cx)),
+                            ),
                     ),
             );
         }
@@ -240,21 +427,44 @@ impl SettingsWorkspaceSurface {
             };
         };
         let now = chrono::Utc::now().timestamp();
-        let others: Vec<_> = catalog
-            .others()
-            .map(|d| {
-                let presence = hosts::presence(d.online, d.last_seen_at.as_deref(), now);
-                (d.id.clone(), d.name.clone(), presence)
-            })
-            .collect();
-        if others.is_empty() && !failed {
+        let mut others = catalog.others().peekable();
+        if others.peek().is_none() && !failed {
             return list.child(MutedRow::new(tr("hosts.settings.noOthers")));
         }
-        for (id, name, presence) in others {
-            list = list.child(
-                computer_row(t, &id, name.clone(), presence)
-                    .child(self.computer_more(id, name, false, pending, cx)),
-            );
+        for (index, d) in others.enumerate() {
+            let online = !failed && !d.paused() && catalog.reachable(d, cx);
+            let presence = if failed {
+                tr("hosts.agent.state.unknown")
+            } else if d.paused() {
+                tr("hosts.sharing.paused")
+            } else if online {
+                tr("hosts.catalog.online")
+            } else {
+                tr("hosts.catalog.offline")
+            };
+            let detail = if online {
+                Some(catalog.machine_detail(d, online))
+            } else {
+                let seen = hosts::presence(false, d.last_seen_at.as_deref(), now);
+                (!failed && !d.paused() && seen != tr("hosts.catalog.offline")).then_some(seen)
+            };
+            let name = catalog.device_label(d);
+            let identity = peer_identity(&d.platform, &name);
+            let mut row = computer_row(t, &d.id, identity, name.clone(), presence, online, detail);
+            if online {
+                let grants =
+                    hosts::permission_labels(d.shared_paths().map(|folder| folder.access()));
+                if !grants.is_empty() {
+                    row = row.child(grant_summary(t, grants));
+                }
+            }
+            if catalog.removable(&d.id, cx) {
+                row = row.child(self.computer_more(d.id.clone(), name, pending, cx));
+            }
+            if index > 0 {
+                list = list.child(rule(t));
+            }
+            list = list.child(row);
         }
         list
     }
@@ -263,9 +473,8 @@ impl SettingsWorkspaceSurface {
         &self,
         id: String,
         name: String,
-        current: bool,
         pending: bool,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> impl IntoElement {
         Button::new(SharedString::from(format!("computer-more-{id}")))
             .variant(ButtonVariant::Ghost)
@@ -276,20 +485,19 @@ impl SettingsWorkspaceSurface {
             ))
             .disabled(pending)
             .on_click(cx.listener(move |s, e: &ClickEvent, _, cx| {
-                s.computer_menu = Some((id.clone(), name.clone(), current, e.position()));
+                s.computer_menu = Some((id.clone(), name.clone(), e.position()));
                 cx.notify();
             }))
     }
     /// The open computer's one action: remove it, after the system asks.
     fn computer_menu(&self, cx: &mut Context<Self>) -> Option<AnchoredMenu> {
-        let (id, name, current, position) = self.computer_menu.clone()?;
+        let (id, name, position) = self.computer_menu.clone()?;
+        if !hosts::read(cx)?.removable(&id, cx) {
+            return None;
+        }
         let close = cx.weak_entity();
         let label = tf(
-            if current {
-                "hosts.settings.removeThis"
-            } else {
-                "hosts.settings.removeComputer"
-            },
+            "hosts.settings.removeComputer",
             &[("host", bidi_isolate(&name).into())],
         );
         let remove = close.clone();
@@ -326,6 +534,9 @@ impl SettingsWorkspaceSurface {
     }
     /// `host:revoke-device`'s warning, then the removal.
     fn confirm_remove(&mut self, device: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(scope) = hosts::read(cx).and_then(|c| c.removal_scope(&device, cx)) else {
+            return;
+        };
         let answer = window.prompt(
             PromptLevel::Warning,
             tr("native.host.revoke.title"),
@@ -335,7 +546,13 @@ impl SettingsWorkspaceSurface {
         );
         cx.spawn(async move |_, cx| {
             if answer.await == Ok(1) {
-                cx.update(|cx| hosts::global(cx).update(cx, |c, cx| c.remove_device(device, cx)));
+                cx.update(|cx| {
+                    hosts::global(cx).update(cx, |c, cx| {
+                        if c.removal_scope(&device, cx).as_ref() == Some(&scope) {
+                            c.remove_device(device, cx);
+                        }
+                    })
+                });
             }
         })
         .detach();
@@ -343,265 +560,163 @@ impl SettingsWorkspaceSurface {
     }
 }
 
-/// `.computer-access-device`: the computer mark, its name and presence;
-/// actions follow.
-fn computer_row(t: Theme, id: &str, name: String, presence: String) -> Stateful<Div> {
-    let ty = theme::ty();
+fn access_group(t: Theme, key: &'static str, panel: Div) -> Div {
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .flex_shrink_0()
+        .px(px(10.))
+        .pb(px(6.))
+        .gap(px(9.))
+        .child(
+            div()
+                .text_size(px(theme::ty().ui.body))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(t.text)
+                .child(tr(key)),
+        )
+        .child(panel)
+}
+
+fn access_panel(t: Theme) -> Div {
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .rounded(px(12.))
+        .border_1()
+        .border_color(t.border)
+        .bg(t.panel_raised)
+}
+
+fn rule(t: Theme) -> Div {
+    div().mx(px(18.)).h(px(1.)).flex_shrink_0().bg(t.divider)
+}
+
+fn access_note(key: &'static str) -> Div {
+    div()
+        .px(px(8.))
+        .pb(px(8.))
+        .child(SettingsNote::new(tr(key)))
+}
+
+fn permission_row(
+    t: Theme,
+    icon: &'static str,
+    key: &'static str,
+    disabled: bool,
+    toggle: Switch,
+) -> Div {
+    h_flex()
+        .w_full()
+        .min_w_0()
+        .min_h(px(46.))
+        .px(px(18.))
+        .py(px(8.))
+        .gap(px(12.))
+        .child(
+            Icon::new(icon)
+                .with_size(px(17.))
+                .color(if disabled { t.subtle } else { t.muted }),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(theme::ty().ui.body))
+                .text_color(if disabled { t.muted } else { t.text })
+                .child(tr(key)),
+        )
+        .child(toggle)
+}
+
+fn grant_summary(t: Theme, permissions: String) -> Div {
+    div()
+        .min_w_0()
+        .max_w(relative(0.48))
+        .text_size(px(theme::ty().ui.meta))
+        .text_color(t.muted)
+        .text_right()
+        .child(permissions)
+}
+
+/// One identity row per machine. Status is explicit even without colour.
+fn computer_row(
+    t: Theme,
+    id: &str,
+    identity: ComputerIdentity,
+    name: String,
+    presence: &str,
+    online: bool,
+    detail: Option<String>,
+) -> Stateful<Div> {
+    let ty = theme::ty().ui;
     let selector = format!("computer-{id}");
+    let ink = if online { t.success } else { t.muted };
+    let status = h_flex()
+        .gap(px(5.))
+        .flex_shrink_0()
+        .px(px(8.))
+        .py(px(2.))
+        .rounded_full()
+        .bg(theme::fade(ink, if t.dark { 0.16 } else { 0.085 }))
+        .child(div().size(px(6.)).rounded_full().bg(ink))
+        .child(
+            div()
+                .text_size(px(ty.meta - 1.))
+                .line_height(px(ty.meta + 4.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(ink)
+                .child(presence.to_owned()),
+        );
+    let mark = h_flex()
+        .size(px(40.))
+        .flex_shrink_0()
+        .justify_center()
+        .rounded(px(10.))
+        .bg(theme::fade(
+            theme::computer_mark_body(identity.color, t.dark),
+            if t.dark { 0.18 } else { 0.10 },
+        ))
+        .child(ComputerMark::from_identity(&identity).size(26.).still(true));
+    let label = v_flex()
+        .flex_1()
+        .min_w_0()
+        .gap(px(3.))
+        .child(
+            h_flex()
+                .gap(px(10.))
+                .min_w_0()
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(ty.body + 1.))
+                        .text_color(t.text)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(name),
+                )
+                .child(status),
+        )
+        .when_some(detail, |row, label| {
+            row.child(
+                div()
+                    .text_size(px(ty.meta))
+                    .text_color(t.muted)
+                    .child(label),
+            )
+        });
     h_flex()
         .id(SharedString::from(selector.clone()))
         .debug_selector(move || selector.clone())
         .w_full()
-        .min_h(px(44.))
-        .gap(px(10.))
-        .px(px(10.))
-        .child(
-            div()
-                .size(px(26.))
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(6.))
-                .bg(t.control)
-                .child(
-                    Icon::product(ProductIcon::Local)
-                        .with_size(px(16.))
-                        .color(t.muted),
-                ),
-        )
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(px(ty.ui.body))
-                        .text_color(t.text)
-                        .child(name),
-                )
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(px(ty.ui.meta))
-                        .text_color(t.subtle)
-                        .child(presence),
-                ),
-        )
+        .min_w_0()
+        .gap(px(12.))
+        .px(px(18.))
+        .py(px(14.))
+        .child(mark)
+        .child(label)
 }
 
 #[cfg(test)]
-mod component_tests {
-    use super::*;
-    use crate::features::{
-        hosts::{HostStatus, SharedFolder},
-        settings::PreferencesStore,
-    };
-    use crate::test_support::RecordingText;
-    use core::prelude::v1::test;
-    use gpui::{TestAppContext, TestDispatcher, VisualTestContext};
-    use std::{sync::Arc, time::Duration};
-
-    const THIS: &str = "0d9b7f61-1111-4c2a-8b2e-7a6b5c4d3e2f";
-    const OFFICE: &str = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
-
-    struct Page(Entity<SettingsWorkspaceSurface>);
-    impl Render for Page {
-        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            use crate::ui::appearance::ActiveAppearance as _;
-            div().size_full().child(self.0.update(cx, |s, cx| {
-                let t = cx.palette();
-                s.other_computers(t, cx)
-            }))
-        }
-    }
-    struct Fixture {
-        cx: VisualTestContext,
-        text: Arc<RecordingText>,
-    }
-    impl Drop for Fixture {
-        fn drop(&mut self) {
-            self.cx.cx.quit();
-        }
-    }
-    impl Fixture {
-        fn mount(signed_in: bool) -> Self {
-            let text = Arc::new(RecordingText::default());
-            let app =
-                TestAppContext::build_with_text_system(TestDispatcher::new(0), None, text.clone());
-            app.executor().allow_parking();
-            crate::localization::set_current("en");
-            let (broker, browser) = if signed_in {
-                crate::cloud::auth::responding_account_fixture(Arc::new(|_| {
-                    Err(crate::cloud::auth::Error::Unavailable)
-                }))
-            } else {
-                let (broker, browser, _control) = crate::cloud::auth::sign_in_fixture();
-                (broker, browser)
-            };
-            app.update(|cx| {
-                gpui_kit::init(cx);
-                crate::features::cloud::account::install_fixture(broker, browser, cx);
-            });
-            let deadline = std::time::Instant::now() + Duration::from_secs(5);
-            let settled = if signed_in {
-                crate::cloud::auth::Status::Authenticated
-            } else {
-                crate::cloud::auth::Status::SignedOut
-            };
-            while app.update(|cx| crate::features::cloud::account::status(cx)) != Some(settled) {
-                app.run_until_parked();
-                assert!(std::time::Instant::now() < deadline);
-            }
-            let window = app.update(|cx| {
-                cx.open_window(
-                    WindowOptions {
-                        window_bounds: Some(WindowBounds::Windowed(Bounds {
-                            origin: Point::default(),
-                            size: size(px(900.), px(1200.)),
-                        })),
-                        ..Default::default()
-                    },
-                    |w, cx| {
-                        let prefs = cx.new(|_| PreferencesStore::memory());
-                        let surface = cx.new(|cx| SettingsWorkspaceSurface::new(prefs, w, cx));
-                        let view = cx.new(|_| Page(surface));
-                        cx.new(|cx| gpui_kit::base::Root::new(view, w, cx))
-                    },
-                )
-                .unwrap()
-            });
-            let mut fixture = Self {
-                cx: VisualTestContext::from_window(window.into(), &app),
-                text,
-            };
-            fixture.draw();
-            fixture
-        }
-        fn draw(&mut self) {
-            self.cx.update(|w, cx| {
-                w.draw(cx).clear(cx);
-            });
-        }
-        fn said(&self, expected: &str) -> bool {
-            self.text
-                .0
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|s| s.contains(expected))
-        }
-        fn catalog(&mut self, devices: serde_json::Value, this: &str) {
-            self.cx.update(|_, cx| {
-                hosts::global(cx).update(cx, |c, cx| {
-                    c.install_fixture(&serde_json::json!({ "devices": devices }), this);
-                    cx.notify();
-                })
-            });
-            self.draw();
-        }
-        fn sharing(&mut self, status: Option<HostStatus>) {
-            self.cx.update(|_, cx| {
-                hosts::host_link(cx).update(cx, |l, cx| {
-                    l.status = status;
-                    cx.notify();
-                })
-            });
-            self.draw();
-        }
-    }
-    fn device(id: &str, name: &str, online: bool, folders: serde_json::Value) -> serde_json::Value {
-        let seen = (chrono::Utc::now() - chrono::Duration::hours(3)).to_rfc3339();
-        serde_json::json!({"id": id, "name": name, "online": online, "last_seen_at": seen,
-            "state": "active", "revision": 1, "folders": folders})
-    }
-
-    /// `OtherComputersSettings`: this computer reads as its host says — not
-    /// sharing, with nothing to pause or start at login and a way to share
-    /// from the Homepage; then its shared folders, by name and access, with
-    /// Pause, and Resume while paused. The other computers are listed with
-    /// their presence while this one never is among them; with none, it
-    /// says so, and while the list loads this computer still shows.
-    #[test]
-    fn this_computer_and_the_others_read_as_the_host_and_the_catalog_say() {
-        let mut f = Fixture::mount(true);
-        // Nothing read yet of the computers: this computer still shows.
-        f.sharing(Some(HostStatus {
-            state: "off".into(),
-            ..Default::default()
-        }));
-        assert!(f.said("Not sharing") && f.said("Share a folder from Homepage."));
-        assert!(f.said("Loading"));
-        assert!(f.cx.debug_bounds("sharing-pause").is_none());
-        assert!(!f.said("Continue sharing at login"));
-        // Only this computer: no others yet.
-        f.catalog(
-            serde_json::json!([device(THIS, "MacBook Pro", true, serde_json::json!([]))]),
-            THIS,
-        );
-        assert!(f.said("No other computers."));
-        // Sharing one folder, view only, with another computer offline.
-        let notes = serde_json::json!([{"id": "notes", "name": "Notes", "state": "active",
-            "revision": 1, "capabilities": ["folder.read"]}]);
-        f.catalog(
-            serde_json::json!([
-                device(THIS, "MacBook Pro", true, notes),
-                device(OFFICE, "Office PC", false, serde_json::json!([]))
-            ]),
-            THIS,
-        );
-        f.sharing(Some(HostStatus {
-            state: "online".into(),
-            device_id: Some(THIS.into()),
-            folders: vec![SharedFolder {
-                folder_id: "notes".into(),
-                name: "Notes".into(),
-                ..Default::default()
-            }],
-            ..Default::default()
-        }));
-        for said in [
-            "MacBook Pro",
-            "1 folder shared",
-            "Notes",
-            "View only",
-            "Pause",
-            "Office PC",
-            "Last online 3 hours ago",
-        ] {
-            assert!(f.said(said), "{said}");
-        }
-        assert!(f.cx.debug_bounds("sharing-pause").is_some());
-        assert!(f.cx.debug_bounds("computer-this-computer").is_some());
-        assert!(
-            f.cx.debug_bounds("computer-dddddddd-dddd-4ddd-8ddd-dddddddddddd")
-                .is_some()
-        );
-        assert!(
-            f.cx.debug_bounds("computer-0d9b7f61-1111-4c2a-8b2e-7a6b5c4d3e2f")
-                .is_none()
-        );
-        // Paused: Resume where Pause was.
-        f.sharing(Some(HostStatus {
-            state: "online".into(),
-            device_id: Some(THIS.into()),
-            paused: true,
-            folders: vec![SharedFolder {
-                folder_id: "notes".into(),
-                name: "Notes".into(),
-                ..Default::default()
-            }],
-            ..Default::default()
-        }));
-        assert!(f.said("Paused") && f.said("Resume"));
-    }
-
-    /// Signed out it keeps its purpose and offers signing in.
-    #[test]
-    fn signed_out_it_keeps_its_purpose_and_offers_sign_in() {
-        let f = Fixture::mount(false);
-        assert!(f.said("Open shared folders across your computers."));
-        assert!(f.said("Sign in"));
-    }
-}
+#[path = "../../../../../../tests/regression/settings/component/po_app/settings/main/other_computers_settings_view.rs"]
+mod component_tests;

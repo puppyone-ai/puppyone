@@ -4,6 +4,7 @@ use super::theme::AgentTheme;
 use crate::agent::contract::dto::{Activity, AgentProjection};
 use crate::localization::{format_number, t};
 use crate::theme;
+use crate::theme::visuals;
 use crate::ui::appearance::ActiveAppearance;
 use crate::ui::components::Icon;
 use gpui::{prelude::*, *};
@@ -59,7 +60,9 @@ impl Render for ProviderNoticesView {
                 ["running", "failed", "warning"].contains(&activity.status.as_str())
             });
         let open = self.open;
-        let mut column = v_flex().gap(px(4.)).text_size(px(m.right.caption));
+        let mut column = v_flex()
+            .gap(px(visuals::spacing().tight))
+            .text_size(px(m.right.caption));
         for activity in &prominent {
             let failed = activity.status == "failed";
             column = column.child(
@@ -73,7 +76,7 @@ impl Render for ProviderNoticesView {
             column = column.child(
                 h_flex()
                     .id("agent-provider-notices")
-                    .gap(px(4.))
+                    .gap(px(visuals::spacing().tight))
                     .text_color(a.text_subtle)
                     .cursor(theme::clickable_cursor())
                     .on_click(cx.listener(|s, _, _, cx| {
@@ -95,7 +98,7 @@ impl Render for ProviderNoticesView {
             if open {
                 column = column.children(quiet.iter().map(|activity| {
                     div()
-                        .pl(px(16.))
+                        .pl(px(visuals::spacing().panel))
                         .whitespace_normal()
                         .text_color(a.text_subtle)
                         .child(activity.label.clone())

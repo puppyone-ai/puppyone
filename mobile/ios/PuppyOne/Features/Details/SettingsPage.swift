@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// A computer's settings, opened from the gear while exploring it: the computer and how it is, then flat rows
-/// between hairlines, as desktop's settings are. Name, look and history; size, region and when it sleeps;
-/// sleep or restart it now; delete it.
+/// A computer's settings, opened from the gear at the top right of its page: the computer and how it is, then flat
+/// rows between hairlines, as desktop's settings are. Name and look; size, region and when it sleeps; sleep or
+/// restart it now; delete it. (Its history is at the top of its Files.)
 struct ComputerSettingsView: View {
     @Environment(AppStore.self) private var store
     var cid: String
@@ -71,7 +71,7 @@ private struct StatusLine: View {
             case .running, .online: Circle().fill(PO.ok).frame(width: 7, height: 7)
             case .waking, .restarting, .creating: Ring(size: 12, color: PO.muted)
             case .asleep: Image(systemName: "moon.zzz.fill").imageScale(.small)
-            case .offline: Circle().fill(PO.subtle.opacity(0.6)).frame(width: 7, height: 7)
+            case .offline, .unknown: Circle().fill(PO.subtle.opacity(0.6)).frame(width: 7, height: 7)
             }
             Text(c.statusText).lineLimit(1)
         }
@@ -100,11 +100,6 @@ private struct SettingsRows: View {
                         Text(store.shape(c.shape)?.nick ?? "")
                     }
                 }
-                NavigationLink(value: Route.history(c.id)) {
-                    RowLine(label: c.isCloud ? "History" : "Changes", chevron: true) { EmptyView() }
-                }
-                .buttonStyle(PressRowStyle())
-                .accessibilityIdentifier("computer-history")
             }
             if c.isCloud {
                 cloud(canAct)

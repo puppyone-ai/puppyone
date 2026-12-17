@@ -22,6 +22,7 @@ impl LoaderSize {
 pub enum Layout {
     #[default]
     Inline,
+    Bounce,
     Area,
 }
 #[derive(Clone, Copy, Deserialize)]
@@ -86,6 +87,12 @@ pub fn dimensions(size: LoaderSize, layout: Layout) -> (f64, f64) {
     match layout {
         Layout::Area => (g.box_size * 1.27, g.box_size),
         Layout::Inline => (g.relay.unit * 3. + g.relay.gap * 2., g.relay.unit),
+        Layout::Bounce => {
+            let d = g.relay.unit;
+            let gap = g.relay.gap + 0.5;
+            let amp = d.clamp(2.5, 4.0);
+            (d * 3. + gap * 2., d + amp + 2.)
+        }
     }
 }
 pub fn mark_shapes(size: LoaderSize, layout: Layout, time: f64, still: bool) -> Vec<Dot> {
@@ -127,6 +134,38 @@ pub fn mark_shapes(size: LoaderSize, layout: Layout, time: f64, still: bool) -> 
                         d,
                         d / 2.,
                         if still { 1. } else { 0.9 + 0.1 * p },
+                    )
+                })
+                .collect()
+        }
+        Layout::Bounce => {
+            let u = g.relay;
+            let d = u.unit;
+            let gap = u.gap + 0.5;
+            let amp = d.clamp(2.5, 4.0);
+            let base_y = h - d - 0.5;
+            let period = 1.4;
+            let stagger = 0.15;
+            let wave = 0.48;
+            (0..3)
+                .map(|i| {
+                    let lift = if still {
+                        0.
+                    } else {
+                        let phase = (time / period - i as f64 * stagger).rem_euclid(1.0);
+                        if phase < wave {
+                            (std::f64::consts::PI * (phase / wave)).sin().powi(2)
+                        } else {
+                            0.
+                        }
+                    };
+                    let opacity = if still { 0.72 } else { 0.42 + 0.58 * lift };
+                    dot(
+                        i as f64 * (d + gap),
+                        base_y - lift * amp,
+                        d,
+                        d / 2.,
+                        opacity,
                     )
                 })
                 .collect()
@@ -185,19 +224,5 @@ pub fn mark_shapes(size: LoaderSize, layout: Layout, time: f64, still: bool) -> 
 }
 
 #[cfg(test)]
-mod unit_tests {
-    use super::*;
-    #[test]
-    fn rounded_keyframes_and_reduced_motion_keep_the_product_figures() {
-        let relay = |t| mark_shapes(LoaderSize::Sm, Layout::Inline, t, false);
-        assert!((relay(0.36)[3].shape.width - 11.).abs() < 1e-8);
-        assert!((relay(0.63)[3].shape.x - 7.).abs() < 1e-8);
-        assert!((relay(1.5)[3].shape.x - 14.).abs() < 1e-8);
-        assert!((relay(3.)[3].shape.x).abs() < 1e-8);
-        let gather = mark_shapes(LoaderSize::Md, Layout::Area, 0.9, false);
-        assert_eq!(gather[0].shape.x, gather[2].shape.x);
-        let still = mark_shapes(LoaderSize::Md, Layout::Area, 0.9, true);
-        assert!(still[0].shape.x < still[1].shape.x && still[1].shape.x < still[2].shape.x);
-        assert_eq!(still[0].opacity, 1.);
-    }
-}
+#[path = "../../../../../tests/regression/ui/unit/po_ui/loading/model.rs"]
+mod unit_tests;

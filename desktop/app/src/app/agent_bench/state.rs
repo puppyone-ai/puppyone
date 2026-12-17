@@ -15,7 +15,7 @@ use crate::localization::{Arg, bidi_isolate, t as tr, tf};
 use crate::ui::form_input::TextInput;
 use gpui::{Bounds, Entity, FocusHandle, ImageFormat, Pixels, ScrollHandle, SharedString};
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -50,7 +50,10 @@ pub(super) fn installation_matches(installation: &Installation, target: &str) ->
 /// A catalog placeholder for a remembered local Agent while discovery is still
 /// probing executables, so startup never flashes a fallback Agent and jumps
 /// mid-interaction once the remembered Agent arrives.
-fn pending_local_installation(runtime_id: &str, hidden_agents: &[String]) -> Option<Installation> {
+pub(super) fn pending_local_installation(
+    runtime_id: &str,
+    hidden_agents: &[String],
+) -> Option<Installation> {
     if runtime_id == agents::BUILT_IN_AGENT_ID {
         return Some(Installation {
             runtime: crate::agent::contract::runtime::Runtime::PUPPYONE,
@@ -379,11 +382,33 @@ pub(super) fn route_patch_for_control(
     }
 }
 
+/// The draft owns its inventory source. Changing the target drops any
+/// outstanding discovery and the old port together.
+#[derive(Default)]
+pub(super) enum DraftTarget {
+    #[default]
+    Local,
+    Cloud(String),
+    Remote(Box<super::remote::RemoteDraft>),
+}
+
+impl DraftTarget {
+    pub fn cloud_id(&self) -> Option<&str> {
+        match self {
+            Self::Cloud(id) => Some(id),
+            _ => None,
+        }
+    }
+}
+
 /// Cohesive per-tab UI state for one launcher page instance.
 pub(super) struct LauncherPageState {
     pub input: Option<Entity<TextInput>>,
     pub pickers: Option<Entity<SessionPickers>>,
     pub picker_open: bool,
+    /// The Agent one install away whose install the open session menu shows
+    /// (its greyed mark was chosen); the Agent in use stays.
+    pub install_preview: Option<&'static str>,
     pub row_focus: HashMap<&'static str, FocusHandle>,
     pub heading_focus: FocusHandle,
     pub launch_error: Option<String>,
@@ -391,10 +416,7 @@ pub(super) struct LauncherPageState {
     pub attachments: Vec<StagedAttachment>,
     pub next_attachment_id: u64,
     pub scroll: ScrollHandle,
-    /// Target Machine for this blank launcher tab (`MachineId::Local` or
-    /// `MachineId::Cloud(project_id)`), updated in place without rebuilding the
-    /// tab or its `TextInput`.
-    pub draft_machine: crate::workspace::machine::MachineId,
+    pub target: DraftTarget,
     /// Whether the computer/folder place menu above the prompt is open.
     pub place_menu_open: bool,
     /// Measured screen bounds of the place trigger so its menu hangs flush-left
@@ -402,10 +424,8 @@ pub(super) struct LauncherPageState {
     pub place_trigger_bounds: Rc<Cell<Bounds<Pixels>>>,
     /// Focus target for the open place menu (Escape dismissal).
     pub place_menu_focus: FocusHandle,
-    /// Scroll state of the place menu's computer/folder tree list.
+    /// Scroll state of the place menu's computer/folder list.
     pub place_menu_scroll: ScrollHandle,
-    /// Local folders currently expanded in this tab's place picker tree.
-    pub place_expanded: HashSet<PathBuf>,
     /// Whether the ADE Cloud livery tray's collaborating-members popover is open.
     pub members_popover_open: bool,
     /// Measured screen bounds of the tray's collaborating-members pill.
@@ -425,6 +445,7 @@ impl LauncherPageState {
             input: None,
             pickers: None,
             picker_open: false,
+            install_preview: None,
             row_focus: HashMap::new(),
             heading_focus,
             launch_error: None,
@@ -432,12 +453,11 @@ impl LauncherPageState {
             attachments: Vec::new(),
             next_attachment_id: 1,
             scroll: ScrollHandle::new(),
-            draft_machine: crate::workspace::machine::MachineId::Local,
+            target: DraftTarget::Local,
             place_menu_open: false,
             place_trigger_bounds: Rc::new(Cell::new(Bounds::default())),
             place_menu_focus,
             place_menu_scroll: ScrollHandle::new(),
-            place_expanded: HashSet::new(),
             members_popover_open: false,
             members_trigger_bounds: Rc::new(Cell::new(Bounds::default())),
             last_members: Vec::new(),
@@ -473,174 +493,5 @@ impl LauncherPageState {
 }
 
 #[cfg(test)]
-mod unit_tests {
-    use super::*;
-    use crate::agent::contract::runtime::Runtime;
-
-    fn inst(runtime: Runtime, id: &'static str, label: &str) -> Installation {
-        Installation {
-            runtime,
-            id,
-            label: label.into(),
-            executable: PathBuf::from(format!("/fixture/{id}")),
-            chat: true,
-        }
-    }
-
-    #[test]
-    fn remembered_agent_does_not_flash_fallback_while_scanning() {
-        let mut selection = AgentSelection::default();
-        selection
-            .sync_preferences(&AgentRoutingPreferences::default().select_runtime(Some("codex")));
-
-        let claude = inst(Runtime::from_static("claude"), "claude", "Claude Code");
-        let codex = inst(Runtime::from_static("codex"), "codex", "Codex");
-        let built_in = inst(
-            Runtime::PUPPYONE,
-            agents::BUILT_IN_AGENT_ID,
-            agents::BUILT_IN_AGENT_LABEL,
-        );
-
-        // Partial scan: only Claude & Built-in discovered so far — stay on Codex.
-        let while_scanning = selection
-            .resolve_active(&[claude.clone(), built_in.clone()], &[], true, false)
-            .unwrap();
-        assert_eq!(while_scanning.id, "codex");
-
-        // Complete scan with Codex found — resolves to detected Codex with zero jump.
-        let settled = selection
-            .resolve_active(
-                &[claude.clone(), codex, built_in.clone()],
-                &[],
-                false,
-                false,
-            )
-            .unwrap();
-        assert_eq!(settled.id, "codex");
-
-        // Complete scan where Codex is uninstalled — falls back cleanly to Claude.
-        let uninstalled = selection
-            .resolve_active(&[claude, built_in], &[], false, false)
-            .unwrap();
-        assert_eq!(uninstalled.id, "claude");
-    }
-
-    #[test]
-    fn explicit_choice_before_store_load_survives_hydration_and_normalizes_opencode() {
-        let mut selection = AgentSelection::default();
-        let runtime = selection.select_explicit("opencode", false);
-        assert_eq!(runtime, "opencode-native");
-
-        // Late preferences load with old "codex" must not clobber explicit pick.
-        assert!(
-            !selection.sync_preferences(
-                &AgentRoutingPreferences::default().select_runtime(Some("codex"))
-            )
-        );
-        assert_eq!(selection.desired_runtime_id(), Some("opencode-native"));
-        assert_eq!(
-            selection.take_pending_persist().as_deref(),
-            Some("opencode-native")
-        );
-
-        let opencode = inst(Runtime::from_static("opencode"), "opencode", "OpenCode");
-        let codex = inst(Runtime::from_static("codex"), "codex", "Codex");
-        let resolved = selection
-            .resolve_active(&[codex, opencode], &[], false, false)
-            .unwrap();
-        assert_eq!(resolved.id, "opencode");
-    }
-
-    #[test]
-    fn hidden_remembered_agent_falls_back_even_while_scanning() {
-        let mut selection = AgentSelection::default();
-        selection
-            .sync_preferences(&AgentRoutingPreferences::default().select_runtime(Some("codex")));
-        let claude = inst(Runtime::from_static("claude"), "claude", "Claude Code");
-        let resolved = selection
-            .resolve_active(&[claude], &["codex".into()], true, false)
-            .unwrap();
-        assert_eq!(resolved.id, "claude");
-    }
-
-    #[test]
-    fn resolve_runtime_controls_uses_route_or_defaults_and_resets_incompatible_effort_on_model_switch()
-     {
-        use crate::agent::contract::dto::{Capabilities, Mode};
-
-        let inspection = RuntimeInspection {
-            selected_runtime_id: Some("codex".into()),
-            capabilities: Some(Capabilities {
-                model_selection: true,
-                mode_selection: true,
-                ..Default::default()
-            }),
-            models: vec![
-                Model {
-                    id: "gpt-5.4".into(),
-                    model: "gpt-5.4".into(),
-                    display_name: "GPT-5.4".into(),
-                    description: String::new(),
-                    is_default: true,
-                    provider_id: Some("openai".into()),
-                    variants: Some(vec!["low".into(), "medium".into(), "high".into()]),
-                    default_variant: Some("medium".into()),
-                    ..Default::default()
-                },
-                Model {
-                    id: "o3".into(),
-                    model: "o3".into(),
-                    display_name: "o3".into(),
-                    description: String::new(),
-                    is_default: false,
-                    provider_id: Some("openai".into()),
-                    variants: Some(vec!["high".into(), "xhigh".into()]),
-                    default_variant: Some("xhigh".into()),
-                    ..Default::default()
-                },
-            ],
-            modes: Some(vec![
-                Mode {
-                    id: "agent".into(),
-                    display_name: "Agent".into(),
-                    description: String::new(),
-                    is_default: true,
-                },
-                Mode {
-                    id: "plan".into(),
-                    display_name: "Plan".into(),
-                    description: String::new(),
-                    is_default: false,
-                },
-            ]),
-            ..Default::default()
-        };
-
-        // Defaults resolve cleanly when no route is saved yet.
-        let defaults = resolve_runtime_controls(&inspection, &AgentRoutePreference::default());
-        assert_eq!(defaults.len(), 3);
-        assert_eq!(defaults[0].value.as_deref(), Some("gpt-5.4"));
-        assert_eq!(defaults[1].value.as_deref(), Some("medium"));
-        assert_eq!(defaults[2].value.as_deref(), Some("agent"));
-
-        // Switching to a model that does not offer "low" resets effort to its default_variant ("xhigh").
-        let current = AgentRoutePreference {
-            model_id: Some("gpt-5.4".into()),
-            effort: Some("low".into()),
-            mode: Some("plan".into()),
-            ..Default::default()
-        };
-        let patch =
-            route_patch_for_control(&inspection, &current, AgentSessionControlId::Model, "o3");
-        let next = current.merged(&patch);
-        assert_eq!(next.model_id.as_deref(), Some("o3"));
-        assert_eq!(next.provider_id.as_deref(), Some("openai"));
-        assert_eq!(next.effort.as_deref(), Some("xhigh"));
-        assert_eq!(next.mode.as_deref(), Some("plan"));
-
-        let updated = resolve_runtime_controls(&inspection, &next);
-        assert_eq!(updated[0].value.as_deref(), Some("o3"));
-        assert_eq!(updated[1].value.as_deref(), Some("xhigh"));
-        assert_eq!(updated[2].value.as_deref(), Some("plan"));
-    }
-}
+#[path = "../../../../../tests/regression/workbench/unit/po_app/app/agent_bench/state.rs"]
+mod unit_tests;

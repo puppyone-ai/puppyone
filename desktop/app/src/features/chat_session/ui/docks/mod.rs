@@ -7,6 +7,7 @@ use crate::agent::contract::dto::{Approval, Question};
 use crate::agent::contract::session_port::AgentControllerState;
 use crate::features::chat_session::domain::session_controls::QuestionResolution;
 use crate::features::chat_session::domain::view_model::AgentChatViewModel;
+use crate::theme::visuals;
 use std::collections::HashMap;
 
 mod approval;
@@ -70,10 +71,10 @@ pub struct DocksView {
     question_inputs: HashMap<String, Entity<TextInput>>,
 }
 
-impl Default for DocksView {
-    fn default() -> Self {
+impl DocksView {
+    pub(crate) fn new(column: f32) -> Self {
         Self {
-            column: super::CHAT_COLUMN_MAX,
+            column,
             data: DocksInput::default(),
             approval_scroll: ScrollHandle::new(),
             question_scroll: ScrollHandle::new(),
@@ -81,9 +82,7 @@ impl Default for DocksView {
             question_inputs: HashMap::new(),
         }
     }
-}
 
-impl DocksView {
     pub(crate) fn set_column(&mut self, width: f32, cx: &mut Context<Self>) {
         self.column = width;
         cx.notify();
@@ -131,9 +130,9 @@ impl DocksView {
             .overflow_y_scroll()
             .track_scroll(scroll)
             .flex_shrink_0()
-            .px(px(14.))
-            .py(px(12.))
-            .rounded(px(12.))
+            .px(px(visuals::components().composer.prompt_padding))
+            .py(px(visuals::spacing().section))
+            .rounded(px(visuals::corners().dialog))
             .border_1()
             .border_color(a.blocking_border)
             .bg(a.blocking_surface)
@@ -157,11 +156,11 @@ impl Render for DocksView {
             .map(|question| self.render_question_dock(question, data.questions, window, cx));
         v_flex()
             .w_full()
-            .gap(px(8.))
+            .gap(px(visuals::spacing().normal))
             .children(approval)
             .children(question)
     }
 }
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../../../tests/regression/chat/component/po_app/ui/docks/tests.rs"]
 mod component_tests;

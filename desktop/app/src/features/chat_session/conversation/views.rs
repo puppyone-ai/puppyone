@@ -83,14 +83,21 @@ impl UnifiedChatConversation {
             && sync.active
             && sync.can_approve_in_chat
         {
-            let run_in_slack = sync.synced
-                || self
-                    .chat_sync_provider
-                    .as_ref()
-                    .zip(session.session_id.as_deref())
-                    .is_some_and(|(provider, sid)| {
-                        provider(sid, cx).1.contains_key(&approval.turn_id)
-                    });
+            let run_in_slack = self
+                .chat_sync_provider
+                .as_ref()
+                .zip(session.session_id.as_deref())
+                .is_some_and(|(provider, sid)| {
+                    let origins = provider(sid, cx).1;
+                    origins.contains_key(&approval.turn_id)
+                        || agent.projection.messages.iter().any(|message| {
+                            message.turn_id.as_ref() == Some(&approval.turn_id)
+                                && message
+                                    .submission_id
+                                    .as_ref()
+                                    .is_some_and(|id| origins.contains_key(id))
+                        })
+                });
             docks.can_approve_in_slack = run_in_slack;
         }
         self.docks.update(cx, |d, cx| d.set_input(docks, cx));
@@ -115,6 +122,19 @@ impl UnifiedChatConversation {
         let caps = &snapshot.capabilities;
         let mut composer = ComposerInput::of(agent, view, |id| self.session.reference_preview(id));
         let teammate = snapshot.is_teammate_readonly();
+        if self.creative {
+            composer.hide_placeholder = true;
+        } else if !view.running && !view.read_only && !teammate {
+            use crate::agent::contract::session_port::MachineKind;
+            if let Some(prompt) = &self.place_prompt {
+                composer.placeholder = prompt.clone();
+            } else if caps.machine_kind == MachineKind::Local
+                && let Some(root) = self.session.workspace_root()
+                && let Some(text) = super::super::local_prompt(std::path::Path::new(&root))
+            {
+                composer.placeholder = text;
+            }
+        }
         let can_choose_visibility = snapshot.session_id.is_none()
             && snapshot.is_empty_conversation()
             && !snapshot.submitting;
@@ -169,6 +189,18 @@ impl UnifiedChatConversation {
             (&self.chat_sync_provider, chat.session.session_id.as_deref())
         {
             transcript.chat_run_origins = provider(sid, cx).1;
+            // Host assigns the submission ID; recorded Agent turns have a
+            // distinct turn ID. Resolve the alias only inside this session.
+            for message in &chat.agent.projection.messages {
+                if let (Some(turn), Some(submission)) = (&message.turn_id, &message.submission_id)
+                    && let Some(origin) = transcript.chat_run_origins.get(submission).cloned()
+                {
+                    transcript
+                        .chat_run_origins
+                        .entry(turn.clone())
+                        .or_insert(origin);
+                }
+            }
         }
         self.transcript
             .update(cx, |t, cx| t.set_input(transcript, cx));

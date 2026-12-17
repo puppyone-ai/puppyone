@@ -8,12 +8,89 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rust_paths  # noqa: E402
+import style_ownership  # noqa: E402
 import source_view  # noqa: E402
 
 # The rules name files in the one logical src/ tree; see source_view.py.
 real_root = Path(__file__).resolve().parents[1]
 root = source_view.view(real_root)
 errors = []
+
+# Guard migrated design choices without classifying layout bounds, animation
+# timing, minimum hit areas or viewport math as author-facing style values.
+def check_style_ownership():
+    app = real_root / "desktop/app/src"
+    chat = app / "features/chat_session/ui"
+    for folder in (app, real_root / "desktop/ui/src"):
+        for path in folder.rglob("*.rs"):
+            source = path.read_text(encoding="utf-8")
+            rel = path.relative_to(real_root).as_posix()
+            errors.extend(style_ownership.violations(rel, source))
+    # Keep the guard narrower than a ban on numbers. Real viewport
+    # constraints, interaction targets and animation math stay in the host.
+    visual_literal = re.compile(
+        r"\.(?:rounded|gap(?:_[xy])?|[pm][trblxy]?|text_size|line_height)"
+        r"\s*\(\s*px\s*\(\s*[+-]?\s*\d"
+        r"|\.(?:gap|[pm][trblxy]?)_[1-9]\d*\s*\("
+        r"|\brgba?\s*\(\s*0x"
+    )
+    for folder in (chat, app / "app/agent_sidebar", app / "app/agent_bench",
+                   app / "features/agent_bench", app / "app/right_sidebar",
+                   app / "features/cloud/screen/ui", app / "features/terminal"):
+        paths = sorted(folder.rglob("*.rs"))
+        if not paths:
+            errors.append(f"{folder.relative_to(real_root)}: missing style ownership scope")
+        for path in paths:
+            text = path.read_text(encoding="utf-8")
+            code = re.sub(r"//[^\n]*", "", text)
+            for found in visual_literal.finditer(code):
+                line = code.count("\n", 0, found.start()) + 1
+                errors.append(f"{path.relative_to(real_root)}:{line}: declare visual defaults in styles/default")
+    # Icon sizes, strokes and colour weights in the two composers and sidebar.
+    # Keep pointer geometry, animation math and the rest of the app out of this rule.
+    paint = re.compile(
+        r"\.(?:with_size|size)\s*\(\s*px\s*\(\s*\d"
+        r"|\.stroke\s*\(\s*\d"
+        r"|\b(?:alpha|mix)\s*\([^;{}]*?,\s*\d+\.\d*\s*[,)]"
+        r"|\b0x[0-9a-fA-F]{6,8}\b"
+    )
+    for path in (*sorted((app / "app/agent_sidebar").rglob("*.rs")),
+                 app / "app/agent_bench/attachments.rs", chat / "composer/attachments.rs"):
+        code = rust_paths.strip(path.read_text(encoding="utf-8"))
+        for found in paint.finditer(code):
+            line = code.count("\n", 0, found.start()) + 1
+            errors.append(f"{path.relative_to(real_root)}:{line}: read the active Rust style for icons and tints")
+    for path in (app / "features/ui_templates").rglob("*.rs"):
+        if re.search(r"\bclassic(?:_grid)?\s*\(", path.read_text(encoding="utf-8")):
+            errors.append(f"{path.relative_to(real_root)}: inherit the compiled Default")
+    literal = r"\.(?:rounded|p[trblxy]?|gap)\s*\(\s*px\s*\(\s*\d|\.border_[124]\("
+    for path, start, end in [
+        (chat / "transcript/user_message.rs", "let bubble = v_flex()", ".bg(if is_teammate"),
+        (chat / "pickers/session_menu.rs", "pub fn composer_prompt(", "pub fn composer_action_well("),
+        (app / "app/right_sidebar/context_drawer/header.rs", 'id("inspector-drawer-header")', ".child(computer_chip)"),
+        (app / "app/right_sidebar/files_browser/views.rs", 'id("ade-files-toolbar")', ".items_center()"),
+    ]:
+        text = path.read_text(encoding="utf-8")
+        if start not in text or end not in text.split(start, 1)[-1]:
+            errors.append(f"{path.relative_to(real_root)}: review the style ownership guard after moving the view")
+        elif re.search(literal, text.split(start, 1)[1].split(end, 1)[0]):
+            errors.append(f"{path.relative_to(real_root)}: declare frame defaults in styles/default")
+    terminal = app / "features/terminal"
+    for path in (terminal / "model.rs", terminal / "view/input.rs", terminal / "view/mod.rs"):
+        if re.search(r"\bPAD_(LEFT|TOP|RIGHT|BOTTOM)\b", path.read_text(encoding="utf-8")):
+            errors.append(f"{path.relative_to(real_root)}: measure inside the terminal template frame")
+    theme = (real_root / "desktop/ui/src/theme.rs").read_text(encoding="utf-8")
+    for name in ("machine_mark", "computer_mark_body", "sidebar_machine_ink", "location_ink",
+                 "sidebar_nav_overlay", "sidebar_card_minimap_fill", "space_mark_letter"):
+        body = re.search(rf"\bfn {name}\b.*?\n\}}", theme, re.S)
+        if not body or re.search(r"\b(?:0x[\da-fA-F]{6,8}|0\.\d+)\b", rust_paths.strip(body[0])):
+            errors.append(f"desktop/ui/src/theme.rs: resolve {name} from the active Rust style")
+    for key in ("sidebar_divider", "shell_divider", "scrollbar_thumb", "scrollbar_thumb_hover"):
+        if re.search(rf"\b{key}\s*[:=]\s*(?:alpha|mix)\(", theme):
+            errors.append(f"desktop/ui/src/theme.rs: resolve {key} before projecting the palette")
+
+
+check_style_ownership()
 # Window::draw returns an explicit frame-arena cleanup token. Discarding it
 # retains the rendered element tree, invalidating teardown tests and excluding
 # cleanup from frame benchmarks. The production event loop clears this token.
@@ -126,16 +203,17 @@ for path in (root / 'src/workspace/cloud').rglob('*.rs'):
 # The retired Markdown prototype must not come back.
 if (root / "src/native_editor").exists():
     errors.append("src/native_editor: retired prototype editor remains")
-for folder in [root / "src", root / "native-editor-probe/src"]:
-    for path in folder.rglob("*.rs"):
-        if re.search(r"\b(?:egui|eframe|wgpu)\s*::", path.read_text(encoding="utf-8")):
-            errors.append(f"{path.relative_to(root)}: retired UI framework import")
-for manifest in [root / "Cargo.toml", root / "native-editor-probe/Cargo.toml"]:
-    if "gpui-kit-markdown-editor" in manifest.read_text(encoding="utf-8"):
+for path in (root / "src").rglob("*.rs"):
+    if re.search(r"\b(?:egui|eframe|wgpu)\s*::", path.read_text(encoding="utf-8")):
+        errors.append(f"{path.relative_to(root)}: retired UI framework import")
+for manifest in [root / "Cargo.toml", *sorted((root / 'crates').glob('*/Cargo.toml'))]:
+    text = manifest.read_text(encoding="utf-8")
+    if "gpui-kit-markdown-editor" in text:
         errors.append(f"{manifest.relative_to(root)}: independent editor dependency is excluded")
-    if not re.search(r'^gpui-kit\s*=.*=0\.8\.0', manifest.read_text(encoding="utf-8"), re.M):
+    kit = re.findall(r'^gpui-kit\s*=([^\n]+)', text, re.M)
+    if (manifest == root / 'Cargo.toml' and not kit) or any('"=0.8.0"' not in dep for dep in kit):
         errors.append(f"{manifest.relative_to(root)}: public Kit dependency must stay pinned")
-    if re.search(r"^(?:egui|eframe|egui_extras|wgpu)\s*=", manifest.read_text(encoding="utf-8"), re.M):
+    if re.search(r"^(?:egui|eframe|egui_extras|wgpu)\s*=", text, re.M):
         errors.append(f"{manifest.relative_to(root)}: retired UI framework dependency")
 for path in (root / 'src/platform').rglob('*.rs'):
     if re.search(r'\b(?:gpui|wry|egui)\s*::|crate::features', path.read_text(encoding="utf-8")):
@@ -446,7 +524,8 @@ for path in (root / 'src').rglob('*.rs'):
     if fixture(path):
         continue
     rel = path.relative_to(root).as_posix()
-    lines = path.read_text(encoding="utf-8").split('#[cfg(test)]')[0].splitlines()
+    source = path.read_text(encoding="utf-8")
+    lines = rust_paths.cut_tests(source, keep_lines=True).splitlines()
     for idx, line in enumerate(lines):
         if '.on_hover(' in line and not line.lstrip().startswith('//'):
             window = "\n".join(lines[max(0, idx - 3):idx + 1])
@@ -467,18 +546,6 @@ for path in (root / 'src').rglob('*.rs'):
             errors.append(
                 f'{rel}:{idx + 1}: anonymous boolean-tuple Rc<Cell<...>> — '
                 'use a named state struct (e.g. TopChromeState)'
-            )
-        if (
-            rel.startswith('src/app/right_sidebar/')
-            and not line.lstrip().startswith('//')
-            and (
-                re.search(r'\.(?:text_size|line_height)\s*\(\s*px\s*\(\s*\d', line)
-                or re.search(r'\.text_(?:xs|sm|base|lg|xl|2xl|3xl)\s*\(\s*\)', line)
-            )
-        ):
-            errors.append(
-                f'{rel}:{idx + 1}: hardcoded typography literal in right_sidebar — '
-                'use theme::ty() roles instead'
             )
         if (
             (
@@ -542,11 +609,14 @@ def declared_in(text):
 for crate in source_view.crate_dirs(real_root):
     src = crate / 'src'
     crate_root = src / 'main.rs' if (src / 'main.rs').is_file() else src / 'lib.rs'
-    text = re.sub(r'//[^\n]*', '', crate_root.read_text(encoding="utf-8"))
+    # A desktop crate may expose both a binary and a library. Inspect the
+    # declarations and external mounts in both standard Cargo roots.
+    roots = [src / file for file in ('main.rs', 'lib.rs') if (src / file).is_file()]
+    text = re.sub(r'//[^\n]*', '', '\n'.join(path.read_text(encoding="utf-8") for path in roots))
     declared = declared_in(text)
     for entry in sorted(src.iterdir()):
         name = entry.stem if entry.suffix == '.rs' else entry.name
-        if entry != crate_root and (entry.suffix == '.rs' or entry.is_dir()) and name not in declared:
+        if entry not in roots and (entry.suffix == '.rs' or entry.is_dir()) and name not in declared:
             errors.append(f'{entry.relative_to(real_root)}: declared by no crate root')
     for folder, body in inline_modules(text):
         if not (src / folder).is_dir():
@@ -556,6 +626,13 @@ for crate in source_view.crate_dirs(real_root):
             if (entry.suffix == '.rs' or entry.is_dir()) and (entry.stem if entry.suffix == '.rs' else entry.name) not in children:
                 errors.append(f'{entry.relative_to(real_root)}: not declared by {crate_root.relative_to(real_root)}')
     for target in re.findall(r'#\[path\s*=\s*"([^"]*)"\]', text):
+        # External test modules must be gated and belong to this crate.
+        package = source_view.crate_name(crate).replace('-', '_')
+        if (re.fullmatch(r'\.\./\.\./\.\./tests/(regression|performance)/[\w-]+/[a-z]+/'
+                         + re.escape(package) + r'/[\w./-]+\.rs', target)
+                and (src / target).resolve().is_relative_to(real_root / 'tests')
+                and re.search(r'#\[cfg\(test\)\]\s*#\[path\s*=\s*"' + re.escape(target) + r'"\]', text)):
+            continue
         if target.startswith('..') and not target.endswith('file-bench/src/bench.rs'):
             errors.append(f'{crate_root.relative_to(real_root)}: mounts {target} from another crate')
 # Unified Chat Session anti-regression guard: retired duplicate Chat UI,

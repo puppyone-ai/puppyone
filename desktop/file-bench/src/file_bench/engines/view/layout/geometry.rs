@@ -423,7 +423,7 @@ impl DocLayout {
 
 impl DocLayout {
     /// Character and block geometry relative to the editor's top-left, in
-    /// the shape of tools/probe-editor.mjs output (`chars`, `lines`), for
+    /// the historical Chromium geometry format (`chars`, `lines`), for
     /// numeric comparison with the product.
     #[cfg(feature = "dev-capture")]
     pub fn dump(&self) -> serde_json::Value {

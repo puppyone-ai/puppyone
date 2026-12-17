@@ -10,6 +10,7 @@
 # mobile/bridge (po-mobile) is the phone apps' orchestration over core;
 # mobile/bindgen writes its Swift / Kotlin bindings.
 members = ["core/*", "desktop/*", "host/*", "mobile/bridge", "mobile/bindgen"]
+exclude = ["vendor/puppyone-stream"]
 # Plain `cargo run` / `cargo build` mean the app; CI and tools/verify.py
 # pass `--workspace` to test, lint and check every crate.
 default-members = ["desktop/app"]
@@ -51,3 +52,11 @@ gpui-base = { path = "vendor/gpui-base" }
 russh = { path = "vendor/russh" }
 # OSC 8 hyperlinks and row places; see vendor/vt100/PUPPYONE_PATCH.md.
 vt100 = { path = "vendor/vt100" }
+
+# Rust metadata must survive in the developer runtime. The signed main
+# executable retains the normal release LTO and symbol stripping settings.
+[profile.native-sdk]
+inherits = "release"
+lto = false
+strip = false
+codegen-units = 16

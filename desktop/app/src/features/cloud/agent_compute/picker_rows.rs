@@ -32,14 +32,23 @@ pub fn cloud_visible_installations(
         return list;
     }
     list.extend(
-        cloud_agents()
+        store
+            .project(project_id)
+            .map(|p| p.cloud_cli_ids())
+            .unwrap_or_else(cloud_agents)
             .iter()
-            .filter_map(|agent| cloud_agent_installation(agent)),
+            .filter_map(|agent| {
+                let mut inst = cloud_agent_installation(agent)?;
+                if let Some(project) = store.project(project_id) {
+                    inst.label = project.cli_label(agent);
+                }
+                Some(inst)
+            }),
     );
     list
 }
 
-/// Active installation for a Cloud Computer's composer (`Puppyone Agent` by
+/// Active installation for a Cloud Computer's composer (`PuppyOne Agent` by
 /// default, or the chosen CLI).
 pub fn cloud_active_installation(store: &ComputerAgentStore, project_id: &str) -> Installation {
     store
@@ -128,6 +137,8 @@ pub fn cloud_pinned_session_menu(
         on_control,
         disabled,
         notice,
+        installable: Vec::new(),
+        footnote: None,
     }
 }
 
@@ -167,6 +178,7 @@ pub fn cloud_session_menu(
             available: true,
             focus: row_focus(inst.id, cx),
             attention: false,
+            note: None,
         })
         .collect();
 
@@ -182,7 +194,14 @@ pub fn cloud_session_menu(
     let store_for_agent = store_entity.clone();
     let project_for_agent = project_id.clone();
     let on_agent: session_menu::ChooseAgent = Rc::new(move |id, _, cx| {
-        let agent = cloud_agent(&id);
+        let agent = if super::is_built_in_agent(&id) {
+            None
+        } else {
+            let Some(agent) = cloud_agent(&id) else {
+                return;
+            };
+            Some(agent)
+        };
         store_for_agent.update(cx, |s, cx| s.select_agent(&project_for_agent, agent, cx));
     });
 
@@ -204,6 +223,8 @@ pub fn cloud_session_menu(
         on_control,
         disabled,
         notice,
+        installable: Vec::new(),
+        footnote: None,
     }
 }
 
@@ -223,7 +244,7 @@ pub(super) fn build_cloud_menu_notice(
     cx: &App,
 ) -> Option<SessionMenuNotice> {
     let Some(agent) = selected else {
-        // Hosted Puppyone Agent: billed to PuppyOne credits, nothing to set up.
+        // Hosted PuppyOne Agent: billed to PuppyOne credits, nothing to set up.
         return Some(SessionMenuNotice {
             heading: Some(t("cloud.agentCompute.billing.hosted").into()),
             selector: "cloud-hosted-notice",
@@ -257,13 +278,19 @@ pub(super) fn build_cloud_menu_notice(
         let agent_for_action = agent.to_owned();
         return Some(SessionMenuNotice {
             heading,
-            setup: Some(SessionMenuSetup {
-                title: tf("cloud.agentCompute.setup.firstUseTitle", &args()).into(),
-                body: tf("cloud.computer.setup.body", &args()).into(),
-                action_label: tf("cloud.agentCompute.signIn", &args()).into(),
-                on_action: Rc::new(move |_, cx| {
-                    store.update(cx, |s, cx| s.request_sign_in(&pid, &agent_for_action, cx));
-                }),
+            setup: Some({
+                let setup = SessionMenuSetup::new(
+                    tf("cloud.agentCompute.setup.firstUseTitle", &args()),
+                    tf("cloud.computer.setup.body", &args()),
+                    tf("cloud.agentCompute.signIn", &args()),
+                    Rc::new(move |_, cx| {
+                        store.update(cx, |s, cx| s.request_sign_in(&pid, &agent_for_action, cx));
+                    }),
+                );
+                match crate::ui::agent_brand_mark::AgentMark::from_icon_key(agent) {
+                    Some(_) => setup.mark(agent, false),
+                    None => setup,
+                }
             }),
             selector: "cloud-computer-sign-in",
             ..Default::default()

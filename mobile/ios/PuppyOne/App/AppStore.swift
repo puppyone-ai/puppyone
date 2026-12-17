@@ -24,6 +24,11 @@ final class AppStore: BackendSink {
     @ObservationIgnored let directory: ChatDirectory
 
     @ObservationIgnored var open: [String: any ChatHandle] = [:]
+    @ObservationIgnored var retiring = Set<String>()
+    @ObservationIgnored var pushToken: String?
+    @ObservationIgnored var pushRevision = 0
+    @ObservationIgnored var pushReady = false
+    @ObservationIgnored var signingOut = false
     @ObservationIgnored var snapshotGate = SnapshotGate()
     @ObservationIgnored var reads = SingleFlight<String>()
     @ObservationIgnored private var readWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
@@ -117,6 +122,7 @@ final class AppStore: BackendSink {
     // MARK: Chats
 
     func openChat(_ id: String) {
+        retiring.remove(id)
         guard open[id] == nil, let ch = directory.chat(id) else { return }
         do {
             open[id] = try backend.chats.openChat(chat: ch) { [weak self] in
@@ -144,7 +150,11 @@ final class AppStore: BackendSink {
     func closeChat(_ id: String) {
         guard let live = open[id] else { return }
         let st = directory.chat(id)?.st
-        guard st != .working && st != .approval else { return }
+        guard st != .working && st != .approval else {
+            retiring.insert(id)
+            return
+        }
+        retiring.remove(id)
         chatCoalescer.cancel(id)
         reads.dropPending(id)
         snapshotGate.invalidate(for: id)
@@ -195,12 +205,14 @@ final class AppStore: BackendSink {
             ChatSignpost.measureChatApply {
                 ch.apply(snap, computerName: compName)
             }
-            if was == .working && ch.st == .done {
-                Notifications.notifyDone(ch, enabled: preferences.notifyFinish)
+            if was == .working && ch.st == .done && ch.error == nil {
+                Notifications.notifyDone(ch, enabled: preferences.notifyFinish && !pushReady)
+                if syncsRemoteHistory { backend.directory.loadSessions(computerId: ch.c) }
             }
-            if was != .approval && ch.st == .approval {
-                Notifications.notifyNeedsYou(ch, enabled: preferences.notifyNeedsMe)
+            if ch.st == .approval && (was != .approval || before.requestId != ch.approvalId) {
+                Notifications.notifyNeedsYou(ch, enabled: preferences.notifyNeedsMe && !pushReady)
             }
+            if ch.st == .done && retiring.contains(id) { closeChat(id) }
             if before != ch.activityDigest {
                 recomputePresence()
                 LiveActivities.sync(self)
@@ -239,22 +251,24 @@ final class AppStore: BackendSink {
         return id
     }
 
-    func send(_ chatId: String, text: String, attachments: [String] = []) {
-        if let ch = directory.chat(chatId) {
-            if ch.turns.isEmpty || ch.t == "New chat" {
-                ch.t = String(text.prefix(40))
-            }
-            ch.updated = .now
-            ch.tm = Chat.compactTime(.now)
-        }
+    /// True means accepted locally, not delivered to the Host.
+    @discardableResult
+    func send(_ chatId: String, text: String, attachments: [String] = []) -> Bool {
+        guard signedIn, !signingOut, let ch = directory.chat(chatId), !ch.teammate,
+              let computer = directory.computer(ch.c), computer.canSend(in: ch.f) else { return false }
         openChat(chatId)
-        guard let live = open[chatId] ?? backend.chats.existingChatHandle(chatId) else { return }
+        guard let live = open[chatId] ?? backend.chats.existingChatHandle(chatId) else { return false }
         do {
             try live.send(text: text, attachments: attachments)
         } catch {
-            directory.chat(chatId)?.error = error.localizedDescription
+            ch.error = (error as? MobileError)?.text ?? error.localizedDescription
+            return false
         }
+        if ch.st == .draft || ch.t == "New chat" { ch.t = String(text.prefix(40)) }
+        ch.updated = .now
+        ch.tm = Chat.compactTime(.now)
         refreshChat(chatId)
+        return true
     }
 
     func stop(_ chatId: String) {
@@ -268,9 +282,10 @@ final class AppStore: BackendSink {
         } ?? false
     }
 
-    func decide(_ chatId: String, _ d: Decision) {
+    func decide(_ chatId: String, _ d: Decision, requestId: String? = nil) {
         guard let live = open[chatId] ?? backend.chats.existingChatHandle(chatId),
-              let req = directory.chat(chatId)?.approvalId else {
+              let req = directory.chat(chatId)?.approvalId,
+              requestId == req || (requestId == nil && !syncsRemoteHistory) else {
             return
         }
         live.approve(requestId: req, decision: d)
@@ -295,6 +310,10 @@ final class AppStore: BackendSink {
 
     func setAgent(_ id: String, _ agent: AgentKind, model: String?, effort: String? = nil) {
         guard let ch = directory.chat(id) else { return }
+        if syncsRemoteHistory {
+            guard let selection = open[id] as? any ChatSelection,
+                  selection.choose(cliId: agent == .puppy ? nil : agent.rawValue, model: model, effort: effort) else { return }
+        }
         ch.a = agent.rawValue
         ch.model = model
         ch.effort = effort
@@ -317,16 +336,22 @@ final class AppStore: BackendSink {
             let local = email.split(separator: "@").first.map(String.init) ?? email
             user = UserInfo(name: local.prefix(1).uppercased() + local.dropFirst(), email: email)
         }
+        if signedIn && !wasIn { Task { await registerPush() } }
         guard !signedIn && wasIn && a.state != .restoring else { return }
+        resetPush()
         chatCoalescer.cancelAll()
         reads.dropAllPending()
         snapshotGate.invalidateAll()
         open.values.forEach { $0.leave() }
         open = [:]
+        retiring.removeAll()
         screens.values.forEach { $0.close() }
         screens = [:]
         navigator.reset()
+        preferences.lastComputer = nil
         directory.reset()
+        LiveActivities.sync(self)
+        user = UserInfo(name: "", email: "")
         filesState = [:]
         computerAgents = [:]
         copiedDeviceCode = nil
@@ -338,12 +363,15 @@ final class AppStore: BackendSink {
 
     func backendDidUpdateComputers(_ next: [Computer], spaces: [SpaceInfo], loadState: LoadState) {
         self.loadState = loadState
+        reconcilePlaces(next)
         directory.updateComputers(next, spaces: spaces) { [weak self] id in
             self?.canDecide(id) ?? false
         }
+        restorePlace()
     }
 
     func backendDidUpdateSessions(computerId cid: String, sessions rows: [SessionInfo]) {
+        guard signedIn, directory.computer(cid) != nil else { return }
         directory.mergeSessions(
             computerId: cid,
             rows: rows,
@@ -358,17 +386,12 @@ final class AppStore: BackendSink {
     }
 
     func backendDidChangeChat(_ chatId: String, immediate: Bool) {
-        if immediate {
-            refreshChat(chatId)
-        } else {
-            chatCoalescer.schedule(chatId)
-        }
+        if immediate { refreshChat(chatId) }
+        else { chatCoalescer.schedule(chatId) }
     }
 
     func backendDidUpdateAgents(computerId cid: String, info: ComputerAgentsInfo, copiedCode: String?) {
-        if let copiedCode {
-            copiedDeviceCode = copiedCode
-        }
+        if let copiedCode { copiedDeviceCode = copiedCode }
         computerAgents[cid] = info
     }
 }

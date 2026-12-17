@@ -195,6 +195,46 @@ impl Client {
         matches!(error.status_code(), Some(404 | 405))
     }
 
+    /// Best-effort hint channel. Never carries command text or authorization.
+    pub fn mobile_push(&self, signed_registration: serde_json::Value) -> Result<()> {
+        self.transport.request(ApiRequest {
+            method: Method::PUT,
+            path: "/hosts/mobile-push".into(),
+            query: Vec::new(),
+            body: Some(signed_registration),
+            idempotency_key: None,
+        })?;
+        Ok(())
+    }
+
+    /// A recent-session list cannot rule out a Slack conversation. Use the
+    /// exact lookup before resuming a saved session on the cloud computer.
+    pub fn is_slack_session(&self, project_id: &str, session_id: &str) -> Result<bool> {
+        let value = self.transport.request(ApiRequest {
+            method: Method::GET,
+            path: format!(
+                "/projects/{}/chat-apps/sessions",
+                services::segment(project_id)?
+            ),
+            query: vec![("session_id".into(), session_id.to_owned())],
+            body: None,
+            idempotency_key: None,
+        })?;
+        #[derive(serde::Deserialize)]
+        struct Index {
+            sessions: Vec<Link>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Link {
+            session_id: String,
+            platform: String,
+        }
+        let index: Index = services::decode(value, "chat origins")?;
+        Ok(index.sessions.iter().any(|s| {
+            s.session_id == session_id && s.platform == "slack"
+        }))
+    }
+
     /// Zero-allocation status of the caller's cloud computer in `project_id`.
     pub fn status(&self, project_id: &str) -> Result<Option<PersonalAgentWorkbench>> {
         let path = format!(
@@ -269,6 +309,12 @@ impl Client {
         device_id: &str,
         limit: usize,
     ) -> Result<Vec<HostChatSessionRecord>> {
+        self.host_chat_page(device_id, limit, 0)
+    }
+
+    pub fn host_chat_page(&self, device_id: &str, limit: usize, offset: usize) -> Result<Vec<HostChatSessionRecord>> {
+        let mut query = vec![("limit".into(), limit.to_string())];
+        if offset > 0 { query.push(("offset".into(), offset.to_string())); }
         let path = format!(
             "/hosts/devices/{}/chat-history/sessions",
             services::segment(device_id)?
@@ -276,7 +322,7 @@ impl Client {
         let value = self.transport.request(ApiRequest {
             method: Method::GET,
             path,
-            query: vec![("limit".into(), limit.to_string())],
+            query,
             body: None,
             idempotency_key: None,
         })?;
@@ -293,215 +339,45 @@ impl Client {
         session_id: &str,
         after: u64,
     ) -> Result<HostChatEventsPage> {
-        let path = format!(
-            "/hosts/devices/{}/chat-history/sessions/{}/events",
-            services::segment(device_id)?,
-            services::segment(session_id)?
-        );
-        let value = self.transport.request(ApiRequest {
-            method: Method::GET,
-            path,
-            query: vec![("after".into(), after.to_string())],
-            body: None,
-            idempotency_key: None,
-        })?;
-        services::decode(value, "host chat history events")
+        // The current endpoint returns the entire suffix. Also accept bounded
+        // pages when advertised, but never expose a partial transcript.
+        let mut cursor = after;
+        let mut events = Vec::new();
+        loop {
+            let value = self.transport.request(ApiRequest {
+                method: Method::GET,
+                path: format!(
+                    "/hosts/devices/{}/chat-history/sessions/{}/events",
+                    services::segment(device_id)?,
+                    services::segment(session_id)?
+                ),
+                query: vec![("after".into(), cursor.to_string()), ("limit".into(), "500".into())],
+                body: None,
+                idempotency_key: None,
+            })?;
+            let more = value.get("has_more").and_then(serde_json::Value::as_bool).unwrap_or(false);
+            let mut page: HostChatEventsPage = services::decode(value, "host chat history events")?;
+            if page.session.id != session_id {
+                return Err(Error::Invalid("host chat session"));
+            }
+            let mut last = cursor;
+            for event in &page.events {
+                if event.sequence <= last {
+                    return Err(Error::Invalid("host chat history order"));
+                }
+                last = event.sequence;
+            }
+            events.append(&mut page.events);
+            if !more {
+                page.events = events;
+                return Ok(page);
+            }
+            if last <= cursor { return Err(Error::Invalid("host chat history cursor")); }
+            cursor = last;
+        }
     }
 }
 
 #[cfg(test)]
-mod unit_tests {
-    use super::*;
-    use serde_json::{Value, json};
-    use std::{collections::VecDeque, sync::Mutex};
-
-    struct MockTransport {
-        recorded: Mutex<Vec<ApiRequest>>,
-        responses: Mutex<VecDeque<Result<Value>>>,
-    }
-
-    impl MockTransport {
-        fn new(responses: Vec<Result<Value>>) -> Arc<Self> {
-            Arc::new(Self {
-                recorded: Mutex::new(Vec::new()),
-                responses: Mutex::new(responses.into()),
-            })
-        }
-    }
-
-    impl Transport for MockTransport {
-        fn request(&self, request: ApiRequest) -> Result<Value> {
-            self.recorded.lock().unwrap().push(request);
-            self.responses
-                .lock()
-                .unwrap()
-                .pop_front()
-                .unwrap_or_else(|| Err(Error::Unavailable))
-        }
-    }
-
-    #[test]
-    fn status_and_open_wire_contracts_preserve_host_device_id() {
-        let transport = MockTransport::new(vec![
-            Ok(json!({
-                "personal_agent": {
-                    "id": "wb-alice",
-                    "state": "running",
-                    "profile": "personal_agent",
-                    "workbench_kind": "personal_agent",
-                    "host_workbench_id": "wb-host",
-                    "collaboration_mode": "fly_host_export",
-                    "internet_access": true,
-                    "host_device_id": "dev-42"
-                }
-            })),
-            Ok(json!({
-                "personal_agent": {
-                    "id": "wb-alice",
-                    "state": "running",
-                    "profile": "personal_agent",
-                    "workbench_kind": "personal_agent",
-                    "host_workbench_id": "wb-host",
-                    "collaboration_mode": "fly_host_export",
-                    "internet_access": true,
-                    "host_device_id": "dev-42"
-                }
-            })),
-        ]);
-
-        let client = Client::new(transport.clone());
-
-        let status = client.status("proj-1").unwrap().unwrap();
-        assert!(status.is_running());
-        assert_eq!(status.workbench_kind.as_deref(), Some("personal_agent"));
-        assert!(status.internet_access);
-        assert_eq!(status.host_device_id.as_deref(), Some("dev-42"));
-
-        let opened = client.open("proj-1").unwrap();
-        assert_eq!(opened.id, "wb-alice");
-        assert_eq!(opened.host_device_id.as_deref(), Some("dev-42"));
-
-        let reqs = transport.recorded.lock().unwrap();
-        assert_eq!(reqs.len(), 2);
-        assert_eq!(reqs[0].method, Method::GET);
-        assert_eq!(reqs[0].path, "/projects/proj-1/workbench/personal-agent");
-        assert_eq!(reqs[1].method, Method::POST);
-        assert_eq!(
-            reqs[1].path,
-            "/projects/proj-1/workbench/personal-agent/open"
-        );
-    }
-
-    #[test]
-    fn rejects_path_traversal() {
-        let transport = MockTransport::new(vec![]);
-        let client = Client::new(transport);
-        assert!(matches!(client.status("../etc"), Err(Error::Invalid(_))));
-        assert!(matches!(client.open("../etc"), Err(Error::Invalid(_))));
-        assert!(matches!(client.catalog("../etc"), Err(Error::Invalid(_))));
-    }
-
-    #[test]
-    fn catalog_reads_pinned_cli_entries_and_normalizes_aliases() {
-        let transport = MockTransport::new(vec![Ok(json!({
-            "schema_version": 1,
-            "agents": [
-                {"id": "codex", "name": "Codex", "tier": 1, "auth_methods": ["device_code"]},
-                {"id": "claude", "name": "Claude Code", "tier": 1},
-                {"id": "copilot", "name": "GitHub Copilot", "tier": 2}
-            ]
-        }))]);
-        let client = Client::new(transport.clone());
-        let agents = client.catalog("proj-1").unwrap();
-        assert_eq!(agents.len(), 3);
-        assert_eq!(agents[0].id, "codex");
-        assert_eq!(agents[0].name, "Codex");
-        assert_eq!(agents[0].auth_methods, vec!["device_code"]);
-        let reqs = transport.recorded.lock().unwrap();
-        assert_eq!(reqs.len(), 1);
-        assert_eq!(reqs[0].method, Method::GET);
-        assert_eq!(reqs[0].path, "/projects/proj-1/agent-compute/catalog");
-    }
-
-    #[test]
-    fn list_host_chat_sessions_and_read_events_use_owner_readonly_history_routes() {
-        let transport = MockTransport::new(vec![
-            Ok(json!({
-                "sessions": [{
-                    "id": "sess-1",
-                    "workspace_root": "/workspace",
-                    "provider_id": "codex",
-                    "title": "Fix sleeping history",
-                    "last_state": "completed",
-                    "last_sequence": 4,
-                    "created_at": "2026-12-11T00:00:00Z",
-                    "updated_at": "2026-12-11T00:05:00Z",
-                    "archived_at": null
-                }]
-            })),
-            Ok(json!({
-                "session": {
-                    "id": "sess-1",
-                    "workspace_root": "/workspace",
-                    "provider_id": "codex",
-                    "title": "Fix sleeping history",
-                    "last_state": "completed",
-                    "last_sequence": 4,
-                    "created_at": "2026-12-11T00:00:00Z",
-                    "updated_at": "2026-12-11T00:05:00Z"
-                },
-                "events": [
-                    {
-                        "sequence": 3,
-                        "schema_version": 1,
-                        "kind": "assistant.completed",
-                        "turn_id": "turn-1",
-                        "item_id": "asst-1",
-                        "emitted_at": "2026-12-11T00:04:00Z",
-                        "envelope": {
-                            "type": "assistant.completed",
-                            "turnId": "turn-1",
-                            "payload": {"text": "Done without waking"}
-                        }
-                    }
-                ],
-                "last_sequence": 4
-            })),
-        ]);
-        let client = Client::new(transport.clone());
-
-        let sessions = client.list_host_chat_sessions("dev-1", 25).unwrap();
-        assert_eq!(sessions.len(), 1);
-        assert_eq!(sessions[0].id, "sess-1");
-        assert_eq!(sessions[0].provider_id, "codex");
-        assert_eq!(sessions[0].title.as_deref(), Some("Fix sleeping history"));
-        assert_eq!(sessions[0].last_sequence, 4);
-
-        let page = client.read_host_chat_events("dev-1", "sess-1", 2).unwrap();
-        assert_eq!(page.session.id, "sess-1");
-        assert_eq!(page.last_sequence, 4);
-        assert_eq!(page.events.len(), 1);
-        assert_eq!(page.events[0].sequence, 3);
-        assert_eq!(page.events[0].kind, "assistant.completed");
-
-        let reqs = transport.recorded.lock().unwrap();
-        assert_eq!(reqs[0].method, Method::GET);
-        assert_eq!(reqs[0].path, "/hosts/devices/dev-1/chat-history/sessions");
-        assert_eq!(reqs[0].query, vec![("limit".into(), "25".into())]);
-        assert_eq!(reqs[1].method, Method::GET);
-        assert_eq!(
-            reqs[1].path,
-            "/hosts/devices/dev-1/chat-history/sessions/sess-1/events"
-        );
-        assert_eq!(reqs[1].query, vec![("after".into(), "2".into())]);
-
-        assert!(matches!(
-            client.list_host_chat_sessions("../bad", 10),
-            Err(Error::Invalid(_))
-        ));
-        assert!(matches!(
-            client.read_host_chat_events("dev-1", "../bad", 0),
-            Err(Error::Invalid(_))
-        ));
-    }
-}
+#[path = "../../../../../tests/regression/cloud/unit/po_workspace/cloud/agent_compute_api.rs"]
+mod unit_tests;

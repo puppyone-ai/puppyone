@@ -170,38 +170,5 @@ impl MarkdownFeature for CalloutFeature {
 }
 
 #[cfg(test)]
-mod unit_tests {
-    use super::model::collect_callouts;
-    use crate::file_bench::{viewers::markdown::core::syntax::Syntax, engines::text::buffer::Buffer};
-    use core::prelude::v1::test;
-
-    #[test]
-    fn callouts_follow_the_product_marker() {
-        let doc =
-            Buffer::new("> [!TIP]- Remember\n> body\n> more\n\n> [!unknown]\n> x\n\n> plain\n");
-        let s = Syntax::parse(&doc);
-        let callouts = collect_callouts(&doc, &s);
-        assert_eq!(callouts.len(), 2);
-        let tip = &callouts[0];
-        assert_eq!(
-            (
-                tip.appearance,
-                tip.has_title,
-                tip.fold,
-                tip.first_line,
-                tip.last_line
-            ),
-            ("tip", true, Some(true), 0, 2)
-        );
-        assert_eq!(&doc.as_str()[tip.marker.clone()], "[!TIP]- ");
-        let other = &callouts[1];
-        assert_eq!(
-            (
-                other.appearance,
-                other.default_title.as_str(),
-                other.has_title
-            ),
-            ("note", "Unknown", false)
-        );
-    }
-}
+#[path = "../../../../../../../../tests/regression/editor/unit/po_file_bench/viewers/markdown/features/callout/mod.rs"]
+mod unit_tests;

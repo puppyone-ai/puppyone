@@ -12,17 +12,13 @@
     "src/file_bench/viewers/code/lexical.rs: colour literal outside theme.rs": 1,
     "src/ui/agent_brands.rs: makes a picture outside its owner; ask ui::media::pictures": 1,
     "src/ui/agent_creature.rs: makes a picture outside its owner; ask ui::media::pictures": 1,
-    "src/ui/components/computer_mark.rs: colour literal outside theme.rs": 1,
     "src/ui/components/computer_mark.rs: reverse dependency from UI into composition/features": 1,
-    "src/ui/components/file_tile_icon/paint.rs: colour literal outside theme.rs": 33,
+    "src/ui/components/file_tile_icon/paint.rs: colour literal outside theme.rs": 32,
     "src/ui/components/file_tile_icon/paint.rs: local palette instead of semantic theme input": 1,
-    "src/ui/components/file_tile_icon/paint.rs: reverse dependency from UI into composition/features": 1,
-    "src/ui/components/file_tile_icon/spec.rs: colour literal outside theme.rs": 17,
-    "src/ui/components/file_tile_icon/spec.rs: local palette instead of semantic theme input": 1,
+    "src/ui/components/file_tile_icon/spec.rs: colour literal outside theme.rs": 10,
     "src/ui/components/file_tile_icon/spec.rs: reverse dependency from UI into composition/features": 1,
     "src/ui/livery.rs: colour literal outside theme.rs": 8,
     "src/ui/livery.rs: local palette instead of semantic theme input": 1,
-    "src/ui/livery.rs: reverse dependency from UI into composition/features": 1,
-    "src/workspace/cloud/services.rs: colour literal outside theme.rs": 2
+    "src/ui/livery.rs: reverse dependency from UI into composition/features": 1
   }
 }

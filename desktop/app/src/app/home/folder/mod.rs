@@ -6,7 +6,7 @@
 //! with the layout of its kind (`sheet`).
 mod computer;
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../../tests/regression/workbench/unit/po_app/app/home/folder/tests.rs"]
 mod unit_tests;
 
 use crate::app::file_sheet as sheet;

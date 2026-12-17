@@ -1,7 +1,12 @@
 #[path = "build/template_kit.rs"]
 mod template_kit;
 
+#[path = "build/style_source.rs"]
+mod style_source;
 fn main() {
+    println!("cargo:rerun-if-changed=build/style_source.rs");
+    println!("cargo:rerun-if-changed=../ui-templates/src/signature.rs");
+    println!("cargo:rerun-if-changed=../ui-templates/src/areas.rs");
     template_kit::pack().expect("package template author SDK");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=PUPPYONE_RELEASE_CHANNEL");
@@ -39,7 +44,10 @@ fn embed_windows_icon() {
     let manifest_dir = PathBuf::from(
         std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR is set by Cargo"),
     );
-    let icon_path = manifest_dir.join("../../assets").join("release").join(icon_name);
+    let icon_path = manifest_dir
+        .join("../../assets")
+        .join("release")
+        .join(icon_name);
     println!("cargo:rerun-if-changed={}", icon_path.display());
     if !icon_path.is_file() {
         println!(

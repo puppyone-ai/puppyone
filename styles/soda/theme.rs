@@ -1,6 +1,13 @@
 use po_ui_templates::theme::*;
 
 pub fn theme(t: &mut Theme) {
+    let dark = is_dark();
+    let rule = rgba(if dark { 0xc8b4ff34 } else { 0x694cd337 });
+    t.style.shell_divider = Some(rule);
+    t.style.sidebar_divider = Some(rule);
+    t.style.composer_focus = Some(rgb(if dark { 0xb39dff } else { 0x6a4cff }));
+    t.style.surface_terminal = Some(rgb(if dark { 0x262040 } else { 0xffffff }));
+    t.style.terminal_cursor = Some(rgb(if dark { 0xb39dff } else { 0x6a4cff }));
     t.markdown.content_font =
         Some("ui-rounded, \"SF Pro Rounded\", -apple-system, sans-serif".into());
     if is_dark() {

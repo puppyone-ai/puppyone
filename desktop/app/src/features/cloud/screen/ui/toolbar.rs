@@ -3,6 +3,7 @@ use super::{
     glyph,
     motion::{DESKTOP, RESOLUTION_PRESETS, STAGE_BEZEL},
 };
+use crate::theme::visuals;
 use crate::{
     features::{
         cloud::screen::{ActiveTransport, CloudScreen, StreamPhase},
@@ -124,14 +125,18 @@ impl CloudScreen {
                 (bezel.bottom() - clip.y) + if in_modal { 10. } else { 8. }
             ))
             .w(px(bezel.w))
-            .h(px(if in_modal { 34. } else { 28. }))
+            .h(px(if in_modal {
+                visuals::controls().screen_modal
+            } else {
+                visuals::controls().screen_bar
+            }))
             .px(px(STAGE_BEZEL))
             .opacity(opacity)
             .when(in_modal, |d| {
-                d.rounded(px(8.))
-                    .bg(theme::alpha(rgb(0x141518), 0.92))
+                d.rounded(px(visuals::corners().card))
+                    .bg(rgba(visuals::screen().toolbar))
                     .border_1()
-                    .border_color(theme::alpha(rgb(0xffffff), 0.10))
+                    .border_color(rgba(visuals::screen().toolbar_border))
             })
             .items_center()
             .justify_between()
@@ -139,21 +144,27 @@ impl CloudScreen {
             .child(
                 h_flex()
                     .items_center()
-                    .gap(px(4.))
+                    .gap(px(visuals::spacing().tight))
                     .child(control_btn)
                     .child(screenshot_btn),
             )
             .child(
                 h_flex()
                     .items_center()
-                    .gap(px(4.))
+                    .gap(px(visuals::spacing().tight))
                     .child(expand_btn)
                     .child(display_menu)
-                    .child(div().w(px(1.)).h(px(12.)).mx(px(2.)).bg(divider_color))
+                    .child(
+                        div()
+                            .w(px(1.))
+                            .h(px(12.))
+                            .mx(px(visuals::spacing().micro))
+                            .bg(divider_color),
+                    )
                     .child(
                         h_flex()
                             .items_center()
-                            .gap(px(6.))
+                            .gap(px(visuals::spacing().inline))
                             .child(status_led)
                             .child(power_btn),
                     ),
@@ -165,8 +176,9 @@ impl CloudScreen {
         let (cur_w, cur_h) = self.current_resolution();
         let active_req = self.requested_resolution;
         let local_screen = self.local_screen(cx);
-        let stream_off =
-            local_screen.is_none() && self.sandbox.availability() == ScreenAvailability::StreamOff;
+        let stream_off = self.personal.is_none()
+            && local_screen.is_none()
+            && self.sandbox.availability() == ScreenAvailability::StreamOff;
         let machine_asleep = matches!(local_screen, Some(computer_mode::Screen::Asleep))
             || (local_screen.is_none() && !stream_off && self.phase == StreamPhase::Asleep);
         let local_starting = matches!(local_screen, Some(computer_mode::Screen::Starting));
@@ -182,7 +194,7 @@ impl CloudScreen {
             && !connecting_cloud
             && !failed
             && self.phase == StreamPhase::Connected;
-        let can_control = live_connected && self.surface.is_some();
+        let can_control = self.can_control() && live_connected && self.surface.is_some();
         let can_screenshot = !powered_off
             && !local_starting
             && !connecting_cloud
@@ -191,17 +203,17 @@ impl CloudScreen {
         let can_display_menu = !powered_off && !local_starting && !connecting_cloud;
         let in_modal = self.expanded;
         let muted_ink = if in_modal {
-            theme::alpha(rgb(0xffffff), 0.82)
+            rgba(visuals::screen().toolbar_text)
         } else {
             t.muted
         };
         let subtle_ink = if in_modal {
-            theme::alpha(rgb(0xffffff), 0.36)
+            rgba(visuals::screen().toolbar_disabled)
         } else {
             t.subtle
         };
         let divider_color = if in_modal {
-            theme::alpha(rgb(0xffffff), 0.14)
+            rgba(visuals::screen().toolbar_divider)
         } else {
             t.border_subtle
         };
@@ -213,14 +225,14 @@ impl CloudScreen {
             h_flex()
                 .id("cloud-screen-release-control")
                 .debug_selector(|| "cloud-screen-release-control".into())
-                .h(px(24.))
-                .pl(px(8.))
-                .pr(px(6.))
-                .gap(px(6.))
+                .h(px(visuals::controls().screen_button))
+                .pl(px(visuals::spacing().normal))
+                .pr(px(visuals::spacing().inline))
+                .gap(px(visuals::spacing().inline))
                 .items_center()
                 .rounded(px(metric::CONTROL_RADIUS))
                 .bg(theme::alpha(accent, 0.12))
-                .text_size(px(12.))
+                .text_size(px(visuals::labels().meta))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(accent)
                 .cursor(theme::clickable_cursor())
@@ -239,12 +251,12 @@ impl CloudScreen {
                 .child(tr("cloud.sandbox.screen.release-control"))
                 .child(
                     div()
-                        .px(px(4.))
-                        .py(px(1.))
-                        .rounded(px(3.))
+                        .px(px(visuals::spacing().tight))
+                        .py(px(visuals::spacing().stroke))
+                        .rounded(px(visuals::corners().small))
                         .bg(theme::alpha(accent, 0.14))
                         .font_family(theme::mono())
-                        .text_size(px(10.5))
+                        .text_size(px(visuals::labels().detail))
                         .text_color(theme::alpha(accent, 0.85))
                         .child(tr("cloud.sandbox.screen.release-shortcut")),
                 )
@@ -255,9 +267,9 @@ impl CloudScreen {
             Button::new("cloud-screen-toolbar-control")
                 .debug_selector(|| "cloud-screen-toolbar-control".into())
                 .variant(ButtonVariant::Ghost)
-                .h(px(24.))
-                .px(px(7.))
-                .text_size(px(12.))
+                .h(px(visuals::controls().screen_button))
+                .px(px(visuals::spacing().control))
+                .text_size(px(visuals::labels().meta))
                 .text_color(ink)
                 .disabled(!can_control)
                 .leading(
@@ -285,9 +297,9 @@ impl CloudScreen {
         let screenshot_btn = Button::new("cloud-screen-screenshot")
             .debug_selector(|| "cloud-screen-screenshot".into())
             .variant(ButtonVariant::Ghost)
-            .h(px(24.))
-            .px(px(7.))
-            .text_size(px(12.))
+            .h(px(visuals::controls().screen_button))
+            .px(px(visuals::spacing().control))
+            .text_size(px(visuals::labels().meta))
             .text_color(shot_color)
             .disabled(!can_screenshot)
             .leading(
@@ -313,7 +325,7 @@ impl CloudScreen {
         // Fullscreen lightbox modal toggle button (always physically mounted).
         let expand_entity = entity.clone();
         let expand_color = if in_modal {
-            theme::alpha(rgb(0xffffff), 0.90)
+            rgba(visuals::screen().toolbar_ink)
         } else if can_display_menu {
             muted_ink
         } else {
@@ -364,6 +376,9 @@ impl CloudScreen {
             "{} · {cur_w} × {cur_h}",
             tr("cloud.sandbox.screen.resolution")
         );
+        let personal = self.personal.is_some();
+        let displays = self.capabilities.clone().unwrap_or_default().displays;
+        let selected_display = self.display_id.clone();
         let display_menu: AnyElement = if can_display_menu {
             PopoverMenu::new("cloud-screen-display-popover")
                 .anchor(Anchor::TopRight)
@@ -382,19 +397,19 @@ impl CloudScreen {
                     };
                     menu = menu
                         .variant(MenuVariant::SidebarAction)
-                        .w(px(236.))
+                        .w(px(visuals::controls().screen_menu))
                         .child_element(
                             div()
-                                .px(px(8.))
-                                .pt(px(5.))
-                                .pb(px(5.))
+                                .px(px(visuals::spacing().normal))
+                                .pt(px(visuals::spacing().compact))
+                                .pb(px(visuals::spacing().compact))
                                 .flex()
                                 .flex_col()
-                                .gap(px(2.))
+                                .gap(px(visuals::spacing().micro))
                                 .child(
                                     div()
                                         .font_family(theme::mono())
-                                        .text_size(px(10.5))
+                                        .text_size(px(visuals::labels().detail))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(status_color)
                                         .child(transport_line.clone()),
@@ -403,7 +418,7 @@ impl CloudScreen {
                                     d.child(
                                         div()
                                             .font_family(theme::mono())
-                                            .text_size(px(10.))
+                                            .text_size(px(visuals::labels().micro))
                                             .text_color(mt.subtle)
                                             .child(note),
                                     )
@@ -412,33 +427,61 @@ impl CloudScreen {
                         .separator()
                         .child_element(
                             div()
-                                .px(px(8.))
-                                .pt(px(4.))
-                                .pb(px(3.))
-                                .text_size(px(11.))
+                                .px(px(visuals::spacing().normal))
+                                .pt(px(visuals::spacing().tight))
+                                .pb(px(visuals::spacing().mark))
+                                .text_size(px(visuals::labels().small))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(mt.subtle)
                                 .child(res_heading.clone()),
                         );
-                    for &(w, h, ratio) in RESOLUTION_PRESETS {
-                        let selected = active_req == (w, h);
-                        let suffix = if (w, h) == DESKTOP {
-                            format!("{ratio} · {}", tr("cloud.sandbox.screen.resolutionDefault"))
-                        } else if h > w {
-                            format!("{ratio} · {}", tr("cloud.sandbox.screen.resolutionTall"))
-                        } else {
-                            ratio.to_owned()
-                        };
-                        let set_entity = menu_entity.clone();
-                        menu = menu.item(
-                            MenuItem::new(format!("{w} × {h}"))
-                                .selector(format!("cloud-screen-resolution-{w}x{h}"))
-                                .checked(selected)
-                                .shortcut(suffix)
+                    if personal {
+                        for (index, display) in displays.iter().enumerate() {
+                            let id = display.id.clone();
+                            let screen = menu_entity.clone();
+                            menu = menu.item(
+                                MenuItem::new(format!(
+                                    "{} {}",
+                                    tr("puppytwo.inspector.screen"),
+                                    index + 1
+                                ))
+                                .checked(selected_display.as_ref() == Some(&id))
                                 .on_click(move |_, cx| {
-                                    set_entity.update(cx, |s, cx| s.set_resolution(w, h, cx));
+                                    screen.update(cx, |s, cx| {
+                                        if s.personal.is_some()
+                                            && s.display_id.as_ref() != Some(&id)
+                                        {
+                                            s.display_id = Some(id.clone());
+                                            s.retry(cx);
+                                        }
+                                    })
                                 }),
-                        );
+                            );
+                        }
+                    } else {
+                        for &(w, h, ratio) in RESOLUTION_PRESETS {
+                            let selected = active_req == (w, h);
+                            let suffix = if (w, h) == DESKTOP {
+                                format!(
+                                    "{ratio} · {}",
+                                    tr("cloud.sandbox.screen.resolutionDefault")
+                                )
+                            } else if h > w {
+                                format!("{ratio} · {}", tr("cloud.sandbox.screen.resolutionTall"))
+                            } else {
+                                ratio.to_owned()
+                            };
+                            let set_entity = menu_entity.clone();
+                            menu = menu.item(
+                                MenuItem::new(format!("{w} × {h}"))
+                                    .selector(format!("cloud-screen-resolution-{w}x{h}"))
+                                    .checked(selected)
+                                    .shortcut(suffix)
+                                    .on_click(move |_, cx| {
+                                        set_entity.update(cx, |s, cx| s.set_resolution(w, h, cx));
+                                    }),
+                            );
+                        }
                     }
                     let reconnect = reconnect_entity.clone();
                     menu.separator().item(
@@ -506,9 +549,9 @@ impl CloudScreen {
             )
         } else if in_modal {
             (
-                theme::alpha(rgb(0xffffff), 0.08),
-                theme::alpha(rgb(0xffffff), 0.16),
-                theme::alpha(rgb(0xffffff), 0.16),
+                rgba(visuals::screen().toolbar_button),
+                rgba(visuals::screen().toolbar_hover),
+                rgba(visuals::screen().toolbar_hover),
                 if power_disabled {
                     subtle_ink
                 } else {

@@ -1,7 +1,6 @@
 //! Started collaborative task header bar (`TaskBar`): renders task execution
 //! status on the left and optional teammate owner + visibility badge on the
 //! right, aligned with the active conversation column.
-use super::super::{CHAT_COLUMN_MAX, CHAT_GUTTER};
 use crate::features::chat_session::AgentTheme;
 use crate::localization::{Arg, bidi_isolate, t, tf};
 use crate::theme;
@@ -47,20 +46,14 @@ pub struct TaskBar {
 }
 
 impl TaskBar {
-    pub fn new(status: TaskBarStatus, visibility: TaskVisibility) -> Self {
+    pub fn new(status: TaskBarStatus, visibility: TaskVisibility, width: f32, gutter: f32) -> Self {
         Self {
-            width: CHAT_COLUMN_MAX,
-            gutter: CHAT_GUTTER,
+            width,
+            gutter,
             status,
             owner: None,
             visibility,
         }
-    }
-
-    pub fn column(mut self, width: f32, gutter: f32) -> Self {
-        self.width = width;
-        self.gutter = gutter;
-        self
     }
 
     pub fn owner(mut self, owner: Option<TaskOwner>) -> Self {

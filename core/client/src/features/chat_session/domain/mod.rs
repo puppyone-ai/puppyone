@@ -18,6 +18,7 @@ pub mod markdown;
 pub mod markdown_policy;
 pub mod panel_presentation;
 pub mod prompt_mentions;
+pub mod runtime_inventory;
 pub mod seeded;
 pub mod session_controls;
 pub mod stream_presentation;
@@ -29,5 +30,5 @@ pub mod ui_state;
 pub mod view_model;
 
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../../tests/regression/chat/unit/po_client/domain/tests.rs"]
 mod unit_tests;

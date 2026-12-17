@@ -25,7 +25,7 @@ use std::{
 mod keyboard;
 pub use keyboard::bind_keys;
 #[cfg(test)]
-#[path = "menu/tests.rs"]
+#[path = "../../../../../tests/regression/ui/component/po_ui/components/menu/tests.rs"]
 mod component_tests;
 
 type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -142,6 +142,7 @@ pub struct MenuItem {
     /// The row's test selector when `menu-item:{label}` is ambiguous.
     selector: Option<SharedString>,
     label: SharedString,
+    label_view: Option<AnyElement>,
     icon: Option<Icon>,
     glyph: Option<AnyElement>,
     detail: Option<SharedString>,
@@ -178,6 +179,7 @@ impl MenuItem {
             id: None,
             selector: None,
             label: label.into(),
+            label_view: None,
             icon: None,
             glyph: None,
             detail: None,
@@ -249,6 +251,11 @@ impl MenuItem {
         self
     }
     /// Any other glyph: a file icon, a brand mark.
+    /// Replaces the visible label only; keyboard navigation and the accessible name stay native.
+    pub fn label_view(mut self, view: AnyElement) -> Self {
+        self.label_view = Some(view);
+        self
+    }
     pub fn icon_element(mut self, element: impl IntoElement) -> Self {
         self.glyph = Some(element.into_any_element());
         self
@@ -368,6 +375,8 @@ pub struct Menu {
     variant: MenuVariant,
     palette: Option<Theme>,
     elevation: Option<SurfaceElevation>,
+    fill: Option<Rgba>,
+    radius: Option<f32>,
     leading: Option<AnyElement>,
     header: Option<AnyElement>,
     footer: Option<AnyElement>,
@@ -397,6 +406,8 @@ impl Menu {
             variant: MenuVariant::Default,
             palette: None,
             elevation: None,
+            fill: None,
+            radius: None,
             leading: None,
             header: None,
             footer: None,
@@ -430,6 +441,14 @@ impl Menu {
     }
     /// A fixed column before the header, rows and footer (such as a rail of
     /// choices the rows depend on), running the surface's full height.
+    pub fn fill(mut self, fill: Rgba) -> Self {
+        self.fill = Some(fill);
+        self
+    }
+    pub fn radius(mut self, radius: f32) -> Self {
+        self.radius = Some(radius);
+        self
+    }
     pub fn leading(mut self, leading: impl IntoElement) -> Self {
         self.leading = Some(leading.into_any_element());
         self
@@ -635,6 +654,8 @@ impl RenderOnce for Menu {
         }
         let mut frame = SurfaceFrame::new(self.id)
             .variant(self.variant.surface_variant())
+            .when_some(self.fill, |frame, fill| frame.fill(fill))
+            .when_some(self.radius, |frame, radius| frame.radius(radius))
             .palette(t)
             .max_h(max_height);
         if let Some(elevation) = self.elevation {
@@ -1004,7 +1025,10 @@ fn row(
                         .min_w_0()
                         .truncate()
                         .font_weight(s.label_weight)
-                        .child(item.label),
+                        .child(
+                            item.label_view
+                                .unwrap_or_else(|| item.label.into_any_element()),
+                        ),
                 )
                 .children(item.detail.map(|detail| {
                     div()

@@ -8,6 +8,7 @@
 //! into this folder) with every label locked to the same vertical baseline,
 //! plus full-pane Finder `ExternalPaths` drag-and-drop.
 use super::FilesBrowser;
+use crate::theme::visuals;
 use crate::{
     features::create_new::Entry,
     localization::t as tr,
@@ -137,7 +138,7 @@ impl FilesBrowser {
         let ty = m.ui;
         let hosted = self.host.read(cx).project.is_some();
         let caps = self.session.read(cx).capabilities();
-        let can_create = caps.create;
+        let can_create = caps.create || self.session.read(cx).can_queue_create();
         let takes_files = self.explorer.read(cx).takes_files(cx);
         let icon_theme: SharedString = self
             .preferences
@@ -158,16 +159,20 @@ impl FilesBrowser {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .p(px(24.))
+                    .p(px(visuals::spacing().outer))
                     .child(
-                        v_flex().w(px(LIST_WIDTH)).max_w_full().mt(px(-36.)).child(
-                            div()
-                                .px(px(metric::MENU_ITEM_PADDING_INLINE))
-                                .text_size(px(ty.control))
-                                .line_height(px(m.left.line_height))
-                                .text_color(t.subtle)
-                                .child(tr("ade.files.emptyFolder")),
-                        ),
+                        v_flex()
+                            .w(px(LIST_WIDTH))
+                            .max_w_full()
+                            .mt(px(-visuals::spacing().footer))
+                            .child(
+                                div()
+                                    .px(px(metric::MENU_ITEM_PADDING_INLINE))
+                                    .text_size(px(ty.control))
+                                    .line_height(px(m.left.line_height))
+                                    .text_color(t.subtle)
+                                    .child(tr("ade.files.emptyFolder")),
+                            ),
                     )
                     .into_any_element(),
             );
@@ -268,12 +273,12 @@ impl FilesBrowser {
             .debug_selector(|| "ade-files-empty-list".into())
             .w(px(LIST_WIDTH))
             .max_w_full()
-            .mt(px(-36.))
+            .mt(px(-visuals::spacing().footer))
             .child(
                 div()
                     .debug_selector(|| "ade-files-empty-heading".into())
                     .px(px(metric::MENU_ITEM_PADDING_INLINE))
-                    .pb(px(10.))
+                    .pb(px(visuals::spacing().content))
                     .text_size(px(ty.control))
                     .line_height(px(m.left.line_height))
                     .font_weight(FontWeight::MEDIUM)
@@ -285,7 +290,7 @@ impl FilesBrowser {
                 d.child(
                     div()
                         .mx(px(metric::MENU_ITEM_PADDING_INLINE))
-                        .my(px(6.))
+                        .my(px(visuals::spacing().inline))
                         .h(px(1.))
                         .bg(t.divider),
                 )
@@ -296,7 +301,7 @@ impl FilesBrowser {
                     div()
                         .id("ade-files-empty-drop-hint")
                         .debug_selector(|| "ade-files-empty-drop-hint".into())
-                        .mt(px(12.))
+                        .mt(px(visuals::spacing().section))
                         .px(px(metric::MENU_ITEM_PADDING_INLINE))
                         .text_size(px(ty.meta))
                         .line_height(px(m.right.caption_line_height))
@@ -314,7 +319,7 @@ impl FilesBrowser {
             .flex()
             .items_center()
             .justify_center()
-            .p(px(24.))
+            .p(px(visuals::spacing().outer))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |s, e: &MouseDownEvent, _, cx| {

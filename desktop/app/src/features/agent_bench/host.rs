@@ -57,6 +57,11 @@ pub struct PendingCard {
 
 /// The shell's part of the workbench.
 pub trait AgentBenchHost {
+    /// Read the location from this pane's bound session, never the file browser.
+    fn pane_location(&self, _tab: Id, _cx: &App) -> Option<PaneLocation> {
+        None
+    }
+
     fn composing(&self, _window: &mut Window, _cx: &mut App) -> bool {
         false
     }
@@ -91,7 +96,7 @@ pub trait AgentBenchHost {
         None
     }
     /// The product mark of the Agent a new chat's prompt starts on.
-    fn draft_icon_key(&self, _cx: &App) -> Option<String> {
+    fn draft_icon_key(&self, _tab: Id, _cx: &App) -> Option<String> {
         None
     }
     /// The item a saved tab of `root` reopens as (`restore*`).
@@ -109,4 +114,14 @@ pub trait AgentBenchHost {
     fn tab_removed(&self, tab: Id, cx: &mut App);
     /// The window's projects closed.
     fn shutdown(&self, cx: &mut App);
+}
+
+/// Display segments belong to the target OS. The unabridged value, when
+/// supplied by that computer, is reserved for Copy path.
+#[derive(Clone, PartialEq)]
+pub struct PaneLocation {
+    pub identity: crate::ui::components::ComputerIdentity,
+    pub machine: String,
+    pub segments: Vec<String>,
+    pub path: Option<String>,
 }

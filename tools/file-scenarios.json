@@ -1,5 +1,5 @@
 {
-  "note": "File Mode (FileModeApp, electron/main/file-mode.mjs): one fixture file in a window of its own, 860x760. Reference: tools/reference-file-entry.tsx over an offline bridge; native: a real file window on the same file (PUPPYONE_FILE_MODE) with the scenario's `native` capture steps. `state` is the bridge's answer (loading never resolves, unavailable fails to resolve, too-large is over the 1 MB editor limit); `edit` types a space at the end of the first line; `encoding` reads the fixture as legacy text.",
+  "note": "File Mode: one fixture file in a window of its own, 860x760. Historical reference: offline bridge; native: a real file window on the same file (PUPPYONE_FILE_MODE) with the scenario's `native` capture steps. `state` is the bridge's answer (loading never resolves, unavailable fails to resolve, too-large is over the 1 MB editor limit); `edit` types a space at the end of the first line; `encoding` reads the fixture as legacy text.",
   "scenarios": [
     {
       "scenario": "md",

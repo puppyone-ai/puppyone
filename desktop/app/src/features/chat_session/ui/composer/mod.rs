@@ -7,11 +7,12 @@
 mod attachments;
 mod commands;
 mod layout;
+use crate::theme::visuals;
 pub(crate) use layout::ComposerSlots;
 mod thumbnail;
 pub use thumbnail::attachment_thumbnail;
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../../../tests/regression/chat/component/po_app/ui/composer/tests.rs"]
 mod component_tests;
 mod toolbar;
 
@@ -50,6 +51,7 @@ pub struct ComposerInput {
     /// The media references' previews (`getReferencePreviewUrl`).
     pub previews: HashMap<String, String>,
     pub placeholder: String,
+    pub hide_placeholder: bool,
     pub runtime_label: String,
     /// The Agent's brand mark for the session trigger.
     pub runtime_icon_key: Option<String>,
@@ -99,6 +101,7 @@ impl ComposerInput {
                 .filter_map(|r| Some((r.id.clone(), preview(&r.id)?)))
                 .collect(),
             placeholder: view.composer_placeholder.clone(),
+            hide_placeholder: false,
             runtime_label: view.runtime.runtime_label.clone(),
             runtime_icon_key: view.runtime.runtime_icon_key.clone(),
             running: view.running,
@@ -190,7 +193,9 @@ fn token_renderer(
         let selector = format!("agent-mention:{label}:{}", status_name(status));
         let chip = mention_chip(&a, label, status == ReferenceStatus::Resolving)
             .debug_selector(move || selector)
-            .when(token.is_selected(), |d| d.bg(theme::alpha(a.accent, 0.16)));
+            .when(token.is_selected(), |d| {
+                d.bg(theme::alpha(a.accent, visuals::tints().mention_selected))
+            });
         match reference.filter(|r| r.status == ReferenceStatus::Error) {
             Some(reference) => {
                 failed_mention(chip, &reference, palette.danger, &composer).into_any_element()
@@ -229,8 +234,8 @@ fn failed_mention(
             .role(Role::Button)
             .aria_label(label)
             .size(px(16.))
-            .ml(px(2.))
-            .rounded(px(3.))
+            .ml(px(visuals::spacing().micro))
+            .rounded(px(visuals::corners().small))
             .flex()
             .items_center()
             .justify_center()
@@ -322,7 +327,7 @@ impl ComposerView {
         // Change only presentation. Never replace the editor, IME state or draft on a live reload.
         if self.skin.composer_style() != skin.composer_style() {
             self.input.update(cx, |input, cx| {
-                use super::pickers::session_menu::{configure_prompt, PROMPT_ROWS};
+                use super::pickers::session_menu::{PROMPT_ROWS, configure_prompt};
                 let style = skin.composer_style();
                 if let Some(font) = style.and_then(|s| s.font) {
                     let size = font.clamp(10., 32.);
@@ -423,7 +428,9 @@ impl ComposerView {
             self.pickers.update(cx, |p, cx| p.close(cx));
         }
         self.data = data;
-        let placeholder = if crate::text::trim(&self.data.placeholder).is_empty() {
+        let placeholder = if self.data.hide_placeholder {
+            String::new()
+        } else if crate::text::trim(&self.data.placeholder).is_empty() {
             crate::localization::t("agent.composer.placeholder.default").to_string()
         } else {
             self.data.placeholder.clone()
@@ -506,6 +513,11 @@ impl ComposerView {
             }
             self.shown_draft = draft;
         }
+        // Submit clears the draft before the Host takes its staged files.
+        // Don't reinsert those files into the next draft during that gap.
+        if state.submitting {
+            return;
+        }
         // New path references become mentions (`AgentPromptEditor`).
         let existing: Vec<String> = self.input.read(cx).token_ids(cx);
         let insertions: Vec<(String, String)> = state
@@ -582,8 +594,16 @@ impl ComposerView {
         let has_visual = visual.is_some();
         let commands = self.render_commands(cx);
         let slots = ComposerSlots {
+            inks: crate::features::ui_templates::inks(&t_),
+            focused,
+            launcher: false,
+            running: view.running,
+            can_send: view.submittable
+                && !view.composer_disabled
+                && !view.running
+                && !view.submitting,
             visual,
-            editor: composer_prompt(has_visual)
+            editor: composer_prompt(has_visual, &self.skin)
                 .when(self.skin.compact_composer(), |d| d.px_0())
                 .debug_selector(|| "agent-composer-input".into())
                 .child(self.input.clone())
@@ -606,7 +626,7 @@ impl ComposerView {
                     .when(fill, |d| d.h_full().min_h_0())
                     .max_w(px(self.skin.composer_width()))
                     .mx_auto()
-                    .children(commands.map(|c| div().mb(px(6.)).child(c)))
+                    .children(commands.map(|c| div().mb(px(visuals::spacing().inline)).child(c)))
                     .child(
                         slots
                             .mount(composer_frame(&a, focused), &self.skin)
@@ -625,6 +645,21 @@ impl ComposerView {
                                     s.border_color(drop_border).bg(drop_surface)
                                 })
                             }),
+                    )
+                    .when(
+                        view.chat_sync
+                            .as_ref()
+                            .is_some_and(|s| s.platform_wire == "slack"),
+                        |d| {
+                            d.child(
+                                div()
+                                    .debug_selector(|| "slack-private-hint".into())
+                                    .mt(px(visuals::spacing().compact))
+                                    .text_xs()
+                                    .text_color(a.text_muted)
+                                    .child(crate::localization::t("native.chatApps.privateSlack")),
+                            )
+                        },
                     ),
             )
             .into_any_element()

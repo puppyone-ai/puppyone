@@ -13,6 +13,7 @@ pub mod bridge;
 pub mod client;
 /// Channel 1 golden contract shared with the Cloud's Python client.
 #[cfg(test)]
+#[path = "../../../../../../tests/regression/hosts/unit/po_workspace/hosts/agent_session/contract.rs"]
 mod contract;
 pub mod local_socket;
 pub mod protocol;

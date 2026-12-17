@@ -17,17 +17,26 @@ final class ScreenFeed {
     @ObservationIgnored private var live: LiveScreen?
     @ObservationIgnored private var listener: ScreenListener?
     @ObservationIgnored private var users = 0
+    @ObservationIgnored var revokeInput: (() -> Void)?
+    @ObservationIgnored private var generation = 0
 
     init(cid: String) { self.cid = cid }
 
     func attach(_ screenService: any ScreenService) {
         users += 1
         guard live == nil else { return }
+        generation += 1
+        let token = generation
         let l = ScreenListener(
-            onState: { [weak self] next in self?.state = next },
+            onState: { [weak self] next in
+                guard let self, token == self.generation else { return }
+                if !ScreenStatus(next).live { self.revokeInput?() }
+                self.state = self.live?.state() ?? next
+            },
             onFrame: { [weak self] image, size in
-                self?.image = image
-                if self?.size != size { self?.size = size }
+                guard let self, token == self.generation else { return }
+                self.image = image
+                if self.size != size { self.size = size }
             }
         )
         listener = l
@@ -38,7 +47,7 @@ final class ScreenFeed {
     }
 
     func detach() {
-        users -= 1
+        users = max(0, users - 1)
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(2))
             if users <= 0 { close() }
@@ -46,6 +55,9 @@ final class ScreenFeed {
     }
 
     func close() {
+        generation += 1
+        revokeInput?()
+        state = .opening(stage: "")
         if let image { poster = image }
         live?.leave()
         live = nil
@@ -132,6 +144,7 @@ extension AppStore {
     func ensureScreen(_ cid: String) -> ScreenFeed {
         if let f = screens[cid] { return f }
         let f = ScreenFeed(cid: cid)
+        f.revokeInput = { [weak self] in self?.navigator.tookOver.remove(cid) }
         screens[cid] = f
         return f
     }
@@ -154,7 +167,7 @@ struct LiveScreenView: View {
         ZStack {
             Color.black
             if let feed {
-                if let image = feed.image {
+                if let image = feed.image ?? (compact ? feed.poster : nil) {
                     Image(decorative: image, scale: 1).resizable().interpolation(.medium)
                         .opacity(isLive(feed.state) ? 1 : 0.35)
                 }
@@ -179,9 +192,10 @@ struct LiveScreenView: View {
             }
         }
         .onAppear {
-            store.attachScreen(cid)
+            // A glance consumes a cached frame; it never owns a compute lease.
+            if !compact { store.attachScreen(cid) }
         }
-        .onDisappear { store.screenFeed(cid)?.detach() }
+        .onDisappear { if !compact { store.screenFeed(cid)?.detach() } }
     }
 
     private func isLive(_ s: ScreenState) -> Bool { if case .live = s { true } else { false } }

@@ -124,7 +124,7 @@ fail_on_warnings() {
 echo "==> [1] Generating Xcode project (xcodegen)"
 (cd "$IOS_DIR" && xcodegen generate)
 
-echo "==> [2] Running unit tests (Debug)"
+echo "==> [2] Running unit and UI tests (Debug)"
 TEST_LOG="$LOG_DIR/tests.log"
 RESULT_ARGS=()
 if [[ -n "$RESULTS_DIR" ]]; then
@@ -135,6 +135,7 @@ fi
   -project PuppyOne.xcodeproj \
   -scheme PuppyOne \
   -destination "$DEST" \
+  -parallel-testing-enabled NO \
   -derivedDataPath "$DERIVED" \
   ${RESULT_ARGS[@]+"${RESULT_ARGS[@]}"} \
   test) >"$TEST_LOG" 2>&1 || {
@@ -143,6 +144,7 @@ fi
   exit 1
 }
 grep -E 'Test Suite .* passed|Executed [0-9]+ tests|TEST SUCCEEDED' "$TEST_LOG" || true
+python3 "$ROOT/tools/check_mobile_results.py" ios "$TEST_LOG"
 fail_on_warnings "$TEST_LOG" "The Debug build"
 
 echo "==> [3] Running structure checks (check_ios_structure.py)"

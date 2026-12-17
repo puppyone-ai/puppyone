@@ -43,7 +43,7 @@ tokio-tungstenite = { version = "0.28", default-features = false, features = ["c
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "process", "io-util", "net"] }
 tokio-util = "0.7"
 url = "2.5"
-uuid = { version = "1", features = ["v4"] }
+uuid = { version = "1", features = ["v4", "serde"] }
 # Cloud Computer Screen WebRTC H.264 transport (pure Rust ICE/STUN/TURN/DTLS/SRTP/SCTP).
 webrtc = { version = "0.17", optional = true }
 zeroize = "1"

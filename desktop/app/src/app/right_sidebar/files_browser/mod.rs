@@ -38,11 +38,39 @@ use crate::{
     },
 };
 use gpui::{prelude::*, *};
-use gpui_kit::base::v_flex;
+use gpui_kit::{base::v_flex, component::Sizable as _};
 use std::{
     path::{Path, PathBuf},
     time::Instant,
 };
+
+/// The root crumb when its name is already shown above it
+/// ([`FilesBrowser::root_repeats_header`]): a quiet house that still names
+/// the root in its tooltip and to assistive technology.
+pub(super) fn root_crumb_mark(
+    group: &'static str,
+    name: String,
+    ink: Rgba,
+    hover_ink: Rgba,
+) -> AnyElement {
+    div()
+        .id(SharedString::from(format!("{group}-mark")))
+        .debug_selector(move || format!("{group}-mark"))
+        .flex()
+        .items_center()
+        .justify_center()
+        .h(px(18.))
+        .aria_label(name.clone())
+        .tooltip(crate::ui::components::tooltip(name))
+        .child(
+            crate::ui::components::Icon::product(crate::ui::components::ProductIcon::Home)
+                .with_size(px(14.))
+                .stroke(1.5)
+                .color(ink)
+                .group_hover_color(group, hover_ink),
+        )
+        .into_any_element()
+}
 
 /// Preference slice rendered by [`FilesBrowser`]: writes to unrelated
 /// preferences (window geometry, editor settings, etc.) never re-render it.
@@ -66,6 +94,15 @@ pub(super) enum FilesBrowserEvent {
     OpenFile(PathBuf),
 }
 
+/// Retain navigation alongside the Explorer tree's lifetime. A loading
+/// placeholder has no owner and never receives a history entry.
+struct FolderPosition {
+    nav: BrowserNav,
+    grid: UniformListScrollHandle,
+    list: UniformListScrollHandle,
+    forward_file: Option<PathBuf>,
+}
+
 /// Finder-style 3-view browser entity over the window's shared `Explorer`.
 pub(super) struct FilesBrowser {
     pub(super) skin: std::sync::Arc<crate::features::ui_templates::Skin>,
@@ -77,6 +114,8 @@ pub(super) struct FilesBrowser {
     sessions: Option<WeakEntity<Sessions>>,
     cloud_catalog: Option<Entity<CloudCatalog>>,
     nav: BrowserNav,
+    tree_id: u64,
+    positions: std::collections::HashMap<u64, FolderPosition>,
     /// Recently backed-out file preview so clicking `>` Forward in `Files`
     /// jumps straight back into that opened document.
     forward_file: Option<PathBuf>,
@@ -113,19 +152,49 @@ impl FilesBrowser {
         cx: &mut Context<Self>,
     ) -> Self {
         let session = explorer.read(cx).session().clone();
+        let tree_id = session.read(cx).tree().id;
         let mut nav = BrowserNav::default();
         nav.sync_tree(session.read(cx).tree());
         cx.observe(&host, |_, _, cx| cx.notify()).detach();
         cx.observe(&session, |s, session, cx| {
-            let tree = session.read(cx).tree();
-            if s.nav.sync_tree(tree) {
+            let owner = session.read(cx);
+            let tree = owner.tree();
+            let switched = s.tree_id != tree.id;
+            if switched {
+                s.positions
+                    .retain(|id, _| owner.retains_tree(*id) || *id == tree.id);
+                let next = s.positions.remove(&tree.id);
+                let previous = FolderPosition {
+                    nav: std::mem::take(&mut s.nav),
+                    grid: std::mem::replace(&mut s.grid_scroll, UniformListScrollHandle::new()),
+                    list: std::mem::replace(&mut s.list_scroll, UniformListScrollHandle::new()),
+                    forward_file: s.forward_file.take(),
+                };
+                if owner.retains_tree(s.tree_id) {
+                    s.positions.insert(s.tree_id, previous);
+                }
+                s.tree_id = tree.id;
+                if let Some(next) = next {
+                    s.nav = next.nav;
+                    s.grid_scroll = next.grid;
+                    s.list_scroll = next.list;
+                    s.forward_file = next.forward_file;
+                }
+                s.search_input = None;
+                s._search_sub = None;
+                s.dir_cache = DirectoryCache::default();
+            }
+            let moved = s.nav.sync_tree(tree);
+            if moved {
                 s.forward_file = None;
+                s.reset_folder_scroll();
+            }
+            if moved || switched {
                 s.crumbs_menu_open = false;
                 s.search_open = false;
                 s.search_query.clear();
                 s.search_cache.clear();
                 s.clear_tile_interactions();
-                s.reset_folder_scroll();
             }
             cx.notify();
         })
@@ -154,6 +223,8 @@ impl FilesBrowser {
             sessions: None,
             cloud_catalog: None,
             nav,
+            tree_id,
+            positions: Default::default(),
             forward_file: None,
             dir_cache: DirectoryCache::default(),
             search_cache: SearchCache::default(),
@@ -268,19 +339,33 @@ impl FilesBrowser {
     }
 
     fn root_name(&self, cx: &App) -> String {
+        self.named_root(cx)
+            .unwrap_or_else(|| tr("puppytwo.inspector.files").to_owned())
+    }
+
+    /// The project or folder the root is, when it has a name of its own.
+    fn named_root(&self, cx: &App) -> Option<String> {
         let session = self.session.read(cx);
         if let Some(name) = session
             .switching_target()
             .or_else(|| session.preview_target())
             .and_then(|t| t.display_name())
         {
-            return name;
+            return Some(name);
         }
         session
             .workspace()
             .map(|ws| ws.name().to_owned())
             .filter(|n| !n.trim().is_empty())
-            .unwrap_or_else(|| tr("puppytwo.inspector.files").to_owned())
+    }
+
+    /// Whether the root crumb would repeat a name the drawer already shows
+    /// above it: a Cloud Computer is named after its project, and with no
+    /// project open the root is only "Files", its tab's name. Such a root
+    /// reads as a house instead (`root_crumb_mark`).
+    pub fn root_repeats_header(&self, cx: &App) -> bool {
+        self.named_root(cx)
+            .is_none_or(|name| name == self.resolve_machine_label(cx))
     }
 
     pub(super) fn go_back(&mut self, cx: &mut Context<Self>) {
@@ -297,7 +382,9 @@ impl FilesBrowser {
             self.after_nav(target, cx);
             return;
         }
-        if let Some(file) = self.forward_file.take() {
+        if self.session.read(cx).workspace().is_some()
+            && let Some(file) = self.forward_file.take()
+        {
             cx.emit(FilesBrowserEvent::OpenFile(file));
             cx.notify();
         }
@@ -344,6 +431,7 @@ impl FilesBrowser {
         }
         if self.skin.layout(Region::Drawer) != skin.layout(Region::Drawer)
             || self.skin.layout(Region::Files) != skin.layout(Region::Files)
+            || self.skin.regions != skin.regions
         {
             self.grid_width = None;
         }
@@ -400,6 +488,9 @@ impl FilesBrowser {
     }
 
     pub(super) fn activate_entry(&mut self, path: PathBuf, folder: bool, cx: &mut Context<Self>) {
+        if self.session.read(cx).workspace().is_none() {
+            return;
+        }
         self.forward_file = None;
         if folder {
             self.navigate_to(path, cx);
@@ -582,10 +673,13 @@ impl Render for FilesBrowser {
             .when(!self.skin.has_background(Region::Drawer), |d| {
                 d.bg(t.canvas)
             })
-            .when(!self.search_open && root.slot == Slot::Row, |d| {
-                d.flex_row()
-            })
-            .gap(px(root.gap as f32))
+            .when(
+                !self.search_open
+                    && root.slot == Slot::Row
+                    && self.skin.regions.files_toolbar.is_none(),
+                |d| d.flex_row(),
+            )
+            .gap(px(root.gap_px() as f32))
             .on_key_down(cx.listener(|s, e: &KeyDownEvent, window, cx| {
                 if e.keystroke.key == "escape" && s.search_open {
                     cx.stop_propagation();

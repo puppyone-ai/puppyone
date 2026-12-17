@@ -94,6 +94,18 @@ struct SnapshotGate {
     }
 }
 
+@MainActor
+protocol ChatSelection {
+    func refreshHistory() -> Bool
+    func choose(cliId: String?, model: String?, effort: String?) -> Bool
+}
+
+@MainActor
+protocol PushRegistration {
+    func updatePush(token: String, approvals: Bool, finished: Bool) async -> Bool
+    func updateActivity(token: String, activity: String, computer: String, session: String, enabled: Bool) async -> Bool
+}
+
 /// Live handle to one chat (core session client or sample simulator).
 @MainActor
 protocol ChatHandle: AnyObject {
@@ -174,7 +186,6 @@ protocol PersonalAgents: AnyObject {
     func reopenCliSignIn(computerId: String)
     func retryCli(computerId: String, cliId: String)
     func cancelCliSignIn(computerId: String)
-    func logoutCli(computerId: String, cliId: String)
 }
 
 /// Changes to an existing computer, not yet exported by the bridge (only `SampleBackend`).

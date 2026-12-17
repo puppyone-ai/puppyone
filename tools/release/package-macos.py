@@ -36,7 +36,6 @@ import icon  # noqa: E402
 import identity  # noqa: E402
 import packaged  # noqa: E402
 import sign  # noqa: E402
-from product_source import product_root  # noqa: E402
 from source_identity import verify_source_receipt  # noqa: E402
 
 
@@ -71,10 +70,7 @@ def main():
     args = parser.parse_args()
 
     commit, dirty = identity.source_state(ROOT)
-    repo_root = ROOT  # the Rust workspace is the repository root
-    base_version = args.base_version or identity.product_version(
-        repo_root if (repo_root / 'package.json').is_file() else product_root()
-    )
+    base_version = args.base_version or identity.product_version(ROOT)
     try:
         release = identity.release_identity(base_version, args.channel, commit,
                                             args.build_number, built_at=args.built_at, dirty=dirty)
@@ -138,6 +134,8 @@ def main():
         'build-info.json': build_info_bytes,
         'puppy-app-image.png': icon_source.read_bytes(),
     })
+    import native_ui
+    native_ui.stage(target, stamps, app / 'Contents/Resources', skip_build=args.skip_build)
     icon.build_for(args.channel, app)
 
     arch = {'arm64': 'arm64', 'x86_64': 'x64'}[platform.machine()]

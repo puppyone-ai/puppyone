@@ -8,7 +8,7 @@
 //!   first-use sign-in card.
 
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../../tests/regression/cloud/integration/po_app/cloud/agent_compute/tests.rs"]
 mod integration_tests;
 pub mod picker_rows;
 pub mod status_row;

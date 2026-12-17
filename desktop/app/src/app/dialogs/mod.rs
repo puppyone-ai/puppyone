@@ -20,7 +20,7 @@ mod create_entry;
 pub(super) mod question;
 mod rename;
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../tests/regression/workbench/component/po_app/app/dialogs/tests.rs"]
 mod component_tests;
 
 use super::Command;
@@ -129,7 +129,9 @@ pub(super) enum DialogEvent {
     Command(Command),
     /// Settings › Other app imports: the import dialog.
     OpenImport,
+    OpenSlack(String),
     /// Settings › Computer access: a shared folder's settings, over it.
+    AddSharedFolder,
     FolderSharing { folder: String, name: String },
     /// A dialog closed itself: the window takes the focus back.
     Closed,
@@ -214,10 +216,15 @@ impl DialogLayer {
                     s.close_tasks(cx);
                     cx.emit(DialogEvent::ForgetProject(path.clone()));
                 }
+                SettingsEvent::OpenSlack(id) => {
+                    s.close_tasks(cx);
+                    cx.emit(DialogEvent::OpenSlack(id.clone()));
+                }
                 SettingsEvent::OpenImport => {
                     s.close_tasks(cx);
                     cx.emit(DialogEvent::OpenImport);
                 }
+                SettingsEvent::AddSharedFolder => cx.emit(DialogEvent::AddSharedFolder),
                 SettingsEvent::FolderSharing { folder, name } => {
                     cx.emit(DialogEvent::FolderSharing {
                         folder: folder.clone(),
@@ -400,16 +407,13 @@ impl DialogLayer {
                 false
             }
             Some(Modal::CreateEntry(form)) => !form.read(cx).busy(),
-            Some(Modal::CloseAnyway) => {
+            // Escape must cancel the application quit (including a pending
+            // update restart), just like the explicit Keep working button.
+            Some(Modal::CloseAnyway | Modal::ConfirmQuit) => {
                 super::windows::cancel_quit(cx);
                 true
             }
-            Some(
-                Modal::ConfirmQuit
-                | Modal::Executions
-                | Modal::ProjectFailure { .. }
-                | Modal::Error(_),
-            ) => true,
+            Some(Modal::Executions | Modal::ProjectFailure { .. } | Modal::Error(_)) => true,
             Some(Modal::Owned(owned)) => {
                 let dismiss = owned.dismiss.clone();
                 // The owner may close it (or keep it while busy), once the

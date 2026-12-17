@@ -3,14 +3,26 @@ name: Rust cross-platform CI
 on:
   workflow_call:
     inputs:
+      pr_packages:
+        type: string
+        default: '[]'
+      quick:
+        type: boolean
+        default: false
+      windows:
+        type: boolean
+        default: true
+      linux:
+        type: boolean
+        default: true
+      linux_packages:
+        type: boolean
+        default: false
       packages:
         type: boolean
         required: true
-  # Standalone diagnostic runs are still available. Release branches and PRs
-  # enter through rust-tests.yml so a commit has a single Windows test owner.
+  # Pushes and PRs enter through rust-tests.yml. Keep manual diagnostics.
   workflow_dispatch:
-  push:
-    branches: [puppyone-rust]
 
 permissions:
   contents: read
@@ -26,11 +38,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - label: linux
-            os: ubuntu-24.04
-          - label: windows
-            os: windows-2025
+        include: ${{ fromJSON((github.workflow == 'Rust cross-platform CI' || (inputs.linux && inputs.windows)) && '[{"label":"linux","os":"ubuntu-24.04"},{"label":"windows","os":"windows-2025"}]' || inputs.linux && '[{"label":"linux","os":"ubuntu-24.04"}]' || '[{"label":"windows","os":"windows-2025"}]') }}
     defaults:
       run:
         shell: bash
@@ -56,7 +64,7 @@ jobs:
             libxcb-xfixes0-dev \
             libvulkan-dev \
             libfontconfig1-dev \
-            libasound2-dev \
+            libx264-dev libx11-dev libxext-dev libxtst-dev libxdamage-dev libasound2-dev \
             libssl-dev
       - uses: ./.github/actions/rust-cache
         with:
@@ -77,20 +85,33 @@ jobs:
           python3 -B tools/check-editor-architecture.py
           python3 -B tools/check-ui-boundaries.py
       - name: Verify platform-specific installer contracts
-        run: python3 -B -m unittest discover -s tools/release -p 'test_*.py'
+        run: python3 -B tools/run_python_tests.py release
       - name: Check workspace compilation (all targets & test features)
+        if: "!inputs.quick"
         run: |
           cargo check --locked --workspace --all-targets
           cargo check --locked --workspace --all-targets --features native-probes,live-tests
       - name: Run strict clippy (all targets)
+        if: "!inputs.quick"
         run: |
           cargo clippy --locked --offline --keep-going --workspace --all-targets --features native-probes,live-tests -- -D warnings
       - name: Install WebView tooling dependencies (whiteboard bridge and SDK tests run node)
         run: npm ci
+      - name: Run impacted PR tests
+        if: inputs.quick
+        env:
+          PR_PACKAGES: ${{ inputs.pr_packages }}
+        run: python3 -B tools/ci_quick.py
       - name: Run workspace tests (L1 unit + L2 component + L3 integration)
+        if: "!inputs.quick"
+        env:
+          # Match test_runner.isolated_test_environment: dependencies of the
+          # app tests are built without cfg(test) and must not offer user Home.
+          PUPPYONE_ISOLATED_HOST: "1"
+          PUPPYONE_RUST_DATA_DIR: ${{ runner.temp }}/desktop-workspace-tests
         run: |
           if [[ "$RUNNER_OS" == "Linux" ]]; then
-            export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="python3 $PWD/.github/scripts/linux-app-tests.py"
+            export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="python3 $PWD/.github/scripts/desktop-app-tests.py"
           fi
           cargo test --locked --offline --workspace --no-fail-fast
           # Keep the dedicated, non-unified Host configuration from the Windows gate.
@@ -99,6 +120,7 @@ jobs:
           fi
 
   windows-webview-probes:
+    if: github.workflow == 'Rust cross-platform CI' || (inputs.windows && (!inputs.quick || inputs.packages))
     name: Windows WebView2 & PDFium probes
     runs-on: windows-2025
     timeout-minutes: 45
@@ -146,8 +168,9 @@ jobs:
     if: inputs.packages || github.workflow == 'Rust cross-platform CI'
     needs: windows-webview-probes
     runs-on: windows-2025
-    # Cold dual-version builds can exceed an hour even before installation.
-    timeout-minutes: 100
+    # Two cold app + native SDK builds have taken 95 min before installation.
+    # Reserve time for packaging, the update probe and the lifecycle checks.
+    timeout-minutes: 180
     env:
       PYTHONUTF8: "1"
     defaults:
@@ -200,11 +223,11 @@ jobs:
         env:
           PUPPYONE_CI_UPDATE_PROBE: '1'
         run: |
-          python3 -B tools/release/smoke_windows_nsis.py
+          python3 -B tests/smoke/installation/windows/smoke_windows_nsis.py
 
   linux-package-smoke:
     name: Linux packages smoke (${{ matrix.os }})
-    if: inputs.packages || github.workflow == 'Rust cross-platform CI'
+    if: inputs.linux_packages || github.workflow == 'Rust cross-platform CI'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
@@ -235,7 +258,7 @@ jobs:
             libxcb-xfixes0-dev \
             libvulkan-dev \
             libfontconfig1-dev \
-            libasound2-dev \
+            libx264-dev libx11-dev libxext-dev libxtst-dev libxdamage-dev libasound2-dev \
             libssl-dev \
             xvfb \
             xauth \
@@ -263,4 +286,4 @@ jobs:
           cargo test --locked -p po-platform --features native-probes --lib platform::pdf::e2e_native_tests::a_document_opens_and_renders_pages_when_the_engine_is_installed -- --exact --nocapture
       - name: Run Linux .deb and .AppImage build, install, and CLI handshake smoke test
         run: |
-          python3 -B tools/release/smoke_linux_packages.py
+          python3 -B tests/smoke/installation/linux/smoke_linux_packages.py

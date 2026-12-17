@@ -13,6 +13,7 @@ use super::fade::transcript_top_fade;
 use super::scroll_state::{ScrollBridge, should_show_jump_to_latest};
 use crate::localization::{Arg, t, tf};
 use crate::theme;
+use crate::theme::visuals;
 use crate::ui::appearance::ActiveAppearance;
 use crate::ui::components::Icon;
 use gpui::{prelude::*, *};
@@ -79,8 +80,6 @@ impl Render for JumpLatestOverlay {
             };
             let surface = palette.panel_raised;
             let hover_surface = theme::mix(palette.panel_raised, palette.hover, 0.55);
-            let border = theme::alpha(a.text, if palette.dark { 0.14 } else { 0.10 });
-            let hover_border = theme::alpha(a.text, if palette.dark { 0.22 } else { 0.16 });
             let shadows = vec![
                 BoxShadow {
                     color: theme::alpha(palette.shadow, if palette.dark { 0.36 } else { 0.08 })
@@ -107,17 +106,19 @@ impl Render for JumpLatestOverlay {
                 .debug_selector(|| "agent-jump-latest".into())
                 .h(px(32.))
                 .when(unread == 0, |d| d.w(px(32.)))
-                .when(unread > 0, |d| d.px(px(11.)).gap(px(5.)))
+                .when(unread > 0, |d| {
+                    d.px(px(visuals::spacing().block))
+                        .gap(px(visuals::spacing().compact))
+                })
+                // Its soft shadow lifts it off the transcript; no outline.
                 .rounded_full()
-                .border_1()
-                .border_color(border)
                 .bg(surface)
                 .shadow(shadows)
                 .flex()
                 .items_center()
                 .justify_center()
                 .cursor(theme::navigation_cursor())
-                .hover(move |s| s.bg(hover_surface).border_color(hover_border))
+                .hover(move |s| s.bg(hover_surface))
                 .on_click(cx.listener(move |_, _, window, cx| {
                     on_jump(window, cx);
                     cx.notify();
@@ -132,8 +133,8 @@ impl Render for JumpLatestOverlay {
                 .when(unread > 0, |d| {
                     d.child(
                         div()
-                            .text_size(px(11.5))
-                            .line_height(px(14.))
+                            .text_size(px(visuals::labels().note))
+                            .line_height(px(visuals::lines().tag))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(a.text_muted)
                             .child(unread.to_string()),

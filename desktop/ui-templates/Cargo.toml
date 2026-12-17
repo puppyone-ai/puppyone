@@ -8,10 +8,15 @@ publish = false
 [[bin]]
 name = "puppyone-template"
 path = "cli/main.rs"
+required-features = ["legacy-packages"]
+
+[features]
+default = ["legacy-packages"]
+legacy-packages = ["dep:wasmi"]
 
 [dependencies]
 puppyone-ui = { path = "../puppyone-ui" }
-wasmi = { version = "0.46", default-features = false, features = ["std"] }
+wasmi = { optional = true, version = "0.46", default-features = false, features = ["std"] }
 syn = { version = "2", features = ["full", "parsing"] }
 po-theme = { path = "../../core/theme" }
 blake3 = "1.8"
@@ -21,6 +26,11 @@ image = { version = "=0.25.10", default-features = false, features = ["jpeg", "p
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
+url = "2.5"
 
 [dev-dependencies]
 wat = "1"
+
+[[test]]
+name = "integration_agent_view"
+path = "../../tests/regression/ui/integration/po_ui_templates/integration_agent_view.rs"

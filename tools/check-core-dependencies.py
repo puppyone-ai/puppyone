@@ -109,7 +109,6 @@ DESKTOP_ENGINE_ALLOWLIST = {
     "desktop/app/src/main.rs",
     "desktop/app/src/features/hosts/bootstrap.rs",
     "desktop/app/src/features/hosts/host_engine.rs",
-    "desktop/app/src/features/hosts/host_engine_tests.rs",
     "desktop/app/src/features/session_ports/local/infrastructure/host/agent_host_global.rs",
 }
 DESKTOP_UI_FORBIDDEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -154,7 +153,7 @@ RETIRED_NAME_SKIP_DIRS = {
 }
 RETIRED_NAME_SKIP_FILES = {
     "tools/check-core-dependencies.py",
-    "tools/test_check_core_dependencies.py",
+    "tests/architecture/python/test_check_core_dependencies.py",
 }
 RETIRED_NAME_TEXT_SUFFIXES = {
     ".rs",

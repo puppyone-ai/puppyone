@@ -17,6 +17,7 @@ use crate::agent::contract::dto::{AgentProjection, Part};
 use crate::agent::contract::session_port::{AgentControllerState, AgentSubmissionStage};
 use crate::features::chat_session::domain::history_presentation::agent_history_notice;
 use crate::features::chat_session::domain::view_model::AgentChatViewModel;
+use crate::theme::visuals;
 use crate::ui::appearance::ActiveAppearance;
 use crate::ui::rich_text::DocumentSelection;
 use gpui::{prelude::*, *};
@@ -24,11 +25,6 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
-
-/// Shared message inset inside the template's column.
-pub(super) const CONTENT_INSET: f32 = 10.;
-pub(super) const PAD_TOP: f32 = 24.;
-pub(super) const PAD_BOTTOM: f32 = 24.;
 
 /// Binds an element click listener to `TranscriptView` without touching
 /// `Entity<TranscriptView>` during `list()` row rendering.
@@ -374,6 +370,7 @@ impl TranscriptView {
         use po_ui_templates::surface::Region::*;
         let mut m = self.model.borrow_mut();
         let remeasure = m.skin.turn_layout() != skin.turn_layout()
+            || m.skin.regions != skin.regions
             || m.skin.activity != skin.activity
             || m.skin.layout(Activity).metrics != skin.layout(Activity).metrics
             || m.skin.width() != skin.width()
@@ -631,7 +628,7 @@ impl Render for TranscriptView {
                     div()
                         .w_full()
                         .px(px(m.skin.gutter()))
-                        .pt(px(PAD_TOP))
+                        .pt(px(visuals::chat().top))
                         .child(notice),
                 );
             } else if m.input.startup_loading && !has_live_tail {

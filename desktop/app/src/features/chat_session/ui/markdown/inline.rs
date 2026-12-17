@@ -89,20 +89,15 @@ pub(super) fn flatten(
         if chip.label.is_empty() {
             return;
         }
-        // Reserve leading space for the anchored 12.5px icon with spacers the
-        // line wrapper never breaks (`INLINE_CHIP_LEAD`), so a chip wraps
-        // whole, plus balanced trailing thin spaces. Copy text strips them.
-        let padded = format!(
-            "{}{}\u{2009}\u{2009}",
-            crate::ui::rich_text::INLINE_CHIP_LEAD,
-            chip.label
-        );
+        // A file or page named in a sentence reads as one link: its name in
+        // the link ink, at the sentence's own weight, with no icon slot or
+        // padding around it (the full path is in its tooltip).
         let start = out.text.len();
-        out.text.push_str(&padded);
+        out.text.push_str(&chip.label);
         let end = out.text.len();
         out.runs.push(TextRun {
-            len: padded.len(),
-            font: font(crate::theme::sans(), FontWeight::MEDIUM),
+            len: chip.label.len(),
+            font: font(crate::theme::sans(), weight),
             color: palette.link.into(),
             background_color: None,
             underline: None,

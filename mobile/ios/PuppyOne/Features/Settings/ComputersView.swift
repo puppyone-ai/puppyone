@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// All computers, and the two ways to add one.
+/// All computers and one entry for adding a computer.
 struct ComputersView: View {
     @Environment(AppStore.self) private var store
 
@@ -28,23 +28,8 @@ struct ComputersView: View {
                 }
             }
             Section("Add") {
-                if store.capabilities.createComputer {
-                    NavigationLink(value: Route.newComputer) {
-                        Label {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("New Cloud Computer")
-                                Text("Keeps working when your phone is locked").font(.footnote).foregroundStyle(.secondary)
-                            }
-                        } icon: { Image(systemName: "cloud") }
-                    }
-                }
-                NavigationLink(value: Route.useOwnComputer) {
-                    Label {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Your Own Computer")
-                            Text("Open PuppyOne on your Mac or PC").font(.footnote).foregroundStyle(.secondary)
-                        }
-                    } icon: { Image(systemName: "laptopcomputer") }
+                NavigationLink(value: store.capabilities.createComputer ? Route.newComputer : .useOwnComputer) {
+                    Label("New Computer", systemImage: "plus")
                 }
             }
         }
@@ -58,15 +43,9 @@ struct NewComputerView: View {
     @Environment(AppStore.self) private var store
 
     var body: some View {
-        NewComputerPage { id in
-            let nav = store.navigator
-            nav.path.removeAll { $0 == .newComputer || $0 == .computers }
-            if case .computer = nav.path.last {
-                nav.path[nav.path.count - 1] = .computer(id)
-            } else {
-                nav.path.append(.computer(id))
-            }
-        }
+        NewComputerPage(useOwn: {
+            store.navigator.path.append(.useOwnComputer)
+        })
         .background(PO.canvas)
         .navigationTitle("New Cloud Computer")
         .navigationBarTitleDisplayMode(.inline)
@@ -82,18 +61,25 @@ struct UseOwnComputerView: View {
             Section {
                 step(1, "Open puppyone.ai on your Mac or PC", "Download PuppyOne and install it.")
                 step(2, "Sign in as \(store.user.email)", "The same account as on this phone.")
-                step(3, "It shows up here", "Agents work in its folders while PuppyOne is open on it.")
+                step(3, "Share a folder", "Enable access on that computer. Allow Agents for folders where you want to start chats.")
             }
             Section {
                 ShareLink(item: URL(string: "https://puppyone.ai/download")!) { Label("Send the Link to My Computer", systemImage: "square.and.arrow.up") }
             }
             Section {
-                HStack(spacing: 12) {
-                    ProgressView()
-                    Text("Waiting for your computer…").foregroundStyle(.secondary)
+                ForEach(store.directory.computers.filter { !$0.isCloud }) { computer in
+                    Button {
+                        store.navigator.path = []
+                        store.navigator.openComputer(computer.id)
+                    } label: {
+                        Label(computer.name, systemImage: "laptopcomputer")
+                    }
                 }
+                Button("Check again") { store.refreshPersonal() }
+                    .accessibilityIdentifier("personal-refresh")
             }
         }
+        .task { store.refreshPersonal() }
         .navigationTitle("Your Own Computer")
         .navigationBarTitleDisplayMode(.inline)
     }

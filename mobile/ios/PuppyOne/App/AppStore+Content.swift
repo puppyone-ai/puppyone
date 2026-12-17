@@ -96,7 +96,5 @@ extension AppStore {
         backend.agents?.cancelCliSignIn(computerId: cid)
     }
 
-    func logoutCli(_ cid: String, cliId: String) {
-        backend.agents?.logoutCli(computerId: cid, cliId: cliId)
-    }
+
 }

@@ -24,7 +24,7 @@ pub(crate) fn group(node: &Node) -> Div {
             .min_h_0()
             .when(node.slot == Slot::Column, |d| d.flex_col())
             .when(node.slot == Slot::Row, |d| d.flex_row())
-            .gap(px(node.gap as f32)),
+            .gap(px(node.gap_px() as f32)),
         false,
     )
 }
