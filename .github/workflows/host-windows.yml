@@ -1,5 +1,8 @@
 name: Windows Cloud Host
 on:
+  push:
+    branches: [qubits-dev]
+    paths: ['host/**', 'core/**', 'Cargo.*', '.github/workflows/host-windows.yml']
   workflow_dispatch:
   pull_request:
     branches: [qubits, main]
