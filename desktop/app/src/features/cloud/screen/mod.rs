@@ -293,8 +293,7 @@ impl MachineScreen {
         self.personal.is_some() || self.target.is_some()
     }
 
-    /// True when Screen is built into this Cloud Computer but locked behind a
-    /// paid plan or credit top-up.
+    /// A Cloud Computer screen needs a paid seat in its Space, independently of credit.
     pub fn screen_plan_required(&self) -> bool {
         self.personal.is_none()
             && self.local.is_none()

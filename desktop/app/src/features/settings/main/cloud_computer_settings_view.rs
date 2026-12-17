@@ -253,6 +253,7 @@ impl SettingsWorkspaceSurface {
         if let Some(error) = self.computer_page.error {
             let msg = match error {
                 SandboxError::PlanRequired => tr("cloud.settings.computer.planRequired"),
+                SandboxError::HoursExhausted => tr("cloud.message.workspace-hours-exhausted"),
                 SandboxError::Busy => tr("cloud.settings.computer.workbenchBusy"),
                 SandboxError::Failed => tr("cloud.settings.computer.failed"),
             };

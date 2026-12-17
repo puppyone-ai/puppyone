@@ -285,6 +285,9 @@ impl CloudScreen {
                     Some(crate::workspace::screen::ScreenFailure::PlanRequired) => {
                         "hosts.screen.planRequired"
                     }
+                    Some(crate::workspace::screen::ScreenFailure::HoursExhausted) => {
+                        "cloud.message.workspace-hours-exhausted"
+                    }
                     Some(crate::workspace::screen::ScreenFailure::Disabled) => {
                         "hosts.screen.disabled"
                     }

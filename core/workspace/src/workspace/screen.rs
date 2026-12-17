@@ -37,6 +37,7 @@ pub struct ScreenSession {
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
 pub enum ScreenFailure {
     PlanRequired,
+    HoursExhausted,
     Asleep,
     Disabled,
     NoDesktop,
@@ -48,6 +49,7 @@ impl From<ScreenConnectError> for ScreenFailure {
     fn from(e: ScreenConnectError) -> Self {
         match e {
             ScreenConnectError::PlanRequired => Self::PlanRequired,
+            ScreenConnectError::HoursExhausted => Self::HoursExhausted,
             ScreenConnectError::Asleep => Self::Asleep,
             ScreenConnectError::Failed => Self::Failed,
         }

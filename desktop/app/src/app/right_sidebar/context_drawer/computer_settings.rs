@@ -247,6 +247,7 @@ impl ContextDrawer {
             if let Some(err) = install_error {
                 let err_msg = match err {
                     SandboxError::PlanRequired => tr("cloud.settings.computer.planRequired"),
+                    SandboxError::HoursExhausted => tr("cloud.message.workspace-hours-exhausted"),
                     SandboxError::Busy => tr("cloud.settings.computer.workbenchBusy"),
                     SandboxError::Failed => tr("cloud.settings.computer.failed"),
                 };
