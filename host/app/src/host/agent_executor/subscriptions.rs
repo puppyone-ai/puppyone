@@ -292,6 +292,7 @@ impl SessionFrameDispatcher {
                 });
                 drop(bindings);
                 let projected = run.projector.observe(&state.projection);
+                step.completed_reply_bytes = projected.completed_reply_bytes;
                 step.events.extend(projected.events);
                 step.retired_approvals = projected.retired_approvals;
                 // Display patches may be partial, late, or from an earlier
@@ -577,6 +578,11 @@ fn flush_step(sink: &HostRunSink, step: IncrementalStep) {
     }
     for event in step.events {
         sink.emit(event);
+    }
+    if step.terminal.is_none()
+        && let Some(bytes) = step.completed_reply_bytes
+    {
+        sink.complete_reply(bytes);
     }
     if let Some(final_state) = step.terminal {
         let err_code =

@@ -1255,6 +1255,70 @@ fn lifecycle_queue_does_not_hide_the_turn_that_can_be_stopped() {
 }
 
 #[test]
+fn reply_completion_is_additive_and_a_new_delta_starts_another_message() {
+    let legacy = json!({"id":"r", "sessionId":"s", "state":"running", "assistantText":"old"});
+    let mut run: DurableRun = serde_json::from_value(legacy).unwrap();
+    assert!(run.reply_streaming());
+    assert!(
+        serde_json::to_value(&run)
+            .unwrap()
+            .get("replyPhase")
+            .is_none()
+    );
+    run.reply_phase = Some(ReplyPhase::Completed);
+    assert_eq!(
+        serde_json::to_value(&run).unwrap()["replyPhase"],
+        "completed"
+    );
+    let display = project_durable_runs(&[run.clone()], None);
+    assert_eq!(display.running_turn(), Some("r"));
+    assert!(!display.messages.last().unwrap().streaming);
+    assert!(apply_run_event(
+        &mut run,
+        &RunEvent {
+            run_id: "r".into(),
+            seq: 1,
+            kind: RunEventKind::TextDelta {
+                delta: " new".into()
+            },
+        }
+    ));
+    assert!(run.reply_streaming());
+    run.state = DurableRunState::Stopped;
+    assert!(!run.reply_streaming());
+}
+
+#[test]
+fn a_delayed_snapshot_cannot_rewrite_the_result_or_the_request() {
+    let mut run = DurableRun {
+        id: "r".into(),
+        session_id: "s".into(),
+        request_id: "first".into(),
+        sequence: 10,
+        state: DurableRunState::Running,
+        ..Default::default()
+    };
+    let reset = |snapshot: DurableRun| RunEvent {
+        run_id: snapshot.id.clone(),
+        seq: snapshot.sequence,
+        kind: RunEventKind::Reset {
+            run: Box::new(snapshot),
+        },
+    };
+    let mut late = run.clone();
+    late.sequence += 1;
+    late.state = DurableRunState::Succeeded;
+    late.request_id = "other".into();
+    assert!(!apply_run_event(&mut run, &reset(late.clone())));
+    late.request_id = "first".into();
+    assert!(apply_run_event(&mut run, &reset(late.clone())));
+    late.sequence += 1;
+    late.state = DurableRunState::Failed;
+    assert!(!apply_run_event(&mut run, &reset(late)));
+    assert_eq!(run.state, DurableRunState::Succeeded);
+}
+
+#[test]
 fn lifecycle_late_resets_and_history_cannot_revive_a_terminal_run() {
     let sessions = RunSessions::new(None);
     let done = DurableRun {

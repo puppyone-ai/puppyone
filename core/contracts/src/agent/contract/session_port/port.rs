@@ -16,6 +16,15 @@ use crate::agent::contract::dto::{AgentProjection, PromptMention};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+/// Local observation, not a wire event. Only compare `display_revision` with
+/// the revision of the same session feed, never with a run's event sequence.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ObservedRun {
+    pub id: String,
+    pub state: DurableRunState,
+    pub display_revision: u64,
+}
+
 /// The session as its machine reports it, beside its display: which session
 /// and runtime it is, whether a turn is going out, running, stopping or
 /// waiting for the person, the machine's own controls and commands, team
@@ -26,6 +35,7 @@ use std::sync::Arc;
 #[derive(Clone, Debug, Default)]
 pub struct SessionStatus {
     pub session_id: Option<String>,
+    pub observed_run: Option<ObservedRun>,
     pub title_hint: Option<String>,
     pub runtime_id: Option<String>,
     pub runtime_label: Option<String>,
@@ -189,7 +199,9 @@ pub trait AgentSessionPort: Send + Sync {
 /// (`event.seq <= run.sequence` on incremental events). `Reset` and `Terminal`
 /// always reconcile authoritatively when `event.seq >= run.sequence`.
 pub fn apply_run_event(run: &mut DurableRun, event: &RunEvent) -> bool {
-    if event.run_id != run.id {
+    if event.run_id != run.id
+        || matches!(&event.kind, RunEventKind::Terminal { run } if !run.state.is_terminal())
+    {
         return false;
     }
     match &event.kind {
@@ -213,7 +225,7 @@ pub fn apply_run_event(run: &mut DurableRun, event: &RunEvent) -> bool {
             run.sequence = event.seq;
             match other {
                 RunEventKind::TextDelta { delta } => {
-                    run.assistant_text.push_str(delta);
+                    run.append_reply(delta);
                 }
                 RunEventKind::ToolStarted { tool }
                 | RunEventKind::ToolUpdated { tool }
@@ -349,8 +361,20 @@ fn terminal_state(state: DurableRunState) -> Option<&'static str> {
 /// revive it), but a newer record of it that is still finished is its own:
 /// a takeover hands it to another sender, for one.
 pub(super) fn takes_record(known: &DurableRun, next: &DurableRun, sequence: u64) -> bool {
+    if known.session_id != next.session_id
+        || known.id != next.id
+        || (!known.request_id.is_empty()
+            && !next.request_id.is_empty()
+            && known.request_id != next.request_id)
+    {
+        return false;
+    }
     if known.state.is_terminal() {
-        return next.state.is_terminal() && sequence > known.sequence;
+        // A later metadata update (such as a handoff) can enrich a result,
+        // but cannot rewrite it. An unknown outcome is not a confirmed result.
+        return sequence > known.sequence
+            && (known.state == next.state
+                || known.state == DurableRunState::OutcomeUnknown && next.state.is_terminal());
     }
     if sequence != known.sequence || next.state.is_terminal() {
         return sequence >= known.sequence;
@@ -669,7 +693,7 @@ pub fn project_durable_runs(
                 "itemId": null,
                 "role": "assistant",
                 "text": reply,
-                "streaming": run.state.is_active(),
+                "streaming": run.reply_streaming(),
                 "terminalState": terminal_state(run.state),
                 "sequence": base_seq + 999,
                 "updatedSequence": updated_seq,

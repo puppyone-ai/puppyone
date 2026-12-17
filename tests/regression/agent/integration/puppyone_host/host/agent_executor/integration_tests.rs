@@ -808,6 +808,30 @@ impl HostAgentExecutor for DispatcherAttachExecutor {
 }
 
 #[test]
+fn a_finished_message_does_not_finish_its_run_or_keep_streaming() {
+    for provider in ["codex", "claude", "pi", "cursor", "third-party"] {
+        let display = make_display(json!({
+            "schemaVersion":1,"sessionState":"active","lastSequence":2,
+            "turns":[{"id":"t","status":"running","startedAtSequence":1,"partIds":["answer"]}],
+            "runningTurnId":"t","messages":[{"id":"answer","turnId":"t","role":"assistant",
+                "text":"Looking into it.","streaming":false,"sequence":2,"updatedSequence":2}],
+            "activities":[],"approvals":[],"questions":[],"parts":[],"rows":[],"missingRanges":[]
+        }));
+        let p = AgentProjection::project(&display, None).unwrap();
+        let runs = project_projection_to_durable_runs("s", Some(provider), "", 2, &p);
+        let roundtrip =
+            po_contracts::agent::contract::session_port::project_durable_runs(&runs, None);
+        assert_eq!(roundtrip.running_turn(), Some("t"));
+        let reply = roundtrip.messages.last().unwrap();
+        assert_eq!(reply.text, "Looking into it.");
+        assert!(
+            !reply.streaming,
+            "{provider}: a settled message must stay settled"
+        );
+    }
+}
+
+#[test]
 fn session_frame_dispatcher_streams_delta_patches_with_zero_resume_calls_and_acks_every_frame() {
     use crate::agent::contract::display_state::{
         create_agent_display_patch, create_empty_agent_display,
@@ -1041,6 +1065,14 @@ fn session_frame_dispatcher_streams_delta_patches_with_zero_resume_calls_and_ack
         still_live.state.is_active(),
         "display completion alone cannot stop the run"
     );
+    assert!(
+        !still_live.reply_streaming(),
+        "no terminal acknowledgement yet, but the last message is complete"
+    );
+    assert_eq!(
+        still_live.reply_phase,
+        Some(po_contracts::agent::contract::session_port::ReplyPhase::Completed)
+    );
     dispatcher.handle_frame(
         SessionFrame::Delta {
             subscription_id: "sub-1".into(),
@@ -1084,6 +1116,14 @@ fn session_frame_dispatcher_streams_delta_patches_with_zero_resume_calls_and_ack
         tail_events.last().map(|e| &e.kind),
         Some(RunEventKind::Terminal { run }) if run.state == DurableRunState::Succeeded && run.assistant_text == "Checking layout... Done!"
     ));
+    let boundaries = tail_events.iter().filter(|e| matches!(
+        &e.kind, RunEventKind::Reset { run } if run.state.is_active() && run.reply_phase == still_live.reply_phase
+            && run.sequence == still_live.sequence && !run.reply_streaming()
+    )).count();
+    assert_eq!(
+        boundaries, 1,
+        "the same boundary reaches a subscribed client before the outcome"
+    );
 
     // CRITICAL INVARIANT: ZERO ResumeSession calls on the hot path, and every Delta acknowledged!
     assert_eq!(*control.resync_calls.lock().unwrap(), 0);

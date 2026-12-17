@@ -326,8 +326,7 @@ impl LiveChat {
 
     pub fn read_update(&self, after: u64) -> ChatUpdate {
         let mut cache = self.cache.lock().unwrap();
-        let state = self.controller.snapshot();
-        let projection = self.controller.projection();
+        let (state, projection) = self.controller.snapshot_with_display();
         let approval = projection.approvals.first().map(|a| ApprovalInfo {
             request_id: a.request_id.clone(),
             title: a.title.trim().to_owned(),

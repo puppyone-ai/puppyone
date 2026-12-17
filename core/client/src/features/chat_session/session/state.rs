@@ -39,7 +39,8 @@ pub struct UnifiedSessionState {
     pub team: TeamSessionMeta,
     pub submitting: bool,
     pub loading: bool,
-    /// A turn runs, by the machine's status or the display.
+    /// Resolved once against this snapshot's display, also used to address controls.
+    pub active_run_id: Option<String>,
     pub is_running: bool,
     /// When this client last saw the session move: it sent a turn, or the
     /// display changed. A live turn quiet for long says what it waits on

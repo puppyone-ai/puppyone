@@ -7,6 +7,7 @@
 //! stuck. A turn that waits on the person, is being stopped, or already
 //! shows its own state (an error, reconnecting, a waking computer, a
 //! running tool step) says nothing more.
+use super::turn_feedback::{TurnFeedback, turn_feedback};
 use crate::agent::contract::dto::{ActivityFields, AgentProjection};
 use crate::agent::contract::session_port::{AgentControllerState, ComputeWakeState};
 use crate::features::chat_session::session::UnifiedSessionState;
@@ -53,6 +54,19 @@ pub fn quiet_turn(
         return QuietTurn::default();
     }
     let display = &agent.projection;
+    // No reply is a pre-output diagnosis, not a deadline on the Host's
+    // terminal acknowledgement. A later tool starts its own wait phase.
+    match turn_feedback(display) {
+        TurnFeedback::Streaming(_)
+        | TurnFeedback::Answered
+        | TurnFeedback::Waiting
+        | TurnFeedback::Attention => return QuietTurn::default(),
+        // Status can report a newly admitted turn before its display exists.
+        TurnFeedback::Idle if !sending && !display.is_empty_transcript() => {
+            return QuietTurn::default();
+        }
+        _ => {}
+    }
     let step = running.then(|| running_step(display)).flatten();
     let wait = match step {
         Some(RunningStep::Hook(step)) if quiet_for >= WAIT_NOTICE_AFTER => {

@@ -460,14 +460,14 @@ impl UnifiedChatConversation {
     /// runtime preview when `cx` is given), the Agent state rendered from it
     /// and its view model.
     pub(in crate::features::chat_session) fn read_chat(&self, cx: Option<&App>) -> ChatRead {
-        let mut session = self.session.snapshot();
+        let (mut session, display) = self.session.snapshot_with_display();
         if let (Some(cx), Some(override_fn)) = (cx, self.draft_runtime_override.as_ref())
             && let Some((label, icon, _)) = override_fn(&session, cx)
         {
             session.runtime_label_override = Some(label);
             session.runtime_icon_override = Some(icon);
         }
-        let agent = agent_state(&session, || self.session.projection());
+        let agent = agent_state(&session, || display);
         let view = chat_view(
             &session,
             &agent,
@@ -496,7 +496,7 @@ impl UnifiedChatConversation {
         );
         self.drive_setup(window, cx);
         let chat = self.read_chat(Some(cx));
-        let presentation = tab_presentation(&chat.session, &chat.agent, &chat.view);
+        let presentation = tab_presentation(&chat.session, &chat.view);
         if self.last_presentation.as_ref() != Some(&presentation) {
             self.last_presentation = Some(presentation);
             cx.emit(UnifiedChatEvent::Presentation);

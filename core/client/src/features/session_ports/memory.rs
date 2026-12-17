@@ -105,7 +105,7 @@ impl MemoryRunSink {
                     if delta.is_empty() {
                         return false;
                     }
-                    run.assistant_text.push_str(delta);
+                    run.append_reply(delta);
                 }
                 RunEventKind::ToolStarted { tool }
                 | RunEventKind::ToolUpdated { tool }

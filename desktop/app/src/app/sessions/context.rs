@@ -35,6 +35,7 @@ impl Sessions {
             self.persist();
         }
         self.remote_states.clear();
+        self.retired_remote.clear();
         self.remote_unread.clear();
         self.recent.retain(|id| {
             self.library

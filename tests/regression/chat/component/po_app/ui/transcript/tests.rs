@@ -7,6 +7,8 @@ mod scroll_compositing;
 mod selection;
 #[path = "tests/streaming.rs"]
 mod streaming;
+#[path = "tests/tool_progress.rs"]
+mod tool_progress;
 
 use super::*;
 use crate::agent::contract::{display_state::create_empty_agent_display, dto::AgentProjection};
