@@ -1,8 +1,11 @@
 //! Unified 38px Row 2 breadcrumb path bar (`<` `>` `[… ›] root › dir › file`) and
 //! empty-preview placeholder for `ContextDrawer`.
 use super::{ContextDrawer, ContextDrawerEvent};
+use crate::theme::visuals;
 use crate::{
-    app::right_sidebar::files_browser::{collapse_breadcrumbs, path_breadcrumbs, selector_path},
+    app::right_sidebar::files_browser::{
+        collapse_breadcrumbs, path_breadcrumbs, root_crumb_mark, selector_path,
+    },
     localization::t as tr,
     theme::{self, metric},
     ui::{
@@ -43,7 +46,7 @@ impl ContextDrawer {
             .w(px(26.))
             .h(px(26.))
             .flex_none()
-            .rounded(px(7.))
+            .rounded(px(visuals::corners().field))
             .flex()
             .items_center()
             .justify_center()
@@ -69,7 +72,7 @@ impl ContextDrawer {
             .w(px(26.))
             .h(px(26.))
             .flex_none()
-            .rounded(px(7.))
+            .rounded(px(visuals::corners().field))
             .flex()
             .items_center()
             .justify_center()
@@ -81,6 +84,7 @@ impl ContextDrawer {
             );
 
         let root_name = self.files_browser.read(cx).root_display_name(cx);
+        let quiet_root = self.files_browser.read(cx).root_repeats_header(cx);
         let crumbs = path_breadcrumbs(&relative);
         let collapsed = collapse_breadcrumbs(&root_name, &crumbs, 3);
 
@@ -89,10 +93,10 @@ impl ContextDrawer {
             .debug_selector(|| "context-preview-crumbs".into())
             .flex_1()
             .min_w_0()
-            .ml(px(4.))
+            .ml(px(visuals::spacing().tight))
             .overflow_hidden()
             .items_center()
-            .gap(px(3.));
+            .gap(px(visuals::spacing().mark));
 
         if !collapsed.hidden.is_empty() {
             let hidden_ancestors = collapsed.hidden;
@@ -100,9 +104,9 @@ impl ContextDrawer {
             let ellipsis_trigger = gpui_kit::base::Button::new("context-preview-crumb-ellipsis")
                 .debug_selector(|| "context-preview-crumb-ellipsis".into())
                 .h(px(22.))
-                .px(px(5.))
+                .px(px(visuals::spacing().compact))
                 .flex_none()
-                .rounded(px(5.))
+                .rounded(px(visuals::corners().control))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -195,16 +199,18 @@ impl ContextDrawer {
             } else {
                 ElementId::NamedInteger("context-preview-crumb".into(), idx as u64)
             };
+            let house = is_root && quiet_root;
             let mut seg = div()
                 .id(id)
                 .debug_selector(move || selector.clone())
+                .when(house, |d| d.group("context-preview-crumb-root"))
                 .min_w(px(22.))
                 .when(is_here, |d| d.flex_shrink_0().max_w(px(180.)))
                 .when(!is_here, |d| d.flex_shrink(1.).max_w(px(140.)))
                 .truncate()
-                .px(px(5.))
-                .py(px(1.))
-                .rounded(px(5.))
+                .px(px(visuals::spacing().compact))
+                .py(px(visuals::spacing().stroke))
+                .rounded(px(visuals::corners().control))
                 .text_size(px(ty.left.content))
                 .line_height(px(ty.left.line_height))
                 .font_weight(if is_here {
@@ -225,7 +231,11 @@ impl ContextDrawer {
                         cx.emit(ContextDrawerEvent::OpenFiles);
                     }));
             }
-            trail = trail.child(seg.child(label));
+            trail = trail.child(seg.child(if house {
+                root_crumb_mark("context-preview-crumb-root", label, t.muted, t.text)
+            } else {
+                label.into_any_element()
+            }));
         }
 
         let skin = self.files_browser.read(cx).skin.clone();
@@ -275,8 +285,8 @@ impl ContextDrawer {
             .w_full()
             .h(px(38.))
             .flex_shrink_0()
-            .px(px(6.))
-            .gap(px(2.))
+            .px(px(visuals::spacing().inline))
+            .gap(px(visuals::spacing().micro))
             .items_center()
             .bg(t.canvas)
             .child(back_btn)
@@ -300,8 +310,8 @@ impl ContextDrawer {
             .bg(t.canvas)
             .items_center()
             .justify_center()
-            .p(px(24.))
-            .gap(px(12.))
+            .p(px(visuals::spacing().outer))
+            .gap(px(visuals::spacing().section))
             .child(
                 Icon::new("file-text")
                     .with_size(px(24.))

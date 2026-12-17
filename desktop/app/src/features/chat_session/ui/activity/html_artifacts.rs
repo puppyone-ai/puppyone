@@ -2,13 +2,14 @@
 //! Turn Artifact Strip for workspace `.html`/`.htm` files and inline HTML
 //! [`RunArtifact`] outputs — compact, calm, no fake-interactive preview box,
 //! opening the full interactive `HtmlViewer` in Right Sidebar on click.
+use super::super::elements::OpenFile;
 use super::super::markdown::media::{
     TextLoadState, WorkspaceMediaSource, get_workspace_text, materialize_inline_preview_file,
 };
 use super::super::theme::AgentTheme;
-use super::super::elements::OpenFile;
 use super::viewed_images::{InlineHtmlArtifact, WorkspaceHtmlArtifact};
 use crate::agent::contract::session_port::extract_html_title_fast;
+use crate::theme::visuals;
 use crate::theme::{self, Theme};
 use crate::ui::components::{Icon, tooltip};
 use gpui::{prelude::*, *};
@@ -42,7 +43,8 @@ pub(super) fn render_workspace_html_card(
 
     if artifact.title.is_none()
         && let Some(source) = media_source
-        && let TextLoadState::Ready(html) = get_workspace_text(source, &artifact.rel_path, window, cx)
+        && let TextLoadState::Ready(html) =
+            get_workspace_text(source, &artifact.rel_path, window, cx)
         && let Some(parsed) = extract_html_title_fast(&html)
     {
         title = parsed;
@@ -131,11 +133,11 @@ fn html_strip_card(
         .debug_selector(move || selector)
         .w(px(STRIP_CARD_WIDTH))
         .min_w_0()
-        .px(px(11.))
-        .py(px(9.))
-        .gap(px(10.))
+        .px(px(visuals::spacing().block))
+        .py(px(visuals::spacing().field))
+        .gap(px(visuals::spacing().content))
         .items_center()
-        .rounded(px(10.))
+        .rounded(px(visuals::corners().panel))
         .border_1()
         .border_color(a.border_subtle)
         .bg(a.code_surface)
@@ -148,7 +150,7 @@ fn html_strip_card(
                 .w(px(ICON_TILE_SIZE))
                 .h(px(ICON_TILE_SIZE))
                 .flex_shrink_0()
-                .rounded(px(8.))
+                .rounded(px(visuals::corners().card))
                 .border_1()
                 .border_color(a.border_subtle)
                 .bg(a.canvas)
@@ -166,7 +168,7 @@ fn html_strip_card(
             v_flex()
                 .min_w_0()
                 .flex_1()
-                .gap(px(2.))
+                .gap(px(visuals::spacing().micro))
                 .child(
                     div()
                         .min_w_0()

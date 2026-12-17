@@ -1,32 +1,8 @@
 name: Rust editor gates
 
 on:
-  pull_request:
-    paths:
-      - 'desktop/file-bench/src/file_bench/**'
-      - 'desktop/file-bench/src/bench.rs'
-      - 'desktop/file-bench/**'
-      - 'tools/bench-editor.py'
-      - 'tools/editor-frame-budgets.json'
-      - 'tools/check-editor-architecture.py'
-      - 'tools/editor-architecture-baseline.json'
-      - '.github/workflows/rust-editor-gates.yml'
-  push:
-    branches: [puppyone-rust, qubits, main, 'codex/rust-md-*']
-    paths:
-      - 'desktop/file-bench/src/file_bench/**'
-      - 'desktop/file-bench/src/bench.rs'
-      - 'desktop/file-bench/**'
-      - 'tools/bench-editor.py'
-      - 'tools/editor-frame-budgets.json'
-      - 'tools/check-editor-architecture.py'
-      - 'tools/editor-architecture-baseline.json'
-      - '.github/workflows/rust-editor-gates.yml'
-  workflow_call:
-    inputs:
-      pipeline_only:
-        type: boolean
-        required: true
+  schedule:
+    - cron: '0 17 * * *'
   workflow_dispatch:
     inputs:
       fuzz_iterations:
@@ -42,17 +18,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: rust-editor-gates-${{ inputs.pipeline_only && github.run_id || github.ref }}
+  group: rust-editor-gates-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   frame-budgets:
-    # The full desktop workflow already measures every frame budget.
-    if: >-
-      !inputs.pipeline_only &&
-      !(github.event_name == 'push' && (github.ref_name == 'main' ||
-        (github.ref_name == 'qubits' && contains(github.event.head_commit.message, '[full-ci]'))))
-    name: Editor frame and scaling budgets
     runs-on: macos-15
     # Building the release test binaries alone takes about half an hour on
     # the three-core runner; passing runs took 43-47 minutes in November.
@@ -64,6 +34,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           path: rust
+          ref: ${{ github.event_name == 'schedule' && 'qubits' || github.sha }}
       - name: Install reviewed Rust toolchain
         run: |
           rustup toolchain install 1.97.1 --profile minimal
@@ -87,10 +58,6 @@ jobs:
 
   pipeline-fuzz:
     name: Markdown pipeline random-input fuzz
-    if: >-
-      inputs.pipeline_only || github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'push' &&
-       (github.ref_name == 'puppyone-rust' || startsWith(github.ref_name, 'codex/rust-md-')))
     runs-on: macos-15
     timeout-minutes: 45
     defaults:
@@ -100,6 +67,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           path: rust
+          ref: ${{ github.event_name == 'schedule' && 'qubits' || github.sha }}
       - name: Install reviewed Rust toolchain
         run: |
           rustup toolchain install 1.97.1 --profile minimal

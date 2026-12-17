@@ -6,6 +6,7 @@
 //! for the Cloud calls that need one ([`Person`]); that credential never
 //! enters the host.
 use super::{
+    access::FolderAccess,
     connector::{Connector, Gateway, HttpGateway, Status as Connection},
     exec::{FolderSandbox, Mechanism},
     git::{GitService, SandboxedGit},
@@ -48,6 +49,22 @@ pub trait Person: Send + Sync {
     fn session(&self) -> Option<PersonSession>;
     /// One host route (`isHostServiceRoute`), as that person.
     fn api(&self, method: &str, route: &str, body: Option<Value>) -> Result<Value, String>;
+    /// The desktop checks a fresh owner catalog without lending the Host a
+    /// credential or exposing the other computers in the catalog.
+    fn verify_recovery(
+        &self,
+        _expected: &PersonSession,
+        _device: Option<&str>,
+    ) -> Result<bool, String> {
+        Err("Sign in again to reconnect this computer.".to_owned())
+    }
+    /// Registration must be scoped to the session that owns the key.
+    fn register_device(&self, expected: &PersonSession, body: Value) -> Result<Value, String> {
+        if self.session().as_ref() != Some(expected) {
+            return Err("The sign-in changed.".into());
+        }
+        self.api("POST", "/hosts/devices", Some(body))
+    }
     /// A short-lived model token for this computer's Host, issued to the
     /// person (`POST /ai/model-tokens`, `{token, expires_at}`): the Host
     /// spends PuppyOne compute with it and never holds their credential.
@@ -83,6 +100,8 @@ pub fn is_host_route(route: &str) -> bool {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Sharing {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    screen: Option<super::screen::Grant>,
     deployment: Option<String>,
     #[serde(default)]
     paused: bool,
@@ -132,6 +151,13 @@ struct Services {
     deployment: String,
     identity: Arc<DeviceIdentity>,
     registry: Arc<Registry>,
+    // A presence lease remains available when home registration is unavailable.
+    home_pending: std::sync::atomic::AtomicBool,
+    // Unlike active sharing, this is not resumed by the daemon on its own.
+    presence: Mutex<Option<Owner>>,
+    // Bound to the exact current registration, never to a hostname.
+    previous: Mutex<Option<(Owner, Owner)>>,
+    recovery: Mutex<Option<super::identity::Recovery>>,
     owner: Arc<Mutex<Option<Owner>>>,
     connector: Connector,
     authorities: Arc<CachedAuthorities>,
@@ -142,8 +168,7 @@ pub type Notify = Arc<dyn Fn(&str, Value) + Send + Sync>;
 /// Control-channel methods the Host process adds beside the host's own
 /// (`modelConnectionsChanged`, `sessionStatuses`): `None` for a method it
 /// does not answer.
-pub type ProcessMethods =
-    Arc<dyn Fn(&str, &Value) -> Option<Result<Value, String>> + Send + Sync>;
+pub type ProcessMethods = Arc<dyn Fn(&str, &Value) -> Option<Result<Value, String>> + Send + Sync>;
 /// What the host answers about sharing where this build does not offer it.
 pub const SHARING_UNAVAILABLE: &str = "Other computers is unavailable in this build.";
 pub type Gateways = Arc<dyn Fn(&str) -> Arc<dyn Gateway> + Send + Sync>;
@@ -157,8 +182,13 @@ pub struct HostService {
     sharing: Mutex<Option<Sharing>>,
     services: Mutex<Option<Arc<Services>>>,
     sandbox: Option<Arc<FolderSandbox>>,
+    supported: FolderAccess,
+    authority: super::access::AgentAuthority,
+    personal_home: Option<PathBuf>,
     channel1: Mutex<Option<Arc<dyn super::agent_session::Channel1Handler>>>,
     app_version: String,
+    machine_id: Option<uuid::Uuid>,
+    instance_id: uuid::Uuid,
     /// `status` and `revoked`, for whoever watches the host.
     notify: Mutex<Option<Notify>>,
     serial: Mutex<()>,
@@ -186,13 +216,47 @@ impl HostService {
         keys: Keys,
         sandbox: Option<Mechanism>,
     ) -> Arc<Self> {
+        let supported = FolderAccess::personal(true, sandbox.is_some());
+        Self::with_access(
+            dir,
+            app_data,
+            app_version,
+            gateways,
+            keys,
+            sandbox,
+            supported,
+            super::access::AgentAuthority::Guest,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn with_access(
+        dir: PathBuf,
+        app_data: Vec<PathBuf>,
+        app_version: &str,
+        gateways: Option<Gateways>,
+        keys: Keys,
+        sandbox: Option<Mechanism>,
+        supported: FolderAccess,
+        authority: super::access::AgentAuthority,
+    ) -> Arc<Self> {
         let sandbox = sandbox.map(|mechanism| {
             let mut sandbox =
                 FolderSandbox::detect(crate::platform::paths::home_dir(), app_data, search_path());
             sandbox.mechanism = Some(mechanism);
             Arc::new(sandbox)
         });
+        let machine_id = (authority == super::access::AgentAuthority::PersonalOwner)
+            .then(|| {
+                let root = dir
+                    .parent()
+                    .filter(|p| super::process::state_dir(p) == dir)
+                    .unwrap_or(&dir);
+                crate::platform::paths::local_machine_id(root).ok()
+            })
+            .flatten();
         Arc::new(Self {
+            machine_id,
             dir,
             keys,
             gateways: gateways.unwrap_or_else(|| {
@@ -201,9 +265,17 @@ impl HostService {
                 })
             }),
             person: Mutex::new(None),
+            instance_id: uuid::Uuid::new_v4(),
             sharing: Mutex::new(None),
             services: Mutex::new(None),
             sandbox,
+            supported,
+            authority,
+            personal_home: (authority == super::access::AgentAuthority::PersonalOwner
+                && supported.allows(super::protocol::Capability::Agent)
+                && !crate::platform::paths::isolated_host()
+                && !cfg!(test))
+            .then(crate::platform::paths::home_dir),
             channel1: Mutex::new(None),
             app_version: app_version.to_owned(),
             notify: Mutex::new(None),
@@ -319,16 +391,25 @@ impl HostService {
     }
     fn build(self: &Arc<Self>, deployment: &str) -> Arc<Services> {
         let gateway = (self.gateways)(deployment);
-        let identity = Arc::new(DeviceIdentity::new(
-            self.dir.join("host-device-identity.json"),
-            (self.keys)(),
-            deployment,
-        ));
-        let registry = Arc::new(Registry::new(
-            self.dir.join("host-folder-registry.json"),
-            deployment,
-        ));
+        let identity = Arc::new(
+            if self.authority == super::access::AgentAuthority::PersonalOwner {
+                DeviceIdentity::personal(&self.dir, (self.keys)(), deployment)
+            } else {
+                DeviceIdentity::new(
+                    self.dir.join("host-device-identity.json"),
+                    (self.keys)(),
+                    deployment,
+                )
+            },
+        );
+        let mut registry = Registry::new(self.dir.join("host-folder-registry.json"), deployment);
+        if let Some(home) = &self.personal_home {
+            registry = registry.with_home(home);
+        }
+        let registry = Arc::new(registry);
         let (status, revoked) = (Arc::downgrade(self), Arc::downgrade(self));
+        let screen = Arc::downgrade(self);
+        let screen_deployment = deployment.to_owned();
         let connector = Connector::new(
             gateway.clone(),
             identity.clone(),
@@ -344,11 +425,26 @@ impl HostService {
                     host.forget_revoked(owner);
                 }
             },
-        );
+        )
+        .with_screen(Arc::new(move |owner| {
+            let host = screen.upgrade()?;
+            let state = host.sharing();
+            state.screen.filter(|g| {
+                g.owner == *owner
+                    && !state.paused
+                    && host.screen_available()
+                    && state.deployment.as_deref() == Some(screen_deployment.as_str())
+            })
+        }))
+        .with_instance(self.instance_id);
         Arc::new(Services {
             deployment: deployment.to_owned(),
             identity,
             registry,
+            home_pending: Default::default(),
+            presence: Mutex::default(),
+            previous: Mutex::default(),
+            recovery: Mutex::default(),
             owner: Arc::default(),
             connector,
             authorities: Arc::new(CachedAuthorities {
@@ -360,15 +456,45 @@ impl HostService {
     }
     /// Deny locally first, then drop the key: a later share registers anew.
     fn forget_revoked(&self, owner: &Owner) {
+        let _serial = self.serial.lock().unwrap();
         let Ok(services) = self.services() else {
             return;
         };
-        if self.sharing().active.as_ref() == Some(owner) {
-            let _ = self.save(|s| s.active = None);
+        self.retire_registration(&services, owner);
+    }
+
+    fn retire_registration(&self, services: &Services, owner: &Owner) {
+        let active = self.sharing().active.as_ref() == Some(owner);
+        let announced = services.presence.lock().unwrap().as_ref() == Some(owner);
+        if active || announced {
+            self.disconnect(services);
         }
-        *services.owner.lock().unwrap() = None;
+        if active
+            || self
+                .sharing()
+                .screen
+                .as_ref()
+                .is_some_and(|grant| &grant.owner == owner)
+        {
+            let _ = self.save(|s| {
+                if active {
+                    s.active = None
+                }
+                if s.screen.as_ref().is_some_and(|grant| &grant.owner == owner) {
+                    s.screen = None
+                }
+            });
+        }
         let roots = services.registry.forget_device(owner);
         services.identity.forget(owner);
+        if active || announced {
+            services
+                .home_pending
+                .store(false, std::sync::atomic::Ordering::Release);
+            *services.recovery.lock().unwrap() =
+                services.identity.recovery(&owner.account_id).ok().flatten();
+            *services.previous.lock().unwrap() = None;
+        }
         self.emit(
             "revoked",
             json!({"accountId": owner.account_id, "deviceId": owner.device_id, "roots": roots}),
@@ -377,12 +503,16 @@ impl HostService {
     }
     fn connect_active(&self, services: &Services) {
         let sharing = self.sharing();
-        let Some(owner) = sharing.active.clone().filter(|_| !sharing.paused) else {
-            return;
-        };
-        if services.connector.is_active() || !services.registry.has_active(&owner) {
+        if sharing.paused || services.connector.is_active() {
             return;
         }
+        let Some(owner) = sharing.active.filter(|o| services.registry.has_active(o)) else {
+            let presence = services.presence.lock().unwrap().clone();
+            if let Some(owner) = presence {
+                services.connector.announce(owner);
+            }
+            return;
+        };
         let Ok(key) = services.identity.key(&owner) else {
             return;
         };
@@ -400,6 +530,7 @@ impl HostService {
             }),
             services.authorities.clone(),
             Arc::new(Shared {
+                supported: self.supported,
                 registry: services.registry.clone(),
                 owner: services.owner.clone(),
             }),
@@ -450,10 +581,14 @@ impl HostService {
         if current.as_ref().map(|s| &s.deployment) != Some(&deployment) {
             if let Some(previous) = current {
                 previous.connector.stop();
+                if let Some(ssh) = previous.ssh.lock().unwrap().take() {
+                    ssh.close_all();
+                }
             }
             if self.sharing().deployment.as_ref() != Some(&deployment) {
                 self.save(|s| {
                     s.deployment = Some(deployment.clone());
+                    s.screen = None;
                     s.active = None;
                 })?;
             }
@@ -462,6 +597,38 @@ impl HostService {
         let services = self.services()?;
         self.connect_active(&services);
         Ok(self.status_value(false))
+    }
+    fn screen_available(&self) -> bool {
+        self.sharing_available()
+            && self.authority == super::access::AgentAuthority::PersonalOwner
+            && !crate::platform::paths::isolated_host()
+    }
+    fn set_screen(&self, mode: &str) -> Result<Value, String> {
+        let _serial = self.serial.lock().unwrap();
+        let grant = match mode {
+            "off" => None,
+            "view" | "control" if self.screen_available() => {
+                let services = self.services()?;
+                let (_, session) = self.session(&services)?;
+                let owner = services
+                    .presence
+                    .lock()
+                    .unwrap()
+                    .clone()
+                    .or_else(|| self.sharing().active)
+                    .filter(|o| o.account_id == session.user_id)
+                    .ok_or("Sign in on this computer first.")?;
+                Some(super::screen::Grant {
+                    owner,
+                    control: mode == "control",
+                    revision: uuid::Uuid::new_v4().to_string(),
+                })
+            }
+            _ => return Err(SHARING_UNAVAILABLE.into()),
+        };
+        self.save(|s| s.screen = grant)?;
+        self.emit("status", self.status_value(false));
+        Ok(self.status())
     }
     fn status_value(&self, folders: bool) -> Value {
         let sharing = self.sharing();
@@ -476,7 +643,37 @@ impl HostService {
             tunnels,
             last_access,
         } = connection;
+        let registered = services
+            .as_ref()
+            .and_then(|s| s.presence.lock().unwrap().clone());
+        let recovery = services
+            .as_ref()
+            .and_then(|s| s.recovery.lock().unwrap().clone());
+        let previous = services.as_ref().and_then(|s| {
+            let proof = s.previous.lock().unwrap();
+            let (current, old) = proof.as_ref()?;
+            (Some(current) == registered.as_ref()).then(|| old.clone())
+        });
+        let screen_mode = self.screen_available().then(|| {
+            let owner = registered.as_ref().or(sharing.active.as_ref());
+            match sharing
+                .screen
+                .as_ref()
+                .filter(|grant| Some(&grant.owner) == owner)
+            {
+                Some(grant) if grant.control => "control",
+                Some(_) => "view",
+                None => "off",
+            }
+        });
         let mut status = json!({
+            "hostProtocol": super::control::HOST_PROTOCOL,
+            "appVersion": self.app_version,
+            "screenMode": screen_mode,
+            "screenViewing": services.as_ref().is_some_and(|s|s.connector.viewing()),
+            "machineId": self.machine_id,
+            "instanceId": self.instance_id,
+            "reconnectAccount": recovery.as_ref().map(|r| &r.account),
             "state": state.as_str(), "deviceId": device, "activeRequests": 0, "watching": 0,
             "tunnels": tunnels, "lastAccessAt": last_access,
             "running": services
@@ -484,6 +681,11 @@ impl HostService {
                 .and_then(|s| s.ssh.lock().unwrap().as_ref().map(HostSsh::running))
                 .unwrap_or_default(),
             "paused": sharing.paused, "active": sharing.active, "deployment": sharing.deployment,
+            "homePending": services.as_ref().is_some_and(|s| s.home_pending.load(std::sync::atomic::Ordering::Acquire)),
+            "registered": registered, "previousRegistration": previous.or_else(|| recovery.and_then(|r| r.previous)),
+            "supported": self.supported,
+            "personalOwner": self.authority == super::access::AgentAuthority::PersonalOwner
+                && self.sharing_available() && self.supported.allows(super::protocol::Capability::Agent),
             "sandbox": self.sandbox.as_ref().and_then(|s| s.mechanism.as_ref()).map(|m| m.name()),
         });
         if folders {
@@ -509,21 +711,279 @@ impl HostService {
     }
     /// Registers this computer for the signed-in person (`POST /hosts/devices`).
     pub fn identity_register(&self, name: &str, platform: &str) -> Result<Owner, String> {
+        self.register_device(name, platform, true, None)
+    }
+
+    fn register_device(
+        &self,
+        name: &str,
+        platform: &str,
+        explicit: bool,
+        expected: Option<&PersonSession>,
+    ) -> Result<Owner, String> {
         let services = self.services()?;
         let (person, session) = self.session(&services)?;
+        if expected.is_some_and(|s| s != &session) {
+            return Err("The sign-in changed.".into());
+        }
         let name: String = name.chars().take(120).collect();
-        services.identity.register(&session.user_id, |public_key| {
-            let reply = person.api(
-                "POST",
-                "/hosts/devices",
-                Some(json!({"public_key": public_key, "name": name, "platform": platform})),
-            )?;
+        let request = |body| {
+            let reply = person.register_device(&session, body)?;
             reply["device_id"]
                 .as_str()
                 .map(str::to_owned)
-                .ok_or_else(|| "Device registration returned an invalid ID.".into())
+                .ok_or_else(|| "Device registration returned an invalid ID.".to_owned())
+        };
+        let label = Some((name.clone(), platform.to_owned()));
+        let owner = services
+            .identity
+            .register_named(&session.user_id, explicit, label, |key| {
+                request(json!({"public_key":key, "name":name, "platform":platform}))
+            })?;
+        // A failed metadata refresh must not break existing machines on an
+        // older Cloud. A pending key change, however, must finish first.
+        if services
+            .identity
+            .refresh(&owner, &name, platform, false, request)?
+        {
+            self.disconnect(&services);
+        }
+        Ok(owner)
+    }
+
+    /// Explicit local action. Never rotate on a timeout, login, or profile change.
+    fn rotate_device_key(&self, device: &str) -> Result<Value, String> {
+        let _serial = self.serial.lock().unwrap();
+        let services = self.services()?;
+        let (person, session) = self.session(&services)?;
+        let owner = services
+            .presence
+            .lock()
+            .unwrap()
+            .clone()
+            .filter(|o| o.account_id == session.user_id && o.device_id == device)
+            .ok_or("Sign in on this computer before changing its key.")?;
+        let name = crate::platform::environment::hostname();
+        let name: String = if name.trim().is_empty() {
+            "PuppyOne".into()
+        } else {
+            name.chars().take(120).collect()
+        };
+        let result = services
+            .identity
+            .refresh(&owner, &name, platform(), true, |body| {
+                let reply = person.register_device(&session, body)?;
+                reply["device_id"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .ok_or("Missing device ID.".into())
+            });
+        // Even an ambiguous reply may have fenced the old SSH key. Drop the
+        // old tunnels and force presence to recover the staged transition.
+        self.disconnect(&services);
+        if result.is_ok() && person.session().as_ref() == Some(&session) {
+            *services.presence.lock().unwrap() = Some(owner);
+            self.connect_active(&services);
+        }
+        self.emit("status", self.status_value(false));
+        result.map(|_| json!({"deviceId":device}))
+    }
+    /// A deliberate local action only. A revoked session cannot authorize even
+    /// an existing profile. Never fall back to creating a duplicate on error.
+    fn reconnect(&self, account: &str, generation: &str, name: &str) -> Result<Value, String> {
+        if self.authority != super::access::AgentAuthority::PersonalOwner {
+            return Err(SHARING_UNAVAILABLE.into());
+        }
+        let _guard = self.serial.lock().unwrap();
+        let services = self.services()?;
+        let (person, session) = self.session(&services)?;
+        let changed = "The sign-in changed.";
+        if session.user_id != account
+            || session.session_generation != generation
+            || self.sharing().active.is_some()
+            || services.presence.lock().unwrap().is_some()
+        {
+            return Err(changed.into());
+        }
+        let recovery = services.identity.recovery(account)?.ok_or(changed)?;
+        let prior = recovery.previous.as_ref();
+        let valid = person.verify_recovery(&session, prior.map(|o| o.device_id.as_str()))?;
+        if person.session().as_ref() != Some(&session) || self.session(&services)?.1 != session {
+            return Err(changed.into());
+        }
+        if let Some(owner) = prior.filter(|_| valid) {
+            let machine = self.machine_id.ok_or("Missing machine identity.")?;
+            services.identity.recover_previous(owner, machine)?;
+            return Ok(json!({"restart": true}));
+        }
+        if valid {
+            return Err("Check the previous registration before reconnecting.".into());
+        }
+        let owner = self.register_device(name, platform(), true, Some(&session))?;
+        if owner.account_id != account || person.session().as_ref() != Some(&session) {
+            return Err(changed.into());
+        }
+        *services.recovery.lock().unwrap() = None;
+        *services.presence.lock().unwrap() = Some(owner);
+        self.connect_active(&services);
+        self.emit("status", self.status_value(false));
+        Ok(json!({"restart": false}))
+    }
+
+    /// Authenticate the personal desktop independently of its shared paths.
+    /// The App's API broker and the lease each prove their own identity.
+    fn ensure_presence(
+        &self,
+        account: &str,
+        generation: &str,
+        name: &str,
+        offer_home: bool,
+    ) -> Result<Value, String> {
+        if self.authority != super::access::AgentAuthority::PersonalOwner {
+            return Err(SHARING_UNAVAILABLE.into());
+        }
+        let _serial = self.serial.lock().unwrap();
+        let services = self.services()?;
+        let check = || {
+            let (_, session) = self.session(&services)?;
+            if session.user_id != account || session.session_generation != generation {
+                return Err("The sign-in changed.".to_owned());
+            }
+            Ok(())
+        };
+        check()?;
+        let sharing = self.sharing();
+        let previous = services.presence.lock().unwrap().clone();
+        if sharing
+            .active
+            .as_ref()
+            .or(previous.as_ref())
+            .is_some_and(|o| o.account_id != account)
+        {
+            self.disconnect(&services);
+            self.save(|s| {
+                s.active = None;
+                s.screen = None;
+            })?;
+        }
+        if let Some(stale) = sharing.active.as_ref().or(previous.as_ref())
+            && stale.account_id == account
+            && services.identity.retired(account)
+        {
+            self.retire_registration(&services, stale);
+        }
+        let recovery = services.identity.recovery(account)?;
+        let needs_reconnect = recovery.is_some();
+        let changed = {
+            let mut current = services.recovery.lock().unwrap();
+            let changed = *current != recovery;
+            *current = recovery;
+            changed
+        };
+        if needs_reconnect {
+            if changed {
+                self.emit("status", self.status_value(false));
+            }
+            return Err("Reconnect this computer first.".into());
+        }
+        let owner = self.register_device(name, platform(), false, None)?;
+        check()?;
+        if owner.account_id != account {
+            return Err("The sign-in changed.".into());
+        }
+        if previous.as_ref() != Some(&owner) {
+            let historical = services.identity.previous_registration(&owner);
+            check()?;
+            *services.previous.lock().unwrap() = historical.map(|old| (owner.clone(), old));
+        }
+        let mut retry = false;
+        if offer_home
+            && self.personal_home.is_some()
+            && services.identity.allow_initial_home(&owner)
+        {
+            if self.sharing().paused {
+                retry = true;
+            } else {
+                let registration = self.register_personal_home(&services, &owner, true);
+                check()?;
+                match registration {
+                    Ok(Some(_)) if self.sharing().active.as_ref() != Some(&owner) => {
+                        // Promote an existing presence-only lease to a serving one.
+                        self.save(|s| s.active = Some(owner.clone()))?;
+                        services.connector.stop();
+                    }
+                    Err(_) => retry = true,
+                    _ => {}
+                }
+            }
+        }
+        services
+            .home_pending
+            .store(retry, std::sync::atomic::Ordering::Release);
+        *services.presence.lock().unwrap() = Some(owner);
+        self.connect_active(&services);
+        Ok(self.status())
+    }
+
+    /// The path never leaves this computer. Sign the operation and its exact
+    /// scope so a visitor cannot turn first use into an explicit re-grant.
+    fn register_personal_home(
+        &self,
+        services: &Services,
+        owner: &Owner,
+        initial: bool,
+    ) -> Result<Option<(String, PathBuf)>, String> {
+        let (person, session) = self.session(services)?;
+        if self.authority != super::access::AgentAuthority::PersonalOwner
+            || !self.sharing_available()
+            || self.sharing().paused
+            || session.user_id != owner.account_id
+            || !self.supported.allows(super::protocol::Capability::Agent)
+        {
+            return Err(SHARING_UNAVAILABLE.into());
+        }
+        let device = &owner.device_id;
+        let mode = if initial { "initial" } else { "selected" };
+        services.registry.register_home(owner, initial, |folder| {
+            let timestamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_err(|e| e.to_string())?
+                .as_secs();
+            let proof = services.identity.sign(
+                owner,
+                &format!(
+                    "puppyone-personal-home-v1\n{}\n{device}\n{folder}\n{mode}\n{timestamp}",
+                    owner.account_id
+                ),
+            )?;
+            let reply = person.api(
+                "POST",
+                &format!("/hosts/devices/{device}/folders"),
+                Some(json!({"folder_id":folder, "name":"Home", "writable":true,
+                    "personal_home":mode, "timestamp":timestamp, "signature":proof})),
+            )?;
+            if person.session().as_ref() != Some(&session) {
+                return Err("The sign-in changed.".into());
+            }
+            if initial && reply["skipped"] == true {
+                return Ok(false);
+            }
+            if reply["is_home"] != true || reply["folder_id"] != folder {
+                return Err("Folder registration returned a different identity.".into());
+            }
+            Ok(true)
         })
     }
+
+    fn disconnect(&self, services: &Services) {
+        *services.presence.lock().unwrap() = None;
+        *services.owner.lock().unwrap() = None;
+        services.connector.stop();
+        if let Some(ssh) = services.ssh.lock().unwrap().take() {
+            ssh.close_all();
+        }
+    }
+
     /// The device this computer enrolled as (a cloud computer), if it has.
     pub fn enrolled(&self) -> Option<Owner> {
         self.services().ok()?.identity.enrolled()
@@ -578,6 +1038,24 @@ impl HostService {
             account_id: session.user_id,
             device_id: device.to_owned(),
         };
+        if self.authority == super::access::AgentAuthority::PersonalOwner {
+            if root.parent().is_none() {
+                return Err("folder_unavailable".into());
+            }
+            if super::agent_session::is_home_directory(root) {
+                if !writable {
+                    return Err("folder_unavailable".into());
+                }
+                let _serial = self.serial.lock().unwrap();
+                let (folder, home) = self
+                    .register_personal_home(&services, &owner, false)?
+                    .ok_or("folder_unavailable")?;
+                return Ok(json!({"folderId":folder, "rootPath":home}));
+            }
+        }
+        if !self.supported.read || (writable && !self.supported.write) {
+            return Err(SHARING_UNAVAILABLE.into());
+        }
         let (folder, root) =
             services
                 .registry
@@ -595,6 +1073,28 @@ impl HostService {
         self.emit("status", self.status_value(false));
         Ok(json!({"folderId": folder, "rootPath": root}))
     }
+    /// Only the signed-in desktop on the sharing computer can finish an
+    /// owner grant. Never accept an account, path or role from the remote UI.
+    fn enable_owner_path(&self, owner: &Owner, folder: &str) -> Result<bool, String> {
+        let services = self.services()?;
+        let (_, session) = self.session(&services)?;
+        let _serial = self.serial.lock().unwrap();
+        let sharing = self.sharing();
+        if self.authority != super::access::AgentAuthority::PersonalOwner
+            || !self.supported.allows(super::protocol::Capability::Agent)
+            || session.user_id != owner.account_id
+            || sharing.active.as_ref() != Some(owner)
+            || sharing.paused
+            || sharing.deployment.as_ref() != Some(&services.deployment)
+            || services.identity.key(owner).is_err()
+        {
+            return Err(SHARING_UNAVAILABLE.into());
+        }
+        services.registry.enable_owner_path(owner, folder)?;
+        self.enforce(&services, folder);
+        Ok(true)
+    }
+
     /// The folder's name and editing here; view-only ends what runs there.
     pub fn registry_set_access(
         &self,
@@ -604,6 +1104,9 @@ impl HostService {
         writable: bool,
     ) -> Result<bool, String> {
         let services = self.services()?;
+        if writable && !self.supported.write {
+            return Err(SHARING_UNAVAILABLE.into());
+        }
         let changed = services
             .registry
             .set_access(owner, folder, name, writable)?;
@@ -619,6 +1122,9 @@ impl HostService {
         execution: Execution,
     ) -> Result<bool, String> {
         let services = self.services()?;
+        if !self.supported.permits_execution(execution) {
+            return Err("sandbox_unavailable".into());
+        }
         services.registry.set_execution(owner, folder, execution)?;
         self.enforce(&services, folder);
         Ok(true)
@@ -633,6 +1139,9 @@ impl HostService {
             device_id: device.to_owned(),
         };
         let removed = services.registry.remove(&owner, folder, || {
+            // Local denial is durable now. Interrupt guests before waiting
+            // for a possibly offline control plane.
+            self.enforce(&services, folder);
             person
                 .api(
                     "DELETE",
@@ -641,9 +1150,17 @@ impl HostService {
                 )
                 .map(|_| ())
         });
-        self.enforce(&services, folder);
         if self.sharing().active.as_ref() == Some(&owner) && !services.registry.has_active(&owner) {
+            *services.owner.lock().unwrap() = None;
             services.connector.stop();
+            if let Some(ssh) = services.ssh.lock().unwrap().take() {
+                ssh.close_all();
+            }
+            self.save(|s| {
+                s.active = None;
+                s.screen = None;
+            })?;
+            self.connect_active(&services);
         }
         self.emit("status", self.status_value(false));
         removed
@@ -654,7 +1171,13 @@ impl HostService {
         let services = self.services()?;
         if self.sharing().active.as_ref() != Some(owner) {
             services.connector.stop();
+            if let Some(ssh) = services.ssh.lock().unwrap().take() {
+                ssh.close_all();
+            }
             self.save(|s| s.active = Some(owner.clone()))?;
+            if self.authority == super::access::AgentAuthority::PersonalOwner {
+                *services.presence.lock().unwrap() = Some(owner.clone());
+            }
         }
         if self.sharing().paused {
             self.emit("status", self.status_value(false));
@@ -667,13 +1190,12 @@ impl HostService {
     pub fn stop_sharing(&self) -> Result<bool, String> {
         let _serial = self.serial.lock().unwrap();
         if let Ok(services) = self.services() {
-            services.connector.stop();
-            if let Some(ssh) = services.ssh.lock().unwrap().take() {
-                ssh.close_all();
-            }
-            *services.owner.lock().unwrap() = None;
+            self.disconnect(&services);
         }
-        self.save(|s| s.active = None)?;
+        self.save(|s| {
+            s.active = None;
+            s.screen = None;
+        })?;
         self.emit("status", self.status_value(false));
         Ok(true)
     }
@@ -736,6 +1258,9 @@ impl HostService {
         fn value<T: Serialize>(result: Result<T, String>) -> Result<Value, String> {
             result.and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
         }
+        if method == "setScreenAccess" {
+            return self.set_screen(&text("mode"));
+        }
         let methods = self.methods.lock().unwrap().clone();
         if let Some(answer) = methods.and_then(|methods| methods(method, params)) {
             return answer;
@@ -754,6 +1279,14 @@ impl HostService {
         match method {
             "configure" => self.configure(&text("apiBase")),
             "status" => Ok(self.status()),
+            "ensurePresence" => self.ensure_presence(
+                &text("accountId"),
+                &text("generation"),
+                &text("name"),
+                params["personalHome"] == true,
+            ),
+            "reconnect" => self.reconnect(&text("accountId"), &text("generation"), &text("name")),
+            "rotateDeviceKey" => self.rotate_device_key(&text("deviceId")),
             "identityExisting" => value(self.identity_existing(&text("accountId"))),
             "identityRegister" => value(self.identity_register(&text("name"), &text("platform"))),
             "registryList" => {
@@ -767,6 +1300,9 @@ impl HostService {
                 &text("name"),
                 params["writable"] == true,
             ),
+            "registryEnableOwnerPath" => {
+                value(self.enable_owner_path(&owner()?, &text("folderId")))
+            }
             "registrySetAccess" => value(self.registry_set_access(
                 &owner()?,
                 &text("folderId"),
@@ -801,247 +1337,5 @@ impl HostService {
 }
 
 #[cfg(test)]
-mod integration_tests {
-    use super::super::identity::MemoryKeys;
-    use super::*;
-
-    const ACCOUNT: &str = "1e8a6c52-2222-4b3a-9c3f-6b5a4c3d2e1f";
-    const DEVICE: &str = "0d9b7f61-1111-4c2a-8b2e-7a6b5c4d3e2f";
-    const API: &str = "https://api.puppyone.ai/api/v1";
-
-    /// The App's person in memory: what the host asked of the Cloud.
-    #[derive(Default)]
-    struct App(Mutex<Vec<(String, String, Option<Value>)>>);
-    impl Person for App {
-        fn session(&self) -> Option<PersonSession> {
-            Some(PersonSession {
-                user_id: ACCOUNT.into(),
-                session_generation: "g1".into(),
-                api_base_url: API.into(),
-                payments: false,
-            })
-        }
-        fn api(&self, method: &str, route: &str, body: Option<Value>) -> Result<Value, String> {
-            assert!(is_host_route(route), "{route}");
-            self.0
-                .lock()
-                .unwrap()
-                .push((method.into(), route.into(), body.clone()));
-            Ok(match (method, route) {
-                ("POST", "/hosts/devices") => json!({"device_id": DEVICE}),
-                ("POST", _) => json!({"folder_id": body.unwrap()["folder_id"]}),
-                _ => json!({}),
-            })
-        }
-    }
-
-    /// Sharing a folder from here: this computer registers once, the folder
-    /// is registered without its path, its consent stays here, and removing
-    /// it denies here before the Cloud is told.
-    #[test]
-    fn this_computer_shares_a_folder_through_the_apps_person() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("notes");
-        std::fs::create_dir(&root).unwrap();
-        let keys: Keys = {
-            let shared = Arc::new(MemoryKeys::default());
-            Arc::new(move || {
-                let shared = shared.clone();
-                struct Same(Arc<MemoryKeys>);
-                impl KeyStore for Same {
-                    fn put(&self, item: &str, secret: &[u8]) -> Result<(), String> {
-                        self.0.put(item, secret)
-                    }
-                    fn get(&self, item: &str) -> Result<Option<Vec<u8>>, String> {
-                        self.0.get(item)
-                    }
-                    fn delete(&self, item: &str) -> Result<(), String> {
-                        self.0.delete(item)
-                    }
-                }
-                Box::new(Same(shared)) as Box<dyn KeyStore>
-            })
-        };
-        let host = HostService::new(temp.path().join("host"), vec![], "0.4.0", None, keys, None);
-        assert!(
-            host.identity_register("Mac", "darwin").is_err(),
-            "not configured"
-        );
-        host.configure(API).unwrap();
-        assert!(
-            host.identity_register("Mac", "darwin")
-                .unwrap_err()
-                .contains("sign in")
-        );
-        let app = Arc::new(App::default());
-        host.set_person(Some(app.clone()));
-        let owner = host.identity_register("Mac", "darwin").unwrap();
-        assert_eq!(owner.device_id, DEVICE);
-        let registered = host
-            .registry_register(DEVICE, &root, "notes", true)
-            .unwrap();
-        let folder = registered["folderId"].as_str().unwrap().to_owned();
-        let asked = app.0.lock().unwrap().clone();
-        assert_eq!(asked[1].1, format!("/hosts/devices/{DEVICE}/folders"));
-        assert!(
-            !asked[1].2.as_ref().unwrap().to_string().contains("notes/"),
-            "no path leaves this computer"
-        );
-        host.set_paused(true).unwrap();
-        host.connect(&owner).unwrap();
-        let status = host.status();
-        assert_eq!(status["paused"], true);
-        assert_eq!(status["folders"][0]["folderId"], folder.as_str());
-        assert_eq!(status["folders"][0]["execution"]["terminal"], false);
-        host.call(
-            "registrySetExecution",
-            &json!({"accountId": ACCOUNT, "deviceId": DEVICE, "folderId": folder, "terminal": true}),
-        )
-        .unwrap();
-        assert_eq!(host.status()["folders"][0]["execution"]["terminal"], true);
-        assert_eq!(
-            host.call(
-                "registryRemove",
-                &json!({"deviceId": DEVICE, "folderId": folder})
-            )
-            .unwrap(),
-            json!(true)
-        );
-        assert_eq!(app.0.lock().unwrap().last().unwrap().0, "DELETE");
-        assert!(host.status()["folders"].as_array().unwrap().is_empty());
-        assert!(HostService::has_state(&temp.path().join("host")));
-    }
-
-    /// A Cloud this computer cannot reach: the connection keeps trying.
-    struct Unreachable;
-    impl Gateway for Unreachable {
-        fn challenge(
-            &self,
-            _: &str,
-            _: Value,
-        ) -> futures_util::future::BoxFuture<'static, Result<Value, super::super::connector::Refused>>
-        {
-            Box::pin(async { Err(Default::default()) })
-        }
-        fn connect(
-            &self,
-            _: url::Url,
-        ) -> futures_util::future::BoxFuture<
-            'static,
-            Result<Box<dyn super::super::remote::Socket>, String>,
-        > {
-            Box::pin(async { Err("offline".into()) })
-        }
-        fn authorities(
-            &self,
-        ) -> futures_util::future::BoxFuture<'static, Result<Vec<String>, String>> {
-            Box::pin(async { Ok(vec![]) })
-        }
-        fn deployment(&self) -> &str {
-            API
-        }
-    }
-
-    /// Sharing belongs to the host, not the App: it keeps going with the
-    /// App gone and resumes by itself after a restart. A pause stops it and
-    /// survives a restart, keeping every folder. Signing out here stops it
-    /// (the identity stays) across restarts; someone else signing in does
-    /// not resume it, and the owner does.
-    #[test]
-    fn sharing_outlives_the_app_and_follows_who_is_signed_in() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("notes");
-        std::fs::create_dir(&root).unwrap();
-        let dir = temp.path().join("host");
-        let shared = Arc::new(MemoryKeys::default());
-        let host = || {
-            let shared = shared.clone();
-            let keys: Keys = Arc::new(move || {
-                struct Same(Arc<MemoryKeys>);
-                impl KeyStore for Same {
-                    fn put(&self, item: &str, secret: &[u8]) -> Result<(), String> {
-                        self.0.put(item, secret)
-                    }
-                    fn get(&self, item: &str) -> Result<Option<Vec<u8>>, String> {
-                        self.0.get(item)
-                    }
-                    fn delete(&self, item: &str) -> Result<(), String> {
-                        self.0.delete(item)
-                    }
-                }
-                Box::new(Same(shared.clone())) as Box<dyn KeyStore>
-            });
-            let gateways: Gateways = Arc::new(|_: &str| Arc::new(Unreachable) as Arc<dyn Gateway>);
-            HostService::new(dir.clone(), vec![], "0.4.0", Some(gateways), keys, None)
-        };
-        let state = |host: &Arc<HostService>| host.status()["state"].as_str().unwrap().to_owned();
-        let first = host();
-        first.configure(API).unwrap();
-        first.set_person(Some(Arc::new(App::default())));
-        let owner = first.identity_register("Mac", "darwin").unwrap();
-        first
-            .registry_register(DEVICE, &root, "notes", false)
-            .unwrap();
-        first.connect(&owner).unwrap();
-        assert_ne!(state(&first), "off");
-        // The App goes: sharing goes on.
-        first.set_person(None);
-        assert_ne!(state(&first), "off");
-        // A restart with nobody signed in resumes by itself.
-        first.dispose();
-        let second = host();
-        second.start();
-        assert_ne!(state(&second), "off");
-        assert_eq!(second.status()["active"]["deviceId"], DEVICE);
-        // A pause stops it, and outlives a restart with its folders.
-        second.set_paused(true).unwrap();
-        assert_eq!(state(&second), "off");
-        second.dispose();
-        let third = host();
-        third.start();
-        assert_eq!(third.status()["paused"], true);
-        assert_eq!(state(&third), "off");
-        assert_eq!(third.status()["folders"][0]["name"], "notes");
-        third.set_paused(false).unwrap();
-        assert_ne!(state(&third), "off");
-        // Signing out here stops it, across a restart.
-        third.stop_sharing().unwrap();
-        assert_eq!(state(&third), "off");
-        third.dispose();
-        let fourth = host();
-        fourth.start();
-        assert_eq!(state(&fourth), "off");
-        // Someone else signing in does not resume it; the owner does.
-        let stranger = Owner {
-            account_id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd".into(),
-            device_id: DEVICE.into(),
-        };
-        fourth.connect(&stranger).unwrap();
-        assert_eq!(state(&fourth), "off");
-        fourth.connect(&owner).unwrap();
-        assert_ne!(state(&fourth), "off");
-        fourth.dispose();
-    }
-
-    #[test]
-    fn the_host_asks_the_app_only_for_its_own_routes() {
-        let device = DEVICE;
-        for route in [
-            "/hosts/devices".to_owned(),
-            format!("/hosts/devices/{device}"),
-            format!("/hosts/devices/{device}/folders"),
-            format!("/hosts/devices/{device}/folders/{device}"),
-        ] {
-            assert!(is_host_route(&route), "{route}");
-        }
-        for route in [
-            "/projects/".to_owned(),
-            "/hosts".into(),
-            format!("/hosts/devices/{device}/ssh-certificate"),
-            format!("/hosts/devices/{device}/folders/{device}/x"),
-            "/hosts/devicesX".into(),
-        ] {
-            assert!(!is_host_route(&route), "{route}");
-        }
-    }
-}
+#[path = "../../../../../tests/regression/hosts/integration/po_workspace/hosts/service.rs"]
+mod integration_tests;

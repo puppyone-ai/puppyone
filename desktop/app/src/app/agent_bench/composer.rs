@@ -28,6 +28,7 @@ impl AgentBenchLauncher {
         chats: bool,
         terminals: bool,
         cloud_project: Option<&str>,
+        root: Option<&std::path::Path>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -37,14 +38,18 @@ impl AgentBenchLauncher {
         let key_id = slot.element_key();
 
         let input = self.ensure_page_input(slot, group, tab, window, cx);
-        // A cloud CLI that is still getting ready never locks the composer: a
-        // sent message waits and goes out once it is signed in. The prompt
-        // names whichever Agent is chosen on this computer.
-        if cloud {
-            let placeholder = launcher_placeholder(active);
-            if input.read(cx).placeholder() != placeholder {
-                input.update(cx, |field, cx| field.set_placeholder(placeholder, cx));
-            }
+        let remote = self.remote_draft(slot);
+        let placeholder = if let Some(draft) = remote {
+            draft.prompt.clone()
+        } else if cloud {
+            launcher_placeholder(active)
+        } else {
+            root.filter(|p| MachineId::from_tab_root(p).is_local())
+                .and_then(crate::features::chat_session::local_prompt)
+                .unwrap_or_else(|| launcher_placeholder(active))
+        };
+        if input.read(cx).placeholder() != placeholder {
+            input.update(cx, |field, cx| field.set_placeholder(placeholder, cx));
         }
         let focused = input.focus_handle(cx).contains_focused(window, cx);
         let has_text = !input.read(cx).current_text(cx).trim().is_empty();
@@ -53,7 +58,8 @@ impl AgentBenchLauncher {
         } else {
             self.has_attachments(slot)
         };
-        let can_send = (has_text || has_attachments) && chats && active.is_some();
+        let ready = active.is_some() || remote.is_some_and(|draft| draft.selected().is_some());
+        let can_send = (has_text || has_attachments) && chats && ready;
         let picker_open = self.is_picker_open(slot);
         let visual = self.render_visual_attachments(slot, window, cx);
         let has_visual = visual.is_some();
@@ -91,11 +97,18 @@ impl AgentBenchLauncher {
 
         // `[mark] Model  Effort ⌄` from what the Agent offered last time. It
         // never spins: an Agent's models are read only once its menu opens.
-        // An Agent whose last check needed a sign-in wears a "!".
-        let summary = self.trigger_summary(active, cloud_project, cx);
+        // An Agent whose last check needed a sign-in, or could not read its
+        // models, wears a "!".
+        let remote = self.remote_draft(slot);
+        let summary = remote
+            .map(|draft| draft.trigger())
+            .unwrap_or_else(|| self.trigger_summary(active, cloud_project, cx));
         let attention = !cloud
-            && active.is_some_and(|inst| self.needs_sign_in(&agent_chat_runtime_id(inst), cx));
-        let icon_key = active.map(|inst| inst.runtime.icon_key());
+            && active.is_some_and(|inst| self.needs_attention(&agent_chat_runtime_id(inst), cx));
+        let icon_key = remote
+            .and_then(|draft| draft.selected())
+            .and_then(|p| p.icon_key.clone())
+            .or_else(|| active.map(|inst| inst.runtime.icon_key()));
         let trigger = marked_session_trigger(
             ("launcher-agent-picker", key_id),
             "launcher-agent-picker",
@@ -113,6 +126,10 @@ impl AgentBenchLauncher {
         let visible_cloned = visible.to_vec();
         let cloud_project_owned = cloud_project.map(str::to_owned);
         // The trigger sits beside send, so its menu hangs from its right edge.
+        let model_row = skin.regions.model_row;
+        let menu_layout = skin
+            .layout(po_ui_templates::surface::Region::SessionMenu)
+            .clone();
         let agent_pill = PopoverMenu::new(("launcher-agent-popover-menu", key_id))
             .anchor(Anchor::TopRight)
             .open(picker_open)
@@ -138,7 +155,7 @@ impl AgentBenchLauncher {
                         cx,
                     )
                 }) {
-                    Ok(spec) => spec.build(menu, cx),
+                    Ok(spec) => spec.build_with_rows(menu, &menu_layout, model_row, cx),
                     Err(_) => menu,
                 };
                 div()
@@ -166,8 +183,13 @@ impl AgentBenchLauncher {
         let drop_border = a.accent;
         let drop_surface = theme::mix(a.accent, a.composer_surface, 0.06);
         let slots = crate::features::chat_session::ComposerSlots {
+            inks: crate::features::ui_templates::inks(&t),
+            focused,
+            launcher: true,
+            running: false,
+            can_send,
             visual,
-            editor: composer_prompt(has_visual)
+            editor: composer_prompt(has_visual, skin)
                 .debug_selector(|| "launcher-composer-input".into())
                 .child(input)
                 .into_any_element(),

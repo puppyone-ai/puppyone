@@ -24,7 +24,9 @@ struct CoreFileView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(PO.canvas)
-        .safeAreaInset(edge: .bottom) { AskAboutBar(name: path.last ?? "", ask: askAbout) }
+        .safeAreaInset(edge: .bottom) {
+            if canAsk { AskAboutBar(name: path.last ?? "", ask: askAbout) }
+        }
         .task(id: state) {
             switch state {
             case .ready: await load()
@@ -37,7 +39,7 @@ struct CoreFileView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    Button(action: askAbout) { Label("Ask About This File", systemImage: "bubble.left") }
+                    if canAsk { Button(action: askAbout) { Label("Ask About This File", systemImage: "bubble.left") } }
                     if case .text(let text, _, _) = content {
                         ShareLink(item: text) { Label("Share", systemImage: "square.and.arrow.up") }
                     }
@@ -91,8 +93,15 @@ struct CoreFileView: View {
         }
     }
 
+    private var canAsk: Bool {
+        guard let c = store.directory.computer(cid) else { return false }
+        return c.isCloud || (c.isPersonalHost && c.canSend(in: path.first))
+    }
+
     private func askAbout() {
-        store.navigator.startNewChat(cid, folder: path.dropLast().joined(separator: "/"), text: "看一下 \(path.last ?? "")：")
+        guard let c = store.directory.computer(cid), canAsk else { return }
+        let relative = c.isPersonalHost ? path.dropFirst().joined(separator: "/") : path.joined(separator: "/")
+        store.navigator.startNewChat(cid, folder: c.chatRoot(Array(path.dropLast())), text: "看一下 \(relative)：")
     }
 }
 

@@ -180,7 +180,13 @@ impl AgentBenchItem for UnifiedChatItem {
 
     fn snapshot(&self, cx: &App) -> ItemSnapshot {
         match self.conversation.read(cx).presentation() {
-            Some(presentation) => present_agent_chat_workbench_item(presentation, tr("agent.name")),
+            Some(presentation) => {
+                let mut item = present_agent_chat_workbench_item(presentation, tr("agent.name"));
+                if let Some(link) = self.conversation.read(cx).slack_link(cx) {
+                    item.title = format!("{} · {}", item.title, link.chat_name);
+                }
+                item
+            }
             None => {
                 let title = tr("agent.header.newChat").to_string();
                 ItemSnapshot {
@@ -251,100 +257,67 @@ impl AgentBenchItem for UnifiedChatItem {
     fn watch(&self, cx: &mut Context<AgentBench>) -> Subscription {
         let root = self.root.clone();
         let preferences = self.preferences.clone();
-        cx.subscribe(&self.conversation, move |_, _, event, cx| match event {
-            UnifiedChatEvent::Presentation => cx.notify(),
-            UnifiedChatEvent::OpenFile(path) => cx.emit(AgentBenchEvent::OpenAgentFile {
-                root: root.clone(),
-                path: path.clone(),
-            }),
-            UnifiedChatEvent::OpenUrl(url) => cx.emit(AgentBenchEvent::OpenAgentUrl(url.clone())),
-            UnifiedChatEvent::ForkTask { title, owner_name } => {
-                cx.emit(AgentBenchEvent::ForkCloudTask {
+        cx.subscribe(
+            &self.conversation,
+            move |_, source, event, cx| match event {
+                UnifiedChatEvent::PrivateCloudChat => cx.emit(AgentBenchEvent::PrivateCloudChat {
+                    source: source.downgrade(),
+                }),
+                UnifiedChatEvent::Presentation => cx.notify(),
+                UnifiedChatEvent::OpenFile(path) => cx.emit(AgentBenchEvent::OpenAgentFile {
                     root: root.clone(),
-                    title: title.clone(),
-                    owner_name: owner_name.clone(),
-                })
-            }
-            UnifiedChatEvent::ComputeIntent { submit } => {
-                cx.emit(AgentBenchEvent::CloudComputeIntent {
-                    root: root.clone(),
-                    submit: *submit,
-                })
-            }
-            UnifiedChatEvent::OpenModelConnections => {
-                cx.emit(AgentBenchEvent::OpenModelConnections)
-            }
-            UnifiedChatEvent::OpenAccount => cx.emit(AgentBenchEvent::OpenAccount),
-            UnifiedChatEvent::PreferredRuntime(runtime) => {
-                if let Some(store) = &preferences {
-                    let runtime = runtime.clone();
-                    store.update(cx, |store, cx| {
-                        store.change(
-                            |p| {
-                                p.agent_routing = p.agent_routing.select_runtime(runtime.as_deref())
-                            },
-                            cx,
-                        )
-                    });
+                    path: path.clone(),
+                }),
+                UnifiedChatEvent::OpenUrl(url) => {
+                    cx.emit(AgentBenchEvent::OpenAgentUrl(url.clone()))
                 }
-            }
-            UnifiedChatEvent::PreferredRoute(patch) => {
-                if let Some(store) = &preferences {
-                    let patch = patch.clone();
-                    store.update(cx, |store, cx| {
-                        store.change(
-                            |p| p.agent_routing = p.agent_routing.set_preferred_route(&patch),
-                            cx,
-                        )
-                    });
+                UnifiedChatEvent::ForkTask { title, owner_name } => {
+                    cx.emit(AgentBenchEvent::ForkCloudTask {
+                        root: root.clone(),
+                        title: title.clone(),
+                        owner_name: owner_name.clone(),
+                    })
                 }
-            }
-        })
+                UnifiedChatEvent::ComputeIntent { submit } => {
+                    cx.emit(AgentBenchEvent::CloudComputeIntent {
+                        root: root.clone(),
+                        submit: *submit,
+                    })
+                }
+                UnifiedChatEvent::OpenModelConnections => {
+                    cx.emit(AgentBenchEvent::OpenModelConnections)
+                }
+                UnifiedChatEvent::OpenAccount => cx.emit(AgentBenchEvent::OpenAccount),
+                UnifiedChatEvent::PreferredRuntime(runtime) => {
+                    if let Some(store) = &preferences {
+                        let runtime = runtime.clone();
+                        store.update(cx, |store, cx| {
+                            store.change(
+                                |p| {
+                                    p.agent_routing =
+                                        p.agent_routing.select_runtime(runtime.as_deref())
+                                },
+                                cx,
+                            )
+                        });
+                    }
+                }
+                UnifiedChatEvent::PreferredRoute(patch) => {
+                    if let Some(store) = &preferences {
+                        let patch = patch.clone();
+                        store.update(cx, |store, cx| {
+                            store.change(
+                                |p| p.agent_routing = p.agent_routing.set_preferred_route(&patch),
+                                cx,
+                            )
+                        });
+                    }
+                }
+            },
+        )
     }
 }
 
 #[cfg(test)]
-mod unit_tests {
-    use super::present_agent_chat_workbench_item;
-    use crate::features::agent_bench::ItemStatus;
-    use crate::features::chat_session::AgentChatTabPresentation;
-
-    fn presentation(
-        status: &str,
-        running: bool,
-        runtime: Option<&str>,
-    ) -> AgentChatTabPresentation {
-        AgentChatTabPresentation {
-            title: "Review".into(),
-            runtime_label: runtime.map(str::to_string),
-            runtime_icon_key: Some("codex".into()),
-            session_id: Some("session-1".into()),
-            status_code: status.into(),
-            running,
-            waiting: false,
-        }
-    }
-
-    #[test]
-    fn the_item_snapshot_maps_status_and_labels_like_the_product() {
-        let snapshot = present_agent_chat_workbench_item(
-            &presentation("ready", false, Some("Codex")),
-            "Agent",
-        );
-        assert_eq!(snapshot.status, ItemStatus::Idle);
-        assert_eq!(snapshot.detail.as_deref(), Some("Codex — ready"));
-        assert_eq!(snapshot.accessible_label, "Review — Codex — ready");
-        assert_eq!(snapshot.resource_id.as_deref(), Some("session-1"));
-        let running =
-            present_agent_chat_workbench_item(&presentation("needs-repair", true, None), "Agent");
-        assert_eq!(running.status, ItemStatus::Running);
-        assert_eq!(running.detail.as_deref(), Some("needs-repair"));
-        assert_eq!(running.accessible_label, "Review — Agent — needs-repair");
-        let checking =
-            present_agent_chat_workbench_item(&presentation("checking", false, None), "Agent");
-        assert_eq!(checking.status, ItemStatus::Starting);
-        let repair =
-            present_agent_chat_workbench_item(&presentation("needs-repair", false, None), "Agent");
-        assert_eq!(repair.status, ItemStatus::Error);
-    }
-}
+#[path = "../../../../../tests/regression/chat/unit/po_app/item.rs"]
+mod unit_tests;

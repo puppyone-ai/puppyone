@@ -6,6 +6,8 @@ pub fn view() -> Widget {
     user_message()
         .child(
             message_body()
+                .px(px(15.))
+                .py(px(6.))
                 .font_family("Georgia")
                 .italic()
                 .text_size(px(17.))

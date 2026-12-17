@@ -25,7 +25,9 @@ def main():
     (out / 'result.json').unlink(missing_ok=True)
     before = source_hashes()
     pinned = json.loads((ROOT / 'fixtures/test-parity-reference.json').read_text())
-    reference = (ROOT / os.environ.get('PUPPYONE_PARITY_ROOT', pinned['checkout'])).resolve()
+    if not os.environ.get('PUPPYONE_PARITY_ROOT'):
+        parser.error('Set PUPPYONE_PARITY_ROOT explicitly for this optional legacy installer drill')
+    reference = (ROOT / os.environ['PUPPYONE_PARITY_ROOT']).resolve()
     actual = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=reference, text=True).strip()
     assert actual == pinned['commit'], 'Select the frozen TS checkout with PUPPYONE_PARITY_ROOT'
     for name in ['electron/main/local-agent-activation/managed-artifact-installer.mjs', 'package-lock.json']:
@@ -57,7 +59,7 @@ def main():
                 node, str(ROOT / 'tools/fixtures/managed-installer-interop.mjs'), str(reference), str(config)]
             environment = {key: value for key, value in os.environ.items()
                            if key in {'PATH', 'TMPDIR', 'SystemRoot'}}
-            environment.update(HOME=str(home), LANG='C', PUPPYONE_RUST_DATA_DIR=str(home / 'app-data'))
+            environment.update(HOME=str(home), LANG='C', PUPPYONE_ISOLATED_HOST='1', PUPPYONE_RUST_DATA_DIR=str(home / 'app-data'))
             self.log = out / f'{self.name}.log'
             with self.log.open('w') as log:
                 self.process = subprocess.Popen(command, cwd=ROOT, env=environment,

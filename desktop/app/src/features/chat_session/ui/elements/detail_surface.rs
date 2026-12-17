@@ -3,7 +3,8 @@
 //! `Generic`, `Reasoning`, `Plan`) so typography, spacing, and quiet surface
 //! treatment stay 100% uniform with zero borders or connector rails.
 use super::super::theme::AgentTheme;
-use super::{CARD_RADIUS, ROW_PADDING, ROW_RADIUS, TOOL_DETAIL_FONT_SIZE, TOOL_DETAIL_LINE_HEIGHT};
+use crate::theme::visuals;
+
 use crate::features::chat_session::domain::tool_evidence::{
     AGENT_TOOL_EVIDENCE_LIMITS, create_agent_tool_evidence_preview,
 };
@@ -22,8 +23,6 @@ type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 /// Output/file previews longer than 8 lines clip with a soft bottom fade until
 /// expanded via "Show all N lines".
 pub const MAX_COLLAPSED_DETAIL_LINES: usize = 8;
-
-const EXPANDED_DETAIL_MAX_HEIGHT: f32 = 340.;
 
 /// Toggles between the 8-line clipped preview and the full detail output.
 pub type ToggleLines = Handler;
@@ -46,10 +45,10 @@ pub fn detail_mono_font() -> Font {
 pub fn tool_detail_surface(a: &AgentTheme) -> Div {
     v_flex()
         .min_w_0()
-        .mx(px(ROW_PADDING))
-        .mt(px(4.))
-        .mb(px(8.))
-        .rounded(px(CARD_RADIUS))
+        .mx(px(visuals::tools().row_padding))
+        .mt(px(visuals::spacing().tight))
+        .mb(px(visuals::spacing().normal))
+        .rounded(px(visuals::tools().card_radius))
         .bg(a.tool_card_surface)
         .overflow_hidden()
 }
@@ -78,7 +77,7 @@ pub fn detail_copy_button(
         .accessibility_label(tip)
         .group(group.clone())
         .size(px(22.))
-        .rounded(px(ROW_RADIUS))
+        .rounded(px(visuals::tools().row_radius))
         .flex_none()
         .flex()
         .items_center()
@@ -187,8 +186,8 @@ pub fn clipped_mono_block(
                     font_fallbacks: font.fallbacks.clone(),
                     font_weight: Some(font.weight),
                     font_style: Some(font.style),
-                    font_size: Some(px(TOOL_DETAIL_FONT_SIZE).into()),
-                    line_height: Some(px(TOOL_DETAIL_LINE_HEIGHT).into()),
+                    font_size: Some(px(visuals::tools().detail_font).into()),
+                    line_height: Some(px(visuals::tools().detail_line).into()),
                     color: Some(text_color.into()),
                     white_space: Some(ws),
                     ..Default::default()
@@ -204,8 +203,8 @@ pub fn clipped_mono_block(
                     SharedString::from(format!("{id}-mono-text")),
                     visible,
                     font,
-                    TOOL_DETAIL_FONT_SIZE,
-                    TOOL_DETAIL_LINE_HEIGHT,
+                    visuals::tools().detail_font,
+                    visuals::tools().detail_line,
                     text_color,
                     ws,
                 )
@@ -216,8 +215,8 @@ pub fn clipped_mono_block(
         }
         _ => div()
             .font_family(theme::mono())
-            .text_size(px(TOOL_DETAIL_FONT_SIZE))
-            .line_height(px(TOOL_DETAIL_LINE_HEIGHT))
+            .text_size(px(visuals::tools().detail_font))
+            .line_height(px(visuals::tools().detail_line))
             .text_color(text_color)
             .when(wrap, |d| d.whitespace_normal())
             .when(!wrap, |d| d.whitespace_nowrap())
@@ -230,12 +229,12 @@ pub fn clipped_mono_block(
         .min_w_0()
         .when(clipped, |d| {
             d.max_h(px(
-                TOOL_DETAIL_LINE_HEIGHT * MAX_COLLAPSED_DETAIL_LINES as f32
+                visuals::tools().detail_line * MAX_COLLAPSED_DETAIL_LINES as f32
             ))
             .overflow_hidden()
         })
         .when(!clipped && total_lines > 18, |d| {
-            d.max_h(px(EXPANDED_DETAIL_MAX_HEIGHT))
+            d.max_h(px(visuals::tools().detail_height))
                 .overflow_scroll()
                 .restrict_scroll_to_axis()
         })
@@ -289,8 +288,8 @@ pub fn show_all_lines_button(
     div()
         .id(id.into())
         .flex_none()
-        .text_size(px(TOOL_DETAIL_FONT_SIZE))
-        .line_height(px(16.))
+        .text_size(px(visuals::tools().detail_font))
+        .line_height(px(visuals::lines().dense))
         .text_color(a.text_muted)
         .cursor(theme::clickable_cursor())
         .hover(move |s| s.text_color(a.text))

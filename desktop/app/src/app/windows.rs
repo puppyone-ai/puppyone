@@ -1,5 +1,5 @@
 //! Window ownership (`electron/main.mjs` `createWindow`, `windowStateById`,
-//! `createOrRevealWindow`). Every window hosts one `Shell`; process-wide
+//! `createOrRevealWindow`). Each project window hosts one `Shell`; process-wide
 //! owners (preferences, accounts) are shared, per-window state is not.
 //!
 //! - File/Dock → New Window opens a window on the Homepage.
@@ -172,6 +172,36 @@ pub(super) fn shell_of(handle: AnyWindowHandle, cx: &App) -> Option<Entity<Shell
         .into_iter()
         .find_map(|(h, shell)| (h == handle).then_some(shell))
 }
+/// Handle editor commands without sending them to a background project.
+pub(crate) fn route_creative(
+    command: super::Command,
+    active: Option<AnyWindowHandle>,
+    cx: &mut App,
+) -> bool {
+    // A floating editor is not a project shell. In particular, never
+    // let Cmd-W, Save or Undo fall through to an inactive project.
+    if let Some(editor) = crate::features::ui_templates::creative_window(cx)
+        && active == Some(editor)
+        && !matches!(
+            command,
+            super::Command::QuitApp
+                | super::Command::Settings
+                | super::Command::NewWindow
+                | super::Command::About
+                | super::Command::CheckForUpdates
+        )
+    {
+        let _ = editor.update(cx, |_, window, _| match command {
+            super::Command::CloseEditorOrWindow => window.remove_window(),
+            super::Command::Minimize => window.minimize_window(),
+            super::Command::Zoom => window.zoom_window(),
+            super::Command::ToggleFullScreen => window.toggle_fullscreen(),
+            _ => {}
+        });
+        return true;
+    }
+    false
+}
 /// The shell of the key window, else the most recently registered one.
 pub fn active(cx: &App) -> Option<(AnyWindowHandle, Entity<Shell>)> {
     let windows = live(cx);
@@ -182,6 +212,14 @@ pub fn active(cx: &App) -> Option<(AnyWindowHandle, Entity<Shell>)> {
         .or_else(|| windows.last())
         .cloned()
 }
+/// A restart goes through every window's ordinary quit barrier, not only
+/// the one whose update notice was opened.
+pub(super) fn has_running_sessions(cx: &App) -> bool {
+    live(cx)
+        .iter()
+        .any(|(_, shell)| shell.read(cx).agent.bench.read(cx).has_running(cx))
+}
+
 pub fn count(cx: &App) -> usize {
     live(cx).len()
 }
@@ -195,6 +233,9 @@ pub fn last_close_quits(cx: &App) -> bool {
 }
 /// Quit: every window closes through its own barrier; the last close quits.
 pub fn quit_all(cx: &mut App) {
+    if let Some(editor) = crate::features::ui_templates::creative_window(cx) {
+        let _ = editor.update(cx, |_, window, _| window.remove_window());
+    }
     if !cx.has_global::<Registry>() {
         cx.quit();
         return;
@@ -702,49 +743,5 @@ fn reveal_or_create(cx: &mut App) {
 }
 
 #[cfg(test)]
-mod integration_tests {
-    use super::*;
-    use core::prelude::v1::test;
-    use std::ffi::OsString;
-
-    /// AppKit never moves the window from the title bar on its own: a drag
-    /// from a pane's grip picks the pane up instead of the window.
-    #[test]
-    fn the_window_owns_dragging_its_title_bar() {
-        let bounds = Bounds::new(point(px(0.), px(0.)), size(px(800.), px(600.)));
-        assert!(window_options(bounds, true).app_owns_titlebar_drag);
-    }
-
-    #[test]
-    fn only_this_channels_open_link_is_a_return_link() {
-        // An unstamped test build is Dev.
-        assert!(is_return_link("puppyone-development://open"));
-        assert!(!is_return_link("puppyone://open"));
-        assert!(!is_return_link("puppyone-development://open/x"));
-        assert!(!is_return_link(
-            "puppyone-development://templates/import?id=a"
-        ));
-    }
-
-    #[test]
-    fn the_last_folder_or_file_on_the_command_line_is_the_target() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
-        std::fs::write(root.join("a.md"), "# A\n").unwrap();
-        std::fs::create_dir(root.join("notes")).unwrap();
-        let parse = |args: &[&str]| parse_launch_args(args.iter().map(OsString::from), &root);
-        // Flags and names that are not there are ignored; the last path wins.
-        assert_eq!(
-            parse(&["-psn_0_1", "missing.md", "a.md"]).target,
-            Some(root.join("a.md"))
-        );
-        assert_eq!(parse(&["a.md", "notes"]).target, Some(root.join("notes")));
-        let uri = url::Url::from_file_path(root.join("a.md")).unwrap();
-        assert_eq!(parse(&[uri.as_str()]).target, Some(root.join("a.md")));
-        assert_eq!(parse(&["--unknown"]), LaunchArgs::default());
-        // The native developer flags.
-        let parsed = parse(&["--workspace", "notes", "--file", "README.md"]);
-        assert_eq!(parsed.target, Some(root.join("notes")));
-        assert_eq!(parsed.open, Some(PathBuf::from("README.md")));
-    }
-}
+#[path = "../../../../tests/regression/workbench/integration/po_app/app/windows.rs"]
+mod integration_tests;

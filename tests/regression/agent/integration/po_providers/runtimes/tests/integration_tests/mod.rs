@@ -1,0 +1,10 @@
+mod connections;
+mod connections_registry;
+mod installation;
+mod legacy_local_agent_inventory;
+mod managed_installation_layout;
+mod parity;
+mod persistence;
+mod requests;
+mod terminal_launch;
+mod transports;

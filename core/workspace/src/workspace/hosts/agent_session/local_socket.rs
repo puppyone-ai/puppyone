@@ -47,8 +47,24 @@ const PROBE_HELLO_TIMEOUT: Duration = Duration::from_secs(1);
 /// Handshake metadata returned by a local [`LocalChannel1Server`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LocalWelcome {
+    pub machine_id: Option<uuid::Uuid>,
     pub protocol_version: u32,
     pub host_version: String,
+    pub host_protocol: Option<u64>,
+}
+
+impl LocalWelcome {
+    /// The shared service contract is independent of the UI release number.
+    /// Pre-contract releases remain usable only by their exact build.
+    pub fn compatible(&self, expected: &str) -> bool {
+        match self.host_protocol {
+            Some(version) => {
+                version == super::super::control::HOST_PROTOCOL
+                    && self.protocol_version == AGENT_SESSION_PROTOCOL_VERSION
+            }
+            None => !expected.trim().is_empty() && self.host_version.trim() == expected.trim(),
+        }
+    }
 }
 
 /// Local Channel 1 socket and token paths inside `dir`.
@@ -189,6 +205,19 @@ impl LocalChannel1Server {
         resolve_root: RootResolver,
         allow: Allow,
     ) -> io::Result<Self> {
+        Self::bind_for_machine(dir, host_version, None, service, resolve_root, allow).await
+    }
+
+    /// A personal desktop advertises the same profile on control and Agent
+    /// IPC. Headless and legacy servers can omit the private profile ID.
+    pub async fn bind_for_machine(
+        dir: PathBuf,
+        host_version: String,
+        machine_id: Option<uuid::Uuid>,
+        service: Arc<dyn Channel1Handler>,
+        resolve_root: RootResolver,
+        allow: Allow,
+    ) -> io::Result<Self> {
         std::fs::create_dir_all(&dir)?;
         let _ = platform_fs::set_private_dir_permissions(&dir);
         let (socket, token_file) = paths(&dir);
@@ -254,6 +283,8 @@ impl LocalChannel1Server {
                         "type": "welcome",
                         "protocolVersion": AGENT_SESSION_PROTOCOL_VERSION,
                         "hostVersion": host_version.as_str(),
+                        "machineId": machine_id,
+                        "hostProtocol": super::super::control::HOST_PROTOCOL,
                     }))
                     .unwrap_or_else(|_| {
                         format!(
@@ -413,7 +444,21 @@ async fn connect_local_socket_with_timeouts(
     })?;
     match reply["type"].as_str() {
         Some("welcome") => {
+            let machine_id = if reply["machineId"].is_null() {
+                None
+            } else {
+                Some(
+                    serde_json::from_value::<uuid::Uuid>(reply["machineId"].clone())
+                        .ok()
+                        .filter(|id| crate::platform::paths::verify_host_machine(dir, *id))
+                        .ok_or_else(|| {
+                            SessionPortError::unavailable("Local Host profile changed.")
+                        })?,
+                )
+            };
             let welcome = LocalWelcome {
+                machine_id,
+                host_protocol: reply.get("hostProtocol").map(|v| v.as_u64().unwrap_or(0)),
                 protocol_version: reply["protocolVersion"]
                     .as_u64()
                     .and_then(|v| u32::try_from(v).ok())

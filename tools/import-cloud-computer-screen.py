@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CHECKOUT = '../../puppyone-qubits'
+CHECKOUT = '.'
 COMMIT = 'c902535220b72b87ec0a79db7ddb9574c6e45870'
 LOCALES = ['en', 'es', 'pt-BR', 'fr', 'de', 'ja', 'ko', 'zh-Hans']
 OUTPUT = ROOT / 'assets/cloud-computer-screen.json'

@@ -76,6 +76,10 @@ pub enum AgentSessionRequest {
     /// readiness comes back in `runtime_readiness`. A Host that predates
     /// these fields ignores them and answers with every runtime.
     Capabilities {
+        /// Opt into Host catalog metadata and change notifications. Omitted
+        /// by older readers that cannot decode the new push frame.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        catalog: Option<crate::agent::contract::session_port::AgentCatalogMode>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         runtime_id: Option<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -307,6 +311,7 @@ pub enum AgentSessionResponse {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum WirePush {
+    AgentCatalogChanged,
     RunEvents {
         subscription_id: String,
         events: Vec<RunEvent>,

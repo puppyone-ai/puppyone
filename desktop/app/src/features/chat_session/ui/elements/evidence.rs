@@ -13,6 +13,7 @@ use super::detail_surface::{
 use super::*;
 use crate::localization::{Arg, format_number, t, tf};
 use crate::theme;
+use crate::theme::visuals;
 use crate::ui::rich_text::DocumentSelection;
 use gpui_kit::base::{h_flex, v_flex};
 use std::collections::HashSet;
@@ -41,12 +42,12 @@ pub fn evidence_detail(
     a: &AgentTheme,
 ) -> AnyElement {
     let mut surface = tool_detail_surface(a)
-        .py(px(8.))
-        .px(px(12.))
-        .gap(px(6.))
+        .py(px(visuals::spacing().normal))
+        .px(px(visuals::spacing().section))
+        .gap(px(visuals::spacing().inline))
         .font_family(theme::mono())
-        .text_size(px(TOOL_DETAIL_FONT_SIZE))
-        .line_height(px(TOOL_DETAIL_LINE_HEIGHT));
+        .text_size(px(visuals::tools().detail_font))
+        .line_height(px(visuals::tools().detail_line));
 
     let mut active_lang: Option<String> = hint_path
         .and_then(super::super::markdown::highlight::language_from_path)
@@ -87,16 +88,16 @@ pub fn evidence_detail(
                 ),
             },
             EvidenceContent::FilePath(path) => {
-                active_lang = super::super::markdown::highlight::language_from_path(path)
-                    .map(str::to_owned);
+                active_lang =
+                    super::super::markdown::highlight::language_from_path(path).map(str::to_owned);
                 file_path_row(&node_id, path, open_file.clone(), a)
             }
             EvidenceContent::SearchResults(results) => {
                 search_results(&node_id, results, open_file.clone(), show_all, toggle, a)
             }
             EvidenceContent::Empty(text) => div()
-                .text_size(px(TOOL_DETAIL_FONT_SIZE))
-                .line_height(px(TOOL_DETAIL_LINE_HEIGHT))
+                .text_size(px(visuals::tools().detail_font))
+                .line_height(px(visuals::tools().detail_line))
                 .font_family(theme::sans())
                 .italic()
                 .text_color(a.text_subtle)
@@ -141,11 +142,11 @@ fn plain_text_block(
 
     v_flex()
         .min_w_0()
-        .gap(px(4.))
+        .gap(px(visuals::spacing().tight))
         .child(
             h_flex()
                 .items_start()
-                .gap(px(8.))
+                .gap(px(visuals::spacing().normal))
                 .min_w_0()
                 .child(div().flex_1().min_w_0().child(body))
                 .child({
@@ -159,8 +160,8 @@ fn plain_text_block(
                         on_copy,
                         a,
                     )
-                    .mt(px(-2.))
-                    .mr(px(-4.))
+                    .mt(px(-visuals::spacing().micro))
+                    .mr(px(-visuals::spacing().tight))
                 }),
         )
         .when(needs_clip, |d| {
@@ -168,7 +169,7 @@ fn plain_text_block(
                 h_flex()
                     .items_center()
                     .justify_end()
-                    .pt(px(2.))
+                    .pt(px(visuals::spacing().micro))
                     .font_family(theme::sans())
                     .child(show_all_lines_button(
                         format!("{id}-toggle"),
@@ -222,23 +223,23 @@ fn diff_block(
 
     v_flex()
         .min_w_0()
-        .gap(px(4.))
+        .gap(px(visuals::spacing().tight))
         .child(
             h_flex()
                 .items_start()
-                .gap(px(8.))
+                .gap(px(visuals::spacing().normal))
                 .min_w_0()
-                .px(px(8.))
-                .py(px(5.))
-                .rounded(px(6.))
+                .px(px(visuals::spacing().normal))
+                .py(px(visuals::spacing().compact))
+                .rounded(px(visuals::corners().button))
                 .bg(tint)
                 .child(
                     div()
                         .flex_none()
                         .font_family(theme::mono())
                         .font_weight(FontWeight::MEDIUM)
-                        .text_size(px(TOOL_DETAIL_FONT_SIZE))
-                        .line_height(px(TOOL_DETAIL_LINE_HEIGHT))
+                        .text_size(px(visuals::tools().detail_font))
+                        .line_height(px(visuals::tools().detail_line))
                         .text_color(marker_color)
                         .child(marker),
                 )
@@ -269,8 +270,8 @@ fn file_path_row(id: &str, path: &str, open_file: Option<OpenFile>, a: &AgentThe
         .min_w_0()
         .truncate()
         .font_family(theme::mono())
-        .text_size(px(TOOL_DETAIL_FONT_SIZE))
-        .line_height(px(TOOL_DETAIL_LINE_HEIGHT))
+        .text_size(px(visuals::tools().detail_font))
+        .line_height(px(visuals::tools().detail_line))
         .text_color(a.tool_action)
         .child(path.to_string());
     match open_file {
@@ -298,8 +299,8 @@ fn search_results(
     if results.lines.is_empty() {
         return div()
             .font_family(theme::sans())
-            .text_size(px(TOOL_DETAIL_FONT_SIZE))
-            .line_height(px(TOOL_DETAIL_LINE_HEIGHT))
+            .text_size(px(visuals::tools().detail_font))
+            .line_height(px(visuals::tools().detail_line))
             .italic()
             .text_color(a.text_subtle)
             .child(t("agent.activity.noResults"))
@@ -321,17 +322,17 @@ fn search_results(
             d.max_h(px(300.)).overflow_y_scroll()
         })
         .font_family(theme::mono())
-        .text_size(px(TOOL_DETAIL_FONT_SIZE))
-        .line_height(px(TOOL_DETAIL_LINE_HEIGHT));
+        .text_size(px(visuals::tools().detail_font))
+        .line_height(px(visuals::tools().detail_line));
 
     for (index, line) in results.lines.iter().take(visible_count).enumerate() {
         let path = super::super::activity::agent_activity_views::result_path(line);
         let row = div()
             .id(SharedString::from(format!("{id}-result-{index}")))
-            .px(px(6.))
-            .mx(px(-6.))
-            .py(px(1.5))
-            .rounded(px(4.))
+            .px(px(visuals::spacing().inline))
+            .mx(px(-visuals::spacing().inline))
+            .py(px(visuals::spacing().thin))
+            .rounded(px(visuals::corners().chip))
             .text_color(a.tool_subject)
             .truncate()
             .child(line.clone());
@@ -351,9 +352,9 @@ fn search_results(
     if (!needs_clip || show_all) && results.omitted_lines > 0 {
         list = list.child(
             div()
-                .pt(px(4.))
+                .pt(px(visuals::spacing().tight))
                 .font_family(theme::sans())
-                .text_size(px(TOOL_DETAIL_FONT_SIZE))
+                .text_size(px(visuals::tools().detail_font))
                 .text_color(a.text_subtle)
                 .child(tf(
                     "agent.activity.moreResults",
@@ -370,14 +371,14 @@ fn search_results(
 
     v_flex()
         .min_w_0()
-        .gap(px(4.))
+        .gap(px(visuals::spacing().tight))
         .child(list)
         .when(needs_clip, |d| {
             d.child(
                 h_flex()
                     .items_center()
                     .justify_end()
-                    .pt(px(2.))
+                    .pt(px(visuals::spacing().micro))
                     .font_family(theme::sans())
                     .child(show_all_lines_button(
                         format!("{id}-results-toggle"),
@@ -394,19 +395,22 @@ fn search_results(
 /// Borderless quiet surface for prose disclosures (reasoning, plan) in unified
 /// 12px typography — zero left border rail.
 pub fn prose_branch(content: AnyElement, a: &AgentTheme) -> Div {
-    tool_detail_surface(a).px(px(12.)).py(px(9.)).child(content)
+    tool_detail_surface(a)
+        .px(px(visuals::spacing().section))
+        .py(px(visuals::spacing().field))
+        .child(content)
 }
 
 /// `AgentPlanItem`: unified 12px typography inside the borderless surface.
 pub fn plan_list(steps: &[PlanStep], a: &AgentTheme) -> AnyElement {
     v_flex()
-        .gap(px(4.))
+        .gap(px(visuals::spacing().tight))
         .children(steps.iter().enumerate().map(|(index, step)| {
             h_flex()
-                .gap(px(8.))
+                .gap(px(visuals::spacing().normal))
                 .items_baseline()
-                .text_size(px(TOOL_DETAIL_FONT_SIZE))
-                .line_height(px(TOOL_DETAIL_LINE_HEIGHT))
+                .text_size(px(visuals::tools().detail_font))
+                .line_height(px(visuals::tools().detail_line))
                 .child(
                     div()
                         .text_color(a.text_subtle)
@@ -428,7 +432,7 @@ pub fn plan_list(steps: &[PlanStep], a: &AgentTheme) -> AnyElement {
                 .child(
                     div()
                         .flex_none()
-                        .text_size(px(TOOL_DETAIL_FONT_SIZE))
+                        .text_size(px(visuals::tools().detail_font))
                         .text_color(a.text_subtle)
                         .child(step.status_label.clone()),
                 )

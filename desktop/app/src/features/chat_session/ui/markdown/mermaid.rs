@@ -1,6 +1,7 @@
 //! A `mermaid` fence drawn as a diagram.
 use super::code::code_block;
 use super::*;
+use crate::theme::visuals;
 
 /// `AgentMarkdownMermaidBlock`: the diagram in a captioned figure, drawn by
 /// the render service in the application's colours and fitted to the
@@ -50,7 +51,7 @@ pub(super) fn mermaid(source: &str, cx: &mut Context<'_>, path: &str) -> AnyElem
         .id(SharedString::from(format!("{}:{path}:mermaid", cx.key)))
         .w_full()
         .min_h(px(92.))
-        .p(px(12.))
+        .p(px(visuals::spacing().section))
         .flex()
         .items_center()
         .justify_center()
@@ -82,13 +83,13 @@ pub(super) fn mermaid(source: &str, cx: &mut Context<'_>, path: &str) -> AnyElem
         .overflow_hidden()
         .border_1()
         .border_color(a.border_subtle)
-        .rounded(px(8.))
+        .rounded(px(visuals::corners().card))
         .bg(a.code_header_surface)
         .child(
             div()
                 .min_h(px(theme::control()))
-                .px(px(10.))
-                .py(px(6.))
+                .px(px(visuals::spacing().content))
+                .py(px(visuals::spacing().inline))
                 .border_b_1()
                 .border_color(a.border_subtle)
                 .text_color(a.text_subtle)

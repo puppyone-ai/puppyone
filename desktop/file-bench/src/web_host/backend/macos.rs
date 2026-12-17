@@ -92,7 +92,13 @@ impl BackendHost {
         let locked = content.locked;
         let initial_url = content.entry.initial_url();
         let live_browser = content.entry.is_live_url();
+        let restricted = live_browser && locked;
         let mut builder = wry::WebViewBuilder::new();
+        if restricted {
+            builder = builder
+                .with_permission_handler(|_| wry::PermissionResponse::Deny)
+                .with_download_started_handler(|_, _| false);
+        }
         if let Some(ipc) = content.ipc.clone() {
             builder = builder.with_ipc_handler(move |request: wry::http::Request<String>| {
                 let url = request.uri().to_string();
@@ -105,12 +111,14 @@ impl BackendHost {
             .with_url(&initial_url)
             .with_incognito(true)
             .with_devtools(false)
-            .with_clipboard(true)
+            .with_clipboard(!restricted)
             .with_visible(false)
             .with_drag_drop_handler(|_| true)
-            .with_navigation_handler(move |url| allow_navigation(&url, locked, live_browser, &frames))
-            .with_new_window_req_handler(|url, _| {
-                if url.starts_with("https://") || url.starts_with("http://") {
+            .with_navigation_handler(move |url| {
+                allow_navigation(&url, locked, live_browser, &frames)
+            })
+            .with_new_window_req_handler(move |url, _| {
+                if !restricted && (url.starts_with("https://") || url.starts_with("http://")) {
                     let _ = crate::platform::desktop::open_url(&url);
                 }
                 wry::NewWindowResponse::Deny
@@ -679,21 +687,5 @@ pub(super) unsafe fn nsimage_to_png(image: *mut AnyObject) -> Option<Vec<u8>> {
 }
 
 #[cfg(test)]
-mod unit_tests {
-    use super::*;
-    use core::prelude::v1::test;
-
-    #[test]
-    fn the_clipping_view_has_its_own_hit_test() {
-        let class = clip_class();
-        assert!(std::ptr::eq(class, clip_class()));
-        let hit_test = objc2::sel!(hitTest:);
-        let own = class.instance_method(hit_test).unwrap();
-        let view = objc2::class!(NSView).instance_method(hit_test).unwrap();
-        assert!(!std::ptr::eq(own, view));
-        assert!(std::ptr::eq(
-            class.superclass().unwrap(),
-            objc2::class!(NSView)
-        ));
-    }
-}
+#[path = "../../../../../tests/regression/editor/unit/po_file_bench/web_host/backend/macos.rs"]
+mod unit_tests;

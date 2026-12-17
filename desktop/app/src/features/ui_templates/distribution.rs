@@ -1,15 +1,19 @@
-//! Seed editable Rust folders and ready-to-use, validated packages together.
+//! Seed editable reference sources without modifying existing drafts.
 //! Reading the catalog never compiles or executes the editable Rust.
-use super::{presets, studio::workspace::KIT};
+#[cfg(test)]
+use super::presets;
+use std::io::Read;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
-    io::{self, Read},
+    fs, io,
     path::{Path, PathBuf},
 };
 
-type Files = BTreeMap<PathBuf, Vec<u8>>;
+const KIT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/reference-styles.tar.gz"));
+
+pub(super) type Files = BTreeMap<PathBuf, Vec<u8>>;
 #[derive(Default)]
+#[cfg(test)]
 struct Seed {
     source: Files,
     package: Files,
@@ -19,6 +23,7 @@ pub(super) fn valid(id: &str) -> bool {
     po_ui_templates::package::valid_id(id) && id != "official"
 }
 
+#[cfg(test)]
 fn seeds() -> io::Result<BTreeMap<String, Seed>> {
     let mut all = BTreeMap::<String, Seed>::new();
     let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(KIT));
@@ -91,7 +96,7 @@ fn split(path: &Path) -> Option<(&str, &Path)> {
     (valid(id) && !rest.as_os_str().is_empty()).then_some((id, rest))
 }
 
-fn directory(path: &Path) -> io::Result<()> {
+pub(super) fn directory(path: &Path) -> io::Result<()> {
     fs::create_dir_all(path)?;
     if !path.symlink_metadata()?.is_dir() {
         return Err(io::Error::other(format!(
@@ -119,7 +124,7 @@ pub(super) fn names(root: &Path) -> BTreeSet<String> {
 
 // Refuse links and oversized trees during migration and update checks.
 // Unknown files count as local edits, including files ignored by the compiler.
-fn snapshot(root: &Path) -> io::Result<Files> {
+pub(super) fn snapshot(root: &Path) -> io::Result<Files> {
     let mut pending = vec![PathBuf::new()];
     let mut files = Files::new();
     let mut left = 16 * 1024 * 1024u64;
@@ -157,6 +162,7 @@ fn snapshot(root: &Path) -> io::Result<Files> {
     Ok(files)
 }
 
+#[cfg(test)]
 fn fingerprint(source: &Files, package: &Files) -> String {
     let mut hash = blake3::Hasher::new();
     for files in [source, package] {
@@ -172,7 +178,7 @@ fn fingerprint(source: &Files, package: &Files) -> String {
     hash.finalize().to_hex().to_string()
 }
 
-fn stage(parent: &Path, files: &Files) -> io::Result<tempfile::TempDir> {
+pub(super) fn stage(parent: &Path, files: &Files) -> io::Result<tempfile::TempDir> {
     let tmp = tempfile::tempdir_in(parent)?;
     for (name, data) in files {
         let path = tmp.path().join(name);
@@ -186,6 +192,7 @@ fn exists(path: &Path) -> bool {
     path.symlink_metadata().is_ok()
 }
 
+#[cfg(test)]
 fn migrate(from: &Path, target: &Path, sources: bool) -> io::Result<()> {
     for id in names(from) {
         if sources && matches!(id.as_str(), "presets" | "static-examples") {
@@ -204,6 +211,7 @@ fn migrate(from: &Path, target: &Path, sources: bool) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
 fn seed(root: &Path, id: &str, seed: &Seed, restore: bool) -> io::Result<()> {
     let source = root.join("styles").join(id);
     let package = root.join("ui-templates").join(id);
@@ -277,6 +285,7 @@ fn seed(root: &Path, id: &str, seed: &Seed, restore: bool) -> io::Result<()> {
     result
 }
 
+#[cfg(test)]
 fn setup(root: &Path) -> io::Result<()> {
     directory(root)?;
     for name in ["styles", "ui-templates", ".installed", "backups"] {
@@ -285,6 +294,104 @@ fn setup(root: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Copy the trusted reference even if the user's editable sample has diverged.
+pub(super) fn original(styles: &Path, id: &str) -> io::Result<tempfile::TempDir> {
+    if !super::TemplateStore::bundled_ids().any(|v| v == id) {
+        return Err(io::Error::other("Unknown built-in style"));
+    }
+    let stage = tempfile::tempdir_in(styles)?;
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(KIT));
+    let prefix = Path::new("styles").join(id);
+    for entry in archive.entries()? {
+        let mut file = entry?;
+        let path = file.path()?.into_owned();
+        let Ok(name) = path.strip_prefix(&prefix) else {
+            continue;
+        };
+        let dest = stage.path().join(name);
+        fs::create_dir_all(dest.parent().unwrap())?;
+        file.unpack(&dest)?;
+    }
+    if stage.path().read_dir()?.next().is_none() {
+        return Err(io::Error::other("Missing bundled source"));
+    }
+    fs::write(
+        stage.path().join("AGENTS.md"),
+        include_bytes!("studio/author-guide.md"),
+    )?;
+    Ok(stage)
+}
+
+/// Restore just the selected editable source. Official functions remain immutable.
+pub(super) fn restore_source(root: &Path, id: &str) -> io::Result<()> {
+    if !valid(id) || !env!("PUPPYONE_BUNDLED_STYLES").split(',').any(|v| v == id) {
+        return Err(io::Error::other("No bundled original"));
+    }
+    directory(root)?;
+    let styles = root.join("styles");
+    directory(&styles)?;
+    let backups = root.join("backups");
+    directory(&backups)?;
+    let stage = original(&styles, id)?;
+    let source = styles.join(id);
+    let mut saved = None;
+    if exists(&source) {
+        let dir = tempfile::Builder::new()
+            .prefix(&format!("{id}-"))
+            .tempdir_in(backups)?;
+        let dest = dir.keep().join("styles");
+        fs::rename(&source, &dest)?;
+        saved = Some(dest);
+    }
+    if let Err(error) = fs::rename(stage.path(), &source) {
+        if let Some(original) = saved {
+            let _ = fs::rename(original, &source);
+        }
+        return Err(error);
+    }
+    Ok(())
+}
+
+/// Copy only missing examples. Never replace edits, or materialize
+/// executable packages in a writable directory during normal startup.
+pub(super) fn prepare_sources(root: &Path) -> io::Result<()> {
+    directory(root)?;
+    let styles = root.join("styles");
+    directory(&styles)?;
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(KIT));
+    let mut fresh = BTreeMap::new();
+    for entry in archive.entries()? {
+        let mut file = entry?;
+        let path = file.path()?.into_owned();
+        let Some((id, name)) = path.strip_prefix("styles").ok().and_then(split) else {
+            continue;
+        };
+        if exists(&styles.join(id)) {
+            continue;
+        }
+        let dir = match fresh.entry(id.to_string()) {
+            std::collections::btree_map::Entry::Vacant(e) => {
+                e.insert(tempfile::tempdir_in(&styles)?)
+            }
+            std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+        };
+        let dest = dir.path().join(name);
+        fs::create_dir_all(dest.parent().unwrap())?;
+        file.unpack(&dest)?;
+    }
+    for (id, dir) in fresh {
+        fs::write(
+            dir.path().join("AGENTS.md"),
+            include_bytes!("studio/author-guide.md"),
+        )?;
+        if !exists(&styles.join(&id)) {
+            fs::rename(dir.path(), styles.join(id))?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
 pub(super) fn install(root: &Path, legacy: Option<&Path>) -> io::Result<()> {
     setup(root)?;
     let flag = root.join(".installed/legacy-v1.done");
@@ -301,6 +408,7 @@ pub(super) fn install(root: &Path, legacy: Option<&Path>) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
 pub(super) fn restore(root: &Path, id: &str) -> io::Result<()> {
     setup(root)?;
     let files = seeds()?
@@ -310,97 +418,5 @@ pub(super) fn restore(root: &Path, id: &str) -> io::Result<()> {
 }
 
 #[cfg(test)]
-mod integration_tests {
-    use super::*;
-    use crate::features::ui_templates::{Catalog, TemplateStore, watch};
-
-    #[test]
-    fn clean_install_is_a_data_only_catalog_with_an_editable_default() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path();
-        install(root, None).unwrap();
-        let ids = names(&root.join("styles"));
-        assert_eq!(
-            ids,
-            TemplateStore::bundled_ids().map(str::to_owned).collect()
-        );
-        assert_eq!(ids.len(), 12);
-        assert!(root.join("styles/default/main.rs").is_file());
-        assert!(root.join("styles/board/chat/activity.rs").is_file());
-        let catalog = watch::Revision::default()
-            .refresh(&root.join("ui-templates"), &Catalog::default())
-            .unwrap()
-            .unwrap();
-        assert!(catalog.errors.is_empty(), "{:?}", catalog.errors);
-        assert_eq!(catalog.bundles.len(), ids.len());
-        assert_eq!(catalog.packages["default"].len(), 5);
-        let store = TemplateStore {
-            catalog,
-            ..Default::default()
-        };
-        assert_eq!(store.workbench_choice(None), Some("default"));
-        assert_eq!(store.workbench_choice(Some("official")), None);
-        assert!(store.skin(None).preview.is_some());
-        assert!(store.skin(Some("official")).preview.is_none());
-        assert_eq!(
-            store.resolve(&Default::default()),
-            *super::super::builtin("computer_grid").unwrap()
-        );
-    }
-
-    #[test]
-    fn upgrades_preserve_edits_and_deletions_and_restore_keeps_a_backup() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path();
-        setup(root).unwrap();
-        let mut data = seeds().unwrap().remove("paper").unwrap();
-        let path = root.join("styles/paper/theme.rs");
-        seed(root, "paper", &data, false).unwrap();
-        data.source.insert("theme.rs".into(), b"upgrade".to_vec());
-        seed(root, "paper", &data, false).unwrap();
-        assert_eq!(fs::read(&path).unwrap(), b"upgrade");
-        fs::write(&path, b"my edits").unwrap();
-        data.source
-            .insert("theme.rs".into(), b"new release".to_vec());
-        seed(root, "paper", &data, false).unwrap();
-        assert_eq!(fs::read(&path).unwrap(), b"my edits");
-        restore(root, "paper").unwrap();
-        assert!(fs::read_dir(root.join("backups")).unwrap().flatten()
-            .any(|e| fs::read(e.path().join("styles/theme.rs")).is_ok_and(|v| v == b"my edits")));
-        fs::remove_dir_all(path.parent().unwrap()).unwrap();
-        install(root, None).unwrap();
-        assert!(!path.exists());
-        assert!(restore(root, "../paper").is_err());
-        restore(root, "paper").unwrap();
-        assert!(path.is_file());
-    }
-
-    #[test]
-    fn migration_is_copy_only_and_imports_the_old_workspace_once() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().join("Appearance");
-        let old = temp.path().join("legacy");
-        let src = old.join("templates/my-template");
-        fs::create_dir_all(&src).unwrap();
-        fs::write(src.join("theme.rs"), "colors").unwrap();
-        fs::create_dir_all(old.join("ui-templates/other")).unwrap();
-        fs::write(old.join("ui-templates/other/manifest.json"), "data").unwrap();
-        fs::create_dir_all(root.join("styles/soda")).unwrap();
-        fs::write(root.join("styles/soda/theme.rs"), "personal").unwrap();
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(&src, old.join("templates/linked")).unwrap();
-        install(&root, Some(&old)).unwrap();
-        assert_eq!(
-            fs::read(root.join("styles/soda/theme.rs")).unwrap(),
-            b"personal"
-        );
-        assert!(root.join("ui-templates/other/manifest.json").exists());
-        assert!(!root.join("styles/linked").exists());
-        let migrated = root.join("styles/my-template/theme.rs");
-        assert_eq!(fs::read(&migrated).unwrap(), b"colors");
-        fs::remove_file(&migrated).unwrap();
-        install(&root, Some(&old)).unwrap();
-        assert!(!migrated.exists());
-        assert!(src.join("theme.rs").is_file());
-    }
-}
+#[path = "../../../../../tests/regression/ui/integration/po_app/ui_templates/distribution.rs"]
+mod integration_tests;

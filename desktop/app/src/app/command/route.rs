@@ -274,17 +274,43 @@ impl Shell {
                 }
             }
             Command::NewThread => {
+                // Capture the visible file tree before switching views. A
+                // previously shown local chat must not take this request.
+                let from_folder = (!self.is_agent_view(cx) && !self.home_visible(cx))
+                    .then(|| self.files(cx).workspace.as_ref()?.target())
+                    .flatten();
+                if let Some((device, folder)) = from_folder.as_ref().and_then(|t| t.remote_target())
+                    && self
+                        .agent
+                        .sessions
+                        .read(cx)
+                        .remote_chat_folder(device, cx)
+                        .as_deref()
+                        != Some(folder)
+                {
+                    self.show_error(
+                        crate::localization::t("hosts.folder.denied").to_string(),
+                        cx,
+                    );
+                    return;
+                }
                 if !self.is_agent_view(cx) {
                     let next = crate::features::settings::WorkspaceView::Agent;
                     self.prefs
                         .store
                         .update(cx, |store, cx| store.change(|p| p.workspace_view = next, cx));
-                    self.apply_workspace_view(next, true, window, cx);
+                    self.apply_workspace_view(next, window, cx);
                 }
                 self.cloud.update(cx, |c, cx| c.close_screen(cx));
-                self.agent
-                    .sidebar
-                    .update(cx, |s, cx| s.new_chat_in_active_machine(window, cx));
+                self.agent.sidebar.update(cx, |s, cx| {
+                    if let Some((device, folder)) =
+                        from_folder.as_ref().and_then(|t| t.remote_target())
+                    {
+                        s.new_chat_in_folder(device, folder, window, cx);
+                    } else {
+                        s.new_chat_in_active_machine(window, cx);
+                    }
+                });
             }
             Command::SearchSessions => {
                 if self.is_agent_view(cx) {
@@ -301,7 +327,7 @@ impl Shell {
                 self.prefs
                     .store
                     .update(cx, |store, cx| store.change(|p| p.workspace_view = next, cx));
-                self.apply_workspace_view(next, true, window, cx);
+                self.apply_workspace_view(next, window, cx);
             }
             Command::ToggleWorkspaceView => {
                 let next = match self.workspace_view(cx) {
@@ -316,7 +342,7 @@ impl Shell {
                 self.prefs
                     .store
                     .update(cx, |store, cx| store.change(|p| p.workspace_view = next, cx));
-                self.apply_workspace_view(next, true, window, cx);
+                self.apply_workspace_view(next, window, cx);
             }
             Command::Settings => self.show_settings(None, None, false, window, cx),
             Command::Feedback => {
@@ -347,6 +373,8 @@ impl Shell {
                 let next = (open != Some(Popover::Place)).then_some(Popover::Place);
                 self.set_popover(next, cx);
             }
+            // A late IDE action must not leave a device or arm Home in ADE.
+            Command::Home if self.is_agent_view(cx) => return,
             Command::Home => {
                 self.set_popover(None, cx);
                 self.explorer.view.update(cx, |e, cx| e.dismiss_menu(cx));

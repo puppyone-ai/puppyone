@@ -57,8 +57,10 @@ pub(super) fn hoist_turn_headers(
     }
 
     // For an actively running turn that has started producing steps or text,
-    // place a live `Working for ...` header in the exact same top-of-turn slot.
-    if let Some(running_tid) = projection.running_turn_id.as_deref()
+    // place a live status header in the exact same top-of-turn slot — unless
+    // a connection warning (`Reconnecting…`) is currently replacing status.
+    if projection.connection_status.is_none()
+        && let Some(running_tid) = projection.running_turn_id.as_deref()
         && !summary_turns.contains(running_tid)
         && let Some(first_work) = body
             .iter()

@@ -23,10 +23,12 @@ import uniffi.po_mobile.AgentsEvents
 import uniffi.po_mobile.ChatEvents
 import uniffi.po_mobile.Change
 import uniffi.po_mobile.ComputerInfo
+import uniffi.po_mobile.ComputeStatus
 import uniffi.po_mobile.ComputerKind
 import uniffi.po_mobile.Mobile
 import uniffi.po_mobile.MobileEvents
 import uniffi.po_mobile.SecureStore
+import uniffi.po_mobile.SessionActivity
 import uniffi.po_mobile.SessionInfo
 import uniffi.po_mobile.StepInfo
 import uniffi.po_mobile.StepLane
@@ -126,7 +128,12 @@ class KeystoreStore(ctx: Context) : SecureStore {
 
 fun Computer.Companion.of(v: ComputerInfo) = Computer(
     id = v.id, name = v.name, shape = v.shape, color = v.color, kind = if (v.kind == ComputerKind.CLOUD) "cloud" else "local",
-    status = Status.ONLINE, size = null, region = null, hw = null, seen = null, folders = emptyList(),
+    status = when (v.compute) {
+        ComputeStatus.RUNNING -> Status.RUNNING
+        ComputeStatus.WAKING -> Status.WAKING
+        ComputeStatus.ASLEEP -> Status.ASLEEP
+        ComputeStatus.UNKNOWN -> Status.UNKNOWN
+    }, size = null, region = null, hw = null, seen = null, folders = emptyList(),
     space = v.spaceName, updated = v.updatedMs,
 )
 
@@ -134,7 +141,11 @@ fun Chat.Companion.of(v: SessionInfo): Chat {
     val updated = parseTime(v.updatedAt)
     return Chat(
         id = v.id, c = v.computerId, f = null, a = agentKey(v.agentId), model = null, t = v.title,
-        tm = updated?.let(::compactTime) ?: "", st = ChatState.DONE, turns = emptyList(),
+        tm = updated?.let(::compactTime) ?: "", st = when (v.activity) {
+            SessionActivity.WORKING -> ChatState.WORKING
+            SessionActivity.NEEDS_REVIEW -> ChatState.APPROVAL
+            null -> ChatState.DONE
+        }, turns = emptyList(),
         updated = updated, owner = v.ownerName, shared = v.shared,
     )
 }

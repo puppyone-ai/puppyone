@@ -33,10 +33,6 @@ pub fn path_label(path: &std::path::Path) -> String {
         .unwrap_or(trimmed)
         .to_owned()
 }
-/// `.desktop-terminal-session` padding: `14px 0 16px 16px`.
-pub(super) const PAD_TOP: f32 = 14.;
-pub(super) const PAD_LEFT: f32 = 16.;
-pub(super) const PAD_BOTTOM: f32 = 16.;
 /// FitAddon keeps xterm's scrollbar width out of the columns.
 pub(super) const FIT_SCROLLBAR: f32 = 14.;
 /// The scrollbar lane and its active thumb (`--po-scrollbar-size`,
@@ -49,15 +45,9 @@ pub(super) const THUMB_INSET: f32 = 2.;
 pub(super) const THUMB_MIN: f32 = 20.;
 /// `po-scrollbar-active` lingers this long after a scroll.
 pub(super) const SCROLLBAR_IDLE: Duration = Duration::from_millis(900);
-/// The terminal's ground: in the ADE View terminals sit in the stage beside
-/// chats and documents, on the canvas the editor's body uses; in the IDE
-/// View they live in the right sidebar on its grey.
+/// Agent and Files palettes select their ground before cell painting.
 pub(super) fn ground(t: &crate::theme::Theme) -> Rgba {
-    if t.agent_stage {
-        t.canvas
-    } else {
-        t.terminal_bg
-    }
+    t.terminal_bg
 }
 /// `scrollback`, `fontWeight` and `fontWeightBold` (terminalRuntime.ts).
 pub(super) const SCROLLBACK: usize = 6000;
@@ -159,10 +149,10 @@ pub(super) fn cell_metrics(advance: f32, ascent: f32, descent: f32, scale: f32) 
     let baseline = height - (descent * scale).round();
     (width / scale, height / scale, baseline / scale)
 }
-/// FitAddon: rows and columns that fit the session inside its padding.
+/// GPUI has already applied the template frame. Only the scrollbar is reserved here.
 pub(super) fn fit(width: f32, height: f32, grid: &Grid) -> (u16, u16) {
-    let rows = ((height - PAD_TOP - PAD_BOTTOM).max(0.) / grid.cell_h).floor();
-    let cols = ((width - PAD_LEFT - FIT_SCROLLBAR).max(0.) / grid.cell_w).floor();
+    let rows = (height.max(0.) / grid.cell_h).floor();
+    let cols = ((width - FIT_SCROLLBAR).max(0.) / grid.cell_w).floor();
     (rows.clamp(1., 500.) as u16, cols.clamp(2., 1000.) as u16)
 }
 /// The vertical scrollbar over `lane` (top and height): the thumb's top

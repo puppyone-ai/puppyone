@@ -78,11 +78,7 @@ impl Capabilities {
                 auto_update: Availability::Available,
                 single_instance: Availability::Available,
                 url_scheme: Availability::Available,
-                host_sharing: unavail(
-                    "host_sharing",
-                    "native.hosts.unavailable",
-                    "Computer folder sharing is available on macOS only.",
-                ),
+                host_sharing: Availability::Available,
                 local_vm_desktop: unavail(
                     "local_vm",
                     "native.localVm.windowsUnavailable",
@@ -124,11 +120,7 @@ impl Capabilities {
                 auto_update: Availability::Available,
                 single_instance: Availability::Available,
                 url_scheme: Availability::Available,
-                host_sharing: unavail(
-                    "host_sharing",
-                    "native.hosts.unavailable",
-                    "Computer folder sharing is available on macOS only.",
-                ),
+                host_sharing: Availability::Available,
                 local_vm_desktop: Availability::Available,
             },
             Os::Other => Self {
@@ -230,29 +222,5 @@ impl Capabilities {
 }
 
 #[cfg(test)]
-mod unit_tests {
-    use super::*;
-
-    #[test]
-    fn capability_matrix_distinguishes_platforms() {
-        let mac = Capabilities::for_os(Os::Macos);
-        assert!(mac.embedded_web.is_available());
-        assert!(mac.office_conversion.is_available());
-        assert!(mac.quick_look_thumbnails.is_available());
-
-        let win = Capabilities::for_os(Os::Windows);
-        assert!(win.embedded_web.is_available());
-        assert!(win.drag_out.is_available());
-        assert!(win.native_image_codec.is_available());
-        assert!(win.quick_look_thumbnails.is_available());
-        assert!(!win.office_conversion.is_available());
-        assert!(!win.local_vm_desktop.is_available());
-
-        let linux = Capabilities::for_os(Os::Linux);
-        assert!(!linux.embedded_web.is_available());
-        assert!(linux.file_open.is_available());
-        assert!(!linux.office_conversion.is_available());
-
-        assert_eq!(Capabilities::probe().os, Os::current());
-    }
-}
+#[path = "../../../../tests/regression/platform/unit/po_platform/capabilities.rs"]
+mod unit_tests;

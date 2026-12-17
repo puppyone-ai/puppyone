@@ -709,5 +709,5 @@ fn symlink(target: &Path, link: &Path) -> std::io::Result<()> {
 }
 
 #[cfg(all(test, unix))]
-#[path = "installer/tests.rs"]
+#[path = "../../../../../tests/regression/platform/integration/po_platform/local_agent_setup/installer/tests.rs"]
 mod integration_tests;

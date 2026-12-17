@@ -3,18 +3,19 @@
 //! group is folded (`Explored 3 files` / `Edited 2 files`), powered by
 //! Channel 2 (`WorkspaceMediaSource`), sandboxed offscreen HTML snapshots
 //! ([`crate::render_service::html_snapshot`]), and inline [`ActivityMedia`].
+use super::super::elements::OpenFile;
 use super::super::markdown::media::{
     MediaLoadState, WorkspaceMediaSource, activity_media_picture, decode_activity_media_bytes,
     get_workspace_image, materialize_inline_preview_file, normalize_workspace_html_path,
     normalize_workspace_media_path,
 };
 use super::super::theme::AgentTheme;
-use super::super::elements::OpenFile;
 use super::html_artifacts::{render_inline_html_card, render_workspace_html_card};
 use crate::agent::contract::dto::{ActivityMedia, Part};
 use crate::features::chat_session::domain::activity_presentation::path_for_activity;
 use crate::render_service::html_snapshot::extract_html_title;
 use crate::theme::Theme;
+use crate::theme::visuals;
 use crate::ui::components::tooltip;
 use gpui::{prelude::*, *};
 use gpui_kit::base::h_flex;
@@ -149,7 +150,11 @@ pub fn extract_inline_html_artifacts(parts: &[Arc<Part>]) -> Vec<InlineHtmlArtif
         if !is_settled_part(part) {
             continue;
         }
-        let Some(html) = part.detail.text("inlineHtml").filter(|s| !s.trim().is_empty()) else {
+        let Some(html) = part
+            .detail
+            .text("inlineHtml")
+            .filter(|s| !s.trim().is_empty())
+        else {
             continue;
         };
         let title = if !part.label.trim().is_empty() {
@@ -341,7 +346,10 @@ pub fn render_viewed_images_strip(
         let open = open_file.clone();
         let tip = match media.alt.clone().filter(|s| !s.trim().is_empty()) {
             Some(label) => {
-                format!("{label}\n{}", crate::localization::t("agent.chip.openInPreview"))
+                format!(
+                    "{label}\n{}",
+                    crate::localization::t("agent.chip.openInPreview")
+                )
             }
             None => crate::localization::t("agent.chip.openInPreview").to_owned(),
         };
@@ -385,10 +393,10 @@ pub fn render_viewed_images_strip(
             .min_w_0()
             .flex_wrap()
             .items_start()
-            .gap(px(8.))
-            .pl(px(20.))
-            .pt(px(4.))
-            .pb(px(4.))
+            .gap(px(visuals::spacing().normal))
+            .pl(px(visuals::spacing().wide))
+            .pt(px(visuals::spacing().tight))
+            .pb(px(visuals::spacing().tight))
             .children(cards)
             .into_any_element(),
     )

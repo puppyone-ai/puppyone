@@ -3,7 +3,7 @@
 pub mod cloud;
 pub mod computer_identity;
 #[cfg(all(test, feature = "live-tests"))]
-#[path = "acceptance.rs"]
+#[path = "../../../../tests/regression/workspace/live/po_workspace/acceptance.rs"]
 mod e2e_live_tests;
 pub mod files_browser;
 pub mod hosts;
@@ -14,6 +14,7 @@ mod file_window;
 mod local;
 pub mod ports;
 mod preview;
+pub mod screen;
 pub use preview::PreviewReader;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
@@ -24,10 +25,12 @@ mod integration_tests {
     #[allow(unused_imports)]
     use super::*;
 
-    #[path = "local_tests.rs"]
+    #[path = "../../../../tests/regression/workspace/integration/po_workspace/local_tests.rs"]
     mod local_compatibility_tests;
     #[cfg(unix)]
+    #[path = "../../../../tests/regression/workspace/integration/po_workspace/local_watch_parity_tests.rs"]
     mod local_watch_parity_tests;
+    #[path = "../../../../tests/regression/workspace/integration/po_workspace/tests.rs"]
     mod tests;
 }
 
@@ -228,6 +231,20 @@ impl Workspace {
             },
         }))
     }
+    /// Both channels use this identity. Unaddressable previews have no target.
+    pub fn target(&self) -> Option<machine::WorkspaceTarget> {
+        self.local_root()
+            .map(|root| machine::WorkspaceTarget::Local(root.to_owned()))
+            .or_else(|| self.provider.workspace_target())
+    }
+
+    pub fn matches_remote(&self, device: &str, folder: &str) -> bool {
+        self.lease.check().is_ok()
+            && self
+                .target()
+                .is_some_and(|t| t.matches_remote(device, folder))
+    }
+
     /// The hosted Agent target (`useCloudAgentWorkspace`): Cloud only.
     pub fn agent_target(&self) -> Option<cloud::agent::AgentTarget> {
         self.provider.agent_target()

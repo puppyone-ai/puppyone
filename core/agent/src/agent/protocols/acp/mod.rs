@@ -13,5 +13,5 @@ pub mod acp_session_config;
 pub mod acp_standby;
 pub mod wire;
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../../tests/regression/agent/integration/po_agent/protocols/acp/tests.rs"]
 mod integration_tests;

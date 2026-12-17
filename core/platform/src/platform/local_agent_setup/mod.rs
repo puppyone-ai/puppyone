@@ -296,5 +296,5 @@ pub fn advise(
 }
 
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../tests/regression/platform/unit/po_platform/local_agent_setup/tests.rs"]
 mod unit_tests;

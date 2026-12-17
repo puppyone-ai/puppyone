@@ -37,7 +37,7 @@ pub type Discovery = SharedTask<AgentResult<Arc<Snapshot>>>;
 mod types;
 pub use types::{Diagnostics, ProductResult, Progress, Snapshot, Source, Status};
 #[cfg(test)]
-#[path = "installation_service/tests.rs"]
+#[path = "../../../../../../tests/regression/agent/unit/po_agent/tooling/installation/installation_service/tests.rs"]
 mod unit_tests;
 
 struct Flight {

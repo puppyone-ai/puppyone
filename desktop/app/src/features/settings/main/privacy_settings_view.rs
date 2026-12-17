@@ -16,7 +16,7 @@ use gpui::{prelude::*, *};
 use gpui_kit::base::{Disableable as _, h_flex};
 
 impl SettingsWorkspaceSurface {
-    pub(super) fn privacy(&self, t: Theme, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn privacy_row(&self, t: Theme, cx: &mut Context<Self>) -> SettingRow {
         let title = tr("settings.privacy.productAnalyze.title");
         let underline = theme::alpha(t.muted, 0.42);
         let state = telemetry::global(cx);
@@ -68,11 +68,15 @@ impl SettingsWorkspaceSurface {
                     entity.update(cx, |t, cx| t.set_analytics(checked, cx));
                 }
             });
+        SettingRow::new("").label_element(label).control(switch)
+    }
+
+    pub(super) fn privacy(&self, t: Theme, cx: &mut Context<Self>) -> AnyElement {
         SettingsSection::new(tr(Page::Privacy.title()))
             .child(
                 SettingsList::new()
                     .lead(true)
-                    .child(SettingRow::new("").label_element(label).control(switch)),
+                    .child(self.privacy_row(t, cx)),
             )
             .into_any_element()
     }

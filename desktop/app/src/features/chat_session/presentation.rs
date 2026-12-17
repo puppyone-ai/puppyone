@@ -12,8 +12,8 @@
 use super::session::UnifiedSessionState;
 use super::{TaskBar, TaskBarStatus, TaskOwner, TaskVisibility};
 use crate::agent::contract::dto::{
-    AgentProjection, Capabilities, Model, RuntimeCatalogEntry, RuntimeDescriptor,
-    RuntimeInspection, RuntimeReadiness, SessionMetadata,
+    AgentProjection, Capabilities, RuntimeCatalogEntry, RuntimeDescriptor, RuntimeInspection,
+    RuntimeReadiness, SessionMetadata,
 };
 use crate::agent::contract::session_port::{
     AgentControllerPhase, AgentControllerState, ReplicaStatus,
@@ -82,46 +82,16 @@ fn agent_state_from_status(
         selectable: Some(true),
         ..RuntimeReadiness::default()
     };
-    let runtimes: Vec<RuntimeCatalogEntry> = snapshot
-        .capabilities
-        .providers
-        .iter()
-        .map(|p| RuntimeCatalogEntry {
-            descriptor: RuntimeDescriptor {
-                id: p.id.clone(),
-                display_name: p.display_name.clone(),
-                icon_key: p.icon_key.clone(),
-                ..RuntimeDescriptor::default()
-            },
-            readiness: RuntimeReadiness {
-                runtime_id: Some(p.id.clone()),
-                status: "ready".into(),
-                selectable: Some(true),
-                ..RuntimeReadiness::default()
-            },
-        })
-        .collect();
-    let models: Vec<Model> = active
-        .map(|p| {
-            p.resolved_models()
-                .into_iter()
-                .map(|m| {
-                    let display_name = m.display_label().to_owned();
-                    let variants = (!m.reasoning_efforts.is_empty()).then_some(m.reasoning_efforts);
-                    Model {
-                        id: m.id.clone(),
-                        model: m.id,
-                        display_name,
-                        description: m.description.unwrap_or_default(),
-                        is_default: m.is_default,
-                        variants,
-                        default_variant: m.default_reasoning_effort,
-                        ..Model::default()
-                    }
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    // Reuse the same Host projection as the launcher's picker so a bound
+    // chat keeps the selected runtime's models, reasoning levels and modes.
+    let advertised = super::domain::runtime_inventory::runtime_inventory(
+        &snapshot.capabilities,
+        Some(&runtime_id),
+    );
+    let runtimes = advertised.runtimes.unwrap_or_default();
+    let models = advertised.models;
+    let modes = advertised.modes.unwrap_or_default();
+    let mode_selection = !modes.is_empty();
     let model_selection = !models.is_empty();
     let selected_model = snapshot.selected_model_id.clone().or_else(|| {
         models
@@ -158,7 +128,7 @@ fn agent_state_from_status(
             }),
             readiness: Some(readiness),
             models,
-            modes: Some(Vec::new()),
+            modes: Some(modes),
             commands: Some(Vec::new()),
             providers: Some(Vec::new()),
             capabilities: Some(Capabilities {
@@ -167,6 +137,7 @@ fn agent_state_from_status(
                 steer: snapshot.capabilities.supports_steer,
                 structured_questions: snapshot.capabilities.supports_questions,
                 model_selection,
+                mode_selection,
                 ..Capabilities::default()
             }),
             ..RuntimeInspection::default()
@@ -259,7 +230,9 @@ fn status_decides(
     } else {
         (snapshot.loading && empty_runs) || snapshot.submitting
     };
-    view.configuration_disabled = !snapshot.capabilities.supports_provider_picker();
+    // A single runtime can still offer multiple models and reasoning levels.
+    view.configuration_disabled =
+        view.composer_disabled || view.read_only || view.session_controls.is_empty();
     view.show_ready_empty_state = !snapshot.loading && empty_runs && !snapshot.submitting;
     view.composer_placeholder = if running
         && snapshot.capabilities.machine_kind
@@ -315,8 +288,7 @@ pub(super) fn build_task_bar(
         }
     });
     Some(
-        TaskBar::new(status, visibility)
-            .column(skin.width(), skin.gutter())
+        TaskBar::new(status, visibility, skin.width(), skin.gutter())
             .owner(owner)
             .into_any_element(),
     )

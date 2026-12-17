@@ -28,8 +28,6 @@ export function createCliDeclaration(identity) {
 export function applyMacosBuilderConfig({ config, baseBuild, identity }) {
   return {
     ...config,
-    beforePack: "scripts/before-pack-macos-icon.mjs",
-    afterPack: "scripts/after-pack-macos-icon.mjs",
     mac: {
       category: "public.app-category.productivity",
       hardenedRuntime: true,

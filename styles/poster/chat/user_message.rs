@@ -6,6 +6,8 @@ pub fn view() -> Widget {
     user_message()
         .child(
             message_body()
+                .px(px(16.))
+                .py(px(10.))
                 .font_weight(gpui_kit::FontWeight(700.))
                 .rounded(px(0.))
                 .border_2()

@@ -878,6 +878,7 @@ impl AgentSessionPort for FixtureSessionPort {
         SessionStatus {
             session_id: state.session.as_ref().map(|s| s.id.clone()),
             runtime_id: state.selected_runtime_id.clone(),
+            runs_empty:state.projection.turns.is_empty()&&state.projection.messages.is_empty(),
             running: state.running_turn_id().is_some(),
             waiting_approval: !state.projection.approvals.is_empty(),
             waiting_question: !state.projection.questions.is_empty(),
@@ -1077,7 +1078,7 @@ impl UnifiedChatConversation {
     fn fixture(config: FixtureConfig, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let port = FixtureSessionPort::new(config);
         let handle = FixtureHandle(port.clone());
-        let mut panel = Self::over_port(port, window, cx);
+        let mut panel = Self::over_port(port, None, window, cx);
         panel.fixture_engine = Some(Rc::new(handle));
         panel
     }
@@ -1099,18 +1100,24 @@ impl UnifiedChatConversation {
         let events = conversation();
         let models = models();
         #[cfg(feature = "dev-capture")]
-        let models = {
+        let (models, root) = {
             let mut models = models;
-            if std::env::var("PUPPYONE_CAPTURE_SCENARIO")
-                .is_ok_and(|s| s.split(';').any(|step| step == "preset-fixture"))
-            {
+            let steps = std::env::var("PUPPYONE_CAPTURE_SCENARIO").unwrap_or_default();
+            if steps.split(';').any(|step| step == "preset-fixture") {
                 models[0]["displayName"] = json!("GPT-5.5");
             }
-            models
+            let root = if steps.split(';').any(|step| step == "location-fixture") {
+                crate::platform::paths::home_dir().join("code").join("puppyone").to_string_lossy().into_owned()
+            } else {
+                "/visual-reference-only".to_owned()
+            };
+            (models, root)
         };
+        #[cfg(not(feature = "dev-capture"))]
+        let root = "/visual-reference-only".into();
         Self::fixture(
             FixtureConfig {
-                root: "/visual-reference-only".into(),
+                root,
                 snapshot: populated
                     .then(|| snapshot(&events, &models, Some("Markdown editor review"))),
                 fresh: snapshot(&events[..1], &models, None),
@@ -1466,6 +1473,7 @@ impl UnifiedChatConversation {
         let flag_read = synced_flag.clone();
         let provider = Rc::new(move |_sid: &str, _cx: &gpui::App| {
             let sync = Some(ChatSyncState {
+                project_id: "project-a".into(),
                 platform_wire: "slack".into(),
                 app_name: "Slack".into(),
                 logo_asset: "integrations/slack.png",

@@ -15,17 +15,20 @@ mod attachments;
 mod composer;
 mod history;
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/agent_bench/tests.rs"]
 mod integration_tests;
 mod kernel;
 #[cfg(feature = "dev-capture")]
 mod lab;
+mod local_catalog;
+mod location;
 mod machine_pool;
 mod new_machine;
 mod panels;
 mod pending;
 mod place;
 mod provider_popover;
+mod remote;
 mod state;
 mod view;
 pub(in crate::app) use kernel::AgentCore;
@@ -60,7 +63,7 @@ use crate::workspace::machine::MachineId;
 use gpui::{prelude::*, *};
 use gpui_kit::component::Sizable as _;
 use state::{
-    AgentSelection, LauncherPageState, launcher_placeholder, resolve_runtime_controls,
+    AgentSelection, DraftTarget, LauncherPageState, launcher_placeholder, resolve_runtime_controls,
     route_patch_for_control,
 };
 use std::{
@@ -77,6 +80,13 @@ use std::{
 pub(crate) enum LauncherEvent {
     /// A hosted Agent run's changes were accepted (`onPublication`).
     CloudPublished,
+    /// Create a fresh draft at an explicit, currently authorized peer path.
+    SelectRemotePath {
+        device: String,
+        folder: String,
+        authority: String,
+        generation: u64,
+    },
     /// Open a hosted Cloud Project from the ADE place picker.
     OpenCloudProject { project_id: String },
     /// Explicitly wake a Cloud Machine's Compute / Sandbox Plane in the
@@ -144,6 +154,7 @@ pub(crate) struct AgentBenchLauncher {
     /// always create private tasks.
     hosted_locked: bool,
     installations: Vec<Installation>,
+    local_catalog: local_catalog::LocalCatalog,
     /// Local agent ids hidden in Settings → Local Agents.
     hidden_agents: Vec<String>,
     observations: Vec<crate::platform::local_agent_setup::Observation>,
@@ -172,12 +183,6 @@ pub(crate) struct AgentBenchLauncher {
     /// Weak handle to the ADE `Sessions` store so the place picker shares the
     /// exact same computer identities (name, shape, color) as the left sidebar.
     sessions: Option<WeakEntity<crate::app::sessions::Sessions>>,
-    /// Cached immediate subdirectories of local folders shown in the ADE place
-    /// picker tree (populated off the UI thread).
-    place_dirs: HashMap<PathBuf, Vec<place::SubfolderEntry>>,
-    /// Local directories currently being listed off the UI thread for the ADE
-    /// place picker tree.
-    place_dirs_loading: HashSet<PathBuf>,
     /// The launcher's `LocalAgentSetupSection` (created with the preferences).
     setup: Option<Entity<crate::features::local_agents::SetupSection>>,
     /// This window (`agent_presence::owner`).
@@ -189,6 +194,15 @@ pub(crate) struct AgentBenchLauncher {
     shown: AgentBenchView,
     /// The launcher page whose setup section was last used.
     setup_slot: Option<LauncherSlot>,
+    /// The Agent whose install the session menu of this page started: it is
+    /// chosen there as soon as discovery finds it, unless the person chose
+    /// another Agent meanwhile.
+    install_follow: Option<(LauncherSlot, &'static str)>,
+    /// An install the session menu asked for and was refused at once.
+    install_refused: Option<(
+        &'static str,
+        crate::platform::local_agent_setup::activation::ErrorCode,
+    )>,
     /// Single source of truth for the L1 launcher's selected Agent.
     selection: AgentSelection,
     /// Latest per-runtime routing preferences (`model`, `effort`, `mode`) kept
@@ -206,6 +220,8 @@ pub(crate) struct AgentBenchLauncher {
     /// Per-tab launcher page state (composer input, popover, focus, scroll,
     /// launch error): strictly isolated per tab and dropped when closed.
     pages: HashMap<LauncherSlot, LauncherPageState>,
+    /// Last successful choices per account and remote tab root, for this window only.
+    remote_choices: HashMap<remote::RemoteKey, AgentRoutingPreferences>,
     /// Passive history watchers keyed by local project root (only active when
     /// the user already granted `chatHistoryDiscoveryEnabled`).
     recent_watches: HashMap<PathBuf, Box<dyn FnOnce()>>,
@@ -291,6 +307,7 @@ impl AgentBenchLauncher {
             computer_sign_ins: Vec::new(),
             hosted_locked: false,
             installations: found.installations,
+            local_catalog: Default::default(),
             hidden_agents: vec![],
             observations: found.observations,
             scanning,
@@ -305,20 +322,21 @@ impl AgentBenchLauncher {
             auto_synced_cloud_projects: HashSet::new(),
             cloud_presence: None,
             sessions: None,
-            place_dirs: HashMap::new(),
-            place_dirs_loading: HashSet::new(),
             setup: None,
             owner: crate::features::agent_presence::owner(window),
             cloud_published: Default::default(),
             wake,
             shown: AgentBenchView::default(),
             setup_slot: None,
+            install_follow: None,
+            install_refused: None,
             selection: AgentSelection::default(),
             routing: AgentRoutingPreferences::default(),
             payments: false,
             book,
             sign_in_opened: HashSet::new(),
             pages: HashMap::new(),
+            remote_choices: HashMap::new(),
             recent_watches: HashMap::new(),
             #[cfg(test)]
             inspection_override: HashMap::new(),
@@ -342,11 +360,16 @@ impl AgentBenchLauncher {
         if discovery.scanning && !self.scanning {
             self.scan_started = Some(std::time::Instant::now());
         }
+        let rescanned = self.refreshing && !discovery.scanning && !discovery.failed;
         self.scanning = discovery.scanning;
         self.refreshing = discovery.refreshing;
         let found = discovery.inventory();
         self.installations = found.installations;
         self.observations = found.observations;
+        if rescanned {
+            self.load_local_catalog(true, cx);
+        }
+        self.follow_install(cx);
         self.prewarm_active_models(cx);
         self.sync_placeholders(cx);
         cx.notify();
@@ -528,18 +551,26 @@ impl AgentBenchLauncher {
         self.book.update(cx, |book, cx| book.mark_stale(cx));
     }
 
-    /// Filters synthetic Cloud Machine tab roots out of the local Agent host's
+    /// Filters all synthetic machine roots out of the local Agent host's
     /// authorized filesystem roots.
     fn local_only_roots(roots: Vec<PathBuf>) -> Vec<PathBuf> {
         roots
             .into_iter()
-            .filter(|r| MachineId::cloud_project_from_tab_root(r).is_none())
+            .filter(|r| MachineId::from_tab_root(r).is_local())
             .collect()
     }
 
     fn sync_local_roots(&mut self, roots: Vec<PathBuf>) {
         let local = Self::local_only_roots(roots);
         if self.shown.roots != local {
+            if self
+                .local_catalog
+                .root
+                .as_ref()
+                .is_some_and(|root| !local.contains(root))
+            {
+                self.local_catalog = Default::default();
+            }
             self.shown.roots = local.clone();
             self.chats.set_roots(local);
         }
@@ -547,21 +578,20 @@ impl AgentBenchLauncher {
 
     /// Cloud Machine `project_id` targeted by launcher `(slot, root)`:
     /// - In ADE global-tabs mode: derived from this tab's synthetic Cloud root
-    ///   or `pages[slot].draft_machine`.
+    ///   or `pages[slot].target`.
     /// - In IDE isolated mode: `self.pool.isolated_project()`.
     pub(super) fn slot_cloud_project(
         &self,
         slot: LauncherSlot,
         root: Option<&std::path::Path>,
     ) -> Option<String> {
+        if self.is_remote_slot(slot, root) {
+            return None;
+        }
         if let Some(id) = root.and_then(MachineId::cloud_project_from_tab_root) {
             return Some(id.to_owned());
         }
-        if let Some(id) = self
-            .pages
-            .get(&slot)
-            .and_then(|p| p.draft_machine.cloud_id())
-        {
+        if let Some(id) = self.pages.get(&slot).and_then(|p| p.target.cloud_id()) {
             return Some(id.to_owned());
         }
         self.pool.isolated_project()
@@ -635,9 +665,10 @@ impl AgentBenchLauncher {
         if let Some(workbench) = self.workbench.upgrade()
             && workbench.read(cx).is_global_tabs()
             && let Some((group, tab)) = workbench.read(cx).active_blank_launcher()
+            && self.remote_draft(LauncherSlot::Tab(tab)).is_none()
         {
             let slot = LauncherSlot::of(group, Some(tab));
-            self.page_mut(slot, cx).draft_machine = MachineId::cloud(project_id.clone());
+            self.page_mut(slot, cx).target = DraftTarget::Cloud(project_id.clone());
             let cloud_root = MachineId::cloud_tab_root(&project_id);
             workbench.update(cx, |wb, cx| {
                 wb.set_launcher_root(tab, cloud_root, cx);
@@ -703,8 +734,8 @@ impl AgentBenchLauncher {
             self.active_cloud_target = None;
         }
         for page in self.pages.values_mut() {
-            if page.draft_machine.cloud_id() == Some(project_id) {
-                page.draft_machine = MachineId::Local;
+            if page.target.cloud_id() == Some(project_id) {
+                page.target = DraftTarget::Local;
             }
         }
         if let Some(workbench) = self.workbench.upgrade()
@@ -764,6 +795,32 @@ impl AgentBenchLauncher {
             || self.pool.isolated_project().as_deref() == Some(project_id)
     }
 
+    /// Both peer and VM sign-ins use the target's fixed Agent launcher.
+    /// The Host validates the executable and the folder grant on each open.
+    fn place_host_sign_in(
+        &self,
+        target: crate::features::hosts::Target,
+        agent: &str,
+        tab_root: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<crate::features::terminal::TerminalView>> {
+        let workbench = self.workbench.upgrade()?;
+        let group = workbench.read(cx).active_group_id()?;
+        let launcher = crate::workspace::hosts::protocol::sign_in_launcher(agent);
+        let title = target.host.clone();
+        let id = workbench.update(cx, |w, cx| w.new_launcher_tab(group, cx))?;
+        if workbench.read(cx).is_global_tabs() {
+            workbench.update(cx, |w, cx| w.set_tab_root(id, tab_root, cx));
+        }
+        let view = crate::features::hosts::remote_terminal(target, launcher, true, window, cx);
+        let runtime = crate::features::cloud::agent_compute::agent_runtime(agent);
+        let item: Rc<dyn AgentBenchItem> =
+            Rc::new(TerminalItem::remote(view.clone(), title, runtime));
+        workbench.update(cx, |w, cx| w.place(group, Some(id), item, cx))?;
+        Some(view)
+    }
+
     /// Opens a CLI's sign-in in a terminal tab running on its cloud
     /// computer (as a local Agent's sign-in opens in a terminal here). When
     /// the sign-in ends there, the computer's Host is asked again.
@@ -795,41 +852,17 @@ impl AgentBenchLauncher {
             };
             root
         };
-        let Some(group) = workbench.read(cx).active_group_id() else {
-            return;
-        };
         let target = crate::features::hosts::Target {
             hosts,
+            device: sign_in.host.device_id.clone(),
             folder: sign_in.host.folder_id.clone(),
             host: sign_in.host.name.clone(),
             capabilities: vec!["folder.agent".into()],
         };
-        let view = crate::features::hosts::remote_terminal(
-            target,
-            sign_in.launcher.clone(),
-            true,
-            window,
-            cx,
-        );
-        let runtime = crate::features::cloud::agent_compute::agent_runtime(&sign_in.agent);
-        let title =
-            crate::features::cloud::agent_compute::cloud_computer_name(&sign_in.project, cx);
-        let item: Rc<dyn AgentBenchItem> =
-            Rc::new(TerminalItem::remote(view.clone(), title, runtime));
-        let Some(id) = workbench.update(cx, |w, cx| w.new_launcher_tab(group, cx)) else {
+        let Some(view) = self.place_host_sign_in(target, &sign_in.agent, tab_root, window, cx)
+        else {
             return;
         };
-        if is_global {
-            workbench.update(cx, |w, cx| {
-                w.set_tab_root(id, tab_root, cx);
-            });
-        }
-        if workbench
-            .update(cx, |w, cx| w.place(group, Some(id), item, cx))
-            .is_none()
-        {
-            return;
-        }
         let project = sign_in.project.clone();
         let agent = sign_in.agent.clone();
         cx.observe(&view, move |s, view, cx| {
@@ -954,8 +987,8 @@ impl AgentBenchLauncher {
             self.pending_computer_send = None;
         }
         for page in self.pages.values_mut() {
-            if matches!(&page.draft_machine, MachineId::Cloud(id) if id == project_id) {
-                page.draft_machine = MachineId::Local;
+            if matches!(&page.target, DraftTarget::Cloud(id) if id == project_id) {
+                page.target = DraftTarget::Local;
                 page.members_popover_open = false;
             }
         }
@@ -996,12 +1029,15 @@ impl AgentBenchLauncher {
     pub(crate) fn clear_cloud_pool(&mut self, cx: &mut Context<Self>) {
         let was_cloud = self.is_cloud_target() || !self.pool.warm_projects().is_empty();
         self.pool.clear_all();
+        self.remote_choices.clear();
+        self.pages
+            .retain(|_, page| !matches!(page.target, DraftTarget::Remote(_)));
         self.auto_synced_cloud_projects.clear();
         crate::features::cloud::global_computer_agents(cx).update(cx, |s, cx| s.clear_all(cx));
         self.active_cloud_target = None;
         self.pending_cloud_prompt = None;
         for page in self.pages.values_mut() {
-            page.draft_machine = MachineId::Local;
+            page.target = DraftTarget::Local;
         }
         let home = crate::platform::paths::home_dir();
         if let Some(workbench) = self.workbench.upgrade() {
@@ -1010,8 +1046,13 @@ impl AgentBenchLauncher {
                     .read(cx)
                     .global_tabs(cx)
                     .into_iter()
-                    .filter(|t| MachineId::cloud_project_from_tab_root(&t.root).is_some())
-                    .map(|t| (t.tab, t.launcher))
+                    .filter(|t| !MachineId::from_tab_root(&t.root).is_local())
+                    .map(|t| {
+                        (
+                            t.tab,
+                            t.launcher && MachineId::cloud_project_from_tab_root(&t.root).is_some(),
+                        )
+                    })
                     .collect();
                 workbench.update(cx, |wb, cx| {
                     for (tab, is_launcher) in cloud_tabs {
@@ -1053,10 +1094,12 @@ impl AgentBenchLauncher {
                     w.show(root.clone(), cx);
                     (w.active_blank_launcher(), w.open_roots())
                 });
-                if let Some((group, tab)) = active_blank {
+                if let Some((group, tab)) = active_blank
+                    && self.remote_draft(LauncherSlot::Tab(tab)).is_none()
+                {
                     let slot = LauncherSlot::of(group, Some(tab));
                     if let Some(page) = self.pages.get_mut(&slot) {
-                        page.draft_machine = MachineId::Local;
+                        page.target = DraftTarget::Local;
                     }
                     workbench.update(cx, |wb, cx| {
                         wb.set_launcher_root(tab, root.clone(), cx);
@@ -1327,8 +1370,6 @@ impl AgentBenchLauncher {
             if let Some(pickers) = self.pages.get(&slot).and_then(|p| p.pickers.clone()) {
                 pickers.update(cx, |p, cx| p.close(cx));
             }
-            // The person asked to see the models: the one moment they are read.
-            self.check_active_models(ModelCheck::Menu, cx);
             let tab_root = match slot {
                 LauncherSlot::Tab(tab_id) => self
                     .workbench
@@ -1336,12 +1377,22 @@ impl AgentBenchLauncher {
                     .and_then(|wb| wb.read(cx).tab_root(tab_id).cloned()),
                 LauncherSlot::EmptyGroup(_) => self.shown.root.clone(),
             };
-            if let Some(project_id) = self.slot_cloud_project(slot, tab_root.as_deref()) {
+            if self.is_remote_slot(slot, tab_root.as_deref()) {
+                self.retry_remote_inventory(slot, cx);
+            } else if let Some(project_id) = self.slot_cloud_project(slot, tab_root.as_deref()) {
                 crate::features::cloud::global_computer_agents(cx)
                     .update(cx, |s, cx| s.probe_status(&project_id, cx));
+            } else {
+                self.load_local_catalog(false, cx);
+                self.check_active_models(ModelCheck::Menu, cx);
             }
         }
-        self.page_mut(slot, cx).picker_open = open;
+        let page = self.page_mut(slot, cx);
+        page.picker_open = open;
+        // A reopened menu shows the Agent in use again.
+        if !open {
+            page.install_preview = None;
+        }
         if changed {
             cx.notify();
         }
@@ -1512,7 +1563,10 @@ impl AgentBenchLauncher {
         let placeholder = launcher_placeholder(self.active_installation().as_ref());
         for state in self.pages.values() {
             if let Some(input) = &state.input {
-                let text = placeholder.clone();
+                let text = match &state.target {
+                    DraftTarget::Remote(draft) => draft.prompt.clone(),
+                    _ => placeholder.clone(),
+                };
                 input.update(cx, |i, cx| i.set_placeholder(text, cx));
             }
         }
@@ -1732,6 +1786,7 @@ impl AgentBenchLauncher {
         if crate::features::hosts::read_link(cx).is_none_or(|host| host.status.is_none()) {
             return;
         }
+        self.load_local_catalog(false, cx);
         self.check_active_models(ModelCheck::Startup, cx);
     }
 
@@ -1863,6 +1918,12 @@ impl AgentBenchLauncher {
                 .is_some_and(|root| w.can_create_for(root, ItemKind::Chat));
             (root, can_chat)
         };
+        if root
+            .as_deref()
+            .is_some_and(|r| !MachineId::from_tab_root(r).is_local())
+        {
+            return;
+        }
         self.keep_chat_ready(root, can_chat, window, cx);
     }
 
@@ -2098,6 +2159,7 @@ impl AgentBenchLauncher {
                     .and_then(|wb| wb.read(cx).tab_root(id).cloned())
             })
             .or_else(|| self.shown.root.clone());
+        let remote = self.is_remote_slot(slot, tab_root.as_deref());
         let target_cloud = self.slot_cloud_project(slot, tab_root.as_deref());
         let prompt = input.read(cx).current_text(cx);
         let has_attachments = if target_cloud.is_some() {
@@ -2106,6 +2168,10 @@ impl AgentBenchLauncher {
             self.has_attachments(slot)
         };
         if prompt.trim().is_empty() && !has_attachments {
+            return;
+        }
+        if remote {
+            self.submit_remote_draft(slot, window, cx);
             return;
         }
         let cloud_attachments = if target_cloud.is_some() {
@@ -2123,6 +2189,11 @@ impl AgentBenchLauncher {
             use crate::features::cloud::agent_compute::Readiness;
             let store = crate::features::cloud::global_computer_agents(cx);
             let readiness = store.read(cx).readiness(cloud_project, &choice.agent);
+            if let Readiness::Failed(reason) = &readiness {
+                self.set_launch_error(slot, reason.clone(), cx);
+                self.set_picker_open(slot, true, cx);
+                return;
+            }
             if matches!(readiness, Readiness::NeedsSignIn | Readiness::SigningIn) {
                 // Keep the text; send it once the CLI is signed in there. The
                 // send itself opens the sign-in, unless one is open already.
@@ -2164,8 +2235,23 @@ impl AgentBenchLauncher {
                 return;
             }
         }
-        let Some(installation) = self.active_installation() else {
-            return;
+        let local_choice = if target_cloud.is_none() {
+            let Some(installation) = self.active_installation() else {
+                self.set_picker_open(slot, true, cx);
+                return;
+            };
+            if self.local_choice_missing(&installation) {
+                self.set_launch_error(
+                    slot,
+                    crate::localization::t("hosts.agent.chooseAgain").into(),
+                    cx,
+                );
+                self.set_picker_open(slot, true, cx);
+                return;
+            }
+            Some(installation)
+        } else {
+            None
         };
         let group = tab
             .and_then(|id| {
@@ -2212,7 +2298,7 @@ impl AgentBenchLauncher {
                     });
                 }
             }
-        } else {
+        } else if let Some(installation) = local_choice {
             let runtime_id = agent_chat_runtime_id(&installation);
             let store_loaded = self
                 .preferences
@@ -2235,7 +2321,7 @@ impl AgentBenchLauncher {
     /// Creates a hosted Cloud Agent chat tab on `project_id` with an initial
     /// prompt and/or multimodal image attachments already submitted.
     #[allow(clippy::too_many_arguments)]
-    fn launch_hosted_with_prompt(
+    pub(in crate::app) fn launch_hosted_with_prompt(
         &mut self,
         project_id: &str,
         group: Id,
@@ -2245,41 +2331,34 @@ impl AgentBenchLauncher {
         shared: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let Some(workbench) = self.workbench.upgrade() else {
-            return;
+            return false;
         };
         let is_global = workbench.read(cx).is_global_tabs();
         let tab_root = if is_global {
             MachineId::cloud_tab_root(project_id)
         } else {
-            let Some(root) = self
-                .pool
-                .isolated_root_for(project_id)
+            let Some(root) = self.pool.isolated_root_for(project_id)
                 .or_else(|| workbench.read(cx).root().cloned())
             else {
-                return;
+                return false;
             };
             root
         };
-        let can_chat = {
+        {
             let w = workbench.read(cx);
-            if let Some(tab) = tab
-                && !is_global
-                && !w.launcher_available(&tab_root, tab)
+            if !w.can_create_for(&tab_root, ItemKind::Chat)
+                || (!is_global && tab.is_some_and(|id| !w.launcher_available(&tab_root, id)))
             {
-                return;
+                return false;
             }
-            w.can_create_for(&tab_root, ItemKind::Chat)
-        };
-        if !can_chat {
-            return;
         }
         let slot = LauncherSlot::of(group, tab);
         self.clear_launch_error(slot);
         let Some(id) = tab.or_else(|| workbench.update(cx, |w, cx| w.new_launcher_tab(group, cx)))
         else {
-            return;
+            return false;
         };
         if is_global {
             workbench.update(cx, |w, cx| {
@@ -2305,9 +2384,12 @@ impl AgentBenchLauncher {
             }
             Err(error) => {
                 self.set_launch_error(LauncherSlot::Tab(id), error, cx);
+                cx.notify();
+                return false;
             }
         }
         cx.notify();
+        true
     }
 
     /// Opens a new chat of `choice` (one of the cloud computer's CLIs) on
@@ -2645,7 +2727,7 @@ impl AgentBenchLauncher {
         if self.is_cloud_target() {
             return vec![hosted_installation()];
         }
-        self.installations
+        self.local_installations()
             .iter()
             .filter(|i| i.bundled() || !self.hidden_agents.iter().any(|h| h == i.id))
             .cloned()
@@ -2744,7 +2826,7 @@ impl AgentBenchLauncher {
             else {
                 return;
             };
-            if MachineId::cloud_project_from_tab_root(&root).is_some() {
+            if !MachineId::from_tab_root(&root).is_local() {
                 return;
             }
             if let Some(tab) = tab
@@ -2871,6 +2953,9 @@ impl AgentBenchLauncher {
         };
         self.sync_local_roots(roots);
         let slot = LauncherSlot::of(group, tab);
+        if self.is_remote_slot(slot, Some(&root)) {
+            return;
+        }
         // Cloud: the hosted Agent only, no session lease of this machine.
         if let Some(project_id) = self.slot_cloud_project(slot, Some(&root)) {
             if !installation.as_ref().is_some_and(|i| i.chat) || !can_chat {
@@ -2929,57 +3014,28 @@ impl AgentBenchLauncher {
         cx.notify();
     }
 
-    /// A saved tab of `root` reopens: a Cloud Machine session via `MachinePool`
-    /// (by `thread` or saved receipts), a local Agent session
-    /// Opens a fresh or existing Remote Host (Other Computer) Agent chat tab
-    /// backed by Channel 1 (`LazyRemoteAgentSessionPort`).
-    pub(crate) fn open_remote_host_chat(
-        &mut self,
-        device_id: &str,
-        folder_id: &str,
-        session_id: Option<&str>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Result<Id, String> {
-        let Some(workbench) = self.workbench.upgrade() else {
-            return Err("Workbench is unavailable.".into());
-        };
-        let tab_root = MachineId::remote_tab_root(device_id, folder_id);
-        let Some((group, tab)) = workbench.update(cx, |w, cx| {
-            w.open_tab_for_project(tab_root.clone(), false, cx)
-        }) else {
-            return Err("Unable to open a tab for this remote session.".into());
-        };
-        let item =
-            self.remote_host_chat_for(device_id, folder_id, &tab_root, session_id, window, cx)?;
-        workbench.update(cx, |w, cx| w.place(group, Some(tab), item, cx));
-        cx.notify();
-        Ok(tab)
-    }
-
-    /// The SSH pool and the name of the other computer `device_id`.
+    /// Revalidate both identities and today's grant before opening history or a chat.
     fn remote_host(
         device_id: &str,
+        folder_id: &str,
         cx: &App,
-    ) -> Result<(Arc<crate::workspace::hosts::remote::Hosts>, String), String> {
-        let Some(hosts) = crate::features::hosts::read(cx).and_then(|c| c.hosts()) else {
-            return Err(crate::localization::t("hosts.folder.denied").to_string());
+    ) -> Result<(Arc<crate::workspace::hosts::remote::Hosts>, String, String), String> {
+        let denied = || crate::localization::t("hosts.folder.denied").to_string();
+        let catalog = crate::features::hosts::current(cx).ok_or_else(denied)?;
+        let (device, folder) = catalog
+            .remote_agent_for(device_id, Some(folder_id))
+            .ok_or_else(denied)?;
+        let hosts = catalog.hosts().ok_or_else(denied)?;
+        hosts
+            .bind_folder(device_id, folder_id)
+            .map_err(|_| denied())?;
+        let name = catalog.device_label(device);
+        let prompt = if folder.is_home {
+            crate::localization::tf("hosts.paths.askMachine", &[("machine", name.clone().into())])
+        } else {
+            crate::localization::tf("hosts.paths.askIn", &[("folder", device.path_label(folder).into())])
         };
-        let device_name = crate::features::hosts::read(cx)
-            .and_then(|c| {
-                c.devices()
-                    .iter()
-                    .find(|d| d.id.eq_ignore_ascii_case(device_id))
-                    .map(|d| d.name.clone())
-            })
-            .or_else(|| {
-                crate::features::hosts::read_status_feed(cx)
-                    .and_then(|f| f.device(device_id))
-                    .map(|d| d.name.clone())
-                    .filter(|n| !n.trim().is_empty())
-            })
-            .unwrap_or_else(|| crate::localization::t("hosts.settings.others").to_string());
-        Ok((hosts, device_name))
+        Ok((hosts, name, prompt))
     }
 
     /// The History of the other computer's folder `folder_id`.
@@ -2990,7 +3046,7 @@ impl AgentBenchLauncher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Entity<HistoryBrowser>, String> {
-        let (hosts, device_name) = Self::remote_host(device_id, cx)?;
+        let (hosts, device_name, _) = Self::remote_host(device_id, folder_id, cx)?;
         Ok(self
             .pool
             .remote_host_history(hosts, folder_id, &device_name, window, cx))
@@ -3005,23 +3061,22 @@ impl AgentBenchLauncher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Rc<dyn AgentBenchItem>, String> {
-        let (hosts, device_name) = Self::remote_host(device_id, cx)?;
-        let current_user =
-            crate::features::cloud::account::broker_and_binding(cx).map(|(_, b)| b.user);
-        let item = self.pool.remote_host_chat(
-            hosts,
-            folder_id,
-            &device_name,
-            tab_root,
-            session_id,
-            current_user,
-            window,
-            cx,
-        )?;
+        let (hosts, device_name, prompt) = Self::remote_host(device_id, folder_id, cx)?;
+        let start = machine_pool::RemoteChat::Restore {
+            port: crate::features::session_ports::LazyRemoteAgentSessionPort::new(
+                hosts,
+                folder_id.to_owned(),
+                device_name,
+            ),
+            session: session_id.map(str::to_owned),
+        };
+        let item = self
+            .pool
+            .remote_host_chat(start, prompt, tab_root, window, cx);
         Ok(Rc::new(item))
     }
 
-    /// (`restoreAgentChatWorkbenchItem`), or a new shell.
+    /// Restore a saved chat on its bound machine, or reopen a shell.
     fn reopen(
         &mut self,
         root: &std::path::Path,
@@ -3131,6 +3186,14 @@ pub(crate) fn compose(
 }
 
 impl AgentBenchHost for Entity<AgentBenchLauncher> {
+    fn pane_location(
+        &self,
+        tab: Id,
+        cx: &App,
+    ) -> Option<crate::features::agent_bench::PaneLocation> {
+        self.read(cx).location_for_tab(tab, cx)
+    }
+
     fn composing(&self, window: &mut Window, cx: &mut App) -> bool {
         let focused = self.read(cx).pages.values()
             .filter_map(|page| page.input.as_ref())
@@ -3160,8 +3223,8 @@ impl AgentBenchHost for Entity<AgentBenchLauncher> {
     ) -> Option<AnyElement> {
         self.read(cx).render_pending_card(self.clone(), pending, cx)
     }
-    fn draft_icon_key(&self, cx: &App) -> Option<String> {
-        self.read(cx).draft_icon_key()
+    fn draft_icon_key(&self, tab: Id, cx: &App) -> Option<String> {
+        self.read(cx).draft_icon_key(Some(tab))
     }
     fn launcher_mark(&self, tab: Id, color: Rgba, cx: &App) -> Option<AnyElement> {
         self.read(cx).history.contains_key(&tab).then(|| {

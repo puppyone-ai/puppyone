@@ -148,5 +148,5 @@ pub fn write_automatic_download(data: &Path, enabled: bool) -> io::Result<()> {
 }
 
 #[cfg(test)]
-#[path = "preferences/tests.rs"]
+#[path = "../../../../../tests/regression/release/integration/po_platform/updates/preferences/tests.rs"]
 mod integration_tests;

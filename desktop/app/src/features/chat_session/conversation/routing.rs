@@ -109,7 +109,10 @@ impl UnifiedChatConversation {
             self.session.set_controls(None, Some(effort.clone()), None);
             self.setup.sent_route.1 = Some(effort);
         }
-        if state.initialized
+        // Creative drafts remember explicit choices, not defaults observed
+        // while a different Agent's models or saved session are loading.
+        if !self.creative
+            && state.initialized
             && state.selected_runtime_id.is_some()
             && state.selected_runtime_id == preferred_runtime
             && pending.ready()
@@ -197,6 +200,9 @@ impl UnifiedChatConversation {
                 }
             }
         };
+        // A controller wake can beat the enclosing window's preference
+        // subscription. Never reapply the old model over the person's pick.
+        self.setup.routing.preferred_route = route.clone();
         cx.emit(UnifiedChatEvent::PreferredRoute(
             AgentRoutePatch::replacing(&route),
         ));

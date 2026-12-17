@@ -1,5 +1,6 @@
 //! The History toolbar: Back, the title, search and the source details.
 use super::*;
+use crate::theme::visuals;
 
 impl HistoryBrowser {
     fn toolbar_button(
@@ -18,7 +19,7 @@ impl HistoryBrowser {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(6.))
+            .rounded(px(visuals::corners().button))
             .border_1()
             .border_color(theme::alpha(a.text, 0.))
             .text_color(a.text_subtle)
@@ -51,10 +52,17 @@ impl HistoryBrowser {
             .h(px(TOOLBAR))
             .flex_shrink_0()
             .w_full()
-            .px(px(12.))
+            .map(|d| {
+                self.layout
+                    .root
+                    .find(Slot::HistoryToolbar)
+                    .expect("validated session toolbar")
+                    .paint
+                    .apply(d, false)
+            })
             .flex()
             .items_center()
-            .gap(px(6.))
+            .gap(px(visuals::spacing().inline))
             .child(back);
         if permission {
             return bar;
@@ -74,12 +82,12 @@ impl HistoryBrowser {
                         .debug_selector(|| "history-search".into())
                         .w_full()
                         .h(px(BUTTON))
-                        .pl(px(6.))
-                        .pr(px(6.))
+                        .pl(px(visuals::spacing().inline))
+                        .pr(px(visuals::spacing().inline))
                         .flex()
                         .items_center()
-                        .gap(px(6.))
-                        .rounded(px(6.))
+                        .gap(px(visuals::spacing().inline))
+                        .rounded(px(visuals::corners().button))
                         .border_1()
                         .border_color(if focused {
                             a.launcher_focus_border

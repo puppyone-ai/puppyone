@@ -107,7 +107,8 @@ fun ComputerScreen(store: Store, cid: String) {
     var look by remember { mutableStateOf(false) }
     var restart by remember { mutableStateOf(false) }
     var delete by remember { mutableStateOf(false) }
-    val tab = store.computerTab[cid] ?: ComputerTab.FILES
+    val tabs = ComputerTab.entries.filter { it != ComputerTab.SETTINGS || store.capabilities.computerAdmin }
+    val tab = store.computerTab[cid]?.takeIf { it in tabs } ?: ComputerTab.FILES
     Scaffold(topBar = {
         BackBar(store, title = {
             Column {
@@ -126,22 +127,22 @@ fun ComputerScreen(store: Store, cid: String) {
                 IconButton({ menu = true }) { Sym(R.drawable.ms_more_vert) }
                 DropdownMenu(menu, { menu = false }) {
                     DropdownMenuItem({ Text("New chat here") }, { menu = false; store.push(Route.NewChatR(cid)) }, leadingIcon = { Sym(R.drawable.ms_edit_square) })
-                    if (store.isSample) DropdownMenuItem({ Text("Open terminal") }, { menu = false; store.push(Route.TerminalR(cid, null)) },
+                    if (store.capabilities.terminal) DropdownMenuItem({ Text("Open terminal") }, { menu = false; store.push(Route.TerminalR(cid, null)) },
                         leadingIcon = { Sym(R.drawable.ms_terminal) }, enabled = c.status.isUp)
-                    if (c.isCloud && store.isSample) {
+                    if (c.isCloud && store.capabilities.computerAdmin) {
                         if (c.status == Status.ASLEEP) DropdownMenuItem({ Text("Wake") }, { menu = false; store.wake(cid) }, leadingIcon = { Sym(R.drawable.ms_power_settings_new) })
                         else DropdownMenuItem({ Text("Sleep") }, { menu = false; store.sleep(cid) }, leadingIcon = { Sym(R.drawable.ms_bedtime) }, enabled = c.status.isUp)
                     }
-                    HorizontalDivider()
-                    DropdownMenuItem({ Text("Rename") }, { menu = false; renaming = true }, leadingIcon = { Sym(R.drawable.ms_drive_file_rename_outline) })
-                    DropdownMenuItem({ Text("Change look") }, { menu = false; look = true }, leadingIcon = { Sym(R.drawable.ms_palette) })
+                    if (store.capabilities.computerAdmin) HorizontalDivider()
+                    if (store.capabilities.computerAdmin) DropdownMenuItem({ Text("Rename") }, { menu = false; renaming = true }, leadingIcon = { Sym(R.drawable.ms_drive_file_rename_outline) })
+                    if (store.capabilities.computerAdmin) DropdownMenuItem({ Text("Change look") }, { menu = false; look = true }, leadingIcon = { Sym(R.drawable.ms_palette) })
                 }
             }
         }
     }) { pad ->
         Column(Modifier.padding(top = pad.calculateTopPadding()).fillMaxSize()) {
-            PrimaryTabRow(tab.ordinal) {
-                ComputerTab.entries.forEach { t ->
+            PrimaryTabRow(tabs.indexOf(tab)) {
+                tabs.forEach { t ->
                     Tab(tab == t, { store.computerTab[cid] = t }, text = { Text(if (t == ComputerTab.HISTORY && !c.isCloud) "Changes" else t.label) })
                 }
             }
@@ -347,10 +348,10 @@ private fun ScreenTab(store: Store, c: Computer) {
             "Phones see the screens of cloud computers. Publish a folder to the Cloud to watch Agents work from here.") {
             Button({ publish = true }) { Sym(R.drawable.ms_cloud_upload, 18.dp, tint = MaterialTheme.colorScheme.onPrimary); Text("Publish to Cloud", Modifier.padding(start = 8.dp)) }
         }
-        c.status == Status.ASLEEP -> Empty(R.drawable.ms_bedtime, "${c.name} is asleep", "It wakes in a few seconds.") {
+        store.capabilities.computerAdmin && c.status == Status.ASLEEP -> Empty(R.drawable.ms_bedtime, "${c.name} is asleep", "It wakes in a few seconds.") {
             Button({ store.wake(c.id) }) { Text("Wake") }
         }
-        !c.status.isUp -> Column(Modifier.fillMaxWidth().padding(48.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        store.isSample && !c.status.isUp -> Column(Modifier.fillMaxWidth().padding(48.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Spinner(28.dp); Text(c.status.label, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         else -> {

@@ -145,5 +145,5 @@ pub fn block_all_signals() {
 }
 
 #[cfg(test)]
-#[path = "signals_tests.rs"]
+#[path = "../../../../../tests/regression/platform/integration/po_platform/process/signals_tests.rs"]
 mod integration_tests;

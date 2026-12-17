@@ -18,7 +18,7 @@ pub fn view() -> Widget {
         .child(code_block().rounded(px(14.)).bg(if dark {
             rgba(0xffffff0f)
         } else {
-            rgb(0xf3f0ff).into()
+            rgb(0xf3f0ff)
         }))
         .child(table().rounded(px(14.)))
 }

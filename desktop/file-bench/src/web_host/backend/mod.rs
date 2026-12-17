@@ -2,13 +2,13 @@
 //!
 //! All OS-specific WebView bindings (`wry`, `objc2`, WebView2, WKWebView) live
 //! inside this directory so `src/web_host/mod.rs` remains 100% OS-agnostic.
+#[cfg(all(test, any(target_os = "macos", target_os = "windows")))]
+#[path = "../../../../../tests/regression/editor/integration/po_file_bench/web_host/protocol_tests.rs"]
+mod integration_tests;
 #[cfg(target_os = "macos")]
 pub(super) mod macos;
 #[cfg(target_os = "macos")]
 pub(super) mod macos_stream;
-#[cfg(all(test, any(target_os = "macos", target_os = "windows")))]
-#[path = "../protocol_tests.rs"]
-mod integration_tests;
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 mod unsupported;
 #[cfg(target_os = "windows")]
@@ -257,6 +257,11 @@ pub(super) fn allow_navigation(
 ) -> bool {
     use crate::platform::webview::{is_entry_navigation_url, is_protocol_url};
     if live_browser {
+        if locked {
+            return url == "about:blank"
+                || url == "about:srcdoc"
+                || (url.starts_with("https://") && frames.as_ref().is_some_and(|f| f.allows(url)));
+        }
         return url.starts_with("https://")
             || url.starts_with("http://")
             || url == "about:blank"
@@ -281,15 +286,5 @@ pub(super) fn allow_navigation(
 }
 
 #[cfg(all(test, any(target_os = "macos", target_os = "windows")))]
-mod unit_tests {
-    use super::allow_navigation;
-
-    #[test]
-    fn locked_host_allows_about_srcdoc_and_blocks_external_or_file_navigation() {
-        assert!(allow_navigation("about:blank", true, false, &None));
-        assert!(allow_navigation("about:srcdoc", true, false, &None));
-        assert!(!allow_navigation("https://evil.example/", true, false, &None));
-        assert!(!allow_navigation("http://127.0.0.1:8080/", true, false, &None));
-        assert!(!allow_navigation("file:///etc/passwd", true, false, &None));
-    }
-}
+#[path = "../../../../../tests/regression/editor/unit/po_file_bench/web_host/backend/mod.rs"]
+mod unit_tests;

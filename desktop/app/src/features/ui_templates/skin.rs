@@ -1,15 +1,13 @@
 //! A window chooses a skin independently of the user's installed panel catalog.
 use super::{Artwork, TemplateStore};
 use gpui::{prelude::*, *};
-use po_ui_templates::{
-    bundle::Bundle,
-    surface::{Layout, Node, Region, Slot},
-};
+use po_ui_templates::surface::{Layout, Node, Region, Slot};
 use std::{
     collections::BTreeMap,
     sync::{Arc, LazyLock},
 };
 
+#[cfg(test)]
 #[derive(Debug, PartialEq)]
 pub(crate) struct Program {
     pub digest: String,
@@ -17,6 +15,11 @@ pub(crate) struct Program {
 }
 #[derive(Debug, Default, PartialEq, Clone)]
 pub struct Skin {
+    pub(crate) visuals: po_theme::visuals::ResolvedVisuals,
+    pub(crate) native: Option<super::native::Functions>,
+    pub(crate) regions: super::native::RegionViews,
+    pub(crate) dark: bool,
+    #[cfg(test)]
     pub(crate) program: Option<Arc<Program>>,
     pub(crate) scene: Option<Arc<po_ui_templates::ui::Scene>>,
     pub(crate) activity: Option<Arc<po_ui_templates::ui::ActivityLayouts>>,
@@ -48,24 +51,156 @@ pub fn official_preview(dark: bool) -> Option<Arc<gpui::RenderImage>> {
     if dark { DARK.clone() } else { LIGHT.clone() }
 }
 pub fn official() -> Arc<Skin> {
-    static DEFAULT: LazyLock<Arc<Skin>> = LazyLock::new(|| {
-        let b = Bundle::parse(
-            include_bytes!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../../assets/ui-templates/official/workbench.json"
-            )),
-            "official",
-        )
-        .expect("embedded official layouts");
+    reference(false)
+}
+
+pub(super) fn reference(dark: bool) -> Arc<Skin> {
+    fn from_source(dark: bool) -> Arc<Skin> {
+        let b = super::native::default_bundle_for(dark).expect("compiled Default");
         Arc::new(Skin {
+            visuals: po_theme::visuals::ResolvedVisuals::for_mode(dark),
+            dark,
             layouts: b.templates,
             activity: b.activity.map(Arc::new),
             ..Default::default()
         })
-    });
-    DEFAULT.clone()
+    }
+    static LIGHT: LazyLock<Arc<Skin>> = LazyLock::new(|| from_source(false));
+    static DARK: LazyLock<Arc<Skin>> = LazyLock::new(|| from_source(true));
+    if dark { DARK.clone() } else { LIGHT.clone() }
 }
+
+#[derive(Clone, Copy)]
+pub(crate) struct TileMetrics {
+    pub edge: f32,
+    pub mark: f32,
+    pub left: f32,
+}
+
+pub(crate) struct PaneHeaderStyle {
+    pub header_height: f32,
+    pub header_leading: f32,
+    pub header_trailing: f32,
+    pub header_title_gap: f32,
+    pub header_mark: f32,
+    pub header_secondary: bool,
+    pub location: po_theme::visuals::Location,
+}
+
+pub(crate) struct CardColors {
+    pub title: Rgba,
+    pub selected_title: Option<Rgba>,
+    pub selected_bg: Option<Rgba>,
+    pub hover: Option<Rgba>,
+}
+
 impl Skin {
+    pub(crate) fn resolve_pane_header(&self) -> PaneHeaderStyle {
+        let c = self.visuals.components;
+        PaneHeaderStyle {
+            header_height: c.pane_header.height,
+            header_leading: c.pane_header.leading,
+            header_trailing: c.pane_header.trailing,
+            header_mark: c.pane_header.mark,
+            header_title_gap: c.pane_header.title_gap,
+            header_secondary: c.pane_header.secondary,
+            location: c.pane_header.location,
+        }
+    }
+
+    pub(crate) fn resolve_path_heading(&self) -> po_theme::visuals::PathHeading {
+        self.visuals.components.path_heading
+    }
+
+    pub(crate) fn resolve_computer_tile(&self) -> TileMetrics {
+        let root = self.root(Region::ComputerTile);
+        let v = &self.visuals;
+        let edge = root
+            .paint
+            .width_px()
+            .map_or(v.components.computer_tile.size, f32::from);
+        let mark = root
+            .find(Slot::ComputerIcon)
+            .and_then(|n| n.paint.width_px())
+            .map_or(v.components.computer_tile.mark, f32::from);
+        TileMetrics {
+            edge,
+            mark,
+            left: (v.components.computer_tile.center - edge / 2.).max(0.),
+        }
+    }
+
+    pub(super) fn validate_tile(&self) -> Result<(), String> {
+        let tile = self.resolve_computer_tile();
+        let p = &self.root(Region::ComputerTile).paint;
+        if tile.mark + f32::from(p.horizontal_inset().max(p.vertical_inset())) > tile.edge
+            || tile.edge > self.visuals.sidebar.rail_width
+        {
+            return Err("ComputerTile: icon and insets must fit the tile and the rail".into());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn resolve_chat_card(
+        &self,
+        t: &crate::theme::Theme,
+        lit: bool,
+        draft: bool,
+        unread: bool,
+    ) -> CardColors {
+        use po_ui_templates::surface::TitleColor;
+        let s = self.root(Region::ChatCard).states;
+        let selected_title = s.selected_text.filter(|_| lit).map(rgba);
+        let title = selected_title.unwrap_or_else(|| {
+            if draft {
+                t.ink_tertiary()
+            } else if lit || unread {
+                t.text
+            } else {
+                match s.title.unwrap_or(TitleColor::SidebarText) {
+                    TitleColor::SidebarText => t.sidebar_text,
+                    TitleColor::Text => t.text,
+                    TitleColor::Rgba(color) => crate::theme::template_color(color),
+                }
+            }
+        });
+        let selected_bg = s.selected.filter(|_| lit).map(rgba);
+        CardColors {
+            title,
+            selected_title,
+            selected_bg,
+            hover: s.hover.map(rgba).or(selected_bg),
+        }
+    }
+
+    pub(crate) fn has_live_view(&self) -> bool {
+        #[cfg(test)]
+        if self.program.is_some() {
+            return true;
+        }
+        self.native.is_some()
+    }
+
+    /// Install one replacement against the reference, never against the last
+    /// theme worn in this window. Validate the final insets before publishing.
+    #[cfg(test)]
+    pub(crate) fn set_layout(&mut self, region: Region, layout: Layout) -> Result<(), String> {
+        self.set_layout_from(&official(), region, layout)
+    }
+
+    pub(super) fn set_layout_from(
+        &mut self,
+        reference: &Skin,
+        region: Region,
+        mut layout: Layout,
+    ) -> Result<(), String> {
+        if let Some(base) = reference.layouts.get(&region) {
+            layout.inherit(base, region)?;
+        }
+        self.layouts.insert(region, layout);
+        Ok(())
+    }
+
     pub fn layout(&self, r: Region) -> &Layout {
         &self.layouts[&r]
     }
@@ -73,10 +208,25 @@ impl Skin {
         &self.layout(r).root
     }
 
+    fn page_view(
+        &self,
+        region: Region,
+    ) -> Option<po_ui_templates::native::RenderRegion<po_ui_templates::native::PageUi>> {
+        match region {
+            Region::Git => self.regions.git,
+            Region::History => self.regions.history,
+            Region::HostTools => self.regions.host_tools,
+            Region::Browser => self.regions.browser,
+            Region::Screen => self.regions.screen,
+            Region::Preview => self.regions.preview,
+            _ => None,
+        }
+    }
+
     /// More specialized native layouts can opt into their existing grouped view.
     pub fn custom(&self, region: Region) -> Option<&Node> {
         let root = self.root(region);
-        root.find(Slot::NativeBody).is_none().then_some(root)
+        (self.page_view(region).is_some() || root.find(Slot::NativeBody).is_none()).then_some(root)
     }
     pub fn page(
         &self,
@@ -84,6 +234,20 @@ impl Skin {
         elements: impl IntoIterator<Item = (Slot, AnyElement)>,
     ) -> Div {
         let root = self.root(region);
+        if let Some(render) = self.page_view(region) {
+            let mut ui = po_ui_templates::native::PageUi::new(region, self.dark, elements);
+            return div()
+                .relative()
+                .size_full()
+                .flex()
+                .flex_col()
+                .min_w_0()
+                .min_h_0()
+                .overflow_hidden()
+                .children(self.page_background(region))
+                .child(render(&mut ui))
+                .children(ui.remaining());
+        }
         let frame = div()
             .relative()
             .flex()
@@ -92,7 +256,7 @@ impl Skin {
             .min_h_0()
             .overflow_hidden()
             .when(root.slot == Slot::Column, |d| d.flex_col())
-            .gap(px(root.gap as f32));
+            .gap(px(root.gap_px() as f32));
         root.paint
             .without_background()
             .apply(frame, false)
@@ -213,19 +377,14 @@ impl Skin {
         self.turn_layout()?.find(&slot).map(|n| &n.style)
     }
     pub(crate) fn composer_width(&self) -> f32 {
-        self.chat_layout().map_or_else(
-            || match self.layout(Region::Layout).metrics.composer_width {
-                Some(0) => 8192.,
-                Some(w) => w as f32,
-                None => self.width(),
-            },
-            |scene| {
-                scene
-                    .find(&po_ui_templates::ui::Kind::Composer)
-                    .and_then(|c| c.style.max_w.or(c.style.w))
-                    .unwrap_or(8192.)
-            },
-        )
+        if let Some(width) = self.composer_style().and_then(|s| s.max_w.or(s.w)) {
+            return width;
+        }
+        match self.layout(Region::Layout).metrics.composer_width {
+            Some(0) => 8192.,
+            Some(w) => w as f32,
+            None => self.width(),
+        }
     }
     pub(crate) fn turn_layout(&self) -> Option<&po_ui_templates::ui::View> {
         let turn = &self.scene.as_ref()?.turn;
@@ -238,13 +397,21 @@ impl Skin {
         if let Some(w) = self.stream_style().and_then(|s| s.max_w) {
             return w.clamp(160., 8192.);
         }
-        self.layout(Region::Layout).metrics.width.unwrap_or(680) as f32
+        self.layout(Region::Layout)
+            .metrics
+            .width
+            .or_else(|| official().layout(Region::Layout).metrics.width)
+            .unwrap_or(160) as f32
     }
     pub fn gutter(&self) -> f32 {
         if let Some(px) = self.stream_style().and_then(|s| s.gutter) {
             return px;
         }
-        self.layout(Region::Layout).metrics.gutter.unwrap_or(24) as f32
+        self.layout(Region::Layout)
+            .metrics
+            .gutter
+            .or_else(|| official().layout(Region::Layout).metrics.gutter)
+            .unwrap_or_default() as f32
     }
     pub fn has_background(&self, r: Region) -> bool {
         let n = self.root(r);
@@ -370,7 +537,7 @@ impl TemplateStore {
             .and_then(|id| self.catalog.bundles.get(id))
             .filter(|b| b.themed)
             .map(|b| b.appearance(self.dark).clone())
-            .unwrap_or_else(official)
+            .unwrap_or_else(|| reference(self.dark))
     }
     pub fn panels(&self) -> Vec<(String, String)> {
         self.catalog
@@ -386,14 +553,15 @@ impl TemplateStore {
 }
 #[derive(Clone, PartialEq)]
 pub(super) struct Installed {
-    pub manifest: blake3::Hash,
+    #[cfg(test)]
+    pub manifest: Option<blake3::Hash>,
     pub family: Option<po_theme::Family>,
     pub themed: bool,
     pub skin: Arc<Skin>,
     pub dark: Option<(super::Views, Arc<Skin>)>,
 }
 impl Installed {
-    fn appearance(&self, dark: bool) -> &Arc<Skin> {
+    pub(super) fn appearance(&self, dark: bool) -> &Arc<Skin> {
         if dark && let Some((_, skin)) = &self.dark {
             skin
         } else {

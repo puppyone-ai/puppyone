@@ -5,7 +5,7 @@
 //! - Windows: `%LOCALAPPDATA%\PuppyOne GPUI` (Electron user data in `%APPDATA%`)
 //! - Linux: `$XDG_DATA_HOME/puppyone-gpui` / `$XDG_CONFIG_HOME/puppyone-gpui` / `$XDG_CACHE_HOME/puppyone-gpui`
 //!
-//! `PUPPYONE_RUST_DATA_DIR` always overrides [`data_dir`] (isolating tests and captures).
+//! `PUPPYONE_RUST_DATA_DIR` overrides the UI profile. Test runners also isolate the Host.
 use super::build_identity::Channel;
 use std::path::{Component, MAIN_SEPARATOR_STR, Path, PathBuf};
 
@@ -50,6 +50,192 @@ pub fn data_dir() -> PathBuf {
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(imp::data_dir)
+}
+
+/// Disposable clients and mobile builds do not offer the OS user's home.
+pub fn isolated_host() -> bool {
+    cfg!(any(test, target_os = "android", target_os = "ios"))
+        || std::env::var_os("PUPPYONE_ISOLATED_HOST").as_deref() == Some(std::ffi::OsStr::new("1"))
+        || ["PUPPYONE_LAB", "PUPPYONE_SCREENSHOT"]
+            .iter()
+            .any(|key| std::env::var_os(key).is_some())
+}
+
+/// The personal Host keeps the original OS user root across UI channels.
+/// A UI profile can move without moving the engine, its IPC, keys or grants.
+/// Explicit Host roots are for separate installations and disposable fixtures.
+pub fn host_data_dir() -> PathBuf {
+    if isolated_host() {
+        return isolated_host_root(data_dir(), &imp::data_dir());
+    }
+    if let Some(root) = explicit_host_root() {
+        return root;
+    }
+    // All clients, the daemon and the status signer must choose the same
+    // socket, lock, keys, pause state and grants. Never split or copy them.
+    static PERSONAL: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    PERSONAL
+        .get_or_init(|| personal_host_root(imp::data_dir()))
+        .clone()
+}
+
+// An isolated run without a UI override must never acquire the personal
+// engine lock, read personal grants or announce the user's normal profile.
+fn isolated_host_root(ui: PathBuf, personal: &Path) -> PathBuf {
+    if ui == personal || previous_profile(personal).as_ref() == Some(&ui) {
+        return ui.join("isolated-host");
+    }
+    ui
+}
+
+/// Only the OS user's built-in personal profile announces itself on sign-in.
+/// Explicit second installations and fixtures can still share by user action.
+pub fn automatic_host_presence() -> bool {
+    !isolated_host() && explicit_host_root().is_none()
+}
+
+fn explicit_host_root() -> Option<PathBuf> {
+    std::env::var_os("PUPPYONE_HOST_DATA_DIR")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+}
+
+/// Only the former built-in profile is eligible. A UI override may point
+/// at a fixture, a different installation or an untrusted directory.
+fn previous_profile(root: &Path) -> Option<PathBuf> {
+    let previous = root.with_file_name(if cfg!(target_os = "linux") {
+        "puppyone-gpui-qubits"
+    } else {
+        "PuppyOne GPUI Qubits"
+    });
+    let service = previous.join("host-service");
+    for path in [&previous, &service] {
+        let meta = std::fs::symlink_metadata(path).ok()?;
+        if !meta.is_dir() || super::fs::is_redirect(&meta) {
+            return None;
+        }
+    }
+    let file = std::fs::symlink_metadata(service.join("host-device-identity.json")).ok()?;
+    (file.is_file() && !super::fs::is_redirect(&file)).then_some(previous)
+}
+
+/// One opaque installation identity per OS user, independent of Cloud logins,
+/// UI channels and device keys. Only a verified recovery can change the choice
+/// between the two built-in Host roots. Never accept a path from the file.
+#[derive(serde::Deserialize, serde::Serialize)]
+struct PersonalMachine {
+    id: uuid::Uuid,
+    #[serde(default)]
+    previous: bool,
+}
+
+/// The legacy built-in root and its replacement share a logical profile.
+/// The same owner lock must cover both sides of an explicit recovery.
+pub fn host_identity_root(root: &Path) -> PathBuf {
+    let default = imp::data_dir();
+    if !isolated_host()
+        && explicit_host_root().is_none()
+        && (root == default || previous_profile(&default).as_deref() == Some(root))
+    {
+        default
+    } else {
+        root.to_owned()
+    }
+}
+
+fn read_machine(root: &Path) -> std::io::Result<PersonalMachine> {
+    let path = root.join("host-machine.json");
+    let meta = std::fs::symlink_metadata(&path)?;
+    if !meta.is_file() || meta.len() > 256 || super::fs::is_redirect(&meta) {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    let machine: PersonalMachine = serde_json::from_slice(&std::fs::read(path)?)?;
+    if machine.id.is_nil() {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    Ok(machine)
+}
+
+fn machine_record(root: &Path, select_previous: Option<uuid::Uuid>) -> std::io::Result<uuid::Uuid> {
+    use std::io::{ErrorKind, Write};
+    super::fs::create_private_dir_all(root)?;
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(root.join("host-machine.lock"))?;
+    lock.lock()?;
+    let machine = match read_machine(root) {
+        Ok(m) if select_previous.is_none() => return Ok(m.id),
+        Ok(mut m) if select_previous == Some(m.id) && previous_profile(root).is_some() => {
+            m.previous = true;
+            m
+        }
+        Ok(_) => return Err(ErrorKind::InvalidInput.into()),
+        Err(e) if e.kind() == ErrorKind::NotFound && select_previous.is_none() => PersonalMachine {
+            id: uuid::Uuid::new_v4(),
+            previous: false,
+        },
+        Err(e) => return Err(e),
+    };
+    let tmp = root.join(format!(".host-machine-{}.tmp", uuid::Uuid::new_v4()));
+    let mut file = super::fs::open_private_create_new(&tmp)?;
+    let result = (|| {
+        file.write_all(&serde_json::to_vec(&machine)?)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&tmp, root.join("host-machine.json"))?;
+        Ok(machine.id)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(tmp);
+    }
+    result
+}
+
+/// Local IPC identity only. It never signs requests or leaves the computer.
+pub fn local_machine_id(host_root: &Path) -> std::io::Result<uuid::Uuid> {
+    machine_record(&host_identity_root(host_root), None)
+}
+
+/// Check the authenticated IPC peer against the selected profile. This
+/// read-only path never creates or repairs an identity on the client's behalf.
+pub fn verify_host_machine(root: &Path, id: uuid::Uuid) -> bool {
+    read_machine(&host_identity_root(root)).is_ok_and(|machine| machine.id == id)
+}
+
+/// A completed, owner-confirmed recovery takes effect on next launch so the
+/// engine, socket, grants and caller signer all move at the same boundary.
+pub fn select_previous_host(current: &Path, id: uuid::Uuid) -> std::io::Result<()> {
+    previous_host_profile(current).ok_or(std::io::ErrorKind::NotFound)?;
+    machine_record(current, Some(id)).map(|_| ())
+}
+
+fn personal_host_root(root: PathBuf) -> PathBuf {
+    if let Ok(machine) = read_machine(&root)
+        && machine.previous
+        && let Some(previous) = previous_profile(&root)
+    {
+        return previous;
+    }
+    // Without explicit recovery, existing state (including a pause or revocation)
+    // always wins. Never fall back on a permissions or I/O error.
+    if matches!(std::fs::symlink_metadata(root.join("host-service")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+        && let Some(previous) = previous_profile(&root)
+    {
+        return previous;
+    }
+    root
+}
+
+/// Read-only evidence for an earlier registration on the same desktop.
+pub fn previous_host_profile(current: &Path) -> Option<PathBuf> {
+    if isolated_host() || explicit_host_root().is_some() || current != imp::data_dir() {
+        return None;
+    }
+    previous_profile(current)
 }
 
 /// Per-user configuration directory.
@@ -498,5 +684,5 @@ pub mod flavor {
 }
 
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../tests/regression/platform/integration/po_platform/paths/tests.rs"]
 mod integration_tests;

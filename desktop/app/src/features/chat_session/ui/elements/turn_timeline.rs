@@ -2,16 +2,14 @@
 //! breakdown table (`timeline-v2.html`), with Left-Sidebar-grade silky
 //! disclosure motion, unified corner radii, and exact column alignment.
 use super::super::theme::{AgentTheme, TurnTimelinePalette};
-use super::{
-    CARD_RADIUS, DisclosureFrame, MeasuredHeight, ROW_PADDING, ROW_RADIUS, STEP_OUTER_MARGIN,
-    TOOL_ICON, disclosure_reveal,
-};
+use super::{DisclosureFrame, MeasuredHeight, disclosure_reveal};
 use crate::features::chat_session::domain::turn_timeline::{
     LaneSummary, TimelineLane, TimelineSegment, TurnTimelineModel, format_axis_tick,
     format_timeline_duration,
 };
 use crate::localization::t;
 use crate::theme;
+use crate::theme::visuals;
 use crate::ui::components::{Icon, tooltip};
 use gpui::{prelude::*, *};
 use gpui_kit::base::{h_flex, v_flex};
@@ -21,15 +19,6 @@ use std::f32::consts::FRAC_PI_2;
 use std::rc::Rc;
 
 type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
-
-const RIBBON_WIDTH: f32 = 120.;
-const RIBBON_HEIGHT: f32 = 6.;
-const RIBBON_GAP: f32 = 2.;
-const LABEL_COL_WIDTH: f32 = 128.;
-const LANE_ROW_HEIGHT: f32 = 24.;
-const TRACK_HEIGHT: f32 = 10.;
-const CARD_HORIZONTAL_MARGIN: f32 = STEP_OUTER_MARGIN + ROW_PADDING; // 10px = CONTENT_INSET
-const CARD_INNER_PAD_X: f32 = 12.;
 
 /// Prefix for per-lane live reveal keys inside [`crate::ui::disclosure::DisclosureTracker`].
 pub const TIMELINE_LIVE_LANE_KEY_PREFIX: &str = "live-lane";
@@ -55,23 +44,23 @@ pub struct TurnTimelineProps<'a> {
     pub on_toggle_table: Handler,
 }
 
-/// Renders one turn's top summary line (`Worked for 12.4 s` / `Working for 7 s`,
-/// a 120×6px color ribbon and a hover-revealed chevron) and, when expanded or
-/// smoothly retracting, its dynamic swimlane chart or tabular breakdown.
+/// Renders one turn's top summary line (`Thinking •••` / `Working · 6s •••`
+/// while live, settling to `Worked for 12s` on the exact same left edge) and,
+/// when expanded or smoothly retracting, its summary ribbon and dynamic
+/// swimlane chart or tabular breakdown.
 pub fn turn_timeline_row(props: TurnTimelineProps<'_>, a: &AgentTheme) -> AnyElement {
-    let tl = &a.timeline;
     let row_id = props.row_id;
     let on_toggle = props.on_toggle_expand.clone();
     let selector = props.selector;
     let hover_bg = a.row_hover;
     let text_hover = a.text_muted;
 
-    let head_icon: Option<AnyElement> = props.model.live.then(|| {
-        Icon::new("loader-circle")
-            .with_size(px(12.))
-            .stroke(1.9)
+    let live_dots: Option<AnyElement> = props.model.live.then(|| {
+        crate::ui::loading::LoadingMark::new(SharedString::from(format!("turn-live-dots:{row_id}")))
+            .size(crate::ui::loading::LoaderSize::Xs)
+            .bounce()
             .color(a.text_meta)
-            .spinning(SharedString::from(format!("turn-live-spin:{row_id}")))
+            .silent()
             .into_any_element()
     });
 
@@ -81,26 +70,25 @@ pub fn turn_timeline_row(props: TurnTimelineProps<'_>, a: &AgentTheme) -> AnyEle
         use po_ui_templates::ui::{ActivityPart, Kind};
         crate::features::ui_templates::draw_scene(view, None, |slot| match slot {
             Kind::ActivityPart(ActivityPart::Title) => Some(title(props.header_label.clone())),
-            Kind::ActivityPart(ActivityPart::Ribbon) => Some(render_ribbon(
-                props.model,
-                tl,
-                view.find(slot).map(|v| &v.style),
-            )),
+            // The header stays compact until the user opens the timeline,
+            // including when the inherited Default supplies a ribbon slot.
+            Kind::ActivityPart(ActivityPart::Ribbon) if props.expanded => {
+                Some(render_ribbon(
+                    props.model,
+                    &a.timeline,
+                    view.find(slot).map(|v| &v.style),
+                ))
+            }
             _ => None,
         })
     } else {
-        h_flex()
-            .gap(px(10.))
-            .min_w_0()
-            .child(title(props.header_label))
-            .child(render_ribbon(props.model, tl, None))
-            .into_any_element()
+        title(props.header_label)
     };
     let chevron_visible = props.expanded || props.disclosure.animating;
     let chevron_angle = props.disclosure.openness * FRAC_PI_2;
     let chevron = div()
-        .w(px(TOOL_ICON))
-        .h(px(TOOL_ICON))
+        .w(px(visuals::tools().icon))
+        .h(px(visuals::tools().icon))
         .flex_none()
         .flex()
         .items_center()
@@ -109,7 +97,7 @@ pub fn turn_timeline_row(props: TurnTimelineProps<'_>, a: &AgentTheme) -> AnyEle
         .group_hover(group.clone(), |s| s.opacity(1.))
         .child(
             Icon::new("chevron-right")
-                .with_size(px(TOOL_ICON))
+                .with_size(px(visuals::tools().icon))
                 .stroke(1.7)
                 .color(a.text_meta)
                 .when(chevron_angle > 0.001, |icon| icon.rotate(chevron_angle)),
@@ -121,29 +109,36 @@ pub fn turn_timeline_row(props: TurnTimelineProps<'_>, a: &AgentTheme) -> AnyEle
         .id(SharedString::from(format!("turn-timeline-head:{row_id}")))
         .group(group)
         .debug_selector(move || selector)
-        .mx(px(STEP_OUTER_MARGIN))
+        .mx(px(visuals::tools().outer_margin))
         .min_h(px(28.))
-        .px(px(ROW_PADDING))
-        .gap(px(10.))
+        .px(px(visuals::tools().row_padding))
+        .gap(px(visuals::spacing().control))
         .items_center()
-        .rounded(px(ROW_RADIUS))
+        .rounded(px(visuals::tools().row_radius))
         .text_size(px(theme::ty().right.code))
-        .line_height(px(18.))
+        .line_height(px(visuals::lines().body))
         .text_color(a.text_meta)
         .cursor(theme::navigation_cursor())
         .hover(move |s| s.bg(hover_bg).text_color(text_hover))
         .on_click(move |_, window, cx| on_toggle(window, cx))
-        .children(head_icon)
         .child(summary)
+        .children(live_dots)
         .child(div().flex_1().min_w_0())
         .child(chevron);
 
     let mut column = v_flex().w_full().min_w_0().child(header);
     if props.disclosure.visible(props.expanded) {
+        use po_ui_templates::ui::{ActivityPart, Kind};
+        // Keep the native ribbon inside the card unless the template already
+        // mounted it in the summary.
+        let header_has_ribbon = props
+            .layout
+            .is_some_and(|v| v.has(&Kind::ActivityPart(ActivityPart::Ribbon)));
         let card = render_expanded_card(
             row_id,
             props.model,
             props.table_mode,
+            !header_has_ribbon,
             props.lane_disclosures,
             props.on_toggle_table,
             a,
@@ -169,9 +164,13 @@ fn render_ribbon(
     tl: &TurnTimelinePalette,
     style: Option<&po_ui_templates::ui::Style>,
 ) -> AnyElement {
-    let width = style.and_then(|s| s.w).unwrap_or(RIBBON_WIDTH);
-    let height = style.and_then(|s| s.h).unwrap_or(RIBBON_HEIGHT);
-    let gap = style.map_or(RIBBON_GAP, |s| s.gap);
+    let width = style
+        .and_then(|s| s.w)
+        .unwrap_or(visuals::tools().ribbon_width);
+    let height = style
+        .and_then(|s| s.h)
+        .unwrap_or(visuals::tools().ribbon_height);
+    let gap = style.map_or(visuals::tools().ribbon_gap, |s| s.gap);
     let radius = style.map_or(1.5, |s| s.corners[0]);
     let ink = style.and_then(|s| s.ink).map(theme::template_color);
     let segment = |lane| {
@@ -190,10 +189,11 @@ fn render_ribbon(
     let run_count = model.ribbon.len() + usize::from(model.pending_ms > 0.);
     if run_count == 0 {
         return div()
+            .debug_selector(|| "agent-turn-timeline-ribbon".into())
             .w(px(width))
             .h(px(height))
             .flex_none()
-            .rounded(px(2.))
+            .rounded(px(visuals::corners().marker))
             .bg(tl.lane_track)
             .into_any_element();
     }
@@ -203,6 +203,7 @@ fn render_ribbon(
         (model.ribbon.iter().map(|r| r.duration_ms).sum::<f64>() + model.pending_ms).max(1.);
 
     let mut bar = h_flex()
+        .debug_selector(|| "agent-turn-timeline-ribbon".into())
         .w(px(width))
         .h(px(height))
         .flex_none()
@@ -239,6 +240,7 @@ fn render_expanded_card(
     row_id: &str,
     model: &TurnTimelineModel,
     table_mode: bool,
+    show_ribbon: bool,
     lane_disclosures: &HashMap<TimelineLane, (DisclosureFrame, MeasuredHeight)>,
     on_toggle_table: Handler,
     a: &AgentTheme,
@@ -263,14 +265,16 @@ fn render_expanded_card(
 
     let top_bar = h_flex()
         .w_full()
-        .mb(px(6.))
+        .mb(px(visuals::spacing().inline))
+        .gap(px(visuals::spacing().content))
         .items_center()
         .child(
             div()
-                .text_size(px(11.5))
+                .text_size(px(visuals::labels().note))
                 .text_color(a.text_subtle)
                 .child(title),
         )
+        .when(show_ribbon, |bar| bar.child(render_ribbon(model, tl, None)))
         .child(div().flex_1())
         .child(
             div()
@@ -278,11 +282,11 @@ fn render_expanded_card(
                     "turn-timeline-table-btn:{row_id}"
                 )))
                 .debug_selector(|| "agent-turn-timeline-table-toggle".into())
-                .px(px(7.))
-                .py(px(2.))
-                .rounded(px(ROW_RADIUS))
+                .px(px(visuals::spacing().control))
+                .py(px(visuals::spacing().micro))
+                .rounded(px(visuals::tools().row_radius))
                 .bg(toggle_bg)
-                .text_size(px(11.5))
+                .text_size(px(visuals::labels().note))
                 .text_color(a.text_muted)
                 .cursor(theme::navigation_cursor())
                 .hover(move |s| s.bg(hover_bg))
@@ -300,13 +304,15 @@ fn render_expanded_card(
     // aligned strictly to `[CONTENT_INSET, W - CONTENT_INSET]` with unified `CARD_RADIUS`.
     v_flex()
         .debug_selector(|| "agent-turn-timeline-card".into())
-        .mx(px(CARD_HORIZONTAL_MARGIN))
-        .mt(px(4.))
-        .mb(px(8.))
-        .px(px(CARD_INNER_PAD_X))
-        .pt(px(10.))
-        .pb(px(8.))
-        .rounded(px(CARD_RADIUS))
+        .mx(px(
+            visuals::tools().outer_margin + visuals::tools().row_padding
+        ))
+        .mt(px(visuals::spacing().tight))
+        .mb(px(visuals::spacing().normal))
+        .px(px(visuals::tools().card_inset))
+        .pt(px(visuals::spacing().content))
+        .pb(px(visuals::spacing().normal))
+        .rounded(px(visuals::tools().card_radius))
         .bg(tl.surface)
         .child(top_bar)
         .child(body)
@@ -363,15 +369,21 @@ fn render_lane_row(
     };
 
     let label_col = h_flex()
-        .w(px(LABEL_COL_WIDTH))
+        .w(px(visuals::tools().lane_label))
         .flex_none()
         .items_center()
-        .gap(px(7.))
-        .pr(px(12.))
-        .child(div().size(px(10.)).flex_none().rounded(px(2.)).bg(color))
+        .gap(px(visuals::spacing().control))
+        .pr(px(visuals::spacing().section))
         .child(
             div()
-                .text_size(px(12.))
+                .size(px(10.))
+                .flex_none()
+                .rounded(px(visuals::corners().marker))
+                .bg(color),
+        )
+        .child(
+            div()
+                .text_size(px(visuals::labels().meta))
                 .text_color(a.text_muted)
                 .whitespace_nowrap()
                 .child(t(lane.lane.label_key())),
@@ -379,7 +391,7 @@ fn render_lane_row(
         .child(div().flex_1())
         .child(
             div()
-                .text_size(px(11.5))
+                .text_size(px(visuals::labels().note))
                 .text_color(a.text_subtle)
                 .whitespace_nowrap()
                 .child(sum_text),
@@ -391,7 +403,7 @@ fn render_lane_row(
         .relative()
         .flex_1()
         .min_w_0()
-        .h(px(LANE_ROW_HEIGHT))
+        .h(px(visuals::tools().lane_height))
         .when(first_lane, |d| {
             d.debug_selector(|| "agent-turn-timeline-track".into())
         });
@@ -416,9 +428,11 @@ fn render_lane_row(
             .absolute()
             .left_0()
             .right_0()
-            .top(px((LANE_ROW_HEIGHT - TRACK_HEIGHT) / 2.))
-            .h(px(TRACK_HEIGHT))
-            .rounded(px(2.))
+            .top(px((visuals::tools().lane_height
+                - visuals::tools().track_height)
+                / 2.))
+            .h(px(visuals::tools().track_height))
+            .rounded(px(visuals::corners().marker))
             .bg(tl.lane_track),
     );
 
@@ -438,9 +452,11 @@ fn render_lane_row(
                 .left(relative(left_ratio))
                 .w(relative(width_ratio))
                 .min_w(px(3.))
-                .top(px((LANE_ROW_HEIGHT - TRACK_HEIGHT) / 2.))
-                .h(px(TRACK_HEIGHT))
-                .rounded(px(2.))
+                .top(px((visuals::tools().lane_height
+                    - visuals::tools().track_height)
+                    / 2.))
+                .h(px(visuals::tools().track_height))
+                .rounded(px(visuals::corners().marker))
                 .bg(color)
                 .cursor(theme::navigation_cursor())
                 .hover(|s| s.opacity(0.82))
@@ -454,9 +470,9 @@ fn render_lane_row(
                     .absolute()
                     .left(relative(mid_ratio))
                     .top(px(-2.))
-                    .ml(px(-4.))
-                    .text_size(px(10.))
-                    .line_height(px(10.))
+                    .ml(px(-visuals::spacing().tight))
+                    .text_size(px(visuals::labels().micro))
+                    .line_height(px(visuals::lines().micro))
                     .text_color(tl.critical)
                     .child("✕"),
             );
@@ -477,7 +493,7 @@ fn render_lane_row(
 
     h_flex()
         .w_full()
-        .h(px(LANE_ROW_HEIGHT))
+        .h(px(visuals::tools().lane_height))
         .items_center()
         .child(label_col)
         .child(track)
@@ -493,8 +509,8 @@ fn render_axis(ticks_ms: &[f64], span: f64, a: &AgentTheme) -> AnyElement {
         let item = div()
             .absolute()
             .top(px(2.))
-            .text_size(px(11.))
-            .line_height(px(14.))
+            .text_size(px(visuals::labels().small))
+            .line_height(px(visuals::lines().tag))
             .text_color(a.text_subtle)
             .whitespace_nowrap()
             .child(label);
@@ -503,14 +519,15 @@ fn render_axis(ticks_ms: &[f64], span: f64, a: &AgentTheme) -> AnyElement {
         } else if idx == last_idx && ratio > 0.92 {
             item.right_0()
         } else {
-            item.left(relative(ratio)).ml(px(-10.))
+            item.left(relative(ratio))
+                .ml(px(-visuals::spacing().content))
         };
         ticks = ticks.child(positioned);
     }
     h_flex()
         .w_full()
         .h(px(18.))
-        .child(div().w(px(LABEL_COL_WIDTH)).flex_none())
+        .child(div().w(px(visuals::tools().lane_label)).flex_none())
         .child(ticks)
         .into_any_element()
 }
@@ -519,10 +536,10 @@ fn render_table(model: &TurnTimelineModel, a: &AgentTheme) -> AnyElement {
     let tl = &a.timeline;
     let header = h_flex()
         .w_full()
-        .pb(px(4.))
+        .pb(px(visuals::spacing().tight))
         .border_b_1()
         .border_color(tl.grid)
-        .text_size(px(11.5))
+        .text_size(px(visuals::labels().note))
         .font_weight(FontWeight::MEDIUM)
         .text_color(a.text_subtle)
         .child(div().flex_1().child(t("agent.timeline.col.kind")))
@@ -560,17 +577,22 @@ fn render_table(model: &TurnTimelineModel, a: &AgentTheme) -> AnyElement {
         table = table.child(
             h_flex()
                 .w_full()
-                .py(px(4.))
+                .py(px(visuals::spacing().tight))
                 .when(idx < last_idx, |d| d.border_b_1().border_color(tl.grid))
                 .items_center()
-                .text_size(px(12.))
+                .text_size(px(visuals::labels().meta))
                 .text_color(a.text_muted)
                 .child(
                     h_flex()
                         .flex_1()
                         .items_center()
-                        .gap(px(7.))
-                        .child(div().size(px(8.)).rounded(px(2.)).bg(color))
+                        .gap(px(visuals::spacing().control))
+                        .child(
+                            div()
+                                .size(px(8.))
+                                .rounded(px(visuals::corners().marker))
+                                .bg(color),
+                        )
                         .child(t(lane.lane.label_key())),
                 )
                 .child(

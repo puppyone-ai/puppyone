@@ -14,11 +14,11 @@ use crate::agent::contract::dto::{
     DraftReference, EntryType, ReferenceError, ReferenceKind, ReferenceStatus, RuntimeReadiness,
 };
 use crate::agent::contract::session_port::{
-    ArtifactSource, BackgroundProcessInfo, BackgroundProcessOutput, BackgroundProcessState,
-    DurableRun, DurableRunState, DurableToolCall, MachineCapabilities, MachineKind,
-    ModelConnectionsRead, ProviderAccountStatus, ProviderCapability, RunArtifact, RunEvent,
-    RunEventKind, SessionControlAction, SessionPortError, SessionSummary, StageReferenceInput,
-    SubmitTurn, extract_explicit_markdown_artifact_paths,
+    AgentCatalogMode, AgentListing, ArtifactSource, BackgroundProcessInfo, BackgroundProcessOutput,
+    BackgroundProcessState, DurableRun, DurableRunState, DurableToolCall, MachineCapabilities,
+    MachineKind, ModelConnectionsRead, ProviderAccountStatus, ProviderCapability, RunArtifact,
+    RunEvent, RunEventKind, SessionControlAction, SessionPortError, SessionSummary,
+    StageReferenceInput, SubmitTurn, extract_explicit_markdown_artifact_paths,
 };
 use crate::workspace::hosts::lines::Allow;
 use crate::workspace::hosts::protocol::{Capability, is_agent_launcher, relative_path};
@@ -472,6 +472,9 @@ impl HostRunSink {
 /// synchronous unit tests can implement [`Self::execute`] and rely on the
 /// default [`Self::start_turn`] bridge.
 pub trait HostAgentExecutor: Send + Sync {
+    /// Release this guest's root after dispatching interrupts for its turns.
+    fn release_guest_root(&self, _root: &std::path::Path) {}
+
     /// The executor's engine finds each turn's new artifacts itself (and
     /// reports them as artifact activities), so Channel 1 does not walk the
     /// workspace for them too.
@@ -480,6 +483,21 @@ pub trait HostAgentExecutor: Send + Sync {
     }
 
     fn providers(&self) -> Vec<ProviderCapability>;
+
+    fn agent_catalog(
+        &self,
+        _mode: AgentCatalogMode,
+        _refresh: bool,
+    ) -> Result<AgentCatalog, SessionPortError> {
+        Ok(AgentCatalog {
+            providers: self.providers(),
+            listings: None,
+        })
+    }
+
+    fn catalog_changes(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
+        None
+    }
 
     /// One runtime's provider (none when it cannot run here) and its
     /// readiness, inspecting only that runtime; `refresh` rereads it past
@@ -887,6 +905,7 @@ impl BackgroundProcessEntry {
 
 #[derive(Default)]
 struct FolderStore {
+    guest_root: Option<PathBuf>,
     sessions: HashMap<String, SessionSummary>,
     runs_by_session: HashMap<String, Vec<String>>,
     runs_by_id: HashMap<String, DurableRun>,
@@ -1101,6 +1120,14 @@ fn apply_outcome_to_store(
 enum PollSnapshot {
     Ready(Vec<RunEvent>),
     Wait,
+}
+
+/// Listings distinguish missing, signed-out and runnable runtimes.
+/// Older and fixture executors can supply just the ready providers.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AgentCatalog {
+    pub providers: Vec<ProviderCapability>,
+    pub listings: Option<Vec<AgentListing>>,
 }
 
 /// Per-host durable Channel 1 session service mounted onto [`super::super::ssh::HostSsh`]
@@ -1421,13 +1448,23 @@ impl HostAgentSessionService {
     ) -> Result<AgentSessionResponse, SessionPortError> {
         match request {
             AgentSessionRequest::Capabilities {
-                runtime_id: None, ..
-            } => Ok(AgentSessionResponse::Capabilities {
-                capabilities: self.capabilities(),
-            }),
+                runtime_id: None,
+                refresh,
+                catalog,
+            } => {
+                let result = self
+                    .executor
+                    .agent_catalog(catalog.unwrap_or(AgentCatalogMode::Detailed), refresh)?;
+                let mut capabilities = self.machine_capabilities(result.providers);
+                if catalog.is_some() {
+                    capabilities.agent_list = result.listings;
+                }
+                Ok(AgentSessionResponse::Capabilities { capabilities })
+            }
             AgentSessionRequest::Capabilities {
                 runtime_id: Some(runtime_id),
                 refresh,
+                ..
             } => {
                 if runtime_id.trim().is_empty() || runtime_id.len() > 128 {
                     return Err(SessionPortError::invalid_input("Invalid runtime id."));
@@ -2591,12 +2628,76 @@ impl HostAgentSessionService {
 }
 
 impl crate::workspace::hosts::agent_session::Channel1Handler for HostAgentSessionService {
+    fn catalog_changes(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
+        self.executor.catalog_changes()
+    }
+
+    fn revoke_remote(&self, folder: Option<&str>, late_run: Option<&str>) {
+        if self.machine_kind != MachineKind::RemoteHost {
+            return;
+        }
+        // Imported history may include turns that belong to the owner.
+        // Only interrupt submissions received by this remote endpoint.
+        let mut affected = Vec::new();
+        let mut roots = HashSet::new();
+        {
+            let mut folders = self.folders.lock().unwrap();
+            for (id, store) in folders.iter_mut() {
+                if folder.is_some_and(|fid| fid != id) {
+                    continue;
+                }
+                if late_run.is_none() {
+                    roots.extend(store.guest_root.take());
+                }
+                for run_id in store.runs_by_request.values() {
+                    if late_run.is_none_or(|late| late == run_id)
+                        && store
+                            .runs_by_id
+                            .get(run_id)
+                            .is_some_and(|run| !run.state.is_terminal())
+                    {
+                        affected.push((id.clone(), run_id.clone()));
+                    }
+                }
+            }
+            for other in folders.values().filter_map(|s| s.guest_root.as_ref()) {
+                roots.remove(other);
+            }
+        }
+        // The executor can synchronously call the run sink. Never hold
+        // the folder store lock across that callback.
+        for (id, run_id) in affected {
+            if self
+                .control_run(&id, None, &run_id, SessionControlAction::Stop)
+                .is_err()
+            {
+                po_platform::diagnosticln!(
+                    "Remote Agent interrupt was not confirmed after revocation"
+                );
+            }
+        }
+        for root in roots {
+            self.executor.release_guest_root(&root);
+        }
+        self.wake_waiters();
+    }
+
     fn handle_with_root(
         &self,
         folder: &str,
         root: Option<PathBuf>,
         request: AgentSessionRequest,
     ) -> Result<AgentSessionResponse, SessionPortError> {
+        if self.machine_kind == MachineKind::RemoteHost
+            && let Some(path) = root.as_ref()
+        {
+            self.folders
+                .lock()
+                .unwrap()
+                .entry(folder.to_owned())
+                .or_default()
+                .guest_root = Some(path.clone());
+        }
         self.handle_with_root(folder, root, request)
     }
 

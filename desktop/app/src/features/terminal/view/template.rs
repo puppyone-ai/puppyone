@@ -2,6 +2,7 @@
 //! input and the process. A wallpaper sits below the cell paint pass.
 use super::*;
 use crate::features::ui_templates as parts;
+use crate::theme::visuals;
 use crate::ui::components::Icon;
 use gpui_kit::component::Sizable as _;
 use po_ui_templates::surface::Slot;
@@ -66,9 +67,46 @@ impl TerminalView {
             .without_background()
             .apply(frame, false)
             .when(root.slot == Slot::Row, |d| d.flex_row())
-            .gap(px(root.gap as f32))
+            .gap(px(root.gap_px() as f32))
             .bg(ground(t))
             .children(self.skin.background(Region::Terminal));
+        let new_terminal = |cx: &Context<Self>| {
+            gpui_kit::base::Button::new("template-add-terminal")
+                .debug_selector(|| "template-add-terminal".into())
+                .accessibility_label(tr("terminal.launcher.shell.name"))
+                .size(px(visuals::terminal().add_button))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child("+")
+                .cursor_pointer()
+                .on_click(cx.listener(|s, _, _, cx| {
+                    cx.stop_propagation();
+                    let view = cx.entity_id();
+                    if let Some(bench) = s.bench.as_ref() {
+                        let _ = bench.update(cx, |b, cx| b.request_terminal_beside(view, cx));
+                    }
+                }))
+        };
+        if let Some(render) = self.skin.regions.terminal {
+            let (rows, columns) = self.parser.screen().size();
+            let mut ui = po_ui_templates::native::TerminalUi {
+                inks: parts::inks(t),
+                rows,
+                columns,
+                title: if self.title.is_empty() {
+                    self.item_title.clone()
+                } else {
+                    self.title.clone()
+                }
+                .into(),
+                status: tr(self.status().label_key()).into(),
+                grid: Some(surface),
+                new_terminal: (self.allow_new && self.bench.is_some())
+                    .then(|| new_terminal(cx).into_any_element()),
+            };
+            return frame.child(render(&mut ui)).children(ui.grid);
+        }
         let mut grid = Some(surface);
         let children = parts::children(root, |n| {
             Some(match n.slot {
@@ -97,7 +135,11 @@ impl TerminalView {
                 Slot::ShellIcon => parts::decorate(
                     n,
                     Icon::new("terminal")
-                        .with_size(px(n.paint.width_px().map(f32::from).unwrap_or(16.)))
+                        .with_size(px(n
+                            .paint
+                            .width_px()
+                            .map(f32::from)
+                            .unwrap_or(visuals::terminal().icon)))
                         .color(n.paint.ink().map(rgba).unwrap_or(t.terminal_fg))
                         .into_any_element(),
                 ),
@@ -107,23 +149,7 @@ impl TerminalView {
                     parts::label(n, format!("{cols} × {rows}"))
                 }
                 Slot::NewTerminal if self.allow_new && self.bench.is_some() => {
-                    let add = gpui_kit::base::Button::new("template-add-terminal")
-                        .debug_selector(|| "template-add-terminal".into())
-                        .accessibility_label(tr("terminal.launcher.shell.name"))
-                        .size(px(24.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child("+")
-                        .cursor_pointer()
-                        .on_click(cx.listener(|s, _, _, cx| {
-                            cx.stop_propagation();
-                            let view = cx.entity_id();
-                            if let Some(bench) = s.bench.as_ref() {
-                                let _ =
-                                    bench.update(cx, |b, cx| b.request_terminal_beside(view, cx));
-                            }
-                        }));
+                    let add = new_terminal(cx);
                     n.paint.apply(add, false).into_any_element()
                 }
                 _ => return None,

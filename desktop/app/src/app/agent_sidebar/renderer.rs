@@ -1,6 +1,7 @@
 //! One interpreter for validated layout data. Native controls retain their
 //! entity identities, live state, accessibility labels and event handlers.
 use super::*;
+use crate::theme::visuals;
 use po_ui_templates::sidebar::{Kind, Node, Rows, Source};
 
 impl AgentSidebar {
@@ -19,6 +20,8 @@ impl AgentSidebar {
             source: view.source,
             rail,
             two_line,
+            group_heading: (view.source == Source::SelectedMachine && view.groups_by_path())
+                .then(|| self.card_skin.resolve_path_heading()),
         }
     }
 
@@ -67,7 +70,7 @@ impl AgentSidebar {
             Kind::NewChatRow => Some(self.render_new_chat_row(t, cx)),
             Kind::SearchBox => self.search_open.then(|| self.render_search(t, cx)),
             Kind::ChatList => list.take(),
-            Kind::AccountFooter => self.render_account_footer(t, cx),
+            Kind::AccountFooter => Some(self.render_account_footer(t, cx)),
         }?;
         // A wallpaper is always behind the native controls. The host owns
         // their contrast and geometry, including in light mode.
@@ -87,11 +90,11 @@ impl AgentSidebar {
                     Kind::MachineHeader | Kind::NewChatRow | Kind::SearchBox
                 ),
                 |d| {
-                    d.mx(px(10.))
-                        .mb(px(5.))
-                        .rounded(px(12.))
+                    d.mx(px(visuals::spacing().content))
+                        .mb(px(visuals::spacing().compact))
+                        .rounded(px(visuals::corners().dialog))
                         .border_1()
-                        .border_color(theme::alpha(t.text, 0.16))
+                        .border_color(theme::alpha(t.text, visuals::tints().frame_border))
                 },
             )
             .child(element);
@@ -118,16 +121,13 @@ impl AgentSidebar {
             .background
             .map(rgba)
             .unwrap_or(t.sidebar);
-        let ink = theme::mix(
-            bg,
-            t.sidebar,
-            if t.dark && bg.r.max(bg.g).max(bg.b) < 0.35 {
-                0.85
-            } else {
-                0.08
-            },
-        );
-        theme::alpha(ink, 0.92)
+        let tints = visuals::tints();
+        let weight = if bg.r.max(bg.g).max(bg.b) < tints.paper_threshold {
+            tints.paper_dark
+        } else {
+            tints.paper_light
+        };
+        theme::alpha(theme::mix(bg, t.sidebar, weight), tints.paper_opacity)
     }
 
     pub(super) fn render_wallpaper(&self) -> Option<AnyElement> {

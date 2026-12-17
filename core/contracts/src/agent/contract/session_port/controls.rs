@@ -18,7 +18,7 @@ pub enum SessionClosePolicy {
     ConfirmWhileRunning,
 }
 
-/// Explicit session ownership binding mode for a chat tab (`ARCHITECTURE.md` §1.6).
+/// Explicit session ownership binding mode for a chat tab.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case")]
 pub enum SessionBindingMode {

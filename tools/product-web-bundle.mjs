@@ -42,7 +42,7 @@ export async function bundleProductPage({name, entry, styles, workers = {}, base
   const explicitOutDir = outIdx >= 0 && cliArgs[outIdx + 1] ? path.resolve(cliArgs[outIdx + 1]) : null;
   if (exporting && !explicitOutDir) throw new Error('--export-verified requires --out-dir');
   const explicitRoot = cliArgs.find((a, i) => !a.startsWith('--') && (outIdx < 0 || i !== outIdx + 1));
-  const product = path.resolve(root, explicitRoot ?? process.env.PUPPYONE_PRODUCT_ROOT ?? '.');
+  const product = path.resolve(root, explicitRoot ?? '.');
   const modules = path.join(product, 'node_modules');
   const {build} = await import(pathToFileURL(path.join(modules, 'esbuild/lib/main.js')));
   const source = p => path.join(product, p);

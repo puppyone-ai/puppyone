@@ -70,7 +70,10 @@ pub fn create_codex_runtime_definition_with_standby(
                     .unwrap_or_default();
                 let outer_kind = match crate::platform::process::detect_sandbox() {
                     Some(crate::platform::process::SandboxTool::Seatbelt(_)) => "seatbelt",
-                    Some(crate::platform::process::SandboxTool::Bubblewrap(_)) => "bubblewrap",
+                    Some(
+                        crate::platform::process::SandboxTool::Bubblewrap(_)
+                        | crate::platform::process::SandboxTool::Wsl(_),
+                    ) => "bubblewrap",
                     None => "none",
                 };
                 env_obj.insert(

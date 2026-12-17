@@ -97,7 +97,7 @@ pub(in crate::app) enum HomeEvent {
     },
     OpenCloud(String),
     ShowCreatingMachineStatus,
-    OpenDevice(crate::workspace::cloud::catalog::RemoteFolder, String),
+    OpenDevice(String, String),
     OpenCreated {
         path: PathBuf,
         open: Option<PathBuf>,
@@ -250,8 +250,8 @@ impl Homepage {
             if !h.session.restoring {
                 h.read_spaces(true, cx);
             }
+            h.read_hosts(true, cx);
             if h.session.home {
-                h.read_hosts(true, cx);
                 h.refresh_local_agents(true, cx);
                 h.refresh_cloud_home_details(true, cx);
             }
@@ -873,8 +873,8 @@ impl Homepage {
         if let Some(remote) = &item.remote {
             if remote.available() {
                 cx.emit(HomeEvent::OpenDevice(
-                    remote.clone(),
-                    display::item_name(item),
+                    remote.device.clone(),
+                    remote.folder.clone(),
                 ));
             }
             return cx.notify();

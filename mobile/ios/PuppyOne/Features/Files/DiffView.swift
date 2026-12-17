@@ -61,7 +61,7 @@ struct DiffView: View {
             Button { showInFiles() } label: {
                 Label("Show in Files", systemImage: "folder").font(PO.label)
             }
-            .buttonStyle(QuietButtonStyle(height: 50, radius: 12, wide: true))
+            .buttonStyle(QuietButtonStyle(height: 50, wide: true))
             .padding(.horizontal, 20).padding(.bottom, 8)
         }
         .navigationTitle(name)
@@ -80,8 +80,7 @@ struct DiffView: View {
     private func showInFiles() {
         let folder = path.split(separator: "/").dropLast().map(String.init)
         if folder.isEmpty {
-            store.navigator.computerTab[cid] = .files
-            store.navigator.path.append(.computerDetails(cid))
+            store.navigator.openComputer(cid, tab: .files)
         } else {
             store.navigator.path.append(.folder(cid, folder))
         }

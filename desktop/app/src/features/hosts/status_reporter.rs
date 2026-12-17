@@ -16,7 +16,7 @@ use crate::agent::contract::session_status::{
 };
 use crate::cloud::auth::{Broker, Cancellation, model::Binding};
 use crate::workspace::hosts::{
-    process::state_dir,
+    process::{HostLease, claim_reporter, state_dir},
     remote::runtime,
     status_client::{
         LocalSessionObservation, RemoteSessionState, SessionStatusPayload, StatusReporterCore,
@@ -177,7 +177,7 @@ impl StatusTransport for BrokerStatusTransport {
 
 struct ReporterGlobal {
     account: SharedAccount,
-    last_authority: Mutex<Option<(String, String, u64)>>,
+    last_authority: Mutex<Option<Binding>>,
     triggers: mpsc::UnboundedSender<ReporterTrigger>,
     _shutdown: watch::Sender<bool>,
     remote_sessions: RemoteSessionTracker,
@@ -217,9 +217,7 @@ pub fn start_status_reporter(cx: &mut App, source: Arc<dyn StatusSource>, scope:
     }
 
     let initial_account = crate::features::cloud::account::broker_and_binding(cx);
-    let initial_authority = initial_account
-        .as_ref()
-        .map(|(_, b)| (b.environment.api().to_owned(), b.user.clone(), b.epoch));
+    let initial_authority = initial_account.as_ref().map(|(_, binding)| binding.clone());
     let account: SharedAccount = Arc::new(Mutex::new(initial_account));
     let cancel = Cancellation::default();
     let remote_sessions = RemoteSessionTracker::default();
@@ -243,13 +241,32 @@ pub fn start_status_reporter(cx: &mut App, source: Arc<dyn StatusSource>, scope:
     let worker_handle = source.clone();
     let worker_scope = scope.clone();
 
-    let generation = next_status_generation(&state_dir(&crate::platform::paths::data_dir()));
+    let dir = state_dir(&crate::platform::paths::host_data_dir());
+    let publisher = Arc::new(Mutex::new(None::<HostLease>));
+    let quit_publisher = publisher.clone();
     runtime().spawn(async move {
         let transport = Arc::new(BrokerStatusTransport {
             account: worker_account.clone(),
             cancel: worker_cancel.clone(),
         });
-        let core = Arc::new(Mutex::new(StatusReporterCore::with_generation(generation)));
+        let core = Arc::new(Mutex::new(StatusReporterCore::with_generation(1)));
+        let elected = || {
+            let mut guard = publisher.lock().unwrap();
+            if worker_account.lock().unwrap().is_none() || worker_scope.device_id().is_none() {
+                *guard = None;
+                return false;
+            }
+            if guard.is_none() {
+                let Ok(Some(lease)) = claim_reporter(&dir) else {
+                    return false;
+                };
+                *guard = Some(lease);
+                *core.lock().unwrap() =
+                    StatusReporterCore::with_generation(next_status_generation(&dir));
+                core.lock().unwrap().mark_needs_snapshot();
+            }
+            true
+        };
         let mut retry_tick = tokio::time::interval(Duration::from_secs(5));
         retry_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut heartbeat_tick = tokio::time::interval(Duration::from_secs(10));
@@ -297,15 +314,17 @@ pub fn start_status_reporter(cx: &mut App, source: Arc<dyn StatusSource>, scope:
             }
         };
 
-        // Initial startup snapshot (succeeds once HostLink hydrates scope & account is ready).
-        run_full_snapshot(
-            worker_handle.clone(),
-            worker_scope.clone(),
-            core.clone(),
-            transport.clone(),
-            worker_remote.clone(),
-        )
-        .await;
+        // A new publisher takes a fresh snapshot before sending deltas.
+        if elected() {
+            run_full_snapshot(
+                worker_handle.clone(),
+                worker_scope.clone(),
+                core.clone(),
+                transport.clone(),
+                worker_remote.clone(),
+            )
+            .await;
+        }
 
         loop {
             tokio::select! {
@@ -322,6 +341,7 @@ pub fn start_status_reporter(cx: &mut App, source: Arc<dyn StatusSource>, scope:
                         worker_remote.record_observation(&obs);
                         let _ = remote_ui_tx.try_send(worker_remote.list());
                     }
+                    if !elected() { continue; }
                     let needs_snap = core.lock().unwrap().needs_snapshot();
                     if needs_snap && worker_scope.device_id().is_some()
                         && worker_account.lock().unwrap().is_some()
@@ -356,6 +376,7 @@ pub fn start_status_reporter(cx: &mut App, source: Arc<dyn StatusSource>, scope:
                     }
                     // Drain coalesced scope notifications before issuing one clean snapshot.
                     while scope_rx.try_recv().is_ok() {}
+                    if !elected() { continue; }
                     core.lock().unwrap().mark_needs_snapshot();
                     run_full_snapshot(
                         worker_handle.clone(),
@@ -372,6 +393,7 @@ pub fn start_status_reporter(cx: &mut App, source: Arc<dyn StatusSource>, scope:
                     };
                     match trigger {
                         ReporterTrigger::AccountChanged | ReporterTrigger::ForceSnapshot => {
+                            if !elected() { continue; }
                             core.lock().unwrap().mark_needs_snapshot();
                             run_full_snapshot(
                                 worker_handle.clone(),
@@ -385,7 +407,7 @@ pub fn start_status_reporter(cx: &mut App, source: Arc<dyn StatusSource>, scope:
                     }
                 }
                 _ = retry_tick.tick() => {
-                    if core.lock().unwrap().needs_snapshot() {
+                    if elected() && core.lock().unwrap().needs_snapshot() {
                         run_full_snapshot(
                             worker_handle.clone(),
                             worker_scope.clone(),
@@ -397,6 +419,7 @@ pub fn start_status_reporter(cx: &mut App, source: Arc<dyn StatusSource>, scope:
                     }
                 }
                 _ = heartbeat_tick.tick() => {
+                    if !elected() { continue; }
                     let maybe_device = worker_scope.device_id();
                     let maybe_account = worker_account.lock().unwrap().clone();
                     if let (Some(device_id), Some((broker, binding))) = (maybe_device, maybe_account) {
@@ -420,7 +443,9 @@ pub fn start_status_reporter(cx: &mut App, source: Arc<dyn StatusSource>, scope:
         let _ = quit_tx.send(true);
         let maybe_account = quit_account.lock().unwrap().clone();
         let maybe_device = quit_scope.device_id();
+        let publisher = quit_publisher.lock().unwrap().take();
         async move {
+            let Some(_lease) = publisher else { return };
             if let (Some((broker, binding)), Some(device_id)) = (maybe_account, maybe_device) {
                 let exit_cancel = Cancellation::default();
                 // Awaited so the app's quit waits for it (GPUI allows quit
@@ -459,9 +484,7 @@ pub fn sync_status_reporter_account(cx: &App) {
         return;
     };
     let next = crate::features::cloud::account::broker_and_binding(cx);
-    let authority = next
-        .as_ref()
-        .map(|(_, b)| (b.environment.api().to_owned(), b.user.clone(), b.epoch));
+    let authority = next.as_ref().map(|(_, binding)| binding.clone());
     *reporter.account.lock().unwrap() = next;
     let mut last = reporter.last_authority.lock().unwrap();
     if *last != authority {

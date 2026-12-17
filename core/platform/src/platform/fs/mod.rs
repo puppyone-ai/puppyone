@@ -14,7 +14,7 @@ mod unix;
 mod windows;
 
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../tests/regression/platform/integration/po_platform/fs/tests.rs"]
 mod integration_tests;
 
 /// Lower bound for a file stamped by a write starting now. On Linux and
@@ -492,11 +492,40 @@ pub fn cap_has_multiple_links(meta: &Metadata) -> bool {
         use cap_std::fs::MetadataExt;
         meta.nlink() != 1
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        use cap_primitives::fs::_WindowsByHandle;
+        meta.number_of_links().is_some_and(|count| count != 1)
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = meta;
         false
     }
+}
+
+/// Share only real entries. Windows junctions and other reparse points
+/// may redirect traversal even when they are not reported as symlinks.
+pub fn cap_is_redirect(meta: &Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use cap_primitives::fs::_WindowsByHandle;
+        if meta.file_attributes() & 0x400 != 0 {
+            return true;
+        }
+    }
+    meta.file_type().is_symlink()
+}
+
+pub fn is_redirect(meta: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & 0x400 != 0 {
+            return true;
+        }
+    }
+    meta.file_type().is_symlink()
 }
 
 /// Makes a copied capability-confined directory writable/removable (`| 0o700` on Unix; clears readonly on non-Unix).
@@ -522,6 +551,14 @@ pub fn fold_path_key(value: String) -> String {
     }
 }
 
+/// A single component of a shared relative path, safe to represent on
+/// this machine. Wire paths reserve both separators even on Unix.
+pub fn accepts_shared_component(name: &str) -> bool {
+    !matches!(name, "" | "." | "..")
+        && !name.contains(['/', '\\', '\0'])
+        && (!super::os::Os::current().is_windows() || !is_invalid_windows_filename(name))
+}
+
 /// Returns `true` if `component` is a Windows reserved DOS device name
 /// (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`, with or without an extension)
 /// or ends with a trailing dot or space.
@@ -535,11 +572,23 @@ pub fn is_invalid_windows_filename(component: &str) -> bool {
     {
         return true;
     }
-    let stem = component.split('.').next().unwrap_or(component);
+    let stem = component
+        .split('.')
+        .next()
+        .unwrap_or(component)
+        .trim_end_matches(' ');
     let upper = stem.to_ascii_uppercase();
     matches!(
         upper.as_str(),
         "CON"
+            | "CONIN$"
+            | "CONOUT$"
+            | "COM¹"
+            | "COM²"
+            | "COM³"
+            | "LPT¹"
+            | "LPT²"
+            | "LPT³"
             | "PRN"
             | "AUX"
             | "NUL"

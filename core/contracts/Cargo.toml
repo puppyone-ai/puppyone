@@ -9,6 +9,7 @@ publish = false
 doctest = false
 
 [dependencies]
+po-theme = { path = "../theme" }
 async-channel = "2"
 base64 = "0.22"
 chrono = { version = "=0.4.45", default-features = false, features = ["std"] }

@@ -1,31 +1,40 @@
 //! File work for the author session. A template install is never a source directory.
+#[cfg(test)]
 use super::super::{Catalog, load, watch};
-use crate::platform::{paths, template_tools};
+use crate::platform::paths;
+#[cfg(test)]
+use crate::platform::template_tools;
+#[cfg(test)]
+use po_ui_templates::areas::AREAS;
+#[cfg(test)]
 use po_ui_templates::{
-    areas::AREAS,
-    bundle::{Adaptive, PAIR_LIMIT, image_name, asset_limit, PORTRAIT_AREA},
+    bundle::{Adaptive, PAIR_LIMIT, PORTRAIT_AREA, asset_limit, image_name},
     live::{self, Package},
 };
+#[cfg(test)]
 use std::collections::BTreeSet;
+#[cfg(test)]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{
     fs,
     io::{Read, Write},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
 };
 use tempfile::NamedTempFile;
 
-pub(crate) const KIT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/template-kit.tar.gz"));
 #[cfg(test)]
 pub(crate) const ID: &str = "my-template";
+#[cfg(test)]
 const OWNER: &str = ".puppyone-local";
-const MAX_SOURCE: u64 = 4 * 1024 * 1024;
+pub(super) const MAX_SOURCE: u64 = 4 * 1024 * 1024;
 
+#[cfg(test)]
 pub(super) struct Trial {
     stage: tempfile::TempDir,
     pub catalog: Catalog,
     signature: blake3::Hash,
 }
+#[cfg(test)]
 impl Trial {
     fn packages(&self) -> PathBuf {
         self.stage.path().join("packages")
@@ -49,23 +58,19 @@ impl Workspace {
     pub fn source(&self) -> PathBuf {
         self.config.join("styles").join(&self.id)
     }
+    #[cfg(test)]
     pub fn output(&self) -> PathBuf {
         self.config.join("ui-templates").join(&self.id)
     }
-    fn sdk(&self) -> PathBuf {
+    #[cfg(test)]
+    pub(super) fn legacy_sdk(&self) -> Result<PathBuf, String> {
+        use super::super::legacy::KIT;
         static KEY: std::sync::LazyLock<String> =
-            std::sync::LazyLock::new(|| blake3::hash(KIT).to_hex()[..16].to_owned());
-        self.cache.join(format!("sdk-v2-{}", *KEY))
-    }
-
-    /// Refresh only the versioned SDK cache. Never replace an author's edits
-    /// or recreate a file that was deliberately deleted from an existing draft.
-    pub fn prepare(&self) -> Result<PathBuf, String> {
-        regular_dir(&self.cache)?;
-        let sdk = self.sdk();
+            std::sync::LazyLock::new(|| blake3::hash(&KIT).to_hex()[..16].to_owned());
+        let sdk = self.cache.join(format!("sdk-v2-{}", *KEY));
         if !sdk.exists() {
             let tmp = tempfile::tempdir_in(&self.cache).map_err(err)?;
-            let decoder = flate2::read::GzDecoder::new(KIT);
+            let decoder = flate2::read::GzDecoder::new(KIT.as_slice());
             // Archives are reproducible (mtime zero). A shared Cargo target
             // must see new sources as newer than the previous SDK's build.rs.
             let mut archive = tar::Archive::new(decoder);
@@ -76,6 +81,12 @@ impl Workspace {
                 .map_err(err)?;
         }
         regular_dir(&sdk)?;
+        Ok(sdk)
+    }
+
+    /// Validate the draft without unpacking a compiler or replacing any edits.
+    pub fn prepare(&self) -> Result<PathBuf, String> {
+        regular_dir(&self.cache)?;
         let source = self.source();
         if !super::super::distribution::valid(&self.id)
             || !self
@@ -90,6 +101,7 @@ impl Workspace {
         Ok(source)
     }
 
+    #[cfg(test)]
     pub fn create(&self) -> Result<PathBuf, String> {
         if !super::super::distribution::valid(&self.id) {
             return Err("Invalid style id".into());
@@ -114,8 +126,22 @@ impl Workspace {
 
     pub fn theme_source(&self) -> Result<PathBuf, String> {
         let file = self.prepare()?.join("theme.rs");
-        let sample = self.sdk().join("styles/default/theme.rs");
-        create_once(&file, &fs::read(sample).map_err(err)?)?;
+        if !file.exists() {
+            create_once(
+                &file.with_file_name("palette.rs"),
+                include_bytes!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../styles/default/palette.rs"
+                )),
+            )?;
+            create_once(
+                &file,
+                include_bytes!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../styles/default/theme.rs"
+                )),
+            )?;
+        }
         if !file.symlink_metadata().map_err(err)?.is_file() {
             return Err("Expected a local theme.rs".into());
         }
@@ -149,6 +175,7 @@ impl Workspace {
             .transpose()
     }
 
+    #[cfg(test)]
     pub fn preview(
         &self,
         before: blake3::Hash,
@@ -170,6 +197,7 @@ impl Workspace {
         }))
     }
 
+    #[cfg(test)]
     fn validate(&self, stage: &Path) -> Result<Catalog, String> {
         let id = self.id.as_str();
         let catalog = load::scan(
@@ -186,6 +214,7 @@ impl Workspace {
         Ok(catalog)
     }
 
+    #[cfg(test)]
     pub fn apply(&self, trial: &Trial, cancel: &AtomicBool) -> Result<(), String> {
         if self.signature()? != trial.signature {
             return Err("Source changed. Restart preview to apply the new version.".into());
@@ -195,6 +224,7 @@ impl Workspace {
 
     /// Read only bounded, revalidated data. Write the manifest last, after
     /// both modes and all content-addressed assets have passed the host loader.
+    #[cfg(test)]
     pub(super) fn publish(
         &self,
         stage: &Path,
@@ -243,10 +273,7 @@ impl Workspace {
                 continue;
             }
             let dir = subdir(&dest, area)?;
-            let art = bounded_read(
-                &staged.join(area).join(&name),
-                asset_limit(area) as u64,
-            )?;
+            let art = bounded_read(&staged.join(area).join(&name), asset_limit(area) as u64)?;
             if blake3::hash(&art).to_hex().as_str() != digest {
                 return Err("Wallpaper changed during export".into());
             }
@@ -293,7 +320,10 @@ impl Workspace {
         Ok(blake3::hash(&bytes))
     }
 }
-fn bounded_read(path: &Path, max: u64) -> Result<Vec<u8>, String> {
+pub(in crate::features::ui_templates) fn bounded_read(
+    path: &Path,
+    max: u64,
+) -> Result<Vec<u8>, String> {
     if !path.symlink_metadata().map_err(err)?.is_file() {
         return Err("Expected a regular file".into());
     }
@@ -319,6 +349,7 @@ fn regular_dir(path: &Path) -> Result<(), String> {
         Err(format!("Expected local directory: {}", path.display()))
     }
 }
+#[cfg(test)]
 fn subdir(parent: &Path, area: &str) -> Result<PathBuf, String> {
     let mut path = parent.to_owned();
     for name in area.split('/') {
@@ -336,14 +367,18 @@ fn create_once(path: &Path, bytes: &[u8]) -> Result<(), String> {
         Err(e) => Err(err(e.error)),
     }
 }
-fn atomic_write(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
+pub(in crate::features::ui_templates) fn atomic_write(
+    dir: &Path,
+    name: &str,
+    bytes: &[u8],
+) -> Result<(), String> {
     let mut file = NamedTempFile::new_in(dir).map_err(err)?;
     file.write_all(bytes).map_err(err)?;
     file.persist(dir.join(name)).map_err(|e| err(e.error))?;
     Ok(())
 }
 
-fn inputs(root: &Path) -> Result<Vec<PathBuf>, String> {
+pub(in crate::features::ui_templates) fn inputs(root: &Path) -> Result<Vec<PathBuf>, String> {
     let mut files = vec![];
     let mut queue = vec![(root.to_path_buf(), 0usize)];
     let mut total = 0u64;
@@ -393,6 +428,7 @@ fn inputs(root: &Path) -> Result<Vec<PathBuf>, String> {
     files.sort();
     Ok(files)
 }
+#[cfg(test)]
 fn live_package(bytes: &[u8], id: &str) -> Result<Option<Package>, String> {
     #[derive(serde::Deserialize)]
     struct Version {
@@ -405,6 +441,7 @@ fn live_package(bytes: &[u8], id: &str) -> Result<Option<Package>, String> {
 }
 
 impl Workspace {
+    #[cfg(test)]
     fn export(&self, stage: &Path, out: &Path, cancel: &AtomicBool) -> Result<(), String> {
         let id = self.id.as_str();
         let src = self.source();
@@ -429,7 +466,9 @@ impl Workspace {
                     .and_then(Path::to_str)
                     .unwrap_or_default()
                     .replace('\\', "/");
-                if name == Path::new("theme.rs")
+                if name == Path::new("palette.rs") || area == "variants" {
+                    copy(&native)?;
+                } else if name == Path::new("theme.rs")
                     || area == PORTRAIT_AREA
                     || AREAS.contains(&area.as_str())
                 {
@@ -440,14 +479,14 @@ impl Workspace {
         }
         let manifest = out.join("manifest.json");
         if has_static {
-            template_tools::build(&self.cache, &self.sdk(), &native, out, cancel)?;
+            template_tools::build(&self.cache, &self.legacy_sdk()?, &native, out, cancel)?;
         } else {
             regular_dir(out)?;
             atomic_write(out, "manifest.json", &default_snapshot(id)?)?;
         }
         if let Some(modules) = registry.finish() {
             fs::write(stage.join("guest.rs"), modules).map_err(err)?;
-            template_tools::build_view(&self.cache, &self.sdk(), stage, cancel)?;
+            template_tools::build_view(&self.cache, &self.legacy_sdk()?, stage, cancel)?;
             let module = bounded_read(&stage.join("view.wasm"), live::MAX_MODULE as u64)?;
             let bytes = Package::wrap(&bounded_read(&manifest, PAIR_LIMIT as u64)?, id, &module)?;
             let p = Package::parse(&bytes, id)?;
@@ -458,6 +497,7 @@ impl Workspace {
     }
 }
 
+#[cfg(test)]
 fn default_snapshot(id: &str) -> Result<Vec<u8>, String> {
     use po_ui_templates::{bundle::Bundle, surface::Region};
     let base = || {

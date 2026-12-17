@@ -10,7 +10,7 @@ mod client;
 mod history;
 
 pub use client::{
-    Channel1Connector, DirectClientTransport, DuplexServiceTransport, HostClient,
-    LocalSocketTransport, SshHostTransport, inspection_from_capabilities,
+    CatalogUpdates, Channel1Connector, DirectClientTransport, DuplexServiceTransport, HostCatalog,
+    HostClient, LocalSocketTransport, SshHostTransport, inspection_from_capabilities,
 };
 pub use history::HostHistorySource;

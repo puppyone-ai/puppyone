@@ -31,6 +31,7 @@ def isolated_test_environment(overrides=None):
     """
     env = dict(os.environ)
     env.update(overrides or {})
+    env['PUPPYONE_ISOLATED_HOST'] = '1'
     if overrides is not None and 'PUPPYONE_RUST_DATA_DIR' in overrides:
         yield env
     else:
@@ -114,7 +115,7 @@ def execute(command, *, env=None, timeout=240, cwd=ROOT):
         return 124, collected_output(output, diagnostics) + '\nVerification timed out.\n'
 
 
-def run_gate(name, required, *, env=None, metadata=None, jobs=1):
+def run_gate(name, required, *, env=None, metadata=None, jobs=1, lib_only=False):
     out = ROOT / 'artifacts' / name
     out.mkdir(parents=True, exist_ok=True)
     receipt = out / 'result.json'
@@ -125,6 +126,8 @@ def run_gate(name, required, *, env=None, metadata=None, jobs=1):
     required = [item for item in required if not item.get('python')]
     packages = sorted({item['package'] for item in required})
     command = [CARGO, 'test', '--locked', '--offline', '--no-run', '--message-format=json']
+    if lib_only:
+        command.append('--lib')
     for package in packages:
         command += ['-p', package]
     features = sorted({feature for item in required for feature in item.get('features', [])})
@@ -188,7 +191,7 @@ def run_gate(name, required, *, env=None, metadata=None, jobs=1):
         test, path = item['test'], ROOT / item['python']
         with isolated_test_environment(env) as test_env:
             result_code, content = execute([sys.executable, '-B', '-m', 'unittest', '-v',
-                                            f'{path.stem}.{test}'], env=dict(test_env, PYTHONPATH=str(path.parent)),
+                                            f'{path.stem}.{test}'], env=dict(test_env, PYTHONPATH=os.pathsep.join(map(str, (path.parent, ROOT / 'tools/release', ROOT / 'tools')))),
                                            cwd=path.parent, timeout=item.get('timeout', 240))
         error = validate_python_result(test, result_code, content)
         log = f'{index:02d}-{test.split(".")[-1]}.log'

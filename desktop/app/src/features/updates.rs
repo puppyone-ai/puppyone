@@ -404,6 +404,14 @@ impl Updates {
         self.finish(cx);
     }
 
+    /// A button drawn before another window changed the offer must not turn
+    /// an old download/retry click into a restart, or restart a different build.
+    pub(crate) fn update_if_current(&mut self, shown: &UpdateState, cx: &mut Context<Self>) {
+        if self.state == *shown {
+            self.update_now(cx);
+        }
+    }
+
     /// `updateNow`: check, download or restart, whichever comes next.
     pub fn update_now(&mut self, cx: &mut Context<Self>) {
         if !self.usable() || self.busy {
@@ -455,7 +463,7 @@ impl Updates {
         if matches!(self.state.status, Status::Downloaded | Status::Installing)
             && let Some(installer) = &mut self.installer
         {
-            crate::features::hosts::stop_host_for_update(&self.data_dir);
+            crate::features::hosts::stop_host_for_update(&crate::platform::paths::host_data_dir());
             installer.install_on_exit(self.restart_requested);
         }
     }
@@ -721,5 +729,5 @@ pub mod words {
 }
 
 #[cfg(test)]
-#[path = "updates_tests.rs"]
+#[path = "../../../../tests/regression/release/integration/po_app/updates_tests.rs"]
 mod integration_tests;

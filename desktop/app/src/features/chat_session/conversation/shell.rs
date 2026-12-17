@@ -3,7 +3,6 @@
 //!
 //! The selected template sets shared column metrics. The host retains
 //! the header, status, scrolling transcript, approval and composer lifetimes.
-use super::super::{DOCK_BOTTOM_PADDING, DOCK_TOP_PADDING, STATUS_TOP_PADDING};
 use crate::theme;
 use crate::ui::appearance::ActiveAppearance;
 use gpui::{prelude::*, *};
@@ -102,12 +101,15 @@ impl ChatSessionShell {
     pub fn build(self, cx: &App) -> Stateful<Div> {
         let t = cx.palette();
 
+        let layout = self.skin.root(Region::Layout);
         let status_region = (!self.status_items.is_empty()).then(|| {
             v_flex()
                 .w_full()
                 .flex_shrink_0()
                 .px(px(self.skin.gutter()))
-                .pt(px(STATUS_TOP_PADDING))
+                .when_some(layout.find(Slot::StatusRegion), |d, n| {
+                    n.paint.apply(d, false)
+                })
                 .child(
                     v_flex()
                         .w_full()
@@ -145,17 +147,20 @@ impl ChatSessionShell {
                 .when(fill, |d| d.h_full().min_h_0())
                 .w_full()
                 .flex_shrink_0()
-                .pt(px(DOCK_TOP_PADDING))
                 .px(px(self.skin.gutter()))
-                .pb(px(if dynamic.is_some() {
-                    0.
-                } else {
-                    DOCK_BOTTOM_PADDING
-                }))
+                .when_some(layout.find(Slot::Dock), |d, n| n.paint.apply(d, false))
+                // A full-height or explicitly positioned portable dock owns
+                // the bottom edge. Older SDKs also supplied an explicit margin.
+                .when(
+                    fill || self
+                        .skin
+                        .composer_style()
+                        .is_some_and(|s| s.mb != 0. || s.compact == Some(true)),
+                    |d| d.pb_0(),
+                )
                 .child(column)
         });
 
-        let layout = self.skin.root(Region::Layout);
         let beside = layout.children.iter().any(|n| n.slot == Slot::Row);
         let mut header = self.header;
         let mut status = status_region.map(IntoElement::into_any_element);

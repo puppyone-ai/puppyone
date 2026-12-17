@@ -2,9 +2,76 @@
 use super::*;
 use gpui_kit::Rgba;
 
+/// Resting ink of a native chat card. Drafts, unread and active cards keep
+/// their state cues. A role follows the palette; a fixed colour is RRGGBBAA.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TitleColor {
+    SidebarText,
+    Text,
+    Rgba(u32),
+}
+
+/// Appearance of the native location trigger, not of the entire banner.
+/// The host keeps the menu, breadcrumbs, hit testing and livery contrast.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaceFill {
+    #[default]
+    Transparent,
+    Selected,
+    Rgba(u32),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlaceButton {
+    pub height_px: u8,
+    pub left_px: u8,
+    pub right_px: u8,
+    pub gap_px: u8,
+    pub radius_px: u8,
+    pub icon_px: u8,
+    pub fill: PlaceFill,
+    /// Use a chevron instead of the classic slash between path components.
+    #[serde(default)]
+    pub chevron_separator: bool,
+}
+
+// Compatibility for pre-button packages, independent of future Default edits.
+impl Default for PlaceButton {
+    fn default() -> Self {
+        Self {
+            height_px: 28,
+            left_px: 8,
+            right_px: 8,
+            gap_px: 7,
+            radius_px: 6,
+            icon_px: 16,
+            fill: PlaceFill::Transparent,
+            chevron_separator: false,
+        }
+    }
+}
+
+impl PlaceButton {
+    pub(super) fn valid(self) -> bool {
+        // Only 38px of the tray are visible above the composer.
+        (24..=36).contains(&self.height_px)
+            && self.left_px <= 20
+            && self.right_px <= 20
+            && self.gap_px <= 12
+            && self.radius_px <= self.height_px / 2
+            && (12..=24).contains(&self.icon_px)
+            && self.icon_px + 4 <= self.height_px
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ButtonColors {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<TitleColor>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selected: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -38,6 +105,14 @@ fn packed(value: Rgba) -> u32 {
     u32::from_be_bytes([value.r, value.g, value.b, value.a].map(|x| (x * 255.).round() as u8))
 }
 impl Widget {
+    pub fn place_button(mut self, button: PlaceButton) -> Self {
+        self.metrics.place_button = Some(button);
+        self
+    }
+    pub fn title_color(mut self, color: TitleColor) -> Self {
+        self.states.title = Some(color);
+        self
+    }
     /// Override the title colour when a chat card is selected.
     pub fn selected_text_color(mut self, c: Rgba) -> Self {
         self.states.selected_text = Some(packed(c));
@@ -89,6 +164,9 @@ impl Region {
         matches!(
             self,
             Self::Composer
+                | Self::NewMachine
+                | Self::SessionMenu
+                | Self::SessionHistory
                 | Self::UserMessage
                 | Self::AssistantMessage
                 | Self::Activity
@@ -175,7 +253,7 @@ impl Layout {
     // styles one existing element type. Order never changes the document.
     pub(super) fn reading_style_valid(&self, slots: &[Slot]) -> bool {
         use Slot::*;
-        self.root.gap == 0
+        self.root.gap_px() == 0
             && self.root.paint.background_only()
             && self.root.children.iter().all(|n| {
                 let p = &n.paint;
@@ -202,7 +280,7 @@ impl Layout {
         if n.slot != Slot::Column
             || !n.children.is_empty()
             || !n.value.is_empty()
-            || n.gap != 0
+            || n.gap_px() != 0
             || !p.text_only()
             || n.states != ButtonColors::default()
             || self.metrics.width.is_some()
@@ -269,10 +347,74 @@ impl Layout {
         self.root.slot == Slot::Column
             && self.root.children.len() == 1
             && self.root.children[0].slot == slot
-            && self.root.paint == Paint::default()
-            && self.root.states == ButtonColors::default()
-            && self.root.gap == 0
+            && (matches!(slot, Slot::CardBody | Slot::FileItemBody) && !self.root.paint.has_size()
+                || self.root.paint == Paint::default()
+                    && self.root.states == ButtonColors::default()
+                    && self.root.gap_px() == 0)
     }
+    // These controls keep their native state and actions. Reject nested or
+    // duplicate parts, even for directly supplied package data.
+    pub(super) fn validate_agent_controls(&self, r: Region, slots: &[Slot]) -> bool {
+        use Slot::*;
+        let expected: &[Slot] = match r {
+            Region::NewMachine => &[MachineHeader, MachineHero, MachineBody],
+            Region::SessionMenu => &[ProviderRail, ProviderButton],
+            Region::SessionHistory => &[
+                HistoryToolbar,
+                HistoryViewport,
+                HistoryFooter,
+                ConversationRow,
+            ],
+            _ => return false,
+        };
+        if slots != expected
+            || self
+                .root
+                .children
+                .iter()
+                .map(|n| n.slot)
+                .ne(expected.iter().copied())
+            || self.root.paint.vertical_inset() > 48
+            || self.root.paint.horizontal_inset() > 48
+        {
+            return false;
+        }
+        for node in &self.root.children {
+            let p = &node.paint;
+            if p.horizontal_inset() > 48
+                || p.vertical_inset() > 32
+                || match node.slot {
+                    ProviderRail => {
+                        p.height_px().is_some()
+                            || p.width_px().is_some_and(|w| !(36..=96).contains(&w))
+                    }
+                    ProviderButton => {
+                        p.width_px() != p.height_px()
+                            || p.has_padding()
+                            || p.width_px().is_some_and(|w| !(24..=56).contains(&w))
+                    }
+                    ConversationRow => {
+                        p.width_px().is_some()
+                            || p.height_px().is_some_and(|h| {
+                                !(28..=80).contains(&h) || u16::from(h) < p.vertical_inset() + 22
+                            })
+                    }
+                    _ => p.has_size(),
+                }
+            {
+                return false;
+            }
+        }
+        if r == Region::SessionMenu {
+            let rail = &self.root.children[0].paint;
+            let button = &self.root.children[1].paint;
+            if let (Some(w), Some(b)) = (rail.width_px(), button.width_px()) {
+                return u16::from(w) >= rail.horizontal_inset() + u16::from(b);
+            }
+        }
+        true
+    }
+
     pub(super) fn parts_valid(&self, r: Region, s: &[Slot]) -> bool {
         use Slot::*;
         // A native instance mounts at most once. Spacers and labels hold no state.
@@ -500,13 +642,33 @@ impl Node {
         let group = matches!(self.slot, Column | Row);
         let surface = self.slot.fills_page() || matches!(self.slot, Body | ActivityBody);
         let root = d == 0;
-        let ink = self.slot.ink_part() || matches!(self.slot, Text | Identity | Indicator | Body);
+        let ink = self.slot == ConversationRow
+            || self.slot.ink_part()
+            || matches!(self.slot, Text | Identity | Indicator | Body);
         let p = &self.paint;
         p.height(ink, 0)?;
+        let toolbar = matches!(self.slot, DrawerHeader | FilesToolbar);
+        if r == Region::ComputerTile {
+            if root && self.gap_px() != 0 {
+                return Err("ComputerTile contains one icon and has no gap".into());
+            }
+            if self.slot == ComputerIcon && !p.size_only() {
+                return Err(
+                    "ComputerIcon supports square size only, decorate computer_tile()".into(),
+                );
+            }
+        }
+        if self.slot == TreeIndent && (!p.size_only() || p.height_px().is_some()) {
+            return Err("TreeIndent only consumes width".into());
+        }
+        if r == Region::ChatCard && root && p.height_px().is_some_and(|v| v < 28) {
+            return Err("ChatCard requires a row height of at least 28px".into());
+        }
         if d > 4
             || *count > 48
-            || self.gap > 24
-            || !group && (!self.children.is_empty() || self.gap != 0)
+            || self.gap_px() > 24
+            || !group && (!self.children.is_empty() || !toolbar && self.gap_px() != 0)
+            || toolbar && (p.has_size() || p.vertical_inset() > 8 || p.horizontal_inset() > 40 || self.gap_px() > 12)
             || self.slot == Wallpaper
                 && (d != 1
                     || !matches!(
@@ -554,20 +716,18 @@ impl Node {
             || matches!(
                 self.slot,
                 Attachments
-                    | Editor
                     | Leading
                     | Spacer
                     | Actions
                     | CardBody
                     | FileItemBody
                     | NativeBody
-                    | DrawerHeader
-                    | FilesToolbar
             ) && p != &Paint::default()
+            || self.slot == Editor && !p.padding_only()
             || r == Region::Composer
                 && (p.horizontal_inset() > 24
                     || p.vertical_inset() > 24
-                    || self.gap > 12
+                    || self.gap_px() > 12
                     || p.width_px().is_some_and(|w| w > 64)
                     || p.height_px().is_some_and(|h| h > 64))
             || matches!(self.slot, Primary | Attach | Copy)

@@ -1,3 +1,4 @@
+import notify
 import Foundation
 
 /// Scripted chat simulator used exclusively by `SampleBackend`.
@@ -23,12 +24,24 @@ extension SampleBackend {
         let noHost = ProcessInfo.processInfo.arguments.contains("-PuppyOneSampleNoHost")
         if c.status == .asleep || c.status == .waking || noHost {
             if c.status == .asleep { wake(computerId: c.id) }
+            // Subscribe before exposing the first state, so even a fast test
+            // cannot acknowledge it before the sample is listening.
+            let steps = noHost ? sampleChatSteps() : nil
             handle.reaching = .waking
             Task {
-                try? await Task.sleep(for: .seconds(4))
+                var iterator = steps?.makeAsyncIterator()
+                if steps != nil {
+                    guard await iterator?.next() != nil else { return }
+                } else {
+                    try? await Task.sleep(for: .seconds(4))
+                }
                 handle.reaching = .connecting
                 self.sink?.backendDidChangeChat(handle.id, immediate: true)
-                try? await Task.sleep(for: .seconds(2))
+                if steps != nil {
+                    guard await iterator?.next() != nil else { return }
+                } else {
+                    try? await Task.sleep(for: .seconds(2))
+                }
                 handle.reaching = nil
                 if noHost {
                     handle.error = "This cloud computer was set up before Agents could run on it. Get a new cloud computer to use Agents there."
@@ -41,6 +54,33 @@ extension SampleBackend {
         } else {
             run(handle.id, script)
         }
+    }
+
+    /// XCTest and the sample app run in different processes. A notification
+    /// carries no data and is scoped to a single launch by the test's UUID.
+    private func sampleChatSteps() -> AsyncStream<Void>? {
+        #if DEBUG
+        if let channel = ProcessInfo.processInfo.environment["PUPPYONE_SAMPLE_CHAT_STEP"] {
+            return AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
+                var token: Int32 = 0
+                let status = notify_register_dispatch(channel, &token, .main) { _ in
+                    continuation.yield(())
+                }
+                guard status == NOTIFY_STATUS_OK else {
+                    continuation.finish()
+                    return
+                }
+                let registration = token
+                continuation.onTermination = { _ in _ = notify_cancel(registration) }
+                // End an abandoned test without advancing an unobserved phase.
+                Task {
+                    try? await Task.sleep(for: .seconds(90))
+                    continuation.finish()
+                }
+            }
+        }
+        #endif
+        return nil
     }
 
     func stopChat(handle: SampleChatHandle) {
@@ -78,6 +118,8 @@ extension SampleBackend {
     }
 
     func startSampleWork() {
+        // A UI test can hold its recipient until it explicitly submits to it.
+        if ProcessInfo.processInfo.environment["PUPPYONE_HOLD_SAMPLE_WORK"] == "1" { return }
         for h in handles.values where h.state == .working && !h.turns.isEmpty {
             let n = h.turns.count - 1
             let total = h.turns[n].total ?? 60

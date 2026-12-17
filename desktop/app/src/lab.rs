@@ -1,7 +1,6 @@
 //! Dev-capture pixel lab: a borderless window that renders one product surface
 //! with fixture data, captures it and quits. `PUPPYONE_LAB=<scenario>-<mode>`
-//! matches the reference cases of `tools/reference-workbench.mjs`, so native
-//! and product renders are compared at the same viewport and DPR.
+//! selects a scenario below. Compare at the same viewport and DPR.
 //!
 //! - `<workbench scenario>-<mode>`: the right sidebar (`tools/workbench-scenarios.json`).
 //! - `gallery[-dialog]-<mode>`: the component library (`ui::gallery`).
@@ -10,12 +9,12 @@
 //! - `cloud-<scenario>-<mode>`: Cloud surfaces over `fixtures/cloud-history.json`
 //!   (`tools/cloud-scenarios.json`).
 //! - `editor-<scenario>-<mode>`: one editor pane over a `fixtures/editor`
-//!   document (`tools/editor-scenarios.json`, `tools/reference-editor.mjs`).
+//!   document (`tools/editor-scenarios.json`).
 //! - `shell-<scenario>-<mode>`: the feedback dialog, a Header introduction
 //!   below a fixed entry, or a real shell on the empty Homepage of a packaged Stable build that still owes the analytics
 //!   notice (`tools/shell-scenarios.json`).
-use crate::features::settings::{Page, PreferencesStore, SettingsWorkspaceSurface};
 use crate::features::agent_bench::AgentBench;
+use crate::features::settings::{Page, PreferencesStore, SettingsWorkspaceSurface, WorkspaceView};
 use crate::theme;
 use gpui::{prelude::*, *};
 use std::path::PathBuf;
@@ -51,7 +50,7 @@ pub fn clock() -> Option<i64> {
     CLOCK.get().copied()
 }
 /// True in the pixel lab: finite attention animations render at rest, as
-/// the reference finishes them before capturing (`tools/reference-workbench.mjs`).
+/// they do in the reference images.
 pub fn settled() -> bool {
     std::env::var_os("PUPPYONE_LAB").is_some()
 }
@@ -150,7 +149,7 @@ impl Lab {
             cx.observe(&editor, |_, _, cx| cx.notify()).detach();
             Surface::Editor(editor)
         } else if let Some((name, text)) = editor_file {
-            // `tools/reference-editor.mjs`: one active pane (EditorPaneShell)
+            // Match the single active pane in the reference images
             // over the same in-memory fixture document.
             let editor = cx.new(|cx| {
                 let mut editor = crate::file_bench::host::DocumentEditor::new(cx);
@@ -172,7 +171,7 @@ impl Lab {
                 if scenario == "editor-html-edit" {
                     editor.lab_pane_segment("edit", window, cx);
                 }
-                // Pane chrome states of `tools/reference-editor.mjs`.
+                // Pane chrome states for the editor scenarios.
                 match scenario.as_str() {
                     "editor-md-source" => editor.lab_pane_segment("source", window, cx),
                     "editor-md-menu" | "editor-csv-menu" => editor.lab_state("menu", window, cx),
@@ -217,6 +216,15 @@ impl Lab {
             } else {
                 let shell_view = cx.new(|cx| {
                     let mut view = crate::app::Shell::new(window, cx);
+                    if shell.starts_with("home-") {
+                        view.command(
+                            crate::app::Command::SetWorkspaceView(
+                                crate::features::settings::WorkspaceView::Files,
+                            ),
+                            window,
+                            cx,
+                        );
+                    }
                     view.lab_home(shell.starts_with("home-empty"), cx);
                     if shell.starts_with("home-projects") {
                         view.lab_home_projects(shell, window, cx);
@@ -243,10 +251,13 @@ impl Lab {
                         let state = telemetry::fixture(Level::Basic, false, true);
                         telemetry::install_fixture(Some(state), cx);
                     }
-                    // Cloud is off by default; Plan exists only with it on
-                    // (`tools/reference-settings-entry.tsx`).
+                    // Use the real IDE directory for the Experimental capture;
+                    // don't bypass the product's page visibility checks.
                     let preferences = cx.new(|_| {
                         let mut store = PreferencesStore::memory();
+                        if page == Page::Experimental {
+                            store.state.workspace_view = WorkspaceView::Files;
+                        }
                         store.state.experimental.cloud_workspace = scenario == "settings-seats";
                         store
                     });

@@ -14,6 +14,9 @@ pub enum Region {
     Pane,
     PaneHeader,
     Launcher,
+    NewMachine,
+    SessionMenu,
+    SessionHistory,
     Layout,
     Composer,
     UserMessage,
@@ -46,7 +49,9 @@ pub enum Region {
 impl Region {
     pub fn area(self) -> &'static str {
         match self {
-            Self::Workbench | Self::Pane | Self::PaneHeader | Self::Launcher => "agent_bench",
+            Self::Workbench | Self::Pane | Self::PaneHeader | Self::Launcher | Self::NewMachine => {
+                "agent_bench"
+            }
             Self::Panel => "panels",
             Self::ChatCard | Self::ComputerTile => "agent_sidebar",
             Self::Terminal | Self::TerminalTheme => "terminal",
@@ -93,6 +98,9 @@ impl Region {
             ("agent_bench", "pane") => Pane,
             ("agent_bench", "pane_header") => PaneHeader,
             ("agent_bench", "launcher") => Launcher,
+            ("agent_bench", "new_machine") => NewMachine,
+            ("chat", "session_menu") => SessionMenu,
+            ("chat", "history") => SessionHistory,
             ("chat", "layout") => Layout,
             ("chat", "composer") => Composer,
             ("chat", "user_message") => UserMessage,
@@ -113,6 +121,7 @@ pub enum Slot {
     Portrait,
     Greeting,
     Wallpaper,
+    WebView,
     Clock,
     RunningCount,
     WaitingCount,
@@ -224,6 +233,12 @@ pub enum Slot {
     RecordTitle,
     RecordMeta,
     RecordStatus,
+    MachineHeader,
+    MachineHero,
+    MachineBody,
+    ProviderRail,
+    ProviderButton,
+    ConversationRow,
     ComputerDetails,
     AppearanceSettings,
     FilePreferences,
@@ -237,14 +252,20 @@ pub enum Slot {
 
 mod controls;
 pub use crate::paint::drop_shadow;
-pub use controls::{ButtonColors, CursorShape, TerminalOptions};
+pub use controls::{
+    ButtonColors, CursorShape, PlaceButton, PlaceFill, TerminalOptions, TitleColor,
+};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Metrics {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place_button: Option<PlaceButton>,
     /// Keep each host-provided activity step visible in the summary.
     #[serde(default, skip_serializing_if = "crate::paint::is_default")]
     pub show_steps: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub menu_height: Option<u16>,
     pub width: Option<u16>,
     pub gutter: Option<u8>,
     /// Zero means the available width. None follows the transcript.
@@ -264,7 +285,7 @@ pub struct Node {
     #[serde(default, skip_serializing_if = "crate::paint::is_default")]
     pub paint: Paint,
     #[serde(default, skip_serializing_if = "crate::paint::is_default")]
-    pub gap: u8,
+    pub gap: Option<u8>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub value: String,
     #[serde(default, skip_serializing_if = "crate::paint::is_default")]
@@ -275,7 +296,9 @@ impl Slot {
         use Slot::*;
         matches!(
             self,
-            Text | Greeting
+            ConversationRow
+                | Text
+                | Greeting
                 | Clock
                 | RunningCount
                 | WaitingCount
@@ -289,6 +312,9 @@ impl Slot {
 }
 
 impl Node {
+    pub fn gap_px(&self) -> u8 {
+        self.gap.unwrap_or_default()
+    }
     pub fn find(&self, slot: Slot) -> Option<&Self> {
         if self.slot == slot {
             Some(self)
@@ -305,16 +331,81 @@ pub struct Layout {
     pub metrics: Metrics,
 }
 impl Layout {
+    /// Resolve only matching semantic slots. Never merge children by position:
+    /// a user can move the toolbar or replace a native card with a custom tree.
+    /// Validate the composite too, before sizing a native control from it.
+    pub fn inherit(&mut self, base: &Layout, region: Region) -> Result<(), String> {
+        use Slot::*;
+        fn merge(node: &mut Node, base: &Node) {
+            node.paint.inherit_frame(&base.paint);
+            node.gap = node.gap.or(base.gap);
+        }
+        if region == Region::Launcher && self.metrics.place_button.is_none() {
+            self.metrics.place_button = base.metrics.place_button;
+        }
+        if region == Region::SessionMenu {
+            self.metrics.menu_height = self.metrics.menu_height.or(base.metrics.menu_height);
+        }
+        if matches!(
+            region,
+            Region::Layout | Region::NewMachine | Region::SessionMenu
+        ) {
+            self.metrics.width = self.metrics.width.or(base.metrics.width);
+            self.metrics.gutter = self.metrics.gutter.or(base.metrics.gutter);
+        }
+        let root = &base.root;
+        let same_card = match region {
+            Region::ChatCard => self.root.find(CardBody).is_some(),
+            Region::FileCard => self.root.find(FileItemBody).is_some(),
+            _ => true,
+        };
+        if same_card {
+            merge(&mut self.root, root);
+            if region == Region::ChatCard {
+                self.root.states.title = self.root.states.title.or(root.states.title);
+            }
+        }
+        fn inherit_children(node: &mut Node, root: &Node, region: Region) {
+            for child in &mut node.children {
+                let reference = match child.slot {
+                    Row if region == Region::Composer && child.find(Picker).is_some() => root
+                        .children
+                        .iter()
+                        .find(|n| n.slot == Row && n.find(Picker).is_some()),
+                    Row | Column | Text | Spacer => None,
+                    _ => root.find(child.slot),
+                };
+                if let Some(base) = reference {
+                    merge(child, base);
+                    if matches!(region, Region::SessionHistory | Region::SessionMenu) {
+                        child.paint.inherit_size(&base.paint);
+                    }
+                }
+                inherit_children(child, root, region);
+            }
+        }
+        inherit_children(&mut self.root, root, region);
+        self.validate(region)
+    }
+
     pub fn wallpaper(&self) -> bool {
         self.root.find(Slot::Wallpaper).is_some()
     }
     pub fn validate(&self, region: Region) -> Result<(), String> {
         use Slot::*;
+        if let Some(button) = self.metrics.place_button
+            && (region != Region::Launcher || !button.valid())
+        {
+            return Err("invalid launcher place button".into());
+        }
         if self.metrics.show_steps && region != Region::Activity {
             return Err("show_steps is only supported on activity".into());
         }
         if region == Region::TerminalTheme {
             return self.validate_theme();
+        }
+        if self.metrics.menu_height.is_some() && region != Region::SessionMenu {
+            return Err("menu_height belongs to the session menu".into());
         }
         if self.metrics.terminal.is_some()
             || self.root.slot != Column
@@ -338,10 +429,11 @@ impl Layout {
                             | Region::Files
                             | Region::Terminal
                     ))
-            || self
-                .metrics
-                .width
-                .is_some_and(|w| !(400..=1440).contains(&w))
+            || self.metrics.width.is_some_and(|w| match region {
+                Region::NewMachine => !(360..=720).contains(&w),
+                Region::SessionMenu => !(260..=560).contains(&w),
+                _ => !(400..=1440).contains(&w),
+            })
             || (region != Region::Layout
                 && (self.metrics.composer_width.is_some() || self.metrics.user_left.is_some()))
             || self
@@ -349,6 +441,15 @@ impl Layout {
                 .composer_width
                 .is_some_and(|w| w != 0 && !(200..=4096).contains(&w))
             || match region {
+                Region::Launcher => self.metrics.width.is_some() || self.metrics.gutter.is_some(),
+                Region::NewMachine => self.metrics.gutter.is_some(),
+                Region::SessionMenu => {
+                    self.metrics.gutter.is_some()
+                        || self
+                            .metrics
+                            .menu_height
+                            .is_some_and(|h| !(260..=640).contains(&h))
+                }
                 Region::Layout => self.metrics.gutter.is_some_and(|g| g > 40),
                 // Leave room for the block drag handle and editable table controls.
                 Region::FileMarkdown => {
@@ -388,6 +489,7 @@ impl Layout {
                         matches!(
                             s,
                             Text | Wallpaper
+                                | WebView
                                 | Clock
                                 | RunningCount
                                 | WaitingCount
@@ -395,6 +497,7 @@ impl Layout {
                                 | ToggleDetails
                         )
                     })
+                    && (!has(WebView) || once(WebView))
                     && (!has(ToggleDetails) || once(ToggleDetails))
                     && (self.root.find(Details).is_some() == has(ToggleDetails))
                     && (!has(NewChat) || once(NewChat))
@@ -418,6 +521,9 @@ impl Layout {
                     && slots.iter().all(|s| {
                         matches!(s, TaskBar | StatusRegion | Transcript | EmptyState | Dock)
                     })
+            }
+            Region::NewMachine | Region::SessionMenu | Region::SessionHistory => {
+                self.validate_agent_controls(region, &slots)
             }
             Region::Composer => self.composer_valid(&slots),
             Region::UserMessage
@@ -469,9 +575,29 @@ impl Node {
         *count += 1;
         let panel = r == Region::Panel;
         let group = matches!(self.slot, Column | Row | Details);
+        if self.slot == WebView && (!panel || self.webview_url().is_none()) {
+            return Err("webview requires an HTTPS website in a community panel".into());
+        }
         let states = self.states;
+        // A native file body owns its highlights in grid, list and column
+        // presentations. Only the custom row passes them to GPUI.
+        if d == 0
+            && r == Region::FileCard
+            && self.find(FileItemBody).is_some()
+            && (states.selected.is_some() || states.hover.is_some())
+        {
+            return Err(
+                "FileCard: use file_name() in a custom row for hover_bg or selected_bg".into(),
+            );
+        }
         if ((states.running.is_some() || states.busy.is_some() || states.disabled.is_some())
             && self.slot != Primary)
+            || states.title.is_some_and(|color| {
+                r != Region::ChatCard
+                    || d != 0
+                    || self.find(CardBody).is_none()
+                    || matches!(color, TitleColor::Rgba(value) if value & 0xff == 0)
+            })
             || (states.selected_text.is_some() && !(r == Region::ChatCard && d == 0))
             || ((states.hover.is_some() || states.selected.is_some())
                 && !(d == 0
@@ -483,7 +609,10 @@ impl Node {
                             | Region::ChatCard
                     )))
         {
-            return Err("unsupported state colours for this element".into());
+            return Err(format!(
+                "unsupported state colours for this element in {r:?} on {:?}",
+                self.slot
+            ));
         }
         // Only the task bar may share a row with the transcript. Approval
         // prompts and the input dock always keep the whole available width.
@@ -492,7 +621,7 @@ impl Node {
             if !matches!(
                 slots.as_slice(),
                 [TaskBar, Transcript] | [Transcript, TaskBar]
-            ) || self.gap > 24
+            ) || self.gap_px() > 24
                 || !self.value.is_empty()
                 || self.paint != Paint::default()
             {
@@ -511,7 +640,7 @@ impl Node {
             header.validate(Region::Activity, d + 1, count, &mut parts)?;
             if d != 1
                 || !matches!(header.slot, Row | Column)
-                || self.gap != 0
+                || self.gap_px() != 0
                 || self.paint.has_size()
                 || !self.value.is_empty()
                 || parts
@@ -558,7 +687,7 @@ impl Node {
         };
         if d > bound
             || *count > 96
-            || self.gap > 24
+            || self.gap_px() > 24
             || (self.slot == Wallpaper
                 && (d != 1 || !matches!(r, Region::Workbench | Region::Layout | Region::Panel)))
             || (self.slot == Text
@@ -570,9 +699,10 @@ impl Node {
                         | Region::Launcher
                 ) || self.value.chars().count() > 96
                     || self.value.chars().any(char::is_control)))
-            || (!matches!(self.slot, Text | Portrait | Greeting) && !self.value.is_empty())
+            || (!matches!(self.slot, Text | Portrait | Greeting | WebView)
+                && !self.value.is_empty())
             || (d > 0 && group && !panel)
-            || (!group && (!self.children.is_empty() || self.gap != 0))
+            || (!group && (!self.children.is_empty() || self.gap_px() != 0))
             || (self.slot == Details
                 && (d != 1
                     || self
@@ -605,11 +735,16 @@ impl Node {
                         || r == Region::Workbench
                             && !self.paint.has_size()
                             && !self.paint.has_alignment())
-                        || (self.gap != 0 && r != Region::PaneHeader))
+                        || (self.gap_px() != 0 && r != Region::PaneHeader))
                 || !root
                     && !ink
                     && !matches!(self.slot, Row | CodeBlock | Table | EmptyState)
                     && self.paint != Paint::default()
+                    && !(r == Region::Layout
+                        && matches!(self.slot, StatusRegion | Dock)
+                        && self.paint.padding_only()
+                        && self.paint.vertical_inset() <= 48
+                        && self.paint.horizontal_inset() <= 80)
                 || !root && !label && self.paint.has_size()
                 || r == Region::Launcher && out.len() > 3
             {
@@ -624,8 +759,13 @@ impl Node {
             for child in &self.children {
                 child.validate(r, d + 1, count, out)?;
             }
-            if self.slot == Details && self.children.iter().any(|n| n.find(NewChat).is_some()) {
-                return Err("actions must stay visible".into());
+            if self.slot == Details
+                && self
+                    .children
+                    .iter()
+                    .any(|n| n.find(NewChat).is_some() || n.find(WebView).is_some())
+            {
+                return Err("actions and webviews must stay visible".into());
             }
         } else {
             out.push(self.slot)
@@ -670,6 +810,63 @@ pub fn text(value: impl Into<String>) -> Widget {
     Widget {
         value: value.into(),
         ..widget(Slot::Text)
+    }
+}
+/// A single host-owned HTTPS viewport in a community panel. Opening it
+/// requires a local user gesture. The URL grants no access to the host.
+pub fn webview(url: impl Into<String>) -> Widget {
+    Widget {
+        value: url.into(),
+        ..widget(Slot::WebView)
+    }
+}
+
+impl Node {
+    /// Used both when decoding a package and when binding a native viewport.
+    #[doc(hidden)]
+    pub fn webview_url(&self) -> Option<url::Url> {
+        let raw = &self.value;
+        if self.slot != Slot::WebView
+            || raw.len() > 2048
+            || raw
+                .chars()
+                .any(|c| c.is_control() || c.is_whitespace() || c == '\\')
+        {
+            return None;
+        }
+        let authority = raw
+            .strip_prefix("https://")?
+            .split(['/', '?', '#'])
+            .next()?;
+        if authority.is_empty() || authority.contains('@') {
+            return None;
+        }
+        let url = url::Url::parse(raw).ok()?;
+        // Use the URL parser's ASCII domain. IP literals (including abbreviated
+        // IPv4) and common local names are not community website destinations.
+        let host = url.domain()?;
+        let host = host.strip_suffix('.').unwrap_or(host);
+        if !host.contains('.')
+            || host.len() > 253
+            || url.as_str().len() > 2048
+            || host.ends_with(".localhost")
+            || host.ends_with(".local")
+            || host.ends_with(".internal")
+            || host == "home.arpa"
+            || host.ends_with(".home.arpa")
+            || host.split('.').any(|label| {
+                label.is_empty()
+                    || label.len() > 63
+                    || label.starts_with('-')
+                    || label.ends_with('-')
+                    || !label
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            })
+        {
+            return None;
+        }
+        Some(url)
     }
 }
 /// A transparent, opt-in launcher image. The host owns the native input.
@@ -721,6 +918,9 @@ pub use panel as composer;
 pub use panel as assistant_message;
 pub use panel as user_message;
 pub use panel as launcher;
+pub use panel as new_machine;
+pub use panel as session_menu;
+pub use panel as session_history;
 pub use panel as activity;
 pub use panel as markdown;
 pub use panel as header_actions;
@@ -757,6 +957,12 @@ slots! {
     history_toolbar => HistoryToolbar,
     history_viewport => HistoryViewport,
     history_footer => HistoryFooter,
+    machine_header => MachineHeader,
+    machine_hero => MachineHero,
+    machine_body => MachineBody,
+    provider_rail => ProviderRail,
+    provider_button => ProviderButton,
+    conversation_row => ConversationRow,
     record_title => RecordTitle,
     record_meta => RecordMeta,
     record_status => RecordStatus,
@@ -829,6 +1035,11 @@ impl Widget {
         self.metrics.width = Some(if v.fract() == 0. { v as u16 } else { 0 });
         self
     }
+    pub fn menu_height(mut self, h: Pixels) -> Self {
+        let v = f32::from(h);
+        self.metrics.menu_height = Some(if v.fract() == 0. { v as u16 } else { 0 });
+        self
+    }
     pub fn gutter(mut self, g: Pixels) -> Self {
         self.metrics.gutter = Some(pixels(g).unwrap_or(u8::MAX));
         self
@@ -862,6 +1073,12 @@ impl Widget {
                 _ => return Err("use flex_row or flex_col on each stack".into()),
             }
         }
+        if region == Region::Panel
+            && matches!(self.slot, Column | WebView)
+            && self.style.size == StyleRefinement::default().size_full().size
+        {
+            self.style.size = Default::default();
+        }
         if self.slot == Wallpaper {
             if self.value != WALLPAPER {
                 return Err("expected wallpaper.jpg".into());
@@ -875,16 +1092,16 @@ impl Widget {
             && (self.slot.fills_page()
                 || matches!(
                     self.slot,
-                    PaneTree | PaneContent | Transcript | Editor | Spacer
+                    PaneTree | PaneContent | Transcript | Editor | Spacer | WebView
                 ))
         {
             allowed = allowed.flex_1();
         }
         let gap = if let Some(DefiniteLength::Absolute(p)) = self.style.gap.width {
             allowed = allowed.gap(p);
-            pixels(p.to_pixels(DESIGN_REM))?
+            Some(pixels(p.to_pixels(DESIGN_REM))?)
         } else {
-            0
+            None
         };
         let mut paint = Paint::default();
         if self.style != allowed {

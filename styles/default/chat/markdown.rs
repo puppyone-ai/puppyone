@@ -1,3 +1,4 @@
+use gpui_kit::{Styled, px};
 use po_ui_templates::surface::*;
 
 pub fn view() -> Widget {
@@ -5,6 +6,6 @@ pub fn view() -> Widget {
         .child(paragraph())
         .child(heading())
         .child(quote())
-        .child(code_block())
+        .child(code_block().rounded(px(8.)))
         .child(table())
 }

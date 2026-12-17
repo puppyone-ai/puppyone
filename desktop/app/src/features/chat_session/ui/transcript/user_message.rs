@@ -9,6 +9,7 @@ use crate::features::chat_session::domain::prompt_mentions::{
 };
 use crate::localization::{Arg, bidi_isolate, t, tf};
 use crate::theme;
+use crate::theme::visuals;
 use crate::ui::components::PersonMark;
 use crate::ui::rich_text::RichText;
 use gpui::{prelude::*, *};
@@ -119,7 +120,7 @@ impl TranscriptModel {
         let line_height = authored
             .and_then(|s| s.line)
             .or_else(|| face.line_px().map(f32::from))
-            .unwrap_or(content_size * 1.65);
+            .unwrap_or(content_size * visuals::chat().body_leading);
         let face_key = format!("{face_key}:{content_size}:{line_height}:{}", font.weight.0);
         let body: AnyElement = if !has_mentions {
             // Plain text lives in a single bounded selectable block so GPUI's
@@ -154,7 +155,7 @@ impl TranscriptModel {
                 .max_w_full()
                 .flex_wrap()
                 .items_baseline()
-                .gap_y(px(2.));
+                .gap_y(px(visuals::spacing().micro));
             for (seg_idx, segment) in segments.into_iter().enumerate() {
                 row = match segment {
                     PromptPart::Text(piece) if !piece.is_empty() => row.child(
@@ -203,7 +204,7 @@ impl TranscriptModel {
                 div()
                     .debug_selector(|| format!("agent-task-handoff:{}", part.id))
                     .w_full()
-                    .pb(px(10.))
+                    .pb(px(visuals::spacing().content))
                     .flex()
                     .justify_center()
                     .child(
@@ -217,11 +218,8 @@ impl TranscriptModel {
         let bubble = v_flex()
             .debug_selector(move || selector)
             .min_w_0()
-            .max_w(relative(0.82))
+            .max_w(relative(visuals::chat().bubble_fraction))
             .overflow_hidden()
-            .px(px(13.))
-            .py(px(7.))
-            .rounded(px(12.))
             .bg(if is_teammate {
                 a.control_surface
             } else {
@@ -233,7 +231,7 @@ impl TranscriptModel {
                     .unwrap_or(a.user_message_surface)
             })
             .when(is_teammate, |d| d.border_1().border_color(a.border_subtle))
-            .when(!is_teammate, |d| face.frame().apply(d, false))
+            .map(|d| face.frame().apply(d, false))
             .when(plain && !is_teammate, |d| {
                 d.max_w_full()
                     .px_0()
@@ -247,8 +245,8 @@ impl TranscriptModel {
                         .min_w_0()
                         .max_w_full()
                         .flex_wrap()
-                        .gap(px(6.))
-                        .mb(px(6.))
+                        .gap(px(visuals::chat().media_gap))
+                        .mb(px(visuals::chat().media_gap))
                         .children(media.iter().map(|reference| {
                             let selector = format!("agent-media:{}", reference.display_name);
                             div()
@@ -256,9 +254,9 @@ impl TranscriptModel {
                                 .min_w_0()
                                 .max_w_full()
                                 .truncate()
-                                .px(px(6.))
-                                .py(px(2.))
-                                .rounded(px(4.))
+                                .px(px(visuals::chat().media_inset_x))
+                                .py(px(visuals::chat().media_inset_y))
+                                .rounded(px(visuals::chat().media_radius))
                                 .border_1()
                                 .border_color(a.border_subtle)
                                 .text_size(px(m.left.meta))
@@ -272,8 +270,8 @@ impl TranscriptModel {
                     div()
                         .min_w_0()
                         .max_w_full()
-                        .text_size(px(m.left.content))
-                        .line_height(px(m.left.content * 1.65))
+                        .text_size(px(content_size))
+                        .line_height(px(line_height))
                         .text_color(a.text)
                         .child(body),
                 )
@@ -282,7 +280,7 @@ impl TranscriptModel {
                 let selector = format!("agent-delivery:{label}");
                 div()
                     .debug_selector(move || selector)
-                    .mt(px(4.))
+                    .mt(px(visuals::chat().delivery_gap))
                     .text_size(px(m.left.meta))
                     .line_height(px(m.right.meta_line_height))
                     .text_color(a.text_muted)
@@ -339,7 +337,7 @@ impl TranscriptModel {
             let badge_scale = if origin.logo_fills { 1. } else { 0.72 };
             let avatar_with_badge = div()
                 .relative()
-                .size(px(18.))
+                .size(px(visuals::chat().sender_icon))
                 .flex_shrink_0()
                 .child(PersonMark::new(tone, initial).side(18.))
                 .child(
@@ -366,8 +364,8 @@ impl TranscriptModel {
                 .debug_selector(move || origin_selector)
                 .items_center()
                 .justify_end()
-                .gap(px(6.))
-                .mb(px(4.))
+                .gap(px(visuals::spacing().inline))
+                .mb(px(visuals::spacing().tight))
                 .child(
                     div()
                         .text_size(px(m.left.meta))
@@ -399,8 +397,8 @@ impl TranscriptModel {
                 .debug_selector(move || sender_selector)
                 .items_center()
                 .justify_end()
-                .gap(px(5.))
-                .mb(px(4.))
+                .gap(px(visuals::spacing().compact))
+                .mb(px(visuals::spacing().tight))
                 .child(PersonMark::new(tone, initial).side(16.))
                 .child(
                     div()

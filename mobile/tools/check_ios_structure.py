@@ -33,7 +33,7 @@ BACKEND_PROTOCOL_EXT_RE = re.compile(
     r"TerminalService|LocalContent)\b"
 )
 EMPTY_FUNC_RE = re.compile(r"\bfunc\b[^{}]*\{\s*\}")
-LIVE_INFO_RE = re.compile(r"\blive\.info\(\)")
+LIVE_INFO_RE = re.compile(r"\blive\.(?:info|readUpdate)\(")
 ACTOR_DECL_RE = re.compile(r"^\s*(?:private\s+|internal\s+|public\s+)?actor\s+\w+")
 TYPE_DECL_RE = re.compile(r"^\s*(?:(?:private|internal|public|final)\s+)*(?:class|struct|enum|actor)\s+\w+")
 
@@ -202,13 +202,13 @@ def check_repo() -> list[str]:
     violations: list[str] = []
 
     # 1 & 6. Line-count and semicolon checks across all iOS Swift sources outside Generated/.
-    for base in (IOS_ROOT / "PuppyOne", IOS_ROOT / "Shared", IOS_ROOT / "Widgets", IOS_ROOT / "PuppyOneTests"):
+    for base in (IOS_ROOT / "PuppyOne", IOS_ROOT / "Shared", IOS_ROOT / "Widgets", IOS_ROOT.parents[1] / "tests/regression/workbench/unit/ios"):
         if not base.exists():
             continue
         for swift_file in sorted(base.rglob("*.swift")):
             if is_generated(swift_file):
                 continue
-            rel = swift_file.relative_to(IOS_ROOT)
+            rel = swift_file.relative_to(IOS_ROOT.parents[1])
             lines = swift_file.read_text(encoding="utf-8").splitlines()
             if len(lines) > MAX_LINES:
                 violations.append(f"{rel}: {len(lines)} lines (limit {MAX_LINES})")

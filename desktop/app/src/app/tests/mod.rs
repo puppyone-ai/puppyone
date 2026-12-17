@@ -4,45 +4,90 @@ use super::*;
 use crate::documents::Phase;
 use gpui::EntityInputHandler;
 
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/across_windows.rs"]
 mod across_windows;
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/ade_files_browser.rs"]
 mod ade_files_browser;
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/ade_files_browser_context_menu.rs"]
 mod ade_files_browser_context_menu;
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/ade_files_browser_empty_state.rs"]
 mod ade_files_browser_empty_state;
+#[cfg(feature = "dev-capture")]
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/ade_updates.rs"]
+mod ade_updates;
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/agent_view.rs"]
 mod agent_view;
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/appearance_settings.rs"]
 mod appearance_settings;
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/autosave.rs"]
 mod autosave;
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/brand_assets.rs"]
 mod brand_assets;
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/bundled_modules.rs"]
 mod bundled_modules;
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/chat_apps.rs"]
 mod chat_apps;
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/close_lifecycle.rs"]
 mod close_lifecycle;
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/cloud_import.rs"]
 mod cloud_import;
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/cloud_link.rs"]
 mod cloud_link;
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/cloud_opening.rs"]
 mod cloud_opening;
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/cloud_screen.rs"]
 mod cloud_screen;
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/cloud_share.rs"]
 mod cloud_share;
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/computer_mode.rs"]
 mod computer_mode;
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/dialog_layer.rs"]
 mod dialog_layer;
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/editing.rs"]
 mod editing;
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/editor_start.rs"]
 mod editor_start;
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/explorer_pane.rs"]
 mod explorer_pane;
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/file_window.rs"]
 mod file_window;
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/file_window_access.rs"]
 mod file_window_access;
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/file_window_header.rs"]
 mod file_window_header;
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/file_window_parity.rs"]
 mod file_window_parity;
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/folder_availability.rs"]
 mod folder_availability;
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/home_groups.rs"]
 mod home_groups;
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/homepage.rs"]
 mod homepage;
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/multi_machine_switch.rs"]
 mod multi_machine_switch;
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/native_surface_sash.rs"]
 mod native_surface_sash;
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/other_computers.rs"]
 mod other_computers;
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/peer_projects.rs"]
+mod peer_projects;
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/pane_actions.rs"]
 mod pane_actions;
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/pane_layout.rs"]
 mod pane_layout;
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/project_lifecycle.rs"]
 mod project_lifecycle;
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/save_status.rs"]
 mod save_status;
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/settings_import.rs"]
 mod settings_import;
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/sidebar_surfaces.rs"]
 mod sidebar_surfaces;
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/sign_in_dialog.rs"]
 mod sign_in_dialog;
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/source_companion.rs"]
 mod source_companion;
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/window_chrome.rs"]
 mod window_chrome;
 
 // The editor and sidebar read their initial view when the shell is built.

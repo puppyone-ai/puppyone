@@ -1,4 +1,5 @@
-//! Cloud Computer Screen: one live screen over a persistent VNC/RFB stream.
+//! Screen is bound to a machine, independently of its active Path.
+//! Personal devices use WebRTC. VMs can also use the legacy RFB transport.
 //! It opens over the main area from the Header's Computer button, which
 //! previews its live picture on hover while it is closed, with explicit
 //! `Take control` input gating.
@@ -6,6 +7,9 @@
 //! In Computer Mode the same screen shows a computer on this computer
 //! (`DesktopLocalComputerWorkspace`): its desktop's display over loopback
 //! VNC, or what keeps it from showing — asleep, starting, or no desktop yet.
+#[cfg(test)]
+#[path = "../../../../../../tests/regression/cloud/component/po_app/cloud/screen/first_frame.rs"]
+mod component_tests;
 mod input;
 mod session;
 mod transport;
@@ -87,10 +91,16 @@ impl ScreenLayout {
     }
 }
 
-pub struct CloudScreen {
+/// Existing templates and shell integrations refer to this component by its original name.
+pub type CloudScreen = MachineScreen;
+pub struct MachineScreen {
     pub(crate) drawer_skin: Option<std::sync::Arc<crate::features::ui_templates::Skin>>,
     preferences: Entity<PreferencesStore>,
     focus: FocusHandle,
+    personal: Option<(String, crate::cloud::auth::model::Binding)>,
+    display_id: Option<String>,
+    capabilities: Option<crate::workspace::screen::ScreenCapabilities>,
+    failure: Option<crate::workspace::screen::ScreenFailure>,
     target: Option<SandboxTarget>,
     /// Computer Mode: the window's workspace folder, and the computer it is
     /// on this computer, when it is one.
@@ -154,9 +164,9 @@ pub struct CloudScreen {
     input: InputState,
 }
 
-impl EventEmitter<CloudScreenEvent> for CloudScreen {}
+impl EventEmitter<CloudScreenEvent> for MachineScreen {}
 
-impl CloudScreen {
+impl MachineScreen {
     pub fn new(
         preferences: Entity<PreferencesStore>,
         window: &mut Window,
@@ -185,6 +195,10 @@ impl CloudScreen {
             drawer_skin: None,
             preferences,
             focus,
+            personal: None,
+            display_id: None,
+            capabilities: None,
+            failure: None,
             target: None,
             local_path: None,
             local: None,
@@ -260,6 +274,9 @@ impl CloudScreen {
     /// There is a computer screen to offer here (the Header shows its
     /// Computer button).
     pub fn entry_available(&self, cx: &App) -> bool {
+        if self.personal.is_some() {
+            return true;
+        }
         if self.local.is_some() {
             return flags::computer_mode_enabled(&self.preferences, cx);
         }
@@ -270,13 +287,14 @@ impl CloudScreen {
 
     /// True once a Cloud Computer sandbox target has been attached.
     pub fn has_target(&self) -> bool {
-        self.target.is_some()
+        self.personal.is_some() || self.target.is_some()
     }
 
     /// True when Screen is built into this Cloud Computer but locked behind a
     /// paid plan or credit top-up.
     pub fn screen_plan_required(&self) -> bool {
-        self.local.is_none()
+        self.personal.is_none()
+            && self.local.is_none()
             && (self.sandbox.availability() == ScreenAvailability::PlanRequired
                 || self.sandbox.desktop_entitled == Some(false))
     }
@@ -325,6 +343,9 @@ impl CloudScreen {
     /// There is a display to stream: the Cloud Computer's, or the desktop of
     /// the computer on this computer.
     fn streams(&self, cx: &App) -> bool {
+        if self.personal.is_some() {
+            return true;
+        }
         match self.local_screen(cx) {
             Some(screen) => matches!(screen, computer_mode::Screen::Desktop { .. }),
             None => {
@@ -343,6 +364,9 @@ impl CloudScreen {
         path: Option<std::path::PathBuf>,
         cx: &mut Context<Self>,
     ) {
+        if self.personal.is_some() {
+            return;
+        }
         if self.local_path != path {
             self.local_path = path;
             self.refresh_local(cx);
@@ -391,7 +415,59 @@ impl CloudScreen {
         }
     }
 
+    /// Only a machine change invalidates the display. Switching a path on
+    /// the same device leaves the decoder, input lease and video track alone.
+    pub fn bind_personal(&mut self, device: Option<String>, cx: &mut Context<Self>) {
+        let next = device.and_then(|id| {
+            crate::features::cloud::account::broker_and_binding(cx)
+                .map(|(_, binding)| (id, binding))
+        });
+        self.bind_personal_account(next, cx);
+    }
+    fn bind_personal_account(
+        &mut self,
+        next: Option<(String, crate::cloud::auth::model::Binding)>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.personal == next {
+            return;
+        }
+        self.teardown_session(cx);
+        self.personal = next;
+        self.operator = None;
+        self.interactive = false;
+        self.screenshot_feedback_task = None;
+        self.screenshot_copied = false;
+        self.shutter_flash = None;
+        self.display_id = None;
+        self.capabilities = None;
+        self.failure = None;
+        self.shown = false;
+        self.expanded = false;
+        self.pending_cloud_project = false;
+        self.display_sleeping = false;
+        self.sleep_teardown_task = None;
+        self.display_transition = None;
+        self.last_frame_dims = None;
+        self.viewport_bounds = None;
+        self.live_display_rect.set(None);
+        self.resolution_menu_open = false;
+        if self.personal.is_some() {
+            self.target = None;
+            self.sandbox = Default::default();
+            self.local = None;
+            self.local_path = None;
+        }
+        cx.notify();
+    }
+    fn can_control(&self) -> bool {
+        self.personal.is_none() || self.capabilities.as_ref().is_some_and(|c| c.control)
+    }
+
     pub fn set_target(&mut self, target: Option<SandboxTarget>, cx: &mut Context<Self>) {
+        if self.personal.is_some() {
+            return;
+        }
         match (&self.target, &target) {
             (None, None) => return,
             (Some(prev), Some(next)) if prev.same_instance(next) => {
@@ -581,10 +657,17 @@ impl CloudScreen {
     }
 
     pub fn take_control(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.is_shown(cx) || self.display_sleeping || self.phase != StreamPhase::Connected {
+        if !self.can_control()
+            || !self.is_shown(cx)
+            || self.display_sleeping
+            || self.phase != StreamPhase::Connected
+        {
             return;
         }
         self.resolution_menu_open = false;
+        if self.personal.is_some() {
+            self.send_cmd(ScreenCommand::Control(true));
+        }
         self.interactive = true;
         self.focus.focus(window, cx);
         cx.notify();
@@ -666,7 +749,7 @@ impl CloudScreen {
     /// Unified hardware monitor power button: sleeps/wakes the display, wakes a
     /// sleeping computer, turns screen streaming back on, or retries a dropped stream.
     pub fn press_power(&mut self, cx: &mut Context<Self>) {
-        if self.local.is_none() && self.target.is_none() {
+        if self.personal.is_none() && self.local.is_none() && self.target.is_none() {
             return;
         }
         if let Some(local) = self.local_screen(cx) {
@@ -727,6 +810,9 @@ impl CloudScreen {
     pub fn release_control(&mut self, cx: &mut Context<Self>) {
         self.release_inputs();
         if self.interactive {
+            if self.personal.is_some() {
+                self.send_cmd(ScreenCommand::Control(false));
+            }
             self.interactive = false;
             cx.notify();
         }
@@ -757,6 +843,9 @@ impl CloudScreen {
     /// display-sleep, machine-asleep, stream-off, or disconnected states —
     /// inactive controls simply appear dimmed and non-clickable.
     pub(super) fn surface_ready(&self, cx: &App) -> bool {
+        if self.personal.is_some() {
+            return true;
+        }
         if self.is_connecting_cloud(cx) {
             return true;
         }
@@ -887,7 +976,9 @@ impl CloudScreen {
     }
 
     fn on_preferences_changed(&mut self, cx: &mut Context<Self>) {
-        let enabled = if self.local.is_some() {
+        let enabled = if self.personal.is_some() {
+            true
+        } else if self.local.is_some() {
             flags::computer_mode_enabled(&self.preferences, cx)
         } else {
             flags::cloud_screen_enabled(&self.preferences, cx)
@@ -908,7 +999,10 @@ impl CloudScreen {
     }
 
     fn reconcile_stream(&mut self, cx: &mut Context<Self>) {
-        let wants_stream = self.entry_available(cx) && self.streams(cx) && !self.display_sleeping;
+        let wants_stream = (self.personal.is_none() || self.shown)
+            && self.entry_available(cx)
+            && self.streams(cx)
+            && !self.display_sleeping;
         if !wants_stream {
             self.teardown_session(cx);
             return;
@@ -1183,7 +1277,7 @@ impl CloudScreen {
     }
 }
 
-impl Render for CloudScreen {
+impl Render for MachineScreen {
     /// The main area while the screen is open: non-monitor setup notices
     /// (preview, plan required, install, unavailable), or the interactive stage
     /// surface over which `render_live` continuously paints the physical monitor

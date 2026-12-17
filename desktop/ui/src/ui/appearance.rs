@@ -25,6 +25,7 @@ pub struct Appearance {
     pub agent_stage: bool,
     /// The pack's palette in this colour mode.
     pub palette: Theme,
+    pub visuals: po_theme::visuals::ResolvedVisuals,
 }
 impl Global for Appearance {}
 impl Default for Appearance {
@@ -42,7 +43,12 @@ impl Appearance {
             fonts: Default::default(),
             agent_stage: false,
             palette: theme::pack_theme(pack, dark),
+            visuals: theme::visuals::default_values(dark),
         }
+    }
+    pub fn with_visuals(mut self, visuals: po_theme::visuals::ResolvedVisuals) -> Self {
+        self.visuals = visuals;
+        self
     }
     pub fn with_fonts(mut self, fonts: crate::typography::fonts::Selection) -> Self {
         self.fonts = fonts;
@@ -64,24 +70,28 @@ impl Appearance {
     /// windows refresh on their next frame.
     pub fn apply(self, window: Option<&mut Window>, cx: &mut App) -> bool {
         let changed = cx.try_global::<Self>().is_none_or(|current| {
-            (
-                current.dark,
-                &current.pack,
-                current.scale,
-                current.pointer_cursors,
-                &current.fonts,
-                current.agent_stage,
-            ) != (
-                self.dark,
-                &self.pack,
-                self.scale,
-                self.pointer_cursors,
-                &self.fonts,
-                self.agent_stage,
-            )
+            current.visuals != self.visuals
+                || (
+                    current.dark,
+                    &current.pack,
+                    current.scale,
+                    current.pointer_cursors,
+                    &current.fonts,
+                    current.agent_stage,
+                ) != (
+                    self.dark,
+                    &self.pack,
+                    self.scale,
+                    self.pointer_cursors,
+                    &self.fonts,
+                    self.agent_stage,
+                )
         });
+        theme::visuals::activate(self.dark, self.visuals.clone());
         theme::set_scale(self.scale);
-        theme::set_agent_stage(self.agent_stage);
+        // Every Agent layout, the Default one included, keeps the ADE View's
+        // compact type table (0.6.0).
+        theme::set_compact_agent_type(self.agent_stage);
         theme::set_pack(&self.pack);
         theme::set_pointer_cursors(self.pointer_cursors);
         theme::sync_kit(self.dark, window, cx);
@@ -99,83 +109,88 @@ pub trait ActiveAppearance {
 }
 impl ActiveAppearance for App {
     fn palette(&self) -> Theme {
+        if NEUTRAL.get() {
+            return theme::pack_theme(theme::DEFAULT_PACK, false).with_agent_stage(true);
+        }
         self.try_global::<Appearance>()
             .map(|a| a.palette)
             .unwrap_or_else(|| theme::pack_theme(theme::DEFAULT_PACK, true))
     }
     fn is_dark(&self) -> bool {
-        self.try_global::<Appearance>().is_none_or(|a| a.dark)
+        !NEUTRAL.get() && self.try_global::<Appearance>().is_none_or(|a| a.dark)
     }
 }
 
 #[cfg(test)]
-mod component_tests {
-    use super::*;
-    use core::prelude::v1::test;
-    #[gpui::test]
-    fn one_writer_installs_the_palette_and_the_type_scale(cx: &mut gpui::TestAppContext) {
-        cx.update(|cx| {
-            assert!(cx.is_dark(), "dark until preferences say otherwise");
-            let light = Appearance::new(false, theme::DEFAULT_PACK, Scale::Large, false);
-            assert!(light.clone().apply(None, cx));
-            assert!(!cx.is_dark());
-            assert_eq!(
-                cx.palette().text,
-                theme::pack_theme(theme::DEFAULT_PACK, false).text
-            );
-            assert_eq!(theme::scale(), Scale::Large);
-            assert!(
-                !light.apply(None, cx),
-                "re-applying the same appearance is a no-op"
-            );
-            Appearance::default().apply(None, cx);
-            assert_eq!(theme::scale(), Scale::Medium);
-        });
-    }
+#[path = "../../../../tests/regression/ui/component/po_ui/appearance.rs"]
+mod component_tests;
 
-    /// `desktop tooltip theme`: Kit overlays (tooltips, popovers) take the
-    /// active palette's menu and text colors through light, dark and Sub
-    /// Theme changes.
-    #[gpui::test]
-    fn kit_overlays_follow_light_dark_and_sub_theme_changes(cx: &mut gpui::TestAppContext) {
-        use gpui_kit::component::Theme as KitTheme;
-        cx.update(|cx| {
-            gpui_kit::init(cx);
-            // A Sub Theme whose menus differ from the default's in both modes.
-            let other = theme::pack_choices()
-                .map(|(id, _)| id)
-                .find(|id| {
-                    [false, true].iter().all(|&dark| {
-                        theme::pack_theme(id, dark).menu_bg
-                            != theme::pack_theme(theme::DEFAULT_PACK, dark).menu_bg
-                    })
-                })
-                .expect("a Sub Theme with its own menus");
-            for (dark, pack) in [
-                (false, theme::DEFAULT_PACK),
-                (true, theme::DEFAULT_PACK),
-                (true, other),
-                (false, other),
-            ] {
-                Appearance::new(dark, pack, Scale::Medium, false).apply(None, cx);
-                let palette = theme::pack_theme(pack, dark);
-                let kit = KitTheme::global(cx);
-                assert_eq!(
-                    (kit.popover, kit.popover_foreground, kit.background),
-                    (
-                        palette.menu_bg.into(),
-                        palette.text.into(),
-                        palette.canvas.into()
-                    ),
-                    "{pack} dark={dark}"
-                );
+thread_local! { static NEUTRAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+
+/// Resolve palette reads inside this subtree using Default Light. This never
+/// changes the shared theme or publishes a change to other windows.
+pub fn neutral<T: gpui::IntoElement>(child: impl FnOnce() -> T) -> impl gpui::IntoElement {
+    Neutral::scoped(|| Neutral(child().into_any_element()))
+}
+
+struct Neutral(gpui::AnyElement);
+impl Neutral {
+    fn scoped<R>(f: impl FnOnce() -> R) -> R {
+        struct Reset(bool);
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                NEUTRAL.set(self.0);
             }
-            // And the selected type scale.
-            Appearance::new(true, theme::DEFAULT_PACK, Scale::Large, false).apply(None, cx);
-            let large = KitTheme::global(cx).font_size;
-            assert_eq!(large, gpui::px(theme::font_size(theme::FONT)));
-            Appearance::default().apply(None, cx);
-            assert!(KitTheme::global(cx).font_size < large);
-        });
+        }
+        let _reset = Reset(NEUTRAL.replace(true));
+        theme::visuals::with_neutral(f)
+    }
+}
+impl gpui::IntoElement for Neutral {
+    type Element = Self;
+    fn into_element(self) -> Self {
+        self
+    }
+}
+impl gpui::Element for Neutral {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+    fn id(&self) -> Option<gpui::ElementId> {
+        None
+    }
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+    fn request_layout(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        w: &mut Window,
+        cx: &mut App,
+    ) -> (gpui::LayoutId, ()) {
+        (Self::scoped(|| self.0.request_layout(w, cx)), ())
+    }
+    fn prepaint(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        _: gpui::Bounds<gpui::Pixels>,
+        _: &mut (),
+        w: &mut Window,
+        cx: &mut App,
+    ) {
+        Self::scoped(|| self.0.prepaint(w, cx));
+    }
+    fn paint(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        _: gpui::Bounds<gpui::Pixels>,
+        _: &mut (),
+        _: &mut (),
+        w: &mut Window,
+        cx: &mut App,
+    ) {
+        Self::scoped(|| self.0.paint(w, cx));
     }
 }

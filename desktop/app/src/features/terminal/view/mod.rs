@@ -1,5 +1,6 @@
 //! `TerminalView`: one PTY session as a GPUI view.
 use super::*;
+use crate::theme::visuals;
 mod input;
 mod template;
 use crate::features::ui_templates::{self, Skin};
@@ -395,8 +396,8 @@ impl TerminalView {
     /// padding.
     fn lane(&self) -> (f32, f32) {
         (
-            f32::from(self.bounds.origin.y) + PAD_TOP,
-            (f32::from(self.bounds.size.height) - PAD_TOP - PAD_BOTTOM).max(0.),
+            f32::from(self.bounds.origin.y),
+            f32::from(self.bounds.size.height).max(0.),
         )
     }
     fn in_lane(&self, position: Point<Pixels>) -> bool {
@@ -682,10 +683,7 @@ impl Render for TerminalView {
                         // every row and glyph does too.
                         let scale = window.scale_factor();
                         let snap = |v: Pixels| px((f32::from(v) * scale).round() / scale);
-                        let origin = point(
-                            snap(bounds.origin.x) + px(PAD_LEFT),
-                            snap(bounds.origin.y) + px(PAD_TOP),
-                        );
+                        let origin = point(snap(bounds.origin.x), snap(bounds.origin.y));
                         let (rows, cols) = screen.size();
                         let selection_paint = s.selection_paint(&t, window);
                         let painted: Vec<Vec<CellPaint>> = (0..rows)
@@ -831,7 +829,7 @@ impl Render for TerminalView {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .gap(px(8.))
+                        .gap(px(visuals::terminal().status_gap))
                         .child(crate::ui::components::Spinner::new(
                             "terminal-startup-spinner",
                             t.border,
@@ -925,8 +923,8 @@ impl EntityInputHandler for TerminalView {
         Some(Bounds::new(
             self.bounds.origin
                 + point(
-                    px(PAD_LEFT + c as f32 * self.grid.cell_w),
-                    px(PAD_TOP + r as f32 * self.grid.cell_h),
+                    px(c as f32 * self.grid.cell_w),
+                    px(r as f32 * self.grid.cell_h),
                 ),
             size(px(self.grid.cell_w), px(self.grid.cell_h)),
         ))
@@ -957,6 +955,8 @@ mod integration_tests {
     #[allow(unused_imports)]
     use super::*;
 
+    #[path = "../../../../../../tests/regression/terminal/integration/po_app/terminal/view/startup_tests.rs"]
     mod startup_tests;
+    #[path = "../../../../../../tests/regression/terminal/integration/po_app/terminal/view/tests.rs"]
     mod tests;
 }

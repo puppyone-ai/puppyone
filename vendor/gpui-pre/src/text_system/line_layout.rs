@@ -229,13 +229,28 @@ impl LineLayout {
 
             // Here is very similar to `LineWrapper::wrap_line` to determine text wrapping,
             // but there are some differences, so we have to duplicate the code here.
+            // Keep CJK kinsoku rules in sync with `LineWrapper::wrap_line` (PuppyOne patch):
+            // a closing mark never starts a line, an opening bracket/quote never ends one,
+            // and a trailing thin space (`\u{2009}`) padding an inline code pill or chip
+            // never splits from its span or orphans following punctuation onto the next line.
+            let next_ch = glyphs.peek().map(|(_, c, _)| *c);
+            let thin_space_trailing = ch == '\u{2009}'
+                && (prev_ch == '\u{2009}'
+                    || LineWrapper::is_word_char(prev_ch)
+                    || matches!(next_ch, None | Some(' ' | '\u{2009}'))
+                    || next_ch.is_some_and(LineWrapper::is_no_line_start));
             if LineWrapper::is_word_char(ch) {
                 if prev_ch == ' ' && ch != ' ' && first_non_whitespace_ix.is_some() {
                     last_candidate_ix = Some(boundary);
                     last_candidate_x = x;
                 }
             } else {
-                if ch != ' ' && first_non_whitespace_ix.is_some() {
+                if ch != ' '
+                    && !thin_space_trailing
+                    && first_non_whitespace_ix.is_some()
+                    && !LineWrapper::is_no_line_start(ch)
+                    && !LineWrapper::is_no_line_end(prev_ch)
+                {
                     last_candidate_ix = Some(boundary);
                     last_candidate_x = x;
                 }
@@ -493,6 +508,58 @@ pub(crate) struct LineLayoutIndex {
     wrapped_lines_by_hash_index: usize,
 }
 
+impl FrameCache {
+    fn reuse_from(&mut self, previous_frame: &mut Self, range: Range<LineLayoutIndex>) {
+        // A view can retain indices across a truncated prepaint or an intervening
+        // frame with fewer lines, even within one font generation. This is only
+        // a cache optimization. Miss the entire range before moving any entries.
+        let (Some(lines), Some(wrapped_lines), Some(lines_by_hash), Some(wrapped_lines_by_hash)) = (
+            previous_frame
+                .used_lines
+                .get(range.start.lines_index..range.end.lines_index),
+            previous_frame
+                .used_wrapped_lines
+                .get(range.start.wrapped_lines_index..range.end.wrapped_lines_index),
+            previous_frame
+                .used_lines_by_hash
+                .get(range.start.lines_by_hash_index..range.end.lines_by_hash_index),
+            previous_frame.used_wrapped_lines_by_hash.get(
+                range.start.wrapped_lines_by_hash_index..range.end.wrapped_lines_by_hash_index,
+            ),
+        ) else {
+            return;
+        };
+
+        for key in lines {
+            if let Some((key, line)) = previous_frame.lines.remove_entry(key) {
+                self.lines.insert(key, line);
+            }
+            self.used_lines.push(key.clone());
+        }
+
+        for key in wrapped_lines {
+            if let Some((key, line)) = previous_frame.wrapped_lines.remove_entry(key) {
+                self.wrapped_lines.insert(key, line);
+            }
+            self.used_wrapped_lines.push(key.clone());
+        }
+
+        for key in lines_by_hash {
+            if let Some((key, line)) = previous_frame.lines_by_hash.remove_entry(key) {
+                self.lines_by_hash.insert(key, line);
+            }
+            self.used_lines_by_hash.push(key.clone());
+        }
+
+        for key in wrapped_lines_by_hash {
+            if let Some((key, line)) = previous_frame.wrapped_lines_by_hash.remove_entry(key) {
+                self.wrapped_lines_by_hash.insert(key, line);
+            }
+            self.used_wrapped_lines_by_hash.push(key.clone());
+        }
+    }
+}
+
 impl LineLayoutCache {
     pub fn new(
         platform_text_system: Arc<dyn PlatformTextSystem>,
@@ -527,42 +594,8 @@ impl LineLayoutCache {
         {
             return;
         }
-        let mut current_frame = &mut *self.current_frame.write();
-        let mut previous_frame = &mut *self.previous_frame.lock();
-
-        for key in &previous_frame.used_lines[range.start.lines_index..range.end.lines_index] {
-            if let Some((key, line)) = previous_frame.lines.remove_entry(key) {
-                current_frame.lines.insert(key, line);
-            }
-            current_frame.used_lines.push(key.clone());
-        }
-
-        for key in &previous_frame.used_wrapped_lines
-            [range.start.wrapped_lines_index..range.end.wrapped_lines_index]
-        {
-            if let Some((key, line)) = previous_frame.wrapped_lines.remove_entry(key) {
-                current_frame.wrapped_lines.insert(key, line);
-            }
-            current_frame.used_wrapped_lines.push(key.clone());
-        }
-
-        for key in &previous_frame.used_lines_by_hash
-            [range.start.lines_by_hash_index..range.end.lines_by_hash_index]
-        {
-            if let Some((key, line)) = previous_frame.lines_by_hash.remove_entry(key) {
-                current_frame.lines_by_hash.insert(key, line);
-            }
-            current_frame.used_lines_by_hash.push(key.clone());
-        }
-
-        for key in &previous_frame.used_wrapped_lines_by_hash
-            [range.start.wrapped_lines_by_hash_index..range.end.wrapped_lines_by_hash_index]
-        {
-            if let Some((key, line)) = previous_frame.wrapped_lines_by_hash.remove_entry(key) {
-                current_frame.wrapped_lines_by_hash.insert(key, line);
-            }
-            current_frame.used_wrapped_lines_by_hash.push(key.clone());
-        }
+        let mut current_frame = self.current_frame.write();
+        current_frame.reuse_from(&mut self.previous_frame.lock(), range);
     }
 
     pub fn truncate_layouts(&self, index: LineLayoutIndex) {
@@ -1073,6 +1106,39 @@ impl AsCacheKeyRef for CacheKeyRef<'_> {
 mod tests {
     use super::*;
     use crate::GlyphId;
+
+    #[test]
+    fn stale_line_ranges_miss_instead_of_indexing_a_shorter_frame() {
+        let mut previous = FrameCache::default();
+        let mut current = FrameCache::default();
+        for stale in [
+            LineLayoutIndex {
+                lines_index: 4,
+                ..Default::default()
+            },
+            LineLayoutIndex {
+                wrapped_lines_index: 1,
+                ..Default::default()
+            },
+            LineLayoutIndex {
+                lines_by_hash_index: 1,
+                ..Default::default()
+            },
+            LineLayoutIndex {
+                wrapped_lines_by_hash_index: 1,
+                ..Default::default()
+            },
+        ] {
+            current.reuse_from(&mut previous, stale.clone()..stale.clone());
+            current.reuse_from(&mut previous, LineLayoutIndex::default()..stale.clone());
+            current.reuse_from(&mut previous, stale..LineLayoutIndex::default());
+        }
+        current.reuse_from(
+            &mut previous,
+            LineLayoutIndex::default()..LineLayoutIndex::default(),
+        );
+        assert!(current.used_lines.is_empty());
+    }
 
     fn glyph_at(x: f32, index: usize) -> ShapedGlyph {
         ShapedGlyph {

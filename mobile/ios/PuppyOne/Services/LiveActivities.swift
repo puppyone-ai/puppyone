@@ -2,16 +2,21 @@ import ActivityKit
 import Foundation
 
 /// Keeps one Live Activity per chat that is working or waiting for you, and ends it when the chat is done.
-/// Started and updated locally while the app runs; a real backend would push updates through APNs.
+/// Local actions require the exact request the person saw. APNs only prompts reconciliation.
 @MainActor
 enum LiveActivities {
     private static var last: [String: AgentActivityAttributes.ContentState] = [:]
 
     static func sync(_ store: AppStore) {
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else {
+            ActivityTokens.reset()
+            return
+        }
         let live = Activity<AgentActivityAttributes>.activities
+        ActivityTokens.reconcile(live, store: store)
         for ch in store.directory.allChats {
             let existing = live.first { $0.attributes.chatId == ch.id }
+            if ch.directoryOnly && ch.st != .done { continue }
             guard let c = store.directory.computer(ch.c) else { continue }
             let turn = ch.turns.last
             switch ch.st {
@@ -22,16 +27,17 @@ enum LiveActivities {
                     title: ch.t,
                     step: step,
                     startedAt: turn?.startedAt ?? .now,
-                    command: ch.st == .approval ? turn?.ask?.cmd : nil
+                    command: ch.st == .approval ? turn?.ask?.cmd : nil,
+                    requestId: ch.st == .approval ? ch.approvalId : nil
                 )
-                if last[ch.id] == state, existing != nil { continue }
-                let alert = ch.st == .approval && last[ch.id]?.state != "approval"
+                if last[ch.id] == state, existing?.content.state == state { continue }
+                let alert = ch.st == .approval && last[ch.id]?.requestId != ch.approvalId
                 last[ch.id] = state
                 let relevanceScore: Double = ch.st == .approval ? 100 : 50
                 if let a = existing {
                     let activityId = a.id
-                    let alertTitle = alert ? "\(ch.agent.name) needs you" : nil
-                    let alertBody = alert ? "\(state.command ?? "")" : nil
+                    let alertTitle = alert && !store.pushReady && store.preferences.notifyNeedsMe ? "PuppyOne" : nil
+                    let alertBody = alert ? "An Agent needs your attention." : nil
                     Task {
                         await updateActivity(
                             id: activityId,
@@ -51,7 +57,16 @@ enum LiveActivities {
                         computerShape: c.shape,
                         computerColor: c.color
                     )
-                    _ = try? Activity.request(attributes: attrs, content: content)
+                    #if PUPPYONE_MOBILE_PUSH
+                    let pushType: PushType? = store.backend is any PushRegistration ? .token : nil
+                    #else
+                    let pushType: PushType? = nil
+                    #endif
+                    if let activity = try? Activity.request(attributes: attrs, content: content, pushType: pushType) {
+                        ActivityTokens.watch(activity, store: store)
+                    } else if pushType != nil {
+                        _ = try? Activity.request(attributes: attrs, content: content)
+                    }
                 }
             default:
                 guard let a = existing else { continue }

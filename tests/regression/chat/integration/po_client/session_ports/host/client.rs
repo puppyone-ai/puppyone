@@ -1,0 +1,385 @@
+use super::*;
+use crate::agent::contract::session_port::ProviderCapability;
+use crate::workspace::hosts::agent_session::protocol::{
+    AgentSessionRequest, AgentSessionResponse, WireRequest, WireResponse,
+};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+struct DroppedReply(AtomicU64);
+impl Channel1Connector for DroppedReply {
+    fn machine_kind(&self) -> MachineKind {
+        MachineKind::RemoteHost
+    }
+    fn connect(&self) -> BoxFuture<'static, Result<AgentSessionClient, SessionPortError>> {
+        let attempt = self.0.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async move {
+            let (client, server) = tokio::io::duplex(8192);
+            tokio::spawn(async move {
+                let mut server = BufReader::new(server);
+                let mut line = String::new();
+                server.read_line(&mut line).await.unwrap();
+                let request: WireRequest = serde_json::from_str(&line).unwrap();
+                if attempt == 0 {
+                    assert!(matches!(
+                        request.request,
+                        AgentSessionRequest::Submit { .. }
+                    ));
+                    return;
+                }
+                let AgentSessionRequest::Receipt { request_id } = request.request else {
+                    panic!("only a receipt lookup is safe after dispatch");
+                };
+                let receipt = WireResponse {
+                    id: request.id,
+                    error: None,
+                    push: None,
+                    result: Some(AgentSessionResponse::Receipt {
+                        run: Some(DurableRun {
+                            id: "accepted".into(),
+                            session_id: "s".into(),
+                            request_id,
+                            state: DurableRunState::Succeeded,
+                            ..Default::default()
+                        }),
+                    }),
+                };
+                let mut line = serde_json::to_vec(&receipt).unwrap();
+                line.push(b'\n');
+                server.get_mut().write_all(&line).await.unwrap();
+            });
+            Ok(AgentSessionClient::new(client))
+        })
+    }
+}
+
+#[test]
+fn reconnects_to_read_the_receipt_after_submit_loses_the_reply() {
+    let connector = Arc::new(DroppedReply(AtomicU64::new(0)));
+    let port = HostClient::from_connector(connector.clone());
+    let run = port
+        .submit(SubmitTurn {
+            request_id: "unique".into(),
+            parts: vec![InputPart::Text {
+                text: "once".into(),
+            }],
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(run.id, "accepted");
+    assert_eq!(run.request_id, "unique");
+    assert_eq!(connector.0.load(Ordering::SeqCst), 2);
+}
+
+/// A Host with `antigravity` and `codex`, where `claude` is installed
+/// but signed out. `answers_one` is a Host that understands the
+/// per-runtime question; one that predates it answers with everything.
+struct Machine {
+    revision: tokio::sync::watch::Sender<u64>,
+    answers_one: bool,
+    asked: Mutex<Vec<(Option<String>, bool)>>,
+}
+
+impl crate::workspace::hosts::agent_session::Channel1Handler for Machine {
+    fn catalog_changes(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
+        Some(self.revision.subscribe())
+    }
+
+    fn handle_with_root(
+        &self,
+        _folder: &str,
+        _root: Option<std::path::PathBuf>,
+        request: AgentSessionRequest,
+    ) -> Result<AgentSessionResponse, SessionPortError> {
+        let AgentSessionRequest::Capabilities {
+            catalog: _,
+            runtime_id,
+            refresh,
+        } = request
+        else {
+            return Err(SessionPortError::unsupported("only capabilities"));
+        };
+        self.asked
+            .lock()
+            .unwrap()
+            .push((runtime_id.clone(), refresh));
+        let provider = |id: &str, model: &str| ProviderCapability {
+            id: id.into(),
+            display_name: id.into(),
+            models: vec![model.into()],
+            ..ProviderCapability::default()
+        };
+        let mut caps = MachineCapabilities::local(
+            vec![
+                provider("antigravity", "gemini-3"),
+                provider("codex", "gpt-5.5"),
+            ],
+            true,
+            true,
+        );
+        if let Some(id) = runtime_id.filter(|_| self.answers_one) {
+            caps.providers.retain(|p| p.id == id);
+            caps.runtime_readiness = Some(Box::new(if id == "claude" {
+                RuntimeReadiness {
+                    runtime_id: Some(id.clone()),
+                    provider: id,
+                    status: "installed-not-authenticated".into(),
+                    code: "AUTHENTICATION_REQUIRED".into(),
+                    message: "Sign in to Claude Code.".into(),
+                    ..RuntimeReadiness::default()
+                }
+            } else {
+                RuntimeReadiness {
+                    runtime_id: Some(id.clone()),
+                    provider: id,
+                    status: "ready".into(),
+                    code: "READY".into(),
+                    ..RuntimeReadiness::default()
+                }
+            }));
+        }
+        Ok(AgentSessionResponse::Capabilities { capabilities: caps })
+    }
+}
+
+fn client_of(answers_one: bool) -> (HostClient, Arc<Machine>) {
+    let machine = Arc::new(Machine {
+        revision: tokio::sync::watch::channel(0).0,
+        answers_one,
+        asked: Mutex::default(),
+    });
+    let client = HostClient::duplex_service(
+        machine.clone(),
+        "/workspace".into(),
+        Arc::new(|_| Some("/workspace".into())),
+        MachineKind::Local,
+        Some("/workspace".into()),
+    );
+    (client, machine)
+}
+
+fn models(inspection: &RuntimeInspection) -> Vec<String> {
+    inspection.models.iter().map(|m| m.id.clone()).collect()
+}
+
+/// A model check asks the Host about that one Agent, passes `refresh`
+/// on, and gets that Agent's models or the reason it cannot run here
+/// (a sign-in), never another Agent's.
+#[test]
+fn a_model_check_asks_about_its_agent_alone() {
+    let (client, machine) = client_of(true);
+    let codex = client.inspect_runtime("codex", true).unwrap();
+    assert_eq!(models(&codex), ["gpt-5.5"]);
+    assert_eq!(codex.selected_runtime_id.as_deref(), Some("codex"));
+    assert_eq!(codex.readiness.unwrap().code, "READY");
+
+    let claude = client.inspect_runtime("claude", false).unwrap();
+    assert!(claude.models.is_empty(), "never another Agent's models");
+    assert!(claude.runtime.is_none());
+    assert_eq!(claude.selected_runtime_id.as_deref(), Some("claude"));
+    assert_eq!(claude.readiness.unwrap().code, "AUTHENTICATION_REQUIRED");
+
+    assert_eq!(
+        *machine.asked.lock().unwrap(),
+        [
+            (Some("codex".to_owned()), true),
+            (Some("claude".to_owned()), false)
+        ]
+    );
+}
+
+/// A Host that predates the per-runtime question answers with every
+/// Agent: the check keeps only the asked one, and an Agent missing from
+/// the answer is a failed check, not the first Agent's models.
+#[test]
+fn a_model_check_on_an_older_host_keeps_only_its_agent() {
+    let (client, _) = client_of(false);
+    let codex = client.inspect_runtime("codex", false).unwrap();
+    assert_eq!(models(&codex), ["gpt-5.5"]);
+    let claude = client.inspect_runtime("claude", false).unwrap();
+    assert!(claude.models.is_empty());
+    let readiness = claude.readiness.unwrap();
+    assert_ne!(readiness.status, "ready");
+    assert_eq!(readiness.runtime_id.as_deref(), Some("claude"));
+}
+
+/// A chat bound to an Agent reads that Agent's capabilities alone when
+/// it prepares or opens a saved conversation; a chat with no Agent yet
+/// still reads every Agent.
+#[test]
+fn a_chat_reads_only_its_own_agents_capabilities() {
+    let (client, machine) = client_of(true);
+    client.discover(false).unwrap();
+    client.select_provider("codex");
+    client.discover(true).unwrap();
+    let caps = client.capabilities();
+    assert_eq!(
+        caps.providers
+            .iter()
+            .map(|p| p.id.as_str())
+            .collect::<Vec<_>>(),
+        ["codex"]
+    );
+    assert_eq!(
+        *machine.asked.lock().unwrap(),
+        [(None, false), (Some("codex".to_owned()), true)]
+    );
+}
+
+/// The chat's own state never shows another Agent's models when its
+/// Agent is missing (signed out): it shows why instead.
+#[test]
+fn a_signed_out_agent_never_borrows_the_first_agents_models() {
+    let mut caps = MachineCapabilities::local(
+        vec![ProviderCapability {
+            id: "antigravity".into(),
+            models: vec!["gemini-3".into()],
+            ..ProviderCapability::default()
+        }],
+        true,
+        true,
+    );
+    let unasked = inspection_from_capabilities(&caps, Some("claude"));
+    assert!(unasked.models.is_empty());
+    assert!(unasked.runtime.is_none());
+    assert!(
+        unasked.readiness.is_none(),
+        "nothing said yet, nothing shown"
+    );
+    caps.runtime_readiness = Some(Box::new(RuntimeReadiness {
+        runtime_id: Some("claude".into()),
+        provider: "claude".into(),
+        status: "installed-not-authenticated".into(),
+        code: "AUTHENTICATION_REQUIRED".into(),
+        ..RuntimeReadiness::default()
+    }));
+    let told = inspection_from_capabilities(&caps, Some("claude"));
+    assert!(told.models.is_empty());
+    assert_eq!(told.readiness.unwrap().code, "AUTHENTICATION_REQUIRED");
+    // Another runtime's readiness is not this one's.
+    assert!(
+        inspection_from_capabilities(&caps, Some("codex"))
+            .readiness
+            .is_none()
+    );
+    // With no Agent asked, the first one stands (a chat before its pick).
+    assert_eq!(
+        inspection_from_capabilities(&caps, None)
+            .runtime
+            .map(|r| r.id),
+        Some("antigravity".into())
+    );
+}
+
+#[test]
+fn a_catalog_push_between_request_chunks_preserves_the_request() {
+    use crate::workspace::hosts::agent_session::{protocol::WirePush, server};
+    let (_client, machine) = client_of(false);
+    runtime().block_on(async {
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            // The small buffer forces the server to consume the beginning
+            // of the second request before we issue the notification.
+            let (client, stream) = tokio::io::duplex(8);
+            tokio::spawn(server::serve(
+                stream,
+                machine.clone(),
+                "folder".into(),
+                Arc::new(|_| Some("/workspace".into())),
+                Arc::new(|_| true),
+            ));
+            let mut client = BufReader::new(client);
+            let frame = |id, catalog| {
+                let mut bytes = serde_json::to_vec(&WireRequest {
+                    id,
+                    request: AgentSessionRequest::Capabilities {
+                        runtime_id: None,
+                        refresh: false,
+                        catalog,
+                    },
+                })
+                .unwrap();
+                bytes.push(b'\n');
+                bytes
+            };
+            let mut line = String::new();
+            client.get_mut().write_all(&frame(1, None)).await.unwrap();
+            client.read_line(&mut line).await.unwrap();
+            assert_eq!(machine.revision.receiver_count(), 0);
+            line.clear();
+            let opt_in = frame(2, Some(AgentCatalogMode::Detailed));
+            client.get_mut().write_all(&opt_in).await.unwrap();
+            client.read_line(&mut line).await.unwrap();
+            assert_eq!(machine.revision.receiver_count(), 1);
+            line.clear();
+            let request = frame(3, None);
+            client.get_mut().write_all(&request[..16]).await.unwrap();
+            machine.revision.send_replace(1);
+            client.read_line(&mut line).await.unwrap();
+            let push: WireResponse = serde_json::from_str(&line).unwrap();
+            assert!(matches!(push.push, Some(WirePush::AgentCatalogChanged)));
+            line.clear();
+            client.get_mut().write_all(&request[16..]).await.unwrap();
+            client.read_line(&mut line).await.unwrap();
+            let reply: WireResponse = serde_json::from_str(&line).unwrap();
+            assert_eq!(reply.id, 3);
+            assert!(reply.result.is_some());
+        })
+        .await
+        .unwrap();
+    });
+}
+
+#[test]
+fn catalog_refresh_and_subscription_use_one_connection_and_do_not_poll() {
+    let (client, host) = client_of(false);
+    let mut catalog = client
+        .agent_catalog(AgentCatalogMode::Detailed, true)
+        .unwrap();
+    assert_eq!(host.asked.lock().unwrap().as_slice(), &[(None, true)]);
+    assert_eq!(host.revision.receiver_count(), 1);
+    assert_eq!(catalog.capabilities.providers.len(), 2);
+    host.revision.send_replace(1);
+    runtime().block_on(async {
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_secs(2), catalog.updates.changed())
+                .await
+                .unwrap()
+        );
+    });
+    assert_eq!(host.asked.lock().unwrap().len(), 1);
+    catalog
+        .updates
+        .client()
+        .agent_catalog(AgentCatalogMode::Detailed, false)
+        .unwrap();
+    assert_eq!(host.revision.receiver_count(), 1);
+    assert_eq!(
+        host.asked.lock().unwrap().as_slice(),
+        &[(None, true), (None, false)]
+    );
+}
+
+#[test]
+fn a_bound_chat_rejects_another_provider_before_transport_and_never_borrows_controls() {
+    let (client, machine) = client_of(false);
+    client
+        .agent_catalog(AgentCatalogMode::Detailed, false)
+        .unwrap();
+    client.select_provider("missing");
+    assert!(client.status(None).controls.is_empty());
+    let error = client
+        .submit(SubmitTurn {
+            request_id: "stale".into(),
+            provider_id: Some("codex".into()),
+            ..Default::default()
+        })
+        .unwrap_err();
+    assert_eq!(error.code, SessionPortErrorCode::Conflict);
+    assert_eq!(machine.asked.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn legacy_capabilities_do_not_opt_in_to_new_push_frames() {
+    let (client, host) = client_of(false);
+    client.discover(false).unwrap();
+    assert_eq!(host.revision.receiver_count(), 0);
+}

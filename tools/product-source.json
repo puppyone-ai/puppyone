@@ -1,0 +1,4 @@
+{
+  "commit": "5e87974efcfae0c9a83801ccc9add2f2deceb395",
+  "scope": "v0.4.4 Electron sources for optional regeneration of historical desktop assets only. Set PUPPYONE_PRODUCT_ROOT to a checkout at this commit."
+}

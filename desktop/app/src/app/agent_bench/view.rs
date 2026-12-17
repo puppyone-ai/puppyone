@@ -3,9 +3,12 @@
 //! setup suggestions, recent sessions when history is permitted, and quiet
 //! bottom utility actions (Terminal, History, Scan again).
 use super::*;
-use crate::features::chat_session::{AgentTheme, create_agent_chat_history_target, format_history_date};
+use crate::features::chat_session::{
+    AgentTheme, create_agent_chat_history_target, format_history_date,
+};
 use crate::localization::t as tr;
 use crate::theme;
+use crate::theme::visuals;
 use crate::ui::agent_brand_mark::{AgentMark, monochrome_mark};
 use crate::ui::appearance::ActiveAppearance;
 use crate::ui::components::Icon;
@@ -54,13 +57,18 @@ fn portrait_greeting(
             b.line_height(px(font + 10.))
         })
         .when(stacked, |b| {
-            b.py(px(9.)).pl(px(14.)).pr(px(10.)).rounded(px(19.))
+            b.py(px(visuals::spacing().field))
+                .pl(px(visuals::components().launcher.inset))
+                .pr(px(visuals::spacing().content))
+                .rounded(px(visuals::corners().hero))
         })
         .when(!stacked && !label.paint.has_padding(), |b| {
-            b.py(px(14.)).pl(px(19.)).pr(px(12.))
+            b.py(px(visuals::components().launcher.inset))
+                .pl(px(visuals::spacing().nested))
+                .pr(px(visuals::spacing().section))
         })
         .when(!stacked && label.paint.radius_px().is_none(), |b| {
-            b.rounded(px(23.))
+            b.rounded(px(visuals::corners().portrait))
         })
         .child(label.value.clone());
     let speech = div()
@@ -204,12 +212,10 @@ impl AgentBenchLauncher {
         }
     }
 
-    /// The launcher's setup section, narrowed to this launcher's surface and
-    /// the detected Agents.
-    fn setup_section(
-        &mut self,
-        cx: &mut Context<Self>,
-    ) -> Option<Entity<crate::features::local_agents::SetupSection>> {
+    /// Keeps the launcher's setup section narrowed to this launcher's surface
+    /// and the detected Agents. It is not drawn: the Agents one install away
+    /// it finds sit in the session menu's rail (`provider_popover.rs`).
+    fn sync_setup(&mut self, cx: &mut Context<Self>) {
         use crate::features::local_agents::{Presentation, SetupSection};
         use crate::platform::local_agent_setup::Surface;
         let surface = if self.chat_mode {
@@ -218,7 +224,9 @@ impl AgentBenchLauncher {
             Surface::Terminal
         };
         if self.setup.is_none() {
-            let preferences = self.preferences.clone()?;
+            let Some(preferences) = self.preferences.clone() else {
+                return;
+            };
             let owner = self.owner.clone();
             let host = cx.weak_entity();
             let section = cx.new(|cx| {
@@ -230,7 +238,9 @@ impl AgentBenchLauncher {
             cx.observe(&section, |_, _, cx| cx.notify()).detach();
             self.setup = Some(section);
         }
-        let section = self.setup.clone()?;
+        let Some(section) = self.setup.clone() else {
+            return;
+        };
         let observations = if self.scanning {
             vec![]
         } else {
@@ -239,8 +249,10 @@ impl AgentBenchLauncher {
         section.update(cx, |s, cx| {
             s.set_surface(surface, cx);
             s.set_observations(observations, cx);
+            // Reads the companion apps once, so the rail is ready when the
+            // menu opens.
+            s.offers(cx);
         });
-        section.update(cx, |s, cx| s.visible(cx)).then_some(section)
     }
 
     /// Quiet bottom utility action button (`Terminal`, `History`).
@@ -258,11 +270,11 @@ impl AgentBenchLauncher {
             .accessibility_label(label)
             .debug_selector(move || selector.into())
             .h(px(26.))
-            .px(px(7.))
-            .gap(px(6.))
-            .rounded(px(7.))
-            .text_size(px(12.))
-            .line_height(px(16.))
+            .px(px(visuals::spacing().control))
+            .gap(px(visuals::spacing().inline))
+            .rounded(px(visuals::corners().field))
+            .text_size(px(visuals::labels().meta))
+            .line_height(px(visuals::lines().dense))
             .text_color(t.ink_tertiary())
             .disabled(disabled)
             .when(disabled, |b| b.opacity(0.45))
@@ -296,7 +308,7 @@ impl AgentBenchLauncher {
         let t = cx.palette();
         let a = AgentTheme::new(&t);
         let row_hover_ink = theme::mix(a.text, a.text_muted, 0.55);
-        let mut list = v_flex().w_full().gap(px(1.));
+        let mut list = v_flex().w_full().gap(px(visuals::spacing().stroke));
         for (index, session) in recent.iter().enumerate() {
             let icon_key = session
                 .runtime
@@ -323,10 +335,10 @@ impl AgentBenchLauncher {
                     .debug_selector(move || format!("launcher-recent-{index}"))
                     .h(px(30.))
                     .w_full()
-                    .px(px(6.))
-                    .gap(px(8.))
-                    .rounded(px(8.))
-                    .text_size(px(12.5))
+                    .px(px(visuals::spacing().inline))
+                    .gap(px(visuals::spacing().normal))
+                    .rounded(px(visuals::corners().card))
+                    .text_size(px(visuals::labels().tag))
                     .text_color(a.text_muted)
                     .cursor(theme::navigation_cursor())
                     .hover(move |s| s.bg(t.hover).text_color(row_hover_ink))
@@ -338,7 +350,7 @@ impl AgentBenchLauncher {
                         r.child(
                             div()
                                 .flex_shrink_0()
-                                .text_size(px(11.))
+                                .text_size(px(visuals::labels().small))
                                 .text_color(a.text_meta)
                                 .child(updated),
                         )
@@ -363,16 +375,16 @@ impl AgentBenchLauncher {
         Some(
             v_flex()
                 .w_full()
-                .mt(px(24.))
-                .gap(px(4.))
+                .mt(px(visuals::spacing().outer))
+                .gap(px(visuals::spacing().tight))
                 .child(
                     h_flex()
                         .w_full()
-                        .px(px(4.))
-                        .pb(px(2.))
+                        .px(px(visuals::spacing().tight))
+                        .pb(px(visuals::spacing().micro))
                         .items_center()
                         .justify_between()
-                        .text_size(px(11.5))
+                        .text_size(px(visuals::labels().note))
                         .child(
                             div()
                                 .font_weight(FontWeight::MEDIUM)
@@ -433,7 +445,7 @@ impl AgentBenchLauncher {
 
         let left = h_flex()
             .items_center()
-            .gap(px(2.))
+            .gap(px(visuals::spacing().micro))
             .when(!cloud, |f| {
                 f.child(
                     Self::footer_button(
@@ -455,7 +467,7 @@ impl AgentBenchLauncher {
                 .accessibility_label(tr("terminal.launcher.scanAgain"))
                 .debug_selector(|| "launcher-scan".into())
                 .size(px(26.))
-                .rounded(px(7.))
+                .rounded(px(visuals::corners().field))
                 .disabled(disabled)
                 .when(disabled, |b| b.opacity(0.45))
                 .when(!disabled, |b| {
@@ -471,22 +483,21 @@ impl AgentBenchLauncher {
                 .on_click(cx.listener(|s, _, _, cx| s.rescan(cx)))
         });
 
-        let _ = stage_width;
         Some(
             div()
                 .flex_shrink_0()
                 .w_full()
-                .pb(px(10.))
+                .pb(px(visuals::spacing().content))
                 .flex()
                 .justify_center()
                 .child(
                     h_flex()
                         .w_full()
                         .min_w_0()
-                        .max_w(px(crate::features::chat_session::CHAT_COLUMN_MAX))
+                        .max_w(px(stage_width))
                         .items_center()
                         .justify_between()
-                        .pt(px(8.))
+                        .pt(px(visuals::spacing().normal))
                         .border_t_1()
                         .border_color(theme::alpha(t.divider, 0.55))
                         .child(left)
@@ -533,8 +544,8 @@ impl AgentBenchLauncher {
                         .group(group_name.clone())
                         .flex_shrink_0()
                         .h(px(28.))
-                        .px(px(9.))
-                        .gap(px(6.))
+                        .px(px(visuals::spacing().field))
+                        .gap(px(visuals::spacing().inline))
                         .rounded(px(theme::metric::SIDEBAR_ROW_RADIUS))
                         .text_size(px(m.left.content))
                         .line_height(px(m.left.line_height))
@@ -567,7 +578,10 @@ impl AgentBenchLauncher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if let Some(history) = context.tab.and_then(|tab| self.render_history(tab)) {
+        if let Some(history) = context
+            .tab
+            .and_then(|tab| self.render_history(tab, &context.skin, cx))
+        {
             return history;
         }
         self.launcher(context, window, cx).into_any_element()
@@ -588,7 +602,10 @@ impl AgentBenchLauncher {
         let m = theme::ty();
         let cloud_project = self.slot_cloud_project(slot, context.root.as_deref());
         let cloud = cloud_project.is_some();
-        let (visible, active) = if let Some(project_id) = cloud_project.as_deref() {
+        let remote = self.is_remote_slot(slot, context.root.as_deref());
+        let (visible, active) = if remote {
+            (Vec::new(), None)
+        } else if let Some(project_id) = cloud_project.as_deref() {
             let store = crate::features::cloud::global_computer_agents(cx);
             let store_read = store.read(cx);
             let visible =
@@ -604,7 +621,7 @@ impl AgentBenchLauncher {
                     .resolve_active(&visible, &self.hidden_agents, self.scanning, false);
             (visible, active)
         };
-        let (chats, terminals) = (context.can_chat, context.can_terminal);
+        let (chats, terminals) = (context.can_chat, context.can_terminal && !remote);
 
         let hero_card = self.render_hero_composer(
             &context.skin,
@@ -616,30 +633,21 @@ impl AgentBenchLauncher {
             chats,
             terminals,
             cloud_project.as_deref(),
+            context.root.as_deref().filter(|_| context.ade_view),
             window,
             cx,
         );
 
         // Discovery feedback (200ms delayed) renders inside the composer's
         // model selector (`composer.rs`) rather than below the card.
-        if self.scanning && !cloud && self.discovery_label().is_none() {
+        if self.scanning && !cloud && !remote && self.discovery_label().is_none() {
             self.wake.after(FEEDBACK_DELAY);
         }
 
-        // Optional local agent setup suggestion section.
-        let setup_view = (!cloud)
-            .then(|| self.setup_section(cx))
-            .flatten()
-            .map(|setup| {
-                div()
-                    .debug_selector(|| "launcher-setup".into())
-                    .w_full()
-                    .capture_any_mouse_down(
-                        cx.listener(move |s, _, _, _| s.setup_slot = Some(slot)),
-                    )
-                    .capture_key_down(cx.listener(move |s, _, _, _| s.setup_slot = Some(slot)))
-                    .child(setup)
-            });
+        // Agents one install away live in the session menu's rail.
+        if !cloud && !remote {
+            self.sync_setup(cx);
+        }
 
         // Launch refusal / failure error banner.
         let error_row = self.launch_error(slot).map(|message| {
@@ -648,21 +656,24 @@ impl AgentBenchLauncher {
                 .w_full()
                 .min_w_0()
                 .items_start()
-                .gap(px(6.))
-                .px(px(10.))
-                .py(px(7.))
-                .rounded(px(8.))
+                .gap(px(visuals::spacing().inline))
+                .px(px(visuals::spacing().content))
+                .py(px(visuals::spacing().control))
+                .rounded(px(visuals::corners().card))
                 .bg(theme::alpha(t.danger, 0.08))
                 .text_color(t.danger)
                 .text_size(px(m.right.caption))
                 .line_height(px(m.right.caption_line_height))
                 .child(
-                    div().mt(px(1.)).flex_shrink_0().child(
-                        Icon::new("circle-alert")
-                            .with_size(px(13.))
-                            .stroke(1.7)
-                            .color(t.danger),
-                    ),
+                    div()
+                        .mt(px(visuals::spacing().stroke))
+                        .flex_shrink_0()
+                        .child(
+                            Icon::new("circle-alert")
+                                .with_size(px(13.))
+                                .stroke(1.7)
+                                .color(t.danger),
+                        ),
                 )
                 .child(
                     div()
@@ -679,7 +690,7 @@ impl AgentBenchLauncher {
         // left Agent sidebar and keeps a minimal stage; Files view keeps the
         // recent-chats list and bottom Terminal / History / Scan dock inside
         // the right sidebar.
-        let (recent_section, footer) = if context.global || context.ade_view {
+        let (recent_section, footer) = if remote || context.global || context.ade_view {
             (None, None)
         } else {
             let recent = self.recent_sessions(cx);
@@ -717,16 +728,9 @@ impl AgentBenchLauncher {
         // it, never shrinks it.
         let heading_size = m.ui.display;
         let heading_line = (heading_size * 1.25).round();
-        let place_parts = self.place_trigger_and_menu(
-            slot,
-            group,
-            tab,
-            context.root.as_deref(),
-            context.ade_view,
-            cx,
-        );
+        let place_parts = self.place_trigger_and_menu(slot, &context, cx);
         let place_mode = place_parts.is_some();
-        let heading_text = if place_mode {
+        let heading_text = if place_mode || remote {
             tr("puppytwo.launcher.title")
         } else if cloud {
             tr("puppytwo.launcher.titleCloud")
@@ -840,17 +844,17 @@ impl AgentBenchLauncher {
             div()
                 .debug_selector(|| "launcher-place".into())
                 .relative()
-                .mx(px(14.))
+                .mx(px(visuals::components().launcher.inset))
                 .child(
                     strip.child(
                         h_flex()
                             .relative()
                             .w_full()
                             .h(px(BANNER_VISIBLE_ROW))
-                            .px(px(6.))
+                            .px(px(visuals::spacing().inline))
                             .items_center()
                             .justify_between()
-                            .gap(px(8.))
+                            .gap(px(visuals::spacing().normal))
                             .child(parts.trigger)
                             .children(parts.members_pill),
                     ),
@@ -859,10 +863,10 @@ impl AgentBenchLauncher {
                 .children(parts.members_popover)
                 .into_any_element()
         });
-        let hero_card = if place_mode {
+        let hero_card = if place_mode && skin.regions.launcher.is_none() {
             div()
                 .relative()
-                .mt(px(-10.))
+                .mt(px(-visuals::spacing().content))
                 .child(hero_card)
                 .into_any_element()
         } else {
@@ -880,7 +884,7 @@ impl AgentBenchLauncher {
                 .test_support()
                 .w_full()
                 .min_w_0()
-                .px(px(4.))
+                .px(px(visuals::spacing().tight))
                 .text_size(px(m.right.caption))
                 .line_height(px(m.right.caption_line_height))
                 .text_color(a.text_subtle)
@@ -906,7 +910,10 @@ impl AgentBenchLauncher {
         let mut hero = Some(hero_card);
         let card = style
             .paint
-            .apply(v_flex().min_w_0().w_full().gap(px(style.gap as f32)), false)
+            .apply(
+                v_flex().min_w_0().w_full().gap(px(style.gap_px() as f32)),
+                false,
+            )
             .children(style.children.iter().filter_map(|node| {
                 match node.slot {
                     Slot::Text => Some(
@@ -919,6 +926,39 @@ impl AgentBenchLauncher {
                     _ => None,
                 }
             }));
+        let (stage, recent_section) = if let Some(render) = skin.regions.launcher {
+            let mut ui = po_ui_templates::native::LauncherUi {
+                inks: crate::features::ui_templates::inks(&t),
+                width: (width - 2. * skin.gutter()).max(0.),
+                cloud,
+                remote,
+                heading: Some(heading),
+                location: place_bar,
+                composer: Some(card.into_any_element()),
+                recent: recent_section,
+            };
+            let custom = render(&mut ui);
+            (
+                v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .child(custom)
+                    .children(ui.location)
+                    .children(ui.composer),
+                ui.recent,
+            )
+        } else {
+            (
+                v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .max_w(px(skin.width()))
+                    .child(heading)
+                    .children(place_bar)
+                    .child(card),
+                recent_section,
+            )
+        };
         div()
             .relative()
             .size_full()
@@ -947,22 +987,18 @@ impl AgentBenchLauncher {
                                 .flex_1()
                                 .w_full()
                                 .px(px(context.skin.gutter()))
-                                .when(context.global || context.ade_view, |d| d.pb(px(36.)))
+                                .when(context.global || context.ade_view, |d| {
+                                    d.pb(px(visuals::spacing().footer))
+                                })
                                 .items_center()
                                 // The prompt sits at the page's optical centre:
                                 // two balanced halves around it. Notices and setup
                                 // hang in the lower half, so they never move it.
                                 .child(div().flex_1().min_h(px(context.skin.gutter())))
                                 .child(
-                                    v_flex()
+                                    stage
                                         .debug_selector(|| "launcher-stage".into())
                                         .relative()
-                                        .w_full()
-                                        .min_w_0()
-                                        .max_w(px(context.skin.width()))
-                                        .child(heading)
-                                        .children(place_bar)
-                                        .child(card)
                                         .child(availability),
                                 )
                                 .child(
@@ -972,13 +1008,15 @@ impl AgentBenchLauncher {
                                         .w_full()
                                         .min_w_0()
                                         .max_w(px(context.skin.width()))
-                                        .children(
-                                            cloud_status_row
-                                                .map(|row| div().mt(px(10.)).child(row)),
-                                        )
-                                        .children(notice_row.map(|n| div().mt(px(8.)).child(n)))
-                                        .children(error_row.map(|e| div().mt(px(10.)).child(e)))
-                                        .children(setup_view.map(|s| div().mt(px(12.)).child(s)))
+                                        .children(cloud_status_row.map(|row| {
+                                            div().mt(px(visuals::spacing().content)).child(row)
+                                        }))
+                                        .children(notice_row.map(|n| {
+                                            div().mt(px(visuals::spacing().normal)).child(n)
+                                        }))
+                                        .children(error_row.map(|e| {
+                                            div().mt(px(visuals::spacing().content)).child(e)
+                                        }))
                                         .children(recent_section)
                                         .when_some(footer, |d, footer| {
                                             d.child(div().flex_1().min_h(px(12.))).child(footer)

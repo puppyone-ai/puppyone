@@ -20,4 +20,8 @@ pub use chat_recipes::{
     local_agent_id_for_agent_chat_runtime,
 };
 pub use settings::AgentSettings;
-pub use setup::{InstallationsChanged, Presentation, SetupSection, store as activation_store};
+pub use setup::{
+    InstallationsChanged, Offer, Presentation, SetupSection, recheck_install, start_install,
+    stop_install,
+    store as activation_store,
+};

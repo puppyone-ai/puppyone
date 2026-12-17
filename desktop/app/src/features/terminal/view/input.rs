@@ -52,10 +52,10 @@ impl TerminalView {
         let p = position - self.bounds.origin;
         let (rows, cols) = self.parser.screen().size();
         CellPoint {
-            row: ((f32::from(p.y) - PAD_TOP) / self.grid.cell_h)
+            row: (f32::from(p.y) / self.grid.cell_h)
                 .floor()
                 .clamp(0., f32::from(rows - 1)) as u16,
-            col: ((f32::from(p.x) - PAD_LEFT) / self.grid.cell_w + if boundary { 0.5 } else { 0. })
+            col: (f32::from(p.x) / self.grid.cell_w + if boundary { 0.5 } else { 0. })
                 .floor()
                 .clamp(0., f32::from(if boundary { cols } else { cols - 1 }))
                 as u16,
@@ -213,10 +213,10 @@ impl TerminalView {
             // and the selection runs on through the scrollback.
             let y = f32::from((e.position - self.bounds.origin).y);
             let offset = self.parser.screen().scrollback();
-            if y < PAD_TOP && offset < self.history {
+            if y < 0. && offset < self.history {
                 self.parser.set_scrollback(offset + 1);
                 self.mark_scrolled(cx);
-            } else if y > f32::from(self.bounds.size.height) - PAD_BOTTOM && offset > 0 {
+            } else if y > f32::from(self.bounds.size.height) && offset > 0 {
                 self.parser.set_scrollback(offset - 1);
                 self.mark_scrolled(cx);
             }

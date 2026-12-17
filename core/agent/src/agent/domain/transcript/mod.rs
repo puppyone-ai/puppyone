@@ -13,5 +13,5 @@ pub mod transcript_reducer;
 pub mod turn_lifecycle;
 pub mod turn_timing;
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../../tests/regression/agent/unit/po_agent/domain/transcript/tests.rs"]
 mod unit_tests;

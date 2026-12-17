@@ -87,6 +87,8 @@ mod integration_tests {
     #[allow(unused_imports)]
     use super::*;
 
+    #[path = "../../../../../tests/regression/cloud/integration/po_workspace/cloud/auth/http_tests.rs"]
     mod http_tests;
+    #[path = "../../../../../tests/regression/cloud/integration/po_workspace/cloud/auth/tests.rs"]
     mod tests;
 }

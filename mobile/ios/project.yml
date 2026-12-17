@@ -21,7 +21,14 @@ targets:
       - path: PuppyOne
       - path: Shared
     settings:
+      configs:
+        Debug:
+          PUSH_ENVIRONMENT: development
+        Release:
+          PUSH_ENVIRONMENT: production
       base:
+        # Opt in together with SWIFT_ACTIVE_COMPILATION_CONDITIONS += PUPPYONE_MOBILE_PUSH.
+        CODE_SIGN_ENTITLEMENTS: "$(PUPPYONE_PUSH_ENTITLEMENTS)"
         PRODUCT_BUNDLE_IDENTIFIER: ai.puppyone.mobile
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -66,7 +73,8 @@ targets:
     type: bundle.unit-test
     platform: iOS
     sources:
-      - path: PuppyOneTests
+      - path: ../../tests/regression/workbench/unit/ios
+        group: PuppyOneTests
     dependencies:
       - target: PuppyOne
     settings:
@@ -79,7 +87,10 @@ targets:
     type: bundle.ui-testing
     platform: iOS
     sources:
-      - path: PuppyOneUITests
+      - path: ../../tests/regression/chat/native/ios
+        group: PuppyOneUITests/Chat
+      - path: ../../tests/smoke/chat/ios
+        group: PuppyOneUITests/Smoke
     dependencies:
       - target: PuppyOne
     settings:

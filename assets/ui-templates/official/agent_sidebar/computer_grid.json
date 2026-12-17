@@ -23,6 +23,9 @@
   "source": "selected_machine",
   "rows": "single_line",
   "machine_header": {
+    "group_by_path": true,
+    "title_size_half_px": 25,
+    "count_size_half_px": 23,
     "height_px": 32,
     "after_title": [
       "more"

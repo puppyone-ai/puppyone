@@ -1,4 +1,8 @@
-# Prototype assets
+# Desktop assets
+
+The native app reads the committed assets. Current WebView sources live in `web-ui/` (`npm run check:web-bundles`); format and release projections use this checkout. The six supplemental copy importers read pinned Git objects in this repository, not a sibling worktree. Use a full clone for those checks.
+
+Only for reproducing older generated assets (including `locales.json`, UI and file icons, and sign-in copy), set `PUPPYONE_PRODUCT_ROOT` to a clean, dependency-installed checkout at the revision in [`tools/product-source.json`](../tools/product-source.json). Paths under `public/`, `electron/` and the old `src/` in the provenance below refer to that revision. This is not a build or release prerequisite. Never regenerate current translations from that old tree.
 
 - `file-icons.json`: compiled from the actual TS file-icon theme registry. Exhaustive semantic-kind coverage, late-bound token/currentColor ink and size-dependent line policies; not fixed-size light/dark snapshots. Reproduce with `node tools/import-file-icons.mjs`; `--check` also checks source hashes and classification/stroke oracles. Static JSON-glyph text uses product Geist 600 outlines (`tools/outline-icon-text.py`, fontTools, original Geist OFL retained below).
 - `ui-assets.json`: the seven product meanings from `productIcons.tsx`, Loading geometry/Bayer parameters and loading-style locale keys. `node tools/import-ui-assets.mjs [--check]`. Product-meaning drawings take precedence over legacy icon-name aliases in the native asset adapter. This is not the SaaS logo / marketing-media catalog.
@@ -20,17 +24,17 @@ Assets are supplied alongside source (and should be committed together) so the n
 
 Every UI surface draws icons exclusively from the shared `po-ui` component library — feature views must never maintain private extension switches (`match ext`) or hardcoded RGB icon palettes.
 
-1. **Classification (`src/formats/mod.rs`)**: `formats::semantic_kind(name, node_type, mime)` is the sole owner of the 23 canonical semantic kinds (`folder`, `app`, `context-map`, `workflow`, `whiteboard`, `markdown`, `json`, `html`, `pdf`, `word`, `excel`, `spreadsheet`, `presentation`, `database`, `code`, `image`, `audio`, `video`, `archive`, `document`, `text`, `binary`, `file`).
+1. **Classification (`core/contracts/src/formats/mod.rs`)**: `formats::semantic_kind(name, node_type, mime)` is the sole owner of the 23 canonical semantic kinds (`folder`, `app`, `context-map`, `workflow`, `whiteboard`, `markdown`, `json`, `html`, `pdf`, `word`, `excel`, `spreadsheet`, `presentation`, `database`, `code`, `image`, `audio`, `video`, `archive`, `document`, `text`, `binary`, `file`).
 2. **Theme & Style Assets (`assets/file-icons.json`, `assets/home/folder-{back,front,rim}.svg`, `assets/library/file-tiles/*.svg`, `core/theme/src/themes/builtin/*.rs`, `desktop/ui/src/theme.rs`)**: Vector glyphs and flat-skeuomorphic tile primitives (`page-{ledge,body,outline,fold,fold-edge,fold-shadow}.svg`, `landscape-ledge.svg`, `schematic-*.svg`, `photo-*.svg`, `video-play.svg`) are pure monochrome masks with zero baked colors; `Theme::file_ink`, `Theme::file_kind_accent`, `Theme::file_tile_palette`, and `Theme::folder_palette` resolve all colors across the 5 built-in skins × light/dark modes.
-3. **Component Library (`src/ui/components/`) — One Source, Multi-Variant & Optical Scales**:
+3. **Component Library (`desktop/ui/src/ui/components/`) — One Source, Multi-Variant & Optical Scales**:
    - **Unified Folders (`FolderIcon`, `folder_icon.rs`)**: Owns all 4 folder variants — `FolderStyle` (`Skeuomorphic` layered `home/folder-{back,front,rim}.svg` vs `Outline` wireframe `assets/file-icons.json` `folder`) × `FolderTone` (`Blue` sky-blue vs `Gray` neutral gray):
      - ADE `Files` **Icons (Grid)** (`56×42`) & **List / Search** (`18×13.5` mini) → `FolderIcon::skeuomorphic(FolderTone::Blue)`
      - Homepage / IDE project folders (`104×78` Grid / `34×26` List / `24×18` tiny) → `FolderIcon::skeuomorphic(FolderTone::Gray)` (with peeking file sheets)
      - Action menus (`New → Folder`), buttons & wireframe controls → `FolderIcon::outline(FolderTone::Gray | FolderTone::Blue, icon_theme)`
-     - **Tree / Explorer view** (`src/app/explorer/rows.rs`) intentionally omits folder icons and uses only the disclosure chevron (`ProductIcon::Disclosure`) for folders.
+     - **Tree / Explorer view** (`desktop/app/src/app/explorer/rows.rs`) intentionally omits folder icons and uses only the disclosure chevron (`ProductIcon::Disclosure`) for folders.
    - **Compact file glyphs (`16–18px`)**: `FileIcon` (`icon.rs`) — used by ADE `Files` **List / Search** (files), ADE `Files` **Tree** / IDE `Explorer` (files), editor tabs, Quick Open, Source Control, and Settings.
    - **Large flat-skeuomorphic file/folder tiles (`42–56px`)**: `FileTileIcon` (`file_tile_icon/{mod,spec,sheet,frames}.rs`) — declarative data-driven registry over `formats::SEMANTIC_KINDS` (adding a new file format is one table row in `spec.rs`): delegates folders to `FolderIcon::blue().tile()`, renders true 45° cut-corner matte document sheets (`42×50`) with editorial schematics + restrained `TileBadgeStyle` tags, and renders landscape physical frames (`50×40`) for `image`, `video`, `presentation`, and `whiteboard`.
    - **Computers (`This Mac` + Cloud Computers)**: `ComputerMark` (`computer_mark.rs`) — used by left sidebar machine headings, ADE homepage place picker & trigger, and the right Inspector header (backed by `Sessions::Library::computer_identities`).
-   - **AI Agents**: `agent_brand_mark` (`src/ui/agent_brand_mark.rs`) over `assets/agents/*`.
+   - **AI Agents**: `agent_brand_mark` (`desktop/ui/src/ui/agent_brand_mark.rs`) over `assets/agents/*`.
    - **UI Chrome Controls**: `Icon::new(...)` over `assets/icons/*.svg` and `Icon::product(...)` over `assets/ui-assets.json`.
 

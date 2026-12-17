@@ -3,13 +3,12 @@ import Foundation
 /// Where the phone can go. The stack lives in `AppStore` so actions (send a new chat, open a file) can navigate.
 enum Route: Hashable {
     case chat(String)
-    /// A computer's page: its chats, and the row of all computers in the bar.
+    /// A computer: its chats, files and (a cloud computer's) screen as tabs at the bottom, the composer above them.
+    /// Which tab shows is `Navigator.computerTab`.
     case computer(String)
-    /// Exploring it: its files and, on a cloud computer, its screen. Its settings open from the top right.
-    case computerDetails(String)
-    /// Its settings (name, look, sleep, history, restart, delete).
+    /// Its settings (name, look, size, sleep, restart, delete), from the gear at the top right.
     case computerSettings(String)
-    /// Its history (your own computer's: what changed in git), reached from its settings.
+    /// Its history (your own computer's: what changed in git), from the top of its Files.
     case history(String)
     case folder(String, [String])
     case file(String, [String])
@@ -23,7 +22,7 @@ enum Route: Hashable {
 
     var computerId: String? {
         switch self {
-        case .computer(let c), .computerDetails(let c), .computerSettings(let c), .history(let c),
+        case .computer(let c), .computerSettings(let c), .history(let c),
              .folder(let c, _), .file(let c, _),
              .commit(let c, _), .diff(let c, _, _), .terminal(let c, _): c
         default: nil
@@ -31,8 +30,9 @@ enum Route: Hashable {
     }
 }
 
-/// The pages you explore a computer by. Its settings are not one of them: they open from the top right.
-enum ComputerTab: String, CaseIterable { case files = "Files", screen = "Screen" }
+/// A computer's three views, the tabs at the bottom of its page. Its settings are not one of them: they open from
+/// the gear at the top right.
+enum ComputerTab: String, CaseIterable { case chats = "Chats", files = "Files", screen = "Screen" }
 enum Appearance: String, CaseIterable { case system = "System", light = "Light", dark = "Dark" }
 enum Decision: Sendable { case once, always, deny }
 

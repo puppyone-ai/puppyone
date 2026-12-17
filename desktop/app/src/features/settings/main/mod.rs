@@ -45,6 +45,7 @@ impl SettingsWorkspaceSurface {
             Page::Typography => self.typography(t, cx),
             Page::CreateNew => self.create_new(t, cx),
             Page::OtherAppImports => self.other_app_imports(t, cx),
+            Page::Integrations => self.integrations(cx),
             Page::Privacy => self.privacy(t, cx),
             Page::OtherComputers => self.other_computers(t, cx),
             Page::Experimental => self.experimental(cx),

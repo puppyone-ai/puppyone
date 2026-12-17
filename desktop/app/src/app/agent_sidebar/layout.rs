@@ -12,17 +12,20 @@ use super::*;
 use po_ui_templates::sidebar::Source;
 
 /// Derived from the view's data requirements, never from a package/file name.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct ListMode {
     pub source: Source,
     pub rail: bool,
     pub two_line: bool,
+    // Cache key and paint snapshot. Spacing-only changes must reflow the list.
+    pub group_heading: Option<po_theme::visuals::PathHeading>,
 }
 impl ListMode {
     pub const TREE: Self = Self {
         source: Source::MachineTree,
         rail: false,
         two_line: false,
+        group_heading: None,
     };
     pub fn aligns_with_machine(self) -> bool {
         !self.rail && self.source != Source::MachineTree && !self.two_line
@@ -192,6 +195,8 @@ pub(super) enum SidebarRowKind {
         frame: motion::DisclosureFrame,
         indent: f32,
     },
+    PathHeading(super::path_groups::PathHeading),
+    MachineStatus(String),
     ChatsHeading {
         machine: Machine,
         key: String,
@@ -245,6 +250,16 @@ pub(super) enum SidebarRowKind {
     BottomPad,
 }
 
+/// One account-menu destination per visible organization with computers.
+/// Destinations use the same navigation path as a tile, never a new workspace.
+#[derive(Clone)]
+pub(super) struct ComputerGroup {
+    pub name: String,
+    pub target: Machine,
+    pub active: bool,
+    pub attention: bool,
+}
+
 /// Complete cached flat snapshot of the sidebar list.
 #[derive(Default)]
 pub(super) struct SidebarLayout {
@@ -254,14 +269,76 @@ pub(super) struct SidebarLayout {
     /// Resolved computers in sidebar display order (used by `ComputerRail` and
     /// section status rendering without re-resolving on every paint).
     pub rail_machines: Vec<MachineDescriptor>,
+    pub computer_groups: Vec<ComputerGroup>,
     pub blocks: Vec<MachineBlockSpan>,
-    pub row_keys: Vec<(String, u32)>,
+    // Reuse a measured row only when its logical height is unchanged.
+    pub row_keys: Vec<(String, f32)>,
     pub total_height: f32,
     pub row_stride: f32,
     pub heading_height: f32,
 }
 
 impl SidebarLayout {
+    /// Only the default grid splits Personal from team machines. Resolve once
+    /// per layout from the account catalog, keeping each group's tile order.
+    pub fn group_computers(
+        &mut self,
+        active: &Machine,
+        spaces: &[crate::workspace::cloud::machines::CloudMachine],
+    ) {
+        let teams: HashMap<_, _> = spaces
+            .iter()
+            .filter(|s| !s.is_default)
+            .map(|s| (s.id.as_str(), s.name.as_str()))
+            .collect();
+        if teams.is_empty() {
+            return;
+        }
+        let team = |m: &MachineDescriptor| {
+            m.entry
+                .as_ref()?
+                .org
+                .clone()
+                .filter(|id| teams.contains_key(id.as_str()))
+        };
+        let selected = self
+            .rail_machines
+            .iter()
+            .find(|m| &m.machine == active)
+            .and_then(team);
+        let mut groups = vec![ComputerGroup {
+            name: tr("settings.space.personal").to_owned(),
+            target: Machine::Local,
+            active: selected.is_none(),
+            attention: false,
+        }];
+        let mut indices = HashMap::<String, usize>::new();
+        self.rail_machines.retain(|m| {
+            if m.creating && m.entry.is_none() {
+                return selected.is_none() || &m.machine == active;
+            }
+            let id = team(m);
+            let index = if let Some(id) = &id {
+                *indices.entry(id.clone()).or_insert_with(|| {
+                    groups.push(ComputerGroup {
+                        name: teams[id.as_str()].to_owned(),
+                        target: m.machine.clone(),
+                        active: selected.as_ref() == Some(id),
+                        attention: false,
+                    });
+                    groups.len() - 1
+                })
+            } else {
+                0
+            };
+            groups[index].attention |= m.needs_attention();
+            groups[index].active
+        });
+        if groups.len() > 1 {
+            self.computer_groups = groups;
+        }
+    }
+
     /// Returns `(machine_idx, push_y)` for the open computer block whose
     /// heading has scrolled past the viewport top while its rows remain in
     /// view. Computed directly from GPUI's already-clamped `ListOffset` in the
@@ -293,8 +370,8 @@ impl SidebarLayout {
 /// and suffix ranges.
 pub(super) fn sync_list_state(
     list_state: &ListState,
-    prev: &[(String, u32)],
-    next: &[(String, u32)],
+    prev: &[(String, f32)],
+    next: &[(String, f32)],
 ) {
     if prev == next && list_state.item_count() == next.len() {
         return;
@@ -352,6 +429,12 @@ impl LayoutBuilder {
     pub(super) fn with_rail_machines(mut self, rail_machines: Vec<MachineDescriptor>) -> Self {
         self.rail_machines = rail_machines;
         self
+    }
+
+    pub(super) fn group_heading_height(&self) -> f32 {
+        self.mode
+            .group_heading
+            .map_or(SUBHEADING_HEIGHT, |h| h.total_height())
     }
 
     pub(super) fn cursor_y(&self) -> f32 {
@@ -421,13 +504,14 @@ impl LayoutBuilder {
         let row_keys = self
             .rows
             .iter()
-            .map(|row| (row.key.clone(), (row.height * 10.).round().max(0.) as u32))
+            .map(|row| (row.key.clone(), row.height))
             .collect();
         SidebarLayout {
             mode: self.mode,
             rows: self.rows,
             machines: self.machines,
             rail_machines: self.rail_machines,
+            computer_groups: Vec::new(),
             blocks: self.blocks,
             row_keys,
             total_height: self.cursor_y,
@@ -447,117 +531,5 @@ fn cap_for(idx: usize, start: usize, end: usize) -> GuideCap {
 }
 
 #[cfg(test)]
-mod unit_tests {
-    use super::*;
-    use core::prelude::v1::test;
-
-    fn sample_layout() -> SidebarLayout {
-        const TEST_HEADING_HEIGHT: f32 = 28.;
-        let mut b = LayoutBuilder::new(ListMode::TREE, 30., TEST_HEADING_HEIGHT);
-        let m0 = b.push_machine(MachineMeta::Local {
-            identity: ComputerIdentity::local_default(),
-            folded: None,
-            frame: motion::DisclosureFrame {
-                openness: 1.,
-                animating: false,
-                closing_ghost: false,
-            },
-        });
-        // First machine: top_pad = 8, heading = 28 -> heading_top = 8, body 36..156
-        b.push_row(
-            "m:local".into(),
-            TOP_PAD + TEST_HEADING_HEIGHT,
-            SidebarRowKind::MachineHeading {
-                machine_idx: m0,
-                top_pad: TOP_PAD,
-                first_cloud_section: false,
-            },
-        );
-        for i in 0..4 {
-            b.push_row(
-                format!("c:{i}"),
-                30.,
-                SidebarRowKind::Card {
-                    card_id: format!("card-{i}"),
-                    place: Place::loose(Machine::Local),
-                    display_index: i,
-                    style: CardRowStyle::Standard,
-                    indent: BODY_INSET,
-                    subtitle: None,
-                },
-            );
-        }
-        b.push_block(MachineBlockSpan {
-            machine_idx: m0,
-            heading_top: TOP_PAD,
-            bottom: b.cursor_y(),
-            open: true,
-        });
-
-        let m1 = b.push_machine(MachineMeta::Local {
-            identity: ComputerIdentity::local_default(),
-            folded: None,
-            frame: motion::DisclosureFrame {
-                openness: 1.,
-                animating: false,
-                closing_ghost: false,
-            },
-        });
-        let m1_heading_top = b.cursor_y() + MACHINE_GAP;
-        b.push_row(
-            "m:cloud".into(),
-            MACHINE_GAP + TEST_HEADING_HEIGHT,
-            SidebarRowKind::MachineHeading {
-                machine_idx: m1,
-                top_pad: MACHINE_GAP,
-                first_cloud_section: true,
-            },
-        );
-        for i in 0..4 {
-            b.push_row(
-                format!("c2:{i}"),
-                30.,
-                SidebarRowKind::Card {
-                    card_id: format!("card2-{i}"),
-                    place: Place::loose(Machine::Local),
-                    display_index: 4 + i,
-                    style: CardRowStyle::Standard,
-                    indent: BODY_INSET,
-                    subtitle: None,
-                },
-            );
-        }
-        b.push_block(MachineBlockSpan {
-            machine_idx: m1,
-            heading_top: m1_heading_top,
-            bottom: b.cursor_y(),
-            open: true,
-        });
-        b.finish()
-    }
-
-    #[test]
-    fn sticky_header_never_flickers_at_top_and_pushes_out_cleanly() {
-        let layout = sample_layout();
-        // At rest (0px) and while gliding through the 8px top padding: never pinned.
-        assert_eq!(layout.pinned_at_scroll_y(0.), None);
-        assert_eq!(layout.pinned_at_scroll_y(4.), None);
-        assert_eq!(layout.pinned_at_scroll_y(8.), None);
-        assert_eq!(layout.pinned_at_scroll_y(8.4), None);
-
-        // Once heading crosses y = 0: pinned flush at push = 0.
-        assert_eq!(layout.pinned_at_scroll_y(9.), Some((0, 0.)));
-        assert_eq!(layout.pinned_at_scroll_y(128.), Some((0, 0.)));
-
-        // Approaching block 0 bottom (156): smoothly pushes upward from 0 -> -28.
-        assert_eq!(layout.pinned_at_scroll_y(138.), Some((0, -10.)));
-        assert_eq!(layout.pinned_at_scroll_y(155.), Some((0, -27.)));
-
-        // Past block 0 bottom, inside 14px gap before block 1 heading (170): unpinned.
-        assert_eq!(layout.pinned_at_scroll_y(156.), None);
-        assert_eq!(layout.pinned_at_scroll_y(170.), None);
-
-        // Once block 1 heading crosses y = 0: block 1 pins cleanly at push = 0.
-        assert_eq!(layout.pinned_at_scroll_y(171.), Some((1, 0.)));
-    }
-}
+#[path = "../../../../../tests/regression/workbench/unit/po_app/app/agent_sidebar/layout.rs"]
+mod unit_tests;

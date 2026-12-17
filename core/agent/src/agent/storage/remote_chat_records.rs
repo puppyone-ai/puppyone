@@ -485,5 +485,5 @@ fn event_from_json(session_id: &str, value: &Value) -> AgentResult<ChatEventReco
 }
 
 #[cfg(test)]
-#[path = "remote_chat_records_tests.rs"]
+#[path = "../../../../../tests/regression/agent/integration/po_agent/storage/remote_chat_records_tests.rs"]
 mod integration_tests;

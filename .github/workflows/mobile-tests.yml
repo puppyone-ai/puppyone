@@ -1,0 +1,127 @@
+name: Mobile acceptance
+
+# PRs join the required Build check. Push results stay independent of desktop promotion.
+on:
+  workflow_call:
+  push:
+    branches: [qubits, main]
+  schedule:
+    - cron: '0 18 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      plan: ${{ steps.plan.outputs.plan }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - name: Select the verification plan
+        id: plan
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          FULL: ${{ (github.event_name == 'push' && contains(github.event.head_commit.message, '[full-ci]')) }}
+          PACKAGES: ${{ contains(github.event.pull_request.labels.*.name, 'ci:packages') }}
+        run: python3 -B tools/ci_plan.py
+
+  ios:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.plan).ios
+    uses: ./.github/workflows/mobile-ios.yml
+
+  android:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.plan).android
+    uses: ./.github/workflows/mobile-android.yml
+
+  phone-targets:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.plan).bridge
+    name: Shared core for phones (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Android arm64
+            os: ubuntu-24.04
+            target: aarch64-linux-android
+          - name: iOS simulator arm64
+            os: macos-15
+            target: aarch64-apple-ios-sim
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Cache Cargo registry and the phone target
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ matrix.target }}-core-check-v1-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ matrix.target }}-core-check-v1-${{ hashFiles('Cargo.lock') }}-
+            ${{ matrix.target }}-core-check-v1-
+      - name: Install reviewed Rust toolchain with the phone target
+        run: |
+          rustup toolchain install 1.97.1 --profile minimal
+          rustup override set 1.97.1
+          rustup target add --toolchain 1.97.1 ${{ matrix.target }}
+          cargo fetch --locked
+      - name: Point the C toolchain at the Android NDK
+        if: ${{ matrix.target == 'aarch64-linux-android' }}
+        # The same compilers mobile/tools/build_bridge_android.sh uses (API 31).
+        run: |
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          {
+            echo "CC_aarch64_linux_android=$BIN/aarch64-linux-android31-clang"
+            echo "CXX_aarch64_linux_android=$BIN/aarch64-linux-android31-clang++"
+            echo "AR_aarch64_linux_android=$BIN/llvm-ar"
+            echo "RANLIB_aarch64_linux_android=$BIN/llvm-ranlib"
+            echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$BIN/aarch64-linux-android31-clang"
+          } >> "$GITHUB_ENV"
+      - name: Keep GPUI, desktop, and Agent engine out of the phone and client trees
+        # tools/check-core-dependencies.py reads the manifests; this reads the
+        # resolved tree, third-party crates included.
+        run: |
+          for pkg in po-mobile po-client; do
+            found=$(cargo tree --locked --offline -p "$pkg" --target ${{ matrix.target }} \
+              -e normal,build --prefix none --format '{p}' \
+              | grep -E '^(gpui[a-z0-9_-]*|po-app|po-ui|po-file-bench|po-agent|po-providers) v' | sort -u || true)
+            if [ -n "$found" ]; then
+              echo "The $pkg tree reaches GPUI, desktop, or Agent engine:"
+              echo "$found"
+              exit 1
+            fi
+          done
+      - name: Check the core and the phone bridge
+        run: cargo check --locked --offline -p po-mobile --target ${{ matrix.target }}
+
+  verify:
+    needs: [plan, ios, android, phone-targets]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require selected mobile tests
+        env:
+          JOB_RESULTS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          jobs = json.loads(os.environ['JOB_RESULTS'])
+          plan = json.loads(jobs['plan']['outputs']['plan'])
+          for key, name in [('ios', 'ios'), ('android', 'android'), ('bridge', 'phone-targets')]:
+              expected = 'success' if plan[key] else 'skipped'
+              if jobs[name]['result'] != expected:
+                  raise SystemExit(f'{name} must be {expected}')
+          PY

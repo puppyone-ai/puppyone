@@ -516,12 +516,13 @@ impl LineWrapper {
         )
     }
 
-    /// Full-width opening brackets never end a line: `（注` stays together.
+    /// Full-width opening brackets and quotes never end a line: `（注`, `“往` stay together.
     /// PuppyOne patch.
     pub(crate) fn is_no_line_end(c: char) -> bool {
         matches!(
             c,
             '（' | '［' | '｛' | '「' | '『' | '【' | '〔' | '〖' | '〘' | '〚' | '《' | '〈' | '｢'
+                | '“'
         )
     }
 

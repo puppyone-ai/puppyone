@@ -4,6 +4,7 @@
 //! (`AgentToolEvidenceTree/Node`, `AgentToolTextEvidence`, search results),
 //! `AgentPlanItem`, the context divider and `AgentRunFeedback`.
 use super::theme::AgentTheme;
+use crate::theme::visuals;
 use crate::theme::{self};
 use gpui::{prelude::*, *};
 use gpui_kit::base::h_flex;
@@ -11,22 +12,6 @@ use gpui_kit::component::Sizable as _;
 
 /// Opens a workspace path from a transcript row.
 pub type OpenFile = std::rc::Rc<dyn Fn(String, &mut Window, &mut App)>;
-
-/// Unified geometry & typography for every tool step and detail (`v1` Option A,
-/// borderless): strictly two sizes across Tools — 13px for step rows, 12px for
-/// all expanded details, diffs, search results, prose, and metadata.
-pub const TOOL_ICON: f32 = 14.;
-pub const ROW_PADDING: f32 = 6.;
-pub const STEP_OUTER_MARGIN: f32 = 4.;
-pub const GROUP_NEST_INDENT: f32 = 22.;
-/// Unified card radius shared by timeline cards, tool detail cards, and code blocks.
-pub const CARD_RADIUS: f32 = 8.;
-/// Unified interactive row / chip / control radius across the transcript.
-pub const ROW_RADIUS: f32 = 6.;
-pub const TOOL_STEP_FONT_SIZE: f32 = 13.;
-pub const TOOL_STEP_LINE_HEIGHT: f32 = 18.;
-pub const TOOL_DETAIL_FONT_SIZE: f32 = 12.;
-pub const TOOL_DETAIL_LINE_HEIGHT: f32 = 18.5;
 
 mod command_card;
 mod detail_surface;
@@ -47,10 +32,10 @@ pub use turn_timeline::*;
 pub fn context_divider(label: SharedString, a: &AgentTheme) -> AnyElement {
     let rule = || div().flex_1().min_w(px(18.)).h(px(1.)).bg(a.border_subtle);
     h_flex()
-        .mt(px(5.))
-        .mx(px(4.))
-        .mb(px(8.))
-        .gap(px(10.))
+        .mt(px(visuals::spacing().compact))
+        .mx(px(visuals::spacing().tight))
+        .mb(px(visuals::spacing().normal))
+        .gap(px(visuals::spacing().content))
         .text_color(a.text_subtle)
         .child(rule())
         .child(
@@ -64,10 +49,12 @@ pub fn context_divider(label: SharedString, a: &AgentTheme) -> AnyElement {
         .into_any_element()
 }
 
-/// The same `LoadingMark size="xs"` as `AgentRunFeedback` in the product.
+/// The same `LoadingMark size="xs"` as `AgentRunFeedback` in the product:
+/// three calm bouncing dots rather than a mechanical spinner.
 pub fn dots(id: impl Into<SharedString>, color: Rgba) -> crate::ui::loading::LoadingMark {
     crate::ui::loading::LoadingMark::new(ElementId::Name(id.into()))
         .size(crate::ui::loading::LoaderSize::Xs)
+        .bounce()
         .color(color)
 }
 
@@ -79,8 +66,8 @@ pub fn run_feedback(label: SharedString, busy: Option<SharedString>, a: &AgentTh
     let line_height = theme::ty().right.meta_line_height;
     h_flex()
         .min_h(px(line_height))
-        .gap(px(7.))
-        .px(px(10.))
+        .gap(px(visuals::spacing().control))
+        .px(px(visuals::spacing().content))
         .text_size(px(size))
         .line_height(px(line_height))
         .text_color(a.text_subtle)
@@ -98,15 +85,15 @@ pub fn mention_chip(a: &AgentTheme, label: String, resolving: bool) -> Div {
         .max_w_full()
         .truncate()
         .flex_shrink_0()
-        .mt(px(0.5))
-        .px(px(4.))
-        .rounded(px(4.))
+        .mt(px(visuals::spacing().hairline))
+        .px(px(visuals::spacing().tight))
+        .rounded(px(visuals::corners().chip))
         .border_1()
         .border_color(theme::mix(a.accent, a.border_subtle, 0.36))
         .bg(theme::alpha(a.accent, 0.16 * 0.58))
         .text_color(theme::mix(a.accent, a.text, 0.78))
-        .text_size(px(14.))
-        .line_height(px(18.))
+        .text_size(px(visuals::labels().heading))
+        .line_height(px(visuals::lines().body))
         .font_weight(FontWeight::NORMAL)
         .when(resolving, |d| d.opacity(0.68))
         .child(label)
@@ -172,8 +159,8 @@ pub fn agent_button(
     gpui_kit::base::Button::new(id)
         .accessibility_label(label.clone())
         .h(px(theme::control()))
-        .px(px(10.))
-        .rounded(px(6.))
+        .px(px(visuals::spacing().content))
+        .rounded(px(visuals::corners().button))
         .border_1()
         .border_color(border)
         .when_some(bg, |b, bg| b.bg(bg))

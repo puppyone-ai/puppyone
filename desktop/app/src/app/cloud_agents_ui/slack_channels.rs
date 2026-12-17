@@ -1,13 +1,13 @@
 //! Slack's channel picker in "Add to chat": the workspace, its channels to
-//! search and pick from, who may ask there, and one press that puts the
+//! search and pick from, and one press that puts the
 //! Agent in, with no line to copy and no knock to answer
 //! (artifact `ade-slack-connect/v1.html`, "best": pick a channel here).
-use super::chat_apps::{marked, platform_mark, who_label};
+use super::chat_apps::{marked, platform_mark};
 use super::invite::action;
 use super::*;
 use crate::features::cloud::{AddFlow, FlowError};
 use crate::ui::components::{Select, SelectOption};
-use crate::workspace::cloud::chat_apps::{Platform, SlackChannel, WhoCanAsk};
+use crate::workspace::cloud::chat_apps::{Platform, SlackChannel};
 
 /// Copy as owned text; the glob import's `tr` lends it.
 fn tr(key: &str) -> String {
@@ -63,6 +63,11 @@ impl WindowCloud {
             .or_else(|| flow.connection.as_ref().map(|c| c.display_name.clone()))
             .unwrap_or_default();
         let current = flow.connection.as_ref().map(|c| c.id.clone());
+        let bindings = chats
+            .active()
+            .filter(|c| c.platform == Platform::Slack && c.connection_id == current)
+            .map(|c| (c.id.clone(), c.display_name.clone()))
+            .collect::<Vec<_>>();
         let hint = |text: String| {
             div()
                 .text_size(px(ty.caption))
@@ -223,6 +228,30 @@ impl WindowCloud {
             }
         };
 
+        let connected = bindings
+            .into_iter()
+            .map(|(id, name)| {
+                let entity = entity.clone();
+                h_flex()
+                    .items_center()
+                    .justify_between()
+                    .child(div().min_w_0().truncate().child(name))
+                    .child(
+                        action(
+                            &format!("slack-manage-{id}"),
+                            tr("native.chatApps.remove"),
+                            ButtonVariant::Ghost,
+                        )
+                        .on_click(move |_, _, cx| {
+                            entity.update(cx, |c, cx| {
+                                c.manage(Some(id.clone()), cx);
+                                c.confirm_remove(true, cx);
+                            })
+                        }),
+                    )
+            })
+            .collect::<Vec<_>>();
+
         // Private channels show once it is in them.
         let notes = {
             let entity = entity.clone();
@@ -257,54 +286,12 @@ impl WindowCloud {
                 })
         };
 
-        // Who may ask in the channel picked.
+        // The selected channel is bound for project members only.
         let picked = flow
             .channel
             .as_ref()
             .and_then(|id| listed.and_then(|l| l.channels.iter().find(|c| &c.id == id).cloned()));
         let picked_name = picked.as_ref().map(|c| format!("#{}", c.name));
-        let who_hint = picked_name.as_ref().map(|name| match flow.who {
-            WhoCanAsk::Members => tf(
-                "native.chatApps.membersHint",
-                &[("chat", name.clone().into())],
-            ),
-            WhoCanAsk::Owner => tr("native.chatApps.ownerHint"),
-            WhoCanAsk::Anyone => tf(
-                "native.chatApps.anyoneHint",
-                &[("chat", name.clone().into())],
-            ),
-        });
-        let who = {
-            let entity = entity.clone();
-            let current = flow.who;
-            Select::new("cloud-chat-slack-who", who_label(current), move |_| {
-                WhoCanAsk::choices(Platform::Slack)
-                    .iter()
-                    .copied()
-                    .map(|w| {
-                        let entity = entity.clone();
-                        SelectOption::new(who_label(w))
-                            .selected(w == current)
-                            .on_select(move |_, cx| entity.update(cx, |c, cx| c.pick_who(w, cx)))
-                    })
-                    .collect()
-            })
-            .disabled(flow.busy)
-        };
-        let who_row = h_flex()
-            .id("cloud-chat-slack-who-row")
-            .gap(px(12.))
-            .items_center()
-            .justify_between()
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(2.))
-                    .child(div().text_color(t.text).child(tr("native.chatApps.who")))
-                    .children(who_hint.map(hint)),
-            )
-            .child(div().flex_none().child(who));
 
         let can_put = picked
             .as_ref()
@@ -349,6 +336,7 @@ impl WindowCloud {
             .gap(px(10.))
             .min_w_0()
             .child(head)
+            .children(connected)
             .children(reconnect)
             .child(
                 div()
@@ -358,7 +346,6 @@ impl WindowCloud {
             )
             .child(list)
             .child(notes)
-            .child(who_row)
             .children(error)
             .child(footer)
             .into_any_element()
@@ -447,62 +434,5 @@ impl WindowCloud {
 }
 
 #[cfg(test)]
-mod unit_tests {
-    use super::*;
-    use crate::workspace::cloud::chat_apps::Bound;
-    use core::prelude::v1::test;
-
-    fn channel(name: &str, bound: Option<(bool, &str)>) -> SlackChannel {
-        SlackChannel {
-            id: format!("C{}", name.to_uppercase()),
-            name: name.into(),
-            private: false,
-            member: false,
-            members: Some(8),
-            bound: bound.map(|(here, state)| Bound {
-                here,
-                state: Some(state.into()),
-                removed: false,
-                conversation_id: None,
-            }),
-        }
-    }
-
-    #[test]
-    fn a_channel_is_free_here_or_elsewhere() {
-        assert_eq!(seat(&channel("kyoto", None)), Seat::Free(Some(8)));
-        assert_eq!(seat(&channel("kyoto", Some((true, "active")))), Seat::Here);
-        // Still knocking here: picking it lets it in.
-        assert_eq!(
-            seat(&channel("kyoto", Some((true, "asking")))),
-            Seat::Free(Some(8))
-        );
-        assert_eq!(
-            seat(&channel("kyoto", Some((false, "active")))),
-            Seat::Elsewhere
-        );
-        // Removed from it in Slack: "Add again" picks it like a free one.
-        let mut removed = channel("kyoto", Some((true, "active")));
-        removed.bound.as_mut().unwrap().removed = true;
-        assert_eq!(seat(&removed), Seat::Free(Some(8)));
-        // Removed while another project has it: still that project's.
-        let mut elsewhere = channel("kyoto", Some((false, "active")));
-        elsewhere.bound.as_mut().unwrap().removed = true;
-        assert_eq!(seat(&elsewhere), Seat::Elsewhere);
-    }
-
-    #[test]
-    fn the_search_reads_names_with_or_without_the_hash() {
-        let all = [channel("kyoto-trip", None), channel("general", None)];
-        let names = |q| {
-            matching(&all, q)
-                .iter()
-                .map(|c| c.name.as_str())
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(names(""), ["kyoto-trip", "general"]);
-        assert_eq!(names("#KYO"), ["kyoto-trip"]);
-        assert_eq!(names(" gen "), ["general"]);
-        assert!(names("zzz").is_empty());
-    }
-}
+#[path = "../../../../../tests/regression/workbench/unit/po_app/app/cloud_agents_ui/slack_channels.rs"]
+mod unit_tests;

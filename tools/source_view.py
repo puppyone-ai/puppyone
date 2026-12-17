@@ -9,7 +9,6 @@ paths; `view(root)` gives them that tree:
     view/src/…              → every crate's src/ (crate roots excluded)
     view/crates/<po-x>/     → each crate's lib.rs and Cargo.toml
     view/Cargo.toml         → the app's manifest (po-app)
-    view/native-editor-probe → tools/native-editor-probe
 
 Files are symlinks to the real ones, so the checks read live sources;
 the view is a temporary folder under target/ that lives for one run.
@@ -106,9 +105,6 @@ def view(root):
         else:
             _link(out, Path('crates') / name / 'lib.rs', src / 'lib.rs')
             _link(out, Path('crates') / name / 'Cargo.toml', crate / 'Cargo.toml')
-    probe = root / 'tools' / 'native-editor-probe'
-    if probe.is_dir():
-        _link_dir(out, 'native-editor-probe', probe, junctions)
     for name in ('assets', 'fixtures', 'tools', 'contracts'):
         if (root / name).is_dir():
             _link_dir(out, name, root / name, junctions)

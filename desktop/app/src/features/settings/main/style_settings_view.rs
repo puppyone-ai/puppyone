@@ -248,12 +248,7 @@ fn preview_picture(image: std::sync::Arc<RenderImage>, height: f32, t: Theme) ->
 /// Fallback for custom packages that supply a raw wallpaper texture without a
 /// rendered preview screenshot: paint the wallpaper with a translucent
 /// miniature ADE workspace overlay so the card never looks like an empty tile.
-fn wallpaper_picture(
-    image: std::sync::Arc<RenderImage>,
-    height: f32,
-    dark: bool,
-    t: Theme,
-) -> Div {
+fn wallpaper_picture(image: std::sync::Arc<RenderImage>, height: f32, dark: bool, t: Theme) -> Div {
     let base = theme::pack_theme(theme::DEFAULT_PACK, dark);
     let scrim = if dark {
         theme::alpha(base.canvas, 0.42)
@@ -551,7 +546,14 @@ impl SettingsWorkspaceSurface {
             let reset = templates.clone();
             choice_card(
                 format!("style-{}", style.id),
-                Caption::new(display_name(&style.id)).tag(tag),
+                Caption::new(
+                    templates
+                        .read(cx)
+                        .creative_name(&style.id)
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| display_name(&style.id)),
+                )
+                .tag(tag),
                 selected.as_deref() == Some(style.id.as_str()),
                 None,
                 picture,
@@ -595,7 +597,6 @@ impl SettingsWorkspaceSurface {
             }))
         });
 
-        let add = templates.clone();
         let new_style = choice_card(
             "style-new",
             Caption::new(tr("settings.appearance.style.new")),
@@ -606,9 +607,9 @@ impl SettingsWorkspaceSurface {
                 .child(Icon::new("plus").with_size(px(26.)).color(t.accent)),
             t,
         )
-        .on_click(cx.listener(move |surface, _, _, cx| {
+        .on_click(cx.listener(move |surface, _, window, cx| {
             surface.styles_expanded = false;
-            add.update(cx, |store, cx| store.new_style(cx));
+            window.dispatch_action(Box::new(sub_theme_catalog::NewCreative), cx);
             cx.notify();
         }));
 
@@ -658,17 +659,11 @@ impl SettingsWorkspaceSurface {
             .child(grid)
             .children(missing)
             .children(problem)
-            .child(self.template_settings(cx))
             .children(variants)
     }
 
     /// Standalone Colors subsection for IDE View (where ADE's Style picker is hidden).
-    pub(super) fn ide_colors(
-        &self,
-        state: &Preferences,
-        t: Theme,
-        cx: &App,
-    ) -> SettingsSubsection {
+    pub(super) fn ide_colors(&self, state: &Preferences, t: Theme, cx: &App) -> SettingsSubsection {
         let dark = cx.is_dark();
         let pack = sub_theme_catalog::effective(state.sub_theme_ids.get(dark));
         SettingsSubsection::new()
@@ -865,104 +860,5 @@ fn variants_panel(t: Theme) -> Div {
 }
 
 #[cfg(test)]
-mod unit_tests {
-    use super::*;
-    use core::prelude::v1::test;
-
-    fn style(id: &str, themed: bool, views: &[&str]) -> Style {
-        Style {
-            id: id.into(),
-            themed,
-            views: views.iter().map(|v| v.to_string()).collect(),
-            colors: false,
-            preview: None,
-            picture: None,
-            tint: None,
-        }
-    }
-
-    #[test]
-    fn collapsed_styles_show_featured_and_promote_selected() {
-        let styles = [
-            style("board", true, &[]),
-            style("celadon", true, &[]),
-            style("headline", true, &[]),
-            style("metro", true, &[]),
-            style("paper", true, &[]),
-            style("soda", true, &[]),
-        ];
-        let collapsed: Vec<&str> = visible_styles(&styles, None, false)
-            .into_iter()
-            .map(|s| s.id.as_str())
-            .collect();
-        assert_eq!(collapsed, ["board", "paper", "soda"]);
-
-        let promoted: Vec<&str> = visible_styles(&styles, Some("metro"), false)
-            .into_iter()
-            .map(|s| s.id.as_str())
-            .collect();
-        assert_eq!(promoted, ["metro", "board", "paper"]);
-
-        let expanded: Vec<&str> = visible_styles(&styles, None, true)
-            .into_iter()
-            .map(|s| s.id.as_str())
-            .collect();
-        assert_eq!(
-            expanded,
-            ["board", "celadon", "headline", "metro", "paper", "soda"]
-        );
-    }
-
-    #[test]
-    fn package_ids_read_as_names() {
-        assert_eq!(display_name("night-express"), "Night Express");
-        assert_eq!(display_name("afterglow"), "Afterglow");
-        assert_eq!(display_name("my_template"), "My Template");
-    }
-
-    /// One package is one look: choosing it sets its whole look and its
-    /// sidebar together, and Official clears both.
-    #[test]
-    fn a_style_sets_its_look_and_sidebar_together() {
-        let afterglow = style("afterglow", true, &["radio"]);
-        let midnight = style("midnight", false, &["express", "sunset"]);
-        let styles = [afterglow.clone(), midnight.clone()];
-        let mut prefs = Preferences::default();
-        assert_eq!(current(&prefs, &styles), (None, None));
-
-        wear(&mut prefs, &afterglow);
-        assert_eq!(
-            prefs.experimental.workbench_template.as_deref(),
-            Some("afterglow")
-        );
-        assert_eq!(
-            prefs.experimental.left_sidebar_template,
-            Some(("afterglow".into(), "radio".into()))
-        );
-        assert_eq!(current(&prefs, &styles), (Some("afterglow".into()), None));
-
-        // A sidebar-only package wears Official for the rest.
-        wear(&mut prefs, &midnight);
-        assert_eq!(prefs.experimental.workbench_template, None);
-        assert_eq!(
-            prefs.experimental.left_sidebar_template,
-            Some(("midnight".into(), "express".into()))
-        );
-        // Choosing it again keeps the sidebar already chosen from it.
-        prefs.experimental.left_sidebar_template = Some(("midnight".into(), "sunset".into()));
-        wear(&mut prefs, &midnight);
-        assert_eq!(
-            prefs.experimental.left_sidebar_template,
-            Some(("midnight".into(), "sunset".into()))
-        );
-        assert_eq!(current(&prefs, &styles), (Some("midnight".into()), None));
-    }
-
-    /// A package that has gone missing is reported and Official stands in.
-    #[test]
-    fn a_missing_package_falls_back_to_official() {
-        let mut prefs = Preferences::default();
-        prefs.experimental.workbench_template = Some("gone".into());
-        assert_eq!(current(&prefs, &[]), (None, Some("gone".into())));
-    }
-}
+#[path = "../../../../../../tests/regression/settings/unit/po_app/settings/main/style_settings_view.rs"]
+mod unit_tests;

@@ -32,6 +32,7 @@ pub mod git_diff;
 pub mod git_history;
 pub mod git_watch;
 pub mod host_budget;
+pub mod host_login;
 pub mod html_page_store;
 pub mod image_transcode;
 pub mod key_repeat;

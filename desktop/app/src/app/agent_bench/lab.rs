@@ -266,6 +266,28 @@ impl AgentBenchLauncher {
             cx.notify();
         }
     }
+    /// Dev captures (`agent-preview:<setup id>`, `agent-install:<setup id>`):
+    /// the blank launcher's open session menu shows the install of `setup_id`
+    /// (and, with `install`, starts it), once the rail offers it.
+    pub(crate) fn capture_install_preview(
+        &mut self,
+        setup_id: &str,
+        install: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(workbench) = self.workbench.upgrade() else {
+            return false;
+        };
+        let Some((_, tab)) = workbench.read(cx).active_blank_launcher() else {
+            return false;
+        };
+        let slot = LauncherSlot::Tab(tab);
+        if !self.offers_for_capture(cx).contains(&setup_id) {
+            return false;
+        }
+        self.choose_in_rail_for_capture(slot, setup_id, install, cx);
+        true
+    }
     /// Dev captures (`agent-models`): no model check of the active Agent is
     /// running.
     pub(crate) fn capture_models_checked(&self, cx: &App) -> bool {

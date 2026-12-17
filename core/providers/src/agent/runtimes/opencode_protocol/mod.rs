@@ -4,5 +4,5 @@ pub mod opencode_history_source;
 pub mod opencode_security_policy;
 pub mod opencode_version;
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../../tests/regression/agent/unit/po_providers/runtimes/opencode_protocol/tests.rs"]
 mod unit_tests;

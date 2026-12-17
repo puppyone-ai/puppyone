@@ -1,24 +1,32 @@
-//! One request in flight per window. The UI never blocks on guest code.
+//! Recompute a native view only when its input changes. Legacy workers are test fixtures.
 use super::{
     Shell,
+    active_context::WorkspaceTarget,
     agent_bench::AgentCore,
-    sessions::{Machine, Mark, Sessions},
+    sessions::{Mark, Sessions},
     views::ViewFrame,
 };
-use crate::features::ui_templates::{self, ActionHandler, Program, Skin, template_worker};
+use crate::features::ui_templates::{self, ActionHandler, Skin};
+#[cfg(test)]
+use crate::features::ui_templates::{Program, template_worker};
 use crate::ui::appearance::ActiveAppearance;
 use gpui::{prelude::*, *};
-use po_ui_templates::{
-    live,
-    ui::{self, Input, Scene, SessionId, State},
-};
+#[cfg(test)]
+use po_ui_templates::live;
+use po_ui_templates::ui::{self, Input, Scene, SessionId, State};
 use std::{rc::Rc, sync::Arc};
 
 #[derive(Default)]
 pub(super) struct Live {
+    #[cfg(test)]
     pending: Option<(Arc<Program>, Input)>,
-    machine: Option<Machine>,
+    native: Option<(Arc<Skin>, Input)>,
+    binding: Option<u64>,
+    scope: Option<WorkspaceTarget>,
+    // Only guest toggle bits are retained. Never cache an actionable scene.
+    toggles: Vec<(WorkspaceTarget, u64)>,
     generation: u64,
+    #[cfg(test)]
     running: bool,
     local: u64,
     displayed: u64,
@@ -32,6 +40,7 @@ pub(super) struct Frame {
     pub open: ActionHandler,
     pub accent: Rgba,
     pub standard: bool,
+    pub native: Option<po_ui_templates::native::Root>,
 }
 impl Frame {
     // The same native resizable pane fast path is available to every author.
@@ -45,15 +54,29 @@ impl Frame {
             && root.action.is_none()
             && root.style == ui::row().size_full().bg(input.canvas).style
             && (!input.sidebar
-                || columns.next() == Some(&ui::Kind::Sidebar.view().resizable(320.)))
+                || columns.next().is_some_and(|node| {
+                    [
+                        ui::official::panes::DEFAULT_AGENT_WIDTH,
+                        ui::official::panes::DEFAULT_EXPLORER_WIDTH,
+                    ]
+                    .into_iter()
+                    .any(|width| node == &ui::Kind::Sidebar.view().resizable(width))
+                }))
             && columns.next() == Some(&ui::Kind::Workbench.view().flex_1())
-            && (!input.drawer || columns.next() == Some(&ui::Kind::Drawer.view().resizable(560.)))
+            && (!input.drawer
+                || columns.next()
+                    == Some(
+                        &ui::Kind::Drawer
+                            .view()
+                            .resizable(ui::official::panes::DEFAULT_RIGHT_SIDEBAR_WIDTH),
+                    ))
             && columns.next().is_none();
         Self {
             scene,
             open,
             accent: crate::theme::template_color(input.accent),
             standard,
+            native: None,
         }
     }
     fn official(input: &Input) -> Self {
@@ -65,6 +88,44 @@ impl Frame {
     }
 }
 impl Live {
+    pub(super) fn displayed_module(&self) -> Option<&str> {
+        if self.displayed != self.generation || self.last.is_none() {
+            return None;
+        }
+        #[cfg(test)]
+        if self.native.is_none() {
+            if self.running {
+                return None;
+            }
+            return Some(&self.applied.as_ref()?.program.as_ref()?.digest);
+        }
+        Some(self.native.as_ref()?.0.native?.id)
+    }
+
+    pub(super) fn clear_toggles(&mut self) {
+        self.binding = None;
+        self.local = 0;
+        self.scope = None;
+        self.toggles.clear();
+    }
+
+    fn bind_scope(&mut self, target: Option<&WorkspaceTarget>) {
+        if self.scope.as_ref() == target {
+            return;
+        }
+        if let Some(previous) = self.scope.take()
+            && self.local != 0
+        {
+            self.toggles.push((previous, self.local));
+        }
+        self.local = self
+            .toggles
+            .iter()
+            .position(|(key, _)| Some(key) == target)
+            .map(|index| self.toggles.swap_remove(index).1)
+            .unwrap_or(0);
+        self.scope = target.cloned();
+    }
     #[cfg(test)]
     pub(super) fn override_for_test(&mut self, root: Option<ui::Root>) {
         self.custom = root;
@@ -84,7 +145,6 @@ fn packed(c: Rgba) -> u32 {
 }
 fn project(s: &Sessions, w: u64, data: &mut Input) {
     let lib = s.library();
-    let machine = s.active_machine();
     // Library cards are stored by place, not necessarily in the visible Space order.
     let order: std::collections::HashMap<_, _> = lib
         .spaces
@@ -97,7 +157,7 @@ fn project(s: &Sessions, w: u64, data: &mut Input) {
     for card in lib
         .cards
         .iter()
-        .filter(|c| c.machine == machine && s.listed(c))
+        .filter(|c| s.matches_scope(c) && s.listed(c))
     {
         // Reserve the last slot for the selected card if it lies beyond the cap.
         if data.sessions.len() == LIMIT {
@@ -136,8 +196,13 @@ fn project(s: &Sessions, w: u64, data: &mut Input) {
 }
 impl AgentCore {
     pub(super) fn live_enabled(&self) -> bool {
-        self.live.pending.is_some()
+        #[cfg(test)]
+        if self.live.pending.is_some() {
+            return true;
+        }
+        self.live.native.is_some()
     }
+    #[cfg(test)]
     fn request_scene(&mut self, program: &Arc<Program>, input: &Input, cx: &mut Context<Shell>) {
         let state = &mut self.live;
         let changed = state
@@ -155,6 +220,7 @@ impl AgentCore {
         }
         self.start_scene(cx);
     }
+    #[cfg(test)]
     fn start_scene(&mut self, cx: &mut Context<Shell>) {
         let state = &mut self.live;
         let Some((program, input)) = state.pending.clone() else {
@@ -232,41 +298,88 @@ impl AgentCore {
         let custom = self.live.custom;
         #[cfg(not(test))]
         let custom: Option<ui::Root> = None;
-        if skin.program.is_none() && custom.is_none() {
+        if self
+            .live
+            .native
+            .as_ref()
+            .is_some_and(|(prev, _)| !Arc::ptr_eq(prev, &skin))
+        {
+            self.live.native = None;
+            self.live.applied = None;
+            self.live.clear_toggles();
+            self.live.last = None;
+            self.live.generation = self.live.generation.wrapping_add(1);
+            self.bench.update(cx, |b, cx| b.use_skin(skin.clone(), cx));
+        }
+        if !skin.has_live_view() && custom.is_none() {
             let live = &mut self.live;
-            if live.pending.take().is_some() || live.last.take().is_some() {
+            let changed = live.last.take().is_some();
+            #[cfg(test)]
+            let changed = live.pending.take().is_some() || changed;
+            if changed {
                 live.generation = live.generation.wrapping_add(1);
-                live.last = None;
                 live.applied = None;
-                live.local = 0;
+                live.clear_toggles();
                 store.update(cx, |s, cx| s.view_failure(None, cx));
                 self.bench.update(cx, |b, cx| b.use_skin(skin, cx));
             }
             return Frame::official(&input);
         }
+        #[cfg(test)]
         if let Some((old, _)) = &self.live.pending
             && skin
                 .program
                 .as_ref()
                 .is_some_and(|p| p.digest != old.digest)
         {
-            self.live.local = 0;
+            self.live.clear_toggles();
         }
         let sessions = self.sessions.read(cx);
-        let machine = sessions.active_machine();
+        let binding = sessions.context().generation();
         let live = &mut self.live;
-        if live.machine.as_ref() != Some(&machine) {
+        if live.binding != Some(binding) {
             // A pending or failed render must not display a previous computer's cards.
-            live.machine = Some(machine);
+            live.binding = Some(binding);
             live.generation = live.generation.wrapping_add(1);
-            live.pending = None;
+            #[cfg(test)]
+            {
+                live.pending = None;
+            }
             live.last = None;
             live.applied = None;
-            live.local = 0;
+            live.native = None;
+            live.bind_scope(sessions.context().workspace());
+            self.bench.update(cx, |b, cx| b.use_skin(skin.clone(), cx));
         }
         input.local = live.local;
-        project(sessions, win, &mut input);
-        if let Some(root) = custom {
+        let resolved = crate::theme::resolved(input.dark);
+        input.colors =
+            ui::Colors::from_fn(|key| resolved.style.get(key).expect("shared style role").packed());
+        let sessions = self.sessions.read(cx);
+        if sessions.chat_visible(cx) {
+            project(sessions, win, &mut input);
+        }
+        if let Some(native) = skin.native {
+            if live.native.as_ref().is_none_or(|(_, prev)| *prev != input) {
+                let scene = Scene::render(&input, native.views);
+                if let Err(error) = scene.validate(&input) {
+                    if ui_templates::developer_mode() {
+                        ui_templates::reject_developer_style(&error);
+                    }
+                    store.update(cx, |s, cx| s.view_failure(Some(error), cx));
+                    return Frame::official(&input);
+                }
+                live.generation = live.generation.wrapping_add(1);
+                live.displayed = live.generation;
+                if live.last.as_ref().is_none_or(|old| {
+                    old.chat != scene.chat || old.turn != scene.turn || old.theme != scene.theme
+                }) {
+                    live.applied = None;
+                }
+                live.native = Some((skin.clone(), input.clone()));
+                live.last = Some(Arc::new(scene));
+            }
+        } else if let Some(root) = custom {
             let scene = Scene::render(
                 &input,
                 ui::Overrides {
@@ -279,7 +392,12 @@ impl AgentCore {
             }
             self.live.displayed = self.live.generation;
             self.live.last = Some(Arc::new(scene));
-        } else if let Some(p) = &skin.program {
+        }
+        #[cfg(test)]
+        if skin.native.is_none()
+            && custom.is_none()
+            && let Some(p) = &skin.program
+        {
             self.request_scene(p, &input, cx);
         }
         let live = &mut self.live;
@@ -297,7 +415,7 @@ impl AgentCore {
             next.scene = Some(scene.clone());
             self.bench
                 .update(cx, |b, cx| b.use_skin(Arc::new(next), cx));
-            live.applied = Some(skin);
+            live.applied = Some(skin.clone());
         }
         let generation = live.displayed;
         let shell = cx.entity().downgrade();
@@ -309,7 +427,10 @@ impl AgentCore {
                 return;
             };
             let state = shell.read(cx);
-            if state.agent.live.generation != generation || !state.is_agent_view(cx) {
+            if state.agent.live.generation != generation
+                || !state.is_agent_view(cx)
+                || !state.active_context(cx).is_current(binding)
+            {
                 return;
             }
             let id = match action {
@@ -326,18 +447,27 @@ impl AgentCore {
             };
             let sessions = state.agent.sessions.clone();
             let s = sessions.read(cx);
-            let machine = s.active_machine();
+            if !s.chat_visible(cx) {
+                return;
+            }
             let Some(card) = s
                 .library()
                 .cards
                 .iter()
-                .find(|c| c.machine == machine && s.listed(c) && opaque(win, &c.id) == id)
+                .find(|c| s.matches_scope(c) && s.listed(c) && opaque(win, &c.id) == id)
                 .map(|c| c.id.clone())
             else {
                 return;
             };
             sessions.update(cx, |s, cx| s.show_card(&card, None, w, cx));
         });
-        Frame::bind(scene, open, &input)
+        let mut frame = Frame::bind(scene, open, &input);
+        frame.native = skin.native.and_then(|entry| entry.root);
+        frame.standard &= frame.native.is_none();
+        frame
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/regression/workbench/unit/po_app/app/template_view.rs"]
+mod unit_tests;

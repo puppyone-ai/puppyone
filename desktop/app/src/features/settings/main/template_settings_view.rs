@@ -1,4 +1,4 @@
-//! The active style and the folder being edited can differ until Apply.
+//! Authoring a local UI never replaces the application’s built-in selection.
 use super::super::settings_workspace_surface::SettingsEvent;
 use super::super::settings_workspace_surface::SettingsWorkspaceSurface;
 use crate::{
@@ -17,12 +17,44 @@ use gpui::{prelude::*, *};
 use gpui_kit::{base::h_flex, component::Sizable as _};
 
 impl SettingsWorkspaceSurface {
+    pub(super) fn creative_settings(&self, cx: &mut Context<Self>) -> SettingsSubsection {
+        SettingsSubsection::new().title(tr("creative.title")).child(
+            SettingRow::new(tr("creative.description")).control(
+                h_flex()
+                    .gap(px(4.))
+                    .child(
+                        Button::new("enter-creative-mode")
+                            .variant(ButtonVariant::Outline)
+                            .label(tr("creative.enter"))
+                            .on_click(|_, window, cx| {
+                                window.dispatch_action(
+                                    Box::new(crate::features::sub_theme_catalog::OpenCreative),
+                                    cx,
+                                )
+                            }),
+                    )
+                    .child(
+                        Button::new("advanced-style-tools")
+                            .label("•••")
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                s.style_tools_expanded = !s.style_tools_expanded;
+                                cx.notify()
+                            })),
+                    ),
+            ),
+        )
+    }
     pub(super) fn template_settings(&self, cx: &mut Context<Self>) -> SettingsSubsection {
         let templates = ui_templates::global(cx);
         let store = templates.read(cx);
         let id = store
             .author_id(&self.preferences.read(cx).state)
             .to_string();
+        if ui_templates::developer_mode() {
+            return SettingsSubsection::new()
+                .title(tr("settings.templates.preview"))
+                .child(div().child(tf("settings.templates.child", &[("name", id.into())])));
+        }
         let path = ui_templates::TemplateStore::author_path(&id);
         let prompt = tf(
             "settings.templates.prompt",
@@ -51,8 +83,6 @@ impl SettingsWorkspaceSurface {
             "start"
         };
         let start = templates.clone();
-        let apply = templates.clone();
-        let prefs = self.preferences.clone();
         let button = |name: &'static str| {
             Button::new(SharedString::from(format!("template-studio-{name}")))
                 .variant(ButtonVariant::Outline)
@@ -78,7 +108,6 @@ impl SettingsWorkspaceSurface {
                 }))
             });
         let folder = templates.clone();
-        let packages = templates.clone();
         let colours = templates.clone();
         let restore = templates.clone();
         let selected_id = id.clone();
@@ -101,10 +130,6 @@ impl SettingsWorkspaceSurface {
                 .item(
                     MenuItem::new(tr("settings.appearance.style.folder"))
                         .on_click(move |_, cx| folder.update(cx, |s, cx| s.open_directory(cx))),
-                )
-                .item(
-                    MenuItem::new(tr("settings.templates.packages"))
-                        .on_click(move |_, cx| packages.update(cx, |s, cx| s.open_packages(cx))),
                 )
                 .separator()
                 .item(
@@ -159,26 +184,36 @@ impl SettingsWorkspaceSurface {
         };
         let controls = h_flex()
             .gap(px(6.))
-            .when(status == Status::Live, |row| {
-                row.child(
-                    button("apply")
-                        .variant(ButtonVariant::OutlinePrimary)
-                        .on_click(move |_, _, cx| {
-                            apply.update(cx, |s, cx| s.save_preview(&prefs, cx))
-                        }),
-                )
-            })
-            .child(button(action).on_click(move |_, _, cx| {
-                start.update(cx, |s, cx| {
-                    if running {
-                        s.stop_preview(cx);
-                    } else if status == Status::Missing {
-                        s.install_tools(cx);
-                    } else {
-                        s.select_author(Some(id.clone()), cx);
-                        s.start_preview(cx);
-                    }
-                })
+            .child(button(action).on_click(move |_, window, cx| {
+                if running {
+                    start.update(cx, |s, cx| s.stop_preview(cx));
+                } else if status == Status::Missing {
+                    start.update(cx, |s, cx| s.install_tools(cx));
+                } else {
+                    // Trust is scoped to this directory and this preview session.
+                    // Never infer permission from selecting or installing a style.
+                    let folder = ui_templates::TemplateStore::author_path(&id);
+                    let detail =
+                        format!("{}\n\n{}", folder.display(), tr("settings.templates.trust"));
+                    let answer = window.prompt(
+                        PromptLevel::Warning,
+                        tr("settings.templates.preview"),
+                        Some(&detail),
+                        &[tr("common.action.cancel"), tr("settings.templates.start")],
+                        cx,
+                    );
+                    let store = start.downgrade();
+                    let selected = id.clone();
+                    cx.spawn(async move |cx| {
+                        if answer.await == Ok(1) {
+                            let _ = store.update(cx, |s, cx| {
+                                s.select_author(Some(selected), cx);
+                                s.start_preview(cx);
+                            });
+                        }
+                    })
+                    .detach();
+                }
             }));
         let palette = cx.palette();
         let error = error.map(|msg| {

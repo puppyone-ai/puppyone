@@ -139,5 +139,5 @@ pub fn resolve_installation_now(
 }
 
 #[cfg(test)]
-#[path = "installation_host/tests.rs"]
+#[path = "../../../../../tests/regression/agent/unit/po_agent/host/installation_host/tests.rs"]
 mod unit_tests;

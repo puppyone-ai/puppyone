@@ -85,7 +85,10 @@ impl ControllerCore {
             let read = match port.read_display(session_id.as_deref(), revision) {
                 Ok(read) => read,
                 Err(err) => {
-                    self.patch(|s| s.error = Some(err));
+                    self.patch(|s| {
+                        s.loading = false;
+                        s.error = Some(err);
+                    });
                     return;
                 }
             };

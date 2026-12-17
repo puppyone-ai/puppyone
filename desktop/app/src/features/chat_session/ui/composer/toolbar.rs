@@ -11,6 +11,7 @@ use crate::features::chat_session::{
 };
 use crate::localization::{Arg, bidi_isolate, t, tf};
 use crate::theme::metric;
+use crate::theme::visuals;
 use crate::ui::appearance::ActiveAppearance;
 use crate::ui::components::{Icon, IconButton};
 use gpui::{prelude::*, *};
@@ -67,7 +68,11 @@ impl ComposerView {
                 .into_any_element(),
             );
         }
-        if let Some(chat_sync) = view.chat_sync.clone() {
+        if let Some(chat_sync) = view
+            .chat_sync
+            .clone()
+            .filter(|s| s.platform_wire != "slack")
+        {
             let weak = cx.weak_entity();
             items[2] = Some(
                 ChatSyncToggle::new(chat_sync, move |synced, _, cx| {
@@ -141,13 +146,24 @@ impl ComposerView {
                     .into_any_element(),
             );
         }
-        if !view.session_controls.is_empty() {
+        // A host with an Agent rail must remain reachable even when the
+        // current Agent has no selectable models (for example, signed out).
+        let has_rail = self.pickers.read(cx).has_agent_rail();
+        if has_rail || !view.session_controls.is_empty() {
             let controls = view.session_controls.clone();
             let runtime = view.runtime_label.clone();
             let icon_key = view.runtime_icon_key.clone();
-            let disabled = view.configuration_disabled;
+            let disabled =
+                view.configuration_disabled || (has_rail && (view.running || view.stopping));
             let pill = self.pickers.update(cx, |p, cx| {
-                p.unified_picker(&controls, &runtime, icon_key.as_deref(), disabled, cx)
+                p.unified_picker(
+                    &controls,
+                    &runtime,
+                    icon_key.as_deref(),
+                    disabled,
+                    self.skin.clone(),
+                    cx,
+                )
             });
             return Some(
                 div()
@@ -181,9 +197,9 @@ impl ComposerView {
         let mut controls = h_flex()
             .w_full()
             .min_w_0()
-            .mt(px(5.))
-            .pl(px(2.))
-            .gap(px(4.))
+            .mt(px(visuals::spacing().compact))
+            .pl(px(visuals::spacing().micro))
+            .gap(px(visuals::spacing().tight))
             .overflow_hidden();
         for control in &view.session_controls {
             let width = match control.id {

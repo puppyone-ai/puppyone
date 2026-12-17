@@ -16,7 +16,7 @@ def module_path(root, path):
     return ['crate', *parts]
 
 
-def strip(source):
+def strip(source, *, keep_lines=False):
     """The source without comments, string or char literals, or its test
     module (literals become `""`/`' '`)."""
     out, i, n = [], 0, len(source)
@@ -28,20 +28,28 @@ def strip(source):
             continue
         if source.startswith('/*', i):
             j = source.find('*/', i + 2)
-            i = n if j < 0 else j + 2
+            end = n if j < 0 else j + 2
+            if keep_lines:
+                out.append("\n" * source.count("\n", i, end))
+            i = end
             continue
         prev = source[i - 1] if i else ' '
         raw = re.match(r'b?r(#*)"', source[i:i + 40]) if c in 'rb' and not (prev.isalnum() or prev == '_') else None
         if raw:
             end = source.find('"' + raw.group(1), i + len(raw.group(0)))
             out.append('""')
-            i = n if end < 0 else end + 1 + len(raw.group(1))
+            end = n if end < 0 else end + 1 + len(raw.group(1))
+            if keep_lines:
+                out.append("\n" * source.count("\n", i, end))
+            i = end
             continue
         if c == '"':
             j = i + 1
             while j < n and source[j] != '"':
                 j += 2 if source[j] == '\\' else 1
             out.append('""')
+            if keep_lines:
+                out.append("\n" * source.count("\n", i, j))
             i = j + 1
             continue
         if c == "'":
@@ -52,26 +60,26 @@ def strip(source):
                 continue
         out.append(c)
         i += 1
-    return cut_tests(''.join(out))
+    return cut_tests(''.join(out), keep_lines=keep_lines)
 
 
-def cut_tests(source):
+def cut_tests(source, *, keep_lines=False):
     """Drops `#[cfg(test)] mod … { … }` blocks and `#[cfg(test)] mod x;`."""
     out, i = [], 0
-    pattern = re.compile(r'#\[cfg\(test\)\]\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*([{;])')
+    pattern = re.compile(r'#\[\s*cfg\s*\(\s*test\s*\)\s*\]\s*(?:#\[[^]]+\]\s*)*'
+                         r'(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:mod|fn)\s+\w+[^;{]*([{;])')
     while True:
         m = pattern.search(source, i)
         if not m:
             out.append(source[i:])
             break
         out.append(source[i:m.start()])
-        if m.group(1) == ';':
-            i = m.end()
-            continue
-        depth, j = 1, m.end()
+        depth, j = int(m.group(1) == '{'), m.end()
         while depth and j < len(source):
             depth += {'{': 1, '}': -1}.get(source[j], 0)
             j += 1
+        if keep_lines:
+            out.append("\n" * source.count("\n", m.start(), j))
         i = j
     return ''.join(out)
 

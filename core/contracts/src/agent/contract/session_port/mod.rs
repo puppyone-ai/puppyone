@@ -18,7 +18,7 @@ mod session_state;
 mod stream;
 mod types;
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../../tests/regression/agent/unit/po_contracts/contract/session_port/tests.rs"]
 mod unit_tests;
 mod wake;
 
@@ -37,9 +37,10 @@ pub use artifact_policy::{
     policy_for_artifact_kind, policy_for_path, policy_for_url,
 };
 pub use capabilities::{
-    AttachmentCapabilities, CHANNEL1_PROTOCOL_VERSION, CHANNEL1_PROTOCOL_VERSION_V1,
-    CollaborationCapabilities, DEFAULT_MAX_IMAGE_BYTES, DEFAULT_MAX_IMAGES_PER_TURN,
-    MachineCapabilities, MachineKind, ProviderCapability, ProviderModelInfo,
+    AgentAvailability, AgentCatalogMode, AgentListing, AttachmentCapabilities,
+    CHANNEL1_PROTOCOL_VERSION, CHANNEL1_PROTOCOL_VERSION_V1, CollaborationCapabilities,
+    DEFAULT_MAX_IMAGE_BYTES, DEFAULT_MAX_IMAGES_PER_TURN, MachineCapabilities, MachineKind,
+    ProviderCapability, ProviderModelInfo,
 };
 pub use controls::{
     SessionBindingMode, SessionClosePolicy, SessionControlChoice, SessionControlKind,

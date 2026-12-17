@@ -1,0 +1,285 @@
+import XCTest
+
+/// Home, then a computer: its chats, files and screen as icon tabs at the bottom with one box above them that does
+/// what the tab is for (a new chat, search, a word to the Agent on the screen). Back, or a swipe in from the left
+/// edge, goes Home; the other computers show above the page when you pull it down or tap the name in the bar, and
+/// switching keeps the page one step from Home.
+@MainActor
+final class ComputerPageNavigationUITests: XCTestCase {
+    private var app: XCUIApplication!
+
+    override func setUp() async throws {
+        continueAfterFailure = false
+        app = XCUIApplication()
+        launch()
+    }
+
+    private func launch(failingCreateWith reason: String? = nil) {
+        app.terminate()
+        app.launchArguments = ["-PuppyOneSampleData"]
+        app.launchEnvironment["PuppyOneCreateFails"] = reason ?? ""
+        app.launchEnvironment["PUPPYONE_HOLD_SAMPLE_WORK"] = "1"
+        app.launch()
+        // iOS sometimes starts the app ahead of time (prewarming), without the launch arguments, so it opens
+        // on Sign In instead of the sample computers; launch it again.
+        for _ in 0..<3 {
+            if app.wait(for: .runningForeground, timeout: 10), home.waitForExistence(timeout: 10) { break }
+            app.terminate()
+            app.launch()
+        }
+    }
+
+    func testBackAndASwipeFromTheLeftEdgeGoHome() {
+        openComputer("todo", named: "To-Do-List")
+        drag(from: CGVector(dx: 0.015, dy: 0.5), to: CGVector(dx: 0.9, dy: 0.5))
+        XCTAssertTrue(home.waitForExistence(timeout: 5), "A swipe in from the left edge did not go Home")
+
+        openComputer("todo", named: "To-Do-List")
+        goBack(from: "To-Do-List")
+        XCTAssertTrue(home.waitForExistence(timeout: 5), "Back did not go Home")
+    }
+
+    func testTheBoxDoesWhatEachTabIsFor() {
+        openComputer("todo", named: "To-Do-List")
+        let any = app.descendants(matching: .any)
+        XCTAssertTrue(app.buttons["tab-Chats"].isSelected, "A computer does not open on its chats")
+        XCTAssertTrue(app.buttons["chat-c1"].exists, "No chats on the Chats tab")
+        XCTAssertTrue(app.buttons["chats-folder"].exists, "No folder picker in the Chats top strip")
+        XCTAssertTrue(any["starter-composer"].exists, "The box on Chats does not start a chat")
+        attach("chats")
+
+        let files = app.buttons["tab-Files"]
+        XCTAssertTrue(files.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        files.tap()
+        XCTAssertTrue(files.wait(for: \.isSelected, toEqual: true, timeout: 5))
+        XCTAssertTrue(app.buttons["computer-history"].waitForExistence(timeout: 5), "No History at the top of Files")
+        let search = any["files-search"]
+        XCTAssertTrue(search.exists, "The box on Files does not search")
+        XCTAssertFalse(any["starter-composer"].exists, "Files still has the new-chat box")
+        XCTAssertLessThan(search.frame.maxY, app.buttons["tab-Files"].frame.minY, "The box is not above the tabs")
+        search.tap()
+        search.typeText(".md")
+        XCTAssertTrue(any["files-found"].waitForExistence(timeout: 3), "Searching did not narrow the folder")
+        XCTAssertFalse(app.buttons["Archived"].exists, "A folder that doesn't match is still listed")
+        attach("files, searching")
+        app.typeText("\n")
+
+        app.buttons["tab-Screen"].tap()
+        XCTAssertTrue(app.buttons["screen-input"].waitForExistence(timeout: 5), "The Screen tab shows no screen")
+        XCTAssertTrue(app.buttons["screen-fullscreen"].exists, "No Full screen action in the Screen top strip")
+        XCTAssertTrue(any["screen-box"].exists, "The box on Screen does not talk to the Agent")
+        XCTAssertFalse(app.buttons["screen-keyboard"].exists)
+        app.buttons["screen-input"].tap()
+        XCTAssertTrue(app.buttons["screen-keyboard"].waitForExistence(timeout: 3), "Input must be enabled before typing")
+        app.buttons["screen-input"].tap()
+        XCTAssertFalse(app.buttons["screen-keyboard"].exists)
+        attach("screen")
+
+        // Your own computer: its chats and files; phones see cloud computers' screens only.
+        goBack(from: "To-Do-List")
+        openComputer("mac", named: "ThinkPad")
+        XCTAssertTrue(app.buttons["tab-Files"].exists)
+        XCTAssertFalse(app.buttons["tab-Screen"].exists, "Your own computer has a Screen tab")
+    }
+
+    /// The stream does not establish ownership: even a sole running session must be addressed explicitly.
+    func testTheBoxOnScreenRequiresAChosenChat() {
+        openComputer("todo", named: "To-Do-List")
+        app.buttons["tab-Screen"].tap()
+        let box = app.descendants(matching: .any)["screen-box"]
+        XCTAssertTrue(box.waitForExistence(timeout: 5))
+        app.buttons["screen-recipient"].tap()
+        let recipient = app.buttons["recipient-c2"]
+        XCTAssertTrue(recipient.waitForExistence(timeout: 3))
+        recipient.tap()
+        box.tap()
+        box.typeText("Scroll to the chart")
+        app.buttons["Send"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["screen-message"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["screen-input"].exists, "Sending left the screen")
+        app.buttons["screen-message"].tap()
+        let message = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "You: Scroll to the chart")).firstMatch
+        XCTAssertTrue(message.waitForExistence(timeout: 6))
+    }
+
+    func testSearchFindsAComputerAndFolderChoiceSurvivesTabSwitch() {
+        let search = app.descendants(matching: .any)["home-search"]
+        search.tap()
+        search.typeText("to-do-list")
+        let result = app.buttons["search-computer-todo"]
+        XCTAssertTrue(result.waitForExistence(timeout: 5))
+        result.tap()
+        let folder = app.buttons["chats-folder"]
+        XCTAssertTrue(folder.waitForExistence(timeout: 5))
+        folder.tap()
+        app.buttons["notes"].tap()
+        app.buttons["tab-Files"].tap()
+        app.buttons["tab-Chats"].tap()
+        XCTAssertEqual(folder.label, "notes")
+    }
+
+    func testTheNameShowsTheOtherComputersAndSwitchingStaysOneStepFromHome() {
+        openComputer("todo", named: "To-Do-List")
+        app.buttons["tab-Files"].tap()
+        app.buttons["computer-switch"].tap()
+        let thinkPad = app.buttons["switch-mac"]
+        XCTAssertTrue(thinkPad.waitForExistence(timeout: 3), "The ⌄ did not show the other computers")
+        XCTAssertTrue(app.buttons["switch-bondi"].exists)
+        attach("others")
+
+        thinkPad.tap()
+        XCTAssertTrue(app.navigationBars["ThinkPad"].waitForExistence(timeout: 5), "Did not switch to ThinkPad")
+        settle()
+        XCTAssertTrue(app.buttons["tab-Chats"].isSelected, "Switching did not land on the chats")
+        goBack(from: "ThinkPad")
+        XCTAssertTrue(home.waitForExistence(timeout: 5), "Back after switching did not go Home")
+    }
+
+    func testPullingThePageDownShowsTheOtherComputers() {
+        openComputer("todo", named: "To-Do-List")
+        drag(from: CGVector(dx: 0.5, dy: 0.32), to: CGVector(dx: 0.5, dy: 0.85), slow: true)
+        XCTAssertTrue(app.buttons["switch-bondi"].waitForExistence(timeout: 3), "Pulling down did not show the other computers")
+        XCTAssertFalse(home.exists, "Pulling down left the page")
+        attach("pulled")
+        app.buttons["switch-bondi"].tap()
+        XCTAssertTrue(app.navigationBars["Bondi"].waitForExistence(timeout: 5), "Did not switch to Bondi")
+    }
+
+    func testWhatWaitsElsewhereIsBesideBackAndOnHome() {
+        let ask = app.buttons["ask-c3"]
+        XCTAssertTrue(ask.waitForExistence(timeout: 5), "Home does not list what waits for you")
+        XCTAssertTrue(app.buttons["allow-c3"].exists, "No Allow beside the ask on Home")
+        attach("home")
+
+        openComputer("todo", named: "To-Do-List")
+        let badge = app.buttons["asks-elsewhere"]
+        XCTAssertTrue(badge.waitForExistence(timeout: 3), "No count of what waits on the other computers")
+        badge.tap()
+        XCTAssertTrue(home.waitForExistence(timeout: 5), "The count did not go Home")
+
+        openComputer("mac", named: "ThinkPad")
+        XCTAssertFalse(app.buttons["asks-elsewhere"].exists, "ThinkPad counts its own ask as elsewhere")
+        goBack(from: "ThinkPad")
+        XCTAssertTrue(home.waitForExistence(timeout: 5), "Back from ThinkPad did not go Home")
+
+        app.buttons["allow-c3"].tap()
+        XCTAssertTrue(waitGone(ask, timeout: 8), "Allow on Home did not answer the ask")
+    }
+
+    func testSettingsAreTopRightAndHistoryIsAtTheTopOfFiles() {
+        openComputer("todo", named: "To-Do-List")
+        app.buttons["computer-settings"].tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5), "The gear did not open Settings")
+        XCTAssertFalse(app.descendants(matching: .any)["computer-history"].exists, "History is still in Settings")
+        goBack(from: "Settings")
+
+        XCTAssertTrue(app.buttons["tab-Files"].waitForExistence(timeout: 5))
+        app.buttons["tab-Files"].tap()
+        let history = app.buttons["computer-history"]
+        XCTAssertTrue(history.waitForExistence(timeout: 5))
+        history.tap()
+        XCTAssertTrue(app.navigationBars["History"].waitForExistence(timeout: 5), "History did not open")
+    }
+
+    /// Home's New: one CTA on Home (no second "use your own" tile beside it). It opens the new-computer page,
+    /// where "Use it instead" is a quiet link at the bottom; pressing Get makes the computer and opens its page.
+    func testANewCloudComputerOpensItsPage() {
+        XCTAssertTrue(home.waitForExistence(timeout: 15), "Home never appeared")
+        XCTAssertFalse(app.buttons["home-own"].exists, "Home should not split New and Use Your Own into two CTAs")
+        let get = openNewComputerPage()
+        XCTAssertEqual(get.label, "Get a Cloud Computer")
+        XCTAssertTrue(app.buttons["use-own-computer"].exists, "No quiet link for your own Mac or PC on New Computer")
+
+        get.tap()
+        attach("new computer, filling in", after: 0.7)
+        XCTAssertTrue(app.buttons["tab-Chats"].waitForExistence(timeout: 10), "The new computer's page did not open")
+        XCTAssertFalse(app.navigationBars["New Cloud Computer"].exists, "Still on New Cloud Computer")
+        settle()
+        goBack(from: nil)
+        XCTAssertTrue(home.waitForExistence(timeout: 5), "Back from the new computer did not go Home")
+    }
+
+    /// When the cloud says no, the page says why under the button; Try Again tries the same computer.
+    /// With no room left on the plan, the button rests.
+    func testANewComputerTheCloudWontMakeSaysWhy() {
+        let unreachable = "Can't reach PuppyOne Cloud. Check your connection and try again."
+        launch(failingCreateWith: unreachable)
+        var get = openNewComputerPage()
+        get.tap()
+        XCTAssertTrue(app.staticTexts[unreachable].waitForExistence(timeout: 5), "The reason did not show")
+        XCTAssertTrue(app.buttons["Try Again"].waitForExistence(timeout: 3), "No Try Again")
+        attach("new computer, failed")
+
+        let noRoom = "Your plan has no room for another cloud computer."
+        launch(failingCreateWith: noRoom)
+        get = openNewComputerPage()
+        get.tap()
+        XCTAssertTrue(app.staticTexts[noRoom].waitForExistence(timeout: 5), "The reason did not show")
+        XCTAssertFalse(get.isEnabled, "With no room left the button should rest")
+        attach("new computer, no room")
+    }
+
+    // MARK: - Helpers
+
+    private var home: XCUIElement { app.navigationBars["Computers"] }
+
+    /// Home's New tile; returns the new-computer page's button.
+    private func openNewComputerPage() -> XCUIElement {
+        XCTAssertTrue(home.waitForExistence(timeout: 15), "Home never appeared")
+        let new = app.buttons["home-new"]
+        XCTAssertTrue(new.waitForExistence(timeout: 5), "No New cloud computer on Home")
+        new.tap()
+        let get = app.buttons["new-cloud-computer"]
+        XCTAssertTrue(get.waitForExistence(timeout: 5), "New did not open the new-computer page")
+        return get
+    }
+
+    private func openComputer(_ id: String, named name: String) {
+        XCTAssertTrue(home.waitForExistence(timeout: 15), "Home never appeared")
+        let tile = app.buttons["computer-\(id)"]
+        XCTAssertTrue(tile.waitForExistence(timeout: 5), "No tile for \(name) on Home")
+        tile.tap()
+        XCTAssertTrue(app.navigationBars[name].waitForExistence(timeout: 5), "\(name)'s page did not open")
+        settle()
+    }
+
+    /// The bar's Back. (Whether one step back is Home is what these tests check; the edge swipe itself is
+    /// `testBackAndASwipeFromTheLeftEdgeGoHome`.)
+    private func goBack(from page: String?) {
+        let bar = page.map { app.navigationBars[$0] } ?? app.navigationBars.firstMatch
+        let back = bar.buttons.matching(NSPredicate(format: "label IN %@", ["Computers", "To-Do-List", "ThinkPad", "Back"])).firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 3), "No Back on the page")
+        back.tap()
+    }
+
+    private func drag(from start: CGVector, to end: CGVector, slow: Bool = false) {
+        let a = app.coordinate(withNormalizedOffset: start)
+        let b = app.coordinate(withNormalizedOffset: end)
+        a.press(forDuration: slow ? 0.05 : 0.01, thenDragTo: b, withVelocity: slow ? .slow : .fast, thenHoldForDuration: slow ? 0.3 : 0)
+        settle()
+    }
+
+    private func waitGone(_ element: XCUIElement, timeout: TimeInterval) -> Bool {
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end {
+            if !element.exists { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        return false
+    }
+
+    /// Keeps a picture of the screen with the test's results.
+    private func attach(_ name: String, after delay: TimeInterval = 0) {
+        if delay > 0 { RunLoop.current.run(until: Date().addingTimeInterval(delay)) }
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    /// Lets a transition finish before looking.
+    private func settle() {
+        _ = app.wait(for: .runningForeground, timeout: 1)
+        Thread.sleep(forTimeInterval: 1.0)
+    }
+}

@@ -256,6 +256,12 @@ impl UnifiedSessionController {
         self.core.current_port().capabilities()
     }
 
+    /// Resume a settled reader after its data source was invalidated. The
+    /// existing single-flight worker keeps its display revision and cursor.
+    pub fn refresh_display(&self) {
+        self.core.follow();
+    }
+
     pub fn has_live_compute(&self) -> bool {
         self.core.current_port().has_live_compute()
     }
@@ -274,6 +280,12 @@ impl UnifiedSessionController {
         self.core.adopt_draft_override(&status);
         let mut base = self.core.state.lock().unwrap().clone();
         base.capabilities = port.capabilities();
+        // A lazy port can report providers after new() or switch_port().
+        // Give the draft the same initial selection as an already warm port.
+        // The bound runtime from status still takes precedence in merge().
+        if base.selected_provider_id.is_none() {
+            base.selected_provider_id = base.capabilities.providers.first().map(|p| p.id.clone());
+        }
         let pushes = self.core.pushes.load(Ordering::SeqCst);
         let shown = base
             .pending_run_id

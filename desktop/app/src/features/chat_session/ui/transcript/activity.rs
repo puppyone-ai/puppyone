@@ -10,17 +10,17 @@ use super::super::activity::agent_tool_steps::{
 };
 use super::super::activity::folding_policy::StepGroupKind;
 use super::super::activity::viewed_images::render_viewed_images_strip;
-use super::super::markdown;
-use super::super::theme::AgentTheme;
 use super::super::elements::{
-    GROUP_NEST_INDENT, OpenFile, STEP_OUTER_MARGIN, StepLine, TOOL_DETAIL_FONT_SIZE,
-    TOOL_DETAIL_LINE_HEIGHT, ToggleDetailKey, ToggleLines, command_card, command_group_icon,
+    OpenFile, StepLine, ToggleDetailKey, ToggleLines, command_card, command_group_icon,
     context_divider, disclosure_reveal, evidence_detail, explore_icon, metadata_element, plan_list,
     prose_branch, step_icon, step_line, subject_element, work_summary_line,
 };
+use super::super::markdown;
+use super::super::theme::AgentTheme;
 use super::view::{TranscriptEvent, TranscriptModel, TranscriptView, on_transcript_click};
 use crate::agent::contract::dto::Part;
 use crate::theme;
+use crate::theme::visuals;
 use crate::ui::appearance::ActiveAppearance;
 use crate::ui::components::Icon;
 use crate::ui::rich_text::RichText;
@@ -31,9 +31,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 type CopyHandler = std::rc::Rc<dyn Fn(String, &mut Window, &mut App)>;
-
-/// Bottom margin of a step line standing on its own (not inside a group).
-pub(super) const STEP_BOTTOM: f32 = 2.;
 
 impl TranscriptModel {
     /// An activity part standalone, as a tool-group step, or nested inside an
@@ -56,10 +53,10 @@ impl TranscriptModel {
             ActivityView::Hidden => div().into_any_element(),
             ActivityView::ContextDivider(label) => context_divider(label.into(), &a),
             ActivityView::Notice { error, label } => h_flex()
-                .mx(px(10.))
-                .mb(px(6.))
-                .gap(px(6.))
-                .text_size(px(TOOL_DETAIL_FONT_SIZE))
+                .mx(px(visuals::spacing().content))
+                .mb(px(visuals::spacing().inline))
+                .gap(px(visuals::tools().step_gap))
+                .text_size(px(visuals::tools().detail_font))
                 .text_color(if error {
                     palette.danger
                 } else {
@@ -117,15 +114,48 @@ impl TranscriptModel {
         let root = self.skin.root(Region::Activity);
         let custom = root.find(Slot::ActivityTitle).is_some();
         let template = super::activity_template::layout(&self.skin, shell);
-        let line = if let Some(view) = template {
+        let line = if let Some(render) = self.skin.regions.activity {
+            use super::activity_template::{kind, step_status};
+            let mut ui = po_ui_templates::native::ActivityUi {
+                inks: parts::inks(&palette),
+                kind: kind(shell),
+                status: step_status(shell),
+                expanded: step_open,
+                expandable: has_detail,
+                duration_ms: part
+                    .duration_ms
+                    .or_else(|| part.detail.view().finite("durationMs"))
+                    .filter(|v| v.is_finite() && *v >= 0.),
+                icon: Some(step_icon(format!("step-{key}"), shell.icon, &a)),
+                title: Some(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .child(shell.title.clone())
+                        .into_any_element(),
+                ),
+                subject: shell.subject.as_ref().map(|s| subject_element(s, &a)),
+                metadata: shell
+                    .metadata
+                    .as_ref()
+                    .and_then(|m| metadata_element(m, &a)),
+            };
+            v_flex()
+                .id(SharedString::from(format!("tool-step-{key}")))
+                .w_full()
+                .min_w_0()
+                .min_h(px(visuals::tools().step_line))
+                .when(has_detail, |d| d.cursor(theme::clickable_cursor()))
+                .child(render(&mut ui))
+        } else if let Some(view) = template {
             v_flex()
                 .id(SharedString::from(format!("tool-step-{key}")))
                 .w_full()
                 .min_w_0()
                 .min_h(px(20.))
                 .justify_center()
-                .text_size(px(super::super::elements::TOOL_STEP_FONT_SIZE))
-                .line_height(px(super::super::elements::TOOL_STEP_LINE_HEIGHT))
+                .text_size(px(visuals::tools().step_font))
+                .line_height(px(visuals::tools().step_line))
                 .text_color(if shell.active() {
                     a.tool_active
                 } else {
@@ -191,7 +221,7 @@ impl TranscriptModel {
                 .id(SharedString::from(format!("tool-step-{key}")))
                 .w_full()
                 .min_w_0()
-                .gap(px(root.gap as f32))
+                .gap(px(root.gap_px() as f32))
                 .when(has_detail, |d| {
                     d.cursor(theme::clickable_cursor())
                         .hover(move |d| d.bg(a.row_hover))
@@ -292,12 +322,11 @@ impl TranscriptModel {
                         cx.notify();
                     });
                 });
-                let on_copy: CopyHandler =
-                    Rc::new(move |copied_id, _, cx| {
-                        let _ = copy_weak.update(cx, |s, cx| {
-                            s.mark_part_copied(copied_id, copy_row.clone(), cx);
-                        });
+                let on_copy: CopyHandler = Rc::new(move |copied_id, _, cx| {
+                    let _ = copy_weak.update(cx, |s, cx| {
+                        s.mark_part_copied(copied_id, copy_row.clone(), cx);
                     });
+                });
                 command_card(
                     &key,
                     cmd,
@@ -326,13 +355,15 @@ impl TranscriptModel {
                         cx.notify();
                     });
                 });
-                let on_copy: CopyHandler =
-                    Rc::new(move |copied_id, _, cx| {
-                        let _ = copy_weak.update(cx, |s, cx| {
-                            s.mark_part_copied(copied_id, copy_row.clone(), cx);
-                        });
+                let on_copy: CopyHandler = Rc::new(move |copied_id, _, cx| {
+                    let _ = copy_weak.update(cx, |s, cx| {
+                        s.mark_part_copied(copied_id, copy_row.clone(), cx);
                     });
-                let hint_path = crate::features::chat_session::domain::activity_presentation::path_for_activity(part);
+                });
+                let hint_path =
+                    crate::features::chat_session::domain::activity_presentation::path_for_activity(
+                        part,
+                    );
                 evidence_detail(
                     &key,
                     nodes,
@@ -348,10 +379,10 @@ impl TranscriptModel {
             }
             ShellDetail::Prose { text, plan } => prose_branch(
                 v_flex()
-                    .gap(px(6.))
+                    .gap(px(visuals::tools().step_gap))
                     .children(text.clone().map(|text| {
-                        let size = TOOL_DETAIL_FONT_SIZE;
-                        let line_height = TOOL_DETAIL_LINE_HEIGHT;
+                        let size = visuals::tools().detail_font;
+                        let line_height = visuals::tools().detail_line;
                         let lang = markdown::language(&text);
                         let font = Font {
                             family: theme::sans().into(),
@@ -399,7 +430,8 @@ impl TranscriptModel {
             disclosure_reveal(wrapped, disclosure, detail_height)
         });
         let frame = v_flex().min_w_0().when(!in_group, |d| {
-            d.mx(px(STEP_OUTER_MARGIN)).mb(px(STEP_BOTTOM))
+            d.mx(px(visuals::tools().outer_margin))
+                .mb(px(visuals::tools().step_bottom))
         });
         if let Some(view) = template {
             let body = (viewed_strip.is_some() || detail.is_some()).then(|| {
@@ -429,7 +461,7 @@ impl TranscriptModel {
                 n.paint.apply(d, false)
             })
         });
-        let frame = frame.gap(px(root.gap as f32));
+        let frame = frame.gap(px(root.gap_px() as f32));
         if root
             .children
             .first()
@@ -493,7 +525,7 @@ impl TranscriptModel {
         let segments = agent_tool_step_segments(parts);
         // The space under a group is its row's gap (`row_gap`), which knows
         // whether answer text follows it.
-        let group = v_flex().min_w_0().mx(px(STEP_OUTER_MARGIN));
+        let group = v_flex().min_w_0().mx(px(visuals::tools().outer_margin));
         if !folds_into_work_summary(parts, &segments) {
             return self
                 .render_tool_segments(group, segments, row_index, row_id, weak, window, cx)
@@ -544,7 +576,7 @@ impl TranscriptModel {
         let mut group = group.child(line).children(viewed_strip);
         if disclosure.visible(open) {
             let body = self.render_tool_segments(
-                v_flex().min_w_0().mt(px(2.)),
+                v_flex().min_w_0().mt(px(visuals::spacing().micro)),
                 segments,
                 row_index,
                 row_id,
@@ -643,9 +675,9 @@ impl TranscriptModel {
                     if disclosure.visible(open) {
                         let mut body = v_flex()
                             .min_w_0()
-                            .ml(px(GROUP_NEST_INDENT))
-                            .mt(px(2.))
-                            .mb(px(6.));
+                            .ml(px(visuals::tools().group_indent))
+                            .mt(px(visuals::spacing().micro))
+                            .mb(px(visuals::spacing().inline));
                         for part in &folded {
                             body = body.child(self.render_activity(
                                 row_index, row_id, part, true, true, weak, window, cx,

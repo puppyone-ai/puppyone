@@ -234,6 +234,30 @@ impl RunSessions {
         self.publish(session);
     }
 
+    /// Merge one page of durable history atomically. Readers must not see
+    /// intermediate revisions containing only a prefix of the page.
+    pub fn track_history(&self, session_id: &str, runs: &[DurableRun]) {
+        if session_id.is_empty() || runs.is_empty() {
+            return;
+        }
+        let mut sessions = self.sessions.lock().unwrap();
+        let session = sessions.entry(session_id.to_owned()).or_default();
+        let mut index: HashMap<String, usize> = session.runs.iter().enumerate()
+            .map(|(i, run)| (run.id.clone(), i)).collect();
+        for run in runs {
+            if run.id.is_empty() || run.session_id != session_id { continue; }
+            if let Some(&i) = index.get(&run.id) {
+                if takes_record(&session.runs[i], run, run.sequence) {
+                    session.runs[i] = run.clone();
+                }
+            } else {
+                index.insert(run.id.clone(), session.runs.len());
+                session.runs.push(run.clone());
+            }
+        }
+        self.publish(session);
+    }
+
     /// The runs of `session_id` as followed so far.
     pub fn runs(&self, session_id: &str) -> Vec<DurableRun> {
         self.sessions

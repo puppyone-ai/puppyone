@@ -8,6 +8,9 @@ from test_runner import run_gate
 NATIVE = 'agent::runtimes::puppyone_agent::native_kernel::tests::e2e_native_tests::'
 LIVE = 'agent::runtimes::e2e_live_tests::'
 CHECKS = {
+    'claude-init': ('po-providers', 'agent::runtimes::claude::claude_agent_sdk::tests::e2e_live_tests::claude_agent_sdk_live_initialization_handshake', ['live-tests']),
+    'codex-discovery': ('po-providers', 'agent::runtimes::codex::tests::e2e_live_tests::live_codex_discovery_reads_the_login_shell', ['live-tests']),
+    'codex-inspect': ('po-providers', 'agent::runtimes::codex::tests::e2e_live_tests::live_codex_app_server_inspection', ['live-tests']),
     'puppyone-native': ('po-providers', NATIVE + 'native_puppyone_http_approval_resume_stop_and_binding', ['native-probes']),
     'handshake-codex': ('po-providers', LIVE + 'live_codex_handshake', ['live-tests']),
     'handshake-claude': ('po-providers', LIVE + 'live_claude_handshake', ['live-tests']),
@@ -24,7 +27,9 @@ HANDSHAKES = [f'handshake-{runtime}' for runtime in INFERENCE]
 
 
 def select_checks(names=None, *, live=False):
-    names = names or [name for name in CHECKS if live or name not in INFERENCE]
+    # Keep the existing six default probes. The extended discovery tests
+    # are selected explicitly by the staging workflow, without paid inference.
+    names = names or (list(CHECKS) if live else ['puppyone-native', *HANDSHAKES, 'pty'])
     scope = list(dict.fromkeys(check for name in names
                               for check in (HANDSHAKES if name == 'handshakes' else [name])))
     if any(name not in CHECKS for name in scope):
@@ -43,7 +48,7 @@ if __name__ == '__main__':
     except ValueError as error:
         parser.error(str(error))
     with tempfile.TemporaryDirectory(prefix='puppyone-runtime-verification-') as data:
-        env = dict(os.environ, PUPPYONE_RUST_DATA_DIR=data,
+        env = dict(os.environ, PUPPYONE_ISOLATED_HOST='1', PUPPYONE_RUST_DATA_DIR=data,
                    PUPPYONE_LIVE_INFERENCE='1' if args.live else '0')
         report = run_gate('agent-runtime-verification', [
             {'name': name, 'package': CHECKS[name][0], 'test': CHECKS[name][1], 'features': CHECKS[name][2]} for name in scope

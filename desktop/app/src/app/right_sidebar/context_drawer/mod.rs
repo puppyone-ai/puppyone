@@ -12,6 +12,7 @@ use super::{
     browser::{BrowserPane, BrowserPaneEvent},
     files_browser::{FilesBrowser, FilesBrowserEvent},
 };
+use crate::theme::visuals;
 use crate::{
     app::{
         context::ContextHandles,
@@ -67,6 +68,7 @@ struct ResolvedComputer {
 pub(in crate::app) struct ActiveComputerBadge {
     pub key: String,
     pub identity: ComputerIdentity,
+    pub location: (String, String),
     pub busy: bool,
     pub hosted: bool,
 }
@@ -315,17 +317,22 @@ impl ContextDrawer {
         cx.palette().canvas
     }
 
-    /// `Screen` tab sits right next to `Files` for Cloud Computers when the
-    /// Cloud Screen experiment is enabled — never for local computers.
+    pub(super) fn remote_device(&self, cx: &App) -> Option<String> {
+        let sessions = self.sessions.as_ref()?.upgrade()?;
+        let Machine::Remote(id) = sessions.read(cx).active_machine() else {
+            return None;
+        };
+        Some(id)
+    }
     fn screen_tab_available(&self, cx: &App) -> bool {
-        self.host.read(cx).project.is_some()
-            && crate::features::flags::cloud_screen_enabled(&self.preferences, cx)
+        self.remote_device(cx).is_some()
+            || (self.host.read(cx).project.is_some()
+                && crate::features::flags::cloud_screen_enabled(&self.preferences, cx))
     }
 
     /// True once the Cloud Computer's desktop screen is activated and live.
     fn screen_live_available(&self, cx: &App) -> bool {
-        self.host.read(cx).project.is_some()
-            && self.context.cloud_screen.read(cx).entry_available(cx)
+        self.screen_tab_available(cx) && self.context.cloud_screen.read(cx).entry_available(cx)
     }
 
     /// Projects the active computer's identity & busy state for the collapsed
@@ -342,11 +349,62 @@ impl ContextDrawer {
             cx,
         );
         ActiveComputerBadge {
+            location: self.computer_location(&resolved, cx),
             key: resolved.key,
             identity: resolved.identity,
             busy: resolved.busy,
             hosted: resolved.hosted,
         }
+    }
+
+    /// Both drawer states follow the selected workspace, even while the
+    /// explorer is loading or still holding a preview of the previous target.
+    fn computer_location(&self, computer: &ResolvedComputer, cx: &App) -> (String, String) {
+        use crate::app::active_context::WorkspaceTarget;
+        let sessions = self.sessions.as_ref().and_then(WeakEntity::upgrade);
+        let workspace = sessions
+            .as_ref()
+            .and_then(|s| s.read(cx).context().workspace());
+        let machine = &computer.label;
+        let sep = "›";
+        match workspace {
+            Some(WorkspaceTarget::Remote {
+                device_id,
+                folder_id,
+            }) if computer.key == format!("remote:{device_id}") => {
+                if let Some(catalog) = crate::features::hosts::current(cx)
+                    && let Some(device) = catalog.other_device(device_id)
+                    && let Some(folder) = device.shared_paths().find(|p| p.id == *folder_id)
+                {
+                    let label = if folder.is_home {
+                        machine.clone()
+                    } else {
+                        format!("{machine} {sep} {}", device.path_label(folder))
+                    };
+                    let hint = catalog
+                        .path_hint(device_id, folder_id)
+                        .unwrap_or_else(|| label.clone());
+                    return (label, hint);
+                }
+            }
+            Some(WorkspaceTarget::Local(path)) if computer.key == "local" && path.is_absolute() => {
+                let home = crate::platform::paths::home_dir();
+                if path != &home
+                    && let Some(name) = path.file_name()
+                {
+                    let hint = path
+                        .strip_prefix(&home)
+                        .map(|p| std::path::Path::new("~").join(p))
+                        .unwrap_or_else(|_| path.clone());
+                    return (
+                        format!("{machine} {sep} {}", name.to_string_lossy()),
+                        hint.display().to_string(),
+                    );
+                }
+            }
+            _ => {}
+        }
+        (machine.clone(), machine.clone())
     }
 
     fn resolve_computer(&self, cx: &App) -> ResolvedComputer {
@@ -417,6 +475,37 @@ impl ContextDrawer {
             })
             .unwrap_or_else(|| tr("puppytwo.inspector.files").to_owned());
 
+        if let Some(sessions) = &sessions_entity
+            && let Machine::Remote(device) = sessions.read(cx).active_machine()
+        {
+            let remote = crate::features::hosts::current(cx)
+                .and_then(|catalog| catalog.other_device(&device).map(|d| (catalog, d)));
+            let label = remote
+                .map(|(catalog, device)| catalog.device_label(device))
+                .unwrap_or_else(|| tr("hosts.settings.others").to_owned());
+            let identity = crate::app::agent_sidebar::peer_identity(
+                remote.map_or("", |(_, device)| device.platform.as_str()),
+                &label,
+            );
+            return ResolvedComputer {
+                key: format!("remote:{device}"),
+                label,
+                identity,
+                busy: false,
+                running: remote.is_some_and(|(catalog, d)| catalog.reachable(d, cx)),
+                hosted: false,
+                can_delete: false,
+                workspace_label: remote
+                    .and_then(|(_, host)| {
+                        let (_, folder) =
+                            sessions.read(cx).context().workspace()?.remote_target()?;
+                        host.shared_paths()
+                            .find(|p| p.id == folder)
+                            .map(|p| host.path_label(p))
+                    })
+                    .unwrap_or_else(|| tr("puppytwo.inspector.files").to_owned()),
+            };
+        }
         if let Some(project_id) = hosted_project {
             let identity = identities
                 .get(project_id)
@@ -520,6 +609,31 @@ impl Render for ContextDrawer {
         // OS-native child views inside the drawer (HTML, Whiteboard, PDF, etc.)
         // never paint over the visible vertical divider on macOS or Windows.
         let seam_inset = px(metric::PEER_DIVIDER_WIDTH);
+        let empty_remote = if let Some(sessions) =
+            self.sessions.as_ref().and_then(WeakEntity::upgrade)
+            && let Machine::Remote(_) = sessions.read(cx).active_machine()
+            && sessions.read(cx).context().workspace().is_none()
+        {
+            let computer = self.resolve_computer(cx);
+            Some(
+                v_flex()
+                    .size_full()
+                    .pl(seam_inset)
+                    .bg(self.surface_bg(cx))
+                    .p(px(visuals::spacing().panel))
+                    .gap(px(visuals::spacing().normal))
+                    .child(computer.label)
+                    .child(
+                        div()
+                            .text_size(px(theme::ty().left.content))
+                            .text_color(cx.palette().muted)
+                            .child(tr("puppytwo.inspector.files").to_owned()),
+                    )
+                    .into_any_element(),
+            )
+        } else {
+            None
+        };
         if self.surface == Surface::HostTools {
             return v_flex()
                 .size_full()
@@ -532,6 +646,9 @@ impl Render for ContextDrawer {
         let skin = self.files_browser.read(cx).skin.clone();
         let root = skin.root(Region::Drawer);
         let body = match self.surface {
+            _ if self.surface != Surface::Screen && empty_remote.is_some() => {
+                empty_remote.expect("checked empty machine")
+            }
             Surface::Files => self.files_browser.clone().cached(fill()).into_any_element(),
             Surface::Preview => match self.preview_path(cx) {
                 Some(relative) => self.render_preview(relative, cx),
@@ -578,8 +695,11 @@ impl Render for ContextDrawer {
             .bg(self.surface_bg(cx))
             .relative()
             .overflow_hidden()
-            .when(root.slot == Slot::Row, |d| d.flex_row())
-            .gap(px(root.gap as f32))
+            .when(
+                root.slot == Slot::Row && skin.regions.drawer_header.is_none(),
+                |d| d.flex_row(),
+            )
+            .gap(px(root.gap_px() as f32))
             .children(skin.background(Region::Drawer));
         root.paint
             .without_background()

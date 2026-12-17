@@ -11,7 +11,7 @@ mod header;
 mod header_layout;
 mod host;
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../../../../tests/regression/workbench/integration/po_app/agent_bench/tests.rs"]
 mod integration_tests;
 mod item;
 #[cfg(feature = "dev-capture")]
@@ -26,7 +26,9 @@ mod template;
 mod view;
 #[cfg(test)]
 pub use header::WINDOW_MOVES;
-pub use host::{AgentBenchHost, AgentBenchView, CreationRetry, LauncherContext, PendingCard};
+pub use host::{
+    AgentBenchHost, AgentBenchView, CreationRetry, LauncherContext, PaneLocation, PendingCard,
+};
 pub use item::{
     AgentBenchItem, CardActivity, CloseCopy, CloseDecision, ItemKind, ItemSnapshot, ItemStatus,
 };
@@ -39,6 +41,7 @@ pub use store::GlobalTab;
 
 use crate::platform::ui_state_store::{self, ResultEvent};
 use crate::theme;
+use crate::theme::visuals;
 use crate::ui::{
     appearance::ActiveAppearance,
     components::{Button, ButtonVariant, ResizeHandle},
@@ -141,8 +144,8 @@ impl Render for DragTab {
             .ml(self.grab.x - px(18.))
             .mt(self.grab.y + px(12.))
             .max_w(px(220.))
-            .px(px(10.))
-            .py(px(6.))
+            .px(px(visuals::spacing().content))
+            .py(px(visuals::spacing().inline))
             .rounded(px(theme::metric::TOOLBAR_ACTION_RADIUS))
             .border_1()
             .border_color(theme::alpha(t.border, 0.8))
@@ -170,7 +173,7 @@ pub struct WindowTopChrome {
 
 /// Supplies [`WindowTopChrome`] when the AgentBench is mounted on a headerless
 /// main canvas.
-pub type TopChromeProvider = Rc<dyn Fn(&mut Window, &mut App) -> WindowTopChrome>;
+pub type TopChromeProvider = Rc<dyn Fn(f32, &mut Window, &mut App) -> WindowTopChrome>;
 
 /// Requests the workbench's items make of the window (routed by the shell):
 /// each opens something the workbench does not own.
@@ -220,6 +223,10 @@ pub enum AgentBenchEvent {
     GlobalTabClosed(Id),
     /// The global container's panes were resized (a divider let go).
     GlobalPanesResized,
+    /// Send a linked conversation's draft as a new personal conversation.
+    PrivateCloudChat {
+        source: WeakEntity<crate::features::chat_session::UnifiedChatConversation>,
+    },
     /// Start a fresh task on the Cloud Computer at `root`, seeded from an
     /// existing teammate task.
     ForkCloudTask {

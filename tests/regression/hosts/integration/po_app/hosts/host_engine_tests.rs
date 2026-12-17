@@ -1,0 +1,111 @@
+//! The engine lives in the Host: a window never runs one outside tests and
+//! captures. Compatible builds share the Host.
+use super::*;
+use core::prelude::v1::test;
+
+#[test]
+fn shared_protocol_and_legacy_versions_are_checked_separately() {
+    use crate::workspace::hosts::{
+        agent_session::{local_socket::LocalWelcome, protocol::AGENT_SESSION_PROTOCOL_VERSION},
+        control::HOST_PROTOCOL,
+    };
+    let mut hello = LocalWelcome {
+        machine_id: None,
+        protocol_version: AGENT_SESSION_PROTOCOL_VERSION,
+        host_version: "0.6.0".to_owned(),
+        host_protocol: None,
+    };
+    assert!(hello.compatible("0.6.0"));
+    assert!(!hello.compatible("0.7.0"));
+    hello.host_protocol = Some(HOST_PROTOCOL);
+    assert!(hello.compatible("0.7.0"));
+    hello.host_protocol = Some(HOST_PROTOCOL + 1);
+    assert!(!hello.compatible("0.6.0"));
+}
+
+#[test]
+fn tests_run_the_engine_in_their_own_process() {
+    assert!(in_process());
+}
+
+/// The production build has no switch back to a window's own engine.
+#[test]
+fn there_is_no_switch_back_to_a_windows_own_engine() {
+    let source = include_str!("../../../../../../desktop/app/src/features/hosts/host_engine.rs");
+    assert!(!source.contains(concat!("PUPPYONE_", "HOST_ENGINE")));
+    let chats =
+        include_str!("../../../../../../desktop/app/src/features/desktop_agent/workbench/chats.rs");
+    assert!(chats.contains("connect_host_window"));
+}
+
+/// Two UI releases attach to the same live engine.
+#[test]
+fn different_builds_share_a_compatible_host() {
+    let temp = tempfile::tempdir().unwrap();
+    let data_dir = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
+    let mut started = 0;
+    let none = connect_at(&data_dir, "0.6.0", || started += 1);
+    assert_eq!(none.err().as_deref(), Some(UNAVAILABLE));
+    assert_eq!(started, 1);
+
+    let config = puppyone_host::HostConfig {
+        data_dir: data_dir.clone(),
+        version: "0.6.0".into(),
+        deployment: None,
+        keys: puppyone_host::KeyStorage::Files,
+        records: puppyone_host::Records::Local,
+        gated: true,
+        enrollment: None,
+        cli_manifest: None,
+    };
+    let running = std::thread::spawn(move || puppyone_host::run(&config));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let endpoint = loop {
+        if let Ok(endpoint) = connect_at(&data_dir, "0.6.0", || {}) {
+            break endpoint;
+        }
+        assert!(std::time::Instant::now() < deadline, "the Host answers");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    assert_eq!(endpoint.host_version, "0.6.0");
+    assert!(connect_at(&data_dir, "0.7.0", || started += 1).is_ok());
+    assert_eq!(started, 1);
+
+    let dir = crate::workspace::hosts::process::state_dir(&data_dir);
+    let app = loop {
+        let connected = crate::workspace::hosts::remote::runtime().block_on(
+            crate::workspace::hosts::control::connect(
+                &dir,
+                "desktop",
+                std::sync::Arc::new(|_, _| Box::pin(async { Ok(serde_json::Value::Null) })),
+                std::sync::Arc::new(|_, _| {}),
+                || {},
+            ),
+        );
+        if let Ok(app) = connected {
+            break app;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the control channel opens"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    let runtime = crate::workspace::hosts::remote::runtime();
+    let agent = runtime
+        .block_on(crate::workspace::hosts::agent_session::probe_local_socket_version(&data_dir))
+        .unwrap();
+    let status = runtime
+        .block_on(app.call("status", serde_json::json!({})))
+        .unwrap();
+    assert_eq!(
+        agent.machine_id,
+        Some(crate::platform::paths::local_machine_id(&data_dir).unwrap())
+    );
+    assert_eq!(status["machineId"], serde_json::json!(agent.machine_id));
+    assert_ne!(status["machineId"], status["instanceId"]);
+    assert!(status["registered"].is_null());
+    let _ = crate::workspace::hosts::remote::runtime()
+        .block_on(app.call("shutdown", serde_json::json!({})));
+    assert_eq!(running.join().unwrap(), 0);
+}

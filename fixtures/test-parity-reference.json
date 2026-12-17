@@ -1,6 +1,5 @@
 {
   "commit": "dc8468ccca89a3f75a0ebadbbe0de5688e4dc2e2",
-  "checkout": "../../puppyone-qubits",
   "inputs": {
     "src/shared-ui/editor/document-session/autoSavePolicy.ts": "8bbb00452f24419301244df5e77f75e569c694f3f37ece9e77ab5da148dd6564",
     "electron/main/cloud-workspace-events.mjs": "2620f73c18634382ab6daa42b304d1599039181c32555ea097514d8e005f5d0b",

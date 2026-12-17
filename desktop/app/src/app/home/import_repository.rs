@@ -15,7 +15,7 @@ use crate::{
 use std::sync::{Arc, atomic::AtomicBool};
 
 #[cfg(test)]
-#[path = "import_repository/tests.rs"]
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/home/import_repository/tests.rs"]
 mod integration_tests;
 
 pub(in crate::app) struct ImportRepository {

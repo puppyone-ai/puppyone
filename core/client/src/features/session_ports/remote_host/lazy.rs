@@ -6,8 +6,9 @@ use crate::agent::contract::session_port::{
     SessionSummary, SubmitTurn,
 };
 use crate::features::session_ports::host::HostClient;
-use crate::workspace::hosts::remote::Hosts;
-use std::sync::Arc;
+use crate::workspace::hosts::remote::{Hosts, runtime};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// Zero-blocking lazy [`AgentSessionPort`] wrapper over [`HostClient::remote_ssh`].
 ///
@@ -19,19 +20,44 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub struct LazyRemoteAgentSessionPort {
     inner: HostClient,
+    // Shared by all views of this chat. A slow or offline peer must never
+    // cause a second discovery for every render or retained-tab snapshot.
+    discovery: Arc<Mutex<Discovery>>,
+}
+
+#[derive(Default)]
+struct Discovery {
+    pending: bool,
+    retry_at: Option<Instant>,
 }
 
 impl LazyRemoteAgentSessionPort {
     pub fn new(hosts: Arc<Hosts>, folder_id: String, device_name: String) -> Self {
         Self {
             inner: HostClient::remote_ssh(hosts, folder_id, device_name),
+            discovery: Arc::default(),
         }
     }
 }
 
 impl AgentSessionPort for LazyRemoteAgentSessionPort {
     fn capabilities(&self) -> MachineCapabilities {
-        self.inner.capabilities()
+        let mut state = self.discovery.lock().unwrap();
+        if let Some(caps) = self.inner.cached_capabilities() {
+            return caps;
+        }
+        if !state.pending && state.retry_at.is_none_or(|deadline| Instant::now() >= deadline) {
+            state.pending = true;
+            let port = self.clone();
+            runtime().spawn_blocking(move || {
+                // discover publishes the result and wakes subscribed views.
+                let result = port.inner.discover(false);
+                let mut state = port.discovery.lock().unwrap();
+                state.pending = false;
+                state.retry_at = result.err().map(|_| Instant::now() + Duration::from_secs(10));
+            });
+        }
+        MachineCapabilities::remote_host(Vec::new())
     }
 
     fn list_sessions(&self, limit: usize) -> Result<Vec<SessionSummary>, SessionPortError> {

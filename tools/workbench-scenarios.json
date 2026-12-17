@@ -1,5 +1,5 @@
 {
-  "comment": "Right-sidebar pixel scenarios shared by tools/reference-workbench.mjs (product) and tools/capture-workbench.py (native lab).",
+  "comment": "Right-sidebar pixel scenarios for tools/capture-workbench.py (native lab).",
   "scenarios": [
     {
       "scenario": "agent-presence",

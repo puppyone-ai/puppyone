@@ -1,8 +1,8 @@
 //! The App's half of sharing this computer's folders (`host-ipc.mjs`):
 //! PuppyOne Host runs on its own and serves them; the App finds it (and
-//! starts it when the person shares something), lends it the signed-in
-//! person for the few Cloud calls that need one, asks the person before
-//! anything is widened, and shows its status. Changing what a folder
+//! starts it on sign-in), lends it the signed-in
+//! person for the few Cloud calls that need one, reconciles the owner's
+//! personal paths, and shows its status. Changing what a folder
 //! allows is done here, on this computer, never from another.
 use crate::cloud::auth::{
     Broker, Cancellation,
@@ -38,18 +38,62 @@ pub struct SharedFolder {
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostStatus {
+    pub screen_mode: Option<String>,
+    #[serde(default)]
+    pub screen_viewing: bool,
     #[serde(default)]
     pub state: String,
     pub device_id: Option<String>,
     #[serde(default)]
     pub paused: bool,
+    /// Presence is independent of active path sharing.
+    pub registered: Option<crate::workspace::hosts::identity::Owner>,
     pub active: Option<crate::workspace::hosts::identity::Owner>,
+    pub previous_registration: Option<crate::workspace::hosts::identity::Owner>,
+    pub machine_id: Option<uuid::Uuid>,
+    pub reconnect_account: Option<String>,
     pub sandbox: Option<String>,
+    #[serde(default)]
+    pub personal_owner: bool,
+    #[serde(default)]
+    pub home_pending: bool,
+    pub deployment: Option<String>,
+    #[serde(default)]
+    pub supported: Option<crate::workspace::hosts::access::FolderAccess>,
     #[serde(default)]
     pub folders: Vec<SharedFolder>,
     /// Terminals and Agents other computers run here now.
     #[serde(default)]
     pub running: Vec<Value>,
+}
+
+impl HostStatus {
+    /// A local Host advertises its own authority. No field from GET /hosts
+    /// can make a different account, an old Host or a cloud VM personal.
+    pub fn owner_paths(&self) -> bool {
+        self.personal_owner
+            && self.supported.is_some_and(|access| {
+                access.allows(crate::workspace::hosts::protocol::Capability::Agent)
+            })
+    }
+
+    fn owner_matches(&self, api: &str, user: &str) -> bool {
+        self.owner_paths()
+            && !self.paused
+            && self.deployment.as_deref() == Some(api.trim_end_matches('/'))
+            && self.active.as_ref().is_some_and(|owner| {
+                !user.is_empty() && owner.account_id == user && !owner.device_id.is_empty()
+            })
+    }
+
+    /// Older Hosts only reported the sandbox. Unknown sandbox names must
+    /// never enable guest programs.
+    pub fn access(&self) -> crate::workspace::hosts::access::FolderAccess {
+        self.supported.unwrap_or_else(|| {
+            let sandbox = matches!(self.sandbox.as_deref(), Some("seatbelt" | "bubblewrap"));
+            crate::workspace::hosts::access::FolderAccess::personal(true, sandbox)
+        })
+    }
 }
 
 type Account = Arc<Mutex<Option<(Arc<Broker>, Binding)>>>;
@@ -60,7 +104,11 @@ type Account = Arc<Mutex<Option<(Arc<Broker>, Binding)>>>;
 pub struct HostStatuses {
     peer: Mutex<Option<Peer>>,
     subscribers: Mutex<
-        Vec<tokio::sync::mpsc::UnboundedSender<crate::agent::contract::session_status::SessionStatusObservation>>,
+        Vec<
+            tokio::sync::mpsc::UnboundedSender<
+                crate::agent::contract::session_status::SessionStatusObservation,
+            >,
+        >,
     >,
 }
 impl HostStatuses {
@@ -76,15 +124,19 @@ impl HostStatuses {
 impl super::status_reporter::StatusSource for HostStatuses {
     fn subscribe(
         &self,
-    ) -> tokio::sync::mpsc::UnboundedReceiver<crate::agent::contract::session_status::SessionStatusObservation> {
+    ) -> tokio::sync::mpsc::UnboundedReceiver<
+        crate::agent::contract::session_status::SessionStatusObservation,
+    > {
         let (sender, received) = tokio::sync::mpsc::unbounded_channel();
         self.subscribers.lock().unwrap().push(sender);
         received
     }
     fn snapshot(
         &self,
-    ) -> futures_util::future::BoxFuture<'static, Vec<crate::agent::contract::session_status::SessionStatusObservation>>
-    {
+    ) -> futures_util::future::BoxFuture<
+        'static,
+        Vec<crate::agent::contract::session_status::SessionStatusObservation>,
+    > {
         let peer = self.peer.lock().unwrap().clone();
         Box::pin(async move {
             let Some(peer) = peer else {
@@ -102,8 +154,14 @@ impl super::status_reporter::StatusSource for HostStatuses {
 type Payments = Arc<dyn Fn() -> bool + Send + Sync>;
 
 pub struct HostLink {
+    /// Display metadata shared by the registration request and local settings.
+    pub(crate) name: String,
+    screen_request: u64,
     peer: Option<Peer>,
     connecting: bool,
+    announcing: bool,
+    discovery_enabled: bool,
+    presence_retry: Option<std::time::Instant>,
     /// The account the host may borrow, as the App last saw it.
     account: Account,
     pub status: Option<HostStatus>,
@@ -114,11 +172,17 @@ pub struct HostLink {
     pub marks: Vec<(PathBuf, Option<String>)>,
     /// The person last signed in here, once known.
     last_user: Option<Option<String>>,
-    /// The sign-in the Host last heard of (`api`, user, epoch): another one
+    /// The sign-in the Host last heard of (including broker instance): another one
     /// changes whom its PuppyOne compute bills.
-    lent: Option<Option<(String, String, u64)>>,
+    lent: Option<Option<Binding>>,
+    /// Whether this profile participates in automatic account discovery.
+    automatic_presence: bool,
     /// The host's state, beside the App's.
     dir: PathBuf,
+    /// Migrate one path at a time, even if status changes mid-request.
+    owner_syncing: bool,
+    /// Back off on stale catalog entries so failed calls cannot loop on status.
+    owner_attempts: std::collections::HashMap<String, std::time::Instant>,
     /// Its engine's session statuses, for the status reporter.
     statuses: Arc<HostStatuses>,
 }
@@ -130,8 +194,14 @@ pub fn global(cx: &mut App) -> Entity<HostLink> {
         return service.0.clone();
     }
     let link = cx.new(|_| HostLink {
+        name: hostname(),
+        screen_request: 0,
         peer: None,
         connecting: false,
+        announcing: false,
+        discovery_enabled: false,
+        automatic_presence: crate::platform::paths::automatic_host_presence(),
+        presence_retry: None,
         account: Arc::default(),
         status: None,
         status_events: 0,
@@ -139,11 +209,13 @@ pub fn global(cx: &mut App) -> Entity<HostLink> {
         last_user: None,
         lent: None,
         statuses: Arc::default(),
+        owner_syncing: false,
+        owner_attempts: Default::default(),
         // Tests bring a host of their own, never this user's.
         dir: if cfg!(test) {
             std::env::temp_dir().join(format!("puppyone-no-host-{}", std::process::id()))
         } else {
-            state_dir(&crate::platform::data_dir())
+            state_dir(&crate::platform::paths::host_data_dir())
         },
     });
     cx.set_global(Service(link.clone()));
@@ -151,21 +223,6 @@ pub fn global(cx: &mut App) -> Entity<HostLink> {
 }
 pub fn read(cx: &App) -> Option<&HostLink> {
     cx.try_global::<Service>().map(|s| s.0.read(cx))
-}
-
-/// Whether the Host's engine for the state in `dir` is this App's build.
-async fn engine_current(dir: &std::path::Path) -> bool {
-    let Some(data_dir) = dir.parent().map(std::path::Path::to_path_buf) else {
-        return false;
-    };
-    crate::workspace::hosts::agent_session::probe_local_socket_version(&data_dir)
-        .await
-        .is_ok_and(|welcome| {
-            super::host_engine::same_build(
-                &welcome.host_version,
-                &super::host_engine::app_version(),
-            )
-        })
 }
 
 /// What the host asks of the App: who is signed in (never a credential)
@@ -213,7 +270,34 @@ fn desktop(account: Account, payments: Payments) -> Handler {
                     .await
                     .map_err(|e| e.to_string())?
                 }
-                "api" => {
+                "api" | "verifyRegistration" => {
+                    if let Some(expected) = params.get("expected")
+                        && (expected["user_id"] != binding.user
+                            || expected["api_base_url"] != binding.environment.api()
+                            || expected["session_generation"]
+                                != format!("{}:{}", binding.instance, binding.epoch))
+                    {
+                        return Err("The sign-in changed.".into());
+                    }
+                    if method == "verifyRegistration" {
+                        if params.get("expected").is_none() {
+                            return Err("The sign-in changed.".into());
+                        }
+                        return tokio::task::spawn_blocking(move || {
+                            use crate::workspace::hosts::remote::{BrokerCloud, Cloud};
+                            let cloud = BrokerCloud {
+                                broker,
+                                binding,
+                                cancel: Default::default(),
+                            };
+                            let value = cloud
+                                .catalog()
+                                .map_err(|_| "Sign in again to reconnect this computer.")?;
+                            verified_registration(&value, &params["deviceId"]).map(Value::Bool)
+                        })
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    }
                     let route = params["route"].as_str().unwrap_or_default().to_owned();
                     let method = params["init"]["method"]
                         .as_str()
@@ -247,6 +331,34 @@ fn desktop(account: Account, payments: Payments) -> Handler {
     })
 }
 
+/// Only an authenticated, complete catalog can establish absence. Never
+/// replace a registration when the answer was ambiguous or unavailable.
+fn verified_registration(catalog: &Value, candidate: &Value) -> Result<bool, String> {
+    let invalid = "Unable to verify the registration.";
+    let devices = catalog["devices"].as_array().ok_or(invalid)?;
+    if candidate.is_null() {
+        return Ok(false);
+    }
+    let id = candidate.as_str().ok_or(invalid)?;
+    let mut found = false;
+    for device in devices {
+        if device["id"]
+            .as_str()
+            .ok_or(invalid)?
+            .eq_ignore_ascii_case(id)
+        {
+            if found
+                || !device["managed_by"].is_null()
+                || !matches!(device["state"].as_str(), Some("active" | "paused"))
+            {
+                return Err(invalid.into());
+            }
+            found = true;
+        }
+    }
+    Ok(found)
+}
+
 impl HostLink {
     /// The account changed: the host borrows this one now. Signing out or
     /// another person stops sharing; a new session for the same person does not.
@@ -254,26 +366,189 @@ impl HostLink {
         super::status_reporter::sync_status_reporter_account(cx);
         let next = crate::features::cloud::account::broker_and_binding(cx);
         let user = next.as_ref().map(|(_, b)| b.user.clone());
-        let sign_in = next
-            .as_ref()
-            .map(|(_, b)| (b.environment.api().to_owned(), b.user.clone(), b.epoch));
+        let sign_in = next.as_ref().map(|(_, binding)| binding.clone());
         *self.account.lock().unwrap() = next;
-        if self.lent.replace(sign_in.clone()).is_some_and(|lent| lent != sign_in) {
+        if self
+            .lent
+            .replace(sign_in.clone())
+            .is_some_and(|lent| lent != sign_in)
+        {
+            self.presence_retry = None;
             self.models_changed();
         }
         let previous = self.last_user.replace(user.clone());
+        if user.is_some() && previous.as_ref() != Some(&user) {
+            self.owner_attempts.clear();
+            self.sync_owner_paths(cx);
+        }
         if previous.is_none() || previous.as_ref() == Some(&user) {
             return;
         }
-        let sharing_for = self
-            .status
-            .as_ref()
-            .and_then(|s| s.active.as_ref())
-            .map(|a| a.account_id.clone());
-        if sharing_for.is_some() && sharing_for != user {
+        // Switching directly is serialized inside ensurePresence. A delayed
+        // stop for the old user must not disconnect the next one.
+        if (user.is_none() || !self.discovery_enabled) && self.peer.is_some() {
             self.call("stopSharing", json!({}), cx, |s, _, cx| s.refresh(cx));
         }
     }
+    /// Check again at the action boundary (a native dialog can outlive its
+    /// login). A local stop or pause never requires a Cloud credential.
+    fn may_share(&self, cx: &App) -> bool {
+        let Some((_, binding)) = crate::features::cloud::account::broker_and_binding(cx) else {
+            return false;
+        };
+        self.lent.as_ref().and_then(Option::as_ref) == Some(&binding)
+            && !self.needs_reconnect()
+            && !super::read(cx).is_some_and(|c| {
+                c.restart_required
+                    || (c.reauth && c.authority.as_ref() == Some(&super::account_key(&binding)))
+            })
+    }
+
+    /// Called from account/link changes and the catalog timer. One attempt
+    /// per sign-in, with bounded retries on unavailable key stores or network.
+    pub fn ensure_presence(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.sync_account(cx);
+        if std::mem::replace(&mut self.discovery_enabled, enabled) && !enabled {
+            self.presence_retry = None;
+            self.call("stopSharing", json!({}), cx, |s, _, cx| s.refresh(cx));
+        }
+        if !enabled || self.announcing || self.connecting || (cfg!(test) && !self.dir.is_dir()) {
+            return;
+        }
+        let Some((_, binding)) = self.account.lock().unwrap().clone() else {
+            return;
+        };
+        if !self.may_share(cx) || !self.automatic_presence {
+            return;
+        }
+        let api = binding.environment.api().trim_end_matches('/').to_owned();
+        if self
+            .presence_retry
+            .is_some_and(|t| t.elapsed() < super::REFRESH)
+        {
+            return;
+        }
+        if !self.peer.as_ref().is_some_and(|p| !p.is_closed()) {
+            self.presence_retry = Some(std::time::Instant::now());
+            self.ensure(true, cx);
+            return;
+        }
+        if self.status.as_ref().is_some_and(|status| {
+            (!status.home_pending || status.paused)
+                && status.deployment.as_deref() == Some(&api)
+                && status
+                    .registered
+                    .as_ref()
+                    .is_some_and(|o| o.account_id == binding.user)
+        }) {
+            return;
+        }
+        let scope = self.lent.clone();
+        self.announcing = true;
+        let generation = format!("{}:{}", binding.instance, binding.epoch);
+        let params = json!({"accountId": binding.user, "generation": generation, "name": self.name, "personalHome": true});
+        if self.status.as_ref().and_then(|s| s.deployment.as_deref()) != Some(api.as_str()) {
+            self.call(
+                "configure",
+                json!({"apiBase":api}),
+                cx,
+                move |s, reply, _| {
+                    s.announcing = false;
+                    if scope == s.lent {
+                        if let Some(status) =
+                            reply.ok().and_then(|r| serde_json::from_value(r).ok())
+                        {
+                            s.status = Some(status);
+                        } else {
+                            s.presence_retry = Some(std::time::Instant::now());
+                        }
+                    }
+                },
+            );
+            return;
+        }
+        let since = self.status_events;
+        self.call("ensurePresence", params, cx, move |s, reply, cx| {
+            s.announcing = false;
+            if scope != s.lent {
+                return;
+            }
+            if let Some(status) = reply
+                .ok()
+                .and_then(|r| serde_json::from_value::<HostStatus>(r).ok())
+            {
+                if status.home_pending {
+                    s.presence_retry = Some(std::time::Instant::now());
+                }
+                if since == s.status_events {
+                    s.status = Some(status);
+                }
+                s.sync_owner_paths(cx);
+            } else {
+                s.presence_retry = Some(std::time::Instant::now());
+            }
+        });
+    }
+    pub fn needs_reconnect(&self) -> bool {
+        self.account
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|(_, binding)| {
+                self.status.as_ref().is_some_and(|s| {
+                    s.deployment.as_deref() == Some(binding.environment.api().trim_end_matches('/'))
+                        && s.reconnect_account.as_ref() == Some(&binding.user)
+                })
+            })
+    }
+
+    pub fn reconnect(&mut self, cx: &mut Context<Self>) {
+        self.sync_account(cx);
+        if self.announcing || !self.needs_reconnect() {
+            return;
+        }
+        let Some((_, binding)) = self.account.lock().unwrap().clone() else {
+            return;
+        };
+        let catalog = super::global(cx);
+        if catalog.read(cx).reauth || catalog.read(cx).restart_required || catalog.read(cx).pending
+        {
+            return;
+        }
+        let scope = self.lent.clone();
+        self.announcing = true;
+        catalog.update(cx, |c, cx| {
+            c.pending = true;
+            c.action_error = None;
+            cx.notify();
+        });
+        self.call(
+            "reconnect",
+            json!({"name": self.name, "accountId": binding.user,
+            "generation": format!("{}:{}", binding.instance, binding.epoch)}),
+            cx,
+            move |s, result, cx| {
+                s.announcing = false;
+                if s.lent != scope {
+                    return;
+                }
+                catalog.update(cx, |c, cx| {
+                    if c.authority.as_ref() != Some(&super::account_key(&binding)) {
+                        return;
+                    }
+                    c.pending = false;
+                    match result.ok().and_then(|value| value["restart"].as_bool()) {
+                        Some(true) => c.restart_required = true,
+                        Some(false) => c.ensure(true, true, true, cx),
+                        None => c.action_error = Some("hosts.settings.reconnectFailure"),
+                    }
+                    cx.notify();
+                });
+                s.refresh(cx);
+            },
+        );
+    }
+
     /// Tells the Host to read this App's model connections and sign-in
     /// again (it bills PuppyOne compute to the person signed in here).
     fn models_changed(&self) {
@@ -283,26 +558,30 @@ impl HostLink {
             });
         }
     }
-    /// Finds this computer's Host (starting it when `start`, and replacing
-    /// one of another build), lends it the signed-in person, tells it its
-    /// Cloud, and from then on when the App's model connections change.
+    /// Attach to the shared Host and lend it this client's sign-in.
+    /// Only the official app starts the service. Never replace a running peer.
     pub fn ensure(&mut self, start: bool, cx: &mut Context<Self>) {
         if self.peer.as_ref().is_some_and(|p| !p.is_closed()) || self.connecting {
             return;
         }
-        let api = crate::features::cloud::account::environment(cx).map(|e| e.api().to_owned());
+
         // A computer that shares something restarts its host when the App opens.
         let start = start || crate::workspace::hosts::service::HostService::has_state(&self.dir);
         if !start {
             return;
         }
+        // Temporary UI executables can only attach to the installed Host.
+        let manage_host = !crate::features::ui_templates::developer_mode();
         self.sync_account(cx);
         self.connecting = true;
         let state = self.dir.clone();
         let account = self.account.clone();
         let models = crate::features::model_connections::installed(cx);
-        let payments: Payments =
-            Arc::new(move || models.as_ref().is_some_and(|m| m.snapshot().payments_enabled));
+        let payments: Payments = Arc::new(move || {
+            models
+                .as_ref()
+                .is_some_and(|m| m.snapshot().payments_enabled)
+        });
         // The host's events arrive on its runtime; the App reads them here.
         let (sender, received) = async_channel::unbounded::<(String, Value)>();
         let statuses = self.statuses.clone();
@@ -334,23 +613,12 @@ impl HostLink {
                         || {},
                     )
                 };
-                let found = match connect().await {
-                    // Another build's Host (an App update): it leaves, this one starts.
-                    Ok(peer) if start && !cfg!(test) && !engine_current(&path).await => {
-                        let _ = peer.call("shutdown", json!({})).await;
-                        for _ in 0..150 {
-                            tokio::time::sleep(Duration::from_millis(150)).await;
-                            if connect().await.is_err() {
-                                break;
-                            }
-                        }
-                        Err("replaced".to_owned())
-                    }
-                    found => found,
-                };
+                // IPC attachment must not reconfigure the deployment, shut
+                // down an older engine, or depend on a successful login.
+                let found = connect().await;
                 let peer = match found {
                     Ok(peer) => peer,
-                    Err(_) if start && !cfg!(test) => {
+                    Err(_) if manage_host && !cfg!(test) => {
                         let program = std::env::current_exe().map_err(|e| e.to_string())?;
                         let mut command = crate::platform::process::command(program);
                         command
@@ -372,12 +640,48 @@ impl HostLink {
                     }
                     Err(error) => return Err(error),
                 };
-                if let Some(api) = api {
-                    peer.call("configure", json!({"apiBase": api})).await?;
-                }
-                // It reads whom it bills now that the person is lent.
-                let _ = peer.call("modelConnectionsChanged", json!({})).await;
+                // Apply the same handshake to a found Host and to the
+                // winner of a concurrent launch. Older peers without a
+                // protocol must match the UI build exactly.
                 let status = peer.call("status", json!({})).await?;
+                if !cfg!(test) {
+                    let compatible = match status.get("hostProtocol") {
+                        Some(v) => v.as_u64() == Some(control::HOST_PROTOCOL),
+                        None => {
+                            status["appVersion"].as_str()
+                                == Some(super::host_engine::app_version().as_str())
+                        }
+                    };
+                    if !compatible {
+                        return Err("Update PuppyOne to connect to this Host.".to_owned());
+                    }
+                    if !status["machineId"].is_null() {
+                        let id = serde_json::from_value::<uuid::Uuid>(status["machineId"].clone())
+                            .map_err(|_| "Invalid local Host identity.")?;
+                        if !path.parent().is_some_and(|root| {
+                            crate::platform::paths::verify_host_machine(root, id)
+                        }) {
+                            return Err("Local Host profile changed.".to_owned());
+                        }
+                    }
+                }
+                // A signed-in client can initialize an unconfigured Host.
+                // Switching an existing deployment belongs to ensurePresence.
+                let binding = account.lock().unwrap().as_ref().map(|(_, b)| b.clone());
+                let status = if let Some(binding) = binding
+                    && status["deployment"].is_null()
+                {
+                    match peer
+                        .call("configure", json!({"apiBase": binding.environment.api()}))
+                        .await
+                    {
+                        Ok(answer) if answer.is_object() => answer,
+                        _ => status,
+                    }
+                } else {
+                    status
+                };
+                let _ = peer.call("modelConnectionsChanged", json!({})).await;
                 Ok::<_, String>((peer, status))
             })
         });
@@ -398,12 +702,17 @@ impl HostLink {
                     *s.statuses.peer.lock().unwrap() = Some(peer.clone());
                     if crate::workspace::hosts::AVAILABLE {
                         let scope = super::agent_scope::shared_agent_scope(cx);
-                        super::status_reporter::start_status_reporter(cx, s.statuses.clone(), scope);
+                        super::status_reporter::start_status_reporter(
+                            cx,
+                            s.statuses.clone(),
+                            scope,
+                        );
                     }
                     s.peer = Some(peer);
+                    s.presence_retry = None;
                     s.status = serde_json::from_value(status).ok();
-                    super::agent_scope::shared_agent_scope(cx)
-                        .sync_from_status(s.status.as_ref());
+                    s.sync_owner_paths(cx);
+                    super::agent_scope::shared_agent_scope(cx).sync_from_status(s.status.as_ref());
                 }
                 cx.notify();
             });
@@ -415,12 +724,15 @@ impl HostLink {
             "status" => {
                 self.status_events += 1;
                 // A status event carries no folder list; keep the last one.
-                let folders = self.status.as_ref().map(|s| s.folders.clone());
                 if let Ok(mut status) = serde_json::from_value::<HostStatus>(data) {
                     if status.folders.is_empty()
-                        && let Some(folders) = folders
+                        && status.active.is_some()
+                        && let Some(old) = &self.status
+                        && status.machine_id == old.machine_id
+                        && status.active == old.active
+                        && status.deployment == old.deployment
                     {
-                        status.folders = folders;
+                        status.folders = old.folders.clone();
                     }
                     self.status = Some(status);
                     super::agent_scope::shared_agent_scope(cx)
@@ -466,14 +778,26 @@ impl HostLink {
     }
     /// Reads the host's status again (with its folders).
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.refresh_then(cx, |_| {});
+    }
+
+    /// The registration reply only carries an id. Read current permissions
+    /// from the sharing Host before presenting that folder's settings.
+    pub fn refresh_then(
+        &mut self,
+        cx: &mut Context<Self>,
+        done: impl FnOnce(&mut Context<Self>) + 'static,
+    ) {
         let since = self.status_events;
         self.call("status", json!({}), cx, move |s, result, cx| {
             if let Ok(status) =
                 result.and_then(|v| serde_json::from_value(v).map_err(|e| e.to_string()))
             {
                 s.read_status(since, status);
+                s.sync_owner_paths(cx);
                 super::agent_scope::shared_agent_scope(cx).sync_from_status(s.status.as_ref());
             }
+            done(cx);
         });
     }
     /// A status read asked for when `since` events had been seen.
@@ -482,14 +806,60 @@ impl HostLink {
             self.status = Some(status);
         }
     }
-    /// This computer's id once it shares, for the signed-in account.
-    pub fn device_for(&self, account: &str) -> Option<String> {
-        let status = self.status.as_ref()?;
-        (status.active.as_ref()?.account_id == account)
-            .then(|| status.device_id.clone())
-            .flatten()
-            .or_else(|| status.active.as_ref().map(|a| a.device_id.clone()))
+    /// Profile identity is an IPC fact. Only its registration aliases
+    /// require the exact account and deployment currently lent to the Host.
+    pub(super) fn local_machine(&self, binding: Option<&Binding>) -> super::LocalMachine {
+        let machine_id = self.status.as_ref().and_then(|s| s.machine_id);
+        let Some(binding) = binding else {
+            return super::LocalMachine {
+                machine_id,
+                ..Default::default()
+            };
+        };
+        if !self
+            .account
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|(_, lent)| lent == binding)
+        {
+            return super::LocalMachine {
+                machine_id,
+                resolving: true,
+                ..Default::default()
+            };
+        }
+        let status = self.status.as_ref().filter(|s| {
+            s.deployment.as_deref() == Some(binding.environment.api().trim_end_matches('/'))
+        });
+        let current = status
+            .and_then(|s| s.registered.as_ref().or(s.active.as_ref()))
+            .filter(|o| o.account_id == binding.user && !o.device_id.is_empty())
+            .map(|o| o.device_id.to_ascii_lowercase());
+        let recovering =
+            status.is_some_and(|s| s.reconnect_account.as_ref() == Some(&binding.user));
+        let previous = status
+            .and_then(|s| s.previous_registration.as_ref())
+            .filter(|old| {
+                old.account_id == binding.user
+                    && !old.device_id.is_empty()
+                    && current
+                        .as_ref()
+                        .map_or(recovering, |id| !id.eq_ignore_ascii_case(&old.device_id))
+            })
+            .map(|old| old.device_id.to_ascii_lowercase());
+        super::LocalMachine {
+            machine_id,
+            resolving: !recovering
+                && (self.connecting || self.announcing)
+                && status
+                    .and_then(|s| s.registered.as_ref())
+                    .is_none_or(|o| o.account_id != binding.user),
+            current,
+            previous,
+        }
     }
+
     pub fn take_marks(&mut self) -> Vec<(PathBuf, Option<String>)> {
         std::mem::take(&mut self.marks)
     }
@@ -504,17 +874,28 @@ impl HostLink {
         cx: &mut Context<Self>,
         done: impl FnOnce(&mut Self, Result<String, String>, &mut Context<Self>) + 'static,
     ) {
+        if !self.may_share(cx) {
+            return done(
+                self,
+                Err(crate::localization::t("hosts.folder.denied").into()),
+                cx,
+            );
+        }
         let name = root
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let computer = hostname();
+        let computer = self.name.clone();
         let platform = crate::workspace::hosts::service::platform();
+        let login = self.lent.clone();
         self.call(
             "identityRegister",
             json!({"name": computer, "platform": platform}),
             cx,
             move |s, owner, cx| {
+                if s.lent != login || !s.may_share(cx) {
+                    return done(s, Err(crate::localization::t("hosts.folder.denied").into()), cx);
+                }
                 let owner = match owner {
                     Ok(owner) => owner,
                     Err(error) => return done(s, Err(error), cx),
@@ -525,6 +906,9 @@ impl HostLink {
                     json!({"deviceId": device, "rootPath": root, "name": name, "writable": writable}),
                     cx,
                     move |s, registered, cx| {
+                        if s.lent != login || !s.may_share(cx) {
+                            return done(s, Err(crate::localization::t("hosts.folder.denied").into()), cx);
+                        }
                         let folder = match registered {
                             Ok(r) => r["folderId"].as_str().unwrap_or_default().to_owned(),
                             Err(error) => return done(s, Err(error), cx),
@@ -646,6 +1030,53 @@ impl HostLink {
             },
         );
     }
+    /// Only the sharing desktop reconciles already registered roots. An
+    /// accessor cannot use a missing capability as a reason to upgrade a peer.
+    fn sync_owner_paths(&mut self, cx: &mut Context<Self>) {
+        if self.owner_syncing {
+            return;
+        }
+        let Some((_, binding)) = self.account.lock().unwrap().clone() else {
+            return;
+        };
+        let Some(status) = self
+            .status
+            .as_ref()
+            .filter(|s| s.owner_matches(binding.environment.api(), &binding.user))
+        else {
+            return;
+        };
+        let Some(folder) = status
+            .folders
+            .iter()
+            .find(|f| {
+                !(f.writable && f.execution.agent)
+                    && self
+                        .owner_attempts
+                        .get(&f.folder_id)
+                        .is_none_or(|at| at.elapsed() >= Duration::from_secs(60))
+            })
+            .cloned()
+        else {
+            return;
+        };
+        let execution = status.access().restrict_execution(Execution {
+            agent: true,
+            ..folder.execution
+        });
+        self.owner_syncing = true;
+        self.owner_attempts
+            .insert(folder.folder_id.clone(), std::time::Instant::now());
+        self.set_access(&folder, true, execution, cx, |s, result, cx| {
+            s.owner_syncing = false;
+            if result.is_ok() {
+                super::global(cx).update(cx, |catalog, cx| catalog.ensure(true, true, true, cx));
+            }
+            // Fetch the authoritative state before selecting another path.
+            s.refresh(cx);
+        });
+    }
+
     /// `host:update-folder` (editing) and `host:set-execution`: narrow here
     /// before the Cloud hears, widen here only after it agreed.
     pub fn set_access(
@@ -668,11 +1099,46 @@ impl HostLink {
         } else {
             Execution::default()
         };
+        if let Some(status) = self.status.as_ref() {
+            let access = status.access();
+            if (writable && !access.write) || !access.permits_execution(execution) {
+                return done(
+                    self,
+                    Err(crate::localization::t("hosts.folder.denied").into()),
+                    cx,
+                );
+            }
+        }
         let widening = (writable && !folder.writable)
             || (execution.terminal && !folder.execution.terminal)
             || (execution.git && !folder.execution.git)
             || (execution.agent && !folder.execution.agent);
+        if widening && !self.may_share(cx) {
+            return done(
+                self,
+                Err(crate::localization::t("hosts.folder.denied").into()),
+                cx,
+            );
+        }
         let account = self.account.lock().unwrap().clone();
+        let personal = self.status.as_ref().is_some_and(HostStatus::owner_paths)
+            && writable
+            && execution.agent
+            && (!folder.writable || !folder.execution.agent);
+        if personal
+            && !account.as_ref().is_some_and(|(_, binding)| {
+                self.status
+                    .as_ref()
+                    .is_some_and(|s| s.owner_matches(binding.environment.api(), &binding.user))
+            })
+        {
+            return done(
+                self,
+                Err(crate::localization::t("hosts.folder.denied").into()),
+                cx,
+            );
+        }
+        let authority = account.as_ref().map(|(_, b)| super::account_key(b));
         let local = json!({"accountId": owner.account_id, "deviceId": owner.device_id,
             "folderId": folder.folder_id, "name": folder.name, "writable": writable,
             "terminal": execution.terminal, "git": execution.git, "agent": execution.agent});
@@ -683,7 +1149,11 @@ impl HostLink {
         let body = json!({"name": folder.name, "writable": writable,
             "terminal": execution.terminal, "git": execution.git, "agent": execution.agent});
         let (device, id) = (owner.device_id.clone(), folder.folder_id.clone());
+        let root = folder.root_path.clone();
         let cloud = move || -> Result<(), String> {
+            if personal && !crate::workspace::hosts::registry::eligible_owner_path(&root) {
+                return Err("folder_unavailable".into());
+            }
             let (broker, binding) =
                 account.ok_or("Sign in before changing what this computer shares.")?;
             let request = |method: reqwest::Method, path: String, body: Option<Value>| ApiRequest {
@@ -705,8 +1175,12 @@ impl HostLink {
             let revision = crate::workspace::hosts::remote::parse_catalog(&catalog)
                 .map_err(|e| e.code)?
                 .into_iter()
-                .find(|d| d.id == device)
-                .and_then(|d| d.folders.into_iter().find(|f| f.id == id))
+                .find(|d| d.id == device && (!personal || d.state == "active"))
+                .and_then(|d| {
+                    d.folders.into_iter().find(|f| {
+                        f.id == id && (!personal || (f.state == "active" && f.access().read))
+                    })
+                })
                 .map(|f| f.revision)
                 .ok_or("This folder is no longer available from that computer.")?;
             let mut body = body;
@@ -722,6 +1196,35 @@ impl HostLink {
         };
         type Then = Box<dyn FnOnce(&mut HostLink, Result<(), String>, &mut Context<HostLink>)>;
         let apply = move |s: &mut Self, cx: &mut Context<Self>, then: Then| {
+            if personal {
+                let current = s
+                    .account
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .map(|(_, b)| super::account_key(b));
+                if current != authority
+                    || s.status.as_ref().is_none_or(|status| {
+                        status.active.as_ref() != Some(&owner)
+                            || !status.owner_paths()
+                            || status.paused
+                    })
+                {
+                    return then(
+                        s,
+                        Err(crate::localization::t("hosts.folder.denied").into()),
+                        cx,
+                    );
+                }
+                return s.call(
+                    "registryEnableOwnerPath",
+                    local,
+                    cx,
+                    move |s, result, cx| {
+                        then(s, result.map(|_| ()), cx);
+                    },
+                );
+            }
             let execution_local = local.clone();
             s.call(
                 "registrySetAccess",
@@ -773,6 +1276,9 @@ impl HostLink {
     #[cfg(test)]
     pub fn use_dir(&mut self, dir: PathBuf) {
         self.dir = dir;
+        // The injected service and broker model a personal desktop inside
+        // the disposable runner. No real identity or Cloud is involved.
+        self.automatic_presence = true;
     }
     /// The host's status, or sharing off when no host is running.
     pub fn sharing(&self) -> Option<HostStatus> {
@@ -788,6 +1294,9 @@ impl HostLink {
     /// `host:autostart`: this installation's login entry, where the
     /// system has one.
     pub fn autostart() -> Option<crate::workspace::hosts::process::Autostart> {
+        if crate::features::ui_templates::developer_mode() {
+            return None;
+        }
         let program = std::env::current_exe().ok()?;
         let home = crate::platform::paths::home_dir();
         Some(crate::workspace::hosts::process::Autostart::new(
@@ -795,7 +1304,57 @@ impl HostLink {
         ))
         .filter(|a| a.supported())
     }
+    pub fn set_screen_access(&mut self, mode: &'static str, cx: &mut Context<Self>) {
+        self.screen_request = self.screen_request.wrapping_add(1);
+        if mode == "off" {
+            self.apply_screen_access(mode, true, cx);
+            return;
+        }
+        if !self.may_share(cx) {
+            return;
+        }
+        let request = self.screen_request;
+        let account = self.lent.clone();
+        // Portal discovery and session queries may wait on D-Bus. Never run
+        // them on the UI thread. A later Stop always wins against a late grant.
+        let probe = cx
+            .background_executor()
+            .spawn(async move { puppyone_stream::desktop::permission(mode == "control", true) });
+        cx.spawn(async move |this, cx| {
+            let granted = probe.await;
+            let _ = this.update(cx, |s, cx| {
+                if request == s.screen_request && s.lent == account && s.may_share(cx) {
+                    s.apply_screen_access(mode, granted, cx);
+                }
+            });
+        })
+        .detach();
+    }
+    fn apply_screen_access(&mut self, mode: &'static str, granted: bool, cx: &mut Context<Self>) {
+        let error = |key, cx: &mut App| {
+            super::global(cx).update(cx, |catalog, cx| {
+                catalog.action_error = key;
+                cx.notify();
+            })
+        };
+        if !granted {
+            error(Some("hosts.screen.permission"), cx);
+            return;
+        }
+        self.call(
+            "setScreenAccess",
+            json!({"mode":mode}),
+            cx,
+            move |s, res, cx| {
+                error(res.is_err().then_some("hosts.screen.permission"), cx);
+                s.refresh(cx);
+            },
+        );
+    }
     pub fn set_paused(&mut self, paused: bool, cx: &mut Context<Self>) {
+        if !paused && !self.may_share(cx) {
+            return;
+        }
         self.call("setPaused", json!({"paused": paused}), cx, |s, _, cx| {
             s.refresh(cx)
         });
@@ -812,109 +1371,14 @@ pub fn start_at_login(
 
 /// This computer's name, as the owner's other computers see it.
 fn hostname() -> String {
-    crate::platform::environment::hostname()
+    let name = crate::platform::environment::hostname();
+    if name.trim().is_empty() {
+        "PuppyOne".into()
+    } else {
+        name
+    }
 }
 
 #[cfg(test)]
-mod integration_tests {
-    use super::*;
-    use core::prelude::v1::test;
-
-    /// Starting at login says so when the setting cannot be changed.
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn starting_at_login_says_when_it_cannot_be_changed() {
-        crate::localization::set_current("en");
-        let home = tempfile::tempdir().unwrap();
-        let program = std::path::Path::new("/Applications/PuppyOne.app/x");
-        let works = crate::workspace::hosts::process::Autostart::new(home.path(), program);
-        assert_eq!(start_at_login(&works, true), None);
-        assert_eq!(start_at_login(&works, false), None);
-        // Where the login entry cannot be written.
-        let blocked = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(blocked.path().join("Library")).unwrap();
-        std::fs::write(blocked.path().join("Library/LaunchAgents"), "not a folder").unwrap();
-        let refused = crate::workspace::hosts::process::Autostart::new(blocked.path(), program);
-        let failure = start_at_login(&refused, true).unwrap();
-        assert_eq!(
-            crate::localization::t(failure),
-            "Unable to change this setting."
-        );
-    }
-
-    /// The Host borrows the person only as far as they allow: it hears
-    /// whether PuppyOne compute may bill them, and a model token is asked
-    /// for as that person (their credential stays in the App) only while
-    /// Payments is on, and only for the person still signed in.
-    #[test]
-    fn the_host_gets_a_model_token_for_the_signed_in_person_only_as_they_allow() {
-        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
-        let asked = Arc::new(Mutex::new(Vec::new()));
-        let seen = asked.clone();
-        let (broker, _) =
-            crate::cloud::auth::responding_account_fixture(Arc::new(move |request| {
-                seen.lock()
-                    .unwrap()
-                    .push(format!("{} {}", request.method, request.path));
-                Ok(json!({"token": "pmt1.person", "expires_at": 4_000_000_000u64}))
-            }));
-        let binding = broker.signed_in_binding().unwrap();
-        let account: Account = Arc::new(Mutex::new(Some((broker, binding.clone()))));
-        let payments = Arc::new(AtomicBool::new(false));
-        let allowed = payments.clone();
-        let handler = desktop(account.clone(), Arc::new(move || allowed.load(SeqCst)));
-        let ask = |method: &str, params: Value| runtime().block_on(handler(method.into(), params));
-        let user = json!({"user_id": binding.user});
-
-        assert_eq!(ask("session", json!({})).unwrap()["payments"], false);
-        assert!(ask("modelToken", user.clone()).is_err());
-        assert!(asked.lock().unwrap().is_empty());
-
-        payments.store(true, SeqCst);
-        assert_eq!(ask("session", json!({})).unwrap()["payments"], true);
-        assert_eq!(ask("modelToken", user.clone()).unwrap()["token"], "pmt1.person");
-        assert_eq!(*asked.lock().unwrap(), vec!["POST /ai/model-tokens".to_owned()]);
-        // Never for someone else, and never once signed out.
-        assert!(ask("modelToken", json!({"user_id": "someone-else"})).is_err());
-        *account.lock().unwrap() = None;
-        assert!(ask("modelToken", user).is_err());
-        assert_eq!(asked.lock().unwrap().len(), 1);
-    }
-
-    /// A status read answered after a newer status event never takes its
-    /// place: "1 folder shared" stays, not "Not sharing" from before.
-    #[gpui::test]
-    fn a_status_event_newer_than_an_outstanding_read_stands(cx: &mut gpui::TestAppContext) {
-        let link = cx.update(global);
-        link.update(cx, |l, cx| {
-            let since = l.status_events;
-            l.event(
-                "status",
-                json!({"state": "online", "deviceId": "d", "paused": false,
-                    "folders": [{"folderId": "notes", "name": "Notes", "writable": false,
-                        "rootPath": "/n"}]}),
-                cx,
-            );
-            l.read_status(
-                since,
-                HostStatus {
-                    state: "off".into(),
-                    ..Default::default()
-                },
-            );
-            let status = l.status.as_ref().unwrap();
-            assert_eq!(status.state, "online");
-            assert_eq!(status.folders.len(), 1);
-            // A read asked for after it applies.
-            let now = l.status_events;
-            l.read_status(
-                now,
-                HostStatus {
-                    state: "offline".into(),
-                    ..Default::default()
-                },
-            );
-            assert_eq!(l.status.as_ref().unwrap().state, "offline");
-        });
-    }
-}
+#[path = "../../../../../tests/regression/hosts/integration/po_app/hosts/link.rs"]
+mod integration_tests;

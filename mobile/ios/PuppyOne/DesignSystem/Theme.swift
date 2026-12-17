@@ -1,43 +1,57 @@
 import SwiftUI
 import UIKit
 
-// PuppyOne's own look, as desktop draws it (core/theme/src/themes/builtin/neutral.rs, desktop/ui/src/theme.rs): a warm
-// paper canvas, ink text, hairlines instead of cards. Liquid glass stays on a few floating controls only
-// (the bar's buttons, the computers' lens, the composer, the tab switch).
+// PuppyOne's look on the phone (artifact/ade-mobile/computer-page-own-style/system-v7.html, ★): Codex's
+// structure and quiet chrome, with PuppyOne's own look — warm paper and ink (desktop's Neutral theme), a warm
+// black at night, amber as the one accent, computers as objects in a grid, desktop's desk-object file tiles.
 
 /// The colours. Each one has a light and a dark value.
 enum PO {
-    static let canvas = Color(light: 0xF5F4F0, dark: 0x161616)
-    static let ink = Color(light: 0x292723, dark: 0xFAFAFA)
-    static let muted = Color(light: 0x68645C, dark: 0xA1A1AA)
-    static let subtle = Color(light: 0x928C83, dark: 0x71717A)
-    static let line = Color(light: (0x2D2B26, 0.14), dark: (0xFFFFFF, 0.12))
-    static let divider = Color(light: (0x2D2B26, 0.105), dark: (0xFFFFFF, 0.075))
-    /// Quiet buttons and the selected tab.
-    static let control = Color(light: (0x2D2B26, 0.075), dark: (0xFFFFFF, 0.082))
+    static let canvas = Color(light: 0xF5F4F0, dark: 0x0F0E0D)
+    static let ink = Color(light: 0x292723, dark: 0xF4F1EA)
+    static let muted = Color(light: 0x68645C, dark: 0xB0AA9F)
+    static let subtle = Color(light: 0x928C83, dark: 0x8A847A)
+    static let line = Color(light: (0x2D2B26, 0.14), dark: (0xFFF4E1, 0.12))
+    static let divider = Color(light: (0x2D2B26, 0.08), dark: (0xFFF4E1, 0.07))
+    /// Chips and quiet controls.
+    static let control = Color(light: (0x2D2B26, 0.075), dark: (0xFFF4E1, 0.08))
     /// A row under the finger.
-    static let press = Color(light: (0x2D2B26, 0.065), dark: (0xFFFFFF, 0.052))
-    /// Waiting for you (theme.rs `sidebar_status_waiting`).
+    static let press = Color(light: (0x2D2B26, 0.065), dark: (0xFFF4E1, 0.06))
+    /// Panels on the page: the box at the bottom, cards.
+    static let surface = Color(light: 0xFCFBF9, dark: 0x1A1917)
+    /// One step further: a tile inside a card, a quiet button.
+    static let surface2 = Color(light: 0xECEAE4, dark: 0x24221F)
+    /// The 1 pt edge around a panel.
+    static let edge = Color(light: (0x2D2B26, 0.09), dark: (0xFFF4E1, 0.09))
+    /// The tab you're on.
+    static let selected = Color(light: 0xE6E3DC, dark: 0x3A3733)
+    /// Something waits for you: the one accent colour.
     static let amber = Color(light: 0xCF8A14, dark: 0xE2A538)
     static let ok = Color(light: 0x2F9E5B, dark: 0x34D399)
     static let danger = Color(light: 0xDC2626, dark: 0xF87171)
-    /// Your own words in a chat: ink mixed into the canvas (desktop: mix(text, canvas, .085 light / .10 dark)).
-    static let bubble = Color(light: 0xE4E3DF, dark: 0x2D2D2D)
-    /// A sheet over the page: the canvas, a step lighter in dark.
-    static let sheet = Color(light: 0xF5F4F0, dark: 0x1F1F21)
+    /// Your own words in a chat.
+    static let bubble = Color(light: 0xE6E4DE, dark: 0x292724)
+    /// A sheet over the page.
+    static let sheet = Color(light: 0xF5F4F0, dark: 0x1A1917)
     /// The chosen part of a segmented row.
-    static let segment = Color(light: 0xFCFBF9, dark: 0x3A3A3C)
+    static let segment = Color(light: 0xFCFBF9, dark: 0x3A3733)
 
-    /// Two sizes: names and titles, and everything else.
-    static let title = Font.system(size: 20, weight: .semibold)
-    static let text = Font.system(size: 16)
-    static let label = Font.system(size: 16, weight: .medium)
+    /// Layers by weight and grey, all following the system text size.
+    /// A greeting, an empty page: two lines, the second grey.
+    static let hero = Font.title.weight(.semibold)
+    static let title = Font.title3.weight(.semibold)
+    /// What a bar or a row is: the computer in the top bar, a card's first line.
+    static let headline = Font.headline
+    static let text = Font.body
+    static let label = Font.body.weight(.medium)
+    /// A row's second line, notes.
+    static let note = Font.subheadline
     /// Commands, paths and code in a chat.
     static let mono = Font.system(size: 14.5, design: .monospaced)
     /// Terminal output and diffs: small enough to keep a compiler's lines whole.
     static let monoSmall = Font.system(size: 12.5, design: .monospaced)
     /// The time between turns.
-    static let stamp = Font.system(size: 13, weight: .medium)
+    static let stamp = Font.footnote.weight(.medium)
 }
 
 extension Color {
@@ -67,17 +81,17 @@ struct InkButtonStyle: ButtonStyle {
             .font(.system(size: 17, weight: .semibold))
             .foregroundStyle(PO.canvas)
             .frame(maxWidth: .infinity, minHeight: height)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(PO.ink))
+            .background(Capsule().fill(PO.ink))
             .opacity(enabled ? (configuration.isPressed ? 0.82 : 1) : 0.35)
-            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .contentShape(Capsule())
     }
 }
 
-/// Everything else you can press: a light fill, small corners, no glass.
+/// Everything else you can press: a quiet capsule (or `radius` corners), no glass.
 struct QuietButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     var height: CGFloat = 40
-    var radius: CGFloat = 8
+    var radius: CGFloat?
     var wide = false
 
     func makeBody(configuration: Configuration) -> some View {
@@ -86,10 +100,10 @@ struct QuietButtonStyle: ButtonStyle {
             .foregroundStyle(PO.ink)
             .padding(.horizontal, wide ? 0 : 14)
             .frame(maxWidth: wide ? .infinity : nil, minHeight: height)
-            .background(RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .fill(configuration.isPressed ? PO.line : PO.control))
+            .background(RoundedRectangle(cornerRadius: radius ?? height / 2, style: .continuous)
+                .fill(configuration.isPressed ? PO.line : PO.surface2))
             .opacity(enabled ? 1 : 0.4)
-            .contentShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: radius ?? height / 2, style: .continuous))
     }
 }
 
@@ -145,7 +159,7 @@ struct WaitingDot: View {
 
 // MARK: files
 
-/// A file as desktop draws it in its file browser: one of its desk-object tiles (assets/library/file-tiles).
+/// A file as desktop draws it in its file browser: one of its coloured desk-object tiles (assets/library/file-tiles).
 struct FileTile: View {
     /// `folder`, `folder-empty`, or the format registry's kind (`markdown`, `html`, `code`, …).
     var kind: String

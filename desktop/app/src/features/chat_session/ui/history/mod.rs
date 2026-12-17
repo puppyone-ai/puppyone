@@ -3,17 +3,17 @@
 //! cross-runtime History over the project's `ConversationHistoryController`.
 //! Discovery waits for the explicit permission; rows are locators only, and
 //! opening one is the workbench's job (`HistoryBrowserEvent::Open`).
+#[cfg(test)]
+#[path = "../../../../../../../tests/regression/chat/component/po_app/ui/history/tests.rs"]
+mod component_tests;
 mod list;
 mod model;
-#[cfg(test)]
-#[path = "tests.rs"]
-mod component_tests;
 mod toolbar;
 
 use super::theme::AgentTheme;
 use crate::agent::contract::dto::{SessionDiscovery, SessionMetadata};
-use crate::features::chat_session::domain::history_source::ConversationHistoryState;
 use crate::features::chat_session::domain::history_source::ConversationHistorySource;
+use crate::features::chat_session::domain::history_source::ConversationHistoryState;
 use crate::features::chat_session::domain::history_target::{
     AuxiliaryWorkbenchHistoryTarget, create_agent_chat_history_target,
 };
@@ -34,8 +34,7 @@ use std::rc::Rc;
 const TOOLBAR: f32 = 40.;
 /// `.desktop-agent-history-toolbar-button` / search: `--po-control-size-compact`.
 const BUTTON: f32 = 28.;
-/// `.desktop-agent-history-option`: row height and its 1px block margins.
-const ROW: f32 = 32.;
+use po_ui_templates::surface::{Layout, Region, Slot};
 
 pub enum HistoryBrowserEvent {
     Back,
@@ -46,6 +45,8 @@ pub enum HistoryBrowserEvent {
 }
 
 pub struct HistoryBrowser {
+    layout: Layout,
+    regions: crate::features::ui_templates::RegionViews,
     source: Rc<dyn ConversationHistorySource>,
     /// Discovery has the user's permission (`historyDiscoveryEnabled`).
     enabled: bool,
@@ -95,6 +96,10 @@ impl HistoryBrowser {
         })
         .detach();
         let mut browser = Self {
+            regions: Default::default(),
+            layout: crate::features::ui_templates::official()
+                .layout(Region::SessionHistory)
+                .clone(),
             source,
             enabled: false,
             excluded: vec![],
@@ -111,6 +116,18 @@ impl HistoryBrowser {
             browser.enable(cx);
         }
         browser
+    }
+    pub(crate) fn update_layout(
+        &mut self,
+        skin: &crate::features::ui_templates::Skin,
+        cx: &mut Context<Self>,
+    ) {
+        let layout = skin.layout(Region::SessionHistory);
+        if &self.layout != layout || self.regions != skin.regions {
+            self.regions = skin.regions.clone();
+            self.layout = layout.clone();
+            cx.notify();
+        }
     }
     pub fn enabled(&self) -> bool {
         self.enabled

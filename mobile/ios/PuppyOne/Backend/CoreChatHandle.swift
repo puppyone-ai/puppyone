@@ -1,18 +1,26 @@
 import Foundation
 
-/// Off-main-thread reader that calls `live.info()` and merges turns via `TurnCache`
+/// Off-main-thread reader that applies revisioned updates and merges turns via `TurnCache`
 /// on its own actor executor so the main thread only performs `ChatModel.apply`.
 actor CoreChatReader {
     private let live: LiveChat
     private var turnCache = TurnCache()
+    private var revision: UInt64 = 0
+    private var rows: [String: TurnInfo] = [:]
 
     init(live: LiveChat) { self.live = live }
 
     func readSnapshot() -> ChatSnapshot {
         dispatchPrecondition(condition: .notOnQueue(.main))
-        let info = ChatSignpost.measureBridgeRead { live.info() }
+        let update = ChatSignpost.measureBridgeRead { live.readUpdate(after: revision) }
+        revision = update.revision
+        let info = update.info
         let turns = ChatSignpost.measureTurnMerge {
-            turnCache.merge(turns: info.turns, pendingPrompt: info.pendingPrompt, approval: info.approval)
+            if update.reset { rows.removeAll(keepingCapacity: true) }
+            for row in info.turns { rows[row.id] = row }
+            let ordered = update.order.compactMap { rows[$0] }
+            if rows.count != ordered.count { rows = Dictionary(uniqueKeysWithValues: ordered.map { ($0.id, $0) }) }
+            return turnCache.merge(turns: ordered, pendingPrompt: info.pendingPrompt, approval: info.approval)
         }
         // A message that could not go stays on the page with why; nothing works on it.
         let sending = info.pendingPrompt != nil && info.error == nil
@@ -45,7 +53,13 @@ final class ChatListener: ChatEvents, Sendable {
 }
 
 @MainActor
-final class CoreChatHandle: ChatHandle {
+final class CoreChatHandle: ChatHandle, ChatSelection {
+    func refreshHistory() -> Bool { live.refreshHistory() }
+
+    func choose(cliId: String?, model: String?, effort: String?) -> Bool {
+        live.choose(cliId: cliId, model: model, effort: effort)
+    }
+
     private let live: LiveChat
     private let reader: CoreChatReader
 
@@ -59,6 +73,7 @@ final class CoreChatHandle: ChatHandle {
     }
 
     func send(text: String, attachments: [String]) throws {
+        guard attachments.isEmpty else { throw MobileError.Failed(reason: "Attachments are not supported.") }
         try live.send(text: text)
     }
 

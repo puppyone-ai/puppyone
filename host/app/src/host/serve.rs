@@ -15,9 +15,9 @@
 //! One engine per computer: a second Host for the same data directory
 //! finds the socket answered and leaves without starting anything.
 use super::agent_executor::{
-    HOST_VIRTUAL_WINDOW_ID, RemoteTurns, build_local_host_agent_executor_with_models,
-    build_remote_host_agent_executor_with_models,
+    CatalogRevision, HOST_VIRTUAL_WINDOW_ID, RemoteTurns, local_executor, remote_executor,
 };
+use super::channel1::HostAgentSessionService;
 use super::config::{HostConfig, KeyStorage, Records};
 use super::file_keys::{FileKeys, key_dir};
 use super::model_access::{HostSlot, host_access};
@@ -27,7 +27,7 @@ use super::steward::{InstallLayout, Npm, Outcome, Runner, tend};
 use crate::agent::contract::protocol::{AgentRequest, RuntimeQuery};
 use crate::agent::host::agent_host::AgentHostHandle;
 use crate::agent::model_connections::ModelConnectionService;
-use super::channel1::HostAgentSessionService;
+use crate::workspace::hosts::access::AgentAuthority;
 use crate::workspace::hosts::agent_session::LocalChannel1Server;
 use crate::workspace::hosts::process::{HostProcessOptions, keys, run_host, state_dir};
 use crate::workspace::hosts::remote::runtime;
@@ -74,6 +74,28 @@ pub fn run_with(config: &HostConfig, seams: Seams) -> i32 {
 }
 
 fn serve(config: &HostConfig, seams: Seams, stop_on_signals: bool) -> i32 {
+    // Elect the sole process before opening records, the Agent engine, IPC
+    // or the relay. A failed socket probe alone cannot arbitrate two starts.
+    let _owner = match crate::workspace::hosts::process::claim_host(&config.data_dir) {
+        Ok(Some(lock)) => lock,
+        Ok(None) => return 0,
+        Err(error) => {
+            po_platform::diagnosticln!("Cannot lock the Host state: {error}");
+            return 1;
+        }
+    };
+    let agent_authority = authority(&config.records, config.gated && config.enrollment.is_none());
+    let machine_id = if agent_authority == AgentAuthority::PersonalOwner {
+        match crate::platform::paths::local_machine_id(&config.data_dir) {
+            Ok(id) => Some(id),
+            Err(error) => {
+                po_platform::diagnosticln!("Cannot identify the local Host profile: {error}");
+                return 1;
+            }
+        }
+    } else {
+        None
+    };
     let keys = match config.keys {
         KeyStorage::System => keys(),
         KeyStorage::Files => FileKeys::shared(key_dir(&config.data_dir)),
@@ -125,8 +147,8 @@ fn serve(config: &HostConfig, seams: Seams, stop_on_signals: bool) -> i32 {
             return 1;
         }
     };
-    let local_executor =
-        build_local_host_agent_executor_with_models(handle.clone(), Some(models.clone()));
+    let revision = CatalogRevision::default();
+    let local_executor = local_executor(handle.clone(), Some(models.clone()), revision.clone());
     let local_service = Arc::new(HostAgentSessionService::new_local(local_executor));
     let local_root_resolver = Arc::new(|folder_id: &str| {
         let candidate = PathBuf::from(folder_id);
@@ -136,9 +158,10 @@ fn serve(config: &HostConfig, seams: Seams, stop_on_signals: bool) -> i32 {
         let canonical = crate::platform::paths::canonical_user_path(&candidate).ok()?;
         canonical.is_dir().then_some(canonical)
     });
-    let local_channel1 = match runtime().block_on(LocalChannel1Server::bind_with_version(
+    let local_channel1 = match runtime().block_on(LocalChannel1Server::bind_for_machine(
         config.data_dir.clone(),
         config.version.clone(),
+        machine_id,
         local_service,
         local_root_resolver,
         Arc::new(|_| true),
@@ -166,7 +189,7 @@ fn serve(config: &HostConfig, seams: Seams, stop_on_signals: bool) -> i32 {
             };
             (InstallLayout::under_home(&home), Arc::new(Npm))
         });
-        tend_clis(handle.clone(), manifest, layout, runner);
+        tend_clis(handle.clone(), manifest, layout, runner, revision.clone());
     }
     let engine = handle.clone();
     // A new cloud computer enrolls itself once its code arrives.
@@ -176,21 +199,23 @@ fn serve(config: &HostConfig, seams: Seams, stop_on_signals: bool) -> i32 {
         &config.version,
         HostProcessOptions {
             keys,
-            channel1: Some(Arc::new(HostAgentSessionService::new(build_remote_host_agent_executor_with_models(
+            channel1: Some(Arc::new(HostAgentSessionService::new(remote_executor(
                 handle.clone(),
                 Some(models.clone()),
-                remote_turns(&config.records),
+                remote_turns(agent_authority),
+                revision.clone(),
             )))),
             deployment: config.deployment.clone(),
             gateways: seams.gateways,
             gated: config.gated,
+            agent_authority,
             stop_on_signals,
             started: Some(Box::new(move |service| {
                 *host.lock().unwrap() = std::sync::Arc::downgrade(service);
                 if service.sharing_available() {
                     super::session_statuses::forward(&engine, service);
                 }
-                service.add_methods(process_methods(models, engine));
+                service.add_methods(process_methods(models, engine, revision));
                 if let Some((enrollment, api)) = enrolling
                     && service.sharing_available()
                 {
@@ -204,13 +229,22 @@ fn serve(config: &HostConfig, seams: Seams, stop_on_signals: bool) -> i32 {
     code
 }
 
-/// A cloud computer (its records are the Cloud's) is its owner's alone and
-/// only its owner reaches it, so its Channel 1 turns run as the owner's; a
-/// person's computer answers other computers as a guest.
-fn remote_turns(records: &Records) -> RemoteTurns {
+/// Only a personal Desktop and the existing single-owner cloud runtime
+/// accept owner turns. Headless local-record deployments remain guests.
+/// The user certificate and folder ACL are verified by HostSsh first.
+fn authority(records: &Records, personal_desktop: bool) -> AgentAuthority {
     match records {
-        Records::Cloud => RemoteTurns::Owner,
-        Records::Local => RemoteTurns::Guest,
+        Records::Cloud => AgentAuthority::CloudOwner,
+        Records::Local if personal_desktop => AgentAuthority::PersonalOwner,
+        Records::Local => AgentAuthority::Guest,
+    }
+}
+
+fn remote_turns(authority: AgentAuthority) -> RemoteTurns {
+    match authority {
+        AgentAuthority::CloudOwner => RemoteTurns::Owner,
+        AgentAuthority::PersonalOwner => RemoteTurns::PersonalOwner,
+        AgentAuthority::Guest => RemoteTurns::Guest,
     }
 }
 
@@ -221,6 +255,7 @@ fn tend_clis(
     manifest: PathBuf,
     layout: InstallLayout,
     runner: Arc<dyn Runner + Send + Sync>,
+    revision: CatalogRevision,
 ) {
     let tend = move || {
         let outcomes = match tend(&manifest, &layout, runner.as_ref()) {
@@ -251,6 +286,7 @@ fn tend_clis(
                 ..RuntimeQuery::default()
             });
             let _ = runtime().block_on(engine.request(HOST_VIRTUAL_WINDOW_ID, look_again));
+            revision.invalidate();
         }
     };
     std::thread::Builder::new()
@@ -260,18 +296,23 @@ fn tend_clis(
 }
 
 /// What the App may ask of this Host process beside sharing.
-fn process_methods(models: Arc<ModelConnectionService>, engine: AgentHostHandle) -> ProcessMethods {
+fn process_methods(
+    models: Arc<ModelConnectionService>,
+    engine: AgentHostHandle,
+    revision: CatalogRevision,
+) -> ProcessMethods {
     Arc::new(move |method, _params| match method {
         super::session_statuses::STATUSES_METHOD => {
             Some(super::session_statuses::snapshot(&engine))
         }
         // The App saved, removed or verified a model connection, or
         // switched Payments: read them again.
-        "modelConnectionsChanged" => Some(
-            models
-                .reread_blocking(Duration::from_secs(10))
-                .map(|()| serde_json::json!(true)),
-        ),
+        "modelConnectionsChanged" => {
+            Some(models.reread_blocking(Duration::from_secs(10)).map(|()| {
+                revision.invalidate();
+                serde_json::json!(true)
+            }))
+        }
         _ => None,
     })
 }
@@ -294,12 +335,12 @@ mod integration_tests {
     #[allow(unused_imports)]
     use super::*;
 
-    #[path = "serve_tests.rs"]
+    #[path = "../../../../tests/regression/agent/integration/puppyone_host/host/serve_tests.rs"]
     mod serve;
 
-    #[path = "serve_agent_tests.rs"]
+    #[path = "../../../../tests/regression/agent/integration/puppyone_host/host/serve_agent_tests.rs"]
     mod agent;
 
-    #[path = "channel1_parity_tests.rs"]
+    #[path = "../../../../tests/regression/agent/integration/puppyone_host/host/channel1_parity_tests.rs"]
     mod channel1_parity;
 }

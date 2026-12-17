@@ -1,12 +1,12 @@
 //! Settings › Appearance: Workspace view (ADE default vs IDE) at the top,
-//! shared theme mode and pointer cursors beneath it, then strictly mode-scoped
-//! controls (ADE: Style, ADE sidebar, template preview; IDE: Colors, IDE window).
+//! shared appearance and Creative Mode, then mode-specific controls.
 use super::super::{
     preference_types::{ThemeMode, WorkspaceView},
     settings_workspace_surface::SettingsWorkspaceSurface,
 };
 use super::Page;
 use crate::{
+    features::ui_templates,
     localization::t as tr,
     theme::Theme,
     ui::components::{
@@ -54,6 +54,7 @@ impl SettingsWorkspaceSurface {
                         )
                         .mt(px(4.)),
                 )
+                .child(self.text_size_row(cx))
                 .child(
                     SettingRow::new(tr("settings.appearance.pointerCursors.title")).control(
                         Switch::new(
@@ -69,6 +70,12 @@ impl SettingsWorkspaceSurface {
                 ),
         );
 
+        let developer = ui_templates::developer_mode();
+        let section = section
+            .when(!developer, |s| s.child(self.creative_settings(cx)))
+            .when(developer || self.style_tools_expanded, |s| {
+                s.child(self.template_settings(cx))
+            });
         let section = match state.workspace_view {
             WorkspaceView::Agent => section
                 .child(self.style_section(&state, t, cx))

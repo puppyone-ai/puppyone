@@ -22,6 +22,16 @@ pub type RootResolver = Arc<dyn Fn(&str) -> Option<PathBuf> + Send + Sync>;
 
 /// The same protocol endpoint is used by SSH, the local socket and in-process clients.
 pub trait Channel1Handler: Send + Sync {
+    /// The revision contains no account, folder or Agent information.
+    fn catalog_changes(&self) -> Option<watch::Receiver<u64>> {
+        None
+    }
+
+    /// Explicit withdrawal of consent, never an ordinary network disconnect.
+    /// None covers the remote endpoint's entire device. A late submit can
+    /// be interrupted by ID without interrupting a new grant for this folder.
+    fn revoke_remote(&self, _folder: Option<&str>, _late_run: Option<&str>) {}
+
     fn handle_with_root(
         &self,
         folder: &str,
@@ -60,8 +70,10 @@ pub trait Channel1Handler: Send + Sync {
     fn wake_waiters(&self) {}
 }
 
-async fn next_line<R: AsyncRead + Unpin>(reader: &mut BufReader<R>) -> Option<Vec<u8>> {
-    let mut line = Vec::new();
+async fn next_line<R: AsyncRead + Unpin>(
+    reader: &mut BufReader<R>,
+    line: &mut Vec<u8>,
+) -> Option<Vec<u8>> {
     loop {
         let buffer = reader.fill_buf().await.ok()?;
         if buffer.is_empty() {
@@ -71,7 +83,7 @@ async fn next_line<R: AsyncRead + Unpin>(reader: &mut BufReader<R>) -> Option<Ve
             Some(end) => {
                 line.extend_from_slice(&buffer[..end]);
                 reader.consume(end + 1);
-                return (line.len() <= MAX_AGENT_SESSION_LINE_BYTES).then_some(line);
+                return (line.len() <= MAX_AGENT_SESSION_LINE_BYTES).then(|| std::mem::take(line));
             }
             None => {
                 let n = buffer.len();
@@ -115,14 +127,50 @@ pub async fn serve<S>(
 ) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
+    let (_keep, stop) = watch::channel(false);
+    serve_until(stream, service, folder, resolve_root, allow, stop).await;
+}
+
+pub(crate) async fn serve_until<S>(
+    stream: S,
+    service: Arc<dyn Channel1Handler>,
+    folder: String,
+    resolve_root: RootResolver,
+    allow: Allow,
+    mut stop: watch::Receiver<bool>,
+) where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
     let (read, write) = tokio::io::split(stream);
     let send = spawn_writer(write);
     let inflight = Arc::new(AtomicUsize::new(0));
     let cancelled = Arc::new(AtomicBool::new(false));
     let active_subs: Arc<Mutex<HashMap<String, watch::Sender<bool>>>> = Arc::default();
     let mut reader = BufReader::new(read);
+    // A catalog push may win select! between chunks of one request.
+    // Keep the bytes already consumed even when the read future is dropped.
+    let mut pending = Vec::new();
+    let mut catalog: Option<watch::Receiver<u64>> = None;
 
-    while let Some(raw) = next_line(&mut reader).await {
+    loop {
+        let raw = tokio::select! {
+            biased;
+            _ = stop.wait_for(|stopped| *stopped) => break,
+            changed = async { catalog.as_mut().unwrap().changed().await }, if catalog.is_some() => {
+                if changed.is_err() || !allow(Capability::Agent) {
+                    catalog = None;
+                } else if let Ok(text) = serde_json::to_string(
+                    &WireResponse::push(WirePush::AgentCatalogChanged),
+                ) {
+                    let _ = send.send(text);
+                }
+                continue;
+            }
+            raw = next_line(&mut reader, &mut pending) => match raw {
+                Some(raw) => raw,
+                None => break,
+            },
+        };
         let Ok(raw_frame) = serde_json::from_slice::<RawWireRequest>(&raw) else {
             break;
         };
@@ -155,6 +203,17 @@ pub async fn serve<S>(
             }
         };
 
+        if catalog.is_none()
+            && matches!(
+                request,
+                AgentSessionRequest::Capabilities {
+                    catalog: Some(_),
+                    ..
+                }
+            )
+        {
+            catalog = service.catalog_changes();
+        }
         match request {
             AgentSessionRequest::SubscribeEvents {
                 run_id,
@@ -356,7 +415,19 @@ pub async fn serve<S>(
                                 .map(|events| AgentSessionResponse::Events { events }),
                             req => {
                                 let folder_root = resolve_root(&folder);
-                                service.handle_with_root(&folder, folder_root, req)
+                                let submission = matches!(req, AgentSessionRequest::Submit { .. });
+                                let result = service.handle_with_root(&folder, folder_root, req);
+                                if !allow(Capability::Agent) {
+                                    if submission
+                                        && let Ok(AgentSessionResponse::Run { run }) = &result
+                                    {
+                                        service.revoke_remote(Some(&folder), Some(&run.id));
+                                    }
+                                    return Err(SessionPortError::permission_denied(
+                                        "folder.agent capability is revoked or unavailable.",
+                                    ));
+                                }
+                                result
                             }
                         }
                     })

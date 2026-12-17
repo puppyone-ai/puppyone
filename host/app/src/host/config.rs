@@ -245,5 +245,5 @@ fn deployment_base(value: &str) -> Result<String, ConfigError> {
 }
 
 #[cfg(test)]
-#[path = "config_tests.rs"]
+#[path = "../../../../tests/regression/agent/unit/puppyone_host/host/config_tests.rs"]
 mod unit_tests;

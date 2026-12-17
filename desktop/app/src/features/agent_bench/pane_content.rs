@@ -1,6 +1,7 @@
 //! Resolve the active tab exactly once. Only the frame owns bounds, focus
 //! capture, split previews and drag handlers. Live items keep their entities.
 use super::*;
+use crate::theme::visuals;
 
 impl AgentBench {
     pub(super) fn render_pane_content(
@@ -18,8 +19,8 @@ impl AgentBench {
                 let title = item.title();
                 if item.is_removed_provider() {
                     v_flex()
-                        .p(px(20.))
-                        .gap(px(12.))
+                        .p(px(visuals::spacing().wide))
+                        .gap(px(visuals::spacing().section))
                         .child(title)
                         .child(
                             div()
@@ -34,8 +35,8 @@ impl AgentBench {
                         .into_any_element()
                 } else {
                     v_flex()
-                        .p(px(20.))
-                        .gap(px(12.))
+                        .p(px(visuals::spacing().wide))
+                        .gap(px(visuals::spacing().section))
                         .child(title)
                         .child(
                             div()

@@ -28,6 +28,9 @@ pub enum SettingsEvent {
     ForgetProject(PathBuf),
     /// `onOpenImport`: Settings closes for the import dialog.
     OpenImport,
+    OpenSlack(String),
+    /// Select a folder on this computer, then ask for a sharing grant.
+    AddSharedFolder,
     /// Computer access: a folder this computer shares, its settings.
     FolderSharing {
         folder: String,
@@ -70,7 +73,7 @@ pub struct SettingsWorkspaceSurface {
     pub(super) create_new_menu: Option<super::main::CreateNewMenu>,
     /// Computer access: the computer whose actions are open (id, name,
     /// this computer, where), and the catalog and host it follows.
-    pub(super) computer_menu: Option<(String, String, bool, Point<Pixels>)>,
+    pub(super) computer_menu: Option<(String, String, Point<Pixels>)>,
     pub(super) computers: Vec<Subscription>,
     /// Host Server draft of `.puppyone/config.json`, the saved document it
     /// was derived from, and its branch fields.
@@ -90,10 +93,16 @@ pub struct SettingsWorkspaceSurface {
     capture_page: Option<Page>,
     /// Whether Settings › Appearance shows all installed styles or only the curated first row.
     pub(super) styles_expanded: bool,
+    pub(super) style_tools_expanded: bool,
 }
 impl EventEmitter<SettingsEvent> for SettingsWorkspaceSurface {}
 impl SettingsWorkspaceSurface {
     pub fn select_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        let page = match page {
+            Page::Privacy => Page::General,
+            Page::Typography => Page::Appearance,
+            other => other,
+        };
         // Account is Personal's: asked for from a team space, Settings
         // turns to Personal.
         if page == Page::Account
@@ -404,6 +413,7 @@ impl SettingsWorkspaceSurface {
             compute_timer: None,
             capture_page: None,
             styles_expanded: false,
+            style_tools_expanded: false,
         };
         s.sync_patterns(cx);
         // Screenshot-only hook for visual review of a specific page.
@@ -412,6 +422,7 @@ impl SettingsWorkspaceSurface {
         {
             use super::sidebar::settings_sidebar_model::{foot, groups};
             let all = |scope| Visibility {
+                ide_view: true,
                 local_workspace: true,
                 other_app_imports: true,
                 host_devices: crate::workspace::hosts::AVAILABLE,
@@ -516,14 +527,11 @@ impl SettingsWorkspaceSurface {
         available(page, self.visibility(cx))
     }
     pub(super) fn visibility(&self, cx: &App) -> Visibility {
+        let state = &self.preferences.read(cx).state;
         Visibility {
+            ide_view: state.workspace_view == super::preference_types::WorkspaceView::Files,
             local_workspace: self.root.is_some(),
-            other_app_imports: self
-                .preferences
-                .read(cx)
-                .state
-                .experimental
-                .other_app_imports,
+            other_app_imports: state.experimental.other_app_imports,
             host_devices: crate::workspace::hosts::AVAILABLE,
             cloud_enabled: crate::features::flags::cloud_enabled(&self.preferences, cx),
             payments_enabled: crate::features::flags::payments_enabled(&self.preferences, cx),
@@ -582,8 +590,7 @@ impl Render for SettingsWorkspaceSurface {
             self.capture_page = None;
             self.select_page(page, cx);
         }
-        // An unavailable page falls back: a space's pages to its Plan, the
-        // rest to Account where the build has accounts, else General.
+        // Recheck deep links and open pages before drawing, including view changes.
         let visibility = self.visibility(cx);
         if !available(self.page, visibility) {
             self.page = fallback(self.page, visibility);

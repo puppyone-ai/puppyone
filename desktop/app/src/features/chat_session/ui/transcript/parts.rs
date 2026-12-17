@@ -6,14 +6,14 @@ use super::super::elements::{
 };
 use super::super::theme::AgentTheme;
 use super::super::tool_group_presentation::AgentTranscriptRow;
-use super::activity::STEP_BOTTOM;
-use super::assistant_message::ANSWER_TOP;
+use crate::theme::visuals;
+
 use super::turn_header::TURN_LIVE_KIND;
-use super::view::{CONTENT_INSET, PAD_BOTTOM, PAD_TOP, TranscriptModel, TranscriptView};
+use super::view::{TranscriptModel, TranscriptView};
 use crate::agent::contract::dto::Part;
 use crate::features::chat_session::domain::activity_presentation::format_agent_duration;
 use crate::features::chat_session::domain::turn_timeline::{
-    TimelineLane, TurnTimelineInput, build_turn_timeline, format_timeline_duration,
+    TimelineLane, TurnTimelineInput, build_turn_timeline,
 };
 use crate::localization::{Arg, t, tf};
 use crate::theme;
@@ -28,12 +28,20 @@ const ENTRANCE: std::time::Duration = std::time::Duration::from_millis(140);
 
 /// Space between the boxes of an answer's text and the agent's work beside
 /// it in one turn (steps, thinking), the same above the work and below it.
-/// A text line carries ~4px of leading and a 26px step row ~6px, so this
-/// reads as ~16px ink to ink: a paragraph meeting a code block.
-const WORK_GAP: f32 = 6.;
-/// Breathing space under a tool group that no answer text follows (the
-/// live `Working` pulse, the next turn).
-const TOOL_GROUP_TRAILING: f32 = 8.;
+/// A text line carries ~5px of leading and a 26px step row ~6.5px, so this
+/// reads as ~27.5pt ink to ink (~31px at 1.12x), sitting cleanly above a
+/// paragraph break to match Codex's process-summary cadence.
+const WORK_GAP: f32 = 16.;
+/// Bottom padding under a user bubble when its own reply follows in the same
+/// turn (below the reserved 26pt footer -> ~39pt visual gap).
+const SAME_TURN_PROMPT_GAP: f32 = 6.;
+/// Bottom padding after a finished turn with a reserved 26pt footer before
+/// the next turn's user bubble (~59pt visual gap, clearly wider than same-turn
+/// prompt-to-answer spacing so each Q&A pair groups visually).
+const CROSS_TURN_AFTER_FOOTER_GAP: f32 = 28.;
+/// Bottom padding after a finished turn ending in a step/tool row (no footer)
+/// before the next turn's user bubble (~55pt visual gap).
+const CROSS_TURN_AFTER_WORK_GAP: f32 = 48.;
 
 /// Rows that draw as quiet step lines: a tool group, or one step, thought or
 /// plan on its own.
@@ -70,25 +78,71 @@ impl TranscriptModel {
         is_step_row(row) && next.row.kind == "assistant" && same_turn(row, next)
     }
 
+    /// Whether row `index + 1` opens a new conversation turn.
+    fn is_new_turn_after(&self, index: usize) -> bool {
+        let (Some(row), Some(next)) = (self.rows.get(index), self.rows.get(index + 1)) else {
+            return false;
+        };
+        if next.row.kind == "user" {
+            return true;
+        }
+        if row.row.turn_id == next.row.turn_id {
+            return false;
+        }
+        row.row.turn_id.is_some() || next.row.turn_id.is_some()
+    }
+
+    /// Whether row `index` is a streaming assistant placeholder whose gated
+    /// text is still empty (no visible text or terminal state yet).
+    pub(super) fn is_empty_streaming_assistant(&self, index: usize) -> bool {
+        let Some(row) = self.rows.get(index) else {
+            return false;
+        };
+        if row.row.kind != "assistant" || row.tool_group {
+            return false;
+        }
+        let Some(part) = row.part_ids.first().and_then(|id| self.parts.get(id)) else {
+            return false;
+        };
+        part.streaming
+            && part.terminal_state.is_none()
+            && self.presented_text(&part.id, &part.text, true).is_empty()
+    }
+
     /// Space under row `index` (its bottom padding): the semantic timeline
-    /// gap, tuned to what sits on either side so text and the work between
-    /// it keep one even rhythm.
+    /// gap, tuned to what sits on either side so text, work, same-turn Q&A,
+    /// and cross-turn breaks form a clear visual gradient.
     pub(super) fn row_gap(&self, index: usize) -> f32 {
         let Some(row) = self.rows.get(index) else {
             return 0.;
         };
+        if self.is_empty_streaming_assistant(index) {
+            return 0.;
+        }
         let raw_gap = self.gaps.get(index).copied().unwrap_or(0.);
         if self.answer_follows_steps(index) {
             // A lone step keeps its own bottom margin; a group has none.
-            let own = if row.tool_group { 0. } else { STEP_BOTTOM };
-            return (WORK_GAP - ANSWER_TOP - own).max(0.);
+            let own = if row.tool_group {
+                0.
+            } else {
+                visuals::tools().step_bottom
+            };
+            return (WORK_GAP - visuals::chat().answer_top - own).max(0.);
         }
         if self.reply_continues_after(index) {
             return WORK_GAP;
         }
+        if self.is_new_turn_after(index) {
+            return match row.row.kind.as_str() {
+                "user" | "assistant" => CROSS_TURN_AFTER_FOOTER_GAP,
+                _ if is_step_row(row) => CROSS_TURN_AFTER_WORK_GAP,
+                _ => raw_gap + 16.,
+            };
+        }
         match row.row.kind.as_str() {
-            "user" | "assistant" => (raw_gap - 14.).max(4.),
-            _ if row.tool_group => raw_gap + TOOL_GROUP_TRAILING,
+            "user" => SAME_TURN_PROMPT_GAP,
+            "assistant" => (raw_gap - 14.).max(4.),
+            _ if row.tool_group => raw_gap + visuals::tools().group_trailing,
             _ => raw_gap,
         }
     }
@@ -170,7 +224,9 @@ impl TranscriptModel {
         div()
             .w_full()
             .min_w_0()
-            .when(index == 0 && !self.compact_stream(), |d| d.pt(px(PAD_TOP)))
+            .when(index == 0 && !self.compact_stream(), |d| {
+                d.pt(px(visuals::chat().top))
+            })
             .child(turn)
             .into_any_element()
     }
@@ -268,13 +324,13 @@ impl TranscriptModel {
             .pl(px(self.skin.gutter()))
             .pr(px(self.skin.gutter()))
             .when(index == 0 && !composed && !self.compact_stream(), |d| {
-                d.pt(px(PAD_TOP))
+                d.pt(px(visuals::chat().top))
             })
             .children(notice)
             .pb(px(gap
                 + tail_padding
                 + if last && !self.compact_stream() {
-                    PAD_BOTTOM
+                    visuals::chat().bottom
                 } else {
                     0.
                 }))
@@ -420,41 +476,43 @@ impl TranscriptModel {
             now_ms,
             parts: &turn_parts,
         });
-        let header_duration = if live {
-            format_timeline_duration(model.total_ms)
+        let active_ms = if live {
+            super::live_tail::agent_run_active_elapsed_ms(turn, crate::clock::now_ms())
+                .map(|ms| ms as f64)
+                .unwrap_or(model.total_ms)
         } else {
-            format_agent_duration(summary_duration_ms.unwrap_or(model.total_ms))
+            summary_duration_ms.unwrap_or(model.total_ms)
         };
-        let header_label = if live && !model.clock_known {
-            // The machine has not said when this turn started: no number
-            // rather than a clock that starts from nothing.
-            t("agent.turn.working").to_owned()
-        } else if live {
-            tf(
-                "agent.turn.workingFor",
-                &[("duration", Arg::Text(header_duration))],
-            )
+        let header_label = if live {
+            let status_key = match super::live_tail::agent_run_status_code(
+                &self.input.projection,
+                true,
+            ) {
+                Some(super::live_tail::RunStatus::Thinking) => "agent.activity.thinking",
+                _ => "agent.activity.working",
+            };
+            format_live_header_label(status_key, model.clock_known, active_ms)
         } else if degraded {
             tf(
                 "agent.recovery.degraded.turnSummary",
-                &[("duration", Arg::Text(header_duration))],
+                &[("duration", Arg::Text(format_agent_duration(active_ms)))],
             )
         } else {
             tf(
                 "agent.turn.workedFor",
-                &[("duration", Arg::Text(header_duration))],
+                &[("duration", Arg::Text(format_agent_duration(active_ms)))],
             )
         };
         let selector = format!("agent-turn-summary:{header_label}");
         let expanded = self.open_turn_timelines.contains(row_id);
         if live && !self.reduce_motion {
             // Redraw when the picture next changes, not on every display
-            // frame: an open timeline's bars grow smoothly; folded, only
-            // `Working for 12.3 s` moves.
+            // frame: an open timeline's bars grow smoothly; folded, the label
+            // only ticks on whole seconds once past the 5s threshold.
             let wait = if expanded {
                 Some(LIVE_TIMELINE_FRAME)
             } else {
-                model.clock_known.then(|| live_label_change(model.total_ms))
+                model.clock_known.then(|| live_label_change(active_ms))
             };
             if let Some(wait) = wait {
                 let when = cx.background_executor().now() + wait;
@@ -575,7 +633,7 @@ impl TranscriptModel {
             t("agent.part.update").into()
         };
         div()
-            .px(px(CONTENT_INSET))
+            .px(px(visuals::chat().content_inset))
             .text_size(px(theme::ty().left.meta))
             .text_color(a.text_subtle)
             .child(label)
@@ -587,37 +645,42 @@ impl TranscriptModel {
 /// pictures a second is smooth.
 const LIVE_TIMELINE_FRAME: std::time::Duration = std::time::Duration::from_micros(33_333);
 
-/// How long until a live turn's `Working for …` label next reads differently
-/// (`format_timeline_duration` rounds to tenths of a second for the first
-/// minute, then to whole seconds).
+/// Formats the live top-of-turn status label: quiet status word alone for the
+/// first 5 seconds, then whole seconds (`Thinking · 5s`, `Working · 12s`).
+fn format_live_header_label(status_key: &str, clock_known: bool, active_ms: f64) -> String {
+    let status = t(status_key).to_owned();
+    let threshold = super::live_tail::AGENT_RUN_ELAPSED_LABEL_THRESHOLD_MS as f64;
+    if clock_known && active_ms.is_finite() && active_ms >= threshold {
+        let whole_secs = (active_ms / 1_000.).floor().max(1.) * 1_000.;
+        tf(
+            "agent.transcript.runElapsed",
+            &[
+                ("status", Arg::Text(status)),
+                ("duration", Arg::Text(format_agent_duration(whole_secs))),
+            ],
+        )
+    } else {
+        status
+    }
+}
+
+/// How long until a live turn's header label next reads differently: silent
+/// until the 5s threshold, then ticking calmly once per whole second.
 fn live_label_change(total_ms: f64) -> std::time::Duration {
     let ms = if total_ms.is_finite() {
         total_ms.max(0.)
     } else {
         0.
     };
-    let wait = if ms < 60_000. {
-        // …and the label turns into `1m 0s` at the minute.
-        (100. - (ms + 50.) % 100.).min(60_000. - ms)
+    let threshold = super::live_tail::AGENT_RUN_ELAPSED_LABEL_THRESHOLD_MS as f64;
+    let wait = if ms < threshold {
+        threshold - ms
     } else {
-        1_000. - (ms + 500.) % 1_000.
+        1_000. - (ms % 1_000.)
     };
     std::time::Duration::from_secs_f64(wait.max(1.) / 1000.)
 }
 
 #[cfg(test)]
-mod unit_tests {
-    use super::*;
-    use core::prelude::v1::test;
-
-    /// The label is redrawn right when it changes, never in between.
-    #[test]
-    fn a_live_label_is_redrawn_when_it_changes() {
-        for ms in [0., 1_234., 59_990., 61_200., 3_599_000.] {
-            let wait = live_label_change(ms).as_secs_f64() * 1000.;
-            let label = format_timeline_duration(ms);
-            assert_eq!(format_timeline_duration(ms + wait - 2.), label, "{ms}");
-            assert_ne!(format_timeline_duration(ms + wait + 1.), label, "{ms}");
-        }
-    }
-}
+#[path = "../../../../../../../tests/regression/chat/unit/po_app/ui/transcript/parts.rs"]
+mod unit_tests;

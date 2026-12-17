@@ -20,6 +20,10 @@ po-client = { path = "../../core/client" }
 # the Agent engine (`po-agent`) or adapters (`po-providers`).
 po-provider-catalog = { path = "../../core/provider-catalog" }
 async-channel = "2"
+ed25519-dalek = "3"
+getrandom = "0.3"
+hex = "0.4"
+sha2 = "0.10"
 serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
 uniffi = "0.33"

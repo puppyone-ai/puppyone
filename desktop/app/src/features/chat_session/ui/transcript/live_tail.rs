@@ -2,9 +2,7 @@
 //! `AgentHistoryNotice`, with the run-status rules they follow.
 use super::super::elements::run_feedback;
 use super::super::theme::AgentTheme;
-use super::view::{
-    CONTENT_INSET, TranscriptInput, TranscriptModel, TranscriptView, on_transcript_click,
-};
+use super::view::{TranscriptInput, TranscriptModel, TranscriptView, on_transcript_click};
 use crate::agent::contract::dto::{AgentProjection, ConnectionStatus, Part, Turn};
 use crate::agent::contract::session_port::AgentSubmissionStage;
 use crate::features::chat_session::domain::activity_presentation::{
@@ -14,6 +12,7 @@ use crate::features::chat_session::domain::history_presentation::agent_history_n
 use crate::localization::{Arg, bidi_isolate, t, tf};
 use crate::text;
 use crate::theme;
+use crate::theme::visuals;
 use crate::ui::appearance::ActiveAppearance;
 use crate::ui::components::Icon;
 use gpui::{prelude::*, *};
@@ -164,10 +163,18 @@ pub(super) struct LiveTail {
 }
 
 pub(super) fn live_tail(input: &TranscriptInput) -> LiveTail {
+    live_tail_for(input, false)
+}
+
+/// Computes the live tail row. When the active turn already mounts a top-of-turn
+/// `turn-live` status header (`has_turn_live == true`), `live-tail` never draws
+/// a duplicate `Thinking` / `Working` pulse below it; it only carries connection
+/// or pre-turn submission status.
+pub(super) fn live_tail_for(input: &TranscriptInput, has_turn_live: bool) -> LiveTail {
     let projection = &input.projection;
     let connection = projection.connection_status.clone();
     let submission = agent_submission_status_label(input.submission_stage, &input.runtime_label);
-    let run_status = if connection.is_none() && submission.is_none() {
+    let run_status = if connection.is_none() && submission.is_none() && !has_turn_live {
         agent_run_status_code(projection, input.working)
     } else {
         None
@@ -232,9 +239,9 @@ impl TranscriptModel {
                 .w_full()
                 .max_w(px(self.skin.width()))
                 .mx_auto()
-                .mb(px(12.))
-                .px(px(CONTENT_INSET))
-                .py(px(3.))
+                .mb(px(visuals::spacing().section))
+                .px(px(visuals::chat().content_inset))
+                .py(px(visuals::spacing().mark))
                 .text_color(a.text_subtle)
                 .text_size(px(m.right.caption))
                 .line_height(px(m.right.meta_line_height))
@@ -242,7 +249,7 @@ impl TranscriptModel {
                     h_flex()
                         .id("agent-history-notice")
                         .debug_selector(|| "agent-history-notice".into())
-                        .gap(px(7.))
+                        .gap(px(visuals::spacing().control))
                         .cursor(theme::clickable_cursor())
                         .on_click(on_transcript_click(weak, |s, _, _, cx| {
                             {
@@ -269,7 +276,7 @@ impl TranscriptModel {
                         let label = t(key);
                         div()
                             .debug_selector(move || format!("agent-history-reason:{label}"))
-                            .mt(px(6.))
+                            .mt(px(visuals::spacing().inline))
                             .whitespace_normal()
                             .child(label)
                     }))
@@ -288,8 +295,12 @@ impl TranscriptModel {
         let palette = cx.palette();
         let a = AgentTheme::new(&palette);
         let m = theme::ty();
-        let tail = live_tail(&self.input);
-        let mut column = v_flex().gap(px(6.));
+        let has_turn_live = self
+            .rows
+            .iter()
+            .any(|row| row.row.kind == super::turn_header::TURN_LIVE_KIND);
+        let tail = live_tail_for(&self.input, has_turn_live);
+        let mut column = v_flex().gap(px(visuals::spacing().inline));
         if let Some(status) = tail.connection {
             // `AgentConnectionStatus`.
             let reconnecting = status.state == "reconnecting";
@@ -307,8 +318,8 @@ impl TranscriptModel {
                 .unwrap_or_else(|| format!("{fallback}{attempt}"));
             column = column.child(
                 h_flex()
-                    .px(px(CONTENT_INSET))
-                    .gap(px(6.))
+                    .px(px(visuals::chat().content_inset))
+                    .gap(px(visuals::spacing().inline))
                     .text_size(px(m.left.meta))
                     .text_color(a.text_subtle)
                     .child(
@@ -337,7 +348,7 @@ impl TranscriptModel {
                                 div()
                                     .id("agent-run-status-toggle")
                                     .debug_selector(|| "agent-run-status-toggle".into())
-                                    .rounded(px(6.))
+                                    .rounded(px(visuals::corners().button))
                                     .cursor(theme::clickable_cursor())
                                     .hover(move |s| s.bg(a.row_hover))
                                     .child(indicator)
@@ -354,8 +365,8 @@ impl TranscriptModel {
                                 d.child(
                                     div()
                                         .debug_selector(|| "agent-reasoning-summary".into())
-                                        .mt(px(4.))
-                                        .px(px(CONTENT_INSET))
+                                        .mt(px(visuals::spacing().tight))
+                                        .px(px(visuals::chat().content_inset))
                                         .text_size(px(m.left.meta))
                                         .line_height(px(m.left.meta * 1.5))
                                         .italic()

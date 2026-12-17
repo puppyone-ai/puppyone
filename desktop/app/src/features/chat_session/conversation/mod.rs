@@ -82,6 +82,7 @@ pub type ChatSyncToggleHook = Rc<dyn Fn(&str, bool, &mut Window, &mut App)>;
 #[derive(Clone, Debug)]
 pub enum UnifiedChatEvent {
     Presentation,
+    PrivateCloudChat,
     OpenFile(String),
     OpenUrl(String),
     ForkTask {
@@ -128,6 +129,9 @@ pub struct UnifiedChatConversation {
     pub(in crate::features::chat_session) typing_wake_emitted: bool,
     loading_reveal_task: Option<Task<()>>,
     loading_reveal_ready: bool,
+    // Presentation only. The port remains bound to the grant, never this label.
+    place_prompt: Option<String>,
+    creative: bool,
     before_submit: Option<BeforeSubmitHook>,
     pub(in crate::features::chat_session) draft_runtime_override: Option<DraftRuntimeOverride>,
     /// What the chat keeps beside its session and the work it drives for it.
@@ -144,6 +148,9 @@ pub struct UnifiedChatConversation {
 }
 
 impl UnifiedChatConversation {
+    pub(crate) fn session_menu_skin(&self) -> std::sync::Arc<crate::features::ui_templates::Skin> {
+        self.skin.clone()
+    }
     pub(super) fn apply_skin(
         &mut self,
         skin: std::sync::Arc<crate::features::ui_templates::Skin>,
@@ -168,6 +175,17 @@ impl UnifiedChatConversation {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        Self::new_with_prompt(controller, changes, media_source, None, window, cx)
+    }
+
+    pub(crate) fn new_with_prompt(
+        controller: UnifiedSessionController,
+        changes: async_channel::Receiver<()>,
+        media_source: Option<WorkspaceMediaSource>,
+        place_prompt: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let listener = cx.spawn_in(window, async move |this, cx| {
             while changes.recv().await.is_ok() {
                 while changes.try_recv().is_ok() {}
@@ -180,6 +198,7 @@ impl UnifiedChatConversation {
             }
         });
         let mut view = Self::with_session(controller, listener, media_source, window, cx);
+        view.place_prompt = place_prompt;
         if view.reports_agent_state() {
             view.start_setup_watchers(cx);
         }
@@ -187,14 +206,20 @@ impl UnifiedChatConversation {
         view
     }
 
-    /// A chat over `port` (with no saved session to restore).
+    /// A chat over `port`, optionally carrying an unsent composer document.
     pub fn over_port(
         port: Arc<dyn AgentSessionPort>,
+        document: Option<(String, Vec<crate::agent::contract::dto::PromptMention>)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let (wake, changes) = crate::wake::Wake::channel();
         let controller = UnifiedSessionController::new(port, None, None, wake);
+        // The first composer sync inserts mentions for unrepresented files.
+        // Restore the document before it sees the draft's staged references.
+        if let Some((text, mentions)) = document {
+            controller.set_draft_document(text, mentions);
+        }
         Self::new(controller, changes, None, window, cx)
     }
 
@@ -223,7 +248,8 @@ impl UnifiedChatConversation {
             s.composer_event(event, window, cx);
         })
         .detach();
-        let docks = cx.new(|_| DocksView::default());
+        let skin = crate::features::ui_templates::official();
+        let docks = cx.new(|_| DocksView::new(skin.width()));
         cx.subscribe_in(&docks, window, |s: &mut Self, _, event, window, cx| {
             s.dock_event(event, cx);
             // Hand typing back at the local click, not when a delayed receipt
@@ -234,7 +260,7 @@ impl UnifiedChatConversation {
         })
         .detach();
         Self {
-            skin: crate::features::ui_templates::official(),
+            skin,
             _session_listener: listener,
             session,
             presented: true,
@@ -251,6 +277,8 @@ impl UnifiedChatConversation {
             typing_wake_emitted: false,
             loading_reveal_task: None,
             loading_reveal_ready: false,
+            place_prompt: None,
+            creative: false,
             before_submit: None,
             draft_runtime_override: None,
             setup: ChatSetup {
@@ -275,6 +303,14 @@ impl UnifiedChatConversation {
         self.chat_sync_provider = Some(provider);
         self.chat_sync_toggle = Some(on_toggle);
         self.on_state_change(window, cx);
+    }
+
+    pub fn slack_link(&self, cx: &App) -> Option<ChatSyncState> {
+        let provider = self.chat_sync_provider.as_ref()?;
+        let sid = self.session.snapshot().session_id?;
+        provider(&sid, cx)
+            .0
+            .filter(|link| link.platform_wire == "slack")
     }
 
     pub fn refresh_chat_sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -350,6 +386,28 @@ impl UnifiedChatConversation {
     ) {
         self.composer
             .update(cx, |c, cx| c.set_custom_picker(picker, cx));
+    }
+
+    pub(crate) fn set_agent_rail(
+        &mut self,
+        agents: Vec<super::session_menu::AgentChoice>,
+        choose: super::session_menu::ChooseAgent,
+        keep_open: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let current = self.session.snapshot().selected_provider_id;
+        self.pickers.update(cx, |p, cx| {
+            p.set_agent_rail(agents, current, choose, keep_open, cx)
+        });
+    }
+
+    /// The small Creative Mode window already has a board above the conversation.
+    pub(crate) fn present_creative(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.creative = true;
+        // This panel may already be presented when it becomes a creative chat.
+        self.presented = true;
+        self.setup.command_target = true;
+        self.on_state_change(window, cx);
     }
 
     pub fn set_before_submit_hook(&mut self, hook: Option<BeforeSubmitHook>) {
@@ -495,7 +553,7 @@ impl Render for UnifiedChatConversation {
                 .overflow_hidden()
                 .into_any_element()
         });
-        let empty = chat.view.show_ready_empty_state.then(|| {
+        let empty = (chat.view.show_ready_empty_state && !self.creative).then(|| {
             use po_ui_templates::surface::{Region, Slot};
             let mut empty = div().debug_selector(|| "agent-empty-state".into());
             if let Some(node) = self.skin.root(Region::Layout).find(Slot::EmptyState) {

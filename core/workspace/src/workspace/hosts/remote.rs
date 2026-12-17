@@ -45,12 +45,25 @@ fn uuid(value: &str) -> bool {
 }
 
 /// One of the owner's computers in `GET /hosts`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct RelayRoute {
+    pub instance_id: uuid::Uuid,
+    pub epoch: uuid::Uuid,
+}
+
+/// One Machine, including a snapshot of its currently usable transports.
+/// None denotes an older catalog. An empty list explicitly means no route.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Device {
+    #[serde(default, deserialize_with = "relay_routes")]
+    pub routes: Option<Vec<RelayRoute>>,
     pub id: String,
     pub name: String,
     #[serde(default)]
     pub platform: String,
+    /// Provider association, never an authorization decision.
+    #[serde(default)]
+    pub managed_by: Option<String>,
     /// "active" or "paused".
     #[serde(default)]
     pub state: String,
@@ -67,6 +80,9 @@ pub struct Device {
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Folder {
     pub id: String,
+    /// Presentation only. Every access still resolves the exact folder ID.
+    #[serde(default)]
+    pub is_home: bool,
     pub name: String,
     #[serde(default)]
     pub state: String,
@@ -83,20 +99,111 @@ fn known_capabilities<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Capa
         .filter_map(|v| serde_json::from_value(v).ok())
         .collect())
 }
+fn relay_routes<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Vec<RelayRoute>>, D::Error> {
+    let routes = Vec::<Value>::deserialize(d)?;
+    Ok(Some(
+        routes
+            .into_iter()
+            .filter(|r| r["kind"] == "relay")
+            .filter_map(|r| serde_json::from_value(r).ok())
+            .collect(),
+    ))
+}
+
 impl Device {
     pub fn paused(&self) -> bool {
         self.state == "paused"
     }
+
+    /// Offline path groups can still show known chats. This metadata must not
+    /// be used to open a channel. resolve_folder rechecks liveness and consent.
+    pub fn shared_paths(&self) -> impl Iterator<Item = &Folder> {
+        self.folders
+            .iter()
+            .filter(|f| self.state == "active" && f.state == "active" && f.access().read)
+    }
+
+    /// Native paths are optional and may be unavailable until the first
+    /// authorized listing. Keep even same-name siblings distinguishable.
+    pub fn path_label(&self, folder: &Folder) -> String {
+        let width = self
+            .shared_paths()
+            .filter(|p| p.id != folder.id && p.name.eq_ignore_ascii_case(&folder.name))
+            .map(|p| {
+                let common =
+                    p.id.bytes()
+                        .rev()
+                        .zip(folder.id.bytes().rev())
+                        .take_while(|(a, b)| a == b)
+                        .count();
+                (common + 1).max(4)
+            })
+            .max();
+        match width {
+            Some(n) => {
+                let id = folder
+                    .id
+                    .get(folder.id.len().saturating_sub(n)..)
+                    .unwrap_or(&folder.id);
+                format!("{} · {id}", folder.name)
+            }
+            None => folder.name.clone(),
+        }
+    }
+
+    /// Only active, readable projects belong in the computer picker.
+    pub fn readable_projects(&self) -> impl Iterator<Item = &Folder> {
+        self.shared_paths().filter(|_| self.online)
+    }
+
+    /// Navigation has no implicit preference for a more powerful grant. Once
+    /// remembered, a missing project requires another explicit user choice.
+    pub fn entry_project(&self, remembered: Option<&str>) -> Option<&Folder> {
+        if let Some(id) = remembered {
+            return self.resolve_folder(Some(id), Capability::Read);
+        }
+        if let Some(home) = self.readable_projects().find(|p| p.is_home) {
+            return Some(home);
+        }
+        let mut projects = self.readable_projects();
+        let only = projects.next()?;
+        projects.next().is_none().then_some(only)
+    }
+
+    /// Resolve once for the file tree, tools and Agent. Explicit requests never
+    /// drift to a sibling folder when an earlier grant disappears.
+    pub fn resolve_folder(&self, requested: Option<&str>, need: Capability) -> Option<&Folder> {
+        if !self.online || self.state != "active" {
+            return None;
+        }
+        let mut eligible = self
+            .folders
+            .iter()
+            .filter(|f| f.state == "active" && f.access().allows(need));
+        match requested {
+            Some(id) => eligible.find(|f| !id.is_empty() && f.id.eq_ignore_ascii_case(id)),
+            None => eligible
+                .clone()
+                .find(|f| f.access().execution.agent)
+                .or_else(|| eligible.next()),
+        }
+    }
 }
+
 impl Folder {
+    pub fn access(&self) -> super::access::FolderAccess {
+        super::access::FolderAccess::from_grants(&self.capabilities)
+    }
     pub fn paused(&self) -> bool {
         self.state == "paused"
     }
     pub fn writable(&self) -> bool {
-        self.capabilities.contains(&Capability::Write)
+        self.access().write
     }
     pub fn agent(&self) -> bool {
-        self.capabilities.contains(&Capability::Agent)
+        self.access().execution.agent
     }
 }
 /// The catalog's computers with valid identities; names are display text.
@@ -104,16 +211,26 @@ pub fn parse_catalog(value: &Value) -> Result<Vec<Device>, HostError> {
     let devices = value["devices"]
         .as_array()
         .ok_or_else(|| HostError::new("file_operation_failed"))?;
+    let mut seen = std::collections::HashSet::new();
     Ok(devices
         .iter()
         .filter_map(|d| serde_json::from_value::<Device>(d.clone()).ok())
-        .filter(|d| uuid(&d.id))
+        .filter(|d| uuid(&d.id) && d.state != "revoked" && seen.insert(d.id.to_ascii_lowercase()))
         .map(|mut d| {
             d.id = d.id.to_lowercase();
+            if let Some(routes) = &mut d.routes {
+                if !d.online {
+                    routes.clear();
+                }
+                d.online &= !routes.is_empty();
+            }
             d.name = d.name.trim().chars().take(120).collect();
             d.folders
                 .retain(|f| uuid(&f.id) && !f.name.trim().is_empty());
+            let personal_home =
+                d.managed_by.is_none() && d.folders.iter().filter(|f| f.is_home).count() == 1;
             for folder in &mut d.folders {
+                folder.is_home &= personal_home;
                 folder.id = folder.id.to_lowercase();
                 folder.name = folder.name.trim().chars().take(120).collect();
             }
@@ -198,7 +315,12 @@ impl Cloud for BrokerCloud {
         };
         self.broker
             .request_scoped(&self.binding, &request, &self.cancel)
-            .map_err(|e| auth_failure(&e))
+            .map_err(|e| {
+                if super::status_client::removal_code(&e) == Some("session_revoked") {
+                    super::status_client::note_caller_refusal(&self.binding, &e);
+                }
+                auth_failure(&e)
+            })
     }
     fn certificate(&self, device: &str, public_key: &str) -> Result<Value, HostError> {
         if !uuid(device) {
@@ -358,6 +480,7 @@ pub enum FolderEvent {
 pub const IDLE_TUNNEL_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
 struct SlotEntry {
+    route: Option<RelayRoute>,
     access: Arc<Access>,
     last_used: Instant,
 }
@@ -366,6 +489,11 @@ type Slot = Arc<tokio::sync::Mutex<Option<SlotEntry>>>;
 pub struct Hosts {
     cloud: Arc<dyn Cloud>,
     slots: Mutex<HashMap<String, Slot>>,
+    // Folder UUIDs are immutable within a deployment and account. Keep the
+    // binding across tunnel eviction, for both the file and Agent channels.
+    devices_by_folder: Mutex<HashMap<String, String>>,
+    // In-memory hints belong to this login's connection pool only.
+    display_paths: Mutex<HashMap<String, String>>,
     retry_delays: Vec<Duration>,
 }
 impl Hosts {
@@ -373,6 +501,8 @@ impl Hosts {
         let hosts = Arc::new(Self {
             cloud,
             slots: Mutex::default(),
+            devices_by_folder: Mutex::default(),
+            display_paths: Mutex::default(),
             retry_delays: vec![Duration::from_millis(250), Duration::from_secs(1)],
         });
         Self::spawn_idle_reaper(Arc::downgrade(&hosts));
@@ -433,7 +563,35 @@ impl Hosts {
     /// The owner's computers and what each offers.
     pub async fn catalog(&self) -> Result<Vec<Device>, HostError> {
         let value = self.blocking(|cloud| cloud.catalog()).await?;
-        parse_catalog(&value)
+        let devices = parse_catalog(&value)?;
+        self.observe_catalog(&devices);
+        Ok(devices)
+    }
+    /// A new route fences old cached SSH connections. A device's Path
+    /// binding survives reconnect. Never wait for a slot opening this catalog.
+    pub fn observe_catalog(&self, devices: &[Device]) {
+        let slots = self.slots.lock().unwrap().clone();
+        let bindings = self.devices_by_folder.lock().unwrap().clone();
+        for (folder, slot) in slots {
+            let Ok(mut current) = slot.try_lock() else {
+                continue;
+            };
+            let Some(old) = current.as_ref() else {
+                continue;
+            };
+            let keep = devices
+                .iter()
+                .find(|d| bindings.get(&folder) == Some(&d.id))
+                .is_some_and(|d| {
+                    d.resolve_folder(Some(&folder), Capability::Read).is_some()
+                        && d.routes.as_ref().and_then(|routes| routes.first()) == old.route.as_ref()
+                });
+            if !keep && let Some(stale) = current.take() {
+                runtime().spawn(async move {
+                    stale.access.close().await;
+                });
+            }
+        }
     }
     /// `host:revoke-device`: the computer leaves the owner's computers.
     pub async fn revoke(&self, device: &str) -> Result<(), HostError> {
@@ -442,15 +600,41 @@ impl Hosts {
             .await
             .map(|_| ())
     }
-    async fn connect(&self, folder: &str) -> Result<Access, HostError> {
+    /// Bind the exact target before passing a folder-only handle to a client.
+    /// A new login uses a new pool. Reconnection must never change devices.
+    pub fn bind_folder(&self, device: &str, folder: &str) -> Result<(), HostError> {
+        if !uuid(device) || !uuid(folder) {
+            return Err(HostError::new("invalid_request"));
+        }
+        let mut bindings = self.devices_by_folder.lock().unwrap();
+        let owner = bindings
+            .entry(folder.to_ascii_lowercase())
+            .or_insert_with(|| device.to_ascii_lowercase());
+        if !owner.eq_ignore_ascii_case(device) {
+            return Err(HostError::new("folder_unavailable"));
+        }
+        Ok(())
+    }
+
+    async fn connect(&self, folder: &str) -> Result<(Access, Option<RelayRoute>), HostError> {
         let devices = self.catalog().await?;
-        let device = devices
+        let mut owners = devices
             .iter()
-            .find(|d| d.folders.iter().any(|f| f.id == folder))
+            .filter(|d| d.folders.iter().any(|f| f.id == folder));
+        let device = owners
+            .next()
             .ok_or_else(|| HostError::new("folder_unavailable"))?;
         if !device.online {
             return Err(HostError::new("device_offline"));
         }
+        if owners.next().is_some()
+            || device
+                .resolve_folder(Some(folder), Capability::Read)
+                .is_none()
+        {
+            return Err(HostError::new("folder_unavailable"));
+        }
+        self.bind_folder(&device.id, folder)?;
         let key = new_key();
         let (id, line) = (device.id.clone(), public_line(&key));
         let issued = self
@@ -474,7 +658,11 @@ impl Hosts {
             .map_err(|_| HostError::new("tunnel_unavailable"))?;
         let mut socket = self.blocking(move |cloud| cloud.tunnel(&url)).await?;
         ready(&mut socket).await?;
-        Access::connect(bytes(socket), folder, key, certificate, host_key).await
+        let access = Access::connect(bytes(socket), folder, key, certificate, host_key).await?;
+        Ok((
+            access,
+            device.routes.as_ref().and_then(|r| r.first()).cloned(),
+        ))
     }
     /// The folder's open connection, or a new one.
     pub async fn access(&self, folder: &str) -> Result<Arc<Access>, HostError> {
@@ -494,8 +682,10 @@ impl Hosts {
             open.last_used = Instant::now();
             return Ok(open.access.clone());
         }
-        let access = Arc::new(self.connect(&folder).await?);
+        let (access, route) = self.connect(&folder).await?;
+        let access = Arc::new(access);
         *current = Some(SlotEntry {
+            route,
             access: access.clone(),
             last_used: Instant::now(),
         });
@@ -511,8 +701,27 @@ impl Hosts {
     ) -> Result<super::agent_session::RemoteAgentSessionClient, HostError> {
         self.access(folder).await?.agent_session().await
     }
+    /// Display only. Never interpret a peer's native path on this computer.
+    pub fn display_path(&self, device: &str, folder: &str) -> Option<String> {
+        let id = folder.to_ascii_lowercase();
+        if !self
+            .devices_by_folder
+            .lock()
+            .unwrap()
+            .get(&id)?
+            .eq_ignore_ascii_case(device)
+        {
+            return None;
+        }
+        self.display_paths.lock().unwrap().get(&id).cloned()
+    }
+
     /// Ends the folder's connection; the next use makes a new one.
     pub fn close(&self, folder: &str) {
+        self.display_paths
+            .lock()
+            .unwrap()
+            .remove(&folder.to_ascii_lowercase());
         let slot = self.slots.lock().unwrap().remove(&folder.to_lowercase());
         if let Some(slot) = slot {
             runtime().spawn(async move {
@@ -523,6 +732,7 @@ impl Hosts {
         }
     }
     pub fn close_all(&self) {
+        self.display_paths.lock().unwrap().clear();
         let folders: Vec<String> = self.slots.lock().unwrap().keys().cloned().collect();
         for folder in folders {
             self.close(&folder);
@@ -543,7 +753,22 @@ impl Hosts {
                 Err(error) => Err(error),
             };
             match outcome {
-                Ok(value) => return Ok(value),
+                Ok(value) => {
+                    if matches!(request, Request::List { path } if path.is_empty()) {
+                        let mut paths = self.display_paths.lock().unwrap();
+                        let id = folder.to_ascii_lowercase();
+                        if let Some(label) = value["display_path"].as_str().filter(|label| {
+                            !label.trim().is_empty()
+                                && label.len() <= 4096
+                                && !label.chars().any(char::is_control)
+                        }) {
+                            paths.insert(id, label.to_owned());
+                        } else {
+                            paths.remove(&id);
+                        }
+                    }
+                    return Ok(value);
+                }
                 Err(error) => {
                     let retry = matches!(error.status, 0 | 502 | 504) && attempt + 1 < attempts;
                     last = error;
@@ -606,227 +831,5 @@ impl Hosts {
 }
 
 #[cfg(test)]
-mod integration_tests {
-    use super::super::testing::{FOLDER, fake};
-    use super::*;
-
-    /// Opening a folder on another computer end to end, in memory: catalog,
-    /// certificate, tunnel and SSH; one connection serves every request, and
-    /// an offline computer or a refused tunnel says why.
-    #[test]
-    fn a_folder_on_another_computer_opens_through_the_cloud_tunnel() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
-        std::fs::write(root.join("note.md"), "hello").unwrap();
-        let cloud = fake(root.clone());
-        let hosts = Hosts::new(cloud.clone());
-        runtime().block_on(async {
-            let devices = hosts.catalog().await.unwrap();
-            assert_eq!(devices.len(), 1);
-            assert_eq!(
-                devices[0].folders[0].capabilities,
-                [
-                    Capability::Read,
-                    Capability::Write,
-                    Capability::Shell,
-                    Capability::Git
-                ]
-            );
-            assert!(devices[0].folders[0].writable());
-            // Git rides the files channel as named operations.
-            let status = hosts
-                .request(
-                    FOLDER,
-                    &Request::Git(super::super::git::GitRequest {
-                        op: "status".into(),
-                        ..Default::default()
-                    }),
-                )
-                .await
-                .unwrap();
-            assert_eq!(status["isRepo"], false);
-            let read = hosts
-                .request(
-                    FOLDER,
-                    &Request::Read {
-                        path: "note.md".into(),
-                    },
-                )
-                .await
-                .unwrap();
-            assert_eq!(read["content_base64"], "aGVsbG8=");
-            hosts
-                .request(
-                    FOLDER,
-                    &Request::Write {
-                        path: "new.md".into(),
-                        content_base64: "aGk=".into(),
-                        expected_revision: Some(None),
-                    },
-                )
-                .await
-                .unwrap();
-            assert_eq!(std::fs::read_to_string(root.join("new.md")).unwrap(), "hi");
-            assert_eq!(
-                *cloud.tunnels.lock().unwrap(),
-                [format!(
-                    "wss://api.puppyone.ai/api/v1/hosts/folders/{FOLDER}/tunnel"
-                )]
-            );
-            hosts.close(FOLDER);
-            *cloud.online.lock().unwrap() = false;
-            let offline = hosts
-                .request(
-                    FOLDER,
-                    &Request::List {
-                        path: String::new(),
-                    },
-                )
-                .await
-                .unwrap_err();
-            assert_eq!(offline.code, "device_offline");
-            *cloud.online.lock().unwrap() = true;
-            *cloud.refuse.lock().unwrap() = Some("device_busy");
-            let busy = hosts
-                .request(
-                    FOLDER,
-                    &Request::List {
-                        path: String::new(),
-                    },
-                )
-                .await
-                .unwrap_err();
-            assert_eq!((busy.code.as_str(), busy.status), ("device_busy", 503));
-            assert!(hosts.access("../etc").await.is_err());
-        });
-    }
-
-    /// A read survives a lost connection (it is asked again on a new one);
-    /// a write is sent exactly once. A definite denial ends a watch.
-    #[test]
-    fn a_read_survives_a_lost_connection_and_a_write_is_sent_once() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
-        std::fs::write(root.join("note.md"), "hello").unwrap();
-        let cloud = fake(root.clone());
-        let hosts = Hosts::new(cloud.clone());
-        runtime().block_on(async {
-            *cloud.lose.lock().unwrap() = 2;
-            let read = hosts
-                .request(
-                    FOLDER,
-                    &Request::Read {
-                        path: "note.md".into(),
-                    },
-                )
-                .await
-                .unwrap();
-            assert_eq!(read["content_base64"], "aGVsbG8=");
-            assert_eq!(cloud.tunnels.lock().unwrap().len(), 3);
-            hosts.close(FOLDER);
-            cloud.tunnels.lock().unwrap().clear();
-            *cloud.lose.lock().unwrap() = 1;
-            let lost = hosts
-                .request(
-                    FOLDER,
-                    &Request::Write {
-                        path: "new.md".into(),
-                        content_base64: "aGk=".into(),
-                        expected_revision: Some(None),
-                    },
-                )
-                .await
-                .unwrap_err();
-            assert_eq!(
-                (lost.code.as_str(), lost.status),
-                ("network_unavailable", 0)
-            );
-            assert_eq!(cloud.tunnels.lock().unwrap().len(), 1);
-            assert!(!root.join("new.md").exists());
-        });
-        // A denial ends the watch for good.
-        *cloud.refuse.lock().unwrap() = Some("folder_unavailable");
-        let events = Mutex::new(Vec::new());
-        runtime().block_on(hosts.watch(FOLDER, |event| {
-            events.lock().unwrap().push(event);
-            true
-        }));
-        let events = events.into_inner().unwrap();
-        assert!(
-            matches!(events.as_slice(), [FolderEvent::Unavailable(error)] if error.code == "folder_unavailable"),
-            "{events:?}"
-        );
-    }
-
-    /// A watch reports changes, and after the computer was out of reach it
-    /// asks for a rescan; an unshared folder ends it.
-    #[test]
-    fn a_remote_watch_reports_changes_and_rescans_after_an_outage() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
-        let cloud = fake(root.clone());
-        let hosts = Hosts::new(cloud.clone());
-        let (events, received) = std::sync::mpsc::channel();
-        let watcher = hosts.clone();
-        runtime().spawn(async move {
-            watcher
-                .watch(FOLDER, move |event| events.send(event).is_ok())
-                .await
-        });
-        // The host begins every watch with a rescan.
-        let first = received.recv_timeout(Duration::from_secs(10)).unwrap();
-        assert!(
-            matches!(first, FolderEvent::Change { reset: true, .. }),
-            "{first:?}"
-        );
-        std::fs::write(root.join("changed.md"), "x").unwrap();
-        // The change itself, or a rescan that covers it.
-        let changed = received.recv_timeout(Duration::from_secs(10)).unwrap();
-        assert!(
-            matches!(&changed, FolderEvent::Change { paths, reset } if *reset || paths.iter().any(|p| p == "changed.md")),
-            "{changed:?}"
-        );
-        hosts.close(FOLDER);
-        let mut seen = Vec::new();
-        while let Ok(event) = received.recv_timeout(Duration::from_secs(10)) {
-            let reset = event
-                == FolderEvent::Change {
-                    paths: vec![],
-                    reset: true,
-                };
-            seen.push(event);
-            if reset {
-                break;
-            }
-        }
-        assert!(
-            matches!(seen.first(), Some(FolderEvent::Offline(_))),
-            "{seen:?}"
-        );
-        assert!(
-            matches!(seen.last(), Some(FolderEvent::Change { reset: true, .. })),
-            "{seen:?}"
-        );
-    }
-
-    #[test]
-    fn idle_tunnels_are_evicted_after_inactivity_and_reopened_on_demand() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
-        let cloud = fake(root.clone());
-        let hosts = Hosts::new(cloud.clone());
-        runtime().block_on(async {
-            // Open a tunnel on demand, then drop our borrowed handle.
-            let access = hosts.access(FOLDER).await.unwrap();
-            assert_eq!(cloud.tunnels.lock().unwrap().len(), 1);
-            // While a caller still holds `access` (strong_count > 1), eviction keeps it open!
-            assert_eq!(hosts.evict_idle_tunnels(Duration::ZERO).await, 0);
-            drop(access);
-            // Once idle with no active borrows, eviction closes and releases the slot.
-            assert_eq!(hosts.evict_idle_tunnels(Duration::ZERO).await, 1);
-            // Subsequent access reopens cleanly on demand.
-            let _reopened = hosts.access(FOLDER).await.unwrap();
-            assert_eq!(cloud.tunnels.lock().unwrap().len(), 2);
-        });
-    }
-}
+#[path = "../../../../../tests/regression/hosts/integration/po_workspace/hosts/remote.rs"]
+mod integration_tests;
