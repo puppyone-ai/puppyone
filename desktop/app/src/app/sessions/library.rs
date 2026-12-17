@@ -5,7 +5,7 @@
 //! facts; it never decides where the session sits.
 //!
 //! Boundary note (desktop-only): machine ownership classification
-//! (`MachineId::{from_session_target, classify, classify_session}`) and
+//! (`ConnectionTarget::{from_session_target, classify, classify_session}`) and
 //! computer-identity / appearance resolution (`workspace::computer_identity`)
 //! live in `po-workspace`. The remainder of this file stays in `desktop/app`
 //! because `Card`, `Space`, `Place`, `CardPlacement`, multi-pane `Arrangement`
@@ -34,7 +34,7 @@ pub const CARD_SESSIONS: usize = MAX_PANES;
 
 /// The computer a session runs on (`This Mac`, `Personal Machine`,
 /// `<Team> Machine`, or `Other Machine`), shared directly with IDE View.
-pub type Machine = crate::workspace::machine::MachineId;
+pub type Machine = crate::workspace::machine::ConnectionTarget;
 
 /// A group of cards the user made and named inside a [`Machine`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -384,6 +384,41 @@ impl PartialEq for DefaultIdentities {
 /// `preferred` when no one uses it yet, else the next unused entry of
 /// `palette` after it; once every entry is used a new round starts.
 impl Library {
+    /// Upgrade legacy addresses only from the signed-in catalog. Keep the
+    /// original folder, thread, card, order and draft, including offline ones.
+    /// An absent or revoked registration has no mapping.
+    pub(super) fn upgrade_remote_address(&mut self, registration: &str, device: &str) -> bool {
+        if registration.eq_ignore_ascii_case(device) {
+            return false;
+        }
+        let mut changed = false;
+        let mut upgrade = |id: &mut String| {
+            if id.eq_ignore_ascii_case(registration) {
+                *id = device.to_owned();
+                changed = true;
+            }
+        };
+        for space in &mut self.spaces {
+            if let Machine::Remote(id) = &mut space.machine {
+                upgrade(id);
+            }
+        }
+        for card in &mut self.cards {
+            if let Machine::Remote(id) = &mut card.machine {
+                upgrade(id);
+            }
+            for session in &mut card.sessions {
+                if let Some(id) = &mut session.remote_device {
+                    upgrade(id);
+                }
+            }
+        }
+        for (id, _) in &mut self.dismissed_remote {
+            upgrade(id);
+        }
+        changed
+    }
+
     pub fn set_computer_identity(&mut self, key: String, identity: ComputerIdentity) {
         self.computer_identities
             .insert(key, computer_identity::normalize_identity(identity));

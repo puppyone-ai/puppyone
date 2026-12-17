@@ -10,7 +10,7 @@
 //!   right drawer.
 //! - Pure Rust with zero GPUI or I/O dependencies so state transitions are
 //!   deterministically unit-tested.
-use crate::workspace::machine::MachineId;
+use crate::workspace::machine::ConnectionTarget;
 use std::path::Path;
 #[cfg(test)]
 use std::path::PathBuf;
@@ -35,7 +35,7 @@ pub(in crate::app) enum ContextIntent {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::app) struct ActiveContext {
     generation: u64,
-    machine: MachineId,
+    machine: ConnectionTarget,
     workspace: Option<WorkspaceTarget>,
     card: Option<String>,
     intent: ContextIntent,
@@ -45,7 +45,7 @@ impl Default for ActiveContext {
     fn default() -> Self {
         Self {
             generation: 0,
-            machine: MachineId::Local,
+            machine: ConnectionTarget::Local,
             workspace: None,
             card: None,
             intent: ContextIntent::BrowseFiles,
@@ -54,11 +54,27 @@ impl Default for ActiveContext {
 }
 
 impl ActiveContext {
+    pub(super) fn upgrade_remote_address(&mut self, registration: &str, device: &str) -> bool {
+        if !self
+            .machine
+            .remote_id()
+            .is_some_and(|id| id.eq_ignore_ascii_case(registration))
+        {
+            return false;
+        }
+        self.machine = ConnectionTarget::remote(device);
+        if let Some(WorkspaceTarget::Remote { device_id, .. }) = &mut self.workspace {
+            *device_id = device.to_owned();
+        }
+        self.generation = self.generation.wrapping_add(1).max(1);
+        true
+    }
+
     pub fn generation(&self) -> u64 {
         self.generation
     }
 
-    pub fn machine(&self) -> &MachineId {
+    pub fn machine(&self) -> &ConnectionTarget {
         &self.machine
     }
 
@@ -108,7 +124,7 @@ impl ActiveContext {
     /// deliberately different from the local home directory.
     pub fn browse_remote_machine(&mut self, device: &str) {
         self.generation = self.generation.wrapping_add(1).max(1);
-        self.machine = MachineId::remote(device);
+        self.machine = ConnectionTarget::remote(device);
         self.workspace = None;
         self.card = None;
         self.intent = ContextIntent::BrowseFiles;

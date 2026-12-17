@@ -942,3 +942,29 @@ fn presence_refresh_does_not_delete_a_chat_started_on_this_client() {
     assert_eq!(library.remove_remote_threads("cnm", |_, _| true).len(), 1);
     assert!(library.card(&id).is_none());
 }
+
+#[test]
+fn upgrade_keeps_the_chat_and_path_and_never_redirects_another_device() {
+    let mut library = Library::default();
+    let machine = Machine::remote("old");
+    let space = library.add_space(machine.clone(), "notes".into());
+    let draft = Session::remote_draft("old", "folder");
+    let original = draft.id.clone();
+    library.cards.push(Card::of(machine, Some(space), draft));
+    library
+        .dismissed_remote
+        .push(("old".into(), "closed".into()));
+    library
+        .dismissed_remote
+        .push(("other".into(), "closed".into()));
+    assert!(library.upgrade_remote_address("OLD", "stable"));
+    assert!(!library.upgrade_remote_address("old", "stable"));
+    assert_eq!(library.spaces[0].machine, Machine::remote("stable"));
+    let card = &library.cards[0];
+    assert_eq!(card.machine, Machine::remote("stable"));
+    assert_eq!(card.sessions[0].id, original);
+    assert_eq!(card.sessions[0].remote_device.as_deref(), Some("stable"));
+    assert_eq!(card.sessions[0].remote_folder.as_deref(), Some("folder"));
+    assert_eq!(library.dismissed_remote[0].0, "stable");
+    assert_eq!(library.dismissed_remote[1].0, "other");
+}

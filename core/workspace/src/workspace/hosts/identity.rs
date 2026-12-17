@@ -73,7 +73,11 @@ struct Record {
     public_key: String,
     /// The keychain item holding its seed.
     key_item: String,
+    // Legacy wire address of the grant. Kept across key rotation only.
     device_id: Option<String>,
+    /// The profile bound to this registration, once acknowledged by Cloud.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bound_profile: Option<uuid::Uuid>,
     /// A deleted credential is not a fresh installation. Both the caller
     /// and the Host must wait for an explicit share before replacing it.
     #[serde(default)]
@@ -94,7 +98,8 @@ struct Successor {
     public_key: String,
     key_item: String,
 }
-/// A registered identity: whose, and which device.
+/// Grant-scoped wire credential. The historical deviceId field is the
+/// registration address for IPC, SSH and access control only.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Owner {
@@ -321,7 +326,7 @@ impl DeviceIdentity {
         explicit: bool,
         register: impl FnOnce(&str) -> Result<String, String>,
     ) -> Result<Owner, String> {
-        self.register_named(account, explicit, None, register)
+        self.register_named(account, explicit, None, None, |key, _| register(key))
     }
 
     pub(super) fn register_named(
@@ -329,7 +334,8 @@ impl DeviceIdentity {
         account: &str,
         explicit: bool,
         label: Option<(String, String)>,
-        register: impl FnOnce(&str) -> Result<String, String>,
+        profile: Option<uuid::Uuid>,
+        register: impl FnOnce(&str, Option<serde_json::Value>) -> Result<String, String>,
     ) -> Result<Owner, String> {
         let _serial = self.serial.lock().unwrap();
         if !uuid(account) {
@@ -386,6 +392,7 @@ impl DeviceIdentity {
                     public_key: STANDARD.encode(pair.public.0),
                     key_item: item,
                     device_id: None,
+                    bound_profile: None,
                     removed: false,
                     rejoined,
                     label: None,
@@ -395,18 +402,44 @@ impl DeviceIdentity {
                 records.len() - 1
             }
         };
-        if let Some(device) = records[index].device_id.clone().filter(|d| uuid(d)) {
+        let existing = records[index].device_id.clone().filter(|d| uuid(d));
+        if let (Some(bound), Some(current)) = (records[index].bound_profile, profile)
+            && bound != current
+        {
+            return Err("This registration belongs to another Host profile.".into());
+        }
+        if let Some(device) = existing.clone()
+            && (profile.is_none()
+                || records[index].bound_profile == profile
+                || records[index].pending.is_some())
+        {
             return Ok(Owner {
                 account_id: account.to_owned(),
                 device_id: device,
             });
         }
-        let device = register(&records[index].public_key)?;
+        let proof = match (profile, label.as_ref()) {
+            (Some(id), Some((name, platform))) => {
+                Some(self.identity_proof(&records[index], id, name, platform)?)
+            }
+            (None, _) => None,
+            _ => return Err("Missing Host registration details.".into()),
+        };
+        let device = register(&records[index].public_key, proof)?;
+        if existing
+            .as_ref()
+            .is_some_and(|old| !old.eq_ignore_ascii_case(&device))
+        {
+            return Err("Registration changed during identity binding.".into());
+        }
         if !uuid(&device) {
             return Err("Device registration returned an invalid ID.".into());
         }
         records[index].device_id = Some(device.to_lowercase());
-        records[index].label = label;
+        records[index].bound_profile = profile;
+        if existing.is_none() {
+            records[index].label = label;
+        }
         self.save(&records)?;
         Ok(Owner {
             account_id: account.to_owned(),
@@ -464,6 +497,7 @@ impl DeviceIdentity {
                     public_key: STANDARD.encode(pair.public.0),
                     key_item: item,
                     device_id: None,
+                    bound_profile: None,
                     removed: false,
                     rejoined: false,
                     label: None,
@@ -522,24 +556,71 @@ impl DeviceIdentity {
         self.read_key(&record.key_item, &record.public_key)
     }
 
-    fn read_key(&self, item: &str, public: &str) -> Result<PrivateKey, String> {
-        let mut stored = self
-            .keys
-            .get(item)?
-            .ok_or("This device's key is missing.")?;
+    fn stored_pair(&self, item: &str) -> Result<Option<Ed25519Keypair>, String> {
+        let Some(mut stored) = self.keys.get(item)? else {
+            return Ok(None);
+        };
         let seed = STANDARD.decode(&stored).map_err(|_| "Invalid device key.");
         stored.zeroize();
         let mut seed = seed?;
-        let bytes: [u8; 32] = seed
-            .as_slice()
-            .try_into()
-            .map_err(|_| "Invalid device key.")?;
+        let pair = seed.as_slice().try_into().map(Ed25519Keypair::from_seed);
         seed.zeroize();
-        let pair = Ed25519Keypair::from_seed(&bytes);
+        Ok(Some(pair.map_err(|_| "Invalid device key.")?))
+    }
+
+    fn read_key(&self, item: &str, public: &str) -> Result<PrivateKey, String> {
+        let pair = self
+            .stored_pair(item)?
+            .ok_or("This device's key is missing.")?;
         if STANDARD.encode(pair.public.0) != public {
             return Err("This device's key does not match its registration.".into());
         }
         Ok(PrivateKey::from(pair))
+    }
+
+    /// Serialized by the identity writer. This key only proves continuity
+    /// across grants. It cannot authenticate a connection or grant a folder.
+    fn identity_proof(
+        &self,
+        record: &Record,
+        profile: uuid::Uuid,
+        name: &str,
+        platform: &str,
+    ) -> Result<serde_json::Value, String> {
+        let account = &record.account_id;
+        let item = format!("{}|{account}|profile|{profile}", self.deployment);
+        let continuity = match self.stored_pair(&item)? {
+            Some(pair) => PrivateKey::from(pair),
+            None => {
+                let key = new_key();
+                let KeypairData::Ed25519(pair) = key.key_data() else {
+                    return Err("Invalid key.".into());
+                };
+                let mut seed = STANDARD.encode(pair.private.to_bytes());
+                let stored = self.keys.put(&item, seed.as_bytes());
+                seed.zeroize();
+                stored?;
+                key
+            }
+        };
+        let KeypairData::Ed25519(pair) = continuity.key_data() else {
+            return Err("Invalid key.".into());
+        };
+        let identity_key = STANDARD.encode(pair.public.0);
+        let current = self.read_key(&record.key_item, &record.public_key)?;
+        let timestamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| "Check this computer's clock.")?
+            .as_secs();
+        let message = format!(
+            "puppyone-device-id-v1\n{account}\n{profile}\n{}\n{identity_key}\n{platform}\n{timestamp}\n{name}",
+            record.public_key
+        );
+        Ok(serde_json::json!({
+            "device_id": profile, "identity_key":identity_key, "timestamp": timestamp,
+            "signature": Self::signature(&current, &message)?,
+            "identity_signature":Self::signature(&continuity, &message)?,
+        }))
     }
     /// `signForDevice`: the device key's raw Ed25519 signature, base64.
     pub fn sign(&self, owner: &Owner, payload: &str) -> Result<String, String> {

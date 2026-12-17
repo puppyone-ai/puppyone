@@ -20,6 +20,11 @@ use core::prelude::v1::test;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+const REGISTRATIONS: [&str; 3] = [
+    "dddd0000-0000-4111-8111-000000000001",
+    "dddd0000-0000-4111-8111-000000000002",
+    "dddd0000-0000-4111-8111-000000000003",
+];
 const DEVICES: [&str; 3] = [
     "aaaa0000-0000-4111-8111-000000000001",
     "aaaa0000-0000-4111-8111-000000000002",
@@ -138,7 +143,7 @@ impl Cloud for Account {
         Ok(self.catalog.clone())
     }
     fn certificate(&self, device: &str, key: &str) -> Result<Value, HostError> {
-        let i = DEVICES.iter().position(|id| *id == device).unwrap();
+        let i = REGISTRATIONS.iter().position(|id| *id == device).unwrap();
         self.computers[i].certificate(device, key)
     }
     fn revoke(&self, _: &str) -> Result<Value, HostError> {
@@ -193,9 +198,13 @@ fn account(root: &std::path::Path) -> Arc<Account> {
         } else {
             ("Office PC", "windows")
         };
-        devices.push(json!({"id":DEVICES[i],"name":name,"platform":platform,"online":true,"state":"active","folders":folders}));
+        devices.push(json!({"id":REGISTRATIONS[i],"registration_id":REGISTRATIONS[i],"device_id":DEVICES[i],"name":name,"platform":platform,"online":true,"state":"active","folders":folders}));
         endpoints.push(computer.clone());
-        computers.push(fake_computer(DEVICES[i], computer.clone(), Some(computer)));
+        computers.push(fake_computer(
+            REGISTRATIONS[i],
+            computer.clone(),
+            Some(computer),
+        ));
     }
     Arc::new(Account {
         catalog: json!({"devices":devices}),
@@ -260,7 +269,7 @@ fn check(here: usize, discovery: bool, cx: &mut TestAppContext) {
     cx.update(|_, cx| {
         crate::features::hosts::global(cx).update(cx, |c, cx| {
             c.install(hosts.clone(), parse_catalog(&fleet.catalog).unwrap(), cx);
-            c.install_fixture(&fleet.catalog, DEVICES[here], cx);
+            c.install_fixture(&fleet.catalog, REGISTRATIONS[here], cx);
         })
     });
     cx.run_until_parked();
@@ -318,7 +327,7 @@ fn check(here: usize, discovery: bool, cx: &mut TestAppContext) {
         let update = |cx: &mut VisualTestContext, data: &Value| {
             cx.update(|_, cx| {
                 crate::features::hosts::global(cx).update(cx, |c, cx| {
-                    c.install_fixture(data, DEVICES[here], cx);
+                    c.install_fixture(data, REGISTRATIONS[here], cx);
                     cx.notify();
                 });
             });
@@ -364,7 +373,7 @@ fn check(here: usize, discovery: bool, cx: &mut TestAppContext) {
         no_paths["devices"][1]["platform"] = json!("darwin");
         no_paths["devices"][2]["managed_by"] = json!("cloud");
         let mut duplicate = no_paths["devices"][1].clone();
-        duplicate["id"] = json!(DEVICES[1].to_uppercase());
+        duplicate["id"] = json!(REGISTRATIONS[1].to_uppercase());
         no_paths["devices"].as_array_mut().unwrap().push(duplicate);
         update(cx, &no_paths);
         assert!(cx.debug_bounds(TILE[2]).is_none(), "cloud alias");
@@ -456,7 +465,10 @@ fn check(here: usize, discovery: bool, cx: &mut TestAppContext) {
         update(cx, &no_paths);
         empty(cx, "hosts.paths.shareHere");
         let mut removed = no_paths;
-        removed["devices"].as_array_mut().unwrap().retain(|d| d["id"] == DEVICES[0]);
+        removed["devices"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|d| d["device_id"] == DEVICES[0]);
         update(cx, &removed);
         assert!(cx.debug_bounds(TILE[1]).is_none());
         view.read_with(cx, |s, cx| assert!(s.active_context(cx).machine().is_local()));
@@ -738,7 +750,7 @@ fn check(here: usize, discovery: bool, cx: &mut TestAppContext) {
                 .remove(0);
             cx.update(|_, cx| {
                 crate::features::hosts::global(cx).update(cx, |c, cx| {
-                    c.install_fixture(&reduced, DEVICES[here], cx);
+                    c.install_fixture(&reduced, REGISTRATIONS[here], cx);
                     cx.notify();
                 });
             });

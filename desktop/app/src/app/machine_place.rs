@@ -139,17 +139,17 @@ pub(super) struct PlaceMenu {
     pub link: Option<(Notice, bool)>,
 }
 impl PlaceMenu {
-    /// Unified cross-view [`MachineId`](crate::workspace::machine::MachineId)
+    /// Unified cross-view [`ConnectionTarget`](crate::workspace::machine::ConnectionTarget)
     /// for this workspace location (shared between IDE View and ADE View).
     #[allow(dead_code)] // Not wired up yet (or only used by tests).
-    pub fn machine_id(&self) -> crate::workspace::machine::MachineId {
+    pub fn connection_target(&self) -> crate::workspace::machine::ConnectionTarget {
         match self.place {
-            Place::Local => crate::workspace::machine::MachineId::Local,
+            Place::Local => crate::workspace::machine::ConnectionTarget::Local,
             Place::Cloud => {
                 if let Some(machine) = &self.space {
-                    machine.machine_id()
+                    machine.connection_target()
                 } else {
-                    crate::workspace::machine::MachineId::cloud(
+                    crate::workspace::machine::ConnectionTarget::cloud(
                         self.address
                             .as_ref()
                             .map(|a| a.full.clone())
@@ -157,7 +157,7 @@ impl PlaceMenu {
                     )
                 }
             }
-            Place::Computer => crate::workspace::machine::MachineId::remote(
+            Place::Computer => crate::workspace::machine::ConnectionTarget::remote(
                 self.label
                     .clone()
                     .or_else(|| self.address.as_ref().map(|a| a.full.clone()))

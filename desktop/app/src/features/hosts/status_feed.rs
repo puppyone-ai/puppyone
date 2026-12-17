@@ -73,10 +73,14 @@ pub fn global(cx: &mut App) -> Entity<HostStatusFeed> {
                 .filter(|id| catalog.registry().excludes_status(id))
                 .cloned()
                 .collect();
-            if !hidden.is_empty() {
-                for id in hidden {
-                    feed.store.remove_device(&id);
-                }
+            let mut changed = false;
+            for id in hidden {
+                changed |= feed.store.remove_device(&id);
+            }
+            for peer in catalog.others() {
+                changed |= feed.store.bind_registration(peer.registration(), &peer.id);
+            }
+            if changed {
                 cx.notify();
             }
         })
@@ -312,13 +316,16 @@ impl HostStatusFeed {
             FeedMessage::Reconciled { epoch, devices } if epoch == self.epoch => {
                 self.apply_reconcile(devices, cx);
             }
-            FeedMessage::StreamEvent { epoch, event } if epoch == self.epoch => {
+            FeedMessage::StreamEvent { epoch, mut event } if epoch == self.epoch => {
                 let (HostStatusStreamEvent::Device { device_id, .. }
-                | HostStatusStreamEvent::Status { device_id, .. }) = &event;
+                | HostStatusStreamEvent::Status { device_id, .. }) = &mut event;
                 if self.local.contains(device_id)
                     || super::read(cx).is_some_and(|c| c.registry().excludes_status(device_id))
                 {
                     return;
+                }
+                if let Some(peer) = super::read(cx).and_then(|c| c.other_device(device_id)) {
+                    device_id.clone_from(&peer.id);
                 }
                 let device_changed = matches!(&event, HostStatusStreamEvent::Device { .. });
                 let notes = self.store.apply_stream_event(None, event);
@@ -339,6 +346,11 @@ impl HostStatusFeed {
             !self.local.contains(&d.id)
                 && !catalog.is_some_and(|c| c.registry().excludes_status(&d.id))
         });
+        for d in &mut devices {
+            if let Some(peer) = catalog.and_then(|c| c.other_device(&d.id)) {
+                d.id.clone_from(&peer.id);
+            }
+        }
         let notes = self.store.apply_reconcile(None, devices);
         Self::dispatch_notifications(&notes);
         self.refresh_catalog(false, cx);

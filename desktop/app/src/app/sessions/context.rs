@@ -12,6 +12,20 @@ pub(super) struct WorkspaceStore {
 }
 
 impl WorkspaceStore {
+    pub(super) fn upgrade_remote_address(&mut self, registration: &str, device: &str) -> bool {
+        if let Some(WorkspaceTarget::Remote { folder_id, .. }) =
+            self.last.remove(&Machine::remote(registration))
+        {
+            self.last
+                .entry(Machine::remote(device))
+                .or_insert(WorkspaceTarget::Remote {
+                    device_id: device.to_owned(),
+                    folder_id,
+                });
+        }
+        self.active.upgrade_remote_address(registration, device)
+    }
+
     fn remember(&mut self, target: &WorkspaceTarget) {
         self.last.insert(target.machine(), target.clone());
     }

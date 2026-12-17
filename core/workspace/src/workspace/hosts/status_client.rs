@@ -148,31 +148,47 @@ pub fn caller_headers_for_account(
             .map_err(|_| AuthError::Unavailable);
     }
     let refused: std::cell::RefCell<Option<AuthError>> = std::cell::RefCell::new(None);
-    let owner = identity.register_for(&binding.user, false, |public_key| {
-        let name = crate::platform::environment::hostname();
-        let request = ApiRequest {
-            idempotency_key: None,
-            method: reqwest::Method::POST,
-            path: "/hosts/devices".into(),
-            query: vec![],
-            body: Some(json!({
-                "public_key": public_key,
-                "name": if name.trim().is_empty() { "PuppyOne".to_owned() } else { name },
-                "platform": super::service::platform(),
-            })),
-        };
-        let body = broker
-            .request_scoped(binding, &request, cancel)
-            .map_err(|e| {
-                let text = format!("{e:?}");
-                *refused.borrow_mut() = Some(e);
-                text
-            })?;
-        body["device_id"]
-            .as_str()
-            .map(str::to_owned)
-            .ok_or_else(|| "missing device_id".to_owned())
-    });
+    let name = crate::platform::environment::hostname();
+    let name = if name.trim().is_empty() {
+        "PuppyOne".to_owned()
+    } else {
+        name.chars().take(120).collect()
+    };
+    let platform = super::service::platform();
+    let profile =
+        crate::platform::paths::local_machine_id(&crate::platform::paths::host_data_dir())
+            .map_err(|_| AuthError::Unavailable)?;
+    let owner = identity.register_named(
+        &binding.user,
+        false,
+        Some((name.clone(), platform.to_owned())),
+        Some(profile),
+        |public_key, proof| {
+            let request = ApiRequest {
+                idempotency_key: None,
+                method: reqwest::Method::POST,
+                path: "/hosts/devices".into(),
+                query: vec![],
+                body: Some(json!({
+                    "public_key": public_key, "name":name, "platform": platform, "identity":proof,
+                })),
+            };
+            let body = broker
+                .request_scoped(binding, &request, cancel)
+                .map_err(|e| {
+                    let text = format!("{e:?}");
+                    *refused.borrow_mut() = Some(e);
+                    text
+                })?;
+            if body["device_id"] != json!(profile) {
+                return Err("Unexpected Host identity.".into());
+            }
+            body["registration_id"]
+                .as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| "missing registration_id".to_owned())
+        },
+    );
     let owner: Owner = match owner {
         Ok(owner) => owner,
         Err(_) => {
@@ -899,6 +915,42 @@ impl RemoteStatusStore {
     pub fn mark_seen(&mut self, device_id: &str, session_id: &str) {
         self.unread
             .remove(&(device_id.to_lowercase(), session_id.to_owned()));
+    }
+
+    /// The first status snapshot may precede discovery. Transfer only the
+    /// current registration, never merge inventories from two grants.
+    pub fn bind_registration(&mut self, registration: &str, device: &str) -> bool {
+        if registration == device {
+            return false;
+        }
+        let Some(mut entry) = self.devices.remove(registration) else {
+            return false;
+        };
+        entry.device_id = device.to_owned();
+        self.devices.entry(device.to_owned()).or_insert(entry);
+        if self.muted_devices.remove(registration) {
+            self.muted_devices.insert(device.to_owned());
+        }
+        if let Some((id, _)) = &mut self.active_session
+            && id == registration
+        {
+            *id = device.to_owned();
+        }
+        self.unread = self
+            .unread
+            .drain()
+            .map(|(id, session)| {
+                (
+                    if id == registration {
+                        device.to_owned()
+                    } else {
+                        id
+                    },
+                    session,
+                )
+            })
+            .collect();
+        true
     }
 
     /// Late local identity discovery must also remove any early snapshot.

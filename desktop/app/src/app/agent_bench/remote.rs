@@ -44,7 +44,8 @@ pub(super) struct RemoteDraft {
 
 impl RemoteDraft {
     fn current(&self, cx: &App) -> bool {
-        let Some((device, folder)) = MachineId::remote_target_from_tab_root(&self.key.root) else {
+        let Some((device, folder)) = ConnectionTarget::remote_target_from_tab_root(&self.key.root)
+        else {
             return false;
         };
         let Some(catalog) = crate::features::hosts::current(cx) else {
@@ -169,7 +170,7 @@ impl AgentBenchLauncher {
     pub(super) fn is_remote_slot(&self, slot: LauncherSlot, root: Option<&Path>) -> bool {
         self.remote_draft(slot).is_some()
             || root
-                .and_then(MachineId::remote_target_from_tab_root)
+                .and_then(ConnectionTarget::remote_target_from_tab_root)
                 .is_some()
     }
 
@@ -178,7 +179,7 @@ impl AgentBenchLauncher {
             authority: crate::app::cloud_authority::account_key(cx)?,
             root: root.to_owned(),
         };
-        let (device, folder) = MachineId::remote_target_from_tab_root(root)?;
+        let (device, folder) = ConnectionTarget::remote_target_from_tab_root(root)?;
         let (hosts, name, prompt) = Self::remote_host(device, folder, cx).ok()?;
         let port = Arc::new(HostClient::remote_ssh(
             hosts.clone(),
@@ -276,7 +277,7 @@ impl AgentBenchLauncher {
             return;
         }
         let root = draft.key.root.clone();
-        let Some((device, folder)) = MachineId::remote_target_from_tab_root(&root) else {
+        let Some((device, folder)) = ConnectionTarget::remote_target_from_tab_root(&root) else {
             return;
         };
         let Ok((hosts, host, _)) = Self::remote_host(device, folder, cx) else {

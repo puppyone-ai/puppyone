@@ -671,7 +671,8 @@ impl HostService {
             "appVersion": self.app_version,
             "screenMode": screen_mode,
             "screenViewing": services.as_ref().is_some_and(|s|s.connector.viewing()),
-            "machineId": self.machine_id,
+            "machineId": self.machine_id, // legacy IPC
+            "stableDeviceId": self.machine_id, "registrationId": device,
             "instanceId": self.instance_id,
             "reconnectAccount": recovery.as_ref().map(|r| &r.account),
             "state": state.as_str(), "deviceId": device, "activeRequests": 0, "watching": 0,
@@ -727,20 +728,46 @@ impl HostService {
         if expected.is_some_and(|s| s != &session) {
             return Err("The sign-in changed.".into());
         }
+        if self.authority == super::access::AgentAuthority::PersonalOwner
+            && self.machine_id.is_none()
+        {
+            return Err("Cannot read the local DeviceId.".to_owned());
+        }
         let name: String = name.chars().take(120).collect();
-        let request = |body| {
+        let request = |body: Value| {
+            let binding = body.get("identity").is_some();
             let reply = person.register_device(&session, body)?;
+            if binding && reply.get("registration_id").is_none() {
+                return Err("Cloud did not confirm the DeviceId.".to_owned());
+            }
+            if let Some(registration) = reply.get("registration_id") {
+                if reply["device_id"] != json!(self.machine_id) {
+                    return Err("Cloud returned a different DeviceId.".to_owned());
+                }
+                return registration
+                    .as_str()
+                    .map(str::to_owned)
+                    .ok_or_else(|| "Invalid Host registration.".to_owned());
+            }
             reply["device_id"]
                 .as_str()
                 .map(str::to_owned)
                 .ok_or_else(|| "Device registration returned an invalid ID.".to_owned())
         };
         let label = Some((name.clone(), platform.to_owned()));
-        let owner = services
-            .identity
-            .register_named(&session.user_id, explicit, label, |key| {
-                request(json!({"public_key":key, "name":name, "platform":platform}))
-            })?;
+        let owner = services.identity.register_named(
+            &session.user_id,
+            explicit,
+            label,
+            self.machine_id,
+            |key, proof| {
+                let mut payload = json!({"public_key":key, "name":name, "platform":platform});
+                if let Some(proof) = proof {
+                    payload["identity"] = proof;
+                }
+                request(payload)
+            },
+        )?;
         // A failed metadata refresh must not break existing machines on an
         // older Cloud. A pending key change, however, must finish first.
         if services

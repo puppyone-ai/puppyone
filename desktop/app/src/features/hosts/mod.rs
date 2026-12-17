@@ -182,7 +182,7 @@ pub fn refresh_catalog(enabled: bool, retry: bool, cx: &mut App) {
         let mut local = local;
         if c.reauth {
             local = LocalMachine {
-                machine_id: local.machine_id,
+                device_id: local.device_id,
                 ..Default::default()
             };
         }
@@ -343,9 +343,11 @@ impl HostCatalog {
                     Ok(devices) => {
                         if let Some(hosts) = &s.hosts {
                             for old in s.registry.peers() {
-                                let current = devices
-                                    .iter()
-                                    .find(|d| d.id == old.id && s.registry.is_peer(d));
+                                let current = devices.iter().find(|d| {
+                                    d.id == old.id
+                                        && d.registration() == old.registration()
+                                        && s.registry.is_peer(d)
+                                });
                                 for folder in old.shared_paths() {
                                     if current.and_then(|d| d.resolve_folder(Some(&folder.id), Capability::Read))
                                         .is_none_or(|now| now.capabilities != folder.capabilities)
@@ -356,6 +358,14 @@ impl HostCatalog {
                             }
                         }
                         s.registry.replace_devices(devices);
+                        for peer in s.registry.peers() {
+                            if peer.id != peer.registration()
+                                && s.visibility.hidden(peer.registration())
+                                && s.visibility.set(&peer.id, true).is_ok()
+                            {
+                                let _ = s.visibility.set(peer.registration(), false);
+                            }
+                        }
                         s.error = false;
                         s.reconcile_pause(cx);
                     }
@@ -403,12 +413,12 @@ impl HostCatalog {
         };
         let paused = status.paused;
         if self.authority.as_ref() != Some(&authority)
-            || link.local_machine(Some(&binding)).current.as_ref() != Some(&device.id)
+            || link.local_machine(Some(&binding)).current.as_deref() != Some(device.registration())
             || device.inbound_paused != Some(!paused)
         {
             return;
         }
-        let target = device.id.clone();
+        let target = device.registration().to_owned();
         self.reporting_pause = true;
         let task = cx.background_executor().spawn(async move {
             BrokerCloud {
@@ -521,7 +531,11 @@ impl HostCatalog {
         self.revocation_scope(device, cx).is_some()
     }
 
-    pub fn revocation_scope(&self, device: &str, cx: &App) -> Option<(String, uuid::Uuid, String)> {
+    pub fn revocation_scope(
+        &self,
+        device: &str,
+        cx: &App,
+    ) -> Option<(String, uuid::Uuid, String, String)> {
         if !self.loaded() || self.error || self.other_device(device)?.managed_by.is_some() {
             return None;
         }
@@ -532,8 +546,9 @@ impl HostCatalog {
         }
         Some((
             authority,
-            self.registry.local().machine_id?,
-            self.this_registration()?.id.clone(),
+            self.registry.local().device_id?,
+            self.this_registration()?.registration().to_owned(),
+            self.other_device(device)?.registration().to_owned(),
         ))
     }
 
@@ -551,7 +566,12 @@ impl HostCatalog {
         self.action_error = None;
         cx.notify();
         let scope = hosts.clone();
-        let target = device.clone();
+        let Some(peer) = self.other_device(&device) else {
+            return;
+        };
+        let device = peer.id.clone();
+        let registration = peer.registration().to_owned();
+        let target = registration.clone();
         let task = cx
             .background_executor()
             .spawn(async move { runtime().block_on(hosts.revoke(&target)) });
@@ -568,7 +588,10 @@ impl HostCatalog {
                         // if the next read fails, an old row cannot return.
                         s.epoch += 1;
                         s.reading = false;
-                        if let Some(removed) = s.registry.remove_device(&device) {
+                        if s.other_device(&device)
+                            .is_some_and(|d| d.registration() == registration)
+                            && let Some(removed) = s.registry.remove_device(&device)
+                        {
                             for folder in removed.folders {
                                 scope.close(&folder.id);
                             }
@@ -674,8 +697,8 @@ impl HostCatalog {
 
     /// Remote paths belong to the peer, never to the local filesystem.
     pub fn path_hint(&self, device: &str, folder: &str) -> Option<String> {
-        let (_, grant) = self.resolve(device, Some(folder), Capability::Read)?;
-        self.hosts.as_ref()?.display_path(device, &grant.id)
+        let (peer, grant) = self.resolve(device, Some(folder), Capability::Read)?;
+        self.hosts.as_ref()?.display_path(&peer.id, &grant.id)
     }
 
     /// A more recent disconnect from the status feed vetoes a stale catalog.

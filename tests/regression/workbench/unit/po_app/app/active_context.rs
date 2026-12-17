@@ -8,7 +8,7 @@ fn rapid_machine_switches_fence_stale_generations_and_keep_latest_intent() {
         "card-local".into(),
         WorkspaceTarget::Local(PathBuf::from("/tmp/proj")),
     );
-    assert_eq!(ctx.machine(), &MachineId::Local);
+    assert_eq!(ctx.machine(), &ConnectionTarget::Local);
     assert_eq!(ctx.intent(), &ContextIntent::ShowCard("card-local".into()));
     assert!(ctx.matches_local(Path::new("/tmp/proj")));
     assert!(!ctx.matches_cloud("cloud-a"));
@@ -38,7 +38,7 @@ fn rapid_machine_switches_fence_stale_generations_and_keep_latest_intent() {
         },
     );
     assert!(g4 > g3);
-    assert_eq!(ctx.machine(), &MachineId::remote("dev-a"));
+    assert_eq!(ctx.machine(), &ConnectionTarget::remote("dev-a"));
     assert!(ctx.matches_remote("dev-a", "folder-a"));
     assert!(!ctx.matches_cloud("cloud-b"));
 }
