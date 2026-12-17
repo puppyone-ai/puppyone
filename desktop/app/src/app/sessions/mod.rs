@@ -241,13 +241,34 @@ impl Sessions {
         }
     }
 
+    fn forget_remote_threads(&mut self, revoked: impl Fn(&str) -> bool) -> bool {
+        let devices: HashSet<_> = self
+            .library
+            .cards
+            .iter()
+            .filter_map(|c| match &c.machine {
+                Machine::Remote(id) if revoked(id) => Some(id.clone()),
+                _ => None,
+            })
+            .collect();
+        let mut changed = false;
+        for id in devices {
+            for sid in self.library.remove_remote_threads(&id, |_, _| true) {
+                self.unread.remove(&sid);
+                self.recent.retain(|r| r != &sid);
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// Reconciles remote computers' P3 coarse session statuses into `Library`
     /// under `Machine::Remote(device_id)` without ever stealing focus.
     fn on_remote_status_feed_changed(&mut self, cx: &mut Context<Self>) {
         let Some(feed) = crate::features::hosts::read_status_feed(cx) else {
             return;
         };
-        let store = feed.store().clone();
+        let store = feed.store();
         let mut next_states = HashMap::new();
         let mut next_unread = HashSet::new();
         let mut changed = false;
@@ -266,35 +287,23 @@ impl Sessions {
                     next_unread.insert(key);
                 }
             }
-            let (dev_changed, removed_ids) = self
-                .library
-                .reconcile_remote_host_sessions(dev_id, &entries);
+            let (dev_changed, removed_ids) =
+                self.library
+                    .reconcile_remote_host_sessions(dev_id, &entries, |id| {
+                        !dev.inventory_loaded || self.live.contains_key(id)
+                    });
             changed |= dev_changed;
             for sid in removed_ids {
                 self.unread.remove(&sid);
                 self.recent.retain(|r| r != &sid);
             }
         }
-        // Prune sleeping cards for devices no longer in the active feed (revoked/signed out).
-        let stale_devices: Vec<String> = self
-            .library
-            .cards
-            .iter()
-            .filter_map(|c| match &c.machine {
-                Machine::Remote(d) if !active_devices.contains(&d.to_lowercase()) => {
-                    Some(d.clone())
-                }
-                _ => None,
-            })
-            .collect();
-        for dev_id in stale_devices {
-            let (dev_changed, removed_ids) =
-                self.library.reconcile_remote_host_sessions(&dev_id, &[]);
-            changed |= dev_changed;
-            for sid in removed_ids {
-                self.unread.remove(&sid);
-                self.recent.retain(|r| r != &sid);
-            }
+        // A focus change, reconnect or partially loaded feed can have no devices.
+        // Only the authorized machine catalog can confirm a device was removed.
+        if let Some(catalog) = crate::features::hosts::current(cx).filter(|c| !c.error()) {
+            changed |= self.forget_remote_threads(|id| {
+                !active_devices.contains(&id.to_lowercase()) && catalog.other_device(id).is_none()
+            });
         }
         let states_changed = self.remote_states != next_states || self.remote_unread != next_unread;
         self.remote_states = next_states;

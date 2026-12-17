@@ -697,6 +697,7 @@ impl HostService {
                 .into_iter()
                 .map(|r| {
                     json!({"folderId": r.folder_id, "name": r.name, "writable": r.writable,
+                        "personalHome": services.as_ref().is_some_and(|s| s.registry.verified_home(&r)),
                         "rootPath": r.root_path, "execution": r.execution})
                 })
                 .collect();

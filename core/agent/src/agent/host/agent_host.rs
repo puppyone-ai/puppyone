@@ -358,16 +358,15 @@ impl AgentHostHandle {
     /// Snapshots all non-draft live sessions across all windows in this process.
     pub fn snapshot_session_statuses(
         &self,
-    ) -> impl std::future::Future<Output = Vec<SessionStatusObservation>> + Send + 'static {
+    ) -> impl std::future::Future<Output = Option<Vec<SessionStatusObservation>>> + Send + 'static
+    {
         let (reply, done) = oneshot::channel();
         let sent = self
             .commands
             .send(Command::SnapshotSessionStatuses { reply });
         async move {
-            if sent.is_err() {
-                return Vec::new();
-            }
-            done.await.unwrap_or_default()
+            sent.ok()?;
+            done.await.ok()
         }
     }
 

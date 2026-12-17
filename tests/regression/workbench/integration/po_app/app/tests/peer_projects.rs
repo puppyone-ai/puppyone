@@ -558,6 +558,49 @@ fn check(here: usize, discovery: bool, cx: &mut TestAppContext) {
             assert_eq!(turns[0].mode_id.as_deref(), Some("review"));
         }
         assert!(fleet.endpoints[here].turns.lock().unwrap().is_empty());
+        // Screen and Files share one chat. A focus notification with no
+        // status inventory must not evict the card or change the active path.
+        if here == 0 && i == 1 {
+            settle_cloud(&view, cx, "remote chat retained", &|s, cx| {
+                let sessions = s.agent.sessions.read(cx);
+                sessions
+                    .shown()
+                    .and_then(|id| sessions.library().card(id))
+                    .is_some_and(|card| {
+                        sessions.listed(card)
+                            && card.sessions[0].thread_id() == Some("same-session")
+                    })
+            });
+            let card_id = view.read_with(cx, |s, cx| {
+                s.agent.sessions.read(cx).shown().unwrap().to_owned()
+            });
+            view.update_in(cx, |s, _, cx| {
+                s.sidebar.update(cx, |sb, cx| sb.open_files(cx));
+            });
+            cx.run_until_parked();
+            draw(cx);
+            for (tab, screen) in [
+                ("inspector-tab-screen", true),
+                ("inspector-tab-files", false),
+            ] {
+                click(cx, tab);
+                cx.update(|_, cx| {
+                    crate::features::hosts::host_status_feed(cx).update(cx, |feed, cx| {
+                        feed.mark_seen(device, "same-session", cx);
+                    });
+                });
+                cx.run_until_parked();
+                draw(cx);
+                view.read_with(cx, |s, cx| {
+                    assert_eq!(s.sidebar.read(cx).viewing_screen(cx), screen);
+                    assert!(s.active_context(cx).matches_remote(device, folder));
+                    let sessions = s.agent.sessions.read(cx);
+                    assert!(sessions.chat_visible(cx));
+                    assert_eq!(sessions.shown(), Some(card_id.as_str()));
+                    assert!(sessions.listed(sessions.library().card(&card_id).unwrap()));
+                });
+            }
+        }
         // The sidebar action must reopen the launcher for this path and
         // remember its selection without sending a second message.
         command(&view, cx, Command::NewThread);

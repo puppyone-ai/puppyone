@@ -388,6 +388,7 @@ fn signed_personal_home_serves_owner_files_and_agent_without_restoring_a_removed
     host.set_paused(false).unwrap();
     let status = host.call("ensurePresence", &params).unwrap();
     assert_eq!(status["active"]["deviceId"], DEVICE);
+    assert_eq!(status["folders"][0]["personalHome"], true);
     let id = status["folders"][0]["folderId"].as_str().unwrap();
     assert_eq!(
         host.call("ensurePresence", &params).unwrap()["folders"],
