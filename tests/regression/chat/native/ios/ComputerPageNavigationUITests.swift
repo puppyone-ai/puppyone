@@ -1,9 +1,7 @@
 import XCTest
 
 /// Home, then a computer: its chats, files and screen as icon tabs at the bottom with one box above them that does
-/// what the tab is for (a new chat, search, a word to the Agent on the screen). Back, or a swipe in from the left
-/// edge, goes Home; the other computers show above the page when you pull it down or tap the name in the bar, and
-/// switching keeps the page one step from Home.
+/// what the tab is for. Pull to refresh, tap the title to switch computers. Back goes up a folder before Home.
 @MainActor
 final class ComputerPageNavigationUITests: XCTestCase {
     private var app: XCUIApplication!
@@ -19,6 +17,7 @@ final class ComputerPageNavigationUITests: XCTestCase {
         app.launchArguments = ["-PuppyOneSampleData"]
         app.launchEnvironment["PuppyOneCreateFails"] = reason ?? ""
         app.launchEnvironment["PUPPYONE_HOLD_SAMPLE_WORK"] = "1"
+        if name.contains("testPullRefresh") { app.launchEnvironment["PUPPYONE_SAMPLE_FILE_UPDATES"] = "1" }
         app.launch()
         // iOS sometimes starts the app ahead of time (prewarming), without the launch arguments, so it opens
         // on Sign In instead of the sample computers; launch it again.
@@ -133,14 +132,48 @@ final class ComputerPageNavigationUITests: XCTestCase {
         XCTAssertTrue(home.waitForExistence(timeout: 5), "Back after switching did not go Home")
     }
 
-    func testPullingThePageDownShowsTheOtherComputers() {
+    func testPullRefreshNeverTogglesTheComputerSwitcher() {
         openComputer("todo", named: "To-Do-List")
-        drag(from: CGVector(dx: 0.5, dy: 0.32), to: CGVector(dx: 0.5, dy: 0.85), slow: true)
-        XCTAssertTrue(app.buttons["switch-bondi"].waitForExistence(timeout: 3), "Pulling down did not show the other computers")
-        XCTAssertFalse(home.exists, "Pulling down left the page")
-        attach("pulled")
-        app.buttons["switch-bondi"].tap()
-        XCTAssertTrue(app.navigationBars["Bondi"].waitForExistence(timeout: 5), "Did not switch to Bondi")
+        let other = app.buttons["switch-bondi"]
+        let incoming = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Incoming-"))
+        for tab in ["Chats", "Files", "Screen"] {
+            let button = app.buttons["tab-\(tab)"]
+            if !button.isSelected { button.tap() }
+            if tab == "Files" { XCTAssertTrue(app.buttons["Archived"].waitForExistence(timeout: 4)) }
+            let before = incoming.count
+            drag(from: CGVector(dx: 0.5, dy: 0.32), to: CGVector(dx: 0.5, dy: 0.8), slow: true)
+            XCTAssertTrue(button.isSelected)
+            XCTAssertFalse(other.exists, "Pulling down on \(tab) opened the switcher")
+            if tab == "Files" { XCTAssertEqual(incoming.count, before + 1, "Did not refresh the current folder exactly once") }
+        }
+        app.buttons["computer-switch"].tap()
+        XCTAssertTrue(other.waitForExistence(timeout: 3))
+        drag(from: CGVector(dx: 0.5, dy: 0.32), to: CGVector(dx: 0.5, dy: 0.8), slow: true)
+        XCTAssertTrue(other.exists, "Pulling down closed the switcher")
+        app.buttons["computer-switch"].tap()
+        XCTAssertTrue(waitGone(other, timeout: 3))
+    }
+
+    func testFilesBackFromMiddleAndEdgeVisitsEveryParentBeforeHome() {
+        openComputer("todo", named: "To-Do-List")
+        app.buttons["tab-Files"].tap()
+        let archived = app.buttons["Archived"]
+        let up = app.buttons["files-up"]
+        XCTAssertTrue(archived.waitForExistence(timeout: 4))
+        archived.tap()
+        XCTAssertTrue(app.staticTexts["Archived"].waitForExistence(timeout: 3))
+        drag(from: CGVector(dx: 0.42, dy: 0.48), to: CGVector(dx: 0.95, dy: 0.48))
+        XCTAssertTrue(archived.waitForExistence(timeout: 3), "Middle swipe skipped workspace")
+        XCTAssertTrue(up.exists)
+        drag(from: CGVector(dx: 0.015, dy: 0.5), to: CGVector(dx: 0.9, dy: 0.5))
+        XCTAssertTrue(app.buttons["notes"].waitForExistence(timeout: 3), "Edge swipe skipped the computer root")
+        XCTAssertFalse(up.exists)
+        app.buttons["workspace"].tap()
+        XCTAssertTrue(up.waitForExistence(timeout: 3))
+        up.tap()
+        XCTAssertTrue(app.buttons["notes"].waitForExistence(timeout: 3))
+        drag(from: CGVector(dx: 0.015, dy: 0.5), to: CGVector(dx: 0.9, dy: 0.5))
+        XCTAssertTrue(home.waitForExistence(timeout: 4))
     }
 
     func testWhatWaitsElsewhereIsBesideBackAndOnHome() {

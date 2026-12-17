@@ -8,7 +8,24 @@ extension AppStore {
         var errorDescription: String? { String(localized: "Not available on this computer.") }
     }
 
-    // MARK: Cloud workspace files (`capabilities.remoteFiles`)
+    // MARK: Computer files
+
+    func folderItems(_ cid: String, _ path: [String]) async throws -> [FileItem] {
+        if capabilities.remoteFiles {
+            let personalRoot = path.isEmpty && directory.computer(cid)?.isPersonalHost == true
+            return try await listFiles(cid, path: path.joined(separator: "/")).map { entry in
+                var item = FileItem(core: entry)
+                if personalRoot { item.grant = entry.path }
+                return item
+            }
+        }
+        let nodes = path.isEmpty ? rootFolders(cid) : (fileNode(cid, path: path)?.kids ?? [])
+        return nodes.map(FileItem.init(sample:))
+    }
+
+    func filesReady(_ cid: String) -> Bool {
+        !capabilities.remoteFiles || filesState[cid] == .ready
+    }
 
     func listFiles(_ cid: String, path: String) async throws -> [FileEntry] {
         guard let files = backend.files else { throw ServiceUnavailable() }

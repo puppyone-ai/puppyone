@@ -66,7 +66,7 @@ struct ComputerTitle: View {
         .disabled(!canSwitch)
         .accessibilityLabel(c.name)
         .accessibilityValue(quiet ? p.short : "")
-        .accessibilityHint(canSwitch ? String(localized: "Shows your other computers") : "")
+        .accessibilityHint(canSwitch ? (othersShown ? String(localized: "Hide other computers") : String(localized: "Show other computers")) : "")
         .accessibilityIdentifier("computer-switch")
     }
 }
@@ -185,6 +185,7 @@ struct ComputerChatList: View {
     @Environment(AppStore.self) private var store
     var c: Computer
     var folder: String?
+    var refreshID: Int
     var pickFolder: (String) -> Void
     var suggest: (String) -> Void
 
@@ -192,7 +193,7 @@ struct ComputerChatList: View {
         let chats = store.directory.chats(on: c.id)
         ChatsStrip(c: c, chats: chats, folder: folder, pickFolder: pickFolder)
         if c.isPersonalHost, let folder, c.canSend(in: folder) {
-            PersonalChatsButton(computer: c, folder: folder).id(folder)
+            PersonalChatsButton(computer: c, folder: folder, refreshID: refreshID).id(folder)
         }
         if chats.isEmpty {
             if c.isPersonalHost && !c.canStartChat {

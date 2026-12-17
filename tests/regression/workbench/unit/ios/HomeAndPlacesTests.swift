@@ -25,6 +25,31 @@ struct HomeAndPlacesTests {
         #expect(nav.path == [.chat("c3"), .computer("mac")])
     }
 
+    @Test func filesBackConsumesOneComponentAndRejectsStaleGestures() {
+        let nav = Navigator()
+        let host = "device:windows"
+        let nested = ["grant-id", "notes"]
+        nav.openComputer(host, tab: .files)
+        nav.showFolder(nested, on: host)
+        nav.draft(for: host).files = ".md"
+        nav.draft(for: host).chat = "draft"
+        nav.showFolder(["workspace"], on: "todo")
+        nav.upOneFolder(on: host, from: nested)
+        nav.upOneFolder(on: host, from: nested)
+        #expect(nav.filesPath[host] == ["grant-id"])
+        #expect(nav.draft(for: host).files.isEmpty)
+        #expect(nav.draft(for: host).chat == "draft")
+        #expect(nav.filesPath["todo"] == ["workspace"])
+        nav.computerTab[host] = .chats
+        nav.upOneFolder(on: host, from: ["grant-id"])
+        #expect(nav.filesPath[host] == ["grant-id"])
+        nav.computerTab[host] = .files
+        nav.upOneFolder(on: host, from: ["grant-id"])
+        nav.upOneFolder(on: host, from: [])
+        #expect(nav.filesPath[host] == [])
+        #expect(nav.path == [.computer(host)])
+    }
+
     @Test func switchingComputersReplacesThePageAndLandsOnChats() {
         let nav = Navigator()
         nav.openComputer("todo", tab: .screen)
