@@ -91,12 +91,31 @@ impl AgentSidebar {
     /// aligned to the computer/card column, same height as a card row, with the
     /// `⌘T` shortcut revealed on hover only.
     pub(super) fn render_new_chat_row(&self, t: &Theme, cx: &Context<Self>) -> AnyElement {
-        let group: SharedString = "agent-sidebar-new-thread-row".into();
-        let shortcut = format!(
-            "{}T",
-            crate::platform::conventions::Conventions::current().primary_modifier_symbol
+        use po_ui_templates::sidebar::Kind;
+        let conventions = crate::platform::conventions::Conventions::current();
+        let new_chat = self.nav_row(
+            "agent-sidebar-new-thread",
+            Icon::new("square-pen"),
+            tr("puppytwo.sidebar.newChat"),
+            format!("{}T", conventions.primary_modifier_symbol),
+            false,
+            cx.listener(|_, _, _, cx| cx.emit(AgentSidebarEvent::NewThread)),
+            t,
         );
-        div()
+        // Layouts without a computer grid or rail still reach All computers.
+        let overview = (!self.layout.mode.rail && !self.view.layout.contains(Kind::ComputerGrid))
+            .then(|| {
+                self.nav_row(
+                    "agent-sidebar-overview",
+                    Icon::product(ProductIcon::Computers),
+                    tr("ade.overview.title"),
+                    format!("{}S", conventions.alt_modifier_symbol),
+                    self.overview,
+                    cx.listener(|_, _, _, cx| cx.emit(AgentSidebarEvent::ToggleOverview)),
+                    t,
+                )
+            });
+        v_flex()
             .flex_shrink_0()
             .w_full()
             .min_w_0()
@@ -104,65 +123,72 @@ impl AgentSidebar {
             .pr(px(metric::SIDEBAR_ROW_RIGHT_GAP))
             .pt(px(visuals::spacing().micro))
             .pb(px(visuals::spacing().tight))
+            .children(overview)
+            .child(new_chat)
+            .into_any_element()
+    }
+
+    /// One action row in the sidebar's own row style, shortcut on hover.
+    #[allow(clippy::too_many_arguments)]
+    fn nav_row(
+        &self,
+        id: &'static str,
+        icon: Icon,
+        label: &'static str,
+        shortcut: String,
+        selected: bool,
+        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+        t: &Theme,
+    ) -> Stateful<Div> {
+        let group = SharedString::from(format!("{id}-row"));
+        h_flex()
+            .id(id)
+            .debug_selector(move || id.into())
+            .group(group.clone())
+            .w_full()
+            .min_w_0()
+            .h(px(theme::control()))
+            .pl(px(metric::SIDEBAR_ROW_CONTENT_LEFT + AVATAR_INSET))
+            .pr(px(metric::SIDEBAR_ROW_CONTENT_RIGHT))
+            .gap(px(AVATAR_GAP))
+            .items_center()
+            .rounded(px(metric::SIDEBAR_ROW_RADIUS))
+            .text_size(px(theme::ty().left.content))
+            .line_height(px(theme::ty().left.line_height))
+            .font_weight(FontWeight::NORMAL)
+            .text_color(if selected { t.text } else { t.sidebar_text })
+            .when(selected, |d| d.bg(theme::sidebar_nav_row_bg(true, true, t)))
+            .cursor(theme::clickable_cursor())
+            .hover({
+                let bg = t.hover;
+                let fg = t.text;
+                move |s| s.bg(bg).text_color(fg)
+            })
+            .on_click(on_click)
             .child(
-                h_flex()
-                    .id("agent-sidebar-new-thread")
-                    .debug_selector(|| "agent-sidebar-new-thread".into())
-                    .group(group.clone())
-                    .w_full()
-                    .min_w_0()
-                    .h(px(theme::control()))
-                    .pl(px(metric::SIDEBAR_ROW_CONTENT_LEFT + AVATAR_INSET))
-                    .pr(px(metric::SIDEBAR_ROW_CONTENT_RIGHT))
-                    .gap(px(AVATAR_GAP))
+                div()
+                    .size(px(AVATAR))
+                    .flex_shrink_0()
+                    .flex()
                     .items_center()
-                    .rounded(px(metric::SIDEBAR_ROW_RADIUS))
-                    .text_size(px(theme::ty().left.content))
-                    .line_height(px(theme::ty().left.line_height))
-                    .font_weight(FontWeight::NORMAL)
-                    .text_color(t.sidebar_text)
-                    .cursor(theme::clickable_cursor())
-                    .hover({
-                        let bg = t.hover;
-                        let fg = t.text;
-                        move |s| s.bg(bg).text_color(fg)
-                    })
-                    .on_click(cx.listener(|_, _, _, cx| {
-                        cx.emit(AgentSidebarEvent::NewThread);
-                    }))
+                    .justify_center()
                     .child(
-                        div()
-                            .size(px(AVATAR))
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(
-                                Icon::new("square-pen")
-                                    .with_size(px(ROW_MARK))
-                                    .stroke(visuals::sidebar().action_stroke)
-                                    .color(t.muted)
-                                    .group_hover_color(group.clone(), t.text),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(tr("puppytwo.sidebar.newChat")),
-                    )
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .text_size(px(theme::ty().left.meta))
-                            .text_color(t.ink_tertiary())
-                            .invisible()
-                            .group_hover(group, |s| s.visible())
-                            .child(shortcut),
+                        icon.with_size(px(ROW_MARK))
+                            .stroke(visuals::sidebar().action_stroke)
+                            .color(if selected { t.text } else { t.muted })
+                            .group_hover_color(group.clone(), t.text),
                     ),
             )
-            .into_any_element()
+            .child(div().flex_1().min_w_0().truncate().child(label))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(theme::ty().left.meta))
+                    .text_color(t.ink_tertiary())
+                    .invisible()
+                    .group_hover(group, |s| s.visible())
+                    .child(shortcut),
+            )
     }
 
     pub(super) fn render_search(&self, t: &Theme, cx: &Context<Self>) -> AnyElement {

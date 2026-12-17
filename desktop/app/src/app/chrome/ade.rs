@@ -22,7 +22,7 @@ use crate::{
     theme::{self, metric},
     ui::{
         appearance::ActiveAppearance,
-        components::{ComputerMark, Icon, IconButton, ProductIcon, tooltip},
+        components::{ComputerMark, Icon, IconButton, tooltip},
     },
 };
 use gpui::{prelude::*, *};
@@ -49,22 +49,10 @@ impl<'a> AdeChrome<'a> {
         if let Some(notice) = update::notice(false, cx) {
             bar = bar.action(notice);
         }
-        bar = bar.action(self.overview_button());
         if right_closed {
             bar = bar.action(self.toggle_right_sidebar_button(cx));
         }
         bar
-    }
-
-    fn overview_button(self) -> AnyElement {
-        IconButton::new("ade-overview-toggle", Icon::product(ProductIcon::Computers))
-            .debug_selector(|| "ade-overview-toggle".into())
-            .label(crate::localization::t("ade.overview.title"))
-            .on_click(
-                self.chrome
-                    .listener(|s, _, _, cx| s.command(Command::ToggleOverview, cx)),
-            )
-            .into_any_element()
     }
 
     /// Leading button that toggles ADE View's left `AgentSidebar`.
@@ -175,6 +163,9 @@ impl<'a> AdeChrome<'a> {
                 420.
             };
         let notice = update::notice(compact, cx);
+        if !show_right_toggle && trailing_controls.is_none() && notice.is_none() {
+            return None;
+        }
         let pad_right = if trailing_controls.is_some() {
             metric::TITLEBAR_CAPTION_ACTIONS_GAP
         } else {
@@ -185,18 +176,19 @@ impl<'a> AdeChrome<'a> {
                 .h_full()
                 .flex_shrink_0()
                 .items_center()
-                .child(
-                    h_flex()
-                        .h_full()
-                        .items_center()
-                        .gap(px(theme::visuals::spacing().micro))
-                        .pr(px(pad_right))
-                        .children(notice)
-                        .child(self.overview_button())
-                        .when(show_right_toggle, |d| {
-                            d.child(self.toggle_right_sidebar_button(cx))
-                        }),
-                )
+                .when(show_right_toggle || notice.is_some(), |d| {
+                    d.child(
+                        h_flex()
+                            .h_full()
+                            .items_center()
+                            .gap(px(6.))
+                            .pr(px(pad_right))
+                            .children(notice)
+                            .when(show_right_toggle, |d| {
+                                d.child(self.toggle_right_sidebar_button(cx))
+                            }),
+                    )
+                })
                 .children(trailing_controls)
                 .into_any_element(),
         )

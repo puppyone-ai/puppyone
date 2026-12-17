@@ -95,9 +95,20 @@ impl AgentSidebar {
             .into_iter()
             .map(|m| {
                 let mut activities = Vec::<Activity>::new();
+                let mut recent = Vec::<(Option<i64>, Activity)>::new();
                 let mut waiting = false;
                 if !m.creating && m.remote_online != Some(false) {
                     for card in self.overview_cards(s, &m.machine, cx) {
+                        let shown = self.card_presentation(s, card, cx);
+                        recent.push((
+                            shown.updated_at_ms,
+                            Activity {
+                                icon: shown.agent_icon_key,
+                                mark: s.card_mark(card),
+                                title: shown.title,
+                                card: card.id.clone(),
+                            },
+                        ));
                         let mark = s.card_mark(card);
                         waiting |= mark == Some(Mark::Waiting);
                         let Some(icon) = s
@@ -107,12 +118,14 @@ impl AgentSidebar {
                         else {
                             continue;
                         };
-                        let match_at = activities.iter().position(|a| a.icon == icon);
+                        let match_at = activities
+                            .iter()
+                            .position(|a| a.icon.as_deref() == Some(icon.as_str()));
                         if match_at.is_some_and(|i| activities[i].mark >= mark) {
                             continue;
                         }
                         let a = Activity {
-                            icon,
+                            icon: Some(icon),
                             mark,
                             title: self.card_presentation(s, card, cx).title,
                             card: card.id.clone(),
@@ -126,6 +139,21 @@ impl AgentSidebar {
                 }
                 activities.sort_by_key(|a| std::cmp::Reverse(a.mark));
                 activities.truncate(3);
+                recent.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+                let last_active = recent
+                    .first()
+                    .and_then(|(at, _)| *at)
+                    .or_else(|| m.entry.as_ref().and_then(|e| e.updated));
+                let kind = match &m.machine {
+                    // The caption already names This Mac; the face says what it runs.
+                    Machine::Local => platform_name(std::env::consts::OS)
+                        .unwrap_or_else(|| tr("puppytwo.machine.thisComputer").into()),
+                    Machine::Cloud(_) => tr("puppytwo.machine.cloudComputer").into(),
+                    Machine::Remote(device) => crate::features::hosts::current(cx)
+                        .and_then(|c| c.other_device(device))
+                        .and_then(|d| platform_name(&d.platform))
+                        .unwrap_or_default(),
+                };
                 Computer {
                     machine: m.machine,
                     key: m.key,
@@ -135,12 +163,29 @@ impl AgentSidebar {
                     creating: m.creating,
                     waiting,
                     activities,
+                    kind,
+                    recent: recent.into_iter().take(3).map(|(_, a)| a).collect(),
+                    last_active: model::format_compact_time(last_active),
                 }
             })
             .collect()
     }
 
-    pub(in crate::app) fn overview_glyph(icon: &str, t: &Theme) -> Div {
-        card_mark::inline_agent_glyph(Some(icon), visuals::sidebar().rail_icon, t)
+    pub(in crate::app) fn overview_glyph(icon: Option<&str>, t: &Theme) -> Div {
+        card_mark::inline_agent_glyph(icon, visuals::sidebar().rail_icon, t)
     }
+}
+
+/// Operating systems are proper names in every language.
+fn platform_name(platform: &str) -> Option<SharedString> {
+    let p = platform.to_ascii_lowercase();
+    Some(if p.contains("win") {
+        "Windows".into()
+    } else if p.contains("mac") || p.contains("darwin") {
+        "macOS".into()
+    } else if p.contains("linux") {
+        "Linux".into()
+    } else {
+        return None;
+    })
 }

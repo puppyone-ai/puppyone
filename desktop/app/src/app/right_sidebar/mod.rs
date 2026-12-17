@@ -385,9 +385,6 @@ impl RightSidebar {
     fn screen_tab_available(&self, cx: &App) -> bool {
         self.context_drawer.read(cx).screen_tab_available(cx)
     }
-    pub(super) fn local_picture(&self, cx: &App) -> Option<AnyElement> {
-        self.context_drawer.read(cx).local_picture(cx)
-    }
     fn screen_live_available(&self, cx: &App) -> bool {
         self.screen_tab_available(cx) && self.context.cloud_screen.read(cx).entry_available(cx)
     }
@@ -515,6 +512,10 @@ impl RightSidebar {
     /// `Screen` resource tab (no-op in IDE View where Header owns the screen).
     fn sync_screen_visibility(&self, cx: &mut App) {
         if !self.is_agent_shell() {
+            // The IDE Header owns its screen; This Mac has none there.
+            self.context
+                .cloud_screen
+                .update(cx, |s, cx| s.bind_this_display(false, cx));
             return;
         }
         let remote = self.context_drawer.read(cx).remote_device(cx);
@@ -523,6 +524,9 @@ impl RightSidebar {
             .cloud_screen
             .update(cx, |s, cx| s.bind_personal(remote, cx));
         let local = self.context_drawer.read(cx).local_computer(cx);
+        self.context
+            .cloud_screen
+            .update(cx, |s, cx| s.bind_this_display(local, cx));
         let connecting_cloud = !personal
             && !local
             && !self.home_visible
@@ -532,8 +536,7 @@ impl RightSidebar {
         self.context.cloud_screen.update(cx, |s, cx| {
             s.set_pending_cloud_project(connecting_cloud, cx)
         });
-        let wants_screen = !local
-            && !self.home_visible
+        let wants_screen = !self.home_visible
             && self.shows(Surface::Screen, cx)
             && (self.screen_live_available(cx) || connecting_cloud);
         let screen = self.context.cloud_screen.read(cx);

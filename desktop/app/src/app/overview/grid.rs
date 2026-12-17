@@ -30,6 +30,7 @@ pub(in crate::app) fn glass(
     hosted: bool,
     offline: bool,
     picture: Option<AnyElement>,
+    face: Option<AnyElement>,
     cx: &App,
 ) -> Div {
     let t = cx.palette();
@@ -63,6 +64,9 @@ pub(in crate::app) fn glass(
         }
         _ => frame.bg(base),
     };
+    if let Some(face) = face {
+        return frame.child(face);
+    }
     frame.child(
         div().opacity(if offline { 0.38 } else { 1. }).child(
             ComputerMark::from_identity(identity)
@@ -73,37 +77,157 @@ pub(in crate::app) fn glass(
 }
 
 impl Scene<'_> {
+    /// Only the stream this window already shows, for the machine it is bound to.
+    fn picture(&self, m: &Computer, cx: &App) -> Option<AnyElement> {
+        if m.offline || m.creating {
+            return None;
+        }
+        self.cloud.read(cx).screen.read(cx).overview_picture(
+            &m.machine,
+            visuals::corners().dialog,
+            cx,
+        )
+    }
+
     pub(super) fn computer_glass(&self, m: &Computer, cx: &App) -> Div {
-        let picture = if m.offline || m.creating {
-            None
-        } else if m.machine.is_local() {
-            self.sidebar.read(cx).local_picture(cx)
-        } else {
-            self.cloud.read(cx).screen.read(cx).overview_picture(
-                &m.machine,
-                visuals::corners().dialog,
-                cx,
-            )
-        };
         glass(
             &m.identity,
             &m.key,
             matches!(m.machine, Machine::Cloud(_)),
             m.offline,
-            picture,
+            self.picture(m, cx),
+            None,
             cx,
         )
     }
 
-    fn activity_button(&self, machine: &Machine, a: Activity, cx: &Context<Shell>) -> AnyElement {
-        let t = cx.palette();
-        let dot = match a.mark {
+    fn open_card(
+        machine: &Machine,
+        card: &str,
+        cx: &Context<Shell>,
+    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        let (machine, card) = (machine.clone(), card.to_owned());
+        activate(cx, move |s, _, window, cx| {
+            if !s
+                .agent
+                .sidebar
+                .read(cx)
+                .overview_cards(s.agent.sessions.read(cx), &machine, cx)
+                .iter()
+                .any(|c| c.id == card)
+            {
+                return;
+            }
+            s.enter_computer(&machine, window, cx);
+            if s.agent.sessions.read(cx).active_machine() == machine && !s.agent.overview.open() {
+                s.agent
+                    .sidebar
+                    .update(cx, |side, cx| side.show_card(&card, None, window, cx));
+            }
+        })
+    }
+
+    fn mark_color(mark: Option<Mark>, t: &theme::Theme) -> Option<Rgba> {
+        match mark {
             Some(Mark::Waiting) => Some(theme::sidebar_status_waiting(t.dark)),
             Some(Mark::Failed) => Some(theme::sidebar_status_failed(t.dark)),
             Some(Mark::Running) => Some(t.muted),
             _ => None,
+        }
+    }
+
+    /// No picture to show: the computer's kind, when it last worked, and its
+    /// latest conversations, each one click away. Never a simulated desktop.
+    fn info_face(&self, m: &Computer, cx: &Context<Shell>) -> AnyElement {
+        let t = cx.palette();
+        let spacing = visuals::spacing();
+        let ty = theme::ty().left;
+        let header = h_flex()
+            .w_full()
+            .items_center()
+            .gap(px(spacing.inline))
+            .child(
+                ComputerMark::from_identity(&m.identity)
+                    .size(visuals::sidebar().rail_icon)
+                    .still(true),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(ty.meta))
+                    .text_color(t.muted)
+                    .child(m.kind.clone()),
+            )
+            .child(div().flex_1())
+            .when_some(m.last_active.clone(), |d, time| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .text_size(px(ty.meta))
+                        .text_color(t.ink_tertiary())
+                        .child(time),
+                )
+            });
+        let rows = m.recent.iter().map(|a| {
+            let id = format!("ade-overview-chat-{}", a.card);
+            h_flex()
+                .id(SharedString::from(id.clone()))
+                .debug_selector(move || id.clone())
+                .w_full()
+                .h(px(ty.line_height + spacing.compact))
+                .px(px(spacing.compact))
+                .gap(px(spacing.inline))
+                .items_center()
+                .rounded(px(visuals::corners().control))
+                .cursor(theme::clickable_cursor())
+                .hover(move |s| s.bg(t.hover))
+                .on_click(Self::open_card(&m.machine, &a.card, cx))
+                .child(AgentSidebar::overview_glyph(a.icon.as_deref(), &t))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(ty.content))
+                        .text_color(t.text)
+                        .child(a.title.clone()),
+                )
+                .when_some(Self::mark_color(a.mark, &t), |d, color| {
+                    d.child(
+                        div()
+                            .flex_none()
+                            .rounded_full()
+                            .size(px(visuals::sidebar().led_core))
+                            .bg(color),
+                    )
+                })
+        });
+        let body = if m.recent.is_empty() {
+            div()
+                .px(px(spacing.compact))
+                .text_size(px(ty.meta))
+                .text_color(t.muted)
+                .child(tr("ade.overview.noChats"))
+                .into_any_element()
+        } else {
+            v_flex().w_full().children(rows).into_any_element()
         };
-        let machine = machine.clone();
+        let face = format!("ade-overview-face-{}", m.key);
+        v_flex()
+            .debug_selector(move || face.clone())
+            .absolute()
+            .inset_0()
+            .p(px(spacing.content))
+            .justify_between()
+            .child(header)
+            .child(body)
+            .into_any_element()
+    }
+
+    fn activity_button(&self, machine: &Machine, a: Activity, cx: &Context<Shell>) -> AnyElement {
+        let t = cx.palette();
+        let dot = Self::mark_color(a.mark, &t);
         let card = a.card;
         let label = a.title.to_string();
         let id = format!("ade-overview-agent-{card}");
@@ -120,7 +244,7 @@ impl Scene<'_> {
             .hover(move |s| s.bg(t.hover))
             .cursor(theme::clickable_cursor())
             .tooltip(tooltip(label))
-            .child(AgentSidebar::overview_glyph(&a.icon, &t))
+            .child(AgentSidebar::overview_glyph(a.icon.as_deref(), &t))
             .when_some(dot, |d, color| {
                 d.child(
                     div()
@@ -132,25 +256,7 @@ impl Scene<'_> {
                         .bg(color),
                 )
             })
-            .on_click(activate(cx, move |s, _, window, cx| {
-                if !s
-                    .agent
-                    .sidebar
-                    .read(cx)
-                    .overview_cards(s.agent.sessions.read(cx), &machine, cx)
-                    .iter()
-                    .any(|c| c.id == card)
-                {
-                    return;
-                }
-                s.enter_computer(&machine, window, cx);
-                if s.agent.sessions.read(cx).active_machine() == machine && !s.agent.overview.open()
-                {
-                    s.agent
-                        .sidebar
-                        .update(cx, |side, cx| side.show_card(&card, None, window, cx));
-                }
-            }))
+            .on_click(Self::open_card(machine, &card, cx))
             .into_any_element()
     }
 
@@ -184,6 +290,8 @@ impl Scene<'_> {
         .absolute()
         .inset_0();
         let machine = m.machine.clone();
+        let picture = self.picture(&m, cx);
+        let live = picture.is_some();
         let id = format!("ade-overview-screen-{}", m.key);
         let radius = visuals::corners().dialog;
         let ring = spacing.inline;
@@ -217,7 +325,19 @@ impl Scene<'_> {
                         d.hover(move |s| s.border_color(t.sidebar_divider))
                     }),
             )
-            .when(!hidden, |d| d.child(self.computer_glass(&m, cx)));
+            .when(!hidden, |d| {
+                let face = (picture.is_none() && !m.offline && !m.creating)
+                    .then(|| self.info_face(&m, cx));
+                d.child(glass(
+                    &m.identity,
+                    &m.key,
+                    matches!(m.machine, Machine::Cloud(_)),
+                    m.offline,
+                    picture,
+                    face,
+                    cx,
+                ))
+            });
         let status = if m.offline {
             Some("hosts.paths.offline")
         } else if m.creating {
@@ -263,13 +383,15 @@ impl Scene<'_> {
                     .text_size(px(theme::ty().left.content))
                     .child(m.title),
             )
-            .child(
-                h_flex().children(
-                    m.activities
-                        .into_iter()
-                        .map(|a| self.activity_button(&m.machine, a, cx)),
-                ),
-            );
+            .when(live, |row| {
+                row.child(
+                    h_flex().children(
+                        m.activities
+                            .into_iter()
+                            .map(|a| self.activity_button(&m.machine, a, cx)),
+                    ),
+                )
+            });
         v_flex()
             .w(px(width))
             .flex_none()
@@ -393,25 +515,6 @@ impl Scene<'_> {
                     chrome::window_frame::title_bar::drag_area("ade-overview-drag")
                         .flex_1()
                         .h_full(),
-                )
-                .child(
-                    div()
-                        .id("ade-overview-toggle")
-                        .debug_selector(|| "ade-overview-toggle".into())
-                        .mr(px(visuals::spacing().content))
-                        .size(px(theme::control_compact()))
-                        .rounded(px(visuals::corners().button))
-                        .bg(t.hover)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor(theme::clickable_cursor())
-                        .on_click(activate(cx, |s, _, w, cx| s.toggle_overview(w, cx)))
-                        .child(
-                            Icon::product(ProductIcon::Computers)
-                                .with_size(px(metrics.rail_icon))
-                                .color(t.ink_secondary()),
-                        ),
                 )
                 .children(chrome::window_frame::window_controls::render(window, cx))
             });

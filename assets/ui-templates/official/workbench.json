@@ -427,9 +427,15 @@
                 8,
                 null,
                 10
+              ],
+              "edges": [
+                null,
+                null,
+                1,
+                null
               ]
             },
-            "gap": 2
+            "gap": 6
           },
           {
             "slot": "active_surface"

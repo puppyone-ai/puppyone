@@ -112,7 +112,8 @@ impl ScreenSocket {
     pub fn requires_live_signaling(&self) -> bool {
         self.personal
     }
-    #[cfg(any(test, feature = "test-support", feature = "dev-capture"))]
+    /// Two connected ends in this process: tests, and a desktop source that
+    /// feeds the same viewer without a network hop (This Mac's display).
     pub fn pair() -> (Self, Self) {
         let (a_tx, a_rx) = async_channel::bounded(128);
         let (b_tx, b_rx) = async_channel::bounded(128);

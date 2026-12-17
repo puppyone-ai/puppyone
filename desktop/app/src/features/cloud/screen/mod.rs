@@ -98,6 +98,11 @@ pub struct MachineScreen {
     preferences: Entity<PreferencesStore>,
     focus: FocusHandle,
     personal: Option<(String, crate::cloud::auth::model::Binding)>,
+    /// ADE has This Mac selected. It shows only when no other machine is bound.
+    this_display: bool,
+    /// This Mac's monitor stays dark until the person turns it on, and stays on
+    /// for this window until they turn it off.
+    this_display_on: bool,
     display_id: Option<String>,
     capabilities: Option<crate::workspace::screen::ScreenCapabilities>,
     failure: Option<crate::workspace::screen::ScreenFailure>,
@@ -198,6 +203,8 @@ impl MachineScreen {
             preferences,
             focus,
             personal: None,
+            this_display: false,
+            this_display_on: false,
             display_id: None,
             capabilities: None,
             failure: None,
@@ -283,6 +290,9 @@ impl MachineScreen {
         if self.local.is_some() {
             return flags::computer_mode_enabled(&self.preferences, cx);
         }
+        if self.this_display_active() {
+            return true;
+        }
         self.target.is_some()
             && self.sandbox.screen_present()
             && flags::cloud_screen_enabled(&self.preferences, cx)
@@ -346,7 +356,7 @@ impl MachineScreen {
     /// There is a display to stream: the Cloud Computer's, or the desktop of
     /// the computer on this computer.
     fn streams(&self, cx: &App) -> bool {
-        if self.personal.is_some() {
+        if self.personal.is_some() || self.this_display_active() {
             return true;
         }
         match self.local_screen(cx) {
@@ -386,6 +396,7 @@ impl MachineScreen {
             return;
         }
         let was_shown = self.is_shown(cx);
+        let this_display = self.this_display_active();
         let same = record.as_ref().map(|r| &r.id) == self.local.as_ref().map(|r| &r.id);
         if !same {
             self.teardown_session(cx);
@@ -402,6 +413,7 @@ impl MachineScreen {
         if restream {
             self.teardown_session(cx);
         }
+        self.enter_this_display(this_display, cx);
         self.settle_visibility(was_shown, cx);
         cx.notify();
     }
@@ -435,6 +447,7 @@ impl MachineScreen {
         if self.personal == next {
             return;
         }
+        let this_display = self.this_display_active();
         self.teardown_session(cx);
         self.personal = next;
         self.operator = None;
@@ -461,16 +474,68 @@ impl MachineScreen {
             self.local = None;
             self.local_path = None;
         }
+        self.enter_this_display(this_display, cx);
         cx.notify();
     }
+    /// This Mac's own display is the bound machine: no Cloud target, other
+    /// computer or on-device computer takes precedence.
+    pub(super) fn this_display_active(&self) -> bool {
+        self.this_display
+            && self.personal.is_none()
+            && self.local.is_none()
+            && self.target.is_none()
+    }
+
+    /// Bind This Mac. Its monitor starts dark: capture begins only when the
+    /// person presses power, and it is never controllable from this window.
+    pub fn bind_this_display(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.this_display == on {
+            return;
+        }
+        let was_shown = self.is_shown(cx);
+        let was = self.this_display_active();
+        self.this_display = on;
+        if was {
+            self.reset_display(false, cx);
+        }
+        self.enter_this_display(was, cx);
+        self.settle_visibility(was_shown, cx);
+        cx.notify();
+    }
+
+    /// Whichever binding change made This Mac the bound machine, its monitor
+    /// returns to the person's last power choice, never on by itself.
+    fn enter_this_display(&mut self, was_active: bool, cx: &mut Context<Self>) {
+        if !was_active && self.this_display_active() {
+            self.reset_display(!self.this_display_on, cx);
+        }
+    }
+
+    fn reset_display(&mut self, sleeping: bool, cx: &mut Context<Self>) {
+        self.teardown_session(cx);
+        self.interactive = false;
+        self.expanded = false;
+        self.display_id = None;
+        self.capabilities = None;
+        self.failure = None;
+        self.display_transition = None;
+        self.sleep_teardown_task = None;
+        self.last_frame_dims = None;
+        self.live_display_rect.set(None);
+        self.resolution_menu_open = false;
+        self.display_sleeping = sleeping;
+    }
+
     fn can_control(&self) -> bool {
-        self.personal.is_none() || self.capabilities.as_ref().is_some_and(|c| c.control)
+        !self.this_display_active()
+            && (self.personal.is_none() || self.capabilities.as_ref().is_some_and(|c| c.control))
     }
 
     pub fn set_target(&mut self, target: Option<SandboxTarget>, cx: &mut Context<Self>) {
         if self.personal.is_some() {
             return;
         }
+        let this_display = self.this_display_active();
         match (&self.target, &target) {
             (None, None) => return,
             (Some(prev), Some(next)) if prev.same_instance(next) => {
@@ -516,6 +581,7 @@ impl MachineScreen {
             self.screenshot_feedback_task = None;
             self.requested_resolution = motion::DESKTOP;
         }
+        self.enter_this_display(this_display, cx);
         self.settle_visibility(was_shown, cx);
         cx.notify();
     }
@@ -720,6 +786,9 @@ impl MachineScreen {
         if self.display_sleeping {
             return;
         }
+        if self.this_display_active() {
+            self.this_display_on = false;
+        }
         self.display_sleeping = true;
         self.resolution_menu_open = false;
         self.shutter_flash = None;
@@ -752,6 +821,9 @@ impl MachineScreen {
         if !self.display_sleeping {
             return;
         }
+        if self.this_display_active() {
+            self.this_display_on = true;
+        }
         self.display_sleeping = false;
         self.sleep_teardown_task = None;
         self.display_transition = if cfg!(test) || cx.reduce_motion() {
@@ -774,7 +846,11 @@ impl MachineScreen {
     /// Unified hardware monitor power button: sleeps/wakes the display, wakes a
     /// sleeping computer, turns screen streaming back on, or retries a dropped stream.
     pub fn press_power(&mut self, cx: &mut Context<Self>) {
-        if self.personal.is_none() && self.local.is_none() && self.target.is_none() {
+        if self.personal.is_none()
+            && self.local.is_none()
+            && self.target.is_none()
+            && !self.this_display_active()
+        {
             return;
         }
         if let Some(local) = self.local_screen(cx) {
@@ -869,7 +945,7 @@ impl MachineScreen {
     /// display-sleep, machine-asleep, stream-off, or disconnected states —
     /// inactive controls simply appear dimmed and non-clickable.
     pub(super) fn surface_ready(&self, cx: &App) -> bool {
-        if self.personal.is_some() {
+        if self.personal.is_some() || self.this_display_active() {
             return true;
         }
         if self.is_connecting_cloud(cx) {
@@ -987,7 +1063,7 @@ impl MachineScreen {
                     && self.local.is_none()
                     && self.target.as_ref().is_some_and(|t| t.project_id() == id)
             }
-            ConnectionTarget::Local => false,
+            ConnectionTarget::Local => self.this_display_active(),
         };
         if !bound || !self.is_shown(cx) || !self.live(cx) {
             return None;
@@ -1051,7 +1127,7 @@ impl MachineScreen {
     }
 
     fn on_preferences_changed(&mut self, cx: &mut Context<Self>) {
-        let enabled = if self.personal.is_some() {
+        let enabled = if self.personal.is_some() || self.this_display_active() {
             true
         } else if self.local.is_some() {
             flags::computer_mode_enabled(&self.preferences, cx)
@@ -1074,7 +1150,8 @@ impl MachineScreen {
     }
 
     fn reconcile_stream(&mut self, cx: &mut Context<Self>) {
-        let wants_stream = (self.personal.is_none() || self.shown)
+        let owned = self.personal.is_some() || self.this_display_active();
+        let wants_stream = (!owned || self.shown)
             && self.entry_available(cx)
             && self.streams(cx)
             && !self.display_sleeping;
@@ -1088,6 +1165,9 @@ impl MachineScreen {
     }
 
     pub(super) fn retry(&mut self, cx: &mut Context<Self>) {
+        if self.this_display_active() {
+            self.this_display_on = true;
+        }
         self.display_sleeping = false;
         self.sleep_teardown_task = None;
         self.display_transition = None;

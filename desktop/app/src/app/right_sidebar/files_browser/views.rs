@@ -455,7 +455,7 @@ impl FilesBrowser {
             };
             let house = is_root && quiet_root;
             let content = if house {
-                super::root_crumb_mark("ade-files-crumb-root", label, t.ink_tertiary(), t.text)
+                super::root_crumb_mark("ade-files-crumb-root", label, t.muted, t.text)
             } else {
                 label.into_any_element()
             };
@@ -471,9 +471,14 @@ impl FilesBrowser {
                     .px(px(visuals::spacing().compact))
                     .py(px(visuals::spacing().stroke))
                     .rounded(px(visuals::corners().control))
-                    .text_size(px(ty.left.meta))
+                    .text_size(px(ty.left.content))
                     .line_height(px(ty.left.line_height))
-                    .text_color(t.ink_tertiary())
+                    .font_weight(if is_here {
+                        FontWeight::MEDIUM
+                    } else {
+                        FontWeight::NORMAL
+                    })
+                    .text_color(if is_here { t.text } else { t.muted })
                     .cursor(theme::clickable_cursor())
                     .hover(move |s| s.bg(hover_bg).text_color(t.text))
                     .on_click(cx.listener(move |s, _, _, cx| {

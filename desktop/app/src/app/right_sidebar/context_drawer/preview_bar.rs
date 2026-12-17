@@ -211,9 +211,14 @@ impl ContextDrawer {
                 .px(px(visuals::spacing().compact))
                 .py(px(visuals::spacing().stroke))
                 .rounded(px(visuals::corners().control))
-                .text_size(px(ty.left.meta))
+                .text_size(px(ty.left.content))
                 .line_height(px(ty.left.line_height))
-                .text_color(t.ink_tertiary());
+                .font_weight(if is_here {
+                    FontWeight::MEDIUM
+                } else {
+                    FontWeight::NORMAL
+                })
+                .text_color(if is_here { t.text } else { t.muted });
             if !is_here {
                 seg = seg
                     .cursor(theme::clickable_cursor())
@@ -227,12 +232,7 @@ impl ContextDrawer {
                     }));
             }
             trail = trail.child(seg.child(if house {
-                root_crumb_mark(
-                    "context-preview-crumb-root",
-                    label,
-                    t.ink_tertiary(),
-                    t.text,
-                )
+                root_crumb_mark("context-preview-crumb-root", label, t.muted, t.text)
             } else {
                 label.into_any_element()
             }));
