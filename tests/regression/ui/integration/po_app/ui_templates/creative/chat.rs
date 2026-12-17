@@ -252,8 +252,11 @@ fn creative_switches_agents_and_sends_the_model_chosen_in_the_menu(cx: &mut Test
     wait(w, |w| w.debug_bounds("agent-unified-picker:Opus").is_some());
     w.simulate_keystrokes("escape");
     click(w, "agent-composer-action");
+    // The Host announces the session and acknowledges the queued draft in
+    // separate events. Wait for both before inspecting the committed turn.
     wait(w, |w| {
         w.update(|_, cx| editor.read(cx).draft.as_ref().unwrap().session.is_some())
+            && state(w).draft.is_empty()
     });
     assert!(w.debug_bounds("creative.tokyo").is_none());
     assert!(w.debug_bounds("agent-empty-state").is_none());

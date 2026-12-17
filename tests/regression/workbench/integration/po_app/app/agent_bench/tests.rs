@@ -1269,8 +1269,32 @@ fn an_agent_one_install_away_installs_from_the_session_menu(cx: &mut TestAppCont
     assert_eq!(active(cx), Some(agents::BUILT_IN_AGENT_ID));
     assert!(cx.debug_bounds("launcher-install").is_some(), "its install");
     assert!(cx.debug_bounds("launcher-setup-mark").is_some());
-    assert!(cx.debug_bounds("launcher-setup-link").is_some(), "the official guide");
     assert!(cx.debug_bounds("launcher-model-default").is_none());
+    // The reviewed Cursor and Codex installers are macOS-only. On other
+    // platforms the primary action itself must open the official guide.
+    let route = crate::platform::local_agent_setup::route(suggested).unwrap();
+    let recipe = route.recipe(
+        crate::platform::local_agent_setup::platform(),
+        crate::platform::local_agent_setup::arch(),
+    );
+    assert_eq!(recipe.is_some(), cfg!(target_os = "macos"));
+    if recipe.is_none() {
+        assert!(cx.debug_bounds("launcher-setup-link").is_none());
+        assert!(route.guide_url.starts_with("https://"));
+        click(cx, "launcher-setup-action");
+        assert_eq!(cx.opened_url().as_deref(), Some(route.guide_url));
+        assert_eq!(active(cx), Some(agents::BUILT_IN_AGENT_ID));
+        assert_eq!(launcher.read_with(cx, |l, _| l.install_follow), None);
+        assert!(cx.update(|_, cx| {
+            crate::features::local_agents::activation_store(cx)
+                .read(cx)
+                .snapshot
+                .operations
+                .is_empty()
+        }));
+        return;
+    }
+    assert!(cx.debug_bounds("launcher-setup-link").is_some(), "the official guide");
 
     // Install starts at once (no consent dialog) and the menu stays on it.
     click(cx, "launcher-setup-action");
