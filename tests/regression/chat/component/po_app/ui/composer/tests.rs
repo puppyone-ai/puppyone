@@ -116,6 +116,41 @@ fn a_path_reference_becomes_a_mention_and_leaves_with_it(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn pending_submit_does_not_reinsert_a_reference_before_the_host_takes_it(cx: &mut TestAppContext) {
+    let (composer, log, cx) = setup(cx);
+    let reference: DraftReference = serde_json::from_value(serde_json::json!({
+        "id": "ref-file", "kind": "workspace-entry", "entryType": "file",
+        "relativePath": "canvas.rs", "displayName": "canvas.rs", "status": "ready"
+    }))
+    .unwrap();
+    let show = |draft: &str, submitting, references, cx: &mut VisualTestContext| {
+        composer.update_in(cx, |c, window, cx| {
+            c.set_input(
+                ComposerInput {
+                    draft: draft.into(),
+                    submitting,
+                    references,
+                    ..Default::default()
+                },
+                window,
+                cx,
+            );
+        });
+        cx.run_until_parked();
+    };
+    show("new colors", false, vec![reference.clone()], cx);
+    assert!(text(&composer, cx).contains("canvas.rs"));
+    log.borrow_mut().clear();
+    show("", true, vec![reference.clone()], cx);
+    assert_eq!(text(&composer, cx), "");
+    show("", false, vec![], cx);
+    assert_eq!(text(&composer, cx), "");
+    assert!(log.borrow().is_empty());
+    show("", false, vec![reference], cx);
+    assert!(text(&composer, cx).contains("canvas.rs"));
+}
+
+#[gpui::test]
 fn enter_asks_to_send(cx: &mut TestAppContext) {
     let (_, log, cx) = setup(cx);
     cx.simulate_input("go");
