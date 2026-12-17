@@ -2,9 +2,14 @@ import Foundation
 
 @MainActor protocol MachineDirectorySink: AnyObject {
     func didReadMachines(loaded: Bool, failed: Bool)
+    func didChangeSessionLoading(_ id: String, loading: Bool)
 }
 
 extension AppStore: MachineDirectorySink {
+    func didChangeSessionLoading(_ id: String, loading: Bool) {
+        directory.setLoadingSessions(loading, on: id)
+    }
+
     func didReadMachines(loaded: Bool, failed: Bool) {
         directory.personalLoaded = loaded
         directory.personalFailed = failed
@@ -13,6 +18,13 @@ extension AppStore: MachineDirectorySink {
 
 /// Where the person is: the computer they were in last time, and what waits for them on the others.
 extension AppStore {
+    /// Cloud projects and personal Hosts may arrive in either order. Never replace populated tiles.
+    var loadingFirstComputers: Bool {
+        guard directory.computers.isEmpty, account?.state != .offline else { return false }
+        if loadState == .idle || loadState == .loading { return true }
+        return backend is any PersonalHistory && !directory.personalLoaded
+    }
+
     /// The app opens where the person left off: inside the computer they were in (Home one Back away), or Home.
     /// Once per launch, the first time the computers are ready, and only if nothing has navigated yet. It lands
     /// on the computer's chats: opening the app never opens a Files or Screen that would wake it.

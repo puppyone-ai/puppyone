@@ -429,8 +429,10 @@ fn mobile_load_sessions_and_sessions_expose_host_chats_sorted_newest_first() {
                 }}));
             }
             if request.path == format!("/hosts/devices/{DEVICE}/chat-history/sessions") {
-                if self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0 {
-                    return Ok(json!({"sessions": []}));
+                match self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                    0 => {}
+                    1 => return Err(services::Error::Unavailable),
+                    _ => return Ok(json!({"sessions": []})),
                 }
                 return Ok(json!({
                     "sessions": [
@@ -524,6 +526,15 @@ fn mobile_load_sessions_and_sessions_expose_host_chats_sorted_newest_first() {
     assert_eq!(rows[1].activity, None);
     assert_eq!(rows[1].id, "sess-older");
     assert_eq!(rows[1].agent_id, "codex");
+    let transitions = |changes: &[Change]| changes.iter().filter(|change| {
+        matches!(change, Change::SessionLoading { computer_id } if computer_id == "proj-1")
+    }).count();
+    assert!(events.wait_until(Duration::from_secs(5), |changes| transitions(changes) == 2));
+    // A failed refresh ends the tile's progress without discarding the cached rows.
+    mobile.load_sessions("proj-1".into());
+    assert!(events.wait_until(Duration::from_secs(5), |changes| transitions(changes) == 4));
+    assert!(!mobile.sessions_loading("proj-1".into()));
+    assert_eq!(mobile.sessions("proj-1".into()).len(), 2);
     mobile.load_sessions("proj-1".into());
     assert!(
         events.wait_until(Duration::from_secs(5), |_| {

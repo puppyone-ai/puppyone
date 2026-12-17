@@ -386,6 +386,7 @@ pub(crate) fn load_sessions(shared: &Arc<Shared>, computer_id: String) {
         }
         slot.loading = true;
     }
+    shared.events.changed(Change::SessionLoading { computer_id: computer_id.clone() });
     let s = shared.clone();
     crate::runtime::get().spawn_blocking(move || loop {
         let status = access.client.status(&computer_id);
@@ -418,8 +419,15 @@ pub(crate) fn load_sessions(shared: &Arc<Shared>, computer_id: String) {
         drop(p);
         if changed || routes_changed { s.events.changed(Change::Computers); }
         if publish { s.events.changed(Change::Sessions { computer_id: computer_id.clone() }); }
-        if !again { break; }
+        if !again {
+            s.events.changed(Change::SessionLoading { computer_id });
+            break;
+        }
     });
+}
+
+pub(crate) fn sessions_loading(shared: &Shared, computer_id: &str) -> bool {
+    shared.places.lock().unwrap().sessions.get(computer_id).is_some_and(|slot| slot.loading)
 }
 
 fn read_directory(

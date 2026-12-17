@@ -93,6 +93,28 @@ struct HomeAndPlacesTests {
         }
     }
 
+    @Test func loadingBelongsToTheGridAndNeverReplacesKnownComputers() {
+        let store = AppStore.sample()
+        let computers = store.directory.computers
+        store.backendDidUpdateComputers([], spaces: [], loadState: .loading)
+        #expect(store.loadingFirstComputers)
+        store.backendDidUpdateComputers([], spaces: [], loadState: .ready)
+        #expect(!store.loadingFirstComputers)
+        store.backendDidUpdateComputers(computers, spaces: [], loadState: .loading)
+        #expect(!store.loadingFirstComputers)
+        store.didChangeSessionLoading("todo", loading: true)
+        store.didChangeSessionLoading("bondi", loading: true)
+        store.didChangeSessionLoading("todo", loading: false)
+        #expect(store.directory.loadingSessions == ["bondi"])
+        #expect(store.directory.computers == computers)
+        store.backendDidUpdateComputers(computers.filter { $0.id != "bondi" }, spaces: [], loadState: .ready)
+        store.didChangeSessionLoading("bondi", loading: true)
+        #expect(store.directory.loadingSessions.isEmpty)
+        store.didChangeSessionLoading("todo", loading: true)
+        store.directory.reset()
+        #expect(store.directory.loadingSessions.isEmpty)
+    }
+
     @Test func chatFolderRemembersChoiceAndFileTilesUseDesktopKinds() {
         let nav = Navigator()
         nav.chatFolder["todo"] = "notes"

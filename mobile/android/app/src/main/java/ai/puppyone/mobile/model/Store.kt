@@ -86,6 +86,7 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
     var signInUrl by mutableStateOf<String?>(null)
     val personal = PersonalDirectory()
     var personalFailed by mutableStateOf(false)
+    val loadingSessions = mutableStateMapOf<String, Boolean>()
     var loadState by mutableStateOf<LoadState>(LoadState.Idle)
     val spaces = mutableStateListOf<SpaceInfo>()
     var startError by mutableStateOf<String?>(null)
@@ -218,9 +219,15 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
                 }
                 computers.clear(); computers.addAll(next)
                 val ids = next.map { it.id }.toSet()
+                loadingSessions.keys.retainAll(ids)
                 for (ch in chats.filter { it.c !in ids }) open.remove(ch.id)?.leave()
                 chats.removeAll { it.c !in ids }
                 next.filter { it.isCloud && it.id !in known }.forEach { core.loadSessions(it.id) }
+            }
+            is Change.SessionLoading -> {
+                val id = change.computerId
+                if (computer(id) != null && core.sessionsLoading(id)) loadingSessions[id] = true
+                else loadingSessions.remove(id)
             }
             is Change.Sessions -> applySessions(core, change.computerId)
             is Change.Files -> filesState[change.computerId] = core.filesState(change.computerId)
@@ -236,6 +243,7 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
         tookOver.clear(); screenExpanded = false; computerTab.clear(); terminal.clear()
         open.values.forEach { it.leave() }; open.clear()
         personal.apply(emptyList()); personalFailed = false
+        loadingSessions.clear()
         stack.clear(); computers.clear(); chats.clear(); spaces.clear(); filesState.clear()
         screens.values.forEach { it.close() }; screens.clear()
         computerAgents.clear(); copiedDeviceCode = null

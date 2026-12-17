@@ -228,6 +228,8 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
             knownComputerIds = Set(next.map(\.id))
             sink?.backendDidUpdateComputers(next + personal.computers, spaces: spaces, loadState: loadState)
             for c in newlyAdded { core.loadSessions(computerId: c.id) }
+        case .sessionLoading(let cid):
+            (sink as? MachineDirectorySink)?.didChangeSessionLoading(cid, loading: core.sessionsLoading(computerId: cid))
         case .sessions(let cid):
             let rows = core.sessions(computerId: cid)
             sink?.backendDidUpdateSessions(computerId: cid, sessions: rows)

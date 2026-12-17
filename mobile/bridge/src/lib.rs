@@ -60,6 +60,8 @@ pub enum Change {
     CloseBrowser,
     Computers,
     Sessions { computer_id: String },
+    /// The in-flight flag changed, independent of a successful directory read.
+    SessionLoading { computer_id: String },
     /// The computer's files opened, closed or moved to another opening stage.
     Files { computer_id: String },
 }
@@ -212,6 +214,9 @@ impl Mobile {
     /// Loads (or reloads) the sessions on one computer.
     pub fn load_sessions(&self, computer_id: String) {
         places::load_sessions(&self.shared, computer_id);
+    }
+    pub fn sessions_loading(&self, computer_id: String) -> bool {
+        places::sessions_loading(&self.shared, &computer_id)
     }
     pub fn sessions(&self, computer_id: String) -> Vec<SessionInfo> {
         places::sessions(&self.shared, &computer_id)

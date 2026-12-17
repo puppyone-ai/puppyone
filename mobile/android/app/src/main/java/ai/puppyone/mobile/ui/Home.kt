@@ -197,6 +197,7 @@ private fun ComputerSub(store: Store, c: Computer) {
         Row(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable { store.push(Route.ComputerR(c.id)) },
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             ComputerMark(c, 24.dp, store.isBusy(c.id), store.shapes)
+            if (store.loadingSessions[c.id] == true) Spinner(14.dp)
             Text(c.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
         }
         Row(Modifier.clip(RoundedCornerShape(16.dp)).clickable { if (folded) store.folded.remove(c.id) else store.folded.add(c.id) }.padding(6.dp),
