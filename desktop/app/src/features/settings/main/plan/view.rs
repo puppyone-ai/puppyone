@@ -353,9 +353,18 @@ impl SettingsWorkspaceSurface {
             .clone();
         // Only the space's owner can buy or change; others see the plan.
         let owner = snapshot.can_manage_billing == Some(true);
-        let sellable =
-            !snapshot.catalog_unavailable && view.authoritative && !controller.disabled && owner;
-        let busy = controller.acting || snapshot.loading || controller.polling.is_some();
+        let sellable = !snapshot.catalog_unavailable
+            && !snapshot.error
+            && view.authoritative
+            && !controller.disabled
+            && owner
+            && controller.add_on.expected.is_none()
+            && controller.polling.is_none()
+            && !controller.add_on.pending;
+        let busy = controller.acting
+            || snapshot.loading
+            || controller.polling.is_some()
+            || controller.add_on.pending;
         let held_plan = summary
             .as_ref()
             .map(|s| s.plan_id.clone())
@@ -390,17 +399,6 @@ impl SettingsWorkspaceSurface {
                 );
             }
             if !holding.cancel_at_period_end && controller.target.is_none() {
-                if controller.confirming_stop {
-                    actions.push(
-                        Button::new("plan-abort-stop")
-                            .label(tr("settings.plan.cancel"))
-                            .on_click(cx.listener(|s, _, _, cx| {
-                                s.plan_page.controller.confirming_stop = false;
-                                cx.notify();
-                            }))
-                            .into_any_element(),
-                    );
-                }
                 actions.push(
                     Button::new("plan-stop-renewal")
                         .label(tr(if controller.stop_requested {
@@ -413,7 +411,9 @@ impl SettingsWorkspaceSurface {
                         .disabled(
                             controller.acting || snapshot.loading || controller.stop_requested,
                         )
-                        .on_click(cx.listener(|s, _, _, cx| s.stop_renewal(cx)))
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            s.open_billing(super::prompt::BillingIntent::Stop, None, cx)
+                        }))
                         .into_any_element(),
                 );
             }
@@ -430,6 +430,39 @@ impl SettingsWorkspaceSurface {
         }
 
         let mut notices = vec![];
+        if sellable
+            && seat_changes
+            && holding.scheduled.is_none()
+            && controller.target.is_none()
+            && let Some(op) = controller.operations.iter().find(|op| {
+                op.kind == "member_activation"
+                    && op.action_required
+                    && !op.terminal
+                    && op.target_seat_quantity.is_some_and(|n| n > holding.seats)
+            })
+        {
+            let operation = op.id.clone();
+            let seats = op.target_seat_quantity.unwrap();
+            notices.push(
+                row(
+                    tr("native.billing.seatTitle"),
+                    Button::new("review-member-seat")
+                        .label(tr("native.billing.review"))
+                        .disabled(busy)
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.open_billing(
+                                super::prompt::BillingIntent::Seats {
+                                    operation: operation.clone(),
+                                    seats,
+                                },
+                                None,
+                                cx,
+                            )
+                        })),
+                )
+                .into_any_element(),
+            );
+        }
         if holding.scheduled.is_some() {
             let keep = (owner && sellable && current.purchasable && controller.target.is_none())
                 .then(|| current.catalog_plan.clone())
@@ -1369,6 +1402,7 @@ fn gain_list(plan: &PlanOffer) -> Vec<String> {
     match plan.id {
         PlanId::Free => vec![gains(plan)],
         PlanId::Team => vec![
+            tr("native.billing.streamGain").to_owned(),
             tf(
                 "native.plan.computerHoursPerPerson",
                 &[("hours", f::hours(plan.agent_hours).into())],

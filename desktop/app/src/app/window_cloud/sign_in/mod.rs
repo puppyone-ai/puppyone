@@ -2,6 +2,7 @@
 //! signing in unlocks before opening the browser OAuth flow, with the
 //! radial-spoke Cloud pile (`hub::spokes`) and Grok Bot link-handoff
 //! (`forward::scene`) moments ([`crate::ui::moments`]) at `228px` (`0.6` scale).
+mod ade;
 use super::WindowCloud;
 use crate::app::dialogs::DialogKey;
 use crate::features::cloud::account::{self, Status};
@@ -12,6 +13,7 @@ use crate::ui::{
     components::{Button, ButtonVariant, Icon, IconButton, ProductIcon, SurfaceFrame},
     loading::{LoaderSize, LoadingMark, Tone},
 };
+pub(in crate::app) use ade::Reason;
 use gpui::{prelude::*, *};
 use gpui_kit::{
     base::{Dialog as BaseDialog, h_flex, v_flex},
@@ -67,6 +69,11 @@ fn at_rest(cx: &App) -> bool {
 }
 
 pub(in crate::app) struct SignInDialog {
+    #[cfg(feature = "dev-capture")]
+    lab: bool,
+    reason: Option<Reason>,
+    instructions: bool,
+    copied: bool,
     carousel: Carousel,
     /// The pointer is over the carousel, which holds the open moment.
     hovered: bool,
@@ -79,6 +86,11 @@ pub(in crate::app) struct SignInDialog {
 impl SignInDialog {
     fn new(cx: &mut Context<WindowCloud>) -> Self {
         Self {
+            #[cfg(feature = "dev-capture")]
+            lab: false,
+            reason: None,
+            instructions: false,
+            copied: false,
             carousel: Carousel::new(HOLDS),
             hovered: false,
             primary_focus: cx.focus_handle(),
@@ -143,7 +155,31 @@ impl WindowCloud {
 
     /// Closes the explainer automatically as soon as an account session lands.
     pub(super) fn sync_sign_in(&mut self, cx: &mut Context<Self>) {
-        if self.sign_in.is_some() && account::has_account(cx) {
+        let Some(state) = &mut self.sign_in else {
+            return;
+        };
+        #[cfg(feature = "dev-capture")]
+        if state.lab {
+            return;
+        }
+        if account::has_account(cx) {
+            if state.reason == Some(Reason::AddComputer) {
+                state.instructions = true;
+                cx.notify();
+                return;
+            }
+            let next = state.reason;
+            self.sign_in = None;
+            self.close_dialog(DialogKey::SignIn, cx);
+            if next == Some(Reason::NewCloud) {
+                cx.emit(super::CloudEvent::NewCloudMachine);
+            }
+            if next == Some(Reason::Account) {
+                cx.emit(super::CloudEvent::OpenSettings(
+                    crate::features::settings::Page::Account,
+                ));
+            }
+        } else if state.instructions {
             self.sign_in = None;
             self.close_dialog(DialogKey::SignIn, cx);
         }
@@ -179,6 +215,9 @@ impl WindowCloud {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if let Some(reason) = self.sign_in.as_ref().and_then(|state| state.reason) {
+            return self.ade_sign_in(reason, cx);
+        }
         if account::has_account(cx) {
             return Empty.into_any_element();
         }

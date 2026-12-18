@@ -241,18 +241,16 @@ impl SettingsWorkspaceSurface {
         .filter(|_| top_up && failed.is_none());
         let mut actions = h_flex().gap(px(8.));
         if top_up {
-            for (index, pack) in packs.into_iter().enumerate() {
-                let id = pack.id.clone();
+            if !packs.is_empty() || state.top_up == TopUp::Waiting {
                 actions = actions.child(
-                    Button::new(("compute-top-up", index))
-                        .label(tf(
-                            "agent.compute.topUp",
-                            &[("amount", money(pack.price_cents * 10_000).into())],
-                        ))
-                        .disabled(pending)
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            let id = id.clone();
-                            global_compute(cx).update(cx, |c, cx| c.checkout(id, cx));
+                    Button::new("compute-top-up")
+                        .label(tr("native.billing.topUp"))
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            s.open_billing(
+                                crate::features::settings::BillingIntent::Credit,
+                                None,
+                                cx,
+                            )
                         })),
                 );
             }

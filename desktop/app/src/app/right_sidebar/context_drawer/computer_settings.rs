@@ -213,31 +213,34 @@ impl ContextDrawer {
             ));
         let mut next_idx = 3;
         if computer.hosted {
-            let screen_val =
-                if screen_plan_required || install_error == Some(SandboxError::PlanRequired) {
-                    Button::new("inspector-upgrade-screen-inline")
-                        .variant(ButtonVariant::Outline)
-                        .label(tr("puppytwo.inspector.upgradeToEnableScreen"))
-                        .on_click(cx.listener(|_, _, _, cx| {
-                            cx.emit(ContextDrawerEvent::OpenPlanSettings);
-                        }))
-                        .into_any_element()
-                } else if can_install_screen {
-                    Button::new("inspector-activate-screen-inline")
-                        .variant(ButtonVariant::Outline)
-                        .disabled(installing_screen)
-                        .label(tr(if installing_screen {
-                            "puppytwo.inspector.activatingScreen"
-                        } else {
-                            "puppytwo.inspector.activateScreen"
-                        }))
-                        .on_click(cx.listener(|_, _, _, cx| {
-                            cx.emit(ContextDrawerEvent::ActivateScreen);
-                        }))
-                        .into_any_element()
-                } else {
-                    div().truncate().child(screen_status).into_any_element()
-                };
+            let screen_val = if screen_plan_required
+                || matches!(
+                    install_error,
+                    Some(SandboxError::PlanRequired | SandboxError::HoursExhausted)
+                ) {
+                Button::new("inspector-upgrade-screen-inline")
+                    .variant(ButtonVariant::Outline)
+                    .label(tr("native.billing.reviewPlanAction"))
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        cx.emit(ContextDrawerEvent::OpenPlanSettings);
+                    }))
+                    .into_any_element()
+            } else if can_install_screen {
+                Button::new("inspector-activate-screen-inline")
+                    .variant(ButtonVariant::Outline)
+                    .disabled(installing_screen)
+                    .label(tr(if installing_screen {
+                        "puppytwo.inspector.activatingScreen"
+                    } else {
+                        "puppytwo.inspector.activateScreen"
+                    }))
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        cx.emit(ContextDrawerEvent::ActivateScreen);
+                    }))
+                    .into_any_element()
+            } else {
+                div().truncate().child(screen_status).into_any_element()
+            };
             rows = rows.child(kv_row(
                 next_idx,
                 tr("puppytwo.inspector.screen"),

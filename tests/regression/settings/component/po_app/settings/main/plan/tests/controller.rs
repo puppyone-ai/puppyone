@@ -2,6 +2,8 @@
 //! Server replies and the executor are controlled; no live payment is created.
 use super::*;
 use crate::workspace::cloud::billing::{self, Operation, Plan};
+#[path = "prompts.rs"]
+mod prompts;
 use std::{
     collections::{HashMap, VecDeque},
     sync::Mutex,

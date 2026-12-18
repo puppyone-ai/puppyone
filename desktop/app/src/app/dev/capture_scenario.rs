@@ -129,6 +129,8 @@ enum Step {
     /// `plan-fixture:<state>`: Settings › Plan as `#cloud-plans-visual-smoke`
     /// shows it (`free`, `team`, `enterprise`, `scheduled`).
     PlanFixture(String),
+    /// Offline ADE payment artboards; never performs a checkout.
+    BillingFixture(String),
     /// `settings-fixture:<space>/<page>`: Settings by scope over a fixture
     /// account's three spaces (`settings_lab`).
     SettingsFixture(String),
@@ -304,6 +306,7 @@ fn parse(text: &str) -> VecDeque<Step> {
                 "sign-in" => Step::SignIn,
                 "hosts-fixture" => Step::HostsFixture,
                 "plan-fixture" => Step::PlanFixture(arg.to_string()),
+                "billing-fixture" => Step::BillingFixture(arg.to_string()),
                 "settings-fixture" => Step::SettingsFixture(arg.to_string()),
                 "cloud-offline" => Step::CloudOffline,
                 "updates-fixture" => Step::UpdatesFixture(arg.to_string()),
@@ -1003,6 +1006,18 @@ impl Shell {
                     p.state.experimental.cloud_workspace = true;
                     cx.notify();
                 });
+            }
+            Step::BillingFixture(state) => {
+                crate::features::cloud::account::install_offline(cx);
+                if state == "gate" || state == "account" {
+                    self.agent.sidebar.update(cx, |_, cx| cx.notify());
+                } else if state == "sign-in" || state == "add" || state == "sign-wait" {
+                    self.cloud
+                        .update(cx, |c, cx| c.ade_login_lab(state, window, cx));
+                } else {
+                    let settings = self.dialogs.read(cx).settings.clone();
+                    settings.update(cx, |s, cx| s.install_billing_lab(state, cx));
+                }
             }
             Step::PlanFixture(state) => {
                 // An available account and Cloud with payments, nothing behind them.

@@ -72,18 +72,25 @@ pub(in crate::app) fn fill_account_menu(
     menu: Menu,
     email: String,
     muted: Rgba,
+    billing: Option<gpui::AnyElement>,
     on_account: impl Fn(&mut Window, &mut App) + 'static,
     on_settings: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Menu {
-    menu.variant(MenuVariant::Project)
+    let menu = menu
+        .variant(MenuVariant::Project)
         .min_w(px(MENU_WIDTH))
         .max_w(px(320.))
         .item(MenuItem::new(email).fact(true).color(muted))
-        .separator()
-        .items([
-            MenuItem::new(tr("settings.sidebar.account")).on_click(on_account),
-            MenuItem::new(tr("shell.navigation.settings")).on_click(on_settings),
-        ])
-        .separator()
-        .item(MenuItem::new(tr("settings.account.signOut")).on_click(|_, cx| sign_out(cx)))
+        .separator();
+    let menu = if let Some(billing) = billing {
+        menu.child_element(billing).separator()
+    } else {
+        menu
+    };
+    menu.items([
+        MenuItem::new(tr("settings.sidebar.account")).on_click(on_account),
+        MenuItem::new(tr("shell.navigation.settings")).on_click(on_settings),
+    ])
+    .separator()
+    .item(MenuItem::new(tr("settings.account.signOut")).on_click(|_, cx| sign_out(cx)))
 }

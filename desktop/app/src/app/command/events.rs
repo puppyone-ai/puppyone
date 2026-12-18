@@ -243,6 +243,47 @@ impl Shell {
             }
         }
     }
+    fn open_screen_billing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::{
+            features::{
+                hosts,
+                settings::{BillingIntent, Page},
+            },
+            workspace::machine::ConnectionTarget,
+        };
+        if !crate::features::flags::payments_enabled(&self.prefs.store, cx) {
+            self.open_settings(Page::Account, window, cx);
+            return;
+        }
+        let screen = self.cloud.read(cx).screen.clone();
+        let Some(target) = screen.read(cx).bound_machine() else {
+            return;
+        };
+        let name = match &target {
+            ConnectionTarget::Local => return,
+            ConnectionTarget::Remote(device) => hosts::current(cx)
+                .and_then(|h| h.other_device(device).map(|d| h.device_label(d)))
+                .unwrap_or_else(|| crate::localization::t("hosts.settings.others").to_owned()),
+            ConnectionTarget::Cloud(project) => self.resolve_cloud_computer_identity(project, cx).0,
+        };
+        let intent = match &target {
+            ConnectionTarget::Cloud(project) if screen.read(cx).needs_hours() => {
+                BillingIntent::Hours(project.clone())
+            }
+            _ => BillingIntent::Screen {
+                target: target.clone(),
+                name,
+            },
+        };
+        let resume = std::rc::Rc::new(move |cx: &mut App| {
+            screen.update(cx, |s, cx| s.resume_paid_screen(&target, cx))
+        });
+        self.dialogs
+            .read(cx)
+            .settings
+            .clone()
+            .update(cx, |s, cx| s.open_billing(intent, Some(resume), cx));
+    }
     /// What the Cloud asks of the window.
     pub(in crate::app) fn cloud_event(
         &mut self,
@@ -254,6 +295,22 @@ impl Shell {
         match event {
             CloudEvent::OpenCloud(project) => {
                 self.open_cloud_entry(project.clone(), window, cx);
+            }
+            CloudEvent::NewCloudMachine => self.open_new_cloud_machine(window, cx),
+            CloudEvent::ScreenBilling => self.open_screen_billing(window, cx),
+            CloudEvent::HoursBilling(project) => {
+                let cloud = self.cloud.downgrade();
+                let id = project.clone();
+                let resume = std::rc::Rc::new(move |cx: &mut App| {
+                    let _ = cloud.update(cx, |_, cx| cx.emit(CloudEvent::OpenCloud(id.clone())));
+                });
+                self.dialogs.read(cx).settings.clone().update(cx, |s, cx| {
+                    s.open_billing(
+                        crate::features::settings::BillingIntent::Hours(project.clone()),
+                        Some(resume),
+                        cx,
+                    )
+                });
             }
             CloudEvent::OpenSettings(page) => return self.open_settings(*page, window, cx),
             CloudEvent::Popover(popover) => return self.set_popover(*popover, cx),
@@ -1454,7 +1511,9 @@ impl Shell {
         );
         let account_available = crate::features::flags::account_available(cx);
         if account_available && !signed_in {
-            self.cloud.update(cx, |c, cx| c.open_sign_in(window, cx));
+            self.cloud.update(cx, |c, cx| {
+                c.open_ade_sign_in(window_cloud::sign_in::Reason::NewCloud, window, cx)
+            });
         } else if !crate::features::flags::cloud_enabled(&self.prefs.store, cx) {
             use crate::features::settings::Page;
             if !self.is_agent_view(cx) {
@@ -1835,15 +1894,43 @@ impl Shell {
             AgentSidebarEvent::RefreshCloudCatalog => {
                 self.refresh_cloud_catalog(true, cx);
             }
-            AgentSidebarEvent::SignIn => {
+            AgentSidebarEvent::SignIn | AgentSidebarEvent::AddComputer => {
                 self.set_popover(None, cx);
-                self.cloud.update(cx, |c, cx| c.open_sign_in(window, cx));
+                use window_cloud::sign_in::Reason;
+                let reason = if matches!(event, AgentSidebarEvent::AddComputer) {
+                    Reason::AddComputer
+                } else {
+                    Reason::Account
+                };
+                self.cloud
+                    .update(cx, |c, cx| c.open_ade_sign_in(reason, window, cx));
             }
+            AgentSidebarEvent::TopUp => self.open_credit_sheet(window, cx),
+            AgentSidebarEvent::ManagePlan(org) => self.show_settings(
+                Some(crate::features::settings::Page::Plan),
+                Some(org.clone()),
+                false,
+                window,
+                cx,
+            ),
             AgentSidebarEvent::OpenSettings(page) => {
                 return self.open_settings(*page, window, cx);
             }
         }
         cx.notify();
+    }
+    fn open_credit_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !crate::features::cloud::account::has_account(cx) {
+            self.cloud.update(cx, |c, cx| {
+                c.open_ade_sign_in(window_cloud::sign_in::Reason::Model, window, cx)
+            });
+        } else if crate::features::flags::payments_enabled(&self.prefs.store, cx) {
+            self.dialogs.read(cx).settings.clone().update(cx, |s, cx| {
+                s.open_billing(crate::features::settings::BillingIntent::Credit, None, cx)
+            });
+        } else {
+            self.open_settings(crate::features::settings::Page::Account, window, cx);
+        }
     }
     /// Events emitted directly by the first-class `AgentBench` kernel.
     pub(in crate::app) fn agent_bench_event(
@@ -1858,7 +1945,7 @@ impl Shell {
             AgentBenchEvent::OpenModelConnections => {
                 self.open_settings(Page::ModelConnections, window, cx)
             }
-            AgentBenchEvent::OpenAccount => self.open_settings(Page::Account, window, cx),
+            AgentBenchEvent::OpenAccount => self.open_credit_sheet(window, cx),
             AgentBenchEvent::OpenAgentFile { root, path } => {
                 let clean = crate::features::chat_session::strip_file_line_anchor(path);
                 if self.is_agent_view(cx) {
@@ -2179,6 +2266,9 @@ impl Shell {
                 if self.is_agent_view(cx) {
                     self.sidebar.update(cx, |s, cx| s.open_preview(cx));
                 }
+            }
+            SidebarEvent::OpenSettings(crate::features::settings::Page::Plan) => {
+                return self.open_screen_billing(window, cx);
             }
             SidebarEvent::OpenSettings(page) => return self.open_settings(*page, window, cx),
             SidebarEvent::Closed => self.frame.focus.focus(window, cx),

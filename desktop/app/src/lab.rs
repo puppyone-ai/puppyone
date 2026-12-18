@@ -49,6 +49,13 @@ static CLOCK: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
 pub fn clock() -> Option<i64> {
     CLOCK.get().copied()
 }
+/// Display a billing fixture in the real composer or account popover.
+pub(crate) fn billing_frame(case: &str) -> bool {
+    let step = format!("billing-fixture:{case}");
+    std::env::var("PUPPYONE_CAPTURE_SCENARIO")
+        .is_ok_and(|steps| steps.split(';').any(|action| action == step))
+}
+
 /// True in the pixel lab: finite attention animations render at rest, as
 /// they do in the reference images.
 pub fn settled() -> bool {
@@ -94,15 +101,22 @@ impl Lab {
         let gallery = scenario.strip_prefix("gallery");
         let editor_file = scenario.strip_prefix("editor-").and_then(|case| {
             Some(match case {
-                "code" => ("sample.ts", include_str!("../../../fixtures/editor/sample.ts")),
+                "code" => (
+                    "sample.ts",
+                    include_str!("../../../fixtures/editor/sample.ts"),
+                ),
                 "json" => (
                     "sample.json",
                     include_str!("../../../fixtures/editor/sample.json"),
                 ),
-                "md" | "md-menu" | "md-source" | "md-find" => {
-                    ("sample.md", include_str!("../../../fixtures/editor/sample.md"))
-                }
-                "csv" | "csv-menu" => ("sample.csv", include_str!("../../../fixtures/editor/sample.csv")),
+                "md" | "md-menu" | "md-source" | "md-find" => (
+                    "sample.md",
+                    include_str!("../../../fixtures/editor/sample.md"),
+                ),
+                "csv" | "csv-menu" => (
+                    "sample.csv",
+                    include_str!("../../../fixtures/editor/sample.csv"),
+                ),
                 "html-edit" => (
                     "sample.html",
                     include_str!("../../../fixtures/editor/sample.html"),
@@ -276,8 +290,7 @@ impl Lab {
                     Surface::Settings(settings)
                 }
                 None => {
-                    let (workbench, launcher) =
-                        crate::app::agent_bench::compose(window, cx);
+                    let (workbench, launcher) = crate::app::agent_bench::compose(window, cx);
                     launcher.update(cx, |l, cx| l.lab_fixture(&scenario, window, cx));
                     cx.observe(&workbench, |_, _, cx| cx.notify()).detach();
                     Surface::AgentBench(workbench)

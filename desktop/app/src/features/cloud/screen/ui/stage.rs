@@ -281,6 +281,13 @@ impl CloudScreen {
             ));
         } else if failed {
             let retry = entity.clone();
+            let billing = matches!(
+                self.failure,
+                Some(
+                    crate::workspace::screen::ScreenFailure::PlanRequired
+                        | crate::workspace::screen::ScreenFailure::HoursExhausted
+                )
+            ) && crate::features::flags::payments_enabled(&self.preferences, cx);
             live_viewport = live_viewport.child(monitor_notice(
                 "cloud-screen-failed-surface",
                 tr(match self.failure {
@@ -310,9 +317,21 @@ impl CloudScreen {
                 .into(),
                 Some((
                     "cloud-screen-retry",
-                    tr("cloud.sandbox.screen.retry"),
+                    tr(if billing {
+                        "native.billing.reviewPlanAction"
+                    } else {
+                        "cloud.sandbox.screen.retry"
+                    }),
                     false,
-                    Box::new(move |cx| retry.update(cx, |s, cx| s.retry(cx))),
+                    Box::new(move |cx| {
+                        retry.update(cx, |s, cx| {
+                            if billing {
+                                cx.emit(crate::features::cloud::CloudScreenEvent::Billing)
+                            } else {
+                                s.retry(cx)
+                            }
+                        })
+                    }),
                 )),
             ));
         } else if self.display_sleeping {

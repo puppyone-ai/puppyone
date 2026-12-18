@@ -102,6 +102,7 @@ impl WindowCloud {
                     "workspace-plan-required" | "workspace-hours-exhausted"
                 ) && crate::features::flags::cloud_enabled(&self.preferences, cx)
                     && crate::features::flags::payments_enabled(&self.preferences, cx);
+                let exhausted = failure.code == "workspace-hours-exhausted" && open_plan;
                 let (label_key, page) = if open_plan {
                     (
                         "settings.sidebar.seats",
@@ -119,7 +120,11 @@ impl WindowCloud {
                         .label(tr(label_key))
                         .on_click(cx.listener(move |s, _, _, cx| {
                             s.close_cloud_recovery(cx);
-                            cx.emit(CloudEvent::OpenSettings(page));
+                            if exhausted {
+                                cx.emit(CloudEvent::HoursBilling(project.clone()));
+                            } else {
+                                cx.emit(CloudEvent::OpenSettings(page));
+                            }
                         })),
                 )
             }
