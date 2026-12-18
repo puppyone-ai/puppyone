@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import ci_sections as ci
 import ci_reuse
+import ci_stable
 import ci_test_binary as binaries
 import workspace_tests as suite
 
@@ -112,6 +113,40 @@ class SectionReceipts(unittest.TestCase):
                     ci.combine(parts, new, self.hashes, full=True)
                 with self.assertRaises(ValueError):
                     ci.combine(parts, new, self.hashes, full=True, prior=dict(origin, run='31'))
+
+    def test_merge_keeps_its_own_identity_and_the_real_origin_of_each_check(self):
+        candidate = self.context['baseCommit']
+        target = dict(self.context, baseCommit='b' * 40, runId='42')
+        prior = dict(mode='full', run='27', commit=candidate)
+        proof = ci.combine(self.parts, target, self.hashes, full=True, prior=prior)
+        self.assertEqual(proof['baseCommit'], target['baseCommit'])
+        self.assertEqual(proof['sectionCommits'], dict.fromkeys(ci.SECTIONS, candidate))
+        self.assertEqual(proof['sectionRuns'], dict.fromkeys(ci.SECTIONS, '27'))
+        with self.assertRaises(ValueError):
+            ci.combine(self.parts, target, self.hashes, full=True, prior=dict(prior, commit='c' * 40))
+        proof.update(sourceTree='t', promotedFrom=candidate)
+        with patch('ci_stable.git', side_effect=['t', 'parent ' + candidate, 'parent', 't']):
+            self.assertEqual(ci_stable.internal_commit(proof, 'b' * 40, '42', 'org/repo'), candidate)
+        with patch('ci_stable.git', side_effect=['t', 'parent ' + candidate, 'parent', 'different']):
+            with self.assertRaises(ValueError):
+                ci_stable.internal_commit(proof, 'b' * 40, '42', 'org/repo')
+
+    def test_pr_and_main_must_be_the_unchanged_candidate_tree(self):
+        base, tip = 'b' * 40, 'c' * 40
+        pr = dict(base=dict(ref='main', sha=base, repo=dict(full_name='org/repo')),
+                  head=dict(ref='qubits', sha=tip, repo=dict(full_name='org/repo')))
+        parents = base + ' ' + tip
+        def resolve(event, data, refs):
+            with patch('ci_reuse.git', side_effect=refs):
+                return ci_reuse.promotion_source(event, data, self.context)
+        for event, data in [('pull_request', dict(pull_request=pr)),
+                            ('push', dict(ref='refs/heads/main', before=base))]:
+            self.assertEqual(resolve(event, data, [parents, 'tree', 'tree', base]), (tip, base, 'tree'))
+            self.assertIsNone(resolve(event, data, [parents, 'tree', 'tree', 'old-base']))
+        self.assertIsNone(resolve('pull_request', dict(pull_request=pr), [parents, 'tree', 'different']))
+        for head in (dict(ref='try/demo'), dict(repo=dict(full_name='fork/repo')), dict(sha='d' * 40)):
+            changed = dict(pr, head=dict(pr['head'], **head))
+            self.assertIsNone(resolve('pull_request', dict(pull_request=changed), [parents]))
 
     def test_join_requires_workspace_results_and_ignores_optional_coverage(self):
         with tempfile.TemporaryDirectory() as tmp:

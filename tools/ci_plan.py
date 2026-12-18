@@ -49,6 +49,11 @@ def pr_packages(files):
             crates.add(parts[4].replace('_', '-'))
         elif not classify(path).isdisjoint(DESKTOP):
             return []
+    # Include downstream desktop consumers, not only the crate owning a file.
+    if 'po-ui' in crates:
+        crates.add('po-file-bench')
+    if crates:
+        crates.add('po-app')
     return sorted(crates)
 
 
@@ -63,7 +68,7 @@ def changed_files(base, head, pull_request):
     return [os.fsdecode(item) for item in data.split(b'\0') if item]
 
 
-def plan(event, branch, files, *, full=False, packages=False, reuse=None):
+def plan(event, branch, files, *, full=False, packages=False, reuse=None, release_base=None):
     nightly = event == 'schedule'
     pr = event == 'pull_request'
     candidate = (event == 'push' and (branch == 'main' or branch.startswith('release/') or full)
@@ -71,12 +76,15 @@ def plan(event, branch, files, *, full=False, packages=False, reuse=None):
     targets = set().union(*(classify(p) for p in files)) if files else ALL.copy()
     if nightly or event == 'workflow_dispatch':
         targets = ALL.copy()
-    if packages or nightly:
+    if packages or nightly or not files:
         targets.update(('windows', 'linux', 'windows-package', 'linux-package'))
+    # A frozen candidate owns the entire promotion diff, not just the final
+    # version bump. Its Build includes every gate the release PR would select.
+    release = candidate and event == 'push' and branch in ('qubits', 'main')
     if candidate:
-        # Linux installers and mobile apps have independent release trains.
         targets.update(('mac', 'windows', 'windows-package'))
-        targets.difference_update(('linux', 'linux-package'))
+        if not release:
+            targets.difference_update(('linux', 'linux-package'))
     # Preserve the Host workflow's shared dependency coverage even when a
     # narrower installer or desktop routing rule determines the other jobs.
     host = 'host' in targets or any(
@@ -87,27 +95,34 @@ def plan(event, branch, files, *, full=False, packages=False, reuse=None):
     mac = 'mac' in targets
     windows = 'windows' in targets
     linux = 'linux' in targets
+    selected = pr_packages(files)
+    # Narrow ordinary desktop pushes only for known owners. Shared or unknown
+    # inputs still get the conservative regression plan.
+    targeted = event == 'push' and branch == 'qubits' and not candidate and bool(selected)
+    quick = pr or targeted
     modes = ['native', 'workspace', 'release'] if candidate else ['native', 'workspace']
     if reuse:
-        if event != 'push' or branch != 'main' or reuse not in ('regression', 'full'):
-            raise ValueError('Evidence reuse requires main promotion')
-        if reuse == 'full':
-            mac = windows = False
+        if not (event == 'push' and branch == 'main' and reuse in ('regression', 'full')
+                or pr and reuse == 'promotion' and not packages and branch == 'main'):
+            raise ValueError('Evidence reuse requires verified promotion')
+        if reuse in ('full', 'promotion'):
+            mac = windows = linux = False
+            targets.clear()
+            host = False
         else:
             modes = ['release']
     return {
-        'reuse': reuse or '',
-        'pr_packages': pr_packages(files) if pr else [],
-        'full': candidate, 'quick': pr, 'nightly': nightly, 'mac': mac,
+        'reuse': reuse or '', 'release_base': release_base or '',
+        'pr_packages': selected if quick and not reuse else [],
+        'full': candidate, 'quick': quick, 'nightly': nightly, 'mac': mac,
         'cross': windows or linux, 'windows': windows, 'linux': linux,
         'ios': 'ios' in targets, 'android': 'android' in targets, 'bridge': 'bridge' in targets,
-        # Non-PR builds stay on the independent Host publication workflow.
-        'host': pr and host,
-        'mobile': pr and bool({'ios', 'android'} & targets),
+        'host': (pr or release) and host,
+        'mobile': (pr or release) and bool({'ios', 'android', 'bridge'} & targets),
         'packages': 'windows-package' in targets, 'linux_packages': 'linux-package' in targets,
-        'sections': ['quick'] if pr else modes,
-        'receipt': candidate or (mac and not pr),
-        'desktop': candidate or mac or windows or linux,
+        'sections': ['quick'] if quick else modes,
+        'receipt': candidate or (mac and not quick),
+        'desktop': candidate or mac or windows or linux or bool(reuse),
     }
 
 
@@ -133,8 +148,17 @@ def main():
         results = json.loads(os.environ['JOB_RESULTS'])
         validate_jobs(json.loads(results['fast-gate']['outputs']['plan']), results)
         return
-    paths = args.paths or changed_files(os.getenv('BASE_SHA'), os.getenv('GITHUB_SHA'), args.event == 'pull_request')
-    selected = plan(args.event, args.branch, paths, full=args.full or os.getenv('FULL') == 'true',
+    full = args.full or os.getenv('FULL') == 'true'
+    base, head = os.getenv('BASE_SHA'), os.getenv('GITHUB_SHA')
+    release_base = None
+    if args.event == 'push' and (args.branch == 'main' or (args.branch == 'qubits' and full)):
+        if args.branch == 'qubits' and not args.paths:
+            base = subprocess.check_output(['git', 'rev-parse', 'refs/remotes/origin/main'],
+                                           cwd=ROOT, text=True).strip()
+        release_base = base or ''
+    paths = args.paths or changed_files(base, head, args.event == 'pull_request')
+    branch = os.getenv('GITHUB_BASE_REF') if args.event == 'pull_request' else None
+    selected = plan(args.event, branch or args.branch, paths, full=full, release_base=release_base,
                     packages=os.getenv('PACKAGES') == 'true', reuse=os.getenv('PRIOR_MODE'))
     print(json.dumps(selected, indent=2))
     if os.getenv('GITHUB_OUTPUT'):

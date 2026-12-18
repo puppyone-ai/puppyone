@@ -8,7 +8,7 @@ name: PuppyOne Host (Linux)
 
 on:
   push:
-    branches: [qubits, main]
+    branches: [qubits]
     paths:
       - 'host/**'
       - 'tests/regression/**/puppyone_host/**'
@@ -41,6 +41,8 @@ concurrency:
 
 jobs:
   build:
+    # Release candidates and main run this reusable gate through rust-tests.
+    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[full-ci]')
     uses: ./.github/workflows/host-tests.yml
 
   publish:

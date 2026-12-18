@@ -4,7 +4,7 @@ CLI Named Pipe handshake, local-feed self-update, and clean uninstall smoke test
 
 Intended for Windows CI (`windows-2025`):
   1. Generates a temporary self-signed Authenticode certificate (`CN=PuppyOne`),
-     trusts it in `Cert:\\CurrentUser\\Root`, and cleans it up in `finally`.
+     trusts it on the disposable runner, and cleans it up in `finally`.
   2. Packages v1 (`0.4.90`) and v2 (`0.4.91`) signed NSIS installers via
      `tools/release/package.py --target windows --channel stable`.
   3. Silently installs v1 (`/S`), checks installed files, `pdfium.dll`, HKCU
@@ -20,6 +20,7 @@ Intended for Windows CI (`windows-2025`):
   6. Runs `Uninstall.exe /S` and verifies installation directory and HKCU
      registry cleanup.
 """
+import argparse
 import ctypes
 import functools
 import hashlib
@@ -32,8 +33,10 @@ import sys
 import tempfile
 import threading
 import time
-import winreg
 from pathlib import Path
+
+if sys.platform == 'win32':
+    import winreg
 
 ROOT = Path(__file__).resolve().parents[4]
 
@@ -199,23 +202,13 @@ def wait_for_file(path: Path, *, should_exist: bool, timeout_s: float = 45.0) ->
     raise TimeoutError(f"Timed out waiting for {path} to {state}")
 
 
-def main() -> None:
-    if sys.platform != "win32":
-        raise SystemExit("smoke_windows_nsis.py must run on Windows")
-    if not shutil.which("makensis"):
-        raise SystemExit("makensis is required on PATH before running Windows NSIS smoke test")
-    if not (shutil.which("signtool") or shutil.which("signtool.exe")):
-        raise SystemExit("signtool.exe is required on PATH before running Windows NSIS smoke test")
-
-    work = Path(tempfile.mkdtemp(prefix="puppyone-nsis-smoke-"))
-    pfx_path = work / "ci-signing.pfx"
-    pfx_password = "puppyone-ci-smoke-password"
-    thumbprint = ""
-    install_dir = Path(os.environ["LOCALAPPDATA"]) / "Programs" / "PuppyOne"
-    uninstaller = install_dir / "Uninstall.exe"
-
+def build_pair(work: Path, destination: Path) -> None:
+    if not shutil.which('makensis') or not shutil.which('signtool'):
+        raise SystemExit('Building NSIS fixtures requires makensis and signtool')
+    pfx_path = work / 'ci-signing.pfx'
+    pfx_password = 'puppyone-ci-smoke-password'
+    thumbprint = create_ci_signing_cert(pfx_path, pfx_password)
     try:
-        thumbprint = create_ci_signing_cert(pfx_path, pfx_password)
 
         pkg_env = {
             **os.environ,
@@ -276,9 +269,59 @@ def main() -> None:
             env=pkg_env,
         )
         v2_dir = v2_out / "stable"
-        assert next(v2_dir.glob("puppyone-0.4.91-*-setup.exe")).is_file()
-        assert (v2_dir / "stable.yml").is_file(), "missing v2 stable.yml"
+        v2_installer, = v2_dir.glob('puppyone-0.4.91-*-setup.exe')
+        # Never transfer the signing directory, the private key or build outputs.
+        destination.mkdir()
+        for source in (v1_installer, v2_installer, v2_dir / 'stable.yml', work / 'ci-signing.cer'):
+            shutil.copyfile(source, destination / source.name)
+    finally:
+        remove_ci_signing_cert(thumbprint)
 
+
+def pair_digest(folder: Path) -> str:
+    files = sorted(folder.iterdir())
+    expected = {'ci-signing.cer', 'stable.yml', 'puppyone-0.4.90-x64-setup.exe',
+                'puppyone-0.4.91-x64-setup.exe'}
+    if {file.name for file in files} != expected:
+        raise ValueError('Unexpected installer set')
+    # Bind both versions, the feed and public certificate to this workflow run.
+    identity = {k: os.environ[k] for k in ('GITHUB_REPOSITORY', 'GITHUB_RUN_ID', 'GITHUB_SHA')}
+    for file in files:
+        if file.is_symlink() or not file.is_file():
+            raise ValueError('Not a regular fixture file')
+        with file.open('rb') as stream:
+            identity[file.name] = hashlib.file_digest(stream, 'sha256').hexdigest()
+    return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+
+
+def trust_pair(folder: Path) -> str:
+    # Accept only this job's CI leaf on a disposable Windows runner. The public
+    # certificate is never persisted in a release artifact or a dependency cache.
+    script = r'''
+$ErrorActionPreference = 'Stop'
+$path = Join-Path $env:PAIR_DIR 'ci-signing.cer'
+$cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($path)
+if ($cert.Subject -ne 'CN=PuppyOne' -or $cert.Issuer -ne $cert.Subject) { throw 'Unexpected test identity' }
+foreach ($exe in Get-ChildItem -LiteralPath $env:PAIR_DIR -Filter '*.exe') {
+    $signature = Get-AuthenticodeSignature -LiteralPath $exe.FullName
+    if ($signature.SignerCertificate.Thumbprint -ne $cert.Thumbprint) { throw 'Wrong test signer' }
+}
+Import-Certificate -FilePath $path -CertStoreLocation 'Cert:\LocalMachine\Root' | Out-Null
+Write-Output $cert.Thumbprint
+'''
+    result = run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script],
+                 capture=True, timeout=60, env={**os.environ, 'PAIR_DIR': str(folder)})
+    return result.stdout.strip().splitlines()[-1].strip()
+
+
+def exercise(work: Path, v2_dir: Path) -> None:
+    install_dir = Path(os.environ['LOCALAPPDATA']) / 'Programs' / 'PuppyOne'
+    if install_dir.exists():
+        raise RuntimeError('NSIS smoke requires a clean, disposable Windows user')
+    uninstaller = install_dir / 'Uninstall.exe'
+    v1_installer, = v2_dir.glob('puppyone-0.4.90-*-setup.exe')
+    thumbprint = trust_pair(v2_dir)
+    try:
         # 3. Silent NSIS install of v1.
         run([v1_installer, "/S"])
         installed_exe = install_dir / "puppy-one-rust.exe"
@@ -411,10 +454,37 @@ def main() -> None:
         ), "Uninstall registry key left behind"
         print("Windows NSIS full lifecycle smoke test PASSED.", flush=True)
     finally:
-        if uninstaller.is_file():
-            run([uninstaller, "/S"], check=False)
-        remove_ci_signing_cert(thumbprint)
-        shutil.rmtree(work, ignore_errors=True)
+        try:
+            if uninstaller.is_file():
+                run([uninstaller, '/S'], check=False)
+        finally:
+            remove_ci_signing_cert(thumbprint)
+
+
+def main() -> None:
+    if sys.platform != 'win32':
+        raise SystemExit('smoke_windows_nsis.py must run on Windows')
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--prepare', type=Path)
+    mode.add_argument('--prepared', type=Path)
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix='puppyone-nsis-smoke-') as tmp:
+        work = Path(tmp)
+        if args.prepare:
+            build_pair(work, args.prepare)
+            with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+                print('digest=' + pair_digest(args.prepare), file=output)
+            return
+        if args.prepared:
+            if os.environ.get('PUPPYONE_CI_UPDATE_PROBE') != '1':
+                raise ValueError('Prepared smoke requires the prebuilt updater probe')
+            if pair_digest(args.prepared) != os.environ['NSIS_PAIR_DIGEST']:
+                raise ValueError('Wrong NSIS run, source or artifact digest')
+            exercise(work, args.prepared.resolve())
+        else:
+            build_pair(work, work / 'installers')
+            exercise(work, work / 'installers')
 
 
 if __name__ == "__main__":

@@ -83,7 +83,8 @@ def combine(parts, expected, hashes, *, full, prior=None):
                 'invalid prior evidence')
         imported = required if prior['mode'] == 'full' else {'native', 'workspace'}
     for name, part in parts.items():
-        origin = dict(expected, runId=prior['run']) if name in imported else expected
+        origin = (dict(expected, runId=prior['run'], baseCommit=prior.get('commit', expected['baseCommit']))
+                  if name in imported else expected)
         require(part.get('section') == name and all(part.get(k) == v for k, v in origin.items()),
                 f'{name}: wrong section, commit or workflow run')
         require(part.get('passed') is True and part.get('sourceUnchangedDuringVerification') is True
@@ -102,6 +103,7 @@ def combine(parts, expected, hashes, *, full, prior=None):
             'verifiedAt': datetime.now(timezone.utc).isoformat(), 'platform': parts['native']['platform'],
             'implementation': 'Rust desktop CI with per-section source verification',
             'sectionRuns': {name: part['runId'] for name, part in parts.items()},
+            'sectionCommits': {name: part['baseCommit'] for name, part in parts.items()},
             'checks': [checked[key] for key in ALL if key in checked], 'skipped': skipped,
             'sourceUnchangedDuringVerification': True, 'sourceHashes': hashes,
             'releaseBinarySha256': digest}
@@ -133,6 +135,13 @@ def join(full, prior=None):
     parts = {p.name.removesuffix('-section.json'): json.loads(p.read_text(encoding='utf-8'))
              for p in OUT.glob('*-section.json')}
     report = combine(parts, context(), source_hashes(), full=full, prior=prior)
+    if full and os.environ.get('GITHUB_EVENT_NAME') == 'push':
+        report['sourceTree'] = subprocess.check_output(
+            ['git', 'rev-parse', 'HEAD^{tree}'], cwd=ROOT, text=True).strip()
+        if os.environ.get('GITHUB_REF') == 'refs/heads/qubits':
+            report['promotionBase'] = os.environ['RELEASE_BASE']
+        elif prior and prior['mode'] == 'full':
+            report['promotedFrom'] = prior['commit']
     workspace = json.loads((ROOT / 'artifacts/workspace-tests/result.json').read_text(encoding='utf-8'))
     rows = validate_workspace(workspace)
     checks = report['checks']
@@ -164,7 +173,8 @@ if __name__ == '__main__':
         if mode:
             require(os.environ.get('GITHUB_EVENT_NAME') == 'push' and
                     os.environ.get('GITHUB_REF') == 'refs/heads/main', 'invalid promotion branch')
-            prior = dict(mode=mode, run=os.environ['PRIOR_RUN'])
+            prior = dict(mode=mode, run=os.environ['PRIOR_RUN'], commit=os.environ['PRIOR_COMMIT'])
+            require(re.fullmatch('[a-f0-9]{40}', prior['commit']), 'invalid candidate identity')
         join(args.full, prior)
     else:
         run_section(args.section)
