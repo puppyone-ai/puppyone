@@ -707,8 +707,10 @@ impl SettingsWorkspaceSurface {
                 s.plan_page.controller.acting = false;
                 match result {
                     Ok((url, operation)) => {
-                        let from_prompt =
-                            prompt_ticket.is_some() && prompt_ticket == s.submitted_prompt();
+                        let from_prompt = prompt_ticket.is_some()
+                            && prompt_ticket == s.submitted_prompt()
+                            && s.billing_prompt_current(cx)
+                            && s.plan_page.snapshot.can_manage_billing == Some(true);
                         let controller = &mut s.plan_page.controller;
                         if from_prompt {
                             controller.receipt = Some(prompt::Receipt::Plan {
@@ -1111,6 +1113,14 @@ impl SettingsWorkspaceSurface {
         add_on.message = None;
         let scope_epoch = self.plan_page.scope_epoch;
         let prompt_ticket = self.submitted_prompt();
+        // Match the recurring list price shown when the person clicked, not
+        // a later catalogue refresh. This is not the prorated amount due.
+        let offered = prompt_ticket.as_ref().and_then(|_| {
+            pricing::resolve_catalog(self.plan_page.snapshot.catalog.as_ref())
+                .add_ons
+                .into_iter()
+                .find(|offer| offer.id == id && offer.catalog_add_on.is_some())
+        });
         let task =
             cx.background_spawn(async move { client.change_add_on(&org, &id, quantity, key) });
         cx.spawn(async move |this, cx| {
@@ -1119,13 +1129,24 @@ impl SettingsWorkspaceSurface {
                 if !s.plan_scope_current(scope_epoch, &namespace, cx) {
                     return;
                 }
-                let from_prompt = prompt_ticket.is_some() && prompt_ticket == s.submitted_prompt();
+                let from_prompt = prompt_ticket.is_some()
+                    && prompt_ticket == s.submitted_prompt()
+                    && s.billing_prompt_current(cx)
+                    && s.plan_page.snapshot.can_manage_billing == Some(true);
                 let add_on = &mut s.plan_page.controller.add_on;
                 add_on.pending = false;
                 match result {
                     Ok(change) => {
                         if prompt_ticket.is_some()
-                            && (change.effective != "now" || change.target_quantity != quantity)
+                            && (change.effective != "now"
+                                || change.target_quantity != quantity
+                                || offered.as_ref().is_none_or(|offer| {
+                                    offer.currency != change.currency
+                                        || u64::try_from(offer.price_cents)
+                                            .ok()
+                                            .and_then(|price| price.checked_mul(quantity))
+                                            != Some(change.monthly_amount_cents)
+                                }))
                         {
                             add_on.message = Some((billing::MISMATCH, true));
                             cx.notify();

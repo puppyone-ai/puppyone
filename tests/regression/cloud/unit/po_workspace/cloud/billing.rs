@@ -327,6 +327,26 @@ fn a_quote_and_its_operation_must_answer_the_request() {
     assert!(same_quote(&quote(), &requested, "o"));
     assert!(!same_quote(&other, &requested, "o"));
     assert!(!same_quote(&quote(), &requested, "another"));
+    for changed in [
+        Quote {
+            currency: "EUR".into(),
+            ..quote()
+        },
+        Quote {
+            target_amount_cents: 7900,
+            ..quote()
+        },
+        Quote {
+            delta_amount_cents: 100,
+            ..quote()
+        },
+        Quote {
+            effective: Some("next_period".into()),
+            ..quote()
+        },
+    ] {
+        assert!(!same_quote(&changed, &requested, "o"));
+    }
     assert!(operation_matches(&operation(), &requested, "o", None));
     assert!(operation_matches(&operation(), &requested, "o", Some("op")));
     assert!(!operation_matches(&operation(), &requested, "o", Some("x")));

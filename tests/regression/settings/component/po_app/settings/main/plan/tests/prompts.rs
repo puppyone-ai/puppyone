@@ -97,6 +97,51 @@ fn remote_screen_reopens_one_checkout_and_only_resumes_after_settlement() {
     }
 }
 #[test]
+fn checkout_cannot_reprice_the_reviewed_quote_or_hijack_a_closed_prompt() {
+    for closed in [false, true] {
+        let mut h = fixture();
+        h.enqueue("summary", Ok(free()));
+        let mut q = quote_value("checkout");
+        q["target_seats"] = json!(1);
+        q["target_amount_cents"] = json!(2000);
+        h.enqueue("plan/quote", Ok(q.clone()));
+        if !closed {
+            // All IDs and the quantity match. Only the price changed.
+            q["target_amount_cents"] = json!(8000);
+        }
+        let mut op = operation_value("processing");
+        op["target_seat_quantity"] = json!(1);
+        h.enqueue(
+            "checkout",
+            Ok(json!({"quote":q,"operation":op,"checkout_url":"https://checkout.example/session"})),
+        );
+        let calls = open_screen(&mut h);
+        h.wait(|s| s.plan_page.controller.quote.is_some());
+        h.f.draw();
+        h.f.cx.update(|w, cx| w.click("billing-confirm", cx));
+        if closed {
+            // Dismiss without draining the completion queued by the click.
+            h.f.surface
+                .update(&mut h.f.cx, |s, cx| s.dismiss_billing(cx));
+        }
+        h.wait(|s| !s.plan_page.controller.acting);
+        assert_eq!(h.requests("checkout").len(), 1);
+        assert!(h.f.cx.opened_url().is_none());
+        h.f.surface.read_with(&h.f.cx, |s, _| {
+            let c = &s.plan_page.controller;
+            assert!(c.receipt.is_none());
+            if closed {
+                assert!(s.billing_prompt.is_none());
+                assert!(c.polling.is_some(), "an admitted operation still settles");
+            } else {
+                assert!(c.checkout_url.is_none());
+                assert_eq!(c.error, Some(billing::MISMATCH));
+            }
+        });
+        assert_eq!(calls.get(), 0);
+    }
+}
+#[test]
 fn member_and_unknown_space_do_not_quote_or_sell() {
     let mut h = fixture();
     h.server.lock().unwrap().replies.insert(
@@ -208,6 +253,36 @@ fn cloud_hours_use_the_catalog_pack_and_require_manual_continuation() {
     );
     click(&mut h, "billing-resume");
     assert_eq!(calls.get(), 1);
+}
+#[test]
+fn an_hour_pack_must_match_the_offered_price_currency_quantity_and_timing() {
+    for (field, changed) in [
+        ("monthly_amount_cents", json!(751)),
+        ("currency", json!("EUR")),
+        ("target_quantity", json!(2)),
+        ("effective", json!("next_period")),
+    ] {
+        let mut h = fixture();
+        set_machine_space(&mut h, "o1");
+        h.f.surface.update(&mut h.f.cx, |s, cx| {
+            s.open_billing(BillingIntent::Hours("vm".into()), None, cx)
+        });
+        h.wait(|s| {
+            !s.plan_page.snapshot.loading && s.plan_page.controller.operations_loaded == Some(true)
+        });
+        let mut change = json!({"org_id":"o1","add_on_id":"hours","current_quantity":0,"target_quantity":1,"monthly_amount_cents":750,"currency":"USD","outcome":"checkout","checkout_url":"https://checkout.example/hours","effective":"now"});
+        change[field] = changed;
+        h.enqueue("add-ons/hours", Ok(change));
+        click(&mut h, "billing-confirm");
+        h.wait(|s| !s.plan_page.controller.add_on.pending);
+        assert_eq!(h.requests("add-ons/hours").len(), 1);
+        assert!(h.f.cx.opened_url().is_none(), "accepted {field}");
+        h.f.surface.read_with(&h.f.cx, |s, _| {
+            let c = &s.plan_page.controller;
+            assert!(c.receipt.is_none() && c.checkout_url.is_none());
+            assert_eq!(c.add_on.message, Some((billing::MISMATCH, true)));
+        });
+    }
 }
 #[test]
 fn moved_cloud_computer_cannot_charge_a_previously_selected_space() {
