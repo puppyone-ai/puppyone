@@ -61,6 +61,46 @@ impl MachineRoute<'_> {
     }
 }
 
+/// Device visibility, admitted paths and the ability to request a screen are independent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PeerPresence {
+    Online,
+    Offline,
+    Paused,
+}
+
+pub struct PeerView<'a> {
+    pub device: &'a Device,
+    pub presence: PeerPresence,
+    pub paths: Vec<&'a Folder>,
+}
+
+impl<'a> PeerView<'a> {
+    pub fn new(device: &'a Device, disconnected: bool) -> Self {
+        let presence = if device.paused() {
+            PeerPresence::Paused
+        } else if device.state == "active" && device.online && !disconnected {
+            PeerPresence::Online
+        } else {
+            PeerPresence::Offline
+        };
+        let mut ids = HashSet::new();
+        let mut paths = device.shared_paths().collect::<Vec<_>>();
+        // Ambiguous grants cannot be used, but the machine still exists.
+        if device.folders.iter().any(|f| !ids.insert(f.id.to_ascii_lowercase())) {
+            paths.clear();
+        }
+        Self { device, presence, paths }
+    }
+
+    pub fn reachable(&self) -> bool { self.presence == PeerPresence::Online }
+
+    pub fn path(&self, id: &str, need: Capability) -> Option<&'a Folder> {
+        if !self.reachable() || self.paths.is_empty() { return None; }
+        self.device.resolve_folder(Some(id), need)
+    }
+}
+
 /// Keep the wire snapshot intact. Local aliases and VM links can arrive
 /// after the snapshot, in either order. No folder or capability is copied
 /// from a suppressed route to another.
@@ -177,6 +217,11 @@ impl MachineRegistry {
             && self.personal(d)
     }
 
+    /// For clients with no local IPC endpoint. Never create a synthetic local machine.
+    pub fn remote_machines(&self) -> impl Iterator<Item = PeerView<'_>> {
+        self.peers().map(|device| PeerView::new(device, false))
+    }
+
     pub fn this_registration(&self) -> Option<&Device> {
         let current = self.local.current.as_deref()?;
         self.registration(current).filter(|d| {
@@ -264,6 +309,8 @@ impl MachineRegistry {
         need: Capability,
     ) -> Option<(&Device, &Folder)> {
         let device = self.relay(id)?;
+        let peer = PeerView::new(device, false);
+        if !peer.reachable() || peer.paths.is_empty() { return None; }
         Some((device, device.resolve_folder(folder, need)?))
     }
 }

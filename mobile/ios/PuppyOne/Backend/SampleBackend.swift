@@ -121,7 +121,17 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
 
     // MARK: ComputerDirectory
 
-    func refresh() { publishComputers() }
+    func refresh() {
+        #if DEBUG
+        // An external change lets UI tests distinguish a real re-list from a bouncing scroll view.
+        if ProcessInfo.processInfo.environment["PUPPYONE_SAMPLE_FILE_UPDATES"] == "1",
+           let root = fs["todo"]?.firstIndex(where: { $0.n == "workspace" }) {
+            let incoming = FileNode(n: nextId("Incoming-"), d: "Now", kids: [])
+            fs["todo"]?[root].kids?.insert(incoming, at: 0)
+        }
+        #endif
+        publishComputers()
+    }
     func loadSessions(computerId: String) { _ = computerId }
 
     // MARK: ChatService

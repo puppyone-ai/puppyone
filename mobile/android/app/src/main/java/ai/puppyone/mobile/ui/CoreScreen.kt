@@ -75,6 +75,11 @@ class ScreenFeed(val cid: String) {
     var height by mutableIntStateOf(0)
     @Volatile private var live: LiveScreen? = null
     private var users = 0
+    private var video: VideoDecoder? = null
+    var canControl by mutableStateOf(false)
+    var displays by mutableStateOf(emptyList<String>())
+    fun enableInput(enabled: Boolean) = live?.enableInput(enabled) == true
+    fun selectDisplay(id: String) { live?.selectDisplay(id) }
     private val main = Handler(Looper.getMainLooper())
     private companion object { val decode = Executors.newSingleThreadExecutor() }
 
@@ -82,10 +87,29 @@ class ScreenFeed(val cid: String) {
         users += 1
         if (live != null) return
         val events = object : ScreenEvents {
-            override fun changed() { main.post { live?.let { state = it.state() } } }
+            override fun changed() { main.post { live?.let {
+                state = it.state()
+                canControl = it.canControl()
+                displays = it.displays()
+            } } }
             override fun frame() { pull() }
         }
-        live = runCatching { core.openScreen(cid, true, events) }.getOrNull()
+        live = runCatching {
+            if (cid.startsWith("device:")) {
+                lateinit var output: VideoDecoder
+                output = VideoDecoder { bitmap ->
+                    main.post {
+                        if (video === output) {
+                            image = bitmap.asImageBitmap()
+                            width = bitmap.width
+                            height = bitmap.height
+                        }
+                    }
+                }
+                video = output
+                core.openPersonalScreen(cid, events, output)
+            } else core.openScreen(cid, true, events)
+        }.getOrNull()
         state = live?.state() ?: ScreenState.Failed("The screen couldn’t open.")
         pull()
     }
@@ -97,6 +121,8 @@ class ScreenFeed(val cid: String) {
 
     fun close() {
         live?.leave(); live = null; image = null; users = 0
+        video?.close(); video = null; canControl = false; displays = emptyList()
+        state = ScreenState.Opening("")
     }
 
     private fun pull() {
@@ -140,13 +166,16 @@ fun LiveScreenView(store: Store, cid: String, modifier: Modifier = Modifier, int
         onDispose { feed.detach() }
     }
     val live = feed.state is ScreenState.Live
+    LaunchedEffect(feed.canControl, live) {
+        if (!feed.canControl || !live) store.tookOver.remove(cid)
+    }
     val ratio = if (feed.width > 0 && feed.height > 0) feed.width.toFloat() / feed.height else 4f / 3f
     var view by remember { mutableStateOf(IntSize.Zero) }
     fun remote(p: Offset) = if (view.width == 0 || view.height == 0) Offset.Zero else
         Offset(p.x.coerceIn(0f, view.width.toFloat()) / view.width * feed.width, p.y.coerceIn(0f, view.height.toFloat()) / view.height * feed.height)
     Box(
         modifier.aspectRatio(ratio).background(Color.Black)
-            .then(if (interactive && live) Modifier
+            .then(if (interactive && live && feed.canControl) Modifier
                 .pointerInput(cid) { view = size; detectTapGestures { feed.click(remote(it)) } }
                 .pointerInput(cid) { view = size; detectDragGestures { ch, _ -> feed.move(remote(ch.position)) } }
             else Modifier),

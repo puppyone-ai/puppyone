@@ -29,8 +29,8 @@ extension ComputerTab {
         }
     }
 
-    /// Phones see cloud computers' screens only, so your own computer is its chats and files.
-    static func tabs(for c: Computer) -> [ComputerTab] { c.isCloud ? allCases : [.chats, .files] }
+    /// Screen access belongs to the machine, not its shared paths.
+    static func tabs(for c: Computer) -> [ComputerTab] { c.hasScreenRoute ? allCases : [.chats, .files] }
 }
 
 /// The title: this computer, its name with ⌄ (tap: the other computers above the page) and, when it is asleep,
@@ -66,7 +66,7 @@ struct ComputerTitle: View {
         .disabled(!canSwitch)
         .accessibilityLabel(c.name)
         .accessibilityValue(quiet ? p.short : "")
-        .accessibilityHint(canSwitch ? String(localized: "Shows your other computers") : "")
+        .accessibilityHint(canSwitch ? (othersShown ? String(localized: "Hide other computers") : String(localized: "Show other computers")) : "")
         .accessibilityIdentifier("computer-switch")
     }
 }
@@ -185,6 +185,7 @@ struct ComputerChatList: View {
     @Environment(AppStore.self) private var store
     var c: Computer
     var folder: String?
+    var refreshID: Int
     var pickFolder: (String) -> Void
     var suggest: (String) -> Void
 
@@ -192,10 +193,13 @@ struct ComputerChatList: View {
         let chats = store.directory.chats(on: c.id)
         ChatsStrip(c: c, chats: chats, folder: folder, pickFolder: pickFolder)
         if c.isPersonalHost, let folder, c.canSend(in: folder) {
-            PersonalChatsButton(computer: c, folder: folder).id(folder)
+            PersonalChatsButton(computer: c, folder: folder, refreshID: refreshID).id(folder)
         }
         if chats.isEmpty {
-            if c.canSend(in: folder) { ComputerGreeting(c: c, suggest: suggest) }
+            if c.isPersonalHost && !c.canStartChat {
+                Notice(title: c.paused ? "Access paused" : c.status == .offline ? "Computer offline" : "No Agent access",
+                       text: c.status.isUp ? "Allow Agents in a shared folder on \(c.name). Screen sharing is separate." : nil)
+            } else if c.canSend(in: folder) { ComputerGreeting(c: c, suggest: suggest) }
         } else {
             VStack(alignment: .leading, spacing: 0) {
                 LazyVStack(spacing: 0) {

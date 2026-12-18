@@ -76,6 +76,7 @@ final class AppStore: BackendSink {
         self.pickerOrder = initial.pickerOrder
         self.quietColors = initial.quietColors
         recomputePresence()
+        navigator.releaseInput = { [weak self] id in _ = self?.screenFeed(id)?.control(false) }
         backend.attach(sink: self)
         #if DEBUG
         if StressFeed.targetChatId != nil {

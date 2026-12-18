@@ -57,8 +57,8 @@ import androidx.compose.ui.unit.dp
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NewChatScreen(store: Store, r: Route.NewChatR, initialAgentMenuOpen: Boolean = false) {
-    val first = r.cid?.let { cid -> cid to (r.folder ?: store.computer(cid)?.folders?.firstOrNull()) }
-        ?: (store.computers.firstOrNull { it.status.isUp && it.isCloud } ?: store.computers.firstOrNull())?.let { it.id to it.folders.firstOrNull() }
+    val first = r.cid?.let { cid -> cid to (r.folder ?: store.computer(cid)?.defaultFolder()) }
+        ?: (store.computers.firstOrNull { it.status.isUp && it.isCloud } ?: store.computers.firstOrNull())?.let { it.id to it.defaultFolder() }
     var place by remember { mutableStateOf(first) }
     var agent by remember { mutableStateOf(if (store.isSample) Agent.CODEX else Agent.PUPPY) }
     var model by remember { mutableStateOf<String?>(null) }
@@ -108,7 +108,7 @@ fun NewChatScreen(store: Store, r: Route.NewChatR, initialAgentMenuOpen: Boolean
             navigationIcon = { IconButton({ store.pop() }) { Sym(R.drawable.ms_close, tint = MaterialTheme.colorScheme.onSurface) } },
         )
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 24.dp)) {
-            store.computers.filter { it.status != Status.CREATING }.forEach { c ->
+            store.computers.filter { it.status != Status.CREATING && (!it.personal || (it.status.isUp && it.folders.isNotEmpty())) }.forEach { c ->
                 val off = c.status == Status.OFFLINE
                 item(key = "h" + c.id) {
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 16.dp, end = 24.dp, top = 12.dp, bottom = 4.dp),
@@ -138,7 +138,7 @@ fun NewChatScreen(store: Store, r: Route.NewChatR, initialAgentMenuOpen: Boolean
                         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { place = c.id to f }.padding(start = 16.dp, end = 12.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                             Sym(R.drawable.ms_folder_filled, tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = dim))
-                            Text(f, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f), maxLines = 1,
+                            Text(c.folderLabels[f] ?: f, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f), maxLines = 1,
                                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = dim))
                             RadioButton(sel, { place = c.id to f })
                         }
@@ -166,7 +166,7 @@ fun NewChatScreen(store: Store, r: Route.NewChatR, initialAgentMenuOpen: Boolean
                             store.computer(cid)?.let { c ->
                                 Row(Modifier.padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     ComputerMark(c, 16.dp)
-                                    Text(f ?: c.name, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                    Text(f?.let { c.folderLabels[it] ?: it } ?: c.name, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                                 }
                             }
                         }
@@ -234,7 +234,7 @@ fun NewChatScreen(store: Store, r: Route.NewChatR, initialAgentMenuOpen: Boolean
                         }
                         Spacer(Modifier.width(4.dp))
                         val byoBlocked = !store.isSample && agent != Agent.PUPPY && selectedCliInfo?.loggedIn != true
-                        val can = place != null && !byoBlocked && text.isNotBlank()
+                        val can = place?.let { (cid, f) -> store.computer(cid)?.canSend(f) } == true && !byoBlocked && text.isNotBlank()
                         FilledIconButton({
                             val (cid, f) = place ?: return@FilledIconButton
                             val id = store.newChat(

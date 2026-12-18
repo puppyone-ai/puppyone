@@ -347,9 +347,9 @@ fun FullScreen(store: Store, cid: String, dismiss: () -> Unit) {
                 if (mine) FilledTonalIconButton({ typing = !typing }, colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = Color.White.copy(alpha = 0.15f))) {
                     Sym(R.drawable.ms_keyboard, 20.dp, tint = Color.White)
                 }
-                FilledTonalButton({ if (mine) store.tookOver.remove(cid) else store.tookOver.add(cid) },
+                FilledTonalButton({ store.toggleInput(cid) }, enabled = store.isSample || store.screen(cid).canControl,
                     colors = ButtonDefaults.filledTonalButtonColors(containerColor = Color.White.copy(alpha = 0.15f), contentColor = Color.White)) {
-                    Text(if (mine) "Give back" else "Take over")
+                    Text(if (mine) "Disable input" else "Enable input")
                 }
             }
         }

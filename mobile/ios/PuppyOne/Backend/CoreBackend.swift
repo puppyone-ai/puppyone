@@ -211,7 +211,7 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
                 knownComputerIds.removeAll()
             }
             sink?.backendDidUpdateAccount(account, signedIn: signedIn)
-            if signedIn { refreshPersonal() }
+
         case .openUrl(let url):
             sink?.backendDidOpenSignInURL(URL(string: url))
         case .closeBrowser:
@@ -219,12 +219,17 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
         case .computers:
             let loadState = core.loadState()
             let spaces = core.spaces()
-            let next = core.computers().map(Computer.init)
+            let snapshot = core.machineSnapshot()
+            personal.apply(snapshot)
+            (sink as? MachineDirectorySink)?.didReadMachines(loaded: snapshot.personalLoaded, failed: snapshot.personalFailed)
+            let next = snapshot.cloud.map(Computer.init)
             computerNames = Dictionary(uniqueKeysWithValues: next.map { ($0.id, $0.name) })
             let newlyAdded = next.filter { !knownComputerIds.contains($0.id) }
             knownComputerIds = Set(next.map(\.id))
             sink?.backendDidUpdateComputers(next + personal.computers, spaces: spaces, loadState: loadState)
             for c in newlyAdded { core.loadSessions(computerId: c.id) }
+        case .sessionLoading(let cid):
+            (sink as? MachineDirectorySink)?.didChangeSessionLoading(cid, loading: core.sessionsLoading(computerId: cid))
         case .sessions(let cid):
             let rows = core.sessions(computerId: cid)
             sink?.backendDidUpdateSessions(computerId: cid, sessions: rows)
@@ -248,14 +253,8 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
 
     // MARK: ComputerDirectory
 
-    func refresh() {
-        core?.refresh()
-        refreshPersonal()
-    }
-
-    func refreshPersonal() {
-        if let core { personal.refresh(core) { [weak self] in self?.handle(.computers) } }
-    }
+    func refresh() { core?.refresh() }
+    func refreshPersonal() { core?.refreshPersonal() }
 
     func loadSessions(computerId: String) {
         if !computerId.hasPrefix("device:") { core?.loadSessions(computerId: computerId) }
@@ -352,7 +351,10 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
     // MARK: ScreenService
 
     func openScreen(computerId: String, rgba: Bool, events: any ScreenEvents) throws -> LiveScreen? {
-        try core?.openScreen(computerId: computerId, rgba: rgba, events: events)
+        if computerId.hasPrefix("device:"), let output = events as? any VideoOutput {
+            return try core?.openPersonalScreen(computerId: computerId, events: events, output: output)
+        }
+        return try core?.openScreen(computerId: computerId, rgba: rgba, events: events)
     }
 
     // MARK: PersonalAgents

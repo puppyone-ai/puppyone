@@ -1,7 +1,7 @@
 //! Machine-level screens. A file root is neither required nor accepted here.
 use super::{
     cloud::sandbox::{ConnectedScreen, IceServerSpec, SandboxTarget, ScreenConnectError},
-    hosts::{remote::runtime, status_client::caller_headers_for_account},
+    hosts::{remote::runtime, status_client::{caller_headers_for_account, note_caller_refusal}},
 };
 use crate::cloud::auth::{Broker, Cancellation, HostTunnel, ScreenSocket, model::Binding};
 use futures_util::{SinkExt, StreamExt};
@@ -39,6 +39,10 @@ pub enum ScreenFailure {
     PlanRequired,
     HoursExhausted,
     Asleep,
+    /// Failed on the requesting client, before the target could answer the probe.
+    Caller(crate::cloud::auth::Error),
+    /// The signaling connection failed, not an explicit denial from the target.
+    Signaling(crate::cloud::auth::Error),
     Disabled,
     NoDesktop,
     Busy,
@@ -91,14 +95,17 @@ impl ScreenPort for ScreenTarget {
                     .to_string();
                 let headers =
                     caller_headers_for_account(broker, binding, "screen", &device, cancel)
-                        .map_err(|_| Disabled)?;
+                        .map_err(Caller)?;
                 let mut url = url::Url::parse(binding.environment.api()).map_err(|_| Failed)?;
                 url.set_path(&format!("/api/v1/hosts/devices/{device}/screen"));
                 url.set_scheme(if url.scheme() == "https" { "wss" } else { "ws" })
                     .map_err(|_| Failed)?;
                 let socket = broker
                     .host_tunnel_with_headers(binding, &url, &headers, cancel)
-                    .map_err(|_| Offline)?;
+                    .map_err(|error| {
+                        note_caller_refusal(binding, &error);
+                        Signaling(error)
+                    })?;
                 return runtime().block_on(async {
                     tokio::select! {
                         _=cancel.cancelled()=>Err(Failed),

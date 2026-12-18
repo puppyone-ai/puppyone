@@ -3,7 +3,7 @@
 //! local / remote:<id> / cloud:<project> serialization for saved workspaces.
 //! Only MachineRegistry resolves an address to an admitted connection.
 mod registry;
-pub use registry::{LocalMachine, MachineRegistry, MachineRoute};
+pub use registry::{LocalMachine, MachineRegistry, MachineRoute, PeerPresence, PeerView};
 
 use crate::workspace::cloud::{catalog::CloudEntry, machines::CloudMachine};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};

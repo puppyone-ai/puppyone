@@ -84,6 +84,9 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
     var account by mutableStateOf<AccountInfo?>(null)
     /** The sign-in page to show while the core waits for its callback. */
     var signInUrl by mutableStateOf<String?>(null)
+    val personal = PersonalDirectory()
+    var personalFailed by mutableStateOf(false)
+    val loadingSessions = mutableStateMapOf<String, Boolean>()
     var loadState by mutableStateOf<LoadState>(LoadState.Idle)
     val spaces = mutableStateListOf<SpaceInfo>()
     var startError by mutableStateOf<String?>(null)
@@ -189,12 +192,42 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
                 loadState = core.loadState()
                 spaces.clear(); spaces.addAll(core.spaces())
                 val known = computers.map { it.id }.toSet()
-                val next = core.computers().map { Computer.of(it) }
+                val snapshot = core.machineSnapshot()
+                personalFailed = snapshot.personalFailed
+                val next = snapshot.cloud.map { Computer.of(it) } + personal.apply(snapshot.personal)
+                for (old in computers.filter { it.personal }) {
+                    val c = next.firstOrNull { it.id == old.id }
+                    if (c?.status?.isUp != true) {
+                        screens.remove(old.id)?.close()
+                        tookOver.remove(old.id)
+                    }
+                    val lost = old.folders - c?.folders.orEmpty().toSet()
+                    val paths = old.folderLabels.keys - c?.folderLabels.orEmpty().keys
+                    val removed = chats.filter { it.c == old.id && (c == null || it.f in lost) }.map { it.id }.toSet()
+                    removed.forEach { open.remove(it)?.leave() }
+                    chats.removeAll { it.id in removed }
+                    if (c == null) filesState.remove(old.id)
+                    stack.removeAll { route -> when (route) {
+                        is Route.ChatR -> route.id in removed
+                        is Route.ComputerR -> route.cid == old.id && c == null
+                        is Route.FolderR -> route.cid == old.id && (c == null || route.path.firstOrNull() in paths)
+                        is Route.FileR -> route.cid == old.id && (c == null || route.path.firstOrNull() in paths)
+                        is Route.NewChatR -> route.cid == old.id && (c == null || route.folder in lost)
+                        else -> false
+                    } }
+                    if (c == null || c.folderLabels != old.folderLabels) filesState.remove(old.id)
+                }
                 computers.clear(); computers.addAll(next)
                 val ids = next.map { it.id }.toSet()
+                loadingSessions.keys.retainAll(ids)
                 for (ch in chats.filter { it.c !in ids }) open.remove(ch.id)?.leave()
                 chats.removeAll { it.c !in ids }
-                next.filter { it.id !in known }.forEach { core.loadSessions(it.id) }
+                next.filter { it.isCloud && it.id !in known }.forEach { core.loadSessions(it.id) }
+            }
+            is Change.SessionLoading -> {
+                val id = change.computerId
+                if (computer(id) != null && core.sessionsLoading(id)) loadingSessions[id] = true
+                else loadingSessions.remove(id)
             }
             is Change.Sessions -> applySessions(core, change.computerId)
             is Change.Files -> filesState[change.computerId] = core.filesState(change.computerId)
@@ -209,6 +242,8 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
         userName = ""; userEmail = ""
         tookOver.clear(); screenExpanded = false; computerTab.clear(); terminal.clear()
         open.values.forEach { it.leave() }; open.clear()
+        personal.apply(emptyList()); personalFailed = false
+        loadingSessions.clear()
         stack.clear(); computers.clear(); chats.clear(); spaces.clear(); filesState.clear()
         screens.values.forEach { it.close() }; screens.clear()
         computerAgents.clear(); copiedDeviceCode = null
@@ -219,6 +254,10 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
     /** Opens the computer's files unless they're open; [again] reopens them. */
     fun openFiles(cid: String, again: Boolean = false) {
         val core = core ?: return
+        if (computer(cid)?.personal == true) {
+            filesState[cid] = FilesState.Ready
+            return
+        }
         core.openFiles(cid, again)
         filesState[cid] = core.filesState(cid)
     }
@@ -267,12 +306,13 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
                 }
             }
         }
-        computers.forEach { core.loadSessions(it.id) }
+        computers.filter { it.isCloud }.forEach { core.loadSessions(it.id) }
     }
 
     // MARK: personal BYO agents
 
     fun agentsInfo(cid: String): ComputerAgentsInfo? {
+        if (computer(cid)?.personal == true) return null
         computerAgents[cid]?.let { return it }
         val pa = personalAgents ?: return null
         val name = computer(cid)?.name ?: "Cloud Computer"
@@ -286,6 +326,7 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
     }
 
     fun probeAgents(cid: String) {
+        if (computer(cid)?.personal == true) return
         val pa = personalAgents ?: return
         pa.probeStatus(cid)
         refreshAgents(cid)
@@ -331,7 +372,11 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
         val ch = chat(id) ?: return
         val session = ch.sessionId ?: if (ch.id.startsWith("new-")) null else ch.id
         val cliId = ch.a.takeIf { it != Agent.PUPPY.key }
-        runCatching { core.openChat(ch.c, session, cliId, ch.model, ch.effort, ChatListener(id, ::refreshChat)) }
+        runCatching {
+            val events = ChatListener(id, ::refreshChat)
+            if (ch.c.startsWith("device:")) personal.grant(ch.c, ch.f, true).openChat(session, events)
+            else core.openChat(ch.c, session, cliId, ch.model, ch.effort, events)
+        }
             .onSuccess { live ->
                 open[id] = ChatReader(scope, live) { info, rows -> applyChat(id, info, rows) }
                 refreshChat(id)
@@ -385,11 +430,28 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
     var notifyNeedsMe by mutableStateOf(prefs?.getBoolean("approvals", true) ?: true)
     var notifySleepWake by mutableStateOf(false)
     val tookOver = mutableStateListOf<String>()
+    fun toggleInput(cid: String) {
+        val enable = cid !in tookOver
+        if (!isSample && !screen(cid).enableInput(enable) && enable) return
+        if (enable) tookOver.add(cid) else tookOver.remove(cid)
+    }
+    fun stopInput() { tookOver.toList().forEach(::toggleInput) }
     var screenExpanded by mutableStateOf(false)
     val createProgress = mutableStateMapOf<String, Float>()
     val terminal = mutableStateMapOf<String, List<String>>()
     val computerTab = mutableStateMapOf<String, ComputerTab>()
+    private var monitor: kotlinx.coroutines.Job? = null
     var foreground = true
+        set(value) {
+            field = value
+            monitor?.cancel()
+            if (value && !isSample) monitor = scope.launch {
+                while (true) {
+                    delay(30_000)
+                    if (signedIn && !signingOut) core?.refreshPersonal()
+                }
+            }
+        }
     private var counter = 0
 
     // MARK: lookups

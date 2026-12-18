@@ -6,6 +6,14 @@ import Observation
 final class ChatDirectory {
     var computers: [Computer]
     var spaces: [SpaceInfo] = []
+    var personalLoaded = false
+    var personalFailed = false
+    private(set) var loadingSessions = Set<String>()
+
+    func setLoadingSessions(_ loading: Bool, on id: String) {
+        if loading && computer(id) != nil { loadingSessions.insert(id) }
+        else { loadingSessions.remove(id) }
+    }
     var chatsById: [String: ChatModel] = [:]
     var chatOrder: [String] = []
     var presence: [String: Presence] = [:]
@@ -69,6 +77,7 @@ final class ChatDirectory {
         computers = next
         syncedAt = .now
         let ids = Set(next.map(\.id))
+        loadingSessions.formIntersection(ids)
         removeChats { !ids.contains($0.c) }
         recomputePresence(canDecide: canDecide)
     }
@@ -99,5 +108,8 @@ final class ChatDirectory {
         chatOrder = []
         presence = [:]
         syncedAt = nil
+        personalLoaded = false
+        personalFailed = false
+        loadingSessions.removeAll()
     }
 }

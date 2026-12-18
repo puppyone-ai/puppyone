@@ -6,10 +6,7 @@ use po_client::features::session_ports::remote_host::LazyRemoteAgentSessionPort;
 use po_contracts::agent::contract::session_port::AgentSessionPort;
 use po_workspace::cloud::auth::model::Binding;
 use po_workspace::workspace::Workspace;
-use po_workspace::workspace::hosts::{
-    device,
-    remote::{Device, Hosts},
-};
+use po_workspace::workspace::hosts::{device, protocol::Capability, remote::Hosts};
 
 use crate::{
     ChatEvents, FileContent, FileEntry, LiveChat, MobileError, SessionInfo, Shared, blocking, chat,
@@ -21,6 +18,9 @@ pub struct PersonalComputerInfo {
     pub id: String,
     pub name: String,
     pub online: bool,
+    pub paused: bool,
+    pub platform: String,
+    pub last_seen_at: Option<String>,
     pub folders: Vec<SharedFolderInfo>,
 }
 
@@ -59,35 +59,93 @@ pub(crate) async fn catalog(shared: Arc<Shared>) -> Result<Vec<PersonalComputerI
         .hosts;
     // UniFFI's executor need not have a Tokio runtime.
     let pool = hosts.clone();
-    let devices = crate::runtime::get()
-        .spawn(async move { pool.catalog().await })
-        .await
-        .map_err(|_| unavailable())?
-        .map_err(|_| unavailable())?;
-    if shared.broker.signed_in_binding().as_ref() != Some(&account) {
+    let revision = shared.places.lock().unwrap().peers.begin();
+    if let Some(revision) = revision {
+        loop {
+            let pool = pool.clone();
+            let result = crate::runtime::get()
+                .spawn(async move { pool.catalog().await })
+                .await
+                .ok()
+                .and_then(Result::ok);
+            let again = {
+                let mut state = shared.places.lock().unwrap();
+                if shared.broker.signed_in_binding().as_ref() != Some(&account) {
+                    return Err(unavailable());
+                }
+                state
+                    .peers
+                    .finish(revision, result)
+                    .ok_or_else(unavailable)?
+            };
+            shared.events.changed(crate::Change::Computers);
+            if !again {
+                break;
+            }
+        }
+    }
+    let state = shared.places.lock().unwrap();
+    if state.peers.failed {
         return Err(unavailable());
     }
-    Ok(devices
-        .iter()
-        .filter_map(|device| computer(&shared, &account, &hosts, device))
-        .collect())
+    Ok(project(&shared, &account, &hosts, &state))
+}
+
+pub(crate) fn refresh(shared: &Arc<Shared>) {
+    let s = shared.clone();
+    crate::runtime::get().spawn(async move {
+        let _ = catalog(s).await;
+    });
+}
+
+#[derive(uniffi::Record)]
+pub struct MachineSnapshot {
+    pub cloud: Vec<crate::ComputerInfo>,
+    pub personal: Vec<PersonalComputerInfo>,
+    pub personal_failed: bool,
+    pub personal_loaded: bool,
+}
+
+pub(crate) fn snapshot(shared: &Arc<Shared>) -> MachineSnapshot {
+    let binding = shared.broker.signed_in_binding();
+    let access = shared.agents.current_access();
+    let state = shared.places.lock().unwrap();
+    let personal = match (binding, access) {
+        (Some(account), Some(access)) => project(shared, &account, &access.hosts, &state),
+        _ => vec![],
+    };
+    MachineSnapshot {
+        cloud: state.computers.clone(),
+        personal,
+        personal_failed: state.peers.failed,
+        personal_loaded: state.peers.loaded,
+    }
+}
+
+fn project(
+    shared: &Arc<Shared>,
+    account: &Binding,
+    hosts: &Arc<Hosts>,
+    state: &places::State,
+) -> Vec<PersonalComputerInfo> {
+    state
+        .peers
+        .peers()
+        .map(|view| computer(shared, account, hosts, view, state.peers.failed))
+        .collect()
 }
 
 fn computer(
     shared: &Arc<Shared>,
     account: &Binding,
     hosts: &Arc<Hosts>,
-    device: &Device,
-) -> Option<PersonalComputerInfo> {
-    if device.managed_by.is_some() {
-        return None;
-    }
-    let mut ids = std::collections::HashSet::new();
+    view: po_workspace::workspace::machine::PeerView<'_>,
+    stale: bool,
+) -> PersonalComputerInfo {
+    let device = view.device;
+    let online = view.reachable() && !stale;
     let mut folders = Vec::new();
-    for f in device.shared_paths() {
-        if !ids.insert(&f.id) {
-            return None;
-        }
+    for f in view.paths {
         folders.push(SharedFolderInfo {
             id: f.id.clone(),
             label: device.path_label(f),
@@ -104,24 +162,37 @@ fn computer(
             }),
         });
     }
-    (!folders.is_empty()).then(|| PersonalComputerInfo {
+    PersonalComputerInfo {
         id: format!("device:{}", device.id),
         name: device.name.clone(),
-        online: device.online,
+        online,
+        paused: device.paused(),
+        platform: device.platform.clone(),
+        last_seen_at: device.last_seen_at.clone(),
         folders,
-    })
+    }
 }
 
 impl SharedFolder {
-    fn current(&self) -> Result<Arc<Shared>, MobileError> {
-        self.owner
+    fn current(&self, need: Capability) -> Result<Arc<Shared>, MobileError> {
+        let shared = self
+            .owner
             .upgrade()
             .filter(|s| s.broker.signed_in_binding().as_ref() == Some(&self.account))
-            .ok_or_else(unavailable)
+            .ok_or_else(unavailable)?;
+        shared
+            .places
+            .lock()
+            .unwrap()
+            .peers
+            .peer(&self.device)
+            .and_then(|v| v.path(&self.folder, need))
+            .ok_or_else(unavailable)?;
+        Ok(shared)
     }
 
     fn port(&self) -> Result<Arc<LazyRemoteAgentSessionPort>, MobileError> {
-        self.current()?;
+        self.current(Capability::Agent)?;
         if !self.agent {
             return Err(unavailable());
         }
@@ -136,7 +207,7 @@ impl SharedFolder {
     }
 
     fn workspace(&self) -> Result<Arc<Workspace>, MobileError> {
-        self.current()?;
+        self.current(Capability::Read)?;
         let opened = device::Opened {
             api: self.account.environment.api().to_owned(),
             account: self.account.user.clone(),
@@ -146,8 +217,7 @@ impl SharedFolder {
             host: self.host.clone(),
             writable: false,
         };
-        device::open(self.hosts.clone(), opened)
-            .map(|(ws, _)| ws)
+        device::workspace(self.hosts.clone(), opened)
             .map_err(|e| MobileError::Failed {
                 reason: e.to_string(),
             })
@@ -167,7 +237,7 @@ impl SharedFolder {
                 .map_err(|e| MobileError::Failed { reason: e.message })?;
         }
         chat::open_personal(
-            &self.current()?,
+            &self.current(Capability::Agent)?,
             self.account.clone(),
             port,
             session_id,
@@ -181,7 +251,7 @@ impl SharedFolder {
                 .port()?
                 .list_sessions(100)
                 .map_err(|e| MobileError::Failed { reason: e.message })?;
-            self.current()?;
+            self.current(Capability::Agent)?;
             let cid = format!("device:{}", self.device);
             Ok(rows
                 .iter()
@@ -195,7 +265,7 @@ impl SharedFolder {
     pub async fn list_files(self: Arc<Self>, path: String) -> Result<Vec<FileEntry>, MobileError> {
         blocking(move || {
             let rows = files::list_workspace(self.workspace()?.as_ref(), &path)?;
-            self.current()?;
+            self.current(Capability::Read)?;
             Ok(rows)
         })
         .await
@@ -204,7 +274,7 @@ impl SharedFolder {
     pub async fn read_file(self: Arc<Self>, path: String) -> Result<FileContent, MobileError> {
         blocking(move || {
             let content = files::read_workspace(self.workspace()?.as_ref(), &path)?;
-            self.current()?;
+            self.current(Capability::Read)?;
             Ok(content)
         })
         .await

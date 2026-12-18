@@ -111,6 +111,43 @@ struct MobileSessionContractTests {
         #expect(nav.draft(for: "todo").files.isEmpty)
     }
 
+    @Test func personalScreenWithoutFoldersIsVisibleButDoesNotGrantChatOrFiles() throws {
+        let personal = PersonalDirectory()
+        let device = PersonalComputerInfo(id: "device:1", name: "Work", online: true, paused: false,
+                                          platform: "windows", lastSeenAt: nil, folders: [])
+        personal.apply(MachineSnapshot(cloud: [], personal: [device], personalFailed: false, personalLoaded: true))
+        let c = try #require(personal.computers.first)
+        #expect(c.noPaths)
+        #expect(c.status == .online)
+        #expect(!c.canStartChat)
+        #expect(!c.canSend(in: nil))
+        #expect(ComputerTab.tabs(for: c).contains(.screen))
+        #expect(throws: MobileError.self) { try personal.folder(c.id, nil) }
+    }
+
+    @Test func revokingAPathDoesNotRemoveAnOnlineScreenOrRedirectADraft() {
+        let store = AppStore.sample()
+        var c = Computer(id: "device:1", name: "Work", shape: "macbook", color: "#000000", kind: "local",
+                         status: .online, folders: ["first"])
+        c.folderLabels = ["first": "Notes"]
+        store.directory.computers = [c]
+        store.navigator.openComputer(c.id, tab: .screen)
+        store.navigator.draft(for: c.id).chat = "old draft"
+        c.folders = ["other"]
+        c.folderLabels = ["other": "Notes"]
+        store.reconcilePlaces([c])
+        #expect(store.navigator.currentComputer == c.id)
+        #expect(store.navigator.computerTab[c.id] == .screen)
+        #expect(store.navigator.draft(for: c.id).chat.isEmpty)
+        #expect(c.validFolder(store.navigator.chatFolder[c.id]) == nil)
+    }
+
+    @Test func annexBSeparatesBothStartCodeSizes() {
+        let bytes = Data([0, 0, 0, 1, 103, 2, 0, 0, 1, 104, 7, 0, 0, 0, 1, 101])
+        #expect(VideoDecoder.units(bytes) == [Data([103, 2]), Data([104, 7]), Data([101])])
+        #expect(VideoDecoder.units(Data([0, 0, 1])).isEmpty)
+    }
+
     @Test func anExplicitGrantNeverFallsBackToAnotherFolder() {
         var computer = Computer(id: "device:1", name: "Own", shape: "macbook", color: "#000000", kind: "local",
                                 status: .online, folders: ["A", "B"])

@@ -30,10 +30,18 @@ struct ComputerScreen: View {
                 }
             }
             VStack(spacing: 12) {
-                // Keep the surface mounted while connecting: it owns the feed and retry controls.
-                ScreenWithControl(cid: c.id, radius: 20)
-                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(PO.edge))
+                if c.isPersonalHost && !c.status.isUp {
+                    Notice(title: c.paused ? "Access paused" : "Computer offline", text: nil)
+                } else {
+                    ScreenWithControl(cid: c.id, radius: 20)
+                        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(PO.edge))
+                }
+                if let feed = store.screenFeed(c.id), feed.displays.count > 1 {
+                    Menu("Choose display") {
+                        ForEach(feed.displays, id: \.self) { id in Button(id) { feed.selectDisplay(id) } }
+                    }
+                }
                 if !store.capabilities.liveScreen && c.status == .asleep && store.capabilities.computerActions {
                     Button("Wake") { store.wakeComputer(c.id) }.buttonStyle(QuietButtonStyle())
                 }
@@ -48,7 +56,7 @@ struct ComputerScreen: View {
                     }
                     .accessibilityIdentifier("screen-message")
                 }
-                if status.live {
+                if status.live && store.canEnableInput(c.id) {
                     let mine = store.inputEnabled(c.id)
                     Button(mine ? "Disable Input" : "Enable Input") { store.toggleInput(c.id) }
                         .buttonStyle(InkButtonStyle(height: 50))
@@ -86,7 +94,8 @@ struct ScreenStatus: Equatable {
 
 extension AppStore {
     func screenStatus(_ id: String) -> ScreenStatus {
-        guard let c = directory.computer(id), c.isCloud else { return ScreenStatus(.unavailable) }
+        guard let c = directory.computer(id), c.hasScreenRoute,
+              !c.isPersonalHost || c.status.isUp else { return ScreenStatus(.unavailable) }
         if capabilities.liveScreen {
             return ScreenStatus(screenFeed(id)?.state ?? .opening(stage: ""))
         }
@@ -94,12 +103,18 @@ extension AppStore {
         return ScreenStatus(c.status.isUp ? .live(width: 1920, height: 1200) : .unavailable)
     }
 
+    func canEnableInput(_ id: String) -> Bool {
+        screenStatus(id).live && (!capabilities.liveScreen || screenFeed(id)?.canControl == true)
+    }
+
     func inputEnabled(_ id: String) -> Bool {
-        screenStatus(id).live && navigator.tookOver.contains(id)
+        canEnableInput(id) && navigator.tookOver.contains(id)
     }
 
     func toggleInput(_ id: String) {
-        guard screenStatus(id).live else { return }
+        let enable = !navigator.tookOver.contains(id)
+        guard !enable || canEnableInput(id) else { return }
+        if enable && capabilities.liveScreen && screenFeed(id)?.control(true) != true { return }
         navigator.toggleTakeOver(id)
     }
 }

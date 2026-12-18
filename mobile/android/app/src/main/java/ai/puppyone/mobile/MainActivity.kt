@@ -90,7 +90,7 @@ class MainActivity : ComponentActivity() {
         store.reload()
         if (store.core != null) MobilePush.register(store)
     }
-    override fun onStop() { super.onStop(); store.foreground = false }
+    override fun onStop() { super.onStop(); store.stopInput(); store.foreground = false }
 
     private fun openFrom(intent: Intent?) {
         if (isDebuggable && intent?.getBooleanExtra("new_chat", false) == true) {

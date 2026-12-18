@@ -35,10 +35,15 @@ data class Computer(
     /** The Space (Cloud Machine) a Cloud Computer sits in. */
     val space: String? = null,
     val updated: Long? = null,
+    val folderLabels: Map<String, String> = emptyMap(),
+    val paused: Boolean = false,
 ) {
     companion object
+    val personal get() = id.startsWith("device:")
+    fun defaultFolder() = if (personal) folders.singleOrNull() else folders.firstOrNull()
+    fun canSend(folder: String?) = !personal || (status.isUp && folder != null && folder in folders)
     val isCloud get() = kind == "cloud"
-    val statusText get() = if (status == Status.OFFLINE) "Offline · last seen ${seen ?: "a while ago"}" else status.label
+    val statusText get() = if (paused) "Access paused" else if (status == Status.OFFLINE) "Offline · last seen ${seen ?: "a while ago"}" else status.label
 }
 
 data class FileNode(val n: String, val d: String, val sz: String?, val kids: List<FileNode>?) {

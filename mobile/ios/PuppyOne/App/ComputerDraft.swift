@@ -43,10 +43,18 @@ extension AppStore {
     func reconcilePlaces(_ next: [Computer]) {
         for old in directory.computers {
             let computer = next.first { $0.id == old.id }
+            if old.isPersonalHost && computer?.status.isUp != true {
+                navigator.tookOver.remove(old.id)
+                screens.removeValue(forKey: old.id)?.close()
+            }
             let removed = computer == nil
-            let changed = old.isPersonalHost && (computer?.folderLabels.keys.sorted() != old.folderLabels.keys.sorted() || computer?.folders != old.folders)
-            guard removed || changed else { continue }
-            for chat in directory.chats(on: old.id) {
+            let removedPaths = Set(old.folderLabels.keys).subtracting(computer?.folderLabels.keys.map { $0 } ?? [])
+            let removedGrants = Set(old.folders).subtracting(computer?.folders ?? [])
+            guard removed || (old.isPersonalHost && (!removedPaths.isEmpty || !removedGrants.isEmpty)) else { continue }
+            let invalid = Set(directory.chats(on: old.id).filter { chat in
+                removed || chat.f.map(removedGrants.contains) == true
+            }.map(\.id))
+            for chat in directory.chats(on: old.id) where invalid.contains(chat.id) {
                 chatCoalescer.cancel(chat.id)
                 reads.dropPending(chat.id)
                 snapshotGate.invalidate(for: chat.id)
@@ -54,7 +62,11 @@ extension AppStore {
                 open.removeValue(forKey: chat.id)?.leave()
                 navigator.removeChatRoutes(chat.id)
             }
-            directory.removeChats { $0.c == old.id }
+            directory.removeChats { invalid.contains($0.id) }
+            if !removed {
+                navigator.revokeFolders(on: old, paths: removedPaths, agents: removedGrants)
+                continue
+            }
             navigator.removeComputerRoutes(old.id)
             filesState[old.id] = nil
             computerAgents[old.id] = nil

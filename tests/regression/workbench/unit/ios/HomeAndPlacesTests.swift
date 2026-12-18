@@ -25,6 +25,31 @@ struct HomeAndPlacesTests {
         #expect(nav.path == [.chat("c3"), .computer("mac")])
     }
 
+    @Test func filesBackConsumesOneComponentAndRejectsStaleGestures() {
+        let nav = Navigator()
+        let host = "device:windows"
+        let nested = ["grant-id", "notes"]
+        nav.openComputer(host, tab: .files)
+        nav.showFolder(nested, on: host)
+        nav.draft(for: host).files = ".md"
+        nav.draft(for: host).chat = "draft"
+        nav.showFolder(["workspace"], on: "todo")
+        nav.upOneFolder(on: host, from: nested)
+        nav.upOneFolder(on: host, from: nested)
+        #expect(nav.filesPath[host] == ["grant-id"])
+        #expect(nav.draft(for: host).files.isEmpty)
+        #expect(nav.draft(for: host).chat == "draft")
+        #expect(nav.filesPath["todo"] == ["workspace"])
+        nav.computerTab[host] = .chats
+        nav.upOneFolder(on: host, from: ["grant-id"])
+        #expect(nav.filesPath[host] == ["grant-id"])
+        nav.computerTab[host] = .files
+        nav.upOneFolder(on: host, from: ["grant-id"])
+        nav.upOneFolder(on: host, from: [])
+        #expect(nav.filesPath[host] == [])
+        #expect(nav.path == [.computer(host)])
+    }
+
     @Test func switchingComputersReplacesThePageAndLandsOnChats() {
         let nav = Navigator()
         nav.openComputer("todo", tab: .screen)
@@ -91,6 +116,28 @@ struct HomeAndPlacesTests {
             let here = asks.filter { $0.c == c.id }.count
             #expect(store.asks(otherThan: c.id) == asks.count - here, "\(c.name)")
         }
+    }
+
+    @Test func loadingBelongsToTheGridAndNeverReplacesKnownComputers() {
+        let store = AppStore.sample()
+        let computers = store.directory.computers
+        store.backendDidUpdateComputers([], spaces: [], loadState: .loading)
+        #expect(store.loadingFirstComputers)
+        store.backendDidUpdateComputers([], spaces: [], loadState: .ready)
+        #expect(!store.loadingFirstComputers)
+        store.backendDidUpdateComputers(computers, spaces: [], loadState: .loading)
+        #expect(!store.loadingFirstComputers)
+        store.didChangeSessionLoading("todo", loading: true)
+        store.didChangeSessionLoading("bondi", loading: true)
+        store.didChangeSessionLoading("todo", loading: false)
+        #expect(store.directory.loadingSessions == ["bondi"])
+        #expect(store.directory.computers == computers)
+        store.backendDidUpdateComputers(computers.filter { $0.id != "bondi" }, spaces: [], loadState: .ready)
+        store.didChangeSessionLoading("bondi", loading: true)
+        #expect(store.directory.loadingSessions.isEmpty)
+        store.didChangeSessionLoading("todo", loading: true)
+        store.directory.reset()
+        #expect(store.directory.loadingSessions.isEmpty)
     }
 
     @Test func chatFolderRemembersChoiceAndFileTilesUseDesktopKinds() {

@@ -50,6 +50,7 @@ fn make_screen(
     let events = RecordingScreenEvents::new();
     let (tx, rx) = async_channel::bounded::<ScreenCommand>(64);
     let inner = Arc::new(Inner {
+        personal: None,
         shared,
         computer_id: "comp-1".into(),
         rgba,
@@ -65,6 +66,27 @@ fn make_screen(
         closed: AtomicBool::new(false),
     });
     (LiveScreen { inner }, events, rx)
+}
+
+#[test]
+fn only_an_explicit_target_denial_reports_screen_off() {
+    use po_workspace::cloud::auth::Error;
+    use po_workspace::workspace::screen::ScreenFailure;
+    use super::personal::connection_failure;
+
+    assert_eq!(connection_failure(ScreenFailure::Disabled), ScreenState::Off);
+    for (error, detail) in [
+        (ScreenFailure::Caller(Error::SecureStorage), "identity"),
+        (ScreenFailure::Caller(Error::Http(403)), "register"),
+        (ScreenFailure::Signaling(Error::Timeout), "relay"),
+        (ScreenFailure::Signaling(Error::Expired), "sign-in"),
+        (ScreenFailure::Busy, "busy"),
+    ] {
+        let ScreenState::Failed { message } = connection_failure(error) else {
+            panic!("unexpected state for {error:?}");
+        };
+        assert!(message.contains(detail), "{message}");
+    }
 }
 
 #[test]

@@ -192,18 +192,15 @@ pub fn caller_headers_for_account(
     let owner: Owner = match owner {
         Ok(owner) => owner,
         Err(_) => {
-            let error = refused.into_inner().unwrap_or(AuthError::Unavailable);
+            // A local identity error is not network loss. Repeating the request cannot repair it.
+            let error = refused.into_inner().unwrap_or(AuthError::SecureStorage);
             note_caller_refusal(binding, &error);
-            return Err(if removal_code(&error).is_some() {
-                error
-            } else {
-                AuthError::Unavailable
-            });
+            return Err(error);
         }
     };
     identity
         .caller_proof_headers(&owner, scope, target)
-        .map_err(|_| AuthError::Unavailable)
+        .map_err(|_| AuthError::SecureStorage)
 }
 
 /// `device_revoked` / `session_revoked`, when the Cloud refused for one of them.
