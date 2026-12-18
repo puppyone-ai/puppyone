@@ -1682,7 +1682,9 @@ impl Shell {
     ) {
         use agent_sidebar::{AgentSidebarEvent, InspectComputerSurface};
         match event {
-            AgentSidebarEvent::ToggleOverview => self.toggle_overview(window, cx),
+            AgentSidebarEvent::ToggleOverview => {
+                return self.command(Command::ToggleOverview, window, cx);
+            }
             AgentSidebarEvent::EnterComputer(machine) => self.enter_computer(machine, window, cx),
             AgentSidebarEvent::NewThread => {
                 return self.command(Command::NewThread, window, cx);
