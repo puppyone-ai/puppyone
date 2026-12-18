@@ -160,12 +160,22 @@ class SectionReceipts(unittest.TestCase):
             rows = [dict(name=name, passed=True, exit=0, passedTests=1, seconds=1) for name in suite.expected_check_names()]
             passing = dict(self.parts['workspace'], checks=rows)
             ci.write(results, passing)
+            # The fixture is not a checkout. Exercise the push receipt on every runner,
+            # with a fixed tree and base independent of the surrounding workflow.
+            push = dict(GITHUB_EVENT_NAME='push', GITHUB_REF='refs/heads/qubits',
+                        RELEASE_BASE='b' * 40, GITHUB_STEP_SUMMARY='')
+            tree = 'c' * 40
             with patch.multiple(ci, ROOT=root, OUT=out), patch.object(ci, 'context', return_value=self.context), \
                     patch.object(ci, 'source_hashes', return_value=self.hashes), \
                     patch('source_identity.source_hashes', return_value=self.hashes), \
-                    patch.dict('os.environ', {'GITHUB_STEP_SUMMARY': ''}), patch('builtins.print'):
+                    patch.dict('os.environ', push), patch('builtins.print'), \
+                    patch('ci_sections.subprocess.check_output', return_value=tree + '\n') as git:
                 ci.join(True)
-                self.assertTrue(json.loads((out / 'result.json').read_text())['passed'])
+                git.assert_called_once_with(['git', 'rev-parse', 'HEAD^{tree}'], cwd=root, text=True)
+                report = json.loads((out / 'result.json').read_text())
+                self.assertTrue(report['passed'])
+                self.assertEqual(report['sourceTree'], tree)
+                self.assertEqual(report['promotionBase'], push['RELEASE_BASE'])
                 coverage = root / 'artifacts/coverage/result.json'
                 coverage.parent.mkdir()
                 ci.write(coverage, dict(passed=False, thresholdFailures=['regressed']))
