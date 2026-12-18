@@ -481,7 +481,7 @@ impl UnifiedChatConversation {
                 )
                 .debug_selector(|| "agent-compute-sign-in".into())
                 .on_click(cx.listener(|_, _, _, cx| {
-                    if crate::features::cloud::account::available(cx) {
+                    if crate::features::flags::account_available(cx) {
                         cx.emit(UnifiedChatEvent::OpenAccount);
                     } else {
                         crate::features::model_connections::global_compute(cx)

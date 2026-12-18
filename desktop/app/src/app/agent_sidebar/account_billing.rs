@@ -3,6 +3,12 @@ use super::*;
 use crate::features::{billing_ui::*, cloud, model_connections as models};
 use crate::ui::components::ButtonVariant;
 
+struct SpaceBilling {
+    org: String,
+    label: String,
+    rows: Vec<(&'static str, String, f64, f64)>,
+}
+
 pub(super) struct Readings {
     namespace: String,
     org: Option<String>,
@@ -94,7 +100,11 @@ impl AgentSidebar {
             ];
             return Some(self.billing_body(
                 "$0.84".into(),
-                Some(("o1".to_owned(), "Acme Research · Team".to_owned(), rows)),
+                Some(SpaceBilling {
+                    org: "o1".to_owned(),
+                    label: "Acme Research · Team".to_owned(),
+                    rows,
+                }),
                 *t,
                 cx,
             ));
@@ -135,23 +145,24 @@ impl AgentSidebar {
                 cloud::machine_name(machine),
                 tr(&format!("settings.plan.name.{}", holding.plan()?.key()))
             );
-            Some((
+            Some(SpaceBilling {
                 org,
                 label,
-                crate::features::settings::usage_summary(snapshot),
-            ))
+                rows: crate::features::settings::usage_summary(snapshot),
+            })
         })();
         Some(self.billing_body(balance, space, t, cx))
     }
     fn billing_body(
         &self,
         balance: String,
-        space: Option<(String, String, Vec<(&'static str, String, f64, f64)>)>,
+        space: Option<SpaceBilling>,
         t: Theme,
         cx: &Context<Self>,
     ) -> AnyElement {
+        let spacing = theme::visuals::spacing();
         let credit = h_flex()
-            .gap(px(8.))
+            .gap(px(spacing.normal))
             .child(text(balance, 13., 20., t.text))
             .child(
                 action(
@@ -159,25 +170,25 @@ impl AgentSidebar {
                     tr("native.billing.topUp"),
                     ButtonVariant::Secondary,
                 )
-                .h(px(28.))
-                .px(px(10.))
+                .h(px(spacing.deep))
+                .px(px(spacing.content))
                 .on_click(cx.listener(|s, _, _, cx| {
                     s.account_menu_open = false;
                     cx.emit(AgentSidebarEvent::TopUp);
                     cx.notify();
                 })),
             );
-        let mut body = v_flex().w_full().px(px(8.)).gap(px(10.)).child(row(
-            tr("agent.compute.availableBalance"),
-            credit,
-            t,
-        ));
-        if let Some((org, label, rows)) = space {
+        let mut body = v_flex()
+            .w_full()
+            .px(px(spacing.normal))
+            .gap(px(spacing.content))
+            .child(row(tr("agent.compute.availableBalance"), credit, t));
+        if let Some(SpaceBilling { org, label, rows }) = space {
             body = body.child(fine(label, t).truncate());
             for (key, amount, used, total) in rows {
                 body = body.child(
                     v_flex()
-                        .gap(px(4.))
+                        .gap(px(spacing.tight))
                         .child(
                             h_flex()
                                 .justify_between()
