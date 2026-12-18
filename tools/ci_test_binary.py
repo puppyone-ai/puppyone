@@ -27,7 +27,8 @@ def digest(binary):
 
 def identity(name):
     sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
-    if sha != os.environ['GITHUB_SHA']:
+    requested = 'NIGHTLY_SHA' if os.getenv('GITHUB_EVENT_NAME') == 'schedule' else 'GITHUB_SHA'
+    if sha != os.environ[requested]:
         raise ValueError('test checkout does not match workflow SHA')
     return dict(sha=sha, run=os.environ['GITHUB_RUN_ID'], repository=os.environ['GITHUB_REPOSITORY'],
                 os=sys.platform, machine=platform.machine(), suite=name, flags=TARGETS[name][2])

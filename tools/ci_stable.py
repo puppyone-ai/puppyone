@@ -33,9 +33,14 @@ def internal_commit(receipt, sha, run_id, repository):
 def main():
     ctx = sections.context()
     sha, repo = ctx['baseCommit'], ctx['repository']
-    sections.require(os.environ['GITHUB_REF'].startswith('refs/tags/v') and
+    version = json.loads((sections.ROOT / 'package.json').read_text())['version']
+    sections.require(os.environ['GITHUB_REF'] == 'refs/tags/v' + version and
+                     re.fullmatch(r'\d+\.\d+\.\d+', version) and
+                     git('rev-parse', f'refs/tags/v{version}^{{commit}}') == sha and
                      git('merge-base', 'refs/remotes/origin/main', sha) == sha,
                      'Stable must be a tagged main commit')
+    sections.require(re.fullmatch(r'v' + re.escape(version) + r'-internal\.[1-9]\d*',
+                                  os.environ['INTERNAL_TAG']), 'invalid Internal version or tag')
     run = latest_push(ctx, 'main')
     sections.require(run and run.isdigit(), 'missing successful main push')
     with tempfile.TemporaryDirectory() as folder:
@@ -43,7 +48,12 @@ def main():
                         '-D', folder], timeout=180, check=True)
         receipt = json.loads((Path(folder) / 'gpui-verification/result.json').read_text())
     verify_source_receipt(receipt)
+    sections.validate_matrix(receipt.get('platformMatrix'))
     source = internal_commit(receipt, sha, run, repo)
+    if source != sha:
+        prior = latest_push(dict(ctx, baseCommit=source), 'qubits')
+        sections.require(prior and receipt['sectionRuns'] == dict.fromkeys(sections.SECTIONS, prior),
+                         'candidate push superseded, failed or unavailable')
     print(f'Stable {sha}: main verification {run}, tested Internal source {source}')
     with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
         print(f'promotion_commit={source}', f'ci_run_id={run}', sep='\n', file=output)

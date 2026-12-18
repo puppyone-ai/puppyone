@@ -278,7 +278,7 @@ def build_pair(work: Path, destination: Path) -> None:
         remove_ci_signing_cert(thumbprint)
 
 
-def pair_digest(folder: Path) -> str:
+def pair_digest(folder: Path, kind='full') -> str:
     files = sorted(folder.iterdir())
     expected = {'ci-signing.cer', 'stable.yml', 'puppyone-0.4.90-x64-setup.exe',
                 'puppyone-0.4.91-x64-setup.exe'}
@@ -286,6 +286,9 @@ def pair_digest(folder: Path) -> str:
         raise ValueError('Unexpected installer set')
     # Bind both versions, the feed and public certificate to this workflow run.
     identity = {k: os.environ[k] for k in ('GITHUB_REPOSITORY', 'GITHUB_RUN_ID', 'GITHUB_SHA')}
+    if os.getenv('GITHUB_EVENT_NAME') == 'schedule':
+        identity['snapshot'] = os.environ['NIGHTLY_SHA']
+    identity['kind'] = kind
     for file in files:
         if file.is_symlink() or not file.is_file():
             raise ValueError('Not a regular fixture file')
@@ -307,11 +310,51 @@ foreach ($exe in Get-ChildItem -LiteralPath $env:PAIR_DIR -Filter '*.exe') {
     if ($signature.SignerCertificate.Thumbprint -ne $cert.Thumbprint) { throw 'Wrong test signer' }
 }
 Import-Certificate -FilePath $path -CertStoreLocation 'Cert:\LocalMachine\Root' | Out-Null
+try {
+    foreach ($exe in Get-ChildItem -LiteralPath $env:PAIR_DIR -Filter '*.exe') {
+        if ((Get-AuthenticodeSignature -LiteralPath $exe.FullName).Status -ne 'Valid') { throw 'Invalid fixture' }
+    }
+} catch {
+    Remove-Item "Cert:\LocalMachine\Root\$($cert.Thumbprint)" -Force
+    throw
+}
 Write-Output $cert.Thumbprint
 '''
     result = run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script],
                  capture=True, timeout=60, env={**os.environ, 'PAIR_DIR': str(folder)})
     return result.stdout.strip().splitlines()[-1].strip()
+
+
+def run_updater(folder: Path, installed_exe: Path, *, light=False):
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(folder))
+    with http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            env = {
+                **os.environ,
+                'PUPPYONE_SMOKE_FEED_URL': f'http://127.0.0.1:{server.server_address[1]}',
+                'PUPPYONE_SMOKE_INSTALLED_EXE': str(installed_exe),
+                'PUPPYONE_SMOKE_CURRENT_VERSION': '0.4.90',
+                'PUPPYONE_SMOKE_EXPECTED_VERSION': '0.4.91',
+                'PUPPYONE_SMOKE_EXPECTED_PUBLISHERS': 'PuppyOne',
+                'PUPPYONE_SMOKE_LIGHT': '1' if light else '0',
+            }
+            if os.environ.get('PUPPYONE_CI_UPDATE_PROBE') == '1':
+                command = [sys.executable, '-B', 'tools/ci_test_binary.py', 'run', 'windows-update']
+            else:
+                command = ['cargo', 'test', '--locked', '-p', 'po-platform', '--features', 'native-probes',
+                           '--lib', 'platform::updates::installer::windows::e2e_native_tests::'
+                           'windows_local_feed_update_smoke_installs_signed_nsis_installer',
+                           '--', '--exact', '--nocapture']
+            smoke = run(command, env=env, capture=True, timeout=600)
+            print(smoke.stdout, flush=True)
+            print(smoke.stderr, file=sys.stderr, flush=True)
+            if 'test result: ok. 1 passed; 0 failed; 0 ignored;' not in smoke.stdout:
+                raise RuntimeError('update smoke test did not run')
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
 
 
 def exercise(work: Path, v2_dir: Path) -> None:
@@ -376,45 +419,10 @@ def exercise(work: Path, v2_dir: Path) -> None:
             [str(installed_exe), "--puppyone-host"],
             env={**os.environ, "PUPPYONE_ISOLATED_HOST": "1", "PUPPYONE_RUST_DATA_DIR": str(host_data_dir)},
         )
-        wait_for_file(host_data_dir / "channel1.sock", should_exist=True, timeout_s=20.0)
-        handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(v2_dir))
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
-        port = server.server_address[1]
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
         try:
-            smoke_env = {
-                **os.environ,
-                "PUPPYONE_SMOKE_FEED_URL": f"http://127.0.0.1:{port}",
-                "PUPPYONE_SMOKE_INSTALLED_EXE": str(installed_exe),
-                "PUPPYONE_SMOKE_CURRENT_VERSION": "0.4.90",
-                "PUPPYONE_SMOKE_EXPECTED_VERSION": "0.4.91",
-                "PUPPYONE_SMOKE_EXPECTED_PUBLISHERS": "PuppyOne",
-            }
-            # CI has already built po-platform with native-probes for PDFium.
-            # Use that exact test program, including the local-feed installer test.
-            if os.environ.get("PUPPYONE_CI_UPDATE_PROBE") == "1":
-                command = [sys.executable, "-B", "tools/ci_test_binary.py", "run", "windows-update"]
-            else:
-                command = [
-                    "cargo", "test", "--locked", "-p", "po-platform", "--features", "native-probes",
-                    "--lib", "platform::updates::installer::windows::e2e_native_tests::"
-                    "windows_local_feed_update_smoke_installs_signed_nsis_installer",
-                    "--", "--exact", "--nocapture",
-                ]
-            smoke = run(
-                command,
-                env=smoke_env,
-                capture=True,
-            )
-            print(smoke.stdout, flush=True)
-            print(smoke.stderr, file=sys.stderr, flush=True)
-            # A renamed test module makes the filter match nothing, and cargo
-            # then "passes" with 0 tests while the app is never upgraded.
-            assert "test result: ok. 1 passed" in smoke.stdout, "update smoke test did not run"
+            wait_for_file(host_data_dir / 'channel1.sock', should_exist=True, timeout_s=20.0)
+            run_updater(v2_dir, installed_exe)
         finally:
-            server.shutdown()
-            server.server_close()
             if host_proc.poll() is None:
                 host_proc.terminate()
                 host_proc.wait(timeout=10)

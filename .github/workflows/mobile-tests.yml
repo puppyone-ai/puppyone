@@ -1,17 +1,18 @@
 name: Mobile acceptance
 
 # PRs and release candidates use the caller's complete diff. Ordinary
-# integration pushes, nightly checks and manual runs remain independent.
+# ordinary integration pushes and manual runs remain independent.
 on:
   workflow_call:
     inputs:
+      snapshot:
+        type: string
+        default: ''
       selected_plan:
         type: string
         default: ''
   push:
     branches: [qubits]
-  schedule:
-    - cron: '0 18 * * *'
   workflow_dispatch:
 
 permissions:
@@ -27,6 +28,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
+          ref: ${{ inputs.snapshot || github.sha }}
       - name: Select the verification plan
         if: inputs.selected_plan == ''
         id: plan
@@ -40,11 +42,15 @@ jobs:
     needs: plan
     if: fromJSON(needs.plan.outputs.plan).ios
     uses: ./.github/workflows/mobile-ios.yml
+    with:
+      snapshot: ${{ inputs.snapshot || github.sha }}
 
   android:
     needs: plan
     if: fromJSON(needs.plan.outputs.plan).android
     uses: ./.github/workflows/mobile-android.yml
+    with:
+      snapshot: ${{ inputs.snapshot || github.sha }}
 
   phone-targets:
     needs: plan
@@ -66,6 +72,8 @@ jobs:
       CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.snapshot || github.sha }}
       - name: Cache Cargo registry and the phone target
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:

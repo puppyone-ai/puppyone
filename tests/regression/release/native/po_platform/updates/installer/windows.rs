@@ -50,6 +50,20 @@ fn windows_local_feed_update_smoke_installs_signed_nsis_installer() {
     let downloads = work.path().join("downloads");
     let staging = work.path().join("staging");
     let cancel = std::sync::atomic::AtomicBool::new(false);
+    // Mutate the expected digest, not the download endpoint. A network error
+    // must not satisfy this check. Keep the second full-size transfer off CI.
+    if std::env::var("PUPPYONE_SMOKE_LIGHT").as_deref() == Ok("1") {
+        let mut bad = candidate.clone();
+        let replacement = if bad.sha512.starts_with('A') {
+            "B"
+        } else {
+            "A"
+        };
+        bad.sha512.replace_range(..1, replacement);
+        let err = crate::platform::updates::download(&config, &bad, &downloads, |_| {}, &cancel)
+            .unwrap_err();
+        assert!(err.contains("does not match its feed's SHA-512"));
+    }
     let downloaded =
         crate::platform::updates::download(&config, &candidate, &downloads, |_| {}, &cancel)
             .expect("updates::download must download and SHA-512 verify signed NSIS installer");
@@ -67,6 +81,22 @@ fn windows_local_feed_update_smoke_installs_signed_nsis_installer() {
         expected_publishers: expected_pubs,
         staged: None,
     };
+    // A trusted signature is insufficient without the configured publisher.
+    let expected = std::mem::replace(
+        &mut backend.expected_publishers,
+        vec!["Unrelated CI publisher".to_owned()],
+    );
+    let rejected = backend
+        .prepare(&downloaded, &candidate.version)
+        .unwrap_err();
+    assert!(rejected.contains("does not match expected publisher"));
+    assert!(backend.staged.is_none());
+    backend.expected_publishers = expected;
+    let invalid = work.path().join("invalid.exe");
+    std::fs::write(&invalid, b"not a signed NSIS executable").unwrap();
+    let invalid_error = backend.prepare(&invalid, &candidate.version).unwrap_err();
+    assert!(invalid_error.starts_with("Refused Windows update installer:"));
+    assert!(backend.staged.is_none());
     backend
         .prepare(&downloaded, &candidate.version)
         .expect("Backend::prepare must accept validly signed NSIS installer");
