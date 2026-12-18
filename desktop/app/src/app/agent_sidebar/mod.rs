@@ -50,6 +50,7 @@ use gpui_kit::{
 };
 use std::collections::{HashMap, HashSet};
 
+mod account_billing;
 mod card_mark;
 mod card_row;
 mod customize;
@@ -87,7 +88,10 @@ pub(in crate::app) enum AgentSidebarEvent {
     ShowCreatingMachineStatus,
     /// Asks the window to open the permanent delete confirmation dialog for a
     /// Cloud Computer (`project.delete` capability required).
-    DeleteCloudMachine { project_id: String, name: String },
+    DeleteCloudMachine {
+        project_id: String,
+        name: String,
+    },
     /// A project selection is bound to this window and login, including
     /// clicks delivered after the picker has disappeared.
     SelectRemoteMachine {
@@ -109,7 +113,10 @@ pub(in crate::app) enum AgentSidebarEvent {
     /// Opens a hosted Cloud Project from the sidebar (optionally starting a
     /// fresh hosted task once inside).
     #[allow(dead_code)]
-    OpenCloudProject { project_id: String, new_chat: bool },
+    OpenCloudProject {
+        project_id: String,
+        new_chat: bool,
+    },
     /// Refreshes a folded Cloud Computer's session list over the lightweight
     /// Control Plane when the user expands its sidebar group (zero sandbox wake).
     SyncCloudSessions(String),
@@ -123,6 +130,9 @@ pub(in crate::app) enum AgentSidebarEvent {
     RefreshCloudCatalog,
     /// Opens the shared Sign-In dialog from the sidebar's account footer.
     SignIn,
+    AddComputer,
+    TopUp,
+    ManagePlan(String),
     /// Opens Settings from the sidebar footer or its account menu.
     OpenSettings(Page),
 }
@@ -223,6 +233,7 @@ pub(super) struct AgentSidebar {
     section_expanded: HashSet<String>,
     /// Whether the shared bottom Account popover menu is open.
     account_menu_open: bool,
+    account_billing: Option<account_billing::Readings>,
     menu: Option<SidebarMenu>,
     customizing: Option<customize::ComputerCustomize>,
     renaming: Option<(Naming, Entity<TextInput>)>,
@@ -313,6 +324,7 @@ impl AgentSidebar {
             local_folded: false,
             section_expanded: HashSet::new(),
             account_menu_open: false,
+            account_billing: None,
             menu: None,
             customizing: None,
             renaming: None,
@@ -955,6 +967,14 @@ impl AgentSidebar {
     /// beside the account trigger (or Sign in row) on the left.
     fn render_account_footer(&self, t: &Theme, cx: &Context<Self>) -> AnyElement {
         let account = user_account::state(cx);
+        #[cfg(feature = "dev-capture")]
+        let account = if crate::lab::billing_frame("account") {
+            UserAccountState::SignedIn {
+                email: "alex@example.com".into(),
+            }
+        } else {
+            account
+        };
         let sharing = crate::features::hosts::read_link(cx)
             .and_then(|link| link.sharing())
             .is_some_and(|status| status.screen_viewing);
@@ -1119,6 +1139,8 @@ impl AgentSidebar {
                     });
                 let host = cx.weak_entity();
                 let open = self.account_menu_open;
+                #[cfg(feature = "dev-capture")]
+                let open = open || crate::lab::billing_frame("account");
                 let muted = t.muted;
                 let mut popover = PopoverMenu::new("agent-sidebar-account-menu")
                     .w_full()
@@ -1132,6 +1154,11 @@ impl AgentSidebar {
                                 if s.account_menu_open != *opened {
                                     s.menu = None;
                                     s.account_menu_open = *opened;
+                                    if *opened {
+                                        s.load_account_billing(cx);
+                                    } else {
+                                        s.account_billing = None;
+                                    }
                                     cx.notify();
                                 }
                             });
@@ -1160,7 +1187,11 @@ impl AgentSidebar {
                         }
                     };
                     let groups = groups.clone();
+                    let billing = self.account_billing_view(t, cx);
                     popover = popover.menu(move |mut menu, _, _| {
+                        if billing.is_some() {
+                            menu = menu.w(px(280.));
+                        }
                         if !groups.is_empty() {
                             for group in groups {
                                 let host = host.clone();
@@ -1188,7 +1219,14 @@ impl AgentSidebar {
                             }
                             menu = menu.separator();
                         }
-                        user_account::fill_account_menu(menu, email, muted, on_account, on_settings)
+                        user_account::fill_account_menu(
+                            menu,
+                            email,
+                            muted,
+                            billing,
+                            on_account,
+                            on_settings,
+                        )
                     });
                 }
                 popover.into_any_element()
@@ -1233,7 +1271,7 @@ impl AgentSidebar {
                             .on_click(move |_, cx| {
                                 let _ = settings.update(cx, |s, cx| {
                                     s.menu = None;
-                                    cx.emit(AgentSidebarEvent::OpenSettings(Page::OtherComputers));
+                                    cx.emit(AgentSidebarEvent::AddComputer);
                                     cx.notify();
                                 });
                             }),

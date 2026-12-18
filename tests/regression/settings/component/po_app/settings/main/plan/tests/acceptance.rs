@@ -27,7 +27,7 @@ struct PageHarness {
     content: Content,
 }
 impl Render for PageHarness {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         use crate::ui::appearance::ActiveAppearance;
         let content = self.content.clone();
         div()
@@ -36,6 +36,7 @@ impl Render for PageHarness {
             .child(self.surface.update(cx, |s, cx| {
                 let t = cx.palette();
                 match content {
+                    Content::Page if s.billing_prompt.is_some() => s.billing_dialog(window, cx),
                     Content::Page => s.plan(t, cx),
                     Content::Current(ref holding) | Content::Scheduled(ref holding, _) => {
                         let catalog = pricing::resolve_catalog(None);

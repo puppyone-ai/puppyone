@@ -48,6 +48,7 @@ use video::ScreenSurface;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CloudScreenEvent {
+    Billing,
     /// User clicked `Wake it` on a sleeping Cloud Computer.
     WakeWorkspace,
     /// Screen visibility changed (`open` / `close` / experiment toggled).
@@ -329,8 +330,7 @@ impl MachineScreen {
         self.personal.is_some() || self.target.is_some()
     }
 
-    /// True when Screen is built into this Cloud Computer but locked behind a
-    /// paid plan or credit top-up.
+    /// A Cloud Computer screen needs a paid seat in its Space, independently of credit.
     pub fn screen_plan_required(&self) -> bool {
         self.personal.is_none()
             && self.local.is_none()
@@ -1076,7 +1076,7 @@ impl MachineScreen {
     }
 
     /// The machine this screen is bound to now, as the overview names it.
-    pub(super) fn bound_machine(&self) -> Option<crate::workspace::machine::ConnectionTarget> {
+    pub(crate) fn bound_machine(&self) -> Option<crate::workspace::machine::ConnectionTarget> {
         use crate::workspace::machine::ConnectionTarget;
         if let Some((device, _)) = &self.personal {
             return Some(ConnectionTarget::Remote(device.clone()));
@@ -1271,6 +1271,60 @@ impl MachineScreen {
         }
     }
 
+    pub(crate) fn needs_hours(&self) -> bool {
+        self.failure == Some(crate::workspace::screen::ScreenFailure::HoursExhausted)
+            || self.last_error == Some(SandboxError::HoursExhausted)
+    }
+    pub(crate) fn resume_paid_screen(
+        &mut self,
+        expected: &crate::workspace::machine::ConnectionTarget,
+        cx: &mut Context<Self>,
+    ) {
+        if self.bound_machine().as_ref() != Some(expected) {
+            return;
+        }
+        if self.personal.is_some() {
+            if self.shown {
+                self.retry(cx);
+            }
+            return;
+        }
+        // A paid receipt is not permission to stream. Re-read the original
+        // sandbox, and leave activation to the user if it needs installation.
+        let Some(target) = self.target.clone() else {
+            return;
+        };
+        let requested = target.clone();
+        let task = cx.background_spawn(async move {
+            requested.refresh(&crate::cloud::auth::Cancellation::default())
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |s, cx| {
+                if !s
+                    .target
+                    .as_ref()
+                    .is_some_and(|current| current.same_instance(&target))
+                    || s.personal.is_some()
+                    || s.local.is_some()
+                {
+                    return;
+                }
+                match result {
+                    Ok(next) => {
+                        s.last_error = None;
+                        s.sync_sandbox(target.project_id(), next, cx);
+                        s.show(cx);
+                    }
+                    Err(error) => {
+                        s.last_error = Some(error);
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
     pub(super) fn retry(&mut self, cx: &mut Context<Self>) {
         if self.this_display_active() {
             self.this_display_on = true;

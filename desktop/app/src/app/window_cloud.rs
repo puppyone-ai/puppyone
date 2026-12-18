@@ -41,6 +41,9 @@ pub(super) mod sign_in;
 /// What the Cloud asks of the window.
 pub(super) enum CloudEvent {
     OpenCloud(String),
+    NewCloudMachine,
+    ScreenBilling,
+    HoursBilling(String),
     OpenSettings(Page),
     /// A Header card opened or closed.
     Popover(Option<Popover>),
@@ -176,6 +179,7 @@ impl WindowCloud {
         let screen = cx.new(|cx| CloudScreen::new(preferences.clone(), window, cx));
         cx.subscribe(&screen, |_, _, event: &CloudScreenEvent, cx| match event {
             CloudScreenEvent::WakeWorkspace => cx.emit(CloudEvent::WakeWorkspace),
+            CloudScreenEvent::Billing => cx.emit(CloudEvent::ScreenBilling),
             CloudScreenEvent::VisibilityChanged => cx.emit(CloudEvent::ScreenVisibilityChanged),
         })
         .detach();

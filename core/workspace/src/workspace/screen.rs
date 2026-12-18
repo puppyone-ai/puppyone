@@ -37,6 +37,7 @@ pub struct ScreenSession {
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
 pub enum ScreenFailure {
     PlanRequired,
+    HoursExhausted,
     Asleep,
     Disabled,
     NoDesktop,
@@ -48,6 +49,7 @@ impl From<ScreenConnectError> for ScreenFailure {
     fn from(e: ScreenConnectError) -> Self {
         match e {
             ScreenConnectError::PlanRequired => Self::PlanRequired,
+            ScreenConnectError::HoursExhausted => Self::HoursExhausted,
             ScreenConnectError::Asleep => Self::Asleep,
             ScreenConnectError::Failed => Self::Failed,
         }
@@ -120,6 +122,7 @@ async fn read(socket: &mut HostTunnel) -> Result<Value, ScreenFailure> {
     let data: Value = serde_json::from_str(&text).map_err(|_| Failed)?;
     if data["type"] == "error" {
         return Err(match data["code"].as_str() {
+            Some("desktop_plan_required") => PlanRequired,
             Some("disabled") => Disabled,
             Some("busy") => Busy,
             Some("no_desktop" | "display") => NoDesktop,

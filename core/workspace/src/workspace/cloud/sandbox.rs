@@ -43,6 +43,7 @@ pub enum SandboxSlot {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SandboxError {
     PlanRequired,
+    HoursExhausted,
     Busy,
     Failed,
 }
@@ -51,6 +52,7 @@ pub enum SandboxError {
 pub enum ScreenConnectError {
     Asleep,
     PlanRequired,
+    HoursExhausted,
     Failed,
 }
 
@@ -310,6 +312,11 @@ pub fn settings_body(patch: &SandboxSettings) -> Option<Value> {
 
 fn map_sandbox_error(error: auth::Error) -> SandboxError {
     match error {
+        auth::Error::Response(
+            402 | 503,
+            Some("workbench_hours_exhausted" | "runtime_credit_insufficient"),
+            _,
+        ) => SandboxError::HoursExhausted,
         auth::Error::Http(402)
         | auth::Error::Service(402, _)
         | auth::Error::Response(402, _, _) => SandboxError::PlanRequired,
@@ -346,14 +353,11 @@ pub fn update_project_sandbox(
 }
 
 fn map_connect_error(error: auth::Error) -> ScreenConnectError {
-    match error {
-        auth::Error::Http(402)
-        | auth::Error::Service(402, _)
-        | auth::Error::Response(402, _, _) => ScreenConnectError::PlanRequired,
-        auth::Error::Http(409)
-        | auth::Error::Service(409, _)
-        | auth::Error::Response(409, _, _) => ScreenConnectError::Asleep,
-        _ => ScreenConnectError::Failed,
+    match map_sandbox_error(error) {
+        SandboxError::HoursExhausted => ScreenConnectError::HoursExhausted,
+        SandboxError::PlanRequired => ScreenConnectError::PlanRequired,
+        SandboxError::Busy => ScreenConnectError::Asleep,
+        SandboxError::Failed => ScreenConnectError::Failed,
     }
 }
 

@@ -16,12 +16,12 @@
 //! ([`DialogLayer::set_status`]) and the layer shows it above every dialog
 //! for as long as it is set.
 mod builtin;
-mod create_entry;
-pub(super) mod question;
-mod rename;
 #[cfg(test)]
 #[path = "../../../../../tests/regression/workbench/component/po_app/app/dialogs/tests.rs"]
 mod component_tests;
+mod create_entry;
+pub(super) mod question;
+mod rename;
 
 use super::Command;
 use crate::features::create_new::CreateEntryDialog;
@@ -77,6 +77,7 @@ pub(super) enum DialogKey {
     CreateSpace,
     /// ADE View's "New cloud machine" sheet (`ade-new-machine/v1.html`).
     NewCloudMachine,
+    Billing,
     /// `CloudSignInDialog`: explains what signing in unlocks before browser OAuth.
     SignIn,
     /// A project's folder that cannot be opened (`UnavailableProjectDialog`,
@@ -132,7 +133,10 @@ pub(super) enum DialogEvent {
     OpenSlack(String),
     /// Settings › Computer access: a shared folder's settings, over it.
     AddSharedFolder,
-    FolderSharing { folder: String, name: String },
+    FolderSharing {
+        folder: String,
+        name: String,
+    },
     /// A dialog closed itself: the window takes the focus back.
     Closed,
     /// The create form made an entry in `workspace` (`nodes` is `parent`
@@ -145,7 +149,10 @@ pub(super) enum DialogEvent {
         nodes: Result<Vec<Node>, String>,
     },
     /// The rename dialog's answer: `path` takes `name`.
-    Rename { path: PathBuf, name: String },
+    Rename {
+        path: PathBuf,
+        name: String,
+    },
     /// A dialog's answer the shell shows as a notice.
     Error(String),
     /// Settings forgot a project (`onUnlinkWorkspace`).
@@ -201,9 +208,31 @@ impl DialogLayer {
         )
         .detach();
         let settings = cx.new(|cx| SettingsWorkspaceSurface::new(preferences, window, cx));
-        cx.subscribe(&settings, |s, _, event, cx| {
+        cx.observe(&settings, |s, _, cx| {
+            if s.contains(DialogKey::Billing) {
+                cx.notify();
+            }
+        })
+        .detach();
+        cx.subscribe(&settings, |s, settings, event, cx| {
             use crate::features::settings::SettingsEvent;
             match event {
+                SettingsEvent::Billing(true) => {
+                    s.open_for(
+                        DialogKey::Billing,
+                        settings.downgrade(),
+                        |s, _, w, cx| s.billing_dialog(w, cx),
+                        |s, _, _, cx| s.dismiss_billing(cx),
+                        cx,
+                    );
+                }
+                SettingsEvent::Billing(false) => {
+                    s.close(DialogKey::Billing, cx);
+                }
+                SettingsEvent::ComparePlans => {
+                    s.close(DialogKey::Billing, cx);
+                    s.open(Modal::Task(Task::Settings), cx);
+                }
                 SettingsEvent::DesignStyle(path, prompt) => {
                     s.close_tasks(cx);
                     cx.emit(DialogEvent::DesignStyle(path.clone(), prompt.clone()));
@@ -448,8 +477,9 @@ impl DialogLayer {
         identity: Option<crate::ui::components::ComputerIdentity>,
         cx: &mut Context<Self>,
     ) {
-        self.settings
-            .update(cx, |s, cx| s.set_cloud_computer_identity(label, identity, cx));
+        self.settings.update(cx, |s, cx| {
+            s.set_cloud_computer_identity(label, identity, cx)
+        });
     }
     /// The Documents error over everything (`None` when it cleared), and
     /// whether the failed file operation behind a notice can run again.

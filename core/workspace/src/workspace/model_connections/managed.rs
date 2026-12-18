@@ -150,6 +150,8 @@ pub struct ManagedCore {
     pub receipt_pending: bool,
     pub checkout_failed: bool,
     pub top_up: TopUp,
+    /// Validated handoff, kept only in memory for this account. Never in snapshots.
+    pub open_checkout: Option<Checkout>,
     /// Bumped by every checkout and session change: a watch whose number is
     /// no longer current stops.
     pub top_up_seq: u64,
@@ -175,6 +177,7 @@ impl Default for ManagedCore {
             receipt_pending: false,
             checkout_failed: false,
             top_up: TopUp::Idle,
+            open_checkout: None,
             top_up_seq: 0,
             top_up_poll: TOP_UP_POLL,
             top_up_wait: TOP_UP_WAIT,
@@ -261,6 +264,7 @@ impl ManagedCore {
         self.receipt_pending = false;
         self.checkout_failed = false;
         self.top_up = TopUp::Idle;
+        self.open_checkout = None;
         self.top_up_seq += 1;
         true
     }
@@ -399,6 +403,7 @@ impl ManagedCore {
         self.pending = true;
         self.checkout_failed = false;
         self.top_up = TopUp::Idle;
+        self.open_checkout = None;
         self.top_up_seq += 1;
         self.top_up_seq
     }
@@ -409,6 +414,9 @@ impl ManagedCore {
             return false;
         }
         self.top_up = top_up;
+        if !matches!(top_up, TopUp::Waiting | TopUp::NotYet) {
+            self.open_checkout = None;
+        }
         true
     }
 }
@@ -570,10 +578,14 @@ pub async fn run_purchase(
     .await
     .ok()?
     .ok()?;
+    if value["purchase_id"].as_str() != Some(purchase_id) {
+        return None;
+    }
     match value["status"].as_str()? {
-        "paid" => Some(Purchase::Paid(
-            value["credited_micro_usd"].as_i64().unwrap_or(0),
-        )),
+        "paid" => value["credited_micro_usd"]
+            .as_i64()
+            .filter(|amount| *amount > 0)
+            .map(Purchase::Paid),
         "refunded" => Some(Purchase::Refunded),
         "pending" => Some(Purchase::Pending),
         _ => None,

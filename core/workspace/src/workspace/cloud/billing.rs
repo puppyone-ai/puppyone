@@ -327,6 +327,10 @@ pub fn same_quote(returned: &Quote, requested: &Quote, org: &str) -> bool {
         && returned.target_plan_id == requested.target_plan_id
         && returned.target_seats == requested.target_seats
         && returned.application_mode == requested.application_mode
+        && returned.currency == requested.currency
+        && returned.target_amount_cents == requested.target_amount_cents
+        && returned.delta_amount_cents == requested.delta_amount_cents
+        && returned.effective == requested.effective
 }
 /// `assertOperationMatchesQuote`.
 pub fn operation_matches(
@@ -752,6 +756,19 @@ impl Client {
             Some(key),
         )?);
         Ok((decode(value.clone())?, decode(value["operation"].clone())?))
+    }
+    /// A narrowly scoped stop-renewal action, even when purchases and Portal are paused.
+    pub fn stop_renewal(&self, org: &str, key: String) -> Result<()> {
+        let reply = payload(self.send(
+            Method::POST,
+            Self::path(org, "subscription/cancel")?,
+            Some(json!({"cancel_at_period_end": true})),
+            Some(key),
+        )?);
+        if reply["cancel_at_period_end"] != true {
+            return Err(Error::Invalid("billing"));
+        }
+        Ok(())
     }
     pub fn portal(&self, org: &str, key: String) -> Result<String> {
         let value =

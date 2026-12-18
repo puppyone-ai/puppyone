@@ -32,6 +32,7 @@ impl ContextDrawer {
             theme::alpha(t.hover, 0.9)
         };
 
+        let exhausted = install_error == Some(SandboxError::HoursExhausted);
         let (title, detail) = if activating {
             (
                 tr("puppytwo.inspector.activatingScreen"),
@@ -42,6 +43,8 @@ impl ContextDrawer {
                 tr("puppytwo.inspector.connectingScreenTitle"),
                 tr("puppytwo.inspector.connectingScreenDetail"),
             )
+        } else if exhausted {
+            (tr("native.billing.out"), tr("native.billing.hoursBody"))
         } else if needs_plan {
             (
                 tr("puppytwo.inspector.unlockScreenTitle"),
@@ -95,11 +98,11 @@ impl ContextDrawer {
             (Slot::NoticeDetail, body),
         ];
         if has_target {
-            let cta = if needs_plan && !activating {
+            let cta = if (needs_plan || exhausted) && !activating {
                 Button::new("inspector-upgrade-screen")
                     .debug_selector(|| "inspector-upgrade-screen".into())
                     .variant(ButtonVariant::Solid)
-                    .label(tr("puppytwo.inspector.upgradeToEnableScreen"))
+                    .label(tr("native.billing.reviewPlanAction"))
                     .on_click(cx.listener(|_, _, _, cx| {
                         cx.emit(ContextDrawerEvent::OpenPlanSettings);
                     }))
@@ -131,10 +134,12 @@ impl ContextDrawer {
 
         if let Some(err) = install_error
             && !activating
+            && !exhausted
             && err != SandboxError::PlanRequired
         {
             let err_msg = match err {
                 SandboxError::PlanRequired => tr("cloud.settings.computer.planRequired"),
+                SandboxError::HoursExhausted => tr("cloud.message.workspace-hours-exhausted"),
                 SandboxError::Busy => tr("cloud.settings.computer.workbenchBusy"),
                 SandboxError::Failed => tr("cloud.settings.computer.failed"),
             };

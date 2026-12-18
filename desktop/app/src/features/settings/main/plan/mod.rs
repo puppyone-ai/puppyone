@@ -7,6 +7,7 @@
 //! plan changes when the server says so, never when the browser comes back.
 //! One change is confirmed at a time, where it was asked for (`Target`).
 mod format;
+pub(crate) mod prompt;
 mod view;
 
 use super::super::settings_workspace_surface::SettingsWorkspaceSurface;
@@ -25,6 +26,10 @@ use gpui::{prelude::*, *};
 #[derive(Default)]
 struct Controller {
     operations: Vec<Operation>,
+    operations_loaded: Option<bool>,
+    operations_loading: bool,
+    operations_read: u64,
+    receipt: Option<prompt::Receipt>,
     quote: Option<Quote>,
     /// The member change a seat quote settles.
     quoted_operation: Option<String>,
@@ -53,6 +58,8 @@ struct Controller {
     /// Customer Portal was opened in the browser: force a fresh read when the
     /// window regains focus so card/cancellation changes bypass the 30 s cache.
     portal_opened: bool,
+    confirming_stop: bool,
+    stop_requested: bool,
 }
 /// Where a change is confirmed: in the row of the plan it moves to, in the
 /// current plan's people panel, or beside the scheduled change it keeps
@@ -152,7 +159,10 @@ impl SettingsWorkspaceSurface {
     pub(super) fn plan_reader(
         &self,
         cx: &App,
-    ) -> (bool, Option<crate::workspace::cloud::machines::CloudMachine>) {
+    ) -> (
+        bool,
+        Option<crate::workspace::cloud::machines::CloudMachine>,
+    ) {
         #[cfg(feature = "dev-capture")]
         if let Some(space) = &self.plan_page.lab {
             return (true, Some(space.clone()));
@@ -335,6 +345,15 @@ impl SettingsWorkspaceSurface {
                     return;
                 }
                 s.plan_page.snapshot = settle_billing(&namespace, &org, cached, loaded, cx);
+                if s.plan_page
+                    .snapshot
+                    .summary
+                    .as_ref()
+                    .is_some_and(|summary| summary.cancel_at_period_end || !summary.held())
+                {
+                    s.plan_page.controller.confirming_stop = false;
+                    s.plan_page.controller.stop_requested = false;
+                }
                 if let (Some((expected_id, expected_qty)), Some(summary)) = (
                     s.plan_page.controller.add_on.expected.as_ref(),
                     s.plan_page.snapshot.summary.as_ref(),
@@ -350,9 +369,20 @@ impl SettingsWorkspaceSurface {
                     if actual_qty == *expected_qty {
                         s.plan_page.controller.add_on.expected = None;
                         s.plan_page.controller.add_on.message = None;
+                        if s.plan_page.controller.polling.is_none() {
+                            s.plan_page.controller.checkout_url = None;
+                        }
                     }
                 }
                 s.seed_seats();
+                if s.space_prompt_open()
+                    && s.plan_page.snapshot.can_manage_billing == Some(true)
+                    && s.plan_page.controller.operations_loaded.is_none()
+                    && !s.plan_page.controller.operations_loading
+                {
+                    s.load_operations(cx);
+                }
+                s.sync_prompt(cx);
                 cx.notify();
             })
             .ok();
@@ -398,6 +428,10 @@ impl SettingsWorkspaceSurface {
             return;
         };
         let scope_epoch = self.plan_page.scope_epoch;
+        let controller = &mut self.plan_page.controller;
+        controller.operations_loading = true;
+        controller.operations_read += 1;
+        let read = controller.operations_read;
         let task = cx.background_spawn(async move { client.operations(&org) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -405,22 +439,39 @@ impl SettingsWorkspaceSurface {
                 if !s.plan_scope_current(scope_epoch, &namespace, cx) || s.plan_org().is_none() {
                     return;
                 }
+                if read != s.plan_page.controller.operations_read {
+                    return;
+                }
+                s.plan_page.controller.operations_loading = false;
+                s.plan_page.controller.operations_loaded = Some(result.is_ok());
                 if let Ok(incoming) = result {
                     let controller = &mut s.plan_page.controller;
-                    controller.operations = billing::keep_ended(&controller.operations, incoming);
-                    if controller
-                        .operations
-                        .iter()
-                        .any(|o| o.terminal && controller.polling.as_deref() == Some(o.id.as_str()))
+                    // Let the watcher own terminal handling, including the forced reread.
+                    let mut merged = billing::keep_ended(&controller.operations, incoming);
+                    if let Some(id) = controller.receipt.as_ref().and_then(|r| match r {
+                        prompt::Receipt::Plan { id, .. } => Some(id),
+                        _ => None,
+                    }) && !merged.iter().any(|o| &o.id == id)
+                        && let Some(op) = controller.operations.iter().find(|o| &o.id == id)
                     {
-                        controller.polling = None;
-                        controller.poll_wake = None;
+                        merged.push(op.clone());
                     }
-                    let resume = billing::resumable(&controller.operations).map(|o| o.id.clone());
+                    controller.operations = merged;
+                    let resume = billing::resumable(&controller.operations)
+                        .or_else(|| {
+                            controller.operations.iter().find(|o| {
+                                o.kind == "member_activation"
+                                    && o.state == "processing"
+                                    && !o.terminal
+                                    && o.quote_id.is_some()
+                            })
+                        })
+                        .map(|o| o.id.clone());
                     if let (Some(id), None) = (resume, controller.polling.as_ref()) {
                         s.watch_operation(id, cx);
                     }
                 }
+                s.sync_prompt(cx);
                 cx.notify();
             })
             .ok();
@@ -442,7 +493,7 @@ impl SettingsWorkspaceSurface {
             ))
         );
         let awaiting_portal = std::mem::take(&mut self.plan_page.controller.portal_opened);
-        let force = awaiting_add_on || awaiting_portal;
+        let force = awaiting_add_on || awaiting_portal || self.space_prompt_open();
         self.load_plan(force, cx);
         if force {
             self.load_operations(cx);
@@ -501,6 +552,7 @@ impl SettingsWorkspaceSurface {
                 if std::mem::take(&mut s.plan_page.controller.requote) {
                     s.requote(cx);
                 }
+                s.sync_prompt(cx);
                 cx.notify();
             })
             .ok();
@@ -539,11 +591,18 @@ impl SettingsWorkspaceSurface {
         if controller.acting || controller.polling.is_some() || !available {
             return;
         }
+        // A Free space may need two or more seats. Its existing maximum
+        // must not shrink the request for a new paid subscription.
         let seats = current_plan
             .as_ref()
+            .filter(|p| p.id != "free")
             .map(|p| billing::clamp_seats(controller.seats, p))
             .unwrap_or_else(|| controller.seats.max(1));
-        let linked = billing::seat_operation(&controller.operations, seats).map(|o| o.id.clone());
+        let linked = if let Some(prompt) = &self.billing_prompt {
+            prompt.seat_operation()
+        } else {
+            billing::seat_operation(&controller.operations, seats).map(|o| o.id.clone())
+        };
         let intent = format!(
             "seat-quote:{org}:{seats}:{}",
             linked.as_deref().unwrap_or("manual")
@@ -575,6 +634,7 @@ impl SettingsWorkspaceSurface {
                 if std::mem::take(&mut s.plan_page.controller.requote) {
                     s.requote(cx);
                 }
+                s.sync_prompt(cx);
                 cx.notify();
             })
             .ok();
@@ -591,7 +651,16 @@ impl SettingsWorkspaceSurface {
             return;
         };
         let controller = &mut self.plan_page.controller;
-        let Some(quote) = controller.quote.clone().filter(|_| !controller.acting) else {
+        let Some(quote) = controller.quote.clone().filter(|q| {
+            !controller.acting
+                && controller.polling.is_none()
+                && controller.add_on.expected.is_none()
+                && !controller.add_on.pending
+                && !self.plan_page.snapshot.error
+                && self.plan_page.snapshot.can_manage_billing == Some(true)
+                && q.org_id == org
+                && q.target_seats == controller.seats
+        }) else {
             return;
         };
         if !billing::quote_live(&quote, chrono::Utc::now()) {
@@ -608,9 +677,11 @@ impl SettingsWorkspaceSurface {
             .keys
             .key(&intent, &quote.application_mode.clone());
         let expected = controller.quoted_operation.clone();
+        let submitted = quote.clone();
         controller.acting = true;
         controller.error = None;
         let scope_epoch = self.plan_page.scope_epoch;
+        let prompt_ticket = self.submitted_prompt();
         let task = cx.background_spawn(async move {
             let (url, returned, operation) = if quote.application_mode == "checkout" {
                 let (url, returned, operation) =
@@ -636,11 +707,23 @@ impl SettingsWorkspaceSurface {
                 s.plan_page.controller.acting = false;
                 match result {
                     Ok((url, operation)) => {
+                        let from_prompt = prompt_ticket.is_some()
+                            && prompt_ticket == s.submitted_prompt()
+                            && s.billing_prompt_current(cx)
+                            && s.plan_page.snapshot.can_manage_billing == Some(true);
                         let controller = &mut s.plan_page.controller;
+                        if from_prompt {
+                            controller.receipt = Some(prompt::Receipt::Plan {
+                                id: operation.id.clone(),
+                                quote: Box::new(submitted),
+                            });
+                        }
                         controller.keys.forget(&intent);
                         controller.quote = None;
                         if let Some(url) = url {
-                            cx.open_url(&url);
+                            if prompt_ticket.is_none() || from_prompt {
+                                cx.open_url(&url);
+                            }
                             controller.checkout_url = Some(url);
                         }
                         controller.operations.retain(|o| o.id != operation.id);
@@ -648,8 +731,15 @@ impl SettingsWorkspaceSurface {
                         controller.operations.push(operation);
                         // What ended is reread, not watched.
                         if ended {
+                            let failed = controller
+                                .operations
+                                .last()
+                                .is_some_and(|o| o.state != "succeeded");
                             s.change_ended();
                             s.refresh_plan(cx);
+                            if failed {
+                                s.plan_page.controller.error = Some("cloud.billing.changeFailed");
+                            }
                         } else {
                             s.watch_operation(id, cx);
                         }
@@ -774,8 +864,50 @@ impl SettingsWorkspaceSurface {
         })
         .detach();
     }
-    /// `openPortal`: invoices, and leaving a paid plan, live with the
-    /// payment provider.
+    fn stop_renewal(&mut self, cx: &mut Context<Self>) {
+        let (Some(client), Some((namespace, org))) = (
+            crate::features::cloud::billing_client(cx),
+            self.plan_page.context.clone(),
+        ) else {
+            return;
+        };
+        let controller = &mut self.plan_page.controller;
+        if controller.acting || self.plan_page.snapshot.can_manage_billing != Some(true) {
+            return;
+        }
+        if !controller.confirming_stop {
+            controller.confirming_stop = true;
+            cx.notify();
+            return;
+        }
+        controller.confirming_stop = false;
+        controller.acting = true;
+        controller.error = None;
+        let intent = format!("stop-renewal:{org}");
+        let key = controller.keys.key(&intent, "stop-renewal");
+        let scope_epoch = self.plan_page.scope_epoch;
+        let task = cx.background_spawn(async move { client.stop_renewal(&org, key) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |s, cx| {
+                if !s.plan_scope_current(scope_epoch, &namespace, cx) {
+                    return;
+                }
+                s.plan_page.controller.acting = false;
+                if result.is_ok() {
+                    s.plan_page.controller.keys.forget(&intent);
+                    s.plan_page.controller.stop_requested = true;
+                    s.load_plan(true, cx);
+                } else {
+                    s.plan_page.controller.error = Some("native.plan.stopFailed");
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+    /// `openPortal`: invoices and payment methods live with the payment provider.
     fn open_portal(&mut self, cx: &mut Context<Self>) {
         let (Some(client), Some((namespace, org))) = (
             crate::features::cloud::billing_client(cx),
@@ -957,8 +1089,18 @@ impl SettingsWorkspaceSurface {
         ) else {
             return;
         };
+        if self.plan_page.controller.acting
+            || self.plan_page.controller.polling.is_some()
+            || self.plan_page.snapshot.can_manage_billing != Some(true)
+        {
+            return;
+        }
         let add_on = &mut self.plan_page.controller.add_on;
-        let Some((id, quantity)) = add_on.draft.clone().filter(|_| !add_on.pending) else {
+        let Some((id, quantity)) = add_on
+            .draft
+            .clone()
+            .filter(|_| !add_on.pending && add_on.expected.is_none())
+        else {
             return;
         };
         let intent = format!("{org}:{id}:{quantity}");
@@ -970,6 +1112,15 @@ impl SettingsWorkspaceSurface {
         add_on.pending = true;
         add_on.message = None;
         let scope_epoch = self.plan_page.scope_epoch;
+        let prompt_ticket = self.submitted_prompt();
+        // Match the recurring list price shown when the person clicked, not
+        // a later catalogue refresh. This is not the prorated amount due.
+        let offered = prompt_ticket.as_ref().and_then(|_| {
+            pricing::resolve_catalog(self.plan_page.snapshot.catalog.as_ref())
+                .add_ons
+                .into_iter()
+                .find(|offer| offer.id == id && offer.catalog_add_on.is_some())
+        });
         let task =
             cx.background_spawn(async move { client.change_add_on(&org, &id, quantity, key) });
         cx.spawn(async move |this, cx| {
@@ -978,10 +1129,35 @@ impl SettingsWorkspaceSurface {
                 if !s.plan_scope_current(scope_epoch, &namespace, cx) {
                     return;
                 }
+                let from_prompt = prompt_ticket.is_some()
+                    && prompt_ticket == s.submitted_prompt()
+                    && s.billing_prompt_current(cx)
+                    && s.plan_page.snapshot.can_manage_billing == Some(true);
                 let add_on = &mut s.plan_page.controller.add_on;
                 add_on.pending = false;
                 match result {
                     Ok(change) => {
+                        if prompt_ticket.is_some()
+                            && (change.effective != "now"
+                                || change.target_quantity != quantity
+                                || offered.as_ref().is_none_or(|offer| {
+                                    offer.currency != change.currency
+                                        || u64::try_from(offer.price_cents)
+                                            .ok()
+                                            .and_then(|price| price.checked_mul(quantity))
+                                            != Some(change.monthly_amount_cents)
+                                }))
+                        {
+                            add_on.message = Some((billing::MISMATCH, true));
+                            cx.notify();
+                            return;
+                        }
+                        if from_prompt {
+                            s.plan_page.controller.receipt = Some(prompt::Receipt::Pack {
+                                id: change.add_on_id.clone(),
+                                quantity,
+                            });
+                        }
                         if change.outcome == "checkout" {
                             if let Some(url) =
                                 change.checkout_url.as_deref().and_then(billing::safe_url)
@@ -990,7 +1166,12 @@ impl SettingsWorkspaceSurface {
                                 add_on.draft = None;
                                 add_on.expected =
                                     Some((change.add_on_id.clone(), change.target_quantity));
-                                cx.open_url(&url);
+                                if prompt_ticket.is_none() || from_prompt {
+                                    cx.open_url(&url);
+                                }
+                                if prompt_ticket.is_some() {
+                                    s.plan_page.controller.checkout_url = Some(url);
+                                }
                                 add_on.message = Some(("settings.plan.addOnCheckoutOpened", false));
                                 s.refresh_plan(cx);
                             } else {

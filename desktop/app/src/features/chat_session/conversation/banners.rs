@@ -93,6 +93,10 @@ impl UnifiedChatConversation {
             ));
         }
 
+        #[cfg(feature = "dev-capture")]
+        if crate::lab::billing_frame("gate") {
+            banners.push(self.credit_gate("$0.00".to_owned(), false, cx));
+        }
         if view.model_connections {
             let compute = self.compute_view(
                 &view.runtime.runtime_models,

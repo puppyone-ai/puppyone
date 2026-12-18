@@ -149,7 +149,7 @@ impl CloudScreen {
                         }
                         session.transport
                     }
-                    Err(ScreenConnectError::PlanRequired) => {
+                    Err(ScreenConnectError::PlanRequired) if !personal => {
                         let _ = this.update(cx, |s, cx| {
                             if s.generation == generation {
                                 let was_shown = s.is_shown(cx);

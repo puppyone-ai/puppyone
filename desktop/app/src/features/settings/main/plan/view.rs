@@ -353,9 +353,18 @@ impl SettingsWorkspaceSurface {
             .clone();
         // Only the space's owner can buy or change; others see the plan.
         let owner = snapshot.can_manage_billing == Some(true);
-        let sellable =
-            !snapshot.catalog_unavailable && view.authoritative && !controller.disabled && owner;
-        let busy = controller.acting || snapshot.loading || controller.polling.is_some();
+        let sellable = !snapshot.catalog_unavailable
+            && !snapshot.error
+            && view.authoritative
+            && !controller.disabled
+            && owner
+            && controller.add_on.expected.is_none()
+            && controller.polling.is_none()
+            && !controller.add_on.pending;
+        let busy = controller.acting
+            || snapshot.loading
+            || controller.polling.is_some()
+            || controller.add_on.pending;
         let held_plan = summary
             .as_ref()
             .map(|s| s.plan_id.clone())
@@ -389,6 +398,25 @@ impl SettingsWorkspaceSurface {
                         .into_any_element(),
                 );
             }
+            if !holding.cancel_at_period_end && controller.target.is_none() {
+                actions.push(
+                    Button::new("plan-stop-renewal")
+                        .label(tr(if controller.stop_requested {
+                            "native.plan.confirming"
+                        } else if controller.confirming_stop {
+                            "native.plan.confirmStop"
+                        } else {
+                            "native.plan.stopRenewal"
+                        }))
+                        .disabled(
+                            controller.acting || snapshot.loading || controller.stop_requested,
+                        )
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            s.open_billing(super::prompt::BillingIntent::Stop, None, cx)
+                        }))
+                        .into_any_element(),
+                );
+            }
             if portal {
                 actions.push(
                     Button::new("plan-invoices")
@@ -402,6 +430,39 @@ impl SettingsWorkspaceSurface {
         }
 
         let mut notices = vec![];
+        if sellable
+            && seat_changes
+            && holding.scheduled.is_none()
+            && controller.target.is_none()
+            && let Some(op) = controller.operations.iter().find(|op| {
+                op.kind == "member_activation"
+                    && op.action_required
+                    && !op.terminal
+                    && op.target_seat_quantity.is_some_and(|n| n > holding.seats)
+            })
+        {
+            let operation = op.id.clone();
+            let seats = op.target_seat_quantity.unwrap();
+            notices.push(
+                row(
+                    tr("native.billing.seatTitle"),
+                    Button::new("review-member-seat")
+                        .label(tr("native.billing.review"))
+                        .disabled(busy)
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.open_billing(
+                                super::prompt::BillingIntent::Seats {
+                                    operation: operation.clone(),
+                                    seats,
+                                },
+                                None,
+                                cx,
+                            )
+                        })),
+                )
+                .into_any_element(),
+            );
+        }
         if holding.scheduled.is_some() {
             let keep = (owner && sellable && current.purchasable && controller.target.is_none())
                 .then(|| current.catalog_plan.clone())
@@ -842,12 +903,6 @@ impl SettingsWorkspaceSurface {
             (true, true) => "native.plan.otherPlans",
         };
         let controller = &self.plan_page.controller;
-        let portal = self
-            .plan_page
-            .snapshot
-            .summary
-            .as_ref()
-            .is_some_and(|s| s.portal_available);
         // While a change is paid or settled nothing else is offered.
         let paying = controller.polling.is_some();
         let busy = controller.acting || self.plan_page.snapshot.loading;
@@ -874,9 +929,9 @@ impl SettingsWorkspaceSurface {
                 Reader::SignedOut => Offer::SignIn,
                 Reader::Unread | Reader::Member => Offer::Nothing,
                 Reader::Owner if open || paying => Offer::Nothing,
-                // Leaving a paid plan is a cancellation, which lives with
-                // invoices at the payment provider.
-                Reader::Owner if plan.id == PlanId::Free => Offer::MoveToFree,
+                // Use the current plan's stop-renewal confirmation, never a
+                // second cancellation path via the purchase-gated Portal.
+                Reader::Owner if plan.id == PlanId::Free => Offer::Nothing,
                 Reader::Owner if !(sellable && plan.purchasable && plan.catalog_plan.is_some()) => {
                     Offer::ComingSoon
                 }
@@ -906,15 +961,6 @@ impl SettingsWorkspaceSurface {
             let action: Option<AnyElement> = match offer {
                 Offer::SignIn => Some(self.sign_in_to_choose(plan.id, cx).into_any_element()),
                 Offer::Nothing => None,
-                Offer::MoveToFree => Some(
-                    Button::new("plan-move-to-free")
-                        .variant(ButtonVariant::Ghost)
-                        .label(tr("settings.plan.moveToFree"))
-                        .trailing(Icon::new("external-link").small())
-                        .disabled(busy || !portal)
-                        .on_click(cx.listener(|s, _, _, cx| s.open_portal(cx)))
-                        .into_any_element(),
-                ),
                 Offer::ComingSoon => Some(
                     div()
                         .text_color(t.subtle)
@@ -1044,9 +1090,7 @@ impl SettingsWorkspaceSurface {
             }
             // Chosen, paid for, or not the reader's to buy: the foot keeps
             // its height so the tiles stay level.
-            Offer::Nothing | Offer::MoveToFree => {
-                div().h(px(theme::control_compact())).into_any_element()
-            }
+            Offer::Nothing => div().h(px(theme::control_compact())).into_any_element(),
         };
         let hover_border = theme::mix(t.accent, t.border, 0.42);
         let hover_bg = theme::mix(t.selected, t.panel, 0.72);
@@ -1341,7 +1385,6 @@ fn computer_hours_note(hours: pricing::ComputerHours) -> Option<SettingsNote> {
 enum Offer {
     SignIn,
     Nothing,
-    MoveToFree,
     ComingSoon,
     Choose { upgrade: bool },
 }
@@ -1359,6 +1402,7 @@ fn gain_list(plan: &PlanOffer) -> Vec<String> {
     match plan.id {
         PlanId::Free => vec![gains(plan)],
         PlanId::Team => vec![
+            tr("native.billing.streamGain").to_owned(),
             tf(
                 "native.plan.computerHoursPerPerson",
                 &[("hours", f::hours(plan.agent_hours).into())],

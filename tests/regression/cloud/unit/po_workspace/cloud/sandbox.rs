@@ -5,6 +5,25 @@ use crate::cloud::auth::{
 use serde_json::json;
 
 #[test]
+fn exhausted_runtime_does_not_revoke_a_paid_screen_seat() {
+    for status in [402, 503] {
+        for code in ["runtime_credit_insufficient", "workbench_hours_exhausted"] {
+            let error = auth::Error::Response(status, Some(code), Default::default());
+            assert_eq!(map_sandbox_error(error), SandboxError::HoursExhausted);
+            assert_eq!(map_connect_error(error), ScreenConnectError::HoursExhausted);
+        }
+    }
+    assert_eq!(
+        map_connect_error(auth::Error::Http(402)),
+        ScreenConnectError::PlanRequired
+    );
+    assert_eq!(
+        map_connect_error(auth::Error::Http(503)),
+        ScreenConnectError::Failed
+    );
+}
+
+#[test]
 fn read_sandbox_tolerates_missing_and_malformed_fields() {
     assert_eq!(read_sandbox(&Value::Null), CloudSandbox::default());
     assert_eq!(read_sandbox(&json!("nope")), CloudSandbox::default());

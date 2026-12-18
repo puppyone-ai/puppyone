@@ -15,6 +15,7 @@ mod sidebar;
 pub use agent_routing_preferences::{
     AgentRoutePatch, AgentRoutePreference, AgentRoutingPreferences,
 };
+pub(crate) use main::plan::prompt::{BillingIntent, usage_summary};
 pub use preference_types::{
     AdeFilesView, ExplorerPins, FilesVisibility, GitSidebarLayout, HeaderCoachmarks,
     HomeSpaceLayout, HomepageLayout, HomepageSort, LeftSidebarCardMark, LeftSidebarLayout,
