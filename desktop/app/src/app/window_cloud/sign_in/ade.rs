@@ -180,14 +180,14 @@ impl WindowCloud {
             .debug_selector(|| "cloud-sign-in-dialog".into())
             .gap(px(8.))
             .px(px(10.))
-            .py(px(7.))
+            .py(px(8.))
             .rounded(px(8.))
             .bg(t.hover)
             .child(Icon::new("log-in").small().color(t.subtle))
             .child(text(
                 tf("native.billing.next", &[("action", reason.next().into())]),
                 12.,
-                20.,
+                18.,
                 t.muted,
             ));
         let waiting = snapshot
@@ -199,7 +199,11 @@ impl WindowCloud {
             return d
                 .child(heads(
                     tr("native.billing.signWait"),
-                    tr("native.billing.signWaitBody"),
+                    tr(if reason == Reason::AddComputer {
+                        "native.billing.signBody"
+                    } else {
+                        "native.billing.signWaitBody"
+                    }),
                     t,
                 ))
                 .child(
@@ -214,6 +218,7 @@ impl WindowCloud {
                         .child(tr("cloud.home.waitingForSignIn")),
                 )
                 .child(context)
+                .child(value(tr("native.billing.local"), false, t))
                 .footer(
                     secondary("ade-sign-cancel", "common.action.close")
                         .on_click(cx.listener(|s, _, w, cx| s.close_sign_in(w, cx))),
@@ -253,7 +258,10 @@ impl WindowCloud {
             v_flex()
                 .gap(px(6.))
                 .child(value(tr("native.billing.local"), false, t))
-                .when(trial > 0, |v| {
+                .when(reason == Reason::AddComputer, |v| {
+                    v.child(value(tr("native.billing.needSeat"), false, t))
+                })
+                .when(trial > 0 && reason != Reason::AddComputer, |v| {
                     v.child(value(
                         tf(
                             "agent.compute.trialOffer",
@@ -279,7 +287,7 @@ impl WindowCloud {
         .child(
             v_flex()
                 .gap(px(8.))
-                .mt(px(4.))
+                .pt(px(4.))
                 .child(
                     action(
                         "ade-sign-primary",

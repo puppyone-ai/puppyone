@@ -279,7 +279,12 @@ impl Surface {
                         .find(|member| member.role == "owner")
                 })
                 .map(|member| member.label().to_owned())
-                .unwrap_or_else(|| name.clone());
+                .filter(|label| !label.trim().is_empty());
+            let role = tr("native.space.role.owner");
+            let (recipient_name, detail) = match owner {
+                Some(label) => (label, role.to_owned()),
+                None => (role.to_owned(), name.clone()),
+            };
             let recipient = h_flex()
                 .gap(px(8.))
                 .child(
@@ -293,12 +298,12 @@ impl Surface {
                         .child(Icon::new("user-round").small().color(t.muted)),
                 )
                 .child(
-                    text(owner, 13., 20., t.text)
+                    text(recipient_name, 13., 20., t.text)
                         .truncate()
                         .flex_1()
                         .font_weight(FontWeight::MEDIUM),
                 )
-                .child(fine(tr("native.space.role.owner"), t));
+                .child(fine(detail, t).max_w(px(150.)).truncate());
             let note = match &p.intent {
                 Hours(_) => "native.billing.hoursBody",
                 Screen {
@@ -740,8 +745,8 @@ impl Surface {
                         .is_some_and(|p| p.id == q.target_plan_id)
                 })
         });
-        let d = d
-            .child(headline(tr("native.billing.seatTitle"), t))
+        let details = v_flex()
+            .gap(px(4.))
             .children(offer.map(|o| {
                 row(
                     tr("settings.sidebar.seats"),
@@ -763,7 +768,10 @@ impl Surface {
                 ),
                 t,
             ))
-            .children(c.quote.as_ref().map(|q| self.seat_price(q, t)))
+            .children(c.quote.as_ref().map(|q| self.seat_price(q, t)));
+        let d = d
+            .child(headline(tr("native.billing.seatTitle"), t))
+            .child(details)
             .when(c.acting, |d| d.child(status("native.plan.quoting", t)))
             .child(fine(tr("native.billing.seatFine"), t));
         self.pay_actions(d, t, cx)
@@ -971,7 +979,7 @@ impl Surface {
                 )
                 .items_center()
                 .child(text(amount, 17., 22., t.text).font_weight(FontWeight::MEDIUM))
-                .child(fine(tr("native.billing.once"), t))
+                .child(text(tr("native.billing.once"), 12., 16., t.subtle))
                 .on_click(cx.listener(move |s, _, _, cx| {
                     if let Some(p) = &mut s.billing_prompt {
                         p.pack = Some(id.clone());
