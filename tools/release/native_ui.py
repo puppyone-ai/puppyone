@@ -80,6 +80,44 @@ def build(resources, *, env=None, capture=False, profile='dev'):
         (resources / 'native-ui-sdk.sha256').write_text(digest.hexdigest())
 
 
+def sign_macos_sdk(resources, sign_library):
+    """Sign only staged copies: the SDK tarball is opaque to outer codesign."""
+    archive = resources / ARCHIVE
+    checksum = resources / 'native-ui-sdk.sha256'
+    with archive.open('rb') as payload:
+        if hashlib.file_digest(payload, 'sha256').hexdigest() != checksum.read_text().strip():
+            raise ValueError('Mismatched native UI SDK before signing')
+    with tempfile.TemporaryDirectory(dir=resources) as directory:
+        output = Path(directory) / ARCHIVE
+        seen = set()
+        with tarfile.open(archive, 'r|gz') as src, tarfile.open(output, 'w:gz', compresslevel=2) as dst:
+            for member in src:
+                name = member.name
+                if (not member.isfile() or name in seen or Path(name).name != name
+                        or name in ('', '.', '..') or '\\' in name):
+                    raise ValueError('Unexpected native UI SDK entry')
+                seen.add(name)
+                with src.extractfile(member) as data:
+                    if not name.endswith('.dylib'):
+                        dst.addfile(member, data)
+                        continue
+                    library = Path(directory) / name
+                    with library.open('xb') as staged:
+                        shutil.copyfileobj(data, staged)
+                    sign_library(library)
+                    member.size = library.stat().st_size
+                    member.pax_headers.pop('size', None)
+                    with library.open('rb') as signed:
+                        dst.addfile(member, signed)
+                    library.unlink()
+        if not {'libpuppyone_desktop.dylib', 'externs.txt', 'rustc.txt'} <= seen:
+            raise ValueError('Incomplete native UI SDK')
+        with output.open('rb') as payload:
+            digest = hashlib.file_digest(payload, 'sha256').hexdigest()
+        output.replace(archive)
+        checksum.write_text(digest)
+
+
 def stage(target, stamps, *destinations, skip_build=False):
     """Stage the SDK from the same build tree as the channel-stamped app."""
     source = target / 'native-ui'

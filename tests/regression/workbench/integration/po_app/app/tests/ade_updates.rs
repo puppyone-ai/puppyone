@@ -39,11 +39,19 @@ fn click(cx: &mut VisualTestContext, id: &'static str) {
 
 fn one_notice(cx: &mut VisualTestContext) -> Bounds<Pixels> {
     let trigger = cx.debug_bounds("ade-update").expect("update notice");
+    // A pane owns its header height (52px in Default). Only the separate
+    // window title bar uses the fixed 40px metric.
+    if let Some(chrome) = cx.debug_bounds("ade-trailing-chrome") {
+        assert_eq!(chrome.top(), px(0.));
+        assert!(chrome.left() <= trigger.left() && trigger.right() <= chrome.right());
+        assert!(chrome.top() <= trigger.top() && trigger.bottom() <= chrome.bottom());
+    } else {
+        assert!(trigger.top() >= px(0.) && trigger.bottom() <= px(theme::HEADER));
+    }
     cx.update(|w, _| {
         assert_eq!(w.find_all("titlebar-update").len(), 1);
         assert!(w.find("titlebar-update").label().unwrap().contains("0.4.5"));
         assert!(trigger.right() < w.viewport_size().width);
-        assert!(trigger.bottom() <= px(theme::HEADER));
     });
     if let Some(computer) = cx.debug_bounds("toggle-right-sidebar") {
         assert!(trigger.right() <= computer.left());

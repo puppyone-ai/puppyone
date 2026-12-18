@@ -109,13 +109,19 @@ fn exercise_tool(cx: &mut TestAppContext, status: &str) {
         .clone();
     let step = leak(format!("agent-step:{id}"));
     let detail = leak(format!("agent-step-detail:{id}"));
+    const TURN_LIVE: &str = "agent-row:row:turn-live:t";
     frame(&view, cx, p);
-    assert!(cx.debug_bounds(LIVE).is_some());
+    assert!(cx.debug_bounds(TURN_LIVE).is_some());
+    assert!(
+        cx.debug_bounds(LIVE).is_none(),
+        "live-tail must not duplicate the active turn-live header"
+    );
     click(cx, step);
     assert!(cx.debug_bounds(detail).is_some());
     frame(&view, cx, tool("running", "starting\nmore"));
     assert!(cx.debug_bounds(detail).is_some());
     frame(&view, cx, tool(status, "starting\nmore\nfinished"));
+    assert!(cx.debug_bounds(TURN_LIVE).is_none());
     assert!(cx.debug_bounds(LIVE).is_none());
     assert!(cx.debug_bounds(detail).is_some());
     click(cx, step);

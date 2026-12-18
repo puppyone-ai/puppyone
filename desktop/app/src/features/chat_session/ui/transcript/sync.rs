@@ -3,7 +3,7 @@
 use crate::features::chat_session::domain::history_presentation::agent_history_notice;
 use super::super::markdown;
 use super::super::tool_group_presentation::{AgentTranscriptRow, group_agent_tool_rows};
-use super::live_tail::live_tail;
+use super::live_tail::live_tail_for;
 use super::transcript_layout::{AGENT_TIMELINE_SPACING, build_agent_timeline_layout};
 use super::transcript_rows::{STANDARD_CONTROL_SIZE, build_agent_timeline};
 use super::turn_header::{TURN_LIVE_KIND, hoist_turn_headers};
@@ -30,7 +30,8 @@ impl TranscriptView {
             build_agent_timeline_layout(&layout_rows, &HashMap::new(), AGENT_TIMELINE_SPACING);
         m.gaps = layout.gaps.iter().map(|gap| *gap as f32).collect();
         let previous_parts = Arc::clone(&m.parts);
-        let tail = live_tail(&m.input);
+        let has_turn_live = rows.iter().any(|row| row.row.kind == TURN_LIVE_KIND);
+        let tail = live_tail_for(&m.input, has_turn_live);
         let history_notice = agent_history_notice(&m.input.projection);
         m.parts = Arc::new(timeline.parts);
         m.rows = Arc::new(rows);
@@ -240,9 +241,13 @@ impl TranscriptModel {
         hasher.update(row.row.id.as_bytes());
         hasher.update(row.row.kind.as_bytes());
         // A row's height also depends on its neighbours: the gap under it and,
-        // for answer text, whether the reply carries on (no footer then).
+        // for answer text, whether the reply carries on (no footer then) or
+        // whether a streaming reply is still buffered empty.
         hasher.update(&self.row_gap(index).to_le_bytes());
-        hasher.update(&[u8::from(self.reply_continues_after(index))]);
+        hasher.update(&[
+            u8::from(self.reply_continues_after(index)),
+            u8::from(self.is_empty_streaming_assistant(index)),
+        ]);
         for id in &row.part_ids {
             hasher.update(id.as_bytes());
             if let Some(part) = self.parts.get(id) {

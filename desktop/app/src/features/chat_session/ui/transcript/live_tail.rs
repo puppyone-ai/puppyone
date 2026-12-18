@@ -113,10 +113,18 @@ pub(super) struct LiveTail {
 }
 
 pub(super) fn live_tail(input: &TranscriptInput) -> LiveTail {
+    live_tail_for(input, false)
+}
+
+/// Computes the live tail row. When the active turn already mounts a top-of-turn
+/// `turn-live` status header (`has_turn_live == true`), `live-tail` never draws
+/// a duplicate `Thinking` / `Working` pulse below it; it only carries connection
+/// or pre-turn submission status.
+pub(super) fn live_tail_for(input: &TranscriptInput, has_turn_live: bool) -> LiveTail {
     let projection = &input.projection;
     let connection = projection.connection_status.clone();
     let submission = agent_submission_status_label(input.submission_stage, &input.runtime_label);
-    let run_status = if connection.is_none() && submission.is_none() {
+    let run_status = if connection.is_none() && submission.is_none() && !has_turn_live {
         agent_run_status_code(projection, input.working)
     } else {
         None
@@ -237,7 +245,11 @@ impl TranscriptModel {
         let palette = cx.palette();
         let a = AgentTheme::new(&palette);
         let m = theme::ty();
-        let tail = live_tail(&self.input);
+        let has_turn_live = self
+            .rows
+            .iter()
+            .any(|row| row.row.kind == super::turn_header::TURN_LIVE_KIND);
+        let tail = live_tail_for(&self.input, has_turn_live);
         let mut column = v_flex().gap(px(visuals::spacing().inline));
         if let Some(status) = tail.connection {
             // `AgentConnectionStatus`.

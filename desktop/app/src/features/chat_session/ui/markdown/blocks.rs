@@ -16,7 +16,16 @@ use crate::{theme, theme::Theme, ui::rich_text::RichText};
 use gpui::{prelude::*, *};
 use std::rc::Rc;
 
-pub(super) const ITEM_MARGIN: f32 = 0.22;
+/// Tight list items stay at wrapped-line cadence (0 extra margin); loose list
+/// items still separate via their inner paragraphs' collapsed margins.
+pub(super) const ITEM_MARGIN: f32 = 0.;
+/// Gap coupling a lead-in paragraph ("Here are the 8 steps:") directly to the
+/// top-level list below it — clearly tighter than a full paragraph break.
+pub(super) const LEAD_IN_LIST_GAP: f32 = 4.;
+/// Body line-height ratio (matches Codex's ~1.72–1.75 comfortable reading lead).
+const BODY_LINE_RATIO: f32 = 1.72;
+/// Left indent of ordered and unordered lists so markers form a clear secondary column.
+const LIST_INDENT_EM: f32 = 2.05;
 
 /// Two-tier chat typography: headings stay at body size (1.0em) and separate
 /// sections via semibold weight + generous top spacing, avoiding noisy
@@ -28,20 +37,21 @@ pub(super) fn em(value: f32) -> f32 {
 }
 
 /// `(top, bottom)` margins of a block before collapsing:
-/// calm rhythmic cadence — paragraphs 10px, headings 20px top / 4px bottom,
-/// structured blocks (code / table / quote) 12px.
+/// clear gradient between tightly grouped items and distinct blocks —
+/// paragraphs 14px, headings 24px top / 4px bottom, lists 14px (coupled to a
+/// lead-in paragraph at 4px in `block_gap`), structured blocks 16px.
 fn margins(block: &Block) -> (f32, f32) {
     match block {
         Block::Paragraph { tight: true, .. } => (0., 0.),
-        Block::Paragraph { .. } => (10., 10.),
-        Block::Heading(..) => (20., 4.),
-        Block::List { depth, .. } if *depth > 1 => (3., 3.),
-        Block::List { .. } => (8., 8.),
-        Block::Quote(_) => (12., 12.),
-        Block::Code { .. } | Block::Table { .. } => (12., 12.),
-        Block::Rule => (16., 16.),
-        // `[data-footnotes] { margin-top: 16px }`.
-        Block::Footnotes(_) => (16., 0.),
+        Block::Paragraph { .. } => (14., 14.),
+        Block::Heading(..) => (24., 4.),
+        Block::List { depth, .. } if *depth > 1 => (2., 2.),
+        Block::List { .. } => (14., 14.),
+        Block::Quote(_) => (16., 16.),
+        Block::Code { .. } | Block::Table { .. } => (16., 16.),
+        Block::Rule => (20., 20.),
+        // `[data-footnotes] { margin-top: 20px }`.
+        Block::Footnotes(_) => (20., 0.),
         Block::FootnoteDefinition(..) => (0., 0.),
     }
 }
@@ -75,12 +85,18 @@ pub(super) fn inner_bottom(block: &Block) -> f32 {
     }
 }
 
-fn block_gap(prev: &Block, next: &Block) -> f32 {
+pub(super) fn block_gap(prev: &Block, next: &Block) -> f32 {
     if matches!(prev, Block::Heading(..))
         && matches!(next, Block::Paragraph { .. } | Block::List { .. })
     {
         // Keep a heading visually coupled to the content directly under it.
         edge_bottom(prev)
+    } else if matches!(prev, Block::Paragraph { tight: false, .. })
+        && matches!(next, Block::List { depth: 1, .. })
+    {
+        // Keep a top-level list visually attached to its lead-in sentence
+        // instead of floating at a full paragraph break.
+        LEAD_IN_LIST_GAP
     } else {
         edge_bottom(prev).max(edge_top(next))
     }
@@ -511,7 +527,7 @@ fn native_block(
     let t = cx.t;
     let a = super::super::theme::AgentTheme::new(&t);
     let size = theme::ty().left.content;
-    let line = size * 1.7;
+    let line = size * BODY_LINE_RATIO;
     use po_ui_templates::surface::Slot;
     let type_style = |slot, default: f32, ratio: f32, weight: FontWeight| {
         let style = cx.template.and_then(|t| t.find(slot)).map(|n| &n.paint);
@@ -532,7 +548,8 @@ fn native_block(
     };
     match block {
         Block::Paragraph { inlines, tight } => {
-            let (size, line, weight) = type_style(Slot::Paragraph, size, 1.7, FontWeight::NORMAL);
+            let (size, line, weight) =
+                type_style(Slot::Paragraph, size, BODY_LINE_RATIO, FontWeight::NORMAL);
             if let Some(image) = try_render_inline_image(inlines, cx, path) {
                 image
             } else if let Some(mixed) =
@@ -645,7 +662,11 @@ fn render_list(
     let t = cx.t;
     let a = super::super::theme::AgentTheme::new(&t);
     let task_list = items.iter().any(|i| i.task.is_some());
-    let indent = if task_list { em(0.25) } else { em(1.55) };
+    let indent = if task_list {
+        em(0.25)
+    } else {
+        em(LIST_INDENT_EM)
+    };
     let mut list = div().flex().flex_col().pl(px(indent)).w_full().min_w_0();
     for (index, item) in items.iter().enumerate() {
         let gap = if index == 0 {
@@ -701,7 +722,7 @@ fn render_list(
                     let shape = div()
                         .absolute()
                         .top(px(top + baseline - 0.3 * size - diameter / 2.))
-                        .left(px(-0.75 * size - diameter / 2.))
+                        .left(px(-0.85 * size - diameter / 2.))
                         .size(px(diameter));
                     match depth {
                         1 => shape.rounded_full().bg(a.text_subtle),

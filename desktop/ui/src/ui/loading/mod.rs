@@ -139,6 +139,11 @@ impl LoadingMark {
         self.layout = Layout::Area;
         self
     }
+    /// Three dots rising and settling in a calm wave (chat thinking/working).
+    pub fn bounce(mut self) -> Self {
+        self.layout = Layout::Bounce;
+        self
+    }
     pub fn color(mut self, color: impl Into<Rgba>) -> Self {
         self.color = Some(color.into());
         self

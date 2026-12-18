@@ -23,7 +23,7 @@ final class ComputerPageNavigationUITests: XCTestCase {
         // iOS sometimes starts the app ahead of time (prewarming), without the launch arguments, so it opens
         // on Sign In instead of the sample computers; launch it again.
         for _ in 0..<3 {
-            if home.waitForExistence(timeout: 10) { break }
+            if app.wait(for: .runningForeground, timeout: 10), home.waitForExistence(timeout: 10) { break }
             app.terminate()
             app.launch()
         }
@@ -48,9 +48,11 @@ final class ComputerPageNavigationUITests: XCTestCase {
         XCTAssertTrue(any["starter-composer"].exists, "The box on Chats does not start a chat")
         attach("chats")
 
-        app.buttons["tab-Files"].tap()
+        let files = app.buttons["tab-Files"]
+        XCTAssertTrue(files.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        files.tap()
+        XCTAssertTrue(files.wait(for: \.isSelected, toEqual: true, timeout: 5))
         XCTAssertTrue(app.buttons["computer-history"].waitForExistence(timeout: 5), "No History at the top of Files")
-        XCTAssertTrue(app.buttons["tab-Files"].isSelected)
         let search = any["files-search"]
         XCTAssertTrue(search.exists, "The box on Files does not search")
         XCTAssertFalse(any["starter-composer"].exists, "Files still has the new-chat box")

@@ -192,11 +192,7 @@ mod mac {
 mod win {
     use super::*;
     use crate::platform::media::{DecodedFrame, ImageInput, unpremultiply_bgra, wic_win};
-    use std::{
-        os::windows::ffi::OsStrExt,
-        sync::mpsc,
-        time::Instant,
-    };
+    use std::{os::windows::ffi::OsStrExt, sync::mpsc, time::Instant};
     use windows::{
         Win32::{
             Foundation::SIZE,
@@ -273,8 +269,14 @@ mod win {
             cx: max_px as i32,
             cy: max_px as i32,
         };
-        if let Ok(hbmp) =
-            unsafe { factory.GetImage(requested, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK) }
+        // Plain text uses its shell icon. A cold thumbnail handler can spend
+        // the entire preview budget before reporting that no thumbnail exists.
+        let plain_text = path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("txt"));
+        if !plain_text
+            && let Ok(hbmp) =
+                unsafe { factory.GetImage(requested, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK) }
             && let Some(frame) = hbitmap_to_straight_bgra(hbmp)
         {
             return Some(FileThumbnail {
@@ -324,7 +326,9 @@ mod win {
         }
         let width = bm.bmWidth as u32;
         let height = bm.bmHeight.unsigned_abs();
-        let total = (width as usize).checked_mul(height as usize)?.checked_mul(4)?;
+        let total = (width as usize)
+            .checked_mul(height as usize)?
+            .checked_mul(4)?;
         if total == 0 || total > crate::platform::media::MAX_DECODE_BYTES {
             return None;
         }
