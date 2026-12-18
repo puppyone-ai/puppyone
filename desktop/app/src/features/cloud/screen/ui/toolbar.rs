@@ -376,7 +376,8 @@ impl CloudScreen {
             "{} · {cur_w} × {cur_h}",
             tr("cloud.sandbox.screen.resolution")
         );
-        let personal = self.personal.is_some();
+        // Owned displays choose a monitor; a Cloud Computer chooses a size.
+        let personal = self.personal.is_some() || self.this_display_active();
         let displays = self.capabilities.clone().unwrap_or_default().displays;
         let selected_display = self.display_id.clone();
         let display_menu: AnyElement = if can_display_menu {
@@ -448,7 +449,7 @@ impl CloudScreen {
                                 .checked(selected_display.as_ref() == Some(&id))
                                 .on_click(move |_, cx| {
                                     screen.update(cx, |s, cx| {
-                                        if s.personal.is_some()
+                                        if (s.personal.is_some() || s.this_display_active())
                                             && s.display_id.as_ref() != Some(&id)
                                         {
                                             s.display_id = Some(id.clone());

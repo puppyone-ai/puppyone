@@ -481,7 +481,7 @@ impl AgentChats {
             return Ok(item);
         }
         let client = self.new_panel_client(root, cx)?;
-        Self::bind_chat(&client, runtime_id, session_id);
+        Self::bind_chat(&client, runtime_id, session_id)?;
         let close_client = client.clone();
         let panel = self.panel_for(root, client, None, window, cx);
         if let Some(prompt) = initial_prompt {
@@ -501,15 +501,19 @@ impl AgentChats {
             .with_commit_close(Some(local_commit_close(close_client))))
     }
 
-    fn bind_chat(client: &HostClient, runtime_id: &str, session_id: Option<String>) {
-        client.select_provider(runtime_id);
+    fn bind_chat(
+        client: &HostClient,
+        runtime_id: &str,
+        session_id: Option<String>,
+    ) -> Result<(), String> {
         if let Some(sid) = session_id {
-            let loader = client.clone();
-            let rid = runtime_id.to_owned();
-            crate::workspace::hosts::remote::runtime().spawn_blocking(move || {
-                let _ = loader.open_saved_session(&sid, Some(&rid));
-            });
+            client
+                .restore_saved_session(sid, Some(runtime_id.to_owned()))
+                .map_err(|e| e.message)?;
+        } else {
+            client.select_provider(runtime_id);
         }
+        Ok(())
     }
 
     /// Dedicated window, no project tab and no entry in the user's session library.
@@ -529,7 +533,7 @@ impl AgentChats {
             .client
             .new_session_for_draft();
         if let Some(runtime) = runtime {
-            Self::bind_chat(&client, runtime, session);
+            Self::bind_chat(&client, runtime, session)?;
         }
         let panel = self.panel_for(root, client.clone(), document, window, cx);
         Ok(UnifiedChatItem::new(panel, root.to_owned())

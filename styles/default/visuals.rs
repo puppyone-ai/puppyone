@@ -98,7 +98,10 @@ pub fn visuals(dark: bool) -> Visuals {
             focus: 0.58,
             lane_track: if dark { 0.055 } else { 0.045 },
             grid: 0.065,
-            overview_livery: 0.18,
+            // A still frame is dimmed so it never reads as live.
+            overview_still: 0.5,
+            overview_stamp: 0.6,
+            overview_waiting: 0.14,
             now_line: 0.50,
             code_tint: if dark { 0.032 } else { 0.028 },
             dark_sidebar: 0.68,
@@ -243,6 +246,7 @@ pub fn visuals(dark: bool) -> Visuals {
             overview_gap: 32.,
             overview_inset: 42.,
             overview_caption: 40.,
+            overview_name: 56.,
             overview_flight_ms: 390.,
         },
         bench: Bench {

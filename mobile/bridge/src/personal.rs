@@ -161,10 +161,15 @@ impl SharedFolder {
         session_id: Option<String>,
         events: Arc<dyn ChatEvents>,
     ) -> Result<Arc<LiveChat>, MobileError> {
+        let port = self.port()?;
+        if let Some(id) = &session_id {
+            port.restore_saved_session(id.clone(), None)
+                .map_err(|e| MobileError::Failed { reason: e.message })?;
+        }
         chat::open_personal(
             &self.current()?,
             self.account.clone(),
-            self.port()?,
+            port,
             session_id,
             events,
         )
@@ -181,7 +186,7 @@ impl SharedFolder {
             Ok(rows
                 .iter()
                 .filter(|s| !s.archived)
-                .filter_map(|s| places::host_session_info(&cid, s))
+                .filter_map(|s| places::session_info(&cid, s, s.provider_id.clone()?))
                 .collect())
         })
         .await

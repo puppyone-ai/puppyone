@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use po_platform::platform;
 use po_client::features::cloud::machines_store::{CloudMachinesCore, Status as MachinesStatus};
-use po_client::features::session_ports::cloud_computer::{built_in_agent, cloud_computer_agent};
+use po_client::features::session_ports::cloud_computer::cloud_computer_agent;
 use po_workspace::cloud::auth::model::Binding;
 use po_workspace::workspace::cloud::{catalog, machines, services};
 use po_workspace::workspace::computer_identity::{ComputerIdentity, ComputerShape, resolve_cloud_entries};
@@ -455,10 +455,19 @@ pub(crate) fn host_session_info(
     computer_id: &str,
     chat: &po_contracts::agent::contract::session_port::SessionSummary,
 ) -> Option<SessionInfo> {
-    let agent = match chat.provider_id.as_deref() {
-        Some(id) => cloud_computer_agent(id)?,
-        None => built_in_agent(),
-    };
+    let agent = cloud_computer_agent(chat.provider_id.as_deref()?)?;
+    session_info(computer_id, chat, agent)
+}
+
+/// Personal computers may run products outside the cloud CLI catalog.
+pub(crate) fn session_info(
+    computer_id: &str,
+    chat: &po_contracts::agent::contract::session_port::SessionSummary,
+    agent: String,
+) -> Option<SessionInfo> {
+    if agent.trim().is_empty() || chat.id.trim().is_empty() {
+        return None;
+    }
     let title = chat.title.clone().filter(|t| !t.trim().is_empty());
     Some(SessionInfo {
         shared: false,

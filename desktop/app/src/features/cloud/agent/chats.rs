@@ -334,21 +334,21 @@ impl CloudComputerChats {
             .chats
             .iter()
             .filter(|s| !excluded.contains(&s.id))
-            .map(|s| {
-                let runtime_id = s.provider_id.clone().unwrap_or_else(built_in_agent);
-                SessionMetadata {
+            .filter_map(|s| {
+                let runtime_id = s.provider_id.as_ref().filter(|id| !id.trim().is_empty())?;
+                Some(SessionMetadata {
                     id: s.id.clone(),
                     title: s
                         .title
                         .as_deref()
                         .and_then(crate::agent::contract::display_state::sanitize_session_title)
                         .map(str::to_owned)
-                        .unwrap_or_else(|| agent_label(&runtime_id)),
+                        .unwrap_or_else(|| agent_label(runtime_id)),
                     updated_at: s.updated_at.clone(),
                     updated_at_known: Some(true),
-                    runtime_id: Some(runtime_id),
+                    runtime_id: Some(runtime_id.clone()),
                     ..Default::default()
-                }
+                })
             })
             .collect();
         combined.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));

@@ -363,6 +363,13 @@ impl LiveChat {
                 .error
                 .as_ref()
                 .map(|e| e.message.clone())
+                .or_else(|| {
+                    state
+                        .diagnostic
+                        .as_ref()
+                        .filter(|d| d.blocking)
+                        .map(|d| d.summary.clone())
+                })
                 .or(sent_error)
                 .or(ending),
             teammate,

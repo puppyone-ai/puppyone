@@ -49,7 +49,7 @@ impl ContextDrawer {
         };
 
         let tab_pill = |id: &'static str, selector: &'static str, selected: bool, label: String| {
-            let fg = if selected { t.text } else { t.ink_tertiary() };
+            let fg = if selected { t.text } else { t.muted };
             let bg = if selected {
                 selected_bg
             } else {
@@ -70,13 +70,9 @@ impl ContextDrawer {
                 .rounded(px(metric::SIDEBAR_ROW_RADIUS))
                 .bg(bg)
                 .flex_none()
-                .text_size(px(ty.meta))
+                .text_size(px(ty.content))
                 .line_height(px(ty.line_height))
-                .font_weight(if selected {
-                    FontWeight::MEDIUM
-                } else {
-                    FontWeight::NORMAL
-                })
+                .font_weight(FontWeight::NORMAL)
                 .text_color(fg)
                 .cursor(theme::navigation_cursor())
                 .hover(move |s| s.bg(hover_bg).text_color(t.text))
@@ -253,13 +249,12 @@ impl ContextDrawer {
                     unselected_hover_bg
                 })
             })
-            .child(Icon::new("ellipsis").with_size(px(15.)).stroke(1.7).color(
-                if more_highlighted {
-                    t.text
-                } else {
-                    t.ink_tertiary()
-                },
-            ));
+            .child(
+                Icon::new("ellipsis")
+                    .with_size(px(15.))
+                    .stroke(1.7)
+                    .color(if more_highlighted { t.text } else { t.muted }),
+            );
 
         let can_install_screen =
             hosted && self.context.cloud_screen.read(cx).can_install_screen(cx);

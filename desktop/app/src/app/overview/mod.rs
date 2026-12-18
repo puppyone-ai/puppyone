@@ -26,11 +26,10 @@ use gpui::{prelude::*, *};
 use gpui_kit::base::{h_flex, v_flex};
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-pub(super) use grid::glass;
 pub(super) const ASPECT: f32 = 16. / 10.;
 
 pub(super) struct Activity {
-    pub icon: String,
+    pub icon: Option<String>,
     pub card: String,
     pub title: SharedString,
     pub mark: Option<Mark>,
@@ -43,8 +42,11 @@ pub(super) struct Computer {
     pub title: SharedString,
     pub offline: bool,
     pub creating: bool,
+    pub connecting: bool,
     pub waiting: bool,
     pub activities: Vec<Activity>,
+    /// When it last worked, beside an idle computer's name.
+    pub last_active: Option<String>,
 }
 
 /// Borrow the same handles as the regular ADE shell, never a second bench or

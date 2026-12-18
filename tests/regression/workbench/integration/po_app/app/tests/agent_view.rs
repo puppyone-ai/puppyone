@@ -108,20 +108,33 @@ fn overview_round_trip_keeps_the_draft_and_drawer_and_never_captures_on_entry(
         assert!(s.right_shows(Surface::Files, cx));
         assert_eq!(s.frame.layout.auxiliary.w, initial.1);
     });
-    click(cx, "ade-overview-toggle");
+    // The chat no longer carries an overview button; the sidebar owns it.
+    assert!(cx.debug_bounds("ade-overview-toggle").is_none());
+    click(cx, "agent-sidebar-overview");
+    // No picture yet: a dark monitor says why, and nothing connects for it.
+    view.read_with(cx, |s, cx| {
+        let glance =
+            s.cloud
+                .read(cx)
+                .screen
+                .read(cx)
+                .glance(&crate::app::sessions::Machine::Local, 0., cx);
+        assert!(matches!(glance, crate::features::cloud::Glance::Off));
+    });
     click(cx, "ade-overview-screen-local");
-    assert!(cx.debug_bounds("ade-local-screen").is_some());
+    // This Mac uses the same monitor, dark until the person turns it on.
+    assert!(cx.debug_bounds("cloud-screen-sleep-surface").is_some());
     assert!(cx.debug_bounds("ade-overview-flight").is_none());
     view.read_with(cx, |s, cx| {
         assert_eq!(s.agent.sessions.read(cx).shown(), Some(initial.0.as_str()));
         assert!(s.right_shows(Surface::Screen, cx));
-        assert!(!s.cloud.read(cx).screen_shown(cx));
-        assert!(s.sidebar.read(cx).local_picture(cx).is_none());
+        let screen = s.cloud.read(cx).screen.read(cx);
+        assert!(screen.is_display_sleeping() && !screen.has_live_frame());
     });
     command(&view, cx, Command::ToggleOverview);
     cx.simulate_keystrokes("enter");
     draw(cx);
-    assert!(cx.debug_bounds("ade-local-screen").is_some());
+    assert!(cx.debug_bounds("cloud-screen-sleep-surface").is_some());
     command(&view, cx, Command::ToggleOverview);
     command(
         &view,
@@ -154,7 +167,80 @@ fn overview_drawer_resize_is_independent_of_the_ide_agent_column(cx: &mut TestAp
     assert_eq!(width(cx), theme::pane::DEFAULT_RIGHT_SIDEBAR_WIDTH);
     command(&view, cx, Command::SetWorkspaceView(WorkspaceView::Agent));
     assert_eq!(width(cx), resized);
-    assert!(cx.debug_bounds("ade-local-screen").is_some());
+    assert!(cx.debug_bounds("cloud-screen-power").is_some());
+}
+
+#[gpui::test]
+fn this_mac_screen_has_the_monitor_controls_and_stays_dark_until_power(cx: &mut TestAppContext) {
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_resize(size(px(1440.), px(900.)));
+    view.update(cx, |s, cx| {
+        s.sidebar.update(cx, |sb, cx| sb.open_screen(cx))
+    });
+    draw(cx);
+    for control in [
+        "cloud-screen-toolbar-control",
+        "cloud-screen-screenshot",
+        "cloud-screen-expand",
+        "cloud-screen-more-trigger",
+        "cloud-screen-power",
+    ] {
+        assert!(cx.debug_bounds(control).is_some(), "{control}");
+    }
+    let has_frame = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |s, cx| {
+            s.cloud.read(cx).screen.read(cx).has_live_frame()
+        })
+    };
+    assert!(!has_frame(cx), "nothing is captured before power");
+    let click = |cx: &mut VisualTestContext, id: &'static str| {
+        let b = cx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"));
+        cx.simulate_click(b.center(), Modifiers::none());
+        draw(cx);
+    };
+    click(cx, "cloud-screen-power");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !has_frame(cx) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "This Mac never streamed"
+        );
+        cx.run_until_parked();
+        draw(cx);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    // You are already at this computer: viewing never offers control.
+    click(cx, "cloud-screen-toolbar-control");
+    assert!(cx.debug_bounds("cloud-screen-take-control").is_none());
+    view.read_with(cx, |s, cx| {
+        assert!(!s.cloud.read(cx).screen_interactive(cx))
+    });
+    click(cx, "cloud-screen-screenshot");
+    assert!(cx.read_from_clipboard().is_some());
+    click(cx, "cloud-screen-expand");
+    assert!(cx.debug_bounds("cloud-screen-modal-backdrop").is_some());
+    click(cx, "cloud-screen-expand");
+    assert!(cx.debug_bounds("cloud-screen-modal-backdrop").is_none());
+    // The overview may now borrow This Mac's picture.
+    command(&view, cx, Command::ToggleOverview);
+    view.read_with(cx, |s, cx| {
+        let glance =
+            s.cloud
+                .read(cx)
+                .screen
+                .read(cx)
+                .glance(&crate::app::sessions::Machine::Local, 0., cx);
+        assert!(matches!(glance, crate::features::cloud::Glance::Live(_)));
+    });
+    command(&view, cx, Command::ToggleOverview);
+    click(cx, "cloud-screen-power");
+    view.read_with(cx, |s, cx| {
+        let screen = s.cloud.read(cx).screen.read(cx);
+        assert!(screen.is_display_sleeping() && !screen.has_live_frame());
+    });
 }
 
 #[gpui::test]
@@ -517,7 +603,7 @@ fn inspector_drawer_toggles_files_preview_changes_and_auto_opens_on_file_open(
         assert!(s.right_shows(Surface::Git, cx));
     });
 
-    // Local Screen offers a snapshot, but never opens a remote transport.
+    // This Mac shows the same monitor, dark until its power is pressed.
     view.update(cx, |s, cx| {
         s.sidebar.update(cx, |sb, cx| sb.open_screen(cx));
     });
@@ -525,10 +611,10 @@ fn inspector_drawer_toggles_files_preview_changes_and_auto_opens_on_file_open(
     view.read_with(cx, |s, cx| {
         use crate::ui::appearance::ActiveAppearance as _;
         assert!(s.right_shows(Surface::Screen, cx));
-        assert!(!s.cloud.read(cx).screen_shown(cx));
+        assert!(s.cloud.read(cx).screen.read(cx).is_display_sleeping());
         assert_eq!(s.sidebar.read(cx).surface_bg(cx), cx.palette().sidebar);
     });
-    assert!(cx.debug_bounds("ade-snapshot").is_some());
+    assert!(cx.debug_bounds("cloud-screen-power").is_some());
     cx.simulate_click(more_bounds.center(), Modifiers::none());
     draw(cx);
     assert!(cx.debug_bounds("inspector-menu-settings").is_some());

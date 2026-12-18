@@ -4,7 +4,6 @@
 mod appearance;
 mod computer_settings;
 mod header;
-mod local_screen;
 mod preview_bar;
 mod screen_activate;
 
@@ -88,7 +87,6 @@ pub(super) struct ContextDrawer {
     sessions: Option<WeakEntity<Sessions>>,
     cloud_catalog: Option<Entity<CloudCatalog>>,
     surface: Surface,
-    local_preview: local_screen::LocalPreview,
     /// True after clicking the computer identity chip to collapse, keeping `»`
     /// locked for the `PanePhase::Closing` slide-out window so it never flashes
     /// back to the logo.
@@ -127,14 +125,7 @@ impl ContextDrawer {
             cx.emit(ContextDrawerEvent::OpenFiles);
         })
         .detach();
-        cx.observe(&panes, |s, panes, cx| {
-            if !panes.read(cx).right().open {
-                s.local_preview.clear(cx);
-            }
-        })
-        .detach();
         cx.observe(&host, |s, _, cx| {
-            s.local_preview.clear(cx);
             s.preview_crumbs_menu_open = false;
             cx.notify();
         })
@@ -157,10 +148,7 @@ impl ContextDrawer {
         .detach();
         let machines = crate::features::cloud::global_machines(cx);
         cx.observe(&machines, |_, _, cx| cx.notify()).detach();
-        cx.on_release(|drawer, cx| drawer.local_preview.clear(cx))
-            .detach();
         let mut drawer = Self {
-            local_preview: Default::default(),
             context,
             skin_retry: false,
             agent_shell: false,
@@ -285,9 +273,6 @@ impl ContextDrawer {
 
     pub fn set_surface(&mut self, surface: Surface, agent_shell: bool, cx: &mut Context<Self>) {
         if self.surface != surface || self.agent_shell != agent_shell {
-            if !agent_shell || surface != Surface::Screen {
-                self.local_preview.clear(cx);
-            }
             self.agent_shell = agent_shell;
             self.surface = surface;
             self.sync_borrowed_views(cx);
@@ -311,13 +296,7 @@ impl ContextDrawer {
         cloud_catalog: Entity<CloudCatalog>,
         cx: &mut Context<Self>,
     ) {
-        cx.observe(&sessions, |s, sessions, cx| {
-            if !sessions.read(cx).active_machine().is_local() {
-                s.local_preview.clear(cx);
-            }
-            cx.notify();
-        })
-        .detach();
+        cx.observe(&sessions, |_, _, cx| cx.notify()).detach();
         cx.observe(&cloud_catalog, |_, _, cx| cx.notify()).detach();
         self.sessions = Some(sessions.downgrade());
         self.cloud_catalog = Some(cloud_catalog.clone());
@@ -361,9 +340,7 @@ impl ContextDrawer {
 
     /// True once the Cloud Computer's desktop screen is activated and live.
     fn screen_live_available(&self, cx: &App) -> bool {
-        !self.local_computer(cx)
-            && self.screen_tab_available(cx)
-            && self.context.cloud_screen.read(cx).entry_available(cx)
+        self.screen_tab_available(cx) && self.context.cloud_screen.read(cx).entry_available(cx)
     }
 
     /// Projects the active computer's identity & busy state for the collapsed
@@ -686,7 +663,6 @@ impl Render for ContextDrawer {
                 None => self.render_empty_preview(cx),
             },
             Surface::Browser => self.browser.clone().into_any_element(),
-            Surface::Screen if self.local_computer(cx) => self.render_local_preview(cx),
             Surface::Screen => {
                 if self.screen_live_available(cx)
                     || (self.screen_tab_available(cx)

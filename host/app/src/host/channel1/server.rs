@@ -634,6 +634,17 @@ pub trait HostAgentExecutor: Send + Sync {
         Ok(None)
     }
 
+    /// A record-owning executor must resolve the actual runtime or fail.
+    /// `None` uses this service's in-memory binding (standalone executors).
+    fn session_runtime(
+        &self,
+        _folder_id: &str,
+        _folder_root: Option<&std::path::Path>,
+        _session_id: &str,
+    ) -> Result<Option<String>, SessionPortError> {
+        Ok(None)
+    }
+
     /// Optional authoritative run history & live state for `session_id` inside
     /// `folder_root` (including sessions/turns initiated locally on this machine).
     fn get_runs(
@@ -1523,12 +1534,13 @@ impl HostAgentSessionService {
                         merged
                             .entry(session.id.clone())
                             .and_modify(|existing| {
+                                // A newer receipt can supply the title/time, not the identity.
+                                if session.provider_id.is_some() {
+                                    existing.provider_id = session.provider_id.clone();
+                                }
                                 if session.updated_at >= existing.updated_at {
                                     if session.title.as_deref().is_some_and(|t| !t.is_empty()) {
                                         existing.title = session.title.clone();
-                                    }
-                                    if session.provider_id.is_some() {
-                                        existing.provider_id = session.provider_id.clone();
                                     }
                                     existing.archived = session.archived;
                                     existing.updated_at = session.updated_at.clone();
@@ -1556,8 +1568,20 @@ impl HostAgentSessionService {
                     self.executor
                         .get_runs(folder_id, folder_root.as_deref(), &session_id)?
                 {
+                    let runtime = self.executor.session_runtime(
+                        folder_id,
+                        folder_root.as_deref(),
+                        &session_id,
+                    )?;
                     let mut folders = self.folders.lock().unwrap();
                     let store = folders.entry(folder_id.to_owned()).or_default();
+                    let session = runtime
+                        .map(|provider| SessionSummary {
+                            id: session_id.clone(),
+                            provider_id: Some(provider),
+                            ..SessionSummary::default()
+                        })
+                        .or_else(|| store.sessions.get(&session_id).cloned());
                     let mut out = Vec::with_capacity(live_runs.len());
                     let mut ids = Vec::with_capacity(live_runs.len());
                     // Channel 1 owns the cursor of submitted runs. Native
@@ -1565,10 +1589,11 @@ impl HostAgentSessionService {
                     for mut run in live_runs {
                         // A custom executor may expose session-local native IDs.
                         // Never restore a different session's cached data or controls.
-                        if store
-                            .runs_by_id
-                            .get(&run.id)
-                            .is_some_and(|old| old.session_id != run.session_id)
+                        if run.session_id != session_id
+                            || store
+                                .runs_by_id
+                                .get(&run.id)
+                                .is_some_and(|old| old.session_id != run.session_id)
                         {
                             return Err(SessionPortError::conflict(
                                 "Run ID reused across sessions.",
@@ -1604,7 +1629,7 @@ impl HostAgentSessionService {
                     if !ids.is_empty() {
                         store.runs_by_session.insert(session_id.clone(), ids);
                     }
-                    return Ok(AgentSessionResponse::Runs { runs: out });
+                    return Ok(AgentSessionResponse::Runs { session, runs: out });
                 }
                 let folders = self.folders.lock().unwrap();
                 let runs = folders
@@ -1617,7 +1642,11 @@ impl HostAgentSessionService {
                         })
                     })
                     .unwrap_or_default();
-                Ok(AgentSessionResponse::Runs { runs })
+                let session = folders
+                    .get(folder_id)
+                    .and_then(|store| store.sessions.get(&session_id))
+                    .cloned();
+                Ok(AgentSessionResponse::Runs { session, runs })
             }
             AgentSessionRequest::Receipt { request_id } => {
                 let folders = self.folders.lock().unwrap();
@@ -2268,15 +2297,44 @@ impl HostAgentSessionService {
         let prompt = turn.prompt_text();
         let attachments = turn.image_attachments().into_iter().cloned().collect();
         let now = now_rfc3339();
-        let prepared_session_id = if turn
-            .session_id
-            .as_deref()
-            .is_none_or(|s| s.trim().is_empty())
-        {
+        // Resolve *after* receipt lookup (a replay is not a new execution),
+        // but before admitting a run or staging any work. A supplied Agent
+        // on a continuation is an assertion, never a routing instruction.
+        let prepared_session_id = if let Some(sid) = turn.session_id.as_deref() {
+            if sid.trim().is_empty() {
+                return Err(SessionPortError::invalid_input("Invalid chat ID."));
+            }
+            let runtime =
+                match self
+                    .executor
+                    .session_runtime(folder_id, folder_root.as_deref(), sid)?
+                {
+                    Some(runtime) => runtime,
+                    None => self
+                        .folders
+                        .lock()
+                        .unwrap()
+                        .get(folder_id)
+                        .and_then(|store| store.sessions.get(sid))
+                        .ok_or_else(|| SessionPortError::not_found("Unknown chat in this folder."))?
+                        .provider_id
+                        .clone()
+                        .ok_or_else(|| {
+                            SessionPortError::conflict("The chat has no Agent binding.")
+                        })?,
+                };
+            if runtime.trim().is_empty()
+                || turn.provider_id.as_ref().is_some_and(|id| id != &runtime)
+            {
+                return Err(SessionPortError::conflict(
+                    "This chat is bound to another Agent.",
+                ));
+            }
+            turn.provider_id = Some(runtime);
+            None
+        } else {
             self.executor
                 .prepare_session(folder_id, folder_root.as_deref(), &turn)?
-        } else {
-            None
         };
 
         let (run_id, session_id) = {
@@ -2288,6 +2346,16 @@ impl HostAgentSessionService {
                 .filter(|s| !s.trim().is_empty())
                 .or(prepared_session_id)
                 .unwrap_or_else(|| store.alloc_id("host-session"));
+            if let Some(runtime) = store
+                .sessions
+                .get(&session_id)
+                .and_then(|s| s.provider_id.as_ref())
+                && turn.provider_id.as_ref() != Some(runtime)
+            {
+                return Err(SessionPortError::conflict(
+                    "This chat is bound to another Agent.",
+                ));
+            }
             // Driver bindings span folders and clients can reconnect after restart.
             let run_id = format!("host-run-{}", uuid::Uuid::new_v4());
             store.intents.insert(turn.request_id.clone(), intent);

@@ -69,13 +69,8 @@ impl Scene<'_> {
             window,
             cx,
         );
-        let target = if machine.is_local() {
-            let inset = visuals::spacing().section;
-            let width = (stage.w - inset * 2.).max(1.);
-            Rect::new(stage.x + inset, stage.y + inset, width, width / ASPECT)
-        } else {
-            self.cloud.read(cx).screen.read(cx).drawer_display(stage)
-        };
+        // Every machine, This Mac included, lands in the same monitor.
+        let target = self.cloud.read(cx).screen.read(cx).drawer_display(stage);
         let tile = tile.unwrap_or(target);
         let returning = flight.returning;
         let rect = if returning {

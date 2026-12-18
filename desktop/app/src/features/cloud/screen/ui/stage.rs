@@ -36,7 +36,7 @@ pub enum ScreenState {
 impl CloudScreen {
     /// Where the computer stands now.
     pub fn state(&self, cx: &App) -> ScreenState {
-        if self.personal.is_some() {
+        if self.personal.is_some() || self.this_display_active() {
             return if self.phase == StreamPhase::Failed {
                 ScreenState::Disconnected
             } else {
@@ -86,11 +86,13 @@ impl CloudScreen {
                     &[("name", name.to_string().into())],
                 )
                 .into(),
-                None => tr(if self.is_local() || self.personal.is_some() {
-                    "cloud.sandbox.screen.status.running-device"
-                } else {
-                    "cloud.sandbox.screen.status.running-cloud"
-                })
+                None => tr(
+                    if self.is_local() || self.personal.is_some() || self.this_display_active() {
+                        "cloud.sandbox.screen.status.running-device"
+                    } else {
+                        "cloud.sandbox.screen.status.running-cloud"
+                    },
+                )
                 .into(),
             },
             ScreenState::Provisioning => tr("cloud.sandbox.screen.status.provisioning").into(),
@@ -288,6 +290,11 @@ impl CloudScreen {
                     Some(crate::workspace::screen::ScreenFailure::HoursExhausted) => {
                         "cloud.message.workspace-hours-exhausted"
                     }
+                    Some(crate::workspace::screen::ScreenFailure::Disabled)
+                        if self.this_display_active() =>
+                    {
+                        "native.screen.thisMacPermission"
+                    }
                     Some(crate::workspace::screen::ScreenFailure::Disabled) => {
                         "hosts.screen.disabled"
                     }
@@ -316,6 +323,7 @@ impl CloudScreen {
                     &[("name", name.to_string().into())],
                 )
                 .into(),
+                None if self.this_display_active() => tr("native.screen.thisMacOff").into(),
                 None => tr("cloud.sandbox.screen.displayAsleep").into(),
             };
             live_viewport = live_viewport.child(

@@ -1300,6 +1300,14 @@ mod lifecycle {
             self.stops.fetch_add(1, Ordering::SeqCst);
             Ok(())
         }
+        fn session_runtime(
+            &self,
+            _: &str,
+            _: Option<&std::path::Path>,
+            sid: &str,
+        ) -> Result<Option<String>, SessionPortError> {
+            Ok((sid == "s").then(|| "codex".to_owned()))
+        }
         fn get_runs(
             &self,
             _: &str,
@@ -1401,7 +1409,7 @@ mod lifecycle {
         let two = submit(&service, "f", "two");
         r.sinks.lock().unwrap()[0].finish(DurableRunState::Stopped, None);
         *r.history.lock().unwrap() = Some(vec![one]);
-        let Response::Runs { runs } = service
+        let Response::Runs { runs, .. } = service
             .handle(
                 "f",
                 Request::GetRuns {
@@ -1457,7 +1465,7 @@ mod lifecycle {
             if session == "s-2" {
                 assert!(matches!(result, Err(e) if e.code == SessionPortErrorCode::Conflict));
             } else {
-                let Response::Runs { runs } = result.unwrap() else {
+                let Response::Runs { runs, .. } = result.unwrap() else {
                     panic!()
                 };
                 assert_eq!(runs[0].session_id, session);

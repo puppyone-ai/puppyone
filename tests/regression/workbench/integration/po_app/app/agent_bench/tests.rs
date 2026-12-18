@@ -2988,8 +2988,8 @@ fn reopening_a_cloud_computer_cli_card_shows_it_at_once_and_wakes_nothing(cx: &m
         cx.notify();
     });
 
-    // A card saved before cloud computers ran a Host: its old session lived
-    // on this Mac and is gone, so it reopens as a new chat of Codex.
+    // A legacy card keeps its ID. Missing history must not start a fresh
+    // Codex chat or provision a computer.
     let retained_in = RetainedItem::Chat {
         runtime: Runtime::from_static("codex").to_provider_id(),
         thread: Some("byo-session-e2e".into()),
@@ -3012,10 +3012,9 @@ fn reopening_a_cloud_computer_cli_card_shows_it_at_once_and_wakes_nothing(cx: &m
         panic!("a chat: {:?}", tabs[0].retained);
     };
     assert_eq!(runtime_id.as_deref(), Some("codex"));
-    assert_eq!(thread, None);
-    // The computer was not woken or touched.
+    assert_eq!(thread.as_deref(), Some("byo-session-e2e"));
+    // A read of the owner's records is allowed. Waking the computer isn't.
     assert_eq!(computer.cloud.opened.load(Ordering::SeqCst), 0);
-    assert_eq!(computer.cloud.reads.load(Ordering::SeqCst), 0);
 }
 
 #[test]

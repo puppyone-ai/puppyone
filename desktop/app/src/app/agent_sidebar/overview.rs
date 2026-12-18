@@ -95,9 +95,11 @@ impl AgentSidebar {
             .into_iter()
             .map(|m| {
                 let mut activities = Vec::<Activity>::new();
+                let mut latest: Option<i64> = None;
                 let mut waiting = false;
                 if !m.creating && m.remote_online != Some(false) {
                     for card in self.overview_cards(s, &m.machine, cx) {
+                        latest = latest.max(self.card_presentation(s, card, cx).updated_at_ms);
                         let mark = s.card_mark(card);
                         waiting |= mark == Some(Mark::Waiting);
                         let Some(icon) = s
@@ -107,12 +109,14 @@ impl AgentSidebar {
                         else {
                             continue;
                         };
-                        let match_at = activities.iter().position(|a| a.icon == icon);
+                        let match_at = activities
+                            .iter()
+                            .position(|a| a.icon.as_deref() == Some(icon.as_str()));
                         if match_at.is_some_and(|i| activities[i].mark >= mark) {
                             continue;
                         }
                         let a = Activity {
-                            icon,
+                            icon: Some(icon),
                             mark,
                             title: self.card_presentation(s, card, cx).title,
                             card: card.id.clone(),
@@ -126,6 +130,7 @@ impl AgentSidebar {
                 }
                 activities.sort_by_key(|a| std::cmp::Reverse(a.mark));
                 activities.truncate(3);
+                let last_active = latest.or_else(|| m.entry.as_ref().and_then(|e| e.updated));
                 Computer {
                     machine: m.machine,
                     key: m.key,
@@ -133,14 +138,22 @@ impl AgentSidebar {
                     identity: m.identity,
                     offline: m.remote_online == Some(false),
                     creating: m.creating,
-                    waiting,
+                    connecting: m.connecting,
+                    // The same signal as the computer's dot in the sidebar.
+                    waiting: waiting || m.summary.waiting > 0,
                     activities,
+                    last_active: model::format_compact_time(last_active),
                 }
             })
             .collect()
     }
 
-    pub(in crate::app) fn overview_glyph(icon: &str, t: &Theme) -> Div {
-        card_mark::inline_agent_glyph(Some(icon), visuals::sidebar().rail_icon, t)
+    /// "2h ago" for a Unix-millisecond time, as the sidebar writes it.
+    pub(in crate::app) fn compact_time(at_ms: i64) -> Option<String> {
+        model::format_compact_time(Some(at_ms))
+    }
+
+    pub(in crate::app) fn overview_glyph(icon: Option<&str>, t: &Theme) -> Div {
+        card_mark::inline_agent_glyph(icon, visuals::sidebar().rail_icon, t)
     }
 }

@@ -5,6 +5,230 @@ use crate::workspace::hosts::agent_session::protocol::{
 };
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
+/// Pause a real Channel 1 history reply, without depending on worker timing.
+struct SavedChat {
+    replies: Mutex<std::sync::mpsc::Receiver<AgentSessionResponse>>,
+    requests: Mutex<Vec<AgentSessionRequest>>,
+}
+
+impl Channel1Handler for SavedChat {
+    fn handle_with_root(
+        &self,
+        _: &str,
+        _: Option<PathBuf>,
+        request: AgentSessionRequest,
+    ) -> Result<AgentSessionResponse, SessionPortError> {
+        self.requests.lock().unwrap().push(request);
+        self.replies
+            .lock()
+            .unwrap()
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .map_err(|_| SessionPortError::unavailable("Unexpected request"))
+    }
+}
+
+fn saved_chat() -> (
+    HostClient,
+    std::sync::mpsc::Sender<AgentSessionResponse>,
+    Arc<SavedChat>,
+) {
+    let (tx, replies) = std::sync::mpsc::channel();
+    let host = Arc::new(SavedChat {
+        replies: Mutex::new(replies),
+        requests: Mutex::default(),
+    });
+    let port = HostClient::duplex_service(
+        host.clone(),
+        "folder".into(),
+        Arc::new(|_| Some("/workspace".into())),
+        MachineKind::RemoteHost,
+        None,
+    );
+    (port, tx, host)
+}
+
+fn saved(id: &str, agent: &str) -> SessionSummary {
+    SessionSummary {
+        id: id.into(),
+        provider_id: Some(agent.into()),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn opening_is_not_a_draft_even_before_the_first_reply_and_empty_history_is_conclusive() {
+    use crate::features::chat_session::session::UnifiedSessionController;
+    use crate::wake::Wake;
+    let (port, replies, host) = saved_chat();
+    // A stale capability snapshot must not supply the missing identity.
+    *port.shared.cached_capabilities.lock().unwrap() =
+        Some(MachineCapabilities::remote_host(vec![ProviderCapability {
+            id: "puppyone-agent".into(),
+            ..Default::default()
+        }]));
+    let (wake, _changes) = Wake::channel();
+    let (notify, changed) = std::sync::mpsc::channel();
+    let unsubscribe = port
+        .subscribe_wake(Arc::new(move || {
+            let _ = notify.send(());
+        }))
+        .unwrap();
+    port.restore_saved_session("s".into(), None).unwrap();
+    let controller =
+        UnifiedSessionController::new(Arc::new(port.clone()), Some("s".into()), None, wake);
+    let state = controller.snapshot();
+    assert!(matches!(
+        state.binding_mode,
+        SessionBindingMode::Restoring { .. }
+    ));
+    assert!(
+        state.loading && state.active_provider().is_none() && state.selected_provider_id.is_none()
+    );
+    controller.set_draft("keep me".into());
+    assert_eq!(
+        controller.submit_draft().unwrap_err().code,
+        SessionPortErrorCode::Conflict
+    );
+    assert_eq!(controller.snapshot().draft, "keep me");
+    assert_eq!(
+        port.submit(SubmitTurn::default()).unwrap_err().code,
+        SessionPortErrorCode::Conflict
+    );
+    replies
+        .send(AgentSessionResponse::Runs {
+            session: Some(saved("s", "antigravity")),
+            runs: vec![],
+        })
+        .unwrap();
+    changed
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("restore woke the view");
+    unsubscribe();
+    port.select_provider("puppyone-agent");
+    let state = controller.snapshot();
+    assert_eq!(
+        state.binding_mode,
+        SessionBindingMode::BoundSaved {
+            session_id: "s".into(),
+            runtime_id: "antigravity".into()
+        }
+    );
+    assert_eq!(state.selected_provider_id.as_deref(), Some("antigravity"));
+    assert!(state.active_provider().is_none() && state.runs_empty);
+    assert!(matches!(
+        host.requests.lock().unwrap().as_slice(),
+        [AgentSessionRequest::GetRuns { .. }]
+    ));
+}
+
+#[test]
+fn a_legacy_host_must_confirm_the_exact_entry_and_a_failed_restore_can_retry() {
+    let (port, replies, host) = saved_chat();
+    let legacy = || AgentSessionResponse::Runs {
+        session: None,
+        runs: vec![DurableRun {
+            session_id: "s".into(),
+            provider_id: Some("puppyone-agent".into()),
+            state: DurableRunState::Succeeded,
+            ..Default::default()
+        }],
+    };
+    replies.send(legacy()).unwrap();
+    replies
+        .send(AgentSessionResponse::Sessions {
+            sessions: vec![saved("other", "codex")],
+        })
+        .unwrap();
+    assert_eq!(
+        port.open_saved_session("s", None).unwrap_err().code,
+        SessionPortErrorCode::NotFound
+    );
+    assert!(
+        port.status(None)
+            .diagnostic
+            .is_some_and(|d| d.blocking && d.retryable)
+    );
+    assert!(port.submit(SubmitTurn::default()).is_err());
+    replies.send(legacy()).unwrap();
+    replies
+        .send(AgentSessionResponse::Sessions {
+            sessions: vec![saved("other", "codex"), saved("s", "antigravity")],
+        })
+        .unwrap();
+    port.retry().unwrap();
+    let status = port.status(None);
+    assert!(status.diagnostic.is_none());
+    assert_eq!(status.runtime_id.as_deref(), Some("antigravity"));
+    assert_eq!(host.requests.lock().unwrap().len(), 4);
+}
+
+#[test]
+fn a_wrong_chat_or_conflicting_saved_hint_never_enables_submission() {
+    for header in [saved("wrong", "codex"), saved("s", "antigravity")] {
+        let (port, replies, host) = saved_chat();
+        replies
+            .send(AgentSessionResponse::Runs {
+                session: Some(header),
+                runs: vec![],
+            })
+            .unwrap();
+        assert_eq!(
+            port.open_saved_session("s", Some("codex"))
+                .unwrap_err()
+                .code,
+            SessionPortErrorCode::Conflict
+        );
+        assert!(port.restoring());
+        assert_eq!(port.bound_session_id().as_deref(), Some("s"));
+        assert!(port.submit(SubmitTurn::default()).is_err());
+        assert!(
+            port.control("run", SessionControlAction::Steer { text: "no".into() })
+                .is_err()
+        );
+        assert_eq!(host.requests.lock().unwrap().len(), 1);
+    }
+}
+
+#[test]
+fn a_foreign_receipt_is_not_adopted_or_retried() {
+    for (session, agent) in [("other", "codex"), ("s", "antigravity")] {
+        let (port, replies, host) = saved_chat();
+        replies
+            .send(AgentSessionResponse::Runs {
+                session: Some(saved("s", "codex")),
+                runs: vec![],
+            })
+            .unwrap();
+        port.open_saved_session("s", None).unwrap();
+        replies
+            .send(AgentSessionResponse::Run {
+                run: DurableRun {
+                    session_id: session.into(),
+                    provider_id: Some(agent.into()),
+                    request_id: "once".into(),
+                    state: DurableRunState::Succeeded,
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        let error = port
+            .submit(SubmitTurn {
+                request_id: "once".into(),
+                parts: vec![InputPart::Text {
+                    text: "next".into(),
+                }],
+                ..Default::default()
+            })
+            .unwrap_err();
+        assert_eq!(error.code, SessionPortErrorCode::OutcomeUnknown);
+        let status = port.status(None);
+        assert!(status.runs_empty);
+        assert_eq!(status.session_id.as_deref(), Some("s"));
+        assert_eq!(status.runtime_id.as_deref(), Some("codex"));
+        assert_eq!(host.requests.lock().unwrap().len(), 2);
+    }
+}
+
 struct DroppedReply(AtomicU64);
 impl Channel1Connector for DroppedReply {
     fn machine_kind(&self) -> MachineKind {
