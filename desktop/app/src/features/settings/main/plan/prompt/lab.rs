@@ -4,7 +4,8 @@ impl Surface {
     pub(crate) fn install_billing_lab(&mut self, case: &str, cx: &mut Context<Self>) {
         self.install_plan_lab(
             match case {
-                "hours" | "hours-member" | "stop" | "success" => "team",
+                "hours" | "success" => "pro",
+                "hours-member" | "stop" => "team",
                 "seat" => "people",
                 _ => "choose",
             },
@@ -17,19 +18,8 @@ impl Surface {
             page.snapshot.usage = None;
             page.snapshot.summary = None;
         }
-        if case == "hours"
-            && let Some(summary) = page.snapshot.summary.as_mut()
-        {
-            summary.add_ons = None;
-        }
         if let Some(usage) = page.snapshot.usage.as_mut() {
             let r = &mut usage.runtime;
-            if case == "hours" {
-                r.granted_units = 7200;
-                if let Some(a) = &mut r.allowance {
-                    a.granted_units = 7200;
-                }
-            }
             r.available_units = 0;
             r.reserved_units = 0;
             r.consumed_units = r.granted_units;
@@ -48,7 +38,7 @@ impl Surface {
         }
         if case == "waiting" {
             page.controller.polling = Some("lab".into());
-            page.controller.receipt = Some(Receipt::Plan {
+            page.controller.receipt = Some(Receipt {
                 id: "lab".into(),
                 quote: Box::new(page.controller.quote.take().unwrap()),
             });

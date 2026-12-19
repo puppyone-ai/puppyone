@@ -87,15 +87,15 @@ impl AgentSidebar {
             let rows = vec![
                 (
                     "native.plan.computerHours",
-                    "93 / 120 h".to_owned(),
+                    "93 / 300 h".to_owned(),
                     93.,
-                    120.,
+                    300.,
                 ),
                 (
                     "settings.plan.storageLabel",
-                    "8 / 30 GB".to_owned(),
+                    "8 / 60 GB".to_owned(),
                     8.,
-                    30.,
+                    60.,
                 ),
             ];
             return Some(self.billing_body(
@@ -143,7 +143,7 @@ impl AgentSidebar {
             let label = format!(
                 "{} · {}",
                 cloud::machine_name(machine),
-                tr(&format!("settings.plan.name.{}", holding.plan()?.key()))
+                tr(&format!("native.plan.name.{}", holding.plan()?.key()))
             );
             Some(SpaceBilling {
                 org,

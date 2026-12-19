@@ -131,70 +131,70 @@
       "method": "PUT",
       "path": "/api/v1/billing/organizations/{param}/add-ons/{param}",
       "sources": [
-        "core/workspace/src/workspace/cloud/billing.rs:629"
+        "core/workspace/src/workspace/cloud/billing.rs:631"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/billing/organizations/{param}/checkout",
       "sources": [
-        "core/workspace/src/workspace/cloud/billing.rs:722"
+        "core/workspace/src/workspace/cloud/billing.rs:725"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/billing/organizations/{param}/operations",
       "sources": [
-        "core/workspace/src/workspace/cloud/billing.rs:657"
+        "core/workspace/src/workspace/cloud/billing.rs:660"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/billing/organizations/{param}/operations/{param}",
       "sources": [
-        "core/workspace/src/workspace/cloud/billing.rs:665"
+        "core/workspace/src/workspace/cloud/billing.rs:668"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/billing/organizations/{param}/plan/change",
       "sources": [
-        "core/workspace/src/workspace/cloud/billing.rs:752"
+        "core/workspace/src/workspace/cloud/billing.rs:755"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/billing/organizations/{param}/plan/quote",
       "sources": [
-        "core/workspace/src/workspace/cloud/billing.rs:673"
+        "core/workspace/src/workspace/cloud/billing.rs:676"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/billing/organizations/{param}/portal",
       "sources": [
-        "core/workspace/src/workspace/cloud/billing.rs:775"
+        "core/workspace/src/workspace/cloud/billing.rs:778"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/billing/organizations/{param}/seats/change",
       "sources": [
-        "core/workspace/src/workspace/cloud/billing.rs:752"
+        "core/workspace/src/workspace/cloud/billing.rs:755"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/billing/organizations/{param}/seats/quote",
       "sources": [
-        "core/workspace/src/workspace/cloud/billing.rs:697"
+        "core/workspace/src/workspace/cloud/billing.rs:700"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/billing/organizations/{param}/subscription/cancel",
       "sources": [
-        "core/workspace/src/workspace/cloud/billing.rs:762"
+        "core/workspace/src/workspace/cloud/billing.rs:765"
       ]
     },
     {
@@ -430,7 +430,7 @@
       "path": "/api/v1/organizations/",
       "sources": [
         "core/workspace/src/cloud/publication/api.rs:323",
-        "core/workspace/src/workspace/cloud/billing.rs:649",
+        "core/workspace/src/workspace/cloud/billing.rs:652",
         "core/workspace/src/workspace/cloud/services.rs:630"
       ]
     },

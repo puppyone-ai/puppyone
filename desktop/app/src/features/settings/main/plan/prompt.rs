@@ -15,7 +15,7 @@ use crate::features::{
 use crate::workspace::{
     cloud::{
         billing::{self, Operation, Quote},
-        pricing::{self, AddOnKind, AddOnOffer, PlanId},
+        pricing::{self, PlanId},
     },
     machine::ConnectionTarget,
 };
@@ -65,9 +65,9 @@ impl Prompt {
 }
 
 /// A browser return or an unrelated operation ending is not proof of payment.
-pub(super) enum Receipt {
-    Plan { id: String, quote: Box<Quote> },
-    Pack { id: String, quantity: u64 },
+pub(super) struct Receipt {
+    pub(super) id: String,
+    pub(super) quote: Box<Quote>,
 }
 #[derive(PartialEq, Debug)]
 enum Outcome {
@@ -77,7 +77,8 @@ enum Outcome {
 }
 impl Receipt {
     fn outcome(&self, snapshot: &PlanSnapshot, operations: &[Operation]) -> Outcome {
-        if let Self::Plan { id, quote } = self {
+        let Self { id, quote } = self;
+        {
             let Some(op) = operations.iter().find(|op| &op.id == id && op.terminal) else {
                 return Outcome::Waiting;
             };
@@ -95,22 +96,13 @@ impl Receipt {
         }) else {
             return Outcome::Waiting;
         };
-        let applied = match self {
-            Self::Plan { quote, .. } => {
-                summary.org_id == quote.org_id
-                    && summary.plan_id == quote.target_plan_id
-                    && summary.seat_quantity == quote.target_seats
-                    && matches!(
-                        summary.status.as_str(),
-                        "active" | "change_pending" | "cancel_scheduled"
-                    )
-            }
-            Self::Pack { id, quantity } => summary
-                .add_ons
-                .iter()
-                .flatten()
-                .any(|p| &p.add_on_id == id && p.quantity == *quantity && p.status == "active"),
-        };
+        let applied = summary.org_id == quote.org_id
+            && summary.plan_id == quote.target_plan_id
+            && summary.seat_quantity == quote.target_seats
+            && matches!(
+                summary.status.as_str(),
+                "active" | "change_pending" | "cancel_scheduled"
+            );
         if applied {
             Outcome::Applied
         } else {
@@ -150,62 +142,6 @@ pub(crate) fn usage_summary(snapshot: &PlanSnapshot) -> Vec<(&'static str, Strin
     rows
 }
 
-fn hour_pack(snapshot: &PlanSnapshot) -> Option<(AddOnOffer, u64)> {
-    let summary = snapshot.summary.as_ref().filter(|s| {
-        s.status == "active"
-            && !s.cancel_at_period_end
-            && s.pending_plan_id.is_none()
-            && s.pending_seat_quantity.is_none()
-    })?;
-    let view = pricing::resolve_catalog(snapshot.catalog.as_ref());
-    let pack = view.add_ons.into_iter().find(|p| {
-        p.kind == AddOnKind::Hours
-            && p.catalog_add_on.is_some()
-            && p.available_on.contains(&summary.plan_id)
-            && p.hours > 0.
-            && p.price_cents > 0
-    })?;
-    let mut held = 0;
-    for item in summary
-        .add_ons
-        .iter()
-        .flatten()
-        .filter(|p| p.add_on_id == pack.id && p.quantity > 0)
-    {
-        if held != 0 || item.status != "active" || item.cancel_at_period_end {
-            return None;
-        }
-        held = item.quantity;
-    }
-    (held < pack.max_quantity.max(0) as u64).then_some((pack, held))
-}
-
-fn seat_offer(snapshot: &PlanSnapshot) -> Option<pricing::PlanOffer> {
-    let summary = snapshot.summary.as_ref()?;
-    if !summary.seat_changes_available
-        || summary.status != "active"
-        || summary.cancel_at_period_end
-        || summary.pending_plan_id.is_some()
-        || summary.pending_seat_quantity.is_some()
-    {
-        return None;
-    }
-    pricing::resolve_catalog(snapshot.catalog.as_ref())
-        .plans
-        .into_iter()
-        .find(|p| {
-            p.purchasable
-                && p.price_cents > 0
-                && p.agent_hours > 0.
-                && p.catalog_plan.as_ref().is_some_and(|offer| {
-                    offer.id == summary.plan_id
-                        && offer
-                            .seats
-                            .maximum
-                            .is_none_or(|n| summary.seat_quantity < n)
-                })
-        })
-}
 fn pending_activation(operations: &[Operation], id: &str, seats: u64) -> bool {
     operations.iter().any(|o| {
         o.id == id
@@ -409,7 +345,7 @@ impl Surface {
     }
     fn pick_seat(&mut self, seats: u64, cx: &mut Context<Self>) {
         let c = &mut self.plan_page.controller;
-        if c.acting || c.polling.is_some() || c.add_on.pending {
+        if c.acting || c.polling.is_some() {
             return;
         }
         c.target = Some(Target::People);
@@ -495,8 +431,6 @@ impl Surface {
         if p.seeded
             || c.acting
             || c.polling.is_some()
-            || c.add_on.pending
-            || c.add_on.expected.is_some()
             || c.operations_loaded != Some(true)
             || page.snapshot.loading
             || page.snapshot.error
@@ -537,10 +471,6 @@ impl Surface {
         {
             c.target = None;
             c.quote = None;
-            if hour_pack(&page.snapshot).is_none() && seat_offer(&page.snapshot).is_some() {
-                let seats = summary.seat_quantity.saturating_add(1);
-                self.pick_seat(seats, cx);
-            }
         }
     }
     fn submit_prompt(&mut self, cx: &mut Context<Self>) {
@@ -559,8 +489,6 @@ impl Surface {
         if c.acting
             || c.polling.is_some()
             || c.receipt.is_some()
-            || c.add_on.pending
-            || c.add_on.expected.is_some()
             || page.snapshot.loading
             || page.snapshot.error
             || page.snapshot.catalog_unavailable
@@ -575,16 +503,6 @@ impl Surface {
         let Some(summary) = page.snapshot.summary.as_ref() else {
             return;
         };
-        if matches!(p.intent, Hours(_))
-            && c.target.is_none()
-            && summary.status == "active"
-            && let Some((pack, held)) = hour_pack(&page.snapshot)
-        {
-            p.submitted = true;
-            self.draft_add_on(pack.id, held + 1, held, cx);
-            self.confirm_add_on(cx);
-            return;
-        }
         let Some(q) = &c.quote else {
             self.requote(cx);
             return;
@@ -604,6 +522,11 @@ impl Surface {
             o.purchasable
                 && o.price_cents > 0
                 && o.currency == q.currency
+                && i64::try_from(q.target_seats)
+                    .ok()
+                    .and_then(|n| o.price_cents.checked_mul(n))
+                    == Some(q.target_amount_cents)
+                && (o.per_person || q.target_seats == 1)
                 && q.target_amount_cents > 0
         }) && q.effective.as_deref() != Some("next_period")
             && !q.quote_id.is_empty();
@@ -624,12 +547,6 @@ impl Surface {
                                     && pending_activation(&c.operations, operation, *seats)
                                     && c.quoted_operation.as_ref() == Some(operation)
                                     && *seats == q.target_seats
-                            }
-                            Hours(_) => {
-                                seat_change
-                                    && c.quoted_operation.is_none()
-                                    && seat_offer(&page.snapshot).is_some()
-                                    && q.target_seats == summary.seat_quantity.saturating_add(1)
                             }
                             _ => false,
                         }

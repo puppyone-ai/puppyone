@@ -5,12 +5,12 @@ use crate::workspace::machine::ConnectionTarget;
 use std::{cell::Cell, rc::Rc};
 
 fn catalog() -> Value {
-    json!({"schema_version":"1.1","runtime":{"unit_seconds":60},
-    "add_ons":[{"id":"hours","name":"Extra time","price_cents":750,"currency":"USD","available_on_plans":["team_v2"],"max_quantity":2,"runtime_units":3000,"limit_increments":{}}],
+    json!({"schema_version":"1.2","runtime":{"unit_seconds":60},
+    "add_ons":[],
     "plans":[
-        {"id":"free","name":"Free","public":true,"purchasable":false,"price_per_seat_cents":0,"currency":"USD","seats":{"minimum":1,"maximum":1}},
-        {"id":"team_v2","name":"Team","public":true,"purchasable":true,"price_per_seat_cents":2000,"currency":"USD","seats":{"minimum":1,"maximum":14},"runtime":{"units_per_seat":2400}},
-        {"id":"enterprise_v2","name":"Enterprise","public":true,"purchasable":true,"price_per_seat_cents":4000,"currency":"USD","seats":{"minimum":1,"maximum":14},"runtime":{"units_per_seat":2400}}
+        {"id":"free","name":"Free","public":true,"purchasable":false,"price_per_seat_cents":0,"currency":"USD","seats":{"minimum":1,"maximum":1},"runtime":{"fixed_units":300}},
+        {"id":"team_v2","name":"Pro","public":true,"purchasable":true,"price_per_seat_cents":2000,"currency":"USD","seats":{"minimum":1,"maximum":1},"runtime":{"units_per_seat":2400}},
+        {"id":"enterprise_v2","name":"Team","public":true,"purchasable":true,"price_per_seat_cents":4000,"currency":"USD","seats":{"minimum":1,"maximum":null},"runtime":{"units_per_seat":6000}}
     ]})
 }
 fn free() -> Value {
@@ -167,7 +167,16 @@ fn member_and_unknown_space_do_not_quote_or_sell() {
 #[test]
 fn free_member_activation_shows_paid_plan_and_keeps_requested_quantity() {
     let mut h = fixture();
-    h.enqueue("seats/quote", Ok(quote_value("checkout")));
+    let mut q = quote_value("checkout");
+    q["target_plan_id"] = json!("enterprise_v2");
+    q["target_amount_cents"] = json!(8000);
+    let mut op = operation_value("processing");
+    op["target_plan_id"] = json!("enterprise_v2");
+    h.enqueue("seats/quote", Ok(q.clone()));
+    h.enqueue(
+        "checkout",
+        Ok(json!({"checkout_url":"https://checkout.example/seat","quote":q,"operation":op})),
+    );
     h.f.surface.update(&mut h.f.cx, |s, cx| {
         let mut op: Operation = serde_json::from_value(operation_value("requires_action")).unwrap();
         op.kind = "member_activation".into();
@@ -217,72 +226,50 @@ fn set_machine_space(h: &mut BillingFixture, org: &str) {
     });
 }
 #[test]
-fn cloud_hours_use_the_catalog_pack_and_require_manual_continuation() {
-    let mut h = fixture();
-    set_machine_space(&mut h, "o1");
-    let calls = Rc::new(Cell::new(0));
-    let on_resume = calls.clone();
-    h.f.surface.update(&mut h.f.cx, |s, cx| {
-        s.open_billing(
-            BillingIntent::Hours("vm".into()),
-            Some(Rc::new(move |_| on_resume.set(on_resume.get() + 1))),
-            cx,
-        )
-    });
-    h.wait(|s| {
-        !s.plan_page.snapshot.loading && s.plan_page.controller.operations_loaded == Some(true)
-    });
-    h.enqueue("add-ons/hours",Ok(json!({"org_id":"o1","add_on_id":"hours","current_quantity":0,"target_quantity":1,"monthly_amount_cents":750,"currency":"USD","outcome":"checkout","checkout_url":"https://checkout.example/hours","effective":"now"})));
-    click(&mut h, "billing-confirm");
-    h.wait(|s| s.plan_page.controller.add_on.expected.is_some() && !s.plan_page.snapshot.loading);
-    click(&mut h, "billing-reopen");
-    assert_eq!(h.requests("add-ons/hours").len(), 1);
-    assert_eq!(
-        h.requests("add-ons/hours")[0].body,
-        Some(json!({"quantity":1}))
-    );
-    assert!(h.requests("seats/quote").is_empty());
-    h.enqueue("summary",Ok(json!({"org_id":"o1","plan_id":"team_v2","status":"active","seat_quantity":2,"add_ons":[{"add_on_id":"hours","status":"active","quantity":1,"cancel_at_period_end":false}]})));
-    h.advance(2);
-    h.wait(|s| s.plan_page.controller.receipt.is_none());
-    h.advance(5);
-    assert_eq!(
-        calls.get(),
-        0,
-        "never turn on a billable computer automatically"
-    );
-    click(&mut h, "billing-resume");
-    assert_eq!(calls.get(), 1);
-}
-#[test]
-fn an_hour_pack_must_match_the_offered_price_currency_quantity_and_timing() {
-    for (field, changed) in [
-        ("monthly_amount_cents", json!(751)),
-        ("currency", json!("EUR")),
-        ("target_quantity", json!(2)),
-        ("effective", json!("next_period")),
-    ] {
+fn cloud_hours_do_not_sell_extra_seats_or_packs_or_resume_automatically() {
+    for plan in ["team_v2", "enterprise_v2"] {
         let mut h = fixture();
         set_machine_space(&mut h, "o1");
+        let calls = Rc::new(Cell::new(0));
+        let resume = calls.clone();
+        let summary = json!({"org_id":"o1","plan_id":plan,"status":"active","seat_quantity":1});
+        h.enqueue("summary", Ok(summary.clone()));
         h.f.surface.update(&mut h.f.cx, |s, cx| {
-            s.open_billing(BillingIntent::Hours("vm".into()), None, cx)
+            s.plan_page.snapshot.summary = Some(serde_json::from_value(summary).unwrap());
+            s.open_billing(
+                BillingIntent::Hours("vm".into()),
+                Some(Rc::new(move |_| resume.set(resume.get() + 1))),
+                cx,
+            )
         });
         h.wait(|s| {
             !s.plan_page.snapshot.loading && s.plan_page.controller.operations_loaded == Some(true)
         });
-        let mut change = json!({"org_id":"o1","add_on_id":"hours","current_quantity":0,"target_quantity":1,"monthly_amount_cents":750,"currency":"USD","outcome":"checkout","checkout_url":"https://checkout.example/hours","effective":"now"});
-        change[field] = changed;
-        h.enqueue("add-ons/hours", Ok(change));
-        click(&mut h, "billing-confirm");
-        h.wait(|s| !s.plan_page.controller.add_on.pending);
-        assert_eq!(h.requests("add-ons/hours").len(), 1);
-        assert!(h.f.cx.opened_url().is_none(), "accepted {field}");
-        h.f.surface.read_with(&h.f.cx, |s, _| {
-            let c = &s.plan_page.controller;
-            assert!(c.receipt.is_none() && c.checkout_url.is_none());
-            assert_eq!(c.add_on.message, Some((billing::MISMATCH, true)));
-        });
+        h.f.draw();
+        h.f.contains("Out of computer hours this month");
+        assert!(h.f.cx.debug_bounds("billing-confirm").is_none());
+        assert_eq!(
+            h.f.cx.debug_bounds("billing-compare").is_some(),
+            plan == "team_v2"
+        );
+        assert!(h.requests("seats/quote").is_empty() && h.requests("add-ons/hours").is_empty());
+        h.advance(5);
+        assert_eq!(calls.get(), 0);
+        assert!(h.f.cx.opened_url().is_none());
     }
+}
+#[test]
+fn stale_catalog_cannot_offer_a_pack_or_plan() {
+    let mut h = fixture();
+    let mut old = catalog();
+    old["schema_version"] = json!("1.1");
+    h.f.surface.update(&mut h.f.cx, |s, _| {
+        s.plan_page.snapshot.catalog = Some(serde_json::from_value(old).unwrap())
+    });
+    open_screen(&mut h);
+    h.f.draw();
+    assert!(h.f.cx.debug_bounds("billing-confirm").is_none());
+    assert!(h.requests("plan/quote").is_empty());
 }
 #[test]
 fn moved_cloud_computer_cannot_charge_a_previously_selected_space() {
@@ -295,11 +282,36 @@ fn moved_cloud_computer_cannot_charge_a_previously_selected_space() {
         !s.plan_page.snapshot.loading && s.plan_page.controller.operations_loaded == Some(true)
     });
     h.f.draw();
-    assert!(h.f.cx.debug_bounds("billing-confirm").is_some());
+    assert!(h.f.cx.debug_bounds("billing-compare").is_some());
     set_machine_space(&mut h, "other");
     h.f.draw();
-    assert!(h.f.cx.debug_bounds("billing-confirm").is_none());
+    assert!(h.f.cx.debug_bounds("billing-compare").is_none());
     assert!(h.requests("add-ons/hours").is_empty());
+}
+#[test]
+fn retired_storage_is_cancel_only_and_rechecks_owner_before_the_second_click() {
+    let mut h = fixture();
+    h.f.surface.update(&mut h.f.cx,|s,cx|{
+        let snap=&mut s.plan_page.snapshot;
+        snap.summary.as_mut().unwrap().add_ons=Some(serde_json::from_value(json!([{"add_on_id":"storage_10gb","quantity":2,"cancel_at_period_end":false,"status":"active"}])).unwrap());
+        snap.catalog_unavailable=true;
+        s.stop_legacy("storage_10gb",cx);
+        s.plan_page.snapshot.can_manage_billing=Some(false);
+        s.stop_legacy("storage_10gb",cx);
+    });
+    h.f.cx.run_until_parked();
+    assert!(h.requests("add-ons/storage_10gb").is_empty());
+    h.enqueue("add-ons/storage_10gb",Ok(json!({"org_id":"o1","add_on_id":"storage_10gb","current_quantity":2,"target_quantity":0,"monthly_amount_cents":0,"currency":"USD","outcome":"pending_provider_confirmation","effective":"next_period"})));
+    h.f.surface.update(&mut h.f.cx, |s, cx| {
+        s.plan_page.snapshot.can_manage_billing = Some(true);
+        s.stop_legacy("storage_10gb", cx);
+    });
+    h.wait(|s| !s.plan_page.controller.acting);
+    assert_eq!(
+        h.requests("add-ons/storage_10gb")[0].body,
+        Some(json!({"quantity":0}))
+    );
+    assert!(h.f.cx.opened_url().is_none());
 }
 #[test]
 fn keep_plan_never_cancels_and_stop_requires_a_second_click() {

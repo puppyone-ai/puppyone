@@ -1,4 +1,4 @@
-use super::{Operation, Outcome, PlanSnapshot, Receipt, hour_pack, usage_summary};
+use super::{Operation, Outcome, PlanSnapshot, Receipt, usage_summary};
 use serde_json::json;
 
 fn snapshot() -> PlanSnapshot {
@@ -17,7 +17,7 @@ fn receipt() -> (Receipt, Operation) {
     let quote=serde_json::from_value(json!({"org_id":"acme","quote_id":"q","target_plan_id":"team_v2","target_seats":2,"application_mode":"checkout","expires_at":"2099-01-01T00:00:00Z"})).unwrap();
     let op=serde_json::from_value(json!({"org_id":"acme","id":"op","kind":"checkout","state":"succeeded","terminal":true,"quote_id":"q","target_plan_id":"team_v2","target_seat_quantity":2})).unwrap();
     (
-        Receipt::Plan {
+        Receipt {
             id: "op".into(),
             quote: Box::new(quote),
         },
@@ -69,21 +69,9 @@ fn member_or_failed_access_never_exposes_cached_owner_readings() {
     assert!(usage_summary(&s).is_empty());
 }
 #[test]
-fn hour_pack_respects_actual_catalog_eligibility_and_quantity() {
-    let mut s = snapshot();
-    let (pack, held) = hour_pack(&s).unwrap();
-    assert_eq!((pack.hours, pack.price_cents, held), (50., 750, 1));
-    let r = Receipt::Pack {
-        id: "hours".into(),
-        quantity: 2,
-    };
-    assert_eq!(r.outcome(&s, &[]), Outcome::Waiting);
-    s.summary.as_mut().unwrap().add_ons.as_mut().unwrap()[0].quantity = 2;
-    assert_eq!(r.outcome(&s, &[]), Outcome::Applied);
-    assert!(hour_pack(&s).is_none());
-    s.summary.as_mut().unwrap().add_ons = None;
-    s.summary.as_mut().unwrap().plan_id = "free".into();
-    assert!(hour_pack(&s).is_none());
-    s.catalog = None;
-    assert!(hour_pack(&s).is_none());
+fn stale_pack_catalog_cannot_authorize_sales() {
+    let s = snapshot();
+    let view = super::pricing::resolve_catalog(s.catalog.as_ref());
+    assert!(!view.authoritative && view.add_ons.is_empty());
+    assert!(view.plans.iter().all(|plan| plan.catalog_plan.is_none()));
 }

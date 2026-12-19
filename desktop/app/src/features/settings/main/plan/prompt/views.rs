@@ -18,8 +18,8 @@ use gpui_kit::{
 
 fn plan_name(id: PlanId) -> &'static str {
     match id {
+        PlanId::Pro => "Pro",
         PlanId::Team => "Team",
-        PlanId::Enterprise => "Enterprise",
         PlanId::Free => "Free",
     }
 }
@@ -171,7 +171,6 @@ impl Surface {
         }
         if (c.polling.is_some()
             || c.receipt.is_some()
-            || c.add_on.expected.is_some()
             || snapshot
                 .summary
                 .as_ref()
@@ -212,7 +211,7 @@ impl Surface {
                 detail,
                 t,
             ));
-            if let Some(Receipt::Plan { quote: q, .. }) = &c.receipt {
+            if let Some(Receipt { quote: q, .. }) = &c.receipt {
                 let people = tf(
                     "settings.plan.peopleUnit",
                     &[(
@@ -239,7 +238,7 @@ impl Surface {
                 .child(status("native.plan.confirming", t))
                 .child(fine(tr("native.billing.noRepeat"), t))
                 .footer(self.cancel_prompt(cx));
-            if c.checkout_url.is_some() && (c.polling.is_some() || c.add_on.expected.is_some()) {
+            if c.checkout_url.is_some() && c.polling.is_some() {
                 d = d.footer(
                     secondary("billing-reopen", "native.plan.reopenPayment")
                         .trailing(more())
@@ -424,9 +423,7 @@ impl Surface {
     }
     fn pay_actions(&self, d: Dialog, t: Theme, cx: &Context<Self>) -> Dialog {
         let c = &self.plan_page.controller;
-        let pack = c.target.is_none();
-        let retry = !pack
-            && !c.acting
+        let retry = !c.acting
             && c.quote
                 .as_ref()
                 .is_none_or(|q| !billing::quote_live(q, chrono::Utc::now()));
@@ -436,30 +433,19 @@ impl Surface {
             .is_some_and(|q| q.application_mode == "checkout");
         let key = if retry {
             "native.billing.review"
-        } else if pack {
-            "native.billing.buyPack"
         } else if checkout {
             "native.billing.pay"
         } else {
             "native.billing.confirmSeat"
         };
-        d.children(
-            c.error
-                .or_else(|| c.add_on.message.filter(|m| m.1).map(|m| m.0))
-                .map(|e| text(tr(e), 13., 20., t.danger)),
-        )
-        .footer(self.cancel_prompt(cx))
-        .footer(
-            action("billing-confirm", tr(key), V::Solid)
-                .when(checkout && !retry, |b| b.trailing(more()))
-                .disabled(
-                    c.acting
-                        || c.add_on.pending
-                        || c.add_on.expected.is_some()
-                        || c.polling.is_some(),
-                )
-                .on_click(cx.listener(|s, _, _, cx| s.submit_prompt(cx))),
-        )
+        d.children(c.error.map(|e| text(tr(e), 13., 20., t.danger)))
+            .footer(self.cancel_prompt(cx))
+            .footer(
+                action("billing-confirm", tr(key), V::Solid)
+                    .when(checkout && !retry, |b| b.trailing(more()))
+                    .disabled(c.acting || c.polling.is_some())
+                    .on_click(cx.listener(|s, _, _, cx| s.submit_prompt(cx))),
+            )
     }
     fn upgrade_sheet(&self, mut d: Dialog, p: &Prompt, t: Theme, cx: &Context<Self>) -> Dialog {
         let page = &self.plan_page;
@@ -477,7 +463,11 @@ impl Surface {
                 .footer(self.cancel_prompt(cx));
         };
         let gain = tf(
-            "native.plan.computerHoursPerPerson",
+            if offer.per_person {
+                "native.plan.computerHoursPerPerson"
+            } else {
+                "native.plan.proHours"
+            },
             &[("hours", f::hours(offer.agent_hours).into())],
         );
         if let Screen { name, target } = &p.intent {
@@ -502,13 +492,27 @@ impl Surface {
                         .children(offer.storage_bytes.zip(offer.projects).map(
                             |(storage, projects)| {
                                 value(
-                                    tf(
-                                        "native.billing.storageGain",
-                                        &[
-                                            ("storage", f::storage(storage).into()),
-                                            ("projects", projects.to_string().into()),
-                                        ],
-                                    ),
+                                    if offer.per_person {
+                                        tf(
+                                            "native.billing.storageGain",
+                                            &[
+                                                ("storage", f::storage(storage).into()),
+                                                ("projects", projects.to_string().into()),
+                                            ],
+                                        )
+                                    } else {
+                                        format!(
+                                            "{} · {}",
+                                            tf(
+                                                "native.plan.proStorage",
+                                                &[("storage", f::storage(storage).into())]
+                                            ),
+                                            tf(
+                                                "native.plan.proProjects",
+                                                &[("projects", projects.to_string().into())]
+                                            )
+                                        )
+                                    },
                                     false,
                                     t,
                                 )
@@ -557,7 +561,14 @@ impl Surface {
                                 )
                                 .font_weight(FontWeight::MEDIUM),
                             )
-                            .child(fine(tr("native.plan.perPersonUnit"), t)),
+                            .child(fine(
+                                tr(if plan.per_person {
+                                    "native.plan.perPersonUnit"
+                                } else {
+                                    "native.plan.perMonthUnit"
+                                }),
+                                t,
+                            )),
                     )
                     .on_click(cx.listener(move |s, _, _, cx| s.choose_plan(id, cx))),
             );
@@ -574,7 +585,7 @@ impl Surface {
                 .child(choices),
         );
         let mut rows = quote(t);
-        if matches!(p.intent, Screen { .. }) {
+        if offer.per_person && matches!(p.intent, Screen { .. }) {
             let max = offer
                 .catalog_plan
                 .as_ref()
@@ -649,64 +660,25 @@ impl Surface {
         )
     }
     fn hours_sheet(&self, d: Dialog, t: Theme, cx: &Context<Self>) -> Dialog {
-        let page = &self.plan_page;
-        let c = &page.controller;
-        let snapshot = &page.snapshot;
-        let summary = snapshot.summary.as_ref().unwrap();
-        let mut options = v_flex().w_full().flex_none().gap(px(8.));
-        let pack = hour_pack(snapshot);
-        let seat = seat_offer(snapshot);
+        let pro = self
+            .plan_page
+            .snapshot
+            .summary
+            .as_ref()
+            .is_some_and(|s| s.plan_id == "team_v2");
         let d = d
             .child(heads(
                 tr("native.billing.out"),
-                tr("native.billing.hoursBody"),
+                tr(if pro {
+                    "native.billing.proOut"
+                } else {
+                    "native.billing.hoursBody"
+                }),
                 t,
             ))
-            .children(self.hours_reading(t));
-        if pack.is_none() && seat.is_none() {
-            return d.footer(self.cancel_prompt(cx)).footer(self.plan_link(cx));
-        }
-        let may_charge_saved_method =
-            c.target == Some(Target::People) || pack.as_ref().is_some_and(|(_, held)| *held > 0);
-        if let Some((offer, _)) = pack {
-            options = options.child(
-                option(
-                    "billing-hours-pack",
-                    tr("native.plan.addOnComputerHours"),
-                    tr("native.billing.renews"),
-                    offer.hours,
-                    offer.price_cents,
-                    &offer.currency,
-                    c.target.is_none(),
-                    t,
-                )
-                .on_click(cx.listener(|s, _, _, cx| s.close_change(cx))),
-            );
-        }
-        if let Some(offer) = seat {
-            let seats = summary.seat_quantity.saturating_add(1);
-            options = options.child(
-                option(
-                    "billing-hours-seat",
-                    tr("native.billing.oneSeat"),
-                    tr("native.plan.gain.membersAndRoles"),
-                    offer.agent_hours,
-                    offer.price_cents,
-                    &offer.currency,
-                    c.target == Some(Target::People),
-                    t,
-                )
-                .on_click(cx.listener(move |s, _, _, cx| s.pick_seat(seats, cx))),
-            );
-        }
-        let d = d
-            .child(options)
-            .children(c.quote.as_ref().map(|q| self.seat_price(q, t)))
-            .when(may_charge_saved_method, |d| {
-                d.child(fine(tr("native.billing.seatFine"), t))
-            })
-            .child(fine(tr("native.billing.hoursFine"), t));
-        self.pay_actions(d, t, cx)
+            .children(self.hours_reading(t))
+            .footer(self.cancel_prompt(cx));
+        if pro { d.footer(self.plan_link(cx)) } else { d }
     }
     fn seat_price(&self, q: &Quote, t: Theme) -> Div {
         quote(t)
@@ -824,7 +796,6 @@ impl Surface {
                     .child(text(tr(k), 13., 20., t.muted).flex_1())
             }),
         ))
-        .child(fine(tr("native.billing.stopPacks"), t))
         .footer(
             action(
                 "billing-stop",
@@ -1055,45 +1026,4 @@ impl Surface {
 }
 fn meter_label(used: f64, total: f64) -> String {
     format!("{}/{} h", f::hours(used), f::hours(total))
-}
-#[allow(clippy::too_many_arguments)]
-fn option(
-    id: &'static str,
-    title: &str,
-    note: &'static str,
-    hours: f64,
-    cents: i64,
-    currency: &str,
-    on: bool,
-    t: Theme,
-) -> gpui_kit::base::Button {
-    let title = format!("{title} · {} h", f::hours(hours));
-    choice(id, title.clone(), on, t).w_full().flex_none().child(
-        h_flex()
-            .w_full()
-            .min_w_0()
-            .items_start()
-            .gap(px(10.))
-            .child(div().pt(px(2.)).child(radio(on, t)))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .child(text(title, 13., 20., t.text).font_weight(FontWeight::MEDIUM))
-                    .child(fine(note, t)),
-            )
-            .child(
-                text(
-                    format!(
-                        "{} {}",
-                        f::currency_amount(cents, currency),
-                        tr("native.plan.perMonthUnit")
-                    ),
-                    13.,
-                    20.,
-                    t.text,
-                )
-                .font_weight(FontWeight::MEDIUM),
-            ),
-    )
 }
