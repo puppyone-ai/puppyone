@@ -79,6 +79,15 @@ struct ComputerPage: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        .frame(maxWidth: .infinity)
+        // Only the lip fades. Nothing behind the box, tabs or home indicator shows through.
+        .background(PO.canvas, ignoresSafeAreaEdges: [.horizontal, .bottom])
+        .background(alignment: .top) {
+            LinearGradient(colors: [PO.canvas.opacity(0), PO.canvas], startPoint: .top, endPoint: .bottom)
+                .frame(height: 20)
+                .offset(y: -20)
+                .allowsHitTesting(false)
+        }
         .animation(.snappy, value: editing)
     }
 
