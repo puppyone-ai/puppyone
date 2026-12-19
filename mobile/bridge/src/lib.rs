@@ -20,6 +20,7 @@ mod files;
 mod markdown;
 mod clients;
 mod personal;
+mod host_catalog;
 mod places;
 mod push;
 mod runtime;
@@ -44,7 +45,10 @@ pub use markdown::{
     parse_markdown,
 };
 pub use clients::AccessDevice;
-pub use personal::{MachineSnapshot, PersonalComputerInfo, PersonalIssue, SharedFolder, SharedFolderInfo};
+pub use host_catalog::{HostAgent, HostAgentCatalog, HostAgentChoice, HostAgentFeed, HostAgentState};
+pub use personal::{
+    MachineSnapshot, PersonalComputerInfo, PersonalHistoryPage, PersonalIssue, SharedFolder, SharedFolderInfo,
+};
 pub use places::{ComputerKind, ComputerInfo, ComputeStatus, LoadState, SessionActivity, SessionInfo, SpaceInfo};
 pub use screen::{LiveScreen, ScreenEvents, ScreenImage, ScreenState, VideoOutput, VideoSize};
 

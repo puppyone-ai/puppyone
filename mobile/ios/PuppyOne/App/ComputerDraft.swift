@@ -43,11 +43,12 @@ extension AppStore {
     func reconcilePlaces(_ next: [Computer]) {
         for old in directory.computers {
             let computer = next.first { $0.id == old.id }
-            if old.isPersonalHost && computer?.status.isUp != true {
+            let replaced = old.isPersonalHost && old.registration != computer?.registration
+            if old.isPersonalHost && (replaced || computer?.status.isUp != true) {
                 navigator.tookOver.remove(old.id)
                 screens.removeValue(forKey: old.id)?.close()
             }
-            let removed = computer == nil
+            let removed = computer == nil || replaced
             let removedPaths = Set(old.folderLabels.keys).subtracting(computer?.folderLabels.keys.map { $0 } ?? [])
             let removedGrants = Set(old.folders).subtracting(computer?.folders ?? [])
             guard removed || (old.isPersonalHost && (!removedPaths.isEmpty || !removedGrants.isEmpty)) else { continue }
@@ -74,27 +75,40 @@ extension AppStore {
         }
     }
 
+    func discardUnsentChat(_ id: String) {
+        closeChat(id)
+        directory.removeChats { $0.id == id }
+        recomputePresence()
+    }
+
     func refreshPersonal() { (backend as? any PersonalHistory)?.refreshPersonal() }
 
     /// Explicit user action only: unlike the cloud directory, this contacts a personal Host.
     func loadPersonalChats(_ computer: Computer, folder: String) async throws {
         guard let service = backend as? any PersonalHistory, computer.canSend(in: folder) else { throw ServiceUnavailable() }
         let draft = navigator.draft(for: computer.id)
-        let rows = try await service.personalHistory(computer: computer.id, folder: folder)
-        guard !Task.isCancelled, signedIn, let current = directory.computer(computer.id), current.canSend(in: folder),
+        let page = try await service.personalHistory(computer: computer.id, folder: folder)
+        guard !Task.isCancelled, signedIn, let current = directory.computer(computer.id),
+              current.registration == computer.registration, current.canSend(in: folder),
               navigator.draft(for: computer.id) === draft else { return }
         let existing = directory.allChats
         let scoped = existing.filter { $0.c == computer.id && $0.f == folder }
-        var seen = Set(scoped.compactMap(\.sessionId))
-        let fresh = rows.compactMap { row -> ChatModel? in
-            guard row.computerId == computer.id, seen.insert(row.id).inserted else { return nil }
+        var seen = Set<String>()
+        var merged: [ChatModel] = []
+        for row in page.rows where row.computerId == computer.id && seen.insert(row.id).inserted {
             let key = "\(computer.id):\(folder):\(row.id)"
-            guard directory.chat(key) == nil else { return nil }
-            return ChatModel(id: key, c: computer.id, f: folder, a: AgentKind(agentId: row.agentId).rawValue,
-                             t: row.title, tm: Chat.parseDate(row.updatedAt).map(Chat.compactTime) ?? "",
-                             st: row.summaryState, sessionId: row.id, updated: Chat.parseDate(row.updatedAt))
+            let chat = scoped.first { $0.sessionId == row.id } ?? ChatModel(
+                id: key, c: computer.id, f: folder, a: row.agentId, t: row.title, tm: "",
+                st: row.summaryState, sessionId: row.id
+            )
+            chat.update(fromSession: row, isOpen: open[chat.id] != nil, computerName: computer.name)
+            merged.append(chat)
         }
-        directory.setChats(existing + fresh)
+        let keep = existing.filter { chat in
+            guard chat.c == computer.id, chat.f == folder, let sid = chat.sessionId else { return true }
+            return !seen.contains(sid) && (open[chat.id] != nil || !page.complete)
+        }
+        directory.setChats((keep + merged).sorted { ($0.updated ?? .distantFuture) > ($1.updated ?? .distantFuture) })
         recomputePresence()
     }
 }

@@ -111,7 +111,7 @@ struct ComputerFiles: View {
                 Ring().frame(maxWidth: .infinity).padding(.top, 120)
             }
         }
-        .task(id: OpenRequest(state: store.filesState[c.id], refreshID: refreshID)) {
+        .task(id: OpenRequest(state: store.filesState[c.id], refreshID: refreshID, online: c.status.isUp)) {
             if store.capabilities.remoteFiles && (store.filesState[c.id] ?? .closed) == .closed {
                 store.openFiles(c.id)
             } else if store.filesReady(c.id) && store.navigator.filesPath[c.id] == nil {
@@ -123,6 +123,7 @@ struct ComputerFiles: View {
     private struct OpenRequest: Equatable {
         let state: FilesState?
         let refreshID: Int
+        let online: Bool
     }
 
     private func go(_ path: [String]) {
@@ -131,11 +132,16 @@ struct ComputerFiles: View {
 
     /// Into the first folder, as desktop opens a computer's first folder.
     private func start() async {
+        if c.isPersonalHost {
+            guard c.status.isUp, !c.paused, !Task.isCancelled else { return }
+            store.navigator.filesPath[c.id] = c.entryFolder.map { [$0] } ?? []
+            return
+        }
         do {
             let root = try await store.folderItems(c.id, [])
             guard !Task.isCancelled, store.directory.computer(c.id) != nil, store.navigator.filesPath[c.id] == nil else { return }
             rootError = nil
-            store.navigator.filesPath[c.id] = c.isPersonalHost ? [] : root.first(where: \.folder).map { [$0.name] } ?? []
+            store.navigator.filesPath[c.id] = root.first(where: \.folder).map { [$0.name] } ?? []
         } catch {
             if !Task.isCancelled { rootError = (error as? MobileError).map(\.text) ?? error.localizedDescription }
         }

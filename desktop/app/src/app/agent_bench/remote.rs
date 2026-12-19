@@ -106,7 +106,9 @@ impl RemoteDraft {
         // First visit may select a default. A missing remembered or explicit
         // choice must stay unresolved until a person chooses a replacement.
         if self.choices.selected_runtime_id.is_none() {
-            self.choices.selected_runtime_id = caps.providers.first().map(|p| p.id.clone());
+            self.choices.selected_runtime_id =
+                po_client::features::session_ports::remote_host::RemoteSelection::sole_default(&caps)
+                    .map(|choice| choice.provider);
         }
         self.inventory = Inventory::Ready(Box::new(caps));
         self.refresh_controls();
@@ -144,6 +146,9 @@ impl RemoteDraft {
             return (row.display_name.clone(), None);
         }
         let text = match self.inventory {
+            Inventory::Ready(_) if !self.providers().is_empty() && self.choices.selected_runtime_id.is_none() => {
+                t("settings.nav.agents")
+            }
             Inventory::Ready(_) if !self.providers().is_empty() => t("hosts.agent.chooseAgain"),
             Inventory::Pending => t("hosts.agent.discovering"),
             _ => t("hosts.agent.noneAvailable"),
@@ -327,7 +332,7 @@ impl AgentBenchLauncher {
         let sign_in = selected.as_deref().and_then(|id| draft.sign_in_row(id));
         let reason = match &draft.inventory {
             Inventory::Ready(_) if draft.selected().is_none() && !draft.providers().is_empty() => {
-                Some(t("hosts.agent.chooseAgain").to_string())
+                selected.as_ref().map(|_| t("hosts.agent.chooseAgain").to_string())
             }
             Inventory::Unavailable(reason) => Some(reason.clone()),
             Inventory::Ready(_) if draft.selected().is_none() => {

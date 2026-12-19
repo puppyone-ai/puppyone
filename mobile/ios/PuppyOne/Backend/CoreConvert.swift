@@ -106,7 +106,7 @@ extension Chat {
             id: v.id,
             c: v.computerId,
             f: nil,
-            a: AgentKind(agentId: v.agentId).rawValue,
+            a: AgentKind(cloudId: v.agentId).rawValue,
             model: nil,
             t: v.title,
             tm: updated.map(Chat.compactTime) ?? "",
@@ -135,17 +135,6 @@ extension Chat {
             return f.localizedString(for: date, relativeTo: .now)
         }
         return date.formatted(.dateTime.month(.abbreviated).day())
-    }
-}
-
-extension AgentKind {
-    /// The Agent a session runs (`cloud_pi` sessions run the built-in PuppyOne Agent).
-    init(agentId: String) {
-        let id = agentId.lowercased()
-        if id.contains("claude") { self = .claude }
-        else if id.contains("codex") { self = .codex }
-        else if id.contains("copilot") { self = .copilot }
-        else { self = .puppy }
     }
 }
 

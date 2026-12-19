@@ -18,7 +18,17 @@ struct ChatStarter: View {
     var prefill: Binding<String?>?
     var saved: Binding<String>?
     var sent: (String) -> Void
+    @State private var hostPick: HostPick?
+    @State private var sendError: String?
+    private var registration: String? { place.flatMap { store.directory.computer($0.cid)?.registration } }
+    private var currentPick: HostPick? {
+        guard let hostPick, hostPick.place == place, hostPick.registration == registration else { return nil }
+        return hostPick
+    }
     @State private var agent: AgentKind = .puppy
+    private var personal: Bool {
+        place.flatMap { store.directory.computer($0.cid) }?.isPersonalHost == true
+    }
     @State private var model: String?
     @State private var effort: String?
     @State private var localText = ""
@@ -37,17 +47,22 @@ struct ChatStarter: View {
                 demoExpandedAgentMenu(info)
             }
             #endif
-            if let cid = place?.cid, agent != .puppy, let status = agentsInfo?.status {
+            if !personal, let cid = place?.cid, agent != .puppy, let status = agentsInfo?.status {
                 AgentSetupCard(computerId: cid, status: status)
                     .padding(.horizontal, 12)
             }
+            if let sendError { Text(sendError).font(PO.note).foregroundStyle(PO.danger) }
             composer
         }
         .onAppear {
             if text.isEmpty { text = initialText }
             typing = saved == nil && !text.isEmpty
         }
-        .onChange(of: place?.cid, initial: true) { _, _ in pickAgentForPlace() }
+        .onChange(of: place, initial: true) { _, next in
+            sendError = nil
+            if hostPick?.place != next { hostPick = nil }
+            if !personal { pickAgentForPlace() }
+        }
         .onChange(of: typing) { _, now in editing?.wrappedValue = now }
         .onDisappear { editing?.wrappedValue = false }
         .onChange(of: prefill?.wrappedValue) { _, next in
@@ -177,6 +192,10 @@ struct ChatStarter: View {
 
     private var prompt: String {
         if let placeholder { return placeholder }
+        if personal {
+            guard let currentPick else { return String(localized: "Choose an Agent…") }
+            return String(localized: "Ask \(currentPick.label)…")
+        }
         // At accessibility sizes the full name would be cut off. The menu still names the Agent.
         if typeSize.isAccessibilitySize { return String(localized: "Ask…") }
         return String(localized: "Ask \(agent.name)…")
@@ -197,7 +216,13 @@ struct ChatStarter: View {
         }
     }
 
-    private var agentMenu: some View {
+    @ViewBuilder private var agentMenu: some View {
+        if personal, let place {
+            HostAgentMenu(place: place, registration: registration, choice: $hostPick).id(place).id(registration)
+        } else { cloudMenu }
+    }
+
+    private var cloudMenu: some View {
         Menu {
             if !store.capabilities.personalAgents {
                 ForEach(store.agents(on: place?.cid)) { k in
@@ -306,15 +331,23 @@ struct ChatStarter: View {
 
     private var canSend: Bool {
         guard let place, let c = store.directory.computer(place.cid), c.canSend(in: place.folder) else { return false }
-        return !byoBlocked && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        return personal ? currentPick != nil : !byoBlocked
     }
 
     private func send() {
         guard let p = place, canSend else { return }
-        let chosenModel = model ?? selectedCliInfo?.selectedModel
-        let chosenEffort = effort ?? selectedCliInfo?.selectedEffort
-        let id = store.newChat(on: p.cid, folder: p.folder, agent: agent, model: chosenModel, effort: chosenEffort,
-                               text: text.trimmingCharacters(in: .whitespacesAndNewlines))
+        let pick = personal ? currentPick?.selection : nil
+        let chosenModel = personal ? pick?.model : model ?? selectedCliInfo?.selectedModel
+        let chosenEffort = personal ? pick?.effort : effort ?? selectedCliInfo?.selectedEffort
+        let selected = pick.map { AgentKind(agentId: $0.provider) } ?? agent
+        let id = store.newChat(on: p.cid, folder: p.folder, agent: selected, model: chosenModel, effort: chosenEffort,
+                               mode: pick?.mode, text: text.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard let chat = store.directory.chat(id), chat.error == nil else {
+            sendError = store.directory.chat(id)?.error ?? String(localized: "Couldn’t send. Your message is still here.")
+            return
+        }
+        sendError = nil
         text = ""
         typing = false
         sent(id)

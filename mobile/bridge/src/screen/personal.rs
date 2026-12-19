@@ -20,6 +20,7 @@ pub trait VideoOutput: Send + Sync {
 pub(super) struct Personal {
     account: Binding,
     device: String,
+    registration: String,
     output: Arc<dyn VideoOutput>,
     pub(super) display: Mutex<Option<String>>,
     pub(super) displays: Mutex<Vec<String>>,
@@ -41,9 +42,12 @@ impl Personal {
             .broker
             .signed_in_binding()
             .ok_or(MobileError::Configuration)?;
+        let registration = shared.places.lock().unwrap().peers.registration(&device)
+            .ok_or_else(|| MobileError::Failed { reason: "Computer unavailable.".into() })?.to_owned();
         let peer = Self {
             account,
             device,
+            registration,
             output,
             display: Mutex::default(),
             displays: Mutex::default(),
@@ -65,8 +69,7 @@ impl Personal {
                 .lock()
                 .unwrap()
                 .peers
-                .peer(&self.device)
-                .is_some_and(|p| p.reachable())
+                .registration(&self.device) == Some(self.registration.as_str())
     }
 }
 
@@ -137,7 +140,7 @@ pub(super) async fn stream(inner: Arc<Inner>, run: u64, cancel: Cancellation) {
     let target = ScreenTarget::Personal {
         broker: inner.shared.broker.clone(),
         binding: peer.account.clone(),
-        device: peer.device.clone(),
+        device: peer.registration.clone(),
         display: peer.display.lock().unwrap().clone(),
     };
     let stop = cancel.clone();

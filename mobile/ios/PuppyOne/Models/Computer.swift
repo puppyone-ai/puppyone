@@ -1,8 +1,27 @@
 import Foundation
 import SwiftUI
 
-enum AgentKind: String, CaseIterable, Identifiable {
-    case puppy, claude, codex, copilot
+/// The four bundled marks are presentation hints, not a list of permitted providers.
+struct AgentKind: RawRepresentable, CaseIterable, Identifiable, Hashable, Sendable {
+    let rawValue: String
+    init?(rawValue: String) {
+        guard !rawValue.isEmpty else { return nil }
+        self.rawValue = rawValue
+    }
+    init(agentId: String) { rawValue = agentId }
+    init(cloudId: String) {
+        switch cloudId {
+        case "puppyone-agent", "cloud_pi": self = .puppy
+        case "github-copilot": self = .copilot
+        case "claude-code": self = .claude
+        default: self.init(agentId: cloudId)
+        }
+    }
+    static let puppy = AgentKind(agentId: "puppy")
+    static let claude = AgentKind(agentId: "claude")
+    static let codex = AgentKind(agentId: "codex")
+    static let copilot = AgentKind(agentId: "copilot")
+    static let allCases: [AgentKind] = [.puppy, .claude, .codex, .copilot]
     var id: String { rawValue }
     var name: String {
         switch self {
@@ -10,6 +29,13 @@ enum AgentKind: String, CaseIterable, Identifiable {
         case .claude: "Claude Code"
         case .codex: "Codex"
         case .copilot: "GitHub Copilot"
+        default:
+            switch rawValue {
+            case "puppyone-agent", "cloud_pi": "Puppyone Agent"
+            case "github-copilot": "GitHub Copilot"
+            case "claude-code": "Claude Code"
+            default: rawValue
+            }
         }
     }
     var models: [String] {
@@ -18,8 +44,14 @@ enum AgentKind: String, CaseIterable, Identifiable {
         default: ["Default"]
         }
     }
-    var asset: String { "agent-\(rawValue)" }
-    var hasAsset: Bool { self != .copilot }
+    var asset: String {
+        switch rawValue {
+        case "puppyone-agent", "cloud_pi": "agent-puppy"
+        case "claude-code": "agent-claude"
+        default: "agent-\(rawValue)"
+        }
+    }
+    var hasAsset: Bool { ["agent-puppy", "agent-claude", "agent-codex"].contains(asset) }
 }
 
 struct ShapeInfo: Decodable, Equatable {
@@ -63,6 +95,8 @@ struct Computer: Decodable, Identifiable, Hashable {
     // Granted folders use stable IDs; sample folders already have display names.
     var folders: [String]
     var folderLabels: [String: String] = [:]
+    var registration: String?
+    var entryFolder: String?
     var paused = false
     var isPersonalHost: Bool { !isCloud && id.hasPrefix("device:") }
     var hasScreenRoute: Bool { isCloud || isPersonalHost }

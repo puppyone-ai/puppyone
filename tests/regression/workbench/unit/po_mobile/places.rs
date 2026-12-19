@@ -71,6 +71,22 @@ fn retiring_a_login_clears_personal_routes_and_stops_pending_retries() {
 }
 
 #[test]
+fn screen_route_uses_current_registration_not_the_stable_computer_id() {
+    use po_client::features::machine_directory::{DirectoryFailure, MachineDirectory};
+    use po_workspace::workspace::hosts::{remote::parse_catalog, testing::DEVICE};
+    let mut dir = MachineDirectory::default();
+    let stable = "43124816-c549-4a0d-9608-88ae1778aad8";
+    let rows = parse_catalog(&serde_json::json!({"devices":[{"id":DEVICE,"registration_id":DEVICE,
+        "device_id":stable,"name":"PC","online":true,"state":"active"}]})).unwrap();
+    let load = dir.begin().unwrap();
+    dir.finish(load, Ok(rows)).unwrap();
+    assert_eq!(dir.registration(stable), Some(DEVICE));
+    let load = dir.begin().unwrap();
+    dir.finish(load, Err(DirectoryFailure::Unavailable)).unwrap();
+    assert_eq!(dir.registration(stable), None);
+}
+
+#[test]
 fn a_new_computer_goes_to_the_own_space_first() {
     let spaces = [space("team", false, true), space("me", true, true)];
     assert_eq!(space_for_new(&spaces).map(|s| s.id.as_str()), Some("me"));

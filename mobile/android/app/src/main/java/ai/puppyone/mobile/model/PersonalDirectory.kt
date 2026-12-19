@@ -13,7 +13,8 @@ class PersonalDirectory {
             Computer(d.id, d.name, if (d.platform in listOf("win32", "windows")) "thinkpad" else "macbook",
                 "#667780", "local", if (d.online) Status.ONLINE else Status.OFFLINE, null, null, d.platform,
                 d.lastSeenAt?.let(::parseTime)?.let(::compactTime), d.folders.filter { it.agent }.map { it.id },
-                folderLabels = d.folders.associate { it.id to it.label }, paused = d.paused)
+                folderLabels = d.folders.associate { it.id to it.label }, paused = d.paused,
+                registration = d.registration, entryFolder = d.entryFolder)
         }
     }
 

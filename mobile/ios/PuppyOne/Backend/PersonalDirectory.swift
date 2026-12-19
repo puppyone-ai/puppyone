@@ -16,6 +16,8 @@ final class PersonalDirectory {
                                     hw: device.platform, seen: device.lastSeenAt.flatMap(Chat.parseDate).map(Chat.compactTime),
                                     folders: device.folders.filter(\.agent).map(\.id))
             computer.paused = device.paused
+            computer.registration = device.registration
+            computer.entryFolder = device.entryFolder
             computer.folderLabels = Dictionary(uniqueKeysWithValues: device.folders.map { ($0.id, $0.label) })
             return computer
         }
@@ -56,7 +58,7 @@ final class PersonalDirectory {
 @MainActor
 protocol PersonalHistory {
     func refreshPersonal()
-    func personalHistory(computer: String, folder: String) async throws -> [SessionInfo]
+    func personalHistory(computer: String, folder: String) async throws -> PersonalHistoryPage
 }
 
 @MainActor protocol AccessDirectory {
@@ -70,8 +72,12 @@ extension CoreBackend: AccessDirectory {
     }
 }
 
-extension CoreBackend: PersonalHistory {
-    func personalHistory(computer: String, folder: String) async throws -> [SessionInfo] {
+extension CoreBackend: PersonalHistory, HostAgentDirectory {
+    func agentFeed(_ cid: String, folder: String, refresh: Bool) throws -> HostAgentFeed {
+        try personal.folder(cid, folder, agent: true).agentFeed(refresh: refresh)
+    }
+
+    func personalHistory(computer: String, folder: String) async throws -> PersonalHistoryPage {
         let handle = try personal.folder(computer, folder, agent: true)
         let rows = try await handle.sessions()
         _ = try personal.folder(computer, folder, agent: true)

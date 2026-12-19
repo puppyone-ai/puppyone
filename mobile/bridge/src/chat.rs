@@ -161,13 +161,17 @@ struct TurnCache {
     rows: HashMap<String, CachedTurn>,
 }
 
-struct Target {
+enum Target {
+    Personal(Arc<crate::SharedFolder>),
+    Cloud(CloudTarget),
+}
+
+struct CloudTarget {
     shared: std::sync::Weak<Shared>,
     account: po_workspace::cloud::auth::model::Binding,
     computer: String,
     phase: PhaseSink,
-    // A personal folder owns a fixed Host port, not a replaceable cloud picker.
-    port: Option<Mutex<Arc<CloudComputerSessionPort>>>,
+    port: Mutex<Arc<CloudComputerSessionPort>>,
 }
 
 #[derive(uniffi::Object)]
@@ -238,23 +242,20 @@ pub(crate) fn open(
         .map_err(|reason| MobileError::Failed { reason })?;
 
     let controller = UnifiedSessionController::new(port.clone(), session_id, Some(binding.user.clone()), wake);
-    let target = Target {
+    let target = Target::Cloud(CloudTarget {
         shared: Arc::downgrade(shared), account: binding, computer: computer_id,
-        phase: on_phase, port: Some(Mutex::new(port)),
-    };
+        phase: on_phase, port: Mutex::new(port),
+    });
     Ok(attach(controller, target, changes, events, reach))
 }
 
 pub(crate) fn open_personal(
-    shared: &Arc<Shared>, binding: po_workspace::cloud::auth::model::Binding,
+    user: String, folder: Arc<crate::SharedFolder>,
     port: Arc<dyn AgentSessionPort>, session_id: Option<String>, events: Arc<dyn ChatEvents>,
 ) -> Result<Arc<LiveChat>, MobileError> {
     let (wake, changes) = Wake::channel();
-    let controller = UnifiedSessionController::new(port, session_id, Some(binding.user.clone()), wake);
-    let target = Target {
-        shared: Arc::downgrade(shared), account: binding, computer: String::new(),
-        phase: Arc::new(|_| {}), port: None,
-    };
+    let controller = UnifiedSessionController::new(port, session_id, Some(user), wake);
+    let target = Target::Personal(folder);
     Ok(attach(controller, target, changes, events, Arc::default()))
 }
 
@@ -293,9 +294,11 @@ fn uuid_like() -> String {
 
 impl LiveChat {
     fn active(&self) -> bool {
-        !self.closed.load(Ordering::SeqCst) && self.target.as_ref().is_none_or(|target| {
-            target.shared.upgrade().and_then(|s| s.broker.signed_in_binding()).as_ref() == Some(&target.account)
-        })
+        !self.closed.load(Ordering::SeqCst) && match &self.target {
+            Some(Target::Personal(folder)) => folder.current(po_workspace::workspace::hosts::protocol::Capability::Agent).is_ok(),
+            Some(Target::Cloud(target)) => target.shared.upgrade().and_then(|s| s.broker.signed_in_binding()).as_ref() == Some(&target.account),
+            None => true,
+        }
     }
 }
 
@@ -309,8 +312,8 @@ impl LiveChat {
         let state = self.controller.snapshot();
         if state.loading || state.submitting { return true; }
         let Some(id) = state.session_id.as_deref() else { return true };
-        let Some(port) = &target.port else { return true };
-        if !port.lock().unwrap().invalidate_history(id) {
+        let Target::Cloud(target) = target else { return true };
+        if !target.port.lock().unwrap().invalidate_history(id) {
             // A live run already owns its Host feed. Never replace that feed or
             // start a second connection in response to a notification.
             return state.running() || state.resolving;
@@ -380,10 +383,9 @@ impl LiveChat {
     /// A provider is pinned by the first turn. Changing the computer's picker
     /// defaults must not silently redirect an existing conversation.
     pub fn choose(&self, cli_id: Option<String>, model: Option<String>, effort: Option<String>) -> bool {
-        let Some(target) = &self.target else { return false };
+        let Some(Target::Cloud(target)) = &self.target else { return false };
         let Some(shared) = target.shared.upgrade() else { return false };
-        let Some(port) = &target.port else { return false };
-        let mut port = port.lock().unwrap();
+        let mut port = target.port.lock().unwrap();
         let state = self.controller.snapshot();
         if self.closed.load(Ordering::SeqCst) || state.submitting || state.running()
             || state.is_teammate_readonly() || shared.broker.signed_in_binding().as_ref() != Some(&target.account)
@@ -407,7 +409,10 @@ impl LiveChat {
     /// Sends a message (a new chat's first message creates its session). It
     /// shows at once as the chat's pending prompt, until its turn arrives.
     pub fn send(&self, text: String) -> Result<(), MobileError> {
-        let _selection = self.target.as_ref().and_then(|target| target.port.as_ref()).map(|p| p.lock().unwrap());
+        let _selection = match &self.target {
+            Some(Target::Cloud(target)) => Some(target.port.lock().unwrap()),
+            _ => None,
+        };
         if !self.active() { return Err(MobileError::Failed { reason: "Chat is no longer open.".into() }); }
         let after = self.controller.projection().turns.len();
         *self.sent.lock().unwrap() = Some(Sent {

@@ -1,5 +1,9 @@
 import Foundation
 
+@MainActor protocol HostAgentDirectory {
+    func agentFeed(_ cid: String, folder: String, refresh: Bool) throws -> HostAgentFeed
+}
+
 @MainActor protocol MachineDirectorySink: AnyObject {
     func didReadMachines(loaded: Bool, issue: PersonalIssue?)
     func didChangeSessionLoading(_ id: String, loading: Bool)
@@ -18,6 +22,12 @@ extension AppStore: MachineDirectorySink {
 
 /// Where the person is: the computer they were in last time, and what waits for them on the others.
 extension AppStore {
+    func agentFeed(at place: Place, refresh: Bool) throws -> HostAgentFeed {
+        guard let source = backend as? any HostAgentDirectory, let folder = place.folder,
+              directory.computer(place.cid)?.canSend(in: folder) == true else { throw ServiceUnavailable() }
+        return try source.agentFeed(place.cid, folder: folder, refresh: refresh)
+    }
+
     var hasAccessDevices: Bool { backend is any AccessDirectory }
 
     func accessDevices() async throws -> [AccessDevice] {

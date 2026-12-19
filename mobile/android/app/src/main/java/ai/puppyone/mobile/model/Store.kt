@@ -197,7 +197,7 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
                 personalIssue = snapshot.personalIssue
                 val next = snapshot.cloud.map { Computer.of(it) } + personal.apply(snapshot.personal)
                 for (old in computers.filter { it.personal }) {
-                    val c = next.firstOrNull { it.id == old.id }
+                    val c = next.firstOrNull { it.id == old.id && it.registration == old.registration }
                     if (c?.status?.isUp != true) {
                         screens.remove(old.id)?.close()
                         tookOver.remove(old.id)
@@ -289,6 +289,26 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
         chats.clear(); chats.addAll(sorted)
     }
 
+    /** Only an explicit action reads history on a personal Host. Live handles own their status. */
+    suspend fun loadHostChats(c: Computer, folder: String) {
+        val page = personal.grant(c.id, folder, true).sessions()
+        val rows = page.rows
+        val current = computer(c.id) ?: return
+        if (!signedIn || signingOut || current.registration != c.registration || !current.canSend(folder)) return
+        val old = chats.filter { it.c == c.id && it.f == folder && it.sessionId != null }.associateBy { it.sessionId }
+        val next = rows.filter { it.computerId == c.id }.distinctBy { it.id }.map { row ->
+            val prior = old[row.id]
+            if (prior != null && prior.id in open) prior else Chat.of(row).copy(
+                id = prior?.id ?: "${c.id}:$folder:${row.id}", f = folder, a = row.agentId, sessionId = row.id,
+            )
+        }
+        val seen = next.mapNotNull { it.sessionId }.toSet()
+        chats.removeAll { it.c == c.id && it.f == folder && it.sessionId != null &&
+            (it.sessionId in seen || (it.id !in open && page.complete)) }
+        chats.addAll(next)
+        chats.sortByDescending { it.updated ?: Long.MAX_VALUE }
+    }
+
     /** Signed in with the computers loaded (sample: always). */
     val askForNotifications get() = isSample || (account?.state == AccountState.SIGNED_IN && loadState == LoadState.Ready)
 
@@ -334,6 +354,7 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
     }
 
     fun selectPersonalAgent(cid: String, cliId: String?, model: String? = null, effort: String? = null) {
+        if (computer(cid)?.personal == true) return
         val pa = personalAgents ?: return
         pa.selectAgent(cid, cliId, model, effort)
         refreshAgents(cid)
@@ -375,7 +396,9 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
         val cliId = ch.a.takeIf { it != Agent.PUPPY.key }
         runCatching {
             val events = ChatListener(id, ::refreshChat)
-            if (ch.c.startsWith("device:")) personal.grant(ch.c, ch.f, true).openChat(session, events)
+            if (ch.c.startsWith("device:")) personal.grant(ch.c, ch.f, true).openChat(
+                session, uniffi.po_mobile.HostAgentChoice(ch.a, ch.model, ch.effort, ch.hostMode), events,
+            )
             else core.openChat(ch.c, session, cliId, ch.model, ch.effort, events)
         }
             .onSuccess { live ->
@@ -515,35 +538,40 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
         return list
     }
 
-    fun newChat(cid: String, folder: String?, agent: Agent, model: String?, text: String, effort: String? = null): String {
+    fun newChat(cid: String, folder: String?, agent: Agent, model: String?, text: String, effort: String? = null, mode: String? = null): String {
         val id = if (isSample) nextId("n") else "new-${java.util.UUID.randomUUID()}"
-        chats.add(0, Chat(id, cid, folder, agent.key, model, if (text.isEmpty()) "New chat" else text.take(28), "Now", ChatState.DRAFT, emptyList(), effort = effort))
-        if (text.isNotEmpty()) send(id, text)
+        chats.add(0, Chat(id, cid, folder, agent.key, model, if (text.isEmpty()) "New chat" else text.take(28), "Now", ChatState.DRAFT, emptyList(), effort = effort, hostMode = mode))
+        if (text.isNotEmpty() && !send(id, text)) {
+            closeChat(id)
+            chats.removeAll { it.id == id }
+        }
         return id
     }
 
-    fun send(chatId: String, text: String, attachments: List<String> = emptyList()) {
+    /** Local acceptance only. Host activity arrives through the reader. */
+    fun send(chatId: String, text: String, attachments: List<String> = emptyList()): Boolean {
         if (!isSample) {
+            val target = chat(chatId) ?: return false
+            if (!signedIn || signingOut || target.teammate || computer(target.c)?.canSend(target.f) != true) return false
             if (attachments.isNotEmpty()) {
                 editChat(chatId) { it.copy(error = "Attachments are not supported.") }
-                return
+                return false
             }
             editChat(chatId) { it.copy(t = if (it.turns.isEmpty() || it.t == "New chat") text.take(40) else it.t, updated = System.currentTimeMillis(), tm = "Now") }
             openChat(chatId)
-            open[chatId]?.let { reader ->
-                runCatching { reader.live.send(text) }
-                    .onSuccess { editChat(chatId) { it.copy(st = ChatState.WORKING) } }
-                    .onFailure { e -> editChat(chatId) { it.copy(error = e.message) } }
-            }
+            val reader = open[chatId] ?: return false
+            val accepted = runCatching { reader.live.send(text) }
+                .onSuccess { editChat(chatId) { it.copy(error = null) } }
+                .onFailure { e -> editChat(chatId) { it.copy(error = e.message ?: "Couldn’t send.") } }
             refreshChat(chatId)
-            return
+            return accepted.isSuccess
         }
-        val ch = chat(chatId) ?: return
-        val c = computer(ch.c) ?: return
+        val ch = chat(chatId) ?: return false
+        val c = computer(ch.c) ?: return false
         val title = if (ch.turns.isEmpty() || ch.t == "New chat") text.take(28) else ch.t
         if (c.status == Status.OFFLINE) {
             editChat(chatId) { it.copy(t = title, st = ChatState.QUEUED, turns = it.turns + Turn(text, queued = true, startedAt = null, attachments = attachments)) }
-            return
+            return true
         }
         editChat(chatId) { it.copy(t = title, st = ChatState.WORKING, tm = "Now", turns = it.turns + Turn(text, attachments = attachments)) }
         val script = genericScript(chat(chatId)!!, text)
@@ -552,6 +580,7 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
             scope.launch { delay(6000); run(chatId, script) }
         } else run(chatId, script)
         sync()
+        return true
     }
 
     fun stop(chatId: String) {

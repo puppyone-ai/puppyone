@@ -53,6 +53,12 @@ impl MachineDirectory {
         self.registry.relay(device).map(|d| PeerView::new(d, false))
     }
 
+    /// UI addresses are stable. Only the current registration may be used on the wire.
+    pub fn registration(&self, id: &str) -> Option<&str> {
+        let peer = self.peer(id)?;
+        peer.reachable().then(|| peer.device.registration())
+    }
+
     pub fn link(&mut self, project: &str, device: Option<String>) -> bool {
         if let Some(id) = device {
             self.links.insert(project.into(), id);
