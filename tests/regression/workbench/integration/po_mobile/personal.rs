@@ -111,6 +111,9 @@ impl agent_peer::Agent for Echo {
             assert_eq!(turn.model_id.as_deref(), Some("model-b"));
             assert_eq!(turn.effort.as_deref(), Some("high"));
             assert_eq!(turn.mode_id.as_deref(), Some("plan"));
+            assert_eq!(turn.workspace_mentions(), ["notes/a plan.md"]);
+        } else {
+            assert!(turn.workspace_mentions().is_empty());
         }
         Ok(turn.prompt_text())
     }
@@ -183,7 +186,11 @@ fn personal_chat_reaches_the_granted_host_and_is_listed_by_that_folder() {
         .open_chat(None, selected, Arc::new(Listener))
         .unwrap();
     assert!(!live.choose(Some("codex".into()), None, None));
-    live.send("bound to notes".into()).unwrap();
+    for path in ["../outside", "/absolute", "C:/other", ".", "a//b", "a\\b", "file\nname"] {
+        assert!(live.send_workspace_files("edit".into(), vec![path.into()]).is_err());
+    }
+    assert!(live.info().pending_prompt.is_none());
+    live.send_workspace_files("bound to notes".into(), vec!["notes/a plan.md".into()]).unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while live.info().session_id.is_none() && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(25));
@@ -196,7 +203,7 @@ fn personal_chat_reaches_the_granted_host_and_is_listed_by_that_folder() {
     assert!(page.complete);
     let rows = page.rows;
     assert_eq!(rows[0].id, info.session_id.unwrap());
-    assert_eq!(rows[0].title, "bound to notes");
+    assert_eq!(rows[0].title, "bound to notes @notes/a plan.md");
     assert_eq!(rows[0].agent_id, "antigravity");
     live.leave();
     let live = grant
@@ -223,6 +230,7 @@ fn personal_chat_reaches_the_granted_host_and_is_listed_by_that_folder() {
         .block_on(mobile.personal_computers())
         .unwrap();
     assert!(live.send("unavailable grant".into()).is_err());
+    assert!(live.send_workspace_files("edit".into(), vec!["notes/a plan.md".into()]).is_err());
     *host.online.lock().unwrap() = true;
     runtime::get()
         .block_on(mobile.personal_computers())
