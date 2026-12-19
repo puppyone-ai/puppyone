@@ -272,6 +272,11 @@ impl Visuals {
         }
         self.tints.validate()?;
         self.sidebar.validate()?;
+        if self.sidebar.overview_min_width < 1.
+            || self.sidebar.overview_max_width < self.sidebar.overview_min_width
+        {
+            return Err("Expected 1 <= sidebar.overview_min_width <= sidebar.overview_max_width in visuals.rs".into());
+        }
         if !(28.0..=44.).contains(&self.sidebar.tile_size)
             || !(14.0..=32.).contains(&self.sidebar.mark_size)
             || self.sidebar.tile_size > self.sidebar.rail_width
