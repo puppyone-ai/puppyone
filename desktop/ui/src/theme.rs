@@ -493,10 +493,6 @@ pub fn screen_stage_shadow(dark: bool) -> Rgba {
 pub fn screen_pill_shadow() -> Rgba {
     rgba(visuals::screen().pill_shadow)
 }
-/// View-only control veil, shared by the resting picture and its reveal.
-pub fn screen_veil() -> Rgba {
-    rgba(visuals::screen().veil)
-}
 /// `--po-control-size-large`.
 pub fn control_large() -> f32 {
     control() + visuals::controls().large

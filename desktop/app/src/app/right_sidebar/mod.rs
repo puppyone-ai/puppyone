@@ -563,7 +563,8 @@ impl RightSidebar {
         if !open {
             let fell_back = self.guard_screen_surface(cx);
             self.sync_shells(cx);
-            self.sync_screen_visibility(cx);
+            // The existing sidebar observer reconciles visibility after the
+            // navigation event has selected its final machine and tab.
             if fell_back {
                 cx.notify();
             }
@@ -578,20 +579,25 @@ impl RightSidebar {
         }
         let remote = self.context_drawer.read(cx).remote_device(cx);
         let personal = remote.is_some();
-        self.context
-            .cloud_screen
-            .update(cx, |s, cx| s.bind_personal(remote, cx));
+        let project = self.host.read(cx).project.clone();
+        self.context.cloud_screen.update(cx, |s, cx| {
+            s.bind_personal(remote, cx);
+            // The old file workspace can outlive its chat for a few events.
+            // Never offer its screen under the incoming project's header.
+            if !personal
+                && let Some(crate::workspace::machine::ConnectionTarget::Cloud(bound)) =
+                    s.bound_machine()
+                && project.as_ref().is_some_and(|id| id != &bound)
+            {
+                s.set_target(None, cx);
+            }
+        });
         let connecting_cloud = !personal
             && !self.home_visible
             && self.shows(Surface::Screen, cx)
             && self.screen_tab_available(cx)
             && !self.context.cloud_screen.read(cx).has_target();
-        let pending = self
-            .host
-            .read(cx)
-            .project
-            .clone()
-            .filter(|_| connecting_cloud);
+        let pending = project.filter(|_| connecting_cloud);
         self.context
             .cloud_screen
             .update(cx, |s, cx| s.set_pending_cloud_project(pending, cx));
@@ -830,6 +836,13 @@ impl RightSidebar {
                 .cloud_screen
                 .update(cx, |s, cx| s.request_screen_access(cx));
         }
+    }
+
+    /// Keep the borrowed monitor mounted while the computer entry changes
+    /// the active chat. Do not resolve the previous chat's device here.
+    pub(in crate::app) fn accept_home_screen(&mut self, cx: &mut Context<Self>) {
+        self.set_surface(Surface::Screen, cx);
+        self.set_open(true, cx);
     }
 
     pub(in crate::app) fn reveal_screen(&mut self, cx: &mut Context<Self>) {

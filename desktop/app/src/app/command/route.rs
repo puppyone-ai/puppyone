@@ -328,7 +328,18 @@ impl Shell {
         if m.offline {
             return;
         }
-        self.dismiss_overview(cx);
+        let screen = self.cloud.read(cx).screen.read(cx);
+        let handoff =
+            screen.home_monitor_ready(cx) && screen.bound_machine().as_ref() == Some(machine);
+        if handoff {
+            // Do not bind the old chat's workspace between Home and the
+            // destination drawer, even if Chat A was beside Screen B.
+            self.agent.overview.leave();
+            self.sync_home_visibility(cx);
+            self.sidebar.update(cx, |s, cx| s.accept_home_screen(cx));
+        } else {
+            self.dismiss_overview(cx);
+        }
         if self.agent.sessions.read(cx).active_machine() != *machine {
             self.agent_sidebar_event(
                 &AgentSidebarEvent::InspectComputer {
@@ -348,6 +359,9 @@ impl Shell {
                     .bench
                     .update(cx, |b, cx| b.focus_active(window, cx));
             }
+        }
+        if handoff {
+            self.sync_session_view(cx);
         }
         if !cx.reduce_motion()
             && self.agent.sessions.read(cx).active_machine() == *machine

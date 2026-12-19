@@ -121,6 +121,12 @@ impl ScreenSocket {
             Self::from_channels(b_tx, a_rx),
         )
     }
+    /// Exercise the personal viewer's signaling and input channel lifecycle.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn personal_pair() -> (Self, Self) {
+        let (viewer, host) = Self::pair();
+        (viewer.personal(), host)
+    }
     /// The same channel over a plain TCP stream: an on-device computer's
     /// VNC display on a loopback port. A reader and a writer thread carry
     /// the bytes; closing either side ends both.

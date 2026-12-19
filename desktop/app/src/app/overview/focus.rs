@@ -226,8 +226,7 @@ impl Scene<'_> {
                         .w(px(w))
                         .h(px(h))
                         .flex_none()
-                        .opacity(if c.offline { 0.45 } else { 0.85 })
-                        .when(!c.offline, |d| d.hover(|s| s.opacity(1.)))
+                        .when(c.offline, |d| d.opacity(0.45))
                         .child(self.mini_glass(c, cx))
                         .child(self.agent.overview.measure_tile(&c.machine, None)),
                 )

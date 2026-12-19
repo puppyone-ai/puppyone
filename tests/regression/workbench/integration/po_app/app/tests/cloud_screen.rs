@@ -569,6 +569,7 @@ fn live_rfb_stream_auto_reconnects_three_times_recovers_on_retry_and_closes_on_f
     let protos_ws = seen_protocols.clone();
     let ws_calls = Arc::new(AtomicUsize::new(0));
     let ws_calls_ref = ws_calls.clone();
+    let (pause, paused) = async_channel::bounded(1);
 
     let screen_ws: ScreenResponder = Arc::new(move |_, protocols| {
         protos_ws
@@ -577,8 +578,11 @@ fn live_rfb_stream_auto_reconnects_three_times_recovers_on_retry_and_closes_on_f
             .push(vec![protocols.0.to_owned(), protocols.1.to_owned()]);
         let call = ws_calls_ref.fetch_add(1, Ordering::AcqRel) + 1;
         if !healthy_ws.load(Ordering::Acquire) {
-            // Immediate socket close before RFB handshake completes -> transient failure.
-            let (client_sock, _dropped_server) = ScreenSocket::pair();
+            // Hold the second handshake until the UI has observed the gap.
+            let (client_sock, server) = ScreenSocket::pair();
+            if call == 2 {
+                assert!(pause.try_send(server).is_ok());
+            }
             return Ok(client_sock);
         }
         let (client_sock, server_sock) = ScreenSocket::pair();
@@ -603,13 +607,29 @@ fn live_rfb_stream_auto_reconnects_three_times_recovers_on_retry_and_closes_on_f
 
     // Force disconnect and make subsequent attempts fail: CloudScreen must auto-reconnect
     // CLOUD_SCREEN_RECONNECTS (3) times with a fresh single-use ticket each time before Failed.
+    click_selector(cx, "cloud-screen-toolbar-control");
+    view.read_with(cx, |s, cx| assert!(s.cloud.read(cx).screen_interactive(cx)));
     healthy.store(false, Ordering::Release);
     hold_first.store(false, Ordering::Release);
+    settle_screen(
+        &view,
+        cx,
+        "old frame is display-only during retry",
+        &|s, cx| !paused.is_empty() && !s.cloud.read(cx).screen.read(cx).has_live_frame(),
+    );
+    assert!(cx.debug_bounds("cloud-screen-reconnecting").is_some());
+    assert!(cx.debug_bounds("cloud-screen-connecting").is_none());
+    assert!(cx.debug_bounds("cloud-screen-take-control").is_none());
+    view.read_with(cx, |s, cx| {
+        assert!(!s.cloud.read(cx).screen_interactive(cx))
+    });
+    drop(paused.try_recv().unwrap());
 
     settle_screen(&view, cx, "3x auto-reconnect exhaustion", &|s, cx| {
         s.cloud.read(cx).screen.read(cx).is_failed_for_test()
     });
     assert_eq!(tickets_minted.load(Ordering::Acquire), 4);
+    assert!(cx.debug_bounds("cloud-screen-reconnecting").is_none());
     {
         let protos = seen_protocols.lock().unwrap();
         assert_eq!(protos.len(), 4);
@@ -1126,6 +1146,23 @@ fn check_agent_screen(cx: &mut TestAppContext, custom: bool) {
     if !custom {
         use crate::app::sessions::Machine;
         let count = connections.load(Ordering::Acquire);
+        click_selector(cx, "cloud-screen-toolbar-control");
+        view.update_in(cx, |s, window, cx| {
+            assert!(s.cloud.read(cx).screen_interactive(cx));
+            let generation = s.active_context(cx).generation();
+            s.sessions_event(
+                &crate::app::sessions::SessionsEvent::Activated { generation },
+                window,
+                cx,
+            );
+            // Check before the drawer observer can repair an accidental close.
+            assert!(s.cloud.read(cx).screen_shown(cx));
+            assert!(!s.cloud.read(cx).screen_interactive(cx));
+            assert!(s.cloud.read(cx).screen.read(cx).has_live_frame());
+        });
+        draw(cx);
+        assert_eq!(cx.debug_bounds("cloud-screen-live").unwrap(), live);
+        assert_eq!(connections.load(Ordering::Acquire), count);
         command(&view, cx, Command::ToggleOverview);
         draw(cx);
         assert!(cx.debug_bounds("cloud-screen-stage").is_none());
@@ -1185,7 +1222,7 @@ fn check_agent_screen(cx: &mut TestAppContext, custom: bool) {
             count,
             "leaving overview reuses the stream"
         );
-        // Leaving the machine keeps a dimmed still for the overview, nothing live.
+        // Leaving the machine keeps a labeled still for the overview, nothing live.
         view.update(cx, |s, cx| {
             let screen = s.cloud.read(cx).screen.clone();
             screen.update(cx, |screen, cx| screen.set_target(None, cx));
@@ -1744,13 +1781,16 @@ fn ade_screen_centers_with_its_toolbar_and_only_resizes_on_explicit_preset(
 
     // 2. Resizing the window must NOT send any automatic SetDesktopSize request.
     let before_window_resize = resize_requests.lock().unwrap().len();
+    click_selector(cx, "cloud-screen-expand");
+    assert!(cx.debug_bounds("cloud-screen-modal-backdrop").is_some());
+    click_selector(cx, "cloud-screen-fullscreen-close");
     cx.simulate_resize(size(px(1080.), px(780.)));
     draw(cx);
     cx.run_until_parked();
     assert_eq!(
         resize_requests.lock().unwrap().len(),
         before_window_resize,
-        "window resize must never auto-resize desktop resolution"
+        "fullscreen and window resize must never auto-resize desktop resolution"
     );
 
     // 3. Low-frequency resolution presets live inside the `⋯` display menu; choosing 1920 × 1080 sends SetDesktopSize(1920, 1080).

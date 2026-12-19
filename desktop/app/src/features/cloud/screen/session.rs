@@ -3,7 +3,7 @@
 use super::{
     ActiveTransport, CloudScreen, StreamPhase,
     input::button_bit,
-    transport::{FramePayload, FrameSlot, ScreenCommand, rfb, webrtc},
+    transport::{FramePayload, FrameSlot, ScreenCommand, TransportError, rfb, webrtc},
     video::ScreenSurface,
 };
 use crate::{
@@ -15,13 +15,7 @@ use gpui::{
     Bounds, ClipboardItem, Context, KeyDownEvent, KeyUpEvent, ModifiersChangedEvent,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollWheelEvent, Window, px,
 };
-use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 impl CloudScreen {
     pub(super) fn apply_setting(&mut self, patch: SandboxSettings, cx: &mut Context<Self>) {
@@ -83,13 +77,14 @@ impl CloudScreen {
     }
 
     pub(super) fn start_stream(&mut self, cx: &mut Context<Self>) {
-        let target = if let Some((device, expected)) = &self.personal {
+        let mut target = if let Some((device, expected)) = &self.personal {
             let Some((broker, binding)) = crate::features::cloud::account::broker_and_binding(cx)
                 .filter(|(_, b)| b == expected)
             else {
                 return;
             };
-            let Some(peer) = crate::features::hosts::read(cx).and_then(|c| c.other_device(device))
+            let Some(peer) =
+                crate::features::hosts::current(cx).and_then(|c| c.other_device(device))
             else {
                 return;
             };
@@ -110,10 +105,12 @@ impl CloudScreen {
         // Owned displays keep their size and select a display; they never fall back.
         let personal = matches!(target, ScreenTarget::Personal { .. });
         self.failure = None;
-        self.teardown_session(cx);
         self.generation = self.generation.wrapping_add(1);
         let generation = self.generation;
         self.phase = StreamPhase::Connecting;
+        if self.last_frame_dims.is_none() {
+            self.last_frame_dims = self.display_surface(cx).map(ScreenSurface::dims);
+        }
         let delay = self.reconnect_delay;
 
         self.session_task = Some(cx.spawn(async move |this, cx| {
@@ -151,8 +148,12 @@ impl CloudScreen {
                                 }
                                 s.billing_requested = false;
                                 if let Some(caps) = session.capabilities {
-                                    if s.display_id.is_none() {
-                                        s.display_id = caps.select(None).map(|d| d.id.clone());
+                                    // Pin even the initial default display. A reordered
+                                    // list must not redirect a retry to another monitor.
+                                    if let ScreenTarget::Personal { display, .. } = &mut target {
+                                        *display =
+                                            caps.select(display.as_deref()).map(|d| d.id.clone());
+                                        s.display_id = display.clone();
                                     }
                                     s.capabilities = Some(caps);
                                 }
@@ -204,6 +205,9 @@ impl CloudScreen {
                         let _ = this.update(cx, |s, cx| {
                             if s.generation == generation {
                                 s.teardown_active_handles(cx);
+                                if error == ScreenConnectError::NoDesktop {
+                                    s.display_id = None;
+                                }
                                 s.failure = Some(error);
                                 s.phase = StreamPhase::Failed;
                                 s.check_requested_billing(cx);
@@ -265,8 +269,6 @@ impl CloudScreen {
                         cx.notify();
                     }
                 });
-                let connected_flag = Arc::new(AtomicBool::new(false));
-                let connected_mark = connected_flag.clone();
                 let transport_slot = slot.clone();
                 let transport_job = cx.background_executor().spawn(async move {
                     match connected_screen {
@@ -282,7 +284,6 @@ impl CloudScreen {
                                             if is_local { "local-vnc" } else { "rfb" },
                                         )],
                                     );
-                                    connected_mark.store(true, Ordering::Release);
                                 },
                                 transport_slot,
                             )
@@ -316,7 +317,6 @@ impl CloudScreen {
                                         "[cloud-screen] stream connected",
                                         &[("transport", "webrtc-h264")],
                                     );
-                                    connected_mark.store(true, Ordering::Release);
                                 },
                                 transport_slot,
                             )
@@ -344,25 +344,36 @@ impl CloudScreen {
                     }
                 });
 
-                let _ = transport_job.await;
+                let outcome = transport_job.await;
                 drop(pump);
 
-                let still_current = this
-                    .update(cx, |s, _| s.generation == generation)
-                    .unwrap_or(false);
-                if !still_current {
+                // Retire input before waiting or falling back. A retained surface
+                // is not proof that this transport ever produced a valid frame.
+                let Ok(Some(presented)) = this.update(cx, |s, cx| {
+                    if s.generation != generation {
+                        return None;
+                    }
+                    if outcome == Err(TransportError::Auth) || !s.authorized(cx) {
+                        s.teardown_active_handles(cx);
+                        s.phase = StreamPhase::Failed;
+                        cx.notify();
+                        return None;
+                    }
+                    let presented = s.phase == StreamPhase::Connected;
+                    s.begin_reconnect(cx);
+                    Some(presented)
+                }) else {
                     return;
-                }
-                if personal {
-                    let _ = this.update(cx, |s, cx| {
-                        if s.generation == generation {
-                            s.teardown_active_handles(cx);
-                            s.phase = StreamPhase::Connecting;
-                            cx.notify();
-                        }
-                    });
-                }
-                if !personal && is_webrtc && !connected_flag.load(Ordering::Acquire) {
+                };
+                crate::platform::diagnostics::note(
+                    "[cloud-screen] transport ended",
+                    &[
+                        ("transport", &format!("{active_transport:?}")),
+                        ("presented", if presented { "yes" } else { "no" }),
+                        ("result", &format!("{outcome:?}")),
+                    ],
+                );
+                if !personal && is_webrtc && !presented {
                     // WebRTC failed before first frame (e.g. legacy image or blocked UDP
                     // without TURN): seamlessly fall back to accelerated RFB immediately.
                     crate::platform::diagnostics::note(
@@ -372,16 +383,13 @@ impl CloudScreen {
                     prefer_webrtc = false;
                     let _ = this.update(cx, |s, cx| {
                         if s.generation == generation {
-                            s.command_tx = None;
-                            s.transport = None;
                             s.fallback_note = Some("WebRTC timeout → RFB");
-                            s.phase = StreamPhase::Connecting;
                             cx.notify();
                         }
                     });
                     continue;
                 }
-                if connected_flag.load(Ordering::Acquire) {
+                if presented {
                     drops = 0;
                     // If an RFB session disconnects (e.g. background lifecycle worker
                     // upgraded a legacy VM in place), re-probe WebRTC on reconnect so
@@ -392,13 +400,6 @@ impl CloudScreen {
                 }
                 if drops < CLOUD_SCREEN_RECONNECTS {
                     drops += 1;
-                    let _ = this.update(cx, |s, cx| {
-                        if s.generation == generation {
-                            s.command_tx = None;
-                            s.phase = StreamPhase::Connecting;
-                            cx.notify();
-                        }
-                    });
                     cx.background_executor().timer(delay).await;
                     let alive = this
                         .update(cx, |s, _| s.generation == generation)
@@ -437,6 +438,9 @@ impl CloudScreen {
         // on_connected. A static desktop may not send a second frame.
         if self.phase == StreamPhase::Connecting {
             self.phase = StreamPhase::Connected;
+            if let Some(key) = self.bound_machine() {
+                self.forget(&key, cx);
+            }
             crate::platform::diagnostics::note("[cloud-screen] first frame presented", &[]);
         }
         self.present_surface(surface, cx);
@@ -456,7 +460,7 @@ impl CloudScreen {
     /// it to the system clipboard with a brief camera shutter flash and inline
     /// confirmation.
     pub fn copy_screenshot(&mut self, cx: &mut Context<Self>) {
-        if self.display_sleeping {
+        if !self.live(cx) || !self.is_shown(cx) {
             return;
         }
         let Some(png) = self.surface.as_ref().and_then(ScreenSurface::encode_png) else {
@@ -482,11 +486,10 @@ impl CloudScreen {
         cx.notify();
     }
 
-    pub(super) fn teardown_active_handles(&mut self, cx: &mut Context<Self>) {
-        self.clear_control_reveal(cx);
-        self.release_inputs();
-        self.interactive = false;
+    fn detach_transport(&mut self, cx: &mut Context<Self>) {
+        self.release_control(cx);
         self.command_tx = None;
+        self.capabilities = None;
         self.transport = None;
         self.fallback_note = None;
         self.fps = 0;
@@ -495,20 +498,38 @@ impl CloudScreen {
         if let Some(cancel) = self.stream_cancel.take() {
             cancel.cancel();
         }
+    }
+
+    /// Same target, same display. Hold just the existing texture; no extra
+    /// decoder, thumbnail conversion or input lease during automatic retries.
+    pub(super) fn begin_reconnect(&mut self, cx: &mut Context<Self>) {
+        self.detach_transport(cx);
+        self.phase = StreamPhase::Connecting;
+        cx.notify();
+    }
+
+    /// Terminal failures (including permission denial) must not leave even
+    /// the wall thumbnail behind.
+    fn teardown_active_handles(&mut self, cx: &mut Context<Self>) {
+        self.detach_transport(cx);
         if let Some(old) = self.surface.take() {
-            self.remember_frame(&old, cx);
             old.drop_gpu_resources(cx);
         }
+        self.forget_bound_frame(cx);
     }
 
     pub(super) fn teardown_session(&mut self, cx: &mut Context<Self>) {
         self.generation = self.generation.wrapping_add(1);
         self.session_task = None;
+        self.detach_transport(cx);
+        if let Some(old) = self.surface.take() {
+            self.remember_frame(&old, cx);
+            old.drop_gpu_resources(cx);
+        }
         self.phase = StreamPhase::Idle;
-        self.teardown_active_handles(cx);
     }
 
-    pub(super) fn send_cmd(&self, cmd: ScreenCommand) {
+    pub(super) fn send_cmd(&mut self, cmd: ScreenCommand) {
         if self.personal.is_some() && matches!(cmd, ScreenCommand::Resize { .. }) {
             return;
         }
@@ -522,6 +543,8 @@ impl CloudScreen {
                 cancel.cancel()
             }
             tx.close();
+            self.interactive = false;
+            self.input = Default::default();
         }
     }
 
@@ -543,7 +566,7 @@ impl CloudScreen {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.interactive || !self.shown {
+        if !self.is_interactive(cx) {
             return;
         }
         self.focus.focus(w, cx);
@@ -563,7 +586,7 @@ impl CloudScreen {
     }
 
     pub(super) fn on_mouse_up(&mut self, e: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.interactive || !self.shown {
+        if !self.is_interactive(cx) {
             return;
         }
         // Only a press the desktop saw is released there (not one in the
@@ -588,9 +611,9 @@ impl CloudScreen {
         &mut self,
         e: &MouseMoveEvent,
         _: &mut Window,
-        _: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) {
-        if !self.interactive || !self.shown {
+        if !self.is_interactive(cx) {
             return;
         }
         if let Some((x, y)) = self.pointer_at(e.position)
@@ -612,7 +635,7 @@ impl CloudScreen {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.interactive || !self.shown {
+        if !self.is_interactive(cx) {
             return;
         }
         if let Some((x, y)) = self.pointer_at(e.position) {
@@ -655,10 +678,7 @@ impl CloudScreen {
     }
 
     pub(super) fn on_key_down(&mut self, e: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.interactive || !self.shown {
-            return;
-        }
-        if e.keystroke.modifiers.platform {
+        if !self.is_interactive(cx) || e.keystroke.modifiers.platform {
             return;
         }
         if e.keystroke.key.eq_ignore_ascii_case("escape")
@@ -677,10 +697,7 @@ impl CloudScreen {
     }
 
     pub(super) fn on_key_up(&mut self, e: &KeyUpEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.interactive || !self.shown {
-            return;
-        }
-        if e.keystroke.modifiers.platform {
+        if !self.is_interactive(cx) || e.keystroke.modifiers.platform {
             return;
         }
         for cmd in self.input.key_up(&e.keystroke) {
@@ -693,9 +710,9 @@ impl CloudScreen {
         &mut self,
         e: &ModifiersChangedEvent,
         _: &mut Window,
-        _: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) {
-        if !self.interactive || !self.shown {
+        if !self.is_interactive(cx) {
             return;
         }
         let mut cmds = Vec::new();

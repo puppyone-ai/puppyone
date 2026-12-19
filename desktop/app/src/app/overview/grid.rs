@@ -88,10 +88,24 @@ fn glass_styled(view: GlassView, mini: bool) -> Div {
         GlassView::Last(picture, stamp) => frame
             .bg(theme::screen_surface())
             .child(picture)
-            .child(div().absolute().inset_0().bg(theme::alpha(
-                theme::screen_sleep_glass(),
-                visuals::tints().overview_still,
-            )))
+            // A local timestamp or clock marks a still without tinting its pixels
+            // when it grows into the live monitor.
+            .when(mini, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left(px(spacing.tight))
+                        .bottom(px(spacing.tight))
+                        .p(px(spacing.stroke))
+                        .rounded_full()
+                        .bg(theme::screen_overlay_surface())
+                        .child(
+                            Icon::new("clock")
+                                .with_size(px(visuals::labels().small))
+                                .color(theme::screen_overlay_ink()),
+                        ),
+                )
+            })
             .when(!mini, |d| {
                 d.child(
                     div()
@@ -230,7 +244,9 @@ impl Scene<'_> {
         match glance {
             Glance::Here => GlassView::Here,
             Glance::Live(picture) => GlassView::Picture(picture),
-            _ if connecting => says("ade.overview.glass.connecting", None, false),
+            Glance::Connecting(picture) => {
+                GlassView::Last(picture, tr("ade.overview.glass.connecting").into())
+            }
             Glance::Last(picture, at_ms) => GlassView::Last(
                 picture,
                 tf(
@@ -241,6 +257,7 @@ impl Scene<'_> {
                     )],
                 ),
             ),
+            _ if connecting => says("ade.overview.glass.connecting", None, false),
             Glance::Asleep => says("ade.overview.glass.asleep", None, true),
             Glance::Starting => says("ade.overview.glass.starting", None, false),
             Glance::NoScreen => says(
@@ -258,6 +275,19 @@ impl Scene<'_> {
 
     pub(super) fn mini_glass(&self, m: &Computer, cx: &App) -> Div {
         glass_styled(self.glass_view(m, visuals::corners().control, cx), true)
+    }
+
+    /// Fade the scene and placeholders, not two copies of the same desktop.
+    /// CPU images and native video surfaces then hand off at full brightness.
+    pub(super) fn transition_glass(&self, m: &Computer, mini: bool, fade: f32, cx: &App) -> Div {
+        let radius = if mini {
+            visuals::corners().control
+        } else {
+            visuals::corners().dialog
+        };
+        let view = self.glass_view(m, radius, cx);
+        let placeholder = !matches!(view, GlassView::Picture(_) | GlassView::Last(..));
+        glass_styled(view, mini).when(placeholder, |d| d.opacity(fade))
     }
 
     fn open_card(

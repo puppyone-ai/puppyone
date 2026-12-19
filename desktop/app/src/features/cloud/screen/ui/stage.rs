@@ -160,11 +160,11 @@ impl CloudScreen {
         let local_starting = matches!(local_screen, Some(computer_mode::Screen::Starting));
         let failed =
             !stream_off && !machine_asleep && !local_starting && self.phase == StreamPhase::Failed;
-        let has_live_picture =
-            !stream_off && !machine_asleep && !local_starting && !failed && self.surface.is_some();
-
+        // A reconnect may paint the last authorized frame, but it never makes
+        // the screen interactive. Only a new decoded frame can do that.
+        let picture = self.display_surface(cx);
         let off_glass =
-            stream_off || machine_asleep || (self.display_sleeping && !has_live_picture);
+            stream_off || machine_asleep || (self.display_sleeping && picture.is_none());
         let mut live_viewport = div()
             .id("cloud-screen-live")
             .debug_selector(|| "cloud-screen-live".into())
@@ -180,47 +180,52 @@ impl CloudScreen {
                 theme::screen_surface()
             });
 
-        if has_live_picture
-            && let Some(surface) = self.surface.as_ref()
+        if !stream_off
+            && !machine_asleep
+            && !local_starting
+            && !failed
+            && let Some(surface) = picture
             && let (fw, fh) = surface.dims()
             && let Some(shot) = pose.picture(fw, fh)
         {
-            live_viewport =
-                live_viewport
-                    .child(surface.paint(rect, shot, radius).absolute().inset_0())
-                    .when(shutter_alpha > 0.005, |d| {
-                        d.child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .bg(theme::alpha(rgba(visuals::screen().flash), shutter_alpha)),
-                        )
-                    })
-                    .when(veil_alpha > 0.005, |d| {
-                        d.child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .bg(theme::alpha(rgba(visuals::screen().curtain), veil_alpha)),
-                        )
-                    })
-                    .when(scanline_alpha > 0.005, |d| {
-                        d.child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(div().w_full().h(px(2.)).bg(theme::alpha(
+            live_viewport = live_viewport
+                .child(surface.paint(rect, shot, radius).absolute().inset_0())
+                .when(shutter_alpha > 0.005, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .bg(theme::alpha(rgba(visuals::screen().flash), shutter_alpha)),
+                    )
+                })
+                .when(veil_alpha > 0.005, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .bg(theme::alpha(rgba(visuals::screen().curtain), veil_alpha)),
+                    )
+                })
+                .when(scanline_alpha > 0.005, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                div().w_full().h(px(2.)).bg(theme::alpha(
                                     rgba(visuals::screen().flash),
                                     scanline_alpha,
-                                ))),
-                        )
-                    })
-                    .when(on_stage && !self.display_sleeping, |d| {
-                        d.children(self.stage_controls(entity, rect, shot, cx))
-                    });
+                                )),
+                            ),
+                    )
+                })
+                .when(
+                    (on_stage || self.phase == StreamPhase::Connecting) && !self.display_sleeping,
+                    |d| d.children(self.stage_controls(entity, rect, shot)),
+                );
         } else if stream_off {
             let enable = entity.clone();
             let saving = self.saving;
@@ -528,13 +533,7 @@ impl CloudScreen {
 
     /// The picture itself is the control target, not the surrounding bezel or
     /// any letterboxing. Release stays in the toolbar and on Escape.
-    fn stage_controls(
-        &self,
-        entity: &Entity<Self>,
-        rect: Rect,
-        shot: Rect,
-        cx: &App,
-    ) -> Option<AnyElement> {
+    fn stage_controls(&self, entity: &Entity<Self>, rect: Rect, shot: Rect) -> Option<AnyElement> {
         let ty = theme::ty().ui;
         if self.phase != StreamPhase::Connected {
             return Some(
@@ -546,6 +545,7 @@ impl CloudScreen {
                     .justify_center()
                     .child(
                         pill()
+                            .debug_selector(|| "cloud-screen-reconnecting".into())
                             .h(px(30.))
                             .px(px(visuals::spacing().section))
                             .text_size(px(ty.meta))
@@ -555,6 +555,11 @@ impl CloudScreen {
             );
         }
 
+        if self.interactive || !self.can_control() {
+            return None;
+        }
+        // Keep viewing and control on the very same unmodified video surface.
+        // The transparent hit target consumes the first click locally.
         let picture = div()
             .absolute()
             .left(px(shot.x - rect.x))
@@ -562,12 +567,6 @@ impl CloudScreen {
             .w(px(shot.w))
             .h(px(shot.h))
             .overflow_hidden();
-        if let Some(reveal) = self.control_reveal.as_ref().and_then(|r| r.element(cx)) {
-            return Some(picture.child(reveal).into_any_element());
-        }
-        if self.interactive || !self.can_control() {
-            return None;
-        }
 
         let take = entity.clone();
         let generation = self.generation;
@@ -583,7 +582,6 @@ impl CloudScreen {
             .flex()
             .items_center()
             .justify_center()
-            .bg(theme::screen_veil())
             .cursor(theme::clickable_cursor())
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(move |event, window, cx| {
@@ -591,30 +589,22 @@ impl CloudScreen {
                 if matches!(event, ClickEvent::Mouse(e) if e.down.button != MouseButton::Left) {
                     return;
                 }
-                let origin = if matches!(event, ClickEvent::Keyboard(_)) {
-                    (0.5, 0.5)
-                } else {
-                    let at = event.position();
-                    (
-                        ((f32::from(at.x) - shot.x) / shot.w).clamp(0., 1.),
-                        ((f32::from(at.y) - shot.y) / shot.h).clamp(0., 1.),
-                    )
-                };
                 take.update(cx, |s, cx| {
                     if s.generation == generation {
-                        s.take_control_at(origin, window, cx);
+                        s.take_control(window, cx);
                     }
                 });
             })
             .child(
-                div()
+                pill()
                     .debug_selector(|| "cloud-screen-control-hint".into())
                     .min_w_0()
-                    .px(px(visuals::spacing().panel))
-                    .text_center()
+                    .px(px(visuals::spacing().section))
+                    .py(px(visuals::spacing().inline))
                     .text_size(px(ty.meta))
-                    .text_color(theme::screen_overlay_ink())
-                    .child(hint),
+                    .opacity(0.)
+                    .group_hover("cloud-screen-live", |d| d.opacity(1.))
+                    .child(div().truncate().child(hint)),
             );
         Some(
             picture

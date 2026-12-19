@@ -559,6 +559,11 @@ impl SandboxTarget {
             .map(ConnectedScreen::Vnc)
             .map_err(map_connect_error)
     }
+
+    /// Account generation owning this screen, including after a window signs out.
+    pub fn binding(&self) -> &Binding {
+        &self.binding
+    }
 }
 
 fn parse_ice_servers(value: &Value) -> Vec<IceServerSpec> {

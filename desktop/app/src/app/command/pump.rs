@@ -492,19 +492,34 @@ impl Shell {
         self.sidebar
             .update(cx, |s, cx| s.set_window_context(home, sidebar_hosted, cx));
         let popover = self.chrome.read(cx).popover;
+        let drawer_project = self.sidebar.read(cx).hosted_project(cx);
         let sandbox = (!home && !self.file_mode())
             .then(|| self.files(cx).workspace.as_ref()?.sandbox_target())
-            .flatten();
+            .flatten()
+            .filter(|t| !self.is_agent_view(cx) || drawer_project == Some(t.project_id()));
         // Computer Mode: a local workspace may be one of this computer's
         // computers, whose screen the window shows.
-        let local = (!home && !self.file_mode() && sandbox.is_none() && view.device.is_none())
-            .then(|| view.root.clone())
-            .flatten();
+        let local = (!home
+            && !self.file_mode()
+            && drawer_project.is_none()
+            && sandbox.is_none()
+            && view.device.is_none())
+        .then(|| view.root.clone())
+        .flatten();
         let in_overview = self.agent.overview.open();
+        // A Home monitor can arrive before its file workspace. Until the
+        // matching descriptor arrives, don't swap it for a cold/previous one.
+        let screen = self.cloud.read(cx).screen.read(cx);
+        let keep_monitor = self.is_agent_view(cx)
+            && self.sidebar.read(cx).viewing_screen(cx)
+            && screen.is_shown(cx)
+            && sandbox.is_none()
+            && drawer_project.is_some()
+            && screen.bound_machine().as_ref() == Some(self.active_context(cx).machine());
         self.cloud.update(cx, |c, cx| {
             c.set_session(view, cx);
             c.set_popover(popover, cx);
-            if !in_overview {
+            if !in_overview && !keep_monitor {
                 c.set_screen_target(sandbox, cx);
                 c.set_screen_local(local, cx);
             }

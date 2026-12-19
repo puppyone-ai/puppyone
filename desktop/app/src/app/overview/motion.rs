@@ -39,7 +39,7 @@ impl Overview {
                     b.size.width.into(),
                     b.size.height.into(),
                 );
-                let rect = monitor.map_or(rect, |m| m.read(cx).monitor_bezel(rect));
+                let rect = monitor.map_or(rect, |m| m.read(cx).monitor_picture(rect));
                 tiles.borrow_mut().insert(machine, rect);
             },
             |_, _, _, _| {},
@@ -72,10 +72,11 @@ impl Scene<'_> {
         let from = motion.from.clone();
         let front = motion.front.clone();
         let tiles = self.agent.overview.tiles.clone();
+        let fade = ((1. - progress) * 4.).min(1.);
         let mut pictures: Vec<_> = computers
             .iter()
             .filter(|m| from.contains_key(&m.machine))
-            .map(|m| (m.machine.clone(), self.mini_glass(m, cx)))
+            .map(|m| (m.machine.clone(), self.transition_glass(m, true, fade, cx)))
             .collect();
         pictures.sort_by_key(|(machine, _)| *machine == front);
         let t = cx.palette();
@@ -90,8 +91,7 @@ impl Scene<'_> {
                     .relative()
                     .overflow_hidden()
                     .occlude()
-                    .bg(bg)
-                    .opacity(((1. - progress) * 4.).min(1.));
+                    .bg(theme::alpha(bg, fade));
                 for (machine, glass) in pictures {
                     let Some(dst) = positions.get_mut(&machine) else {
                         continue;
@@ -203,8 +203,12 @@ impl Scene<'_> {
             interpolate(tile, target, progress)
         };
         let flight = self.agent.overview.flight.as_ref()?;
-        let glass = self.computer_glass(&flight.computer, cx);
-        let fade = ((1. - progress) * 5.).min(1.);
+        let fade = if returning {
+            1.
+        } else {
+            ((1. - progress) * 5.).min(1.)
+        };
+        let glass = self.transition_glass(&flight.computer, false, fade, cx);
         let mut backdrop = frame.layout.editor;
         backdrop.w = (frame.w - backdrop.x).max(0.);
         Some(
@@ -222,8 +226,7 @@ impl Scene<'_> {
                 .child(
                     at(rect)
                         .debug_selector(|| "ade-overview-flight".into())
-                        .child(glass)
-                        .when(!returning, |d| d.opacity(fade)),
+                        .child(glass),
                 )
                 .into_any_element(),
         )

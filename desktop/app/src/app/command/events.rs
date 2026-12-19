@@ -1434,6 +1434,25 @@ impl Shell {
         }
         self.receive(window, cx);
     }
+    /// A chat or folder change ends the input lease, not the visible ADE
+    /// monitor on the same computer. Home owns a separate screen selection.
+    fn prepare_workspace_screen(&mut self, machine: &sessions::Machine, cx: &mut Context<Self>) {
+        if self.agent.overview.open() {
+            return;
+        }
+        let keep = self.is_agent_view(cx)
+            && self.sidebar.read(cx).viewing_screen(cx)
+            && self.cloud.read(cx).screen.read(cx).bound_machine().as_ref() == Some(machine);
+        self.cloud.update(cx, |c, cx| {
+            if keep {
+                c.release_screen_control(cx);
+                c.set_screen_expanded(false, cx);
+            } else {
+                c.close_screen(cx);
+            }
+        });
+    }
+
     /// What the Agent-view session store tells the window.
     pub(in crate::app) fn sessions_event(
         &mut self,
@@ -1472,7 +1491,10 @@ impl Shell {
                     != Some(*generation);
                 self.set_popover(None, cx);
                 if !in_overview {
-                    self.cloud.update(cx, |c, cx| c.close_screen(cx));
+                    self.prepare_workspace_screen(
+                        &self.agent.sessions.read(cx).active_machine(),
+                        cx,
+                    );
                 }
                 match target {
                     Some(WorkspaceTarget::Local(folder)) => {
@@ -1701,9 +1723,7 @@ impl Shell {
         }
         self.set_popover(None, cx);
         let keep_screen = self.sidebar.read(cx).viewing_screen(cx);
-        if !keep_screen {
-            self.cloud.update(cx, |c, cx| c.close_screen(cx));
-        }
+        self.prepare_workspace_screen(&sessions::Machine::remote(device), cx);
         self.browse_workspace(
             super::super::active_context::WorkspaceTarget::Remote {
                 device_id: device.to_owned(),
@@ -1845,7 +1865,7 @@ impl Shell {
                     return;
                 }
                 self.set_popover(None, cx);
-                self.cloud.update(cx, |c, cx| c.close_screen(cx));
+                self.prepare_workspace_screen(machine, cx);
                 let sessions = self.agent.sessions.clone();
                 if !machine.is_remote()
                     && (sessions.read(cx).active_machine() != *machine
@@ -1932,7 +1952,7 @@ impl Shell {
                     return;
                 }
                 self.set_popover(None, cx);
-                self.cloud.update(cx, |c, cx| c.close_screen(cx));
+                self.prepare_workspace_screen(&sessions::Machine::cloud(project_id), cx);
                 let chat_ready = self.is_agent_view(cx)
                     && self
                         .agent
@@ -2325,7 +2345,7 @@ impl Shell {
                     return;
                 }
                 self.set_popover(None, cx);
-                self.cloud.update(cx, |c, cx| c.close_screen(cx));
+                self.prepare_workspace_screen(&sessions::Machine::cloud(project_id), cx);
                 self.wake_cloud_compute(project_id.clone(), WakeReason::NewChat, window, cx);
                 cx.notify();
             }
@@ -2574,7 +2594,7 @@ impl Shell {
             return self.open_cloud(project, cx);
         }
         self.set_popover(None, cx);
-        self.cloud.update(cx, |c, cx| c.close_screen(cx));
+        self.prepare_workspace_screen(&sessions::Machine::cloud(&project), cx);
         self.session.project.update(cx, |p, cx| {
             p.home = false;
             p.record.restoring_open = false;
@@ -2630,9 +2650,7 @@ impl Shell {
     fn show_remote_machine(&mut self, device: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.set_popover(None, cx);
         let keep_screen = self.sidebar.read(cx).viewing_screen(cx);
-        if !keep_screen {
-            self.cloud.update(cx, |c, cx| c.close_screen(cx));
-        }
+        self.prepare_workspace_screen(&sessions::Machine::remote(device), cx);
         self.agent
             .sessions
             .update(cx, |s, cx| s.browse_remote_machine(device, cx));
