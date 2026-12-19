@@ -356,6 +356,7 @@ impl Shell {
 
     /// Resolves the live `MachineScreen` stage rectangle for this frame across
     /// IDE View, ADE single-computer drawer, and ADE Home's zoomed computer panel.
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::app) fn active_screen_stage(
         &self,
         is_agent: bool,

@@ -592,9 +592,8 @@ impl MachineScreen {
     }
 
     pub(crate) fn request_screen_access(&mut self, cx: &mut Context<Self>) {
-        self.billing_requested = self.local.is_none()
-            && !self.this_display_active()
-            && (self.has_target() || self.is_connecting_cloud(cx));
+        self.billing_requested =
+            self.local.is_none() && (self.has_target() || self.is_connecting_cloud(cx));
         self.check_requested_billing(cx);
     }
 

@@ -266,6 +266,7 @@ impl<'a> AdeChrome<'a> {
     /// Headerless ADE main pane wrapper: when `owns_top_bar` is true (`AgentBench`
     /// renders its own Row-1 pane bar), `content` runs straight from `y = 0`;
     /// otherwise `content` sits below [`Self::main_bar`].
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::app) fn main_pane(
         self,
         leading: bool,

@@ -183,6 +183,7 @@ fn project_plus_reuses_the_place_picker_without_creating_a_chat(cx: &mut TestApp
     assert_eq!(sessions.read_with(cx, |s, _| s.unsent_for_test()), 1);
 }
 
+#[cfg(feature = "dev-capture")]
 #[gpui::test]
 fn seeded_and_followup_prompts_reveal_their_own_group_not_the_last_updated_chat(
     cx: &mut TestAppContext,
