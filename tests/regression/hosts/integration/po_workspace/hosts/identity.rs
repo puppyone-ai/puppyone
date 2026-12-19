@@ -4,6 +4,47 @@ use russh::keys::signature::Verifier as _;
 const ACCOUNT: &str = "1e8a6c52-2222-4b3a-9c3f-6b5a4c3d2e1f";
 const DEVICE: &str = "0d9b7f61-1111-4c2a-8b2e-7a6b5c4d3e2f";
 
+#[test]
+fn a_client_can_sign_for_a_remote_host_without_a_host_profile() {
+    let temp = tempfile::tempdir().unwrap();
+    let identity = DeviceIdentity::new(
+        temp.path().join("client-access/identity.json"),
+        Box::new(MemoryKeys::default()),
+        "https://example.test/api/v1",
+    );
+    let mut first = None;
+    assert!(identity.register_client(ACCOUNT, "Phone", "ios", |body| {
+        first = Some(body);
+        Err("lost reply".into())
+    }).is_err());
+    let first = first.unwrap();
+    let owner = identity.register_client(ACCOUNT, "Phone", "ios", |body| {
+        assert_eq!(body["platform"], "ios");
+        assert_eq!(first["public_key"], body["public_key"]);
+        assert!(body.get("identity").is_none());
+        Ok(DEVICE.into())
+    }).unwrap();
+    let public = first["public_key"].as_str().unwrap();
+    let verifying = russh::keys::ssh_key::public::Ed25519PublicKey(
+        STANDARD.decode(public).unwrap().try_into().unwrap());
+    let verify = |text: &str, raw: &str| {
+        let sig = russh::keys::ssh_key::Signature::new(russh::keys::ssh_key::Algorithm::Ed25519,
+            STANDARD.decode(raw).unwrap()).unwrap();
+        verifying.verify(text.as_bytes(), &sig).is_ok()
+    };
+    let timestamp = first["timestamp"].as_u64().unwrap();
+    assert!(verify(&format!("puppyone-client-v1\n{ACCOUNT}\n{public}\nios\n{timestamp}\nPhone"),
+        first["signature"].as_str().unwrap()));
+    let headers = identity.client_proof_headers(&owner, "screen", OTHER).unwrap();
+    assert_eq!(headers[0].1, format!("client:{DEVICE}"));
+    let time = headers[1].1.parse().unwrap();
+    assert!(verify(&caller_request_payload(ACCOUNT, &headers[0].1, "screen", OTHER, time), &headers[2].1));
+    assert!(!verify(&caller_request_payload(ACCOUNT, DEVICE, "screen", OTHER, time), &headers[2].1));
+    assert!(!temp.path().join("host-service").exists());
+    assert!(identity.forget(&owner));
+    assert!(identity.register_client(ACCOUNT, "Phone", "ios", |_| panic!("silent rejoin")).is_err());
+}
+
 /// One key per account here: a lost reply registers the same key again,
 /// the key signs as the Cloud checks, and revocation forgets it.
 #[test]

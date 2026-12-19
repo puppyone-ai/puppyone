@@ -543,7 +543,7 @@ RUST_FILE_HINTS = (
     ".endpoint(",
     "RemoteChatRecords",
     ".deployment",
-    ".api()",
+    ".api(",
     "person",
     "/api/v1/",
     "Self::base(",
@@ -604,6 +604,11 @@ def extract_from_rust_file(file_path: Path, rel_path: str) -> list[CallSite]:
 
     for fn_name, _params, body_offset, body in _extract_functions(clean):
         local_vars = _parse_local_bindings(body, helpers)
+
+        # The Host publishes via the person bridge, not the Client's ApiRequest.
+        for m in re.finditer(r'\bself\.api\(\s*"([A-Z]+)"\s*,\s*"(/hosts/[^"\n]+)"', body):
+            if m.group(1) in HTTP_METHODS:
+                add(m.group(1), m.group(2), body_offset + m.start())
 
         # Pattern 1: ApiRequest { ... } (supports Rust field shorthand like `path,`)
         for m in re.finditer(r"\bApiRequest\s*\{", body):

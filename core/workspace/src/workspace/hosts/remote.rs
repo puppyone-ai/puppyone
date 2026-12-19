@@ -419,10 +419,12 @@ impl Cloud for BrokerCloud {
         self.broker
             .request_scoped(&self.binding, &request, &self.cancel)
             .map_err(|e| {
-                if super::status_client::removal_code(&e) == Some("session_revoked") {
+                let mut failure = auth_failure(&e);
+                if let Some(code) = super::status_client::removal_code(&e) {
                     super::status_client::note_caller_refusal(&self.binding, &e);
+                    failure.code = code.into();
                 }
-                auth_failure(&e)
+                failure
             })
     }
     fn certificate(&self, device: &str, public_key: &str) -> Result<Value, HostError> {

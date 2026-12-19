@@ -221,7 +221,7 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
             let spaces = core.spaces()
             let snapshot = core.machineSnapshot()
             personal.apply(snapshot)
-            (sink as? MachineDirectorySink)?.didReadMachines(loaded: snapshot.personalLoaded, failed: snapshot.personalFailed)
+            (sink as? MachineDirectorySink)?.didReadMachines(loaded: snapshot.personalLoaded, issue: snapshot.personalIssue)
             let next = snapshot.cloud.map(Computer.init)
             computerNames = Dictionary(uniqueKeysWithValues: next.map { ($0.id, $0.name) })
             let newlyAdded = next.filter { !knownComputerIds.contains($0.id) }

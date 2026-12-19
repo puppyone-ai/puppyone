@@ -2,6 +2,7 @@
 //! owner's Host, with the same device/folder binding and grants as desktop.
 use std::sync::{Arc, Weak};
 
+use po_client::features::machine_directory::DirectoryFailure;
 use po_client::features::session_ports::remote_host::LazyRemoteAgentSessionPort;
 use po_contracts::agent::contract::session_port::AgentSessionPort;
 use po_workspace::cloud::auth::model::Binding;
@@ -66,8 +67,8 @@ pub(crate) async fn catalog(shared: Arc<Shared>) -> Result<Vec<PersonalComputerI
             let result = crate::runtime::get()
                 .spawn(async move { pool.catalog().await })
                 .await
-                .ok()
-                .and_then(Result::ok);
+                .map_err(|_| DirectoryFailure::Unavailable)
+                .and_then(|r| r.map_err(|e| DirectoryFailure::from_catalog(&e.code, e.status)));
             let again = {
                 let mut state = shared.places.lock().unwrap();
                 if shared.broker.signed_in_binding().as_ref() != Some(&account) {
@@ -85,7 +86,7 @@ pub(crate) async fn catalog(shared: Arc<Shared>) -> Result<Vec<PersonalComputerI
         }
     }
     let state = shared.places.lock().unwrap();
-    if state.peers.failed {
+    if state.peers.failure.is_some() {
         return Err(unavailable());
     }
     Ok(project(&shared, &account, &hosts, &state))
@@ -99,10 +100,28 @@ pub(crate) fn refresh(shared: &Arc<Shared>) {
 }
 
 #[derive(uniffi::Record)]
+pub struct PersonalIssue {
+    pub message: String,
+    pub retryable: bool,
+}
+
+impl From<DirectoryFailure> for PersonalIssue {
+    fn from(issue: DirectoryFailure) -> Self {
+        let message = match issue {
+            DirectoryFailure::SessionRevoked => "Computer access for this sign-in was revoked. Sign out and sign in again.",
+            DirectoryFailure::DeviceRevoked => "This device's computer access was revoked. Review access in Settings.",
+            DirectoryFailure::Denied => "Computer access was denied. Check your account in Settings.",
+            DirectoryFailure::Unavailable => "Couldn’t refresh personal computers. Retry",
+        };
+        Self { message: message.into(), retryable: issue == DirectoryFailure::Unavailable }
+    }
+}
+
+#[derive(uniffi::Record)]
 pub struct MachineSnapshot {
     pub cloud: Vec<crate::ComputerInfo>,
     pub personal: Vec<PersonalComputerInfo>,
-    pub personal_failed: bool,
+    pub personal_issue: Option<PersonalIssue>,
     pub personal_loaded: bool,
 }
 
@@ -117,7 +136,7 @@ pub(crate) fn snapshot(shared: &Arc<Shared>) -> MachineSnapshot {
     MachineSnapshot {
         cloud: state.computers.clone(),
         personal,
-        personal_failed: state.peers.failed,
+        personal_issue: state.peers.failure.map(Into::into),
         personal_loaded: state.peers.loaded,
     }
 }
@@ -131,7 +150,7 @@ fn project(
     state
         .peers
         .peers()
-        .map(|view| computer(shared, account, hosts, view, state.peers.failed))
+        .map(|view| computer(shared, account, hosts, view, state.peers.failure.is_some()))
         .collect()
 }
 

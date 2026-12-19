@@ -12,6 +12,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import uniffi.po_mobile.LoadState
 import uniffi.po_mobile.Mobile
 import uniffi.po_mobile.MobileAgents
+import uniffi.po_mobile.PersonalIssue
 import uniffi.po_mobile.SpaceInfo
 import uniffi.po_mobile.debugDemoAgents
 import android.annotation.SuppressLint
@@ -85,7 +86,7 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
     /** The sign-in page to show while the core waits for its callback. */
     var signInUrl by mutableStateOf<String?>(null)
     val personal = PersonalDirectory()
-    var personalFailed by mutableStateOf(false)
+    var personalIssue by mutableStateOf<PersonalIssue?>(null)
     val loadingSessions = mutableStateMapOf<String, Boolean>()
     var loadState by mutableStateOf<LoadState>(LoadState.Idle)
     val spaces = mutableStateListOf<SpaceInfo>()
@@ -193,7 +194,7 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
                 spaces.clear(); spaces.addAll(core.spaces())
                 val known = computers.map { it.id }.toSet()
                 val snapshot = core.machineSnapshot()
-                personalFailed = snapshot.personalFailed
+                personalIssue = snapshot.personalIssue
                 val next = snapshot.cloud.map { Computer.of(it) } + personal.apply(snapshot.personal)
                 for (old in computers.filter { it.personal }) {
                     val c = next.firstOrNull { it.id == old.id }
@@ -242,7 +243,7 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
         userName = ""; userEmail = ""
         tookOver.clear(); screenExpanded = false; computerTab.clear(); terminal.clear()
         open.values.forEach { it.leave() }; open.clear()
-        personal.apply(emptyList()); personalFailed = false
+        personal.apply(emptyList()); personalIssue = null
         loadingSessions.clear()
         stack.clear(); computers.clear(); chats.clear(); spaces.clear(); filesState.clear()
         screens.values.forEach { it.close() }; screens.clear()

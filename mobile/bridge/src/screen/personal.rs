@@ -113,6 +113,8 @@ pub(super) fn connection_failure(error: ScreenFailure) -> ScreenState {
         NoDesktop => return ScreenState::NoDesktop { pending: false },
         Caller(e) | Signaling(e) if removal_code(&e).is_some() =>
             "Access from this device was revoked. Sign in again.",
+        Caller(Error::Http(404 | 405 | 422) | Error::Response(404 | 405 | 422, ..)) =>
+            "The server does not support this client registration. Check the server version.",
         Caller(Error::SecureStorage) =>
             "Could not verify this device's local identity. Unlock it and retry.",
         Caller(Error::Expired | Error::InvalidCredentials | Error::SessionChanged)

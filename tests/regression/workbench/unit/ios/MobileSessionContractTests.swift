@@ -115,7 +115,7 @@ struct MobileSessionContractTests {
         let personal = PersonalDirectory()
         let device = PersonalComputerInfo(id: "device:1", name: "Work", online: true, paused: false,
                                           platform: "windows", lastSeenAt: nil, folders: [])
-        personal.apply(MachineSnapshot(cloud: [], personal: [device], personalFailed: false, personalLoaded: true))
+        personal.apply(MachineSnapshot(cloud: [], personal: [device], personalIssue: nil, personalLoaded: true))
         let c = try #require(personal.computers.first)
         #expect(c.noPaths)
         #expect(c.status == .online)

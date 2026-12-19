@@ -329,6 +329,33 @@ impl DeviceIdentity {
         self.register_named(account, explicit, None, None, |key, _| register(key))
     }
 
+    /// Only used with the Client's own file. Reuse atomic key storage, not the
+    /// Host profile, registration, continuity key or device publication API.
+    pub(super) fn register_client(
+        &self,
+        account: &str,
+        name: &str,
+        platform: &str,
+        register: impl FnOnce(serde_json::Value) -> Result<String, String>,
+    ) -> Result<Owner, String> {
+        self.register_for(account, false, |public| {
+            // register_for persists the pending key before this callback and holds the writer lock.
+            let pending = self.load()?.into_iter().find(|r| {
+                r.deployment == self.deployment && r.account_id == account && r.public_key == public
+                    && r.device_id.is_none() && !r.removed
+            }).ok_or("Missing pending client credential.")?;
+            let key = self.read_key(&pending.key_item, public)?;
+            let timestamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_err(|_| "Check this device's clock.")?.as_secs();
+            let message = format!("puppyone-client-v1\n{account}\n{public}\n{platform}\n{timestamp}\n{name}");
+            register(serde_json::json!({
+                "public_key": public, "name": name, "platform": platform,
+                "timestamp": timestamp, "signature": Self::signature(&key, &message)?,
+            }))
+        })
+    }
+
     pub(super) fn register_named(
         &self,
         account: &str,
@@ -737,26 +764,33 @@ impl DeviceIdentity {
         scope: &str,
         target: &str,
     ) -> Result<Vec<(String, String)>, String> {
+        self.proof_headers(owner, &owner.device_id, scope, target)
+    }
+
+    pub(super) fn client_proof_headers(
+        &self, owner: &Owner, scope: &str, target: &str,
+    ) -> Result<Vec<(String, String)>, String> {
+        self.proof_headers(owner, &format!("{CLIENT_PREFIX}{}", owner.device_id), scope, target)
+    }
+
+    fn proof_headers(
+        &self, owner: &Owner, address: &str, scope: &str, target: &str,
+    ) -> Result<Vec<(String, String)>, String> {
         let timestamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
-        let payload = caller_request_payload(
-            &owner.account_id,
-            &owner.device_id,
-            scope,
-            target,
-            timestamp,
-        );
+        let payload = caller_request_payload(&owner.account_id, address, scope, target, timestamp);
         let signature = self.sign(owner, &payload)?;
         Ok(vec![
-            (CALLER_DEVICE_HEADER.to_owned(), owner.device_id.clone()),
+            (CALLER_DEVICE_HEADER.to_owned(), address.to_owned()),
             (CALLER_TIMESTAMP_HEADER.to_owned(), timestamp.to_string()),
             (CALLER_SIGNATURE_HEADER.to_owned(), signature),
         ])
     }
 }
 
+pub(super) const CLIENT_PREFIX: &str = "client:";
 pub const CALLER_DEVICE_HEADER: &str = "X-PuppyOne-Device-Id";
 pub const CALLER_TIMESTAMP_HEADER: &str = "X-PuppyOne-Device-Timestamp";
 pub const CALLER_SIGNATURE_HEADER: &str = "X-PuppyOne-Device-Signature";

@@ -20,10 +20,15 @@ struct HomeView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         Greeting()
-                        if store.directory.personalFailed {
-                            Button("Couldn’t refresh personal computers. Retry") { store.refreshPersonal() }
-                                .font(PO.note).foregroundStyle(PO.muted).padding(.horizontal, 24).frame(minHeight: 44)
-                                .accessibilityIdentifier("retry-computers")
+                        if let issue = store.directory.personalIssue {
+                            Button(issue.message) {
+                                if issue.retryable { store.refreshPersonal() }
+                                else { store.navigator.path.append(.settings) }
+                            }
+                            .multilineTextAlignment(.leading)
+                            .font(PO.note).foregroundStyle(PO.muted).padding(.horizontal, 24).frame(minHeight: 44)
+                            .accessibilityHint(issue.retryable ? "Retry" : "Open Settings")
+                            .accessibilityIdentifier(issue.retryable ? "retry-computers" : "computer-access-settings")
                         }
                         if store.directory.computers.isEmpty && !store.loadingFirstComputers {
                             EmptyHome()

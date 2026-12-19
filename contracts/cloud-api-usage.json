@@ -243,10 +243,31 @@
       ]
     },
     {
+      "method": "GET",
+      "path": "/api/v1/hosts/clients",
+      "sources": [
+        "core/workspace/src/workspace/hosts/clients.rs:58"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/hosts/clients",
+      "sources": [
+        "core/workspace/src/workspace/hosts/status_client.rs:174"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/hosts/clients/{param}",
+      "sources": [
+        "core/workspace/src/workspace/hosts/clients.rs:82"
+      ]
+    },
+    {
       "method": "POST",
       "path": "/api/v1/hosts/devices",
       "sources": [
-        "core/workspace/src/workspace/hosts/status_client.rs:167"
+        "core/workspace/src/workspace/hosts/service.rs:66"
       ]
     },
     {
@@ -373,35 +394,35 @@
       "method": "PUT",
       "path": "/api/v1/hosts/devices/{param}/sessions/snapshot",
       "sources": [
-        "core/workspace/src/workspace/hosts/status_client.rs:333"
+        "core/workspace/src/workspace/hosts/status_client.rs:330"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/sessions/status",
       "sources": [
-        "core/workspace/src/workspace/hosts/status_client.rs:308"
+        "core/workspace/src/workspace/hosts/status_client.rs:305"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/ssh-certificate",
       "sources": [
-        "core/workspace/src/workspace/hosts/remote.rs:440"
+        "core/workspace/src/workspace/hosts/remote.rs:442"
       ]
     },
     {
       "method": "DELETE",
       "path": "/api/v1/hosts/devices/{param}/window/heartbeat",
       "sources": [
-        "core/workspace/src/workspace/hosts/status_client.rs:382"
+        "core/workspace/src/workspace/hosts/status_client.rs:379"
       ]
     },
     {
       "method": "PUT",
       "path": "/api/v1/hosts/devices/{param}/window/heartbeat",
       "sources": [
-        "core/workspace/src/workspace/hosts/status_client.rs:360"
+        "core/workspace/src/workspace/hosts/status_client.rs:357"
       ]
     },
     {
@@ -415,14 +436,14 @@
       "method": "GET",
       "path": "/api/v1/hosts/statuses",
       "sources": [
-        "core/workspace/src/workspace/hosts/status_client.rs:399"
+        "core/workspace/src/workspace/hosts/status_client.rs:396"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/hosts/statuses/stream",
       "sources": [
-        "core/workspace/src/workspace/hosts/status_client.rs:539"
+        "core/workspace/src/workspace/hosts/status_client.rs:536"
       ]
     },
     {
@@ -810,7 +831,7 @@
     {
       "path": "/api/v1/hosts/folders/{param}/tunnel",
       "sources": [
-        "core/workspace/src/workspace/hosts/remote.rs:766"
+        "core/workspace/src/workspace/hosts/remote.rs:768"
       ]
     },
     {
