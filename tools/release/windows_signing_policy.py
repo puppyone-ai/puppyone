@@ -157,12 +157,17 @@ def inspect_stable_release_workflow(workflow_text: str) -> list[str]:
         if '${{ inputs.confirm_unsigned_windows_no_auto_update }}' not in resolve_job:
             errors.append('`resolve` job must pass `${{ inputs.confirm_unsigned_windows_no_auto_update }}` to the signing policy gate')
 
-    for job_name in ('build-macos', 'build-windows'):
+    for job_name in ('mac-app', 'mac-sdk', 'win-app', 'win-sdk', 'build-macos', 'build-windows'):
         job = _extract_job_block(workflow_text, job_name)
         if job is None:
             errors.append(f'missing `{job_name}` job in desktop-stable-release.yml')
-        elif 'needs: resolve' not in job:
+            continue
+        required = {'build-macos': '[resolve, mac-app, mac-sdk]',
+                    'build-windows': '[resolve, win-app, win-sdk]'}.get(job_name, 'resolve')
+        if not re.search(r'^    needs: ' + re.escape(required) + r'$', job, re.MULTILINE):
             errors.append(f'`{job_name}` must depend on `resolve` so unsigned confirmation blocks before building')
+        if job_name == 'build-windows' and "needs.resolve.result == 'success'" not in job:
+            errors.append('Windows signing requires explicit success of the policy gate')
 
     return errors
 

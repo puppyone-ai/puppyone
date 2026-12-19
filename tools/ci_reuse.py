@@ -80,6 +80,7 @@ def prepare(folder, expected, hashes, dest, *, promotion=None):
                      'unverified source')
     if promotion:
         base, tree = promotion
+        sections.validate_matrix(receipt.get('platformMatrix'))
         sections.require(full and receipt.get('promotionBase') == base and receipt.get('sourceTree') == tree,
                          'candidate does not cover this release diff')
         for key in ('sectionRuns', 'sectionCommits', 'checks'):
@@ -92,6 +93,8 @@ def prepare(folder, expected, hashes, dest, *, promotion=None):
     sections.validate_workspace(workspace)
     (dest / 'gpui-verification').mkdir(parents=True)
     (dest / 'workspace-tests').mkdir()
+    if promotion:
+        sections.write(dest / 'gpui-verification/prior-matrix.json', receipt['platformMatrix'])
     for name, part in parts.items():
         sections.write(dest / 'gpui-verification' / f'{name}-section.json', part)
     sections.write(dest / 'workspace-tests/result.json', workspace)

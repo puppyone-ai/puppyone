@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import ci_plan
 import ci_sections as ci
 import ci_reuse
 import ci_stable
@@ -163,7 +164,8 @@ class SectionReceipts(unittest.TestCase):
             # The fixture is not a checkout. Exercise the push receipt on every runner,
             # with a fixed tree and base independent of the surrounding workflow.
             push = dict(GITHUB_EVENT_NAME='push', GITHUB_REF='refs/heads/qubits',
-                        RELEASE_BASE='b' * 40, GITHUB_STEP_SUMMARY='')
+                        RELEASE_BASE='b' * 40, GITHUB_STEP_SUMMARY='',
+                        RELEASE_PLAN=json.dumps(ci_plan.plan('push', 'qubits', ['Cargo.lock'], full=True)))
             tree = 'c' * 40
             with patch.multiple(ci, ROOT=root, OUT=out), patch.object(ci, 'context', return_value=self.context), \
                     patch.object(ci, 'source_hashes', return_value=self.hashes), \
@@ -176,6 +178,7 @@ class SectionReceipts(unittest.TestCase):
                 self.assertTrue(report['passed'])
                 self.assertEqual(report['sourceTree'], tree)
                 self.assertEqual(report['promotionBase'], push['RELEASE_BASE'])
+                self.assertEqual(ci.validate_matrix(report['platformMatrix'])['installer'], 'full')
                 coverage = root / 'artifacts/coverage/result.json'
                 coverage.parent.mkdir()
                 ci.write(coverage, dict(passed=False, thresholdFailures=['regressed']))
