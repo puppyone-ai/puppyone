@@ -8,6 +8,7 @@ pub mod typography;
 pub fn visuals(dark: bool) -> Visuals {
     Visuals {
         typography: typography::AGENT,
+        conversation: Some(*typography::CONVERSATION),
         spacing: Spacing {
             hairline: 0.5,
             stroke: 1.,

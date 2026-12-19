@@ -12,7 +12,10 @@ fn twelve_native_styles_reuse_the_host_without_a_worker() {
         for dark in [false, true] {
             let skin = b.appearance(dark);
             assert!(skin.program.is_none(), "{id}");
-            assert!(skin.regions.pane_header.is_some(), "{id}: missing Default caption");
+            assert!(
+                skin.regions.pane_header.is_some(),
+                "{id}: missing Default caption"
+            );
             assert_eq!(skin.dark, dark);
             if id == "default" {
                 assert!(skin.resolve_pane_header().header_secondary);
@@ -226,17 +229,38 @@ fn sparse_and_shipped_styles_have_one_default_for_cards_launcher_and_grid() {
 }
 
 #[gpui::test]
-fn default_reading_type_is_local_to_agent_and_keeps_compact_controls(
-    cx: &mut gpui::TestAppContext,
-) {
+fn reading_type_survives_a_renamed_copy_and_keeps_compact_controls(cx: &mut gpui::TestAppContext) {
     use crate::features::{settings::WorkspaceView, ui_templates};
     use crate::{theme, typography::Scale, ui::appearance::Appearance};
     cx.update(|cx| {
         let store = ui_templates::global(cx);
-        store.update(cx, |s, _| s.catalog = catalog().unwrap());
+        store.update(cx, |s, _| {
+            s.catalog = catalog().unwrap();
+            let mut copy = preset_default::style();
+            copy.id = "my-copy";
+            install_with_regions(
+                &mut s.catalog,
+                &copy,
+                &Default::default(),
+                preset_default::regions,
+            )
+            .unwrap();
+            install(
+                &mut s.catalog,
+                &Style::new("sparse", |_| Ok(())),
+                &Default::default(),
+            )
+            .unwrap();
+        });
         let mut prefs = ui_templates::Preferences::default();
         for dark in [false, true] {
-            for id in [None, Some("default"), Some("official")] {
+            for id in [
+                None,
+                Some("default"),
+                Some("official"),
+                Some("my-copy"),
+                Some("sparse"),
+            ] {
                 prefs.experimental.workbench_template = id.map(str::to_owned);
                 let v = ui_templates::selected_visuals(&prefs, dark, cx);
                 for (scale, body, compact) in [
@@ -291,7 +315,7 @@ fn default_reading_type_is_local_to_agent_and_keeps_compact_controls(
                     }
                 }
             }
-            for id in definitions().iter().map(|s| s.id).chain(["custom"]) {
+            for id in definitions().iter().map(|s| s.id) {
                 if id != "default" {
                     prefs.experimental.workbench_template = Some(id.to_owned());
                     let v = ui_templates::selected_visuals(&prefs, dark, cx);
@@ -309,7 +333,8 @@ fn default_reading_type_is_local_to_agent_and_keeps_compact_controls(
         prefs.experimental.workbench_template = None;
         prefs.workspace_view = WorkspaceView::Files;
         let files = ui_templates::selected_visuals(&prefs, false, cx);
-        assert!(files.conversation.is_none());
+        Appearance::default().with_visuals(files).apply(None, cx);
+        assert!(theme::visuals::conversation().is_none());
         Appearance::default().apply(None, cx);
     });
 }
@@ -669,4 +694,36 @@ fn drawer_component_contract_overrides_validate_and_project_into_skin() {
             .contains("drawer.reading")
     );
     assert!(catalog == prior);
+}
+
+#[test]
+fn custom_reading_scales_validate_both_modes_before_replacing_a_style() {
+    use po_theme::visuals::Visuals;
+    let mut c = Catalog::default();
+    let mut style = Style::new("reading", |_| Ok(()));
+    style.visuals = Some(|dark| {
+        let mut v = Visuals::for_mode(dark);
+        v.conversation.as_mut().unwrap()[1].content = if dark { 18. } else { 17. };
+        v
+    });
+    install(&mut c, &style, &Default::default()).unwrap();
+    style.visuals = Some(|dark| {
+        let mut v = Visuals::for_mode(dark);
+        if dark {
+            v.conversation.as_mut().unwrap()[2].reply_weight = f32::NAN;
+        }
+        v
+    });
+    assert!(
+        install(&mut c, &style, &Default::default())
+            .unwrap_err()
+            .contains("conversation")
+    );
+    for dark in [false, true] {
+        let v = &c.bundles["reading"].appearance(dark).visuals;
+        assert_eq!(
+            v.conversation.unwrap()[1].content,
+            if dark { 18. } else { 17. }
+        );
+    }
 }
