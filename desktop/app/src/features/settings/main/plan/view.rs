@@ -255,7 +255,7 @@ impl SettingsWorkspaceSurface {
             v_flex()
                 .gap(px(16.))
                 .when(member_without_summary, |d| {
-                    d.child(SettingsNote::new(tr("settings.plan.space.managedByOwner")))
+                    d.child(SettingsNote::new(tr("native.billing.ownerOnly")))
                 })
                 .when(waiting && !member_without_summary, |d| {
                     d.child(
@@ -544,7 +544,7 @@ impl SettingsWorkspaceSurface {
                     .gap(px(6.))
                     .child(summary)
                     .when(snapshot.can_manage_billing == Some(false), |d| {
-                        d.child(SettingsNote::new(tr("settings.plan.space.managedByOwner")))
+                        d.child(SettingsNote::new(tr("native.billing.ownerOnly")))
                     })
                     .children(loose_error.map(|e| SettingsNote::new(tr(e)).danger()))
                     .when(snapshot.error, |d| {

@@ -145,7 +145,7 @@ impl WindowCloud {
                         .child(row(tr("native.billing.files"), tag("Free", t.success), t))
                         .child(row(
                             tr("native.billing.screen"),
-                            tag("Team / Enterprise", t.purple),
+                            tag("Pro / Team", t.purple),
                             t,
                         )),
                 )

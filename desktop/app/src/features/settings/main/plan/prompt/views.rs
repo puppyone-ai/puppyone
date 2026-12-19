@@ -326,7 +326,7 @@ impl Surface {
                     } else {
                         "native.billing.needSeat"
                     }),
-                    tr("settings.plan.space.managedByOwner"),
+                    tr("native.billing.ownerOnly"),
                     t,
                 ))
                 .child(

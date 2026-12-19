@@ -761,6 +761,7 @@
   "native.billing.manualSend": "채팅으로 돌아가 직접 보내세요",
   "native.billing.needSeat": "원격 화면에는 유료 좌석이 필요합니다",
   "native.billing.needTeam": "멤버를 추가하기 전에 Team으로 변경하세요.",
+  "native.billing.ownerOnly": "스페이스 소유자만 플랜이나 좌석 수를 변경할 수 있습니다.",
   "native.billing.next": "로그인 후: {action}",
   "native.billing.noRepeat": "이미 결제했다면 다시 결제하지 마세요. 서버 확인 후 갱신됩니다.",
   "native.billing.once": "일회성",

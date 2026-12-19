@@ -761,6 +761,7 @@
   "native.billing.manualSend": "Vuelve al chat y envía manualmente",
   "native.billing.needSeat": "La pantalla remota requiere una plaza de pago",
   "native.billing.needTeam": "Cambia a Team antes de añadir a otra persona.",
+  "native.billing.ownerOnly": "Solo el propietario del espacio puede cambiar el plan o las plazas.",
   "native.billing.next": "Al iniciar sesión: {action}",
   "native.billing.noRepeat": "Si ya pagaste, no vuelvas a pagar. Se actualizará al recibir confirmación.",
   "native.billing.once": "Pago único",

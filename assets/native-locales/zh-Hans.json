@@ -761,6 +761,7 @@
   "native.billing.manualSend": "返回对话，手动发送消息",
   "native.billing.needSeat": "远程查看或控制屏幕需要付费席位",
   "native.billing.needTeam": "请先升级到 Team，再添加成员。",
+  "native.billing.ownerOnly": "只有空间所有者可以更改套餐或席位数。",
   "native.billing.next": "登录后继续：{action}",
   "native.billing.noRepeat": "已付款请勿重复支付。这里会在服务端确认后更新。",
   "native.billing.once": "一次性充值",

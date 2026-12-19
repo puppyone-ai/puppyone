@@ -761,6 +761,7 @@
   "native.billing.manualSend": "Volte à conversa e envie manualmente",
   "native.billing.needSeat": "Telas remotas exigem uma vaga paga",
   "native.billing.needTeam": "Mude para o Team antes de adicionar outra pessoa.",
+  "native.billing.ownerOnly": "Só o proprietário do espaço pode alterar o plano ou o número de assentos.",
   "native.billing.next": "Após entrar: {action}",
   "native.billing.noRepeat": "Já pagou? Não pague de novo. A confirmação aparecerá aqui.",
   "native.billing.once": "Avulso",

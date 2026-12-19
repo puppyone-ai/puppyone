@@ -761,6 +761,7 @@
   "native.billing.manualSend": "Zurück zum Chat und selbst senden",
   "native.billing.needSeat": "Fernzugriff erfordert einen bezahlten Platz",
   "native.billing.needTeam": "Wechsle vor dem Hinzufügen weiterer Personen zu Team.",
+  "native.billing.ownerOnly": "Nur der Inhaber des Space kann Tarif und Sitzanzahl ändern.",
   "native.billing.next": "Nach Anmeldung: {action}",
   "native.billing.noRepeat": "Schon bezahlt? Nicht erneut zahlen. Die Anzeige aktualisiert sich nach Bestätigung.",
   "native.billing.once": "Einmalig",

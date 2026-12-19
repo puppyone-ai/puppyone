@@ -761,6 +761,7 @@
   "native.billing.manualSend": "Return to chat and send manually",
   "native.billing.needSeat": "Remote screens need a paid seat",
   "native.billing.needTeam": "Upgrade to Team before adding another member.",
+  "native.billing.ownerOnly": "Only the space owner can change the plan or seat count.",
   "native.billing.next": "After sign-in: {action}",
   "native.billing.noRepeat": "Already paid? Don’t pay again. We’ll update this when the server confirms.",
   "native.billing.once": "One-time",

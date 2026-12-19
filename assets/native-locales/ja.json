@@ -761,6 +761,7 @@
   "native.billing.manualSend": "チャットに戻って送信",
   "native.billing.needSeat": "リモート画面には有料シートが必要です",
   "native.billing.needTeam": "メンバーを追加する前に Team に変更してください。",
+  "native.billing.ownerOnly": "プランや席数を変更できるのはスペースの所有者だけです。",
   "native.billing.next": "ログイン後：{action}",
   "native.billing.noRepeat": "支払い済みの場合は再度支払わないでください。確認後に更新します。",
   "native.billing.once": "1 回のみ",

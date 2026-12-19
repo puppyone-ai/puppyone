@@ -154,6 +154,8 @@ fn member_and_unknown_space_do_not_quote_or_sell() {
     h.wait(|s| s.plan_page.snapshot.can_manage_billing == Some(false));
     h.f.draw();
     h.f.contains("Copy request");
+    h.f.contains("Only the space owner can change the plan or seat count.");
+    h.f.excludes("Only this space’s owner can change its plan and add-ons.");
     click(&mut h, "billing-cancel");
     h.f.surface.update(&mut h.f.cx, |s, cx| {
         s.open_billing(BillingIntent::Hours("unrelated".into()), None, cx)

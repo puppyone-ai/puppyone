@@ -761,6 +761,7 @@
   "native.billing.manualSend": "Revenir au chat pour envoyer le message",
   "native.billing.needSeat": "L’écran distant nécessite une place payante",
   "native.billing.needTeam": "Passez à Team avant d’ajouter un membre.",
+  "native.billing.ownerOnly": "Seul le propriétaire de l’espace peut changer l’offre ou le nombre de sièges.",
   "native.billing.next": "Après connexion : {action}",
   "native.billing.noRepeat": "Déjà payé ? Ne payez pas à nouveau. La confirmation s’affichera ici.",
   "native.billing.once": "Paiement unique",
