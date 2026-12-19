@@ -298,6 +298,9 @@ def provider_marks():
 
 
 def main():
+    # Fail before replacing any generated catalogs if the renderer is missing.
+    if shutil.which('resvg') is None:
+        sys.exit('Install resvg 0.46 on PATH to generate the Agent marks.')
     d = run_js()
     fame, picker = hall_of_fame()
     data = sample_data(d, fame, picker)
