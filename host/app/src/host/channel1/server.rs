@@ -1514,6 +1514,7 @@ impl HostAgentSessionService {
                 Ok(AgentSessionResponse::Capabilities { capabilities })
             }
             AgentSessionRequest::ListSessions {
+                directory,
                 limit,
                 include_archived,
             } => {
@@ -1527,13 +1528,14 @@ impl HostAgentSessionService {
                 if let Some(live_sessions) = self.executor.list_sessions_with_options(
                     folder_id,
                     folder_root.as_deref(),
-                    limit,
+                    if directory.is_some() { 0 } else { limit },
                     include_archived,
                 )? {
                     for session in live_sessions {
                         merged
                             .entry(session.id.clone())
                             .and_modify(|existing| {
+                                existing.history_only = session.history_only;
                                 // A newer receipt can supply the title/time, not the identity.
                                 if session.provider_id.is_some() {
                                     existing.provider_id = session.provider_id.clone();
@@ -1558,10 +1560,30 @@ impl HostAgentSessionService {
                     .filter(|s| include_archived || !s.archived)
                     .collect();
                 sessions.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then(b.id.cmp(&a.id)));
-                if limit > 0 {
-                    sessions.truncate(limit);
-                }
-                Ok(AgentSessionResponse::Sessions { sessions })
+                let directory = if let Some((offset, expected)) = directory {
+                    let bytes = serde_json::to_vec(&sessions).map_err(|_| {
+                        SessionPortError::unavailable("Unable to read chat directory.")
+                    })?;
+                    let version = blake3::hash(&bytes).to_hex().to_string();
+                    if offset > sessions.len() || (offset != 0 && version != expected) {
+                        return Err(SessionPortError::conflict(
+                            "Chat directory changed. Refresh to try again.",
+                        ));
+                    }
+                    let end = (offset + limit.clamp(1, 100)).min(sessions.len());
+                    let more = end < sessions.len();
+                    sessions = sessions.drain(offset..end).collect();
+                    Some((if more { end } else { 0 }, version))
+                } else {
+                    if limit > 0 {
+                        sessions.truncate(limit);
+                    }
+                    None
+                };
+                Ok(AgentSessionResponse::Sessions {
+                    sessions,
+                    directory,
+                })
             }
             AgentSessionRequest::GetRuns { session_id } => {
                 if let Some(live_runs) =

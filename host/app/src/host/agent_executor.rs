@@ -1520,20 +1520,38 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
         include_archived: bool,
     ) -> Result<Option<Vec<SessionSummary>>, SessionPortError> {
         let root_str = self.ensure_root_authorized(root_path)?;
-        let resp = self.request(AgentRequest::ListSessions(ListSessions {
-            root_path: root_str,
-            include_archived: Some(include_archived),
-            limit: (limit > 0).then_some(limit as i64),
-            ..ListSessions::default()
-        }))?;
-        let AgentResponse::Sessions(page) = resp else {
-            return Ok(Some(Vec::new()));
-        };
-        let summaries = page
-            .sessions
+        let mut items = Vec::new();
+        let mut cursor = None;
+        let mut seen = std::collections::HashSet::new();
+        loop {
+            let resp = self.request(AgentRequest::ListSessions(ListSessions {
+                root_path: root_str.clone(),
+                include_archived: Some(include_archived),
+                catalog_cursor: cursor,
+                limit: (limit > 0).then_some(limit as i64),
+                ..ListSessions::default()
+            }))?;
+            let AgentResponse::Sessions(page) = resp else {
+                return Err(SessionPortError::unavailable(
+                    "Unexpected Host history reply.",
+                ));
+            };
+            items.extend(page.sessions);
+            let Some(next) = page.catalog_next_cursor.filter(|s| !s.is_empty()) else {
+                break;
+            };
+            if !seen.insert(next.clone()) {
+                return Err(SessionPortError::unavailable(
+                    "Host history cursor repeated.",
+                ));
+            }
+            cursor = Some(next);
+        }
+        let summaries = items
             .into_iter()
             .map(|item| SessionSummary {
                 id: item.id,
+                history_only: item.history_only,
                 title: (!item.title.trim().is_empty()).then_some(item.title),
                 provider_id: item
                     .runtime_id

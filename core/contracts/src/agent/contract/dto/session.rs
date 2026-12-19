@@ -62,6 +62,8 @@ pub struct SessionMetadata {
     #[serde(deserialize_with = "super::lenient::integer")]
     pub last_sequence: i64,
     // `AgentSessionListItem`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub history_only: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(default, deserialize_with = "super::lenient::optional_flag")]
     pub updated_at_known: Option<bool>,

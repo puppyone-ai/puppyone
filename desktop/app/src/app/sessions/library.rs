@@ -791,9 +791,19 @@ impl Library {
         use crate::workspace::hosts::status_client::is_safe_opaque_session_id;
 
         let machine = Machine::remote(device_id);
-        let mut changed = false;
+        let hidden: std::collections::HashSet<_> = history
+            .iter()
+            .filter(|item| item.history_only || item.archived)
+            .map(|item| item.id.as_str())
+            .collect();
+        let mut changed = !self
+            .remove_remote_threads(device_id, |s, thread| {
+                s.remote_folder.as_deref() == Some(folder_id) && hidden.contains(thread)
+            })
+            .is_empty();
         for item in history {
-            if item.archived
+            if item.history_only
+                || item.archived
                 || !is_safe_opaque_session_id(&item.id)
                 || self.remote_dismissed(device_id, &item.id)
             {

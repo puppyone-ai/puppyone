@@ -563,6 +563,10 @@ impl HostClient {
     }
 
     /// Lists sessions including archived ones when `include_archived` is true.
+    pub fn chat_directory(&self) -> Result<(Vec<SessionSummary>, bool), SessionPortError> {
+        self.with_client(|c| async move { c.chat_directory().await })
+    }
+
     pub fn list_sessions_with_options(
         &self,
         limit: usize,

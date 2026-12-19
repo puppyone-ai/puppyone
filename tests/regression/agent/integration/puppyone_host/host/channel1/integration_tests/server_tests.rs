@@ -1473,3 +1473,77 @@ mod lifecycle {
         }
     }
 }
+
+#[test]
+fn chat_directory_paginates_after_filtering_and_rejects_mixed_snapshots() {
+    use super::protocol::{AgentSessionRequest, AgentSessionResponse};
+    use crate::agent::contract::session_port::SessionSummary;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    struct Directory(AtomicBool);
+    impl HostAgentExecutor for Directory {
+        fn providers(&self) -> Vec<ProviderCapability> {
+            Vec::new()
+        }
+        fn execute(
+            &self,
+            _: HostExecutionContext,
+        ) -> Result<HostExecutionOutput, SessionPortError> {
+            panic!("listing must never run the Agent")
+        }
+        fn list_sessions(
+            &self,
+            folder: &str,
+            _: Option<&std::path::Path>,
+            limit: usize,
+        ) -> Result<Option<Vec<SessionSummary>>, SessionPortError> {
+            assert_eq!(folder, "home");
+            assert_eq!(limit, 0);
+            Ok(Some(
+                (0..103)
+                    .map(|i| SessionSummary {
+                        id: format!("chat-{i:03}"),
+                        history_only: i == 0 || (i == 1 && self.0.load(Ordering::Relaxed)),
+                        archived: i >= 101,
+                        ..Default::default()
+                    })
+                    .collect(),
+            ))
+        }
+    }
+    let source = Arc::new(Directory(AtomicBool::new(false)));
+    let service = HostAgentSessionService::new(source.clone());
+    let page = |cursor| {
+        service.handle(
+            "home",
+            AgentSessionRequest::ListSessions {
+                directory: Some(cursor),
+                limit: 100,
+                include_archived: false,
+            },
+        )
+    };
+    let AgentSessionResponse::Sessions {
+        sessions,
+        directory: Some(cursor),
+    } = page((0, String::new())).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(sessions.len(), 100);
+    assert_eq!(cursor.0, 100);
+    let AgentSessionResponse::Sessions {
+        sessions,
+        directory: Some(end),
+    } = page(cursor.clone()).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(end.0, 0);
+    assert_eq!(sessions.len(), 1);
+    assert!(sessions[0].history_only);
+    source.0.store(true, Ordering::Relaxed);
+    assert_eq!(
+        page(cursor).unwrap_err().code,
+        SessionPortErrorCode::Conflict
+    );
+}

@@ -182,11 +182,26 @@ impl AgentHistoryQueries {
         }
         let mut public_discovery = discovery.clone();
         js::delete(&mut public_discovery, "sessions");
+        let hidden = match &self.records {
+            Some(records) => records
+                .history_only(workspace_root.to_owned())
+                .await
+                .unwrap_or_default(),
+            None => Default::default(),
+        };
         let sessions = sessions
             .iter()
             .filter_map(|record| {
                 let resolved = resolve_persisted_runtime_id(record, runtime_id.as_deref());
-                public_session_record(&js::with(record, "runtimeId", resolved)).ok()
+                let mut item =
+                    public_session_record(&js::with(record, "runtimeId", resolved)).ok()?;
+                if record["sessionId"]
+                    .as_str()
+                    .is_some_and(|id| hidden.contains(id))
+                {
+                    item["historyOnly"] = Value::Bool(true);
+                }
+                Some(item)
             })
             .collect::<Vec<_>>();
         let mut out = Obj::new();

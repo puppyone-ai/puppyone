@@ -123,3 +123,25 @@ struct ComputerContinuityTests {
         #expect(nav.draft(for: c.id).references.isEmpty)
     }
 }
+
+extension ComputerContinuityTests {
+    @Test func chatGroupsUseGrantedIdsAndExcludeDraftsAndHistoryFromCounts() {
+        var host = computer()
+        func row(_ i: Int, _ folder: String, hidden: Bool = false) -> ChatModel {
+            let chat = ChatModel(id: "\(folder)-\(i)", c: host.id, f: folder, a: "codex", t: "Chat",
+                                 tm: "", st: .done, sessionId: "session-\(i)")
+            chat.historyOnly = hidden
+            return chat
+        }
+        var rows = (0..<25).map { row($0, "a", hidden: $0 >= 20) }
+        rows += (0..<3).map { row($0, "b", hidden: $0 >= 2) }
+        rows.append(row(1, "view"))
+        rows.append(ChatModel(id: "draft", c: host.id, f: "a", a: "codex", t: "", tm: "", st: .draft))
+        let directory = ChatDirectory(computers: [host], chats: rows, folded: [])
+        #expect(directory.groups(on: host, history: false).map(\.chats.count) == [20, 2])
+        #expect(directory.groups(on: host, history: true).map(\.chats.count) == [25, 3])
+        host.folders = ["a"]
+        #expect(directory.groups(on: host, history: false).map(\.chats.count) == [20])
+        #expect(directory.groups(on: host, history: true).map(\.chats.count) == [25])
+    }
+}

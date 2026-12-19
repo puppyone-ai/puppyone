@@ -18,6 +18,8 @@ final class ChatModel: Identifiable {
     var st: ChatState
     // A directory summary may draw a badge but cannot grant controls or a Live Activity.
     var directoryOnly = false
+    /// Retained on the Host for history, without a sidebar membership.
+    var historyOnly = false
     var previewText: String
     var alwaysAllow: Bool
     var sessionId: String?

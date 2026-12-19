@@ -1,7 +1,6 @@
 //! A status snapshot describes activity. Only the selected path's Host can
 //! tell us about saved conversations that have no current activity.
 use super::*;
-use crate::agent::contract::session_port::AgentSessionPort;
 use crate::app::cloud_authority::account_key;
 use crate::features::session_ports::HostClient;
 use std::sync::Arc;
@@ -33,7 +32,7 @@ impl Sessions {
         let port = HostClient::remote_ssh(hosts.clone(), folder.clone(), name);
         let load = cx
             .background_executor()
-            .spawn(async move { port.list_sessions(crate::features::chat_session::HISTORY_LIMIT) });
+            .spawn(async move { port.chat_directory() });
         let task = cx.spawn(async move |this, cx| {
             let result = load.await;
             let _ = this.update(cx, |s, cx| {
@@ -52,7 +51,7 @@ impl Sessions {
                     s.remote_history = None;
                     return;
                 }
-                let Ok(history) = result else {
+                let Ok((history, _complete)) = result else {
                     s.remote_history = None;
                     return;
                 };
