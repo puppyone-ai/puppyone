@@ -4,7 +4,7 @@ use crate::{AgentModelInfo, MobileError, SharedFolder};
 use po_client::features::session_ports::host::CatalogStart;
 use po_client::features::session_ports::remote_host::RemoteSelection;
 use po_contracts::agent::contract::session_port::{
-    AgentAvailability, AgentCatalogMode, MachineCapabilities,
+    AgentAvailability, MachineCapabilities,
 };
 use po_workspace::cloud::auth::Cancellation;
 use po_workspace::workspace::hosts::protocol::Capability;
@@ -49,7 +49,10 @@ impl From<HostAgentChoice> for RemoteSelection {
 }
 
 #[derive(uniffi::Object)]
-pub struct HostAgentCatalog(pub(crate) MachineCapabilities);
+pub struct HostAgentCatalog {
+    pub(crate) capabilities: MachineCapabilities,
+    pub(crate) checking_logins: bool,
+}
 
 #[uniffi::export]
 impl HostAgentCatalog {
@@ -60,14 +63,14 @@ impl HostAgentCatalog {
     ) -> Option<HostAgentChoice> {
         if let Some(previous) = previous {
             return RemoteSelection::from(previous.clone())
-                .validate(&self.0)
+                .validate(&self.capabilities)
                 .ok()
                 .map(|_| previous);
         }
-        if !allow_default {
+        if !allow_default || self.checking_logins {
             return None;
         }
-        let c = RemoteSelection::sole_default(&self.0)?;
+        let c = RemoteSelection::sole_default(&self.capabilities)?;
         Some(HostAgentChoice {
             provider: c.provider,
             model: c.model,
@@ -77,7 +80,7 @@ impl HostAgentCatalog {
     }
 
     pub fn rows(&self) -> Vec<HostAgent> {
-        let caps = &self.0;
+        let caps = &self.capabilities;
         let mut rows = Vec::new();
         for provider in &caps.providers {
             let models = provider
@@ -103,6 +106,9 @@ impl HostAgentCatalog {
                 modes: provider.modes.clone(),
                 models,
             });
+        }
+        if self.checking_logins {
+            return rows;
         }
         for row in caps.agent_list.iter().flatten() {
             if rows.iter().any(|p| p.id == row.id) {
@@ -152,7 +158,7 @@ impl SharedFolder {
 
 #[uniffi::export]
 impl HostAgentFeed {
-    /// First call loads the catalog. Further calls wait for Host invalidation.
+    /// Yields ready options, then any pending login recheck, then Host changes.
     pub async fn next_agents(&self) -> Result<Option<Arc<HostAgentCatalog>>, MobileError> {
         let mut cursor = self.cursor.lock().await;
         let Some(start) = cursor.take() else {
@@ -161,7 +167,7 @@ impl HostAgentFeed {
         self.folder.current(Capability::Agent)?;
         let result = tokio::select! {
             _ = self.stop.cancelled() => return Ok(None),
-            result = start.next(AgentCatalogMode::Detailed) => result,
+            result = start.next_picker() => result,
         };
         if self.stop.is_cancelled() {
             return Ok(None);
@@ -172,8 +178,11 @@ impl HostAgentFeed {
                 reason: "Agent connection closed. Refresh the list.".into(),
             })?
             .map_err(|e| MobileError::Failed { reason: e.message })?;
-        *cursor = Some(CatalogStart::Follow(catalog.updates));
-        Ok(Some(Arc::new(HostAgentCatalog(catalog.capabilities))))
+        *cursor = Some(catalog.next);
+        Ok(Some(Arc::new(HostAgentCatalog {
+            capabilities: catalog.capabilities,
+            checking_logins: catalog.checking_logins,
+        })))
     }
 
     pub fn stop_following(&self) {
