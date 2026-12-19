@@ -1,7 +1,7 @@
 import Foundation
 
 @MainActor protocol MachineDirectorySink: AnyObject {
-    func didReadMachines(loaded: Bool, failed: Bool)
+    func didReadMachines(loaded: Bool, issue: PersonalIssue?)
     func didChangeSessionLoading(_ id: String, loading: Bool)
 }
 
@@ -10,14 +10,21 @@ extension AppStore: MachineDirectorySink {
         directory.setLoadingSessions(loading, on: id)
     }
 
-    func didReadMachines(loaded: Bool, failed: Bool) {
+    func didReadMachines(loaded: Bool, issue: PersonalIssue?) {
         directory.personalLoaded = loaded
-        directory.personalFailed = failed
+        directory.personalIssue = issue
     }
 }
 
 /// Where the person is: the computer they were in last time, and what waits for them on the others.
 extension AppStore {
+    var hasAccessDevices: Bool { backend is any AccessDirectory }
+
+    func accessDevices() async throws -> [AccessDevice] {
+        guard let service = backend as? any AccessDirectory else { throw ServiceUnavailable() }
+        return try await service.accessDevices()
+    }
+
     /// Cloud projects and personal Hosts may arrive in either order. Never replace populated tiles.
     var loadingFirstComputers: Bool {
         guard directory.computers.isEmpty, account?.state != .offline else { return false }
@@ -35,7 +42,7 @@ extension AppStore {
         guard navigator.path.isEmpty, let cid = preferences.lastComputer else { return }
         if directory.computer(cid) != nil {
             navigator.openComputer(cid)
-        } else if !cid.hasPrefix("device:") || !directory.personalFailed {
+        } else if !cid.hasPrefix("device:") || directory.personalIssue == nil {
             preferences.lastComputer = nil
         }
     }

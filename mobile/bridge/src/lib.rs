@@ -18,6 +18,7 @@ mod agents;
 mod chat;
 mod files;
 mod markdown;
+mod clients;
 mod personal;
 mod places;
 mod push;
@@ -42,7 +43,8 @@ pub use markdown::{
     MdAlign, MdBlockInfo, MdCellInfo, MdFileKind, MdSpanInfo, MdSpanKind, MdTableRowInfo,
     parse_markdown,
 };
-pub use personal::{MachineSnapshot, PersonalComputerInfo, SharedFolder, SharedFolderInfo};
+pub use clients::AccessDevice;
+pub use personal::{MachineSnapshot, PersonalComputerInfo, PersonalIssue, SharedFolder, SharedFolderInfo};
 pub use places::{ComputerKind, ComputerInfo, ComputeStatus, LoadState, SessionActivity, SessionInfo, SpaceInfo};
 pub use screen::{LiveScreen, ScreenEvents, ScreenImage, ScreenState, VideoOutput, VideoSize};
 

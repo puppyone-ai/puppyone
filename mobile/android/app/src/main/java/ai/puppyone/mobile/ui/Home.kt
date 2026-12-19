@@ -130,7 +130,11 @@ fun Home(store: Store) {
     ) { pad ->
         Column(Modifier.fillMaxSize().padding(top = pad.calculateTopPadding())) {
             SearchPill(query, { query = it }, onAvatar = { store.push(Route.Settings) }, name = store.userName)
-            if (store.personalFailed) OutlinedButton({ store.reload() }) { Text("Couldn’t refresh personal computers. Retry") }
+            store.personalIssue?.let { issue ->
+                OutlinedButton({
+                    if (issue.retryable) store.reload() else store.push(Route.Settings)
+                }) { Text(issue.message) }
+            }
             val load = store.loadState
             PullToRefreshBox(isRefreshing = load is LoadState.Loading && store.computers.isNotEmpty(), onRefresh = { store.reload() }) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 96.dp)) {

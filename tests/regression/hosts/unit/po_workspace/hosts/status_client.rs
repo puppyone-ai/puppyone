@@ -2,6 +2,16 @@ use super::*;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+#[test]
+fn only_outbound_operations_use_the_client_identity() {
+    for scope in ["screen", "tunnel", "ssh-certificate", "statuses", "statuses-stream", "revoke-client"] {
+        assert!(client_scope(scope));
+    }
+    for scope in ["session-status", "window-heartbeat", "pause-access", "resume-access", "revoke-access"] {
+        assert!(!client_scope(scope));
+    }
+}
+
 fn removal_binding(user: &str, epoch: u64) -> Binding {
     Binding {
         user: user.into(),

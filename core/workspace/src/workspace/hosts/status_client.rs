@@ -3,7 +3,7 @@
 //! Talks strictly to `/hosts/devices/{device}/sessions/{status,snapshot}`,
 //! `/hosts/statuses`, and `/hosts/statuses/stream` (SSE) through `cloud::auth::Broker`.
 //! Never sends titles, filesystem paths, prompts, or conversation content.
-use super::identity::{DeviceIdentity, Keychain, Owner};
+use super::identity::{CLIENT_PREFIX, DeviceIdentity, Keychain};
 use super::process::state_dir;
 use crate::cloud::auth::{
     Broker, Cancellation, Error as AuthError, StreamEvent,
@@ -119,9 +119,19 @@ fn identity_for_binding(binding: &Binding) -> DeviceIdentity {
     DeviceIdentity::personal(&dir, Box::new(Keychain), binding.environment.api())
 }
 
-/// Sign caller headers for this account and deployment. Presence is
-/// registered by the Host. Only an explicit outgoing connection can also
-/// request a caller credential on an access-only installation.
+pub(super) fn client_identity(binding: &Binding) -> DeviceIdentity {
+    DeviceIdentity::new(
+        crate::platform::paths::data_dir().join("client-access").join("identity.json"),
+        Box::new(Keychain),
+        binding.environment.api(),
+    )
+}
+
+fn client_scope(scope: &str) -> bool {
+    matches!(scope, "ssh-certificate" | "tunnel" | "screen" | "statuses" | "statuses-stream" | "revoke-client")
+}
+
+/// A caller never registers a Host. Only Host operations use its existing credential.
 ///
 /// Once the Cloud has said this computer was removed from the account
 /// (`device_revoked`) or its sign-in was retired with it (`session_revoked`),
@@ -138,8 +148,8 @@ pub fn caller_headers_for_account(
     if is_removed(binding) {
         return Err(removed_error("session_revoked"));
     }
-    let identity = identity_for_binding(binding);
-    if !matches!(scope, "ssh-certificate" | "tunnel" | "screen") {
+    if !client_scope(scope) {
+        let identity = identity_for_binding(binding);
         let owner = identity
             .existing_for(&binding.user)
             .ok_or(AuthError::Unavailable)?;
@@ -147,59 +157,43 @@ pub fn caller_headers_for_account(
             .caller_proof_headers(&owner, scope, target)
             .map_err(|_| AuthError::Unavailable);
     }
-    let refused: std::cell::RefCell<Option<AuthError>> = std::cell::RefCell::new(None);
+    let identity = client_identity(binding);
+    if identity.retired(&binding.user) {
+        return Err(removed_error("device_revoked"));
+    }
+    let platform = match std::env::consts::OS {
+        "macos" => "darwin",
+        "windows" => "win32",
+        os @ ("ios" | "android" | "linux") => os,
+        _ => return Err(AuthError::Unsupported),
+    };
     let name = crate::platform::environment::hostname();
-    let name = if name.trim().is_empty() {
-        "PuppyOne".to_owned()
-    } else {
-        name.chars().take(120).collect()
-    };
-    let platform = super::service::platform();
-    let profile =
-        crate::platform::paths::local_machine_id(&crate::platform::paths::host_data_dir())
-            .map_err(|_| AuthError::Unavailable)?;
-    let owner = identity.register_named(
-        &binding.user,
-        false,
-        Some((name.clone(), platform.to_owned())),
-        Some(profile),
-        |public_key, proof| {
-            let request = ApiRequest {
-                idempotency_key: None,
-                method: reqwest::Method::POST,
-                path: "/hosts/devices".into(),
-                query: vec![],
-                body: Some(json!({
-                    "public_key": public_key, "name":name, "platform": platform, "identity":proof,
-                })),
-            };
-            let body = broker
-                .request_scoped(binding, &request, cancel)
-                .map_err(|e| {
-                    let text = format!("{e:?}");
-                    *refused.borrow_mut() = Some(e);
-                    text
-                })?;
-            if body["device_id"] != json!(profile) {
-                return Err("Unexpected Host identity.".into());
-            }
-            body["registration_id"]
-                .as_str()
-                .map(str::to_owned)
-                .ok_or_else(|| "missing registration_id".to_owned())
-        },
-    );
-    let owner: Owner = match owner {
-        Ok(owner) => owner,
-        Err(_) => {
-            // A local identity error is not network loss. Repeating the request cannot repair it.
-            let error = refused.into_inner().unwrap_or(AuthError::SecureStorage);
-            note_caller_refusal(binding, &error);
-            return Err(error);
-        }
-    };
+    let name = if name.trim().is_empty() { "PuppyOne" } else { &name };
+    let mut refused = None;
+    let owner = identity.register_client(&binding.user, name, platform, |body| {
+        let request = ApiRequest {
+            idempotency_key: None,
+            method: reqwest::Method::POST,
+            path: "/hosts/clients".into(),
+            query: vec![],
+            body: Some(body),
+        };
+        let result = broker.request_scoped(binding, &request, cancel).and_then(|reply| {
+            reply["client_id"].as_str().filter(|id| {
+                uuid::Uuid::parse_str(id).is_ok_and(|id| !id.is_nil())
+            }).map(str::to_owned).ok_or(AuthError::InvalidResponse)
+        });
+        result.map_err(|error| {
+            refused = Some(error);
+            "Client registration failed.".to_owned()
+        })
+    }).map_err(|_| {
+        let error = refused.unwrap_or(AuthError::SecureStorage);
+        note_caller_refusal(binding, &error);
+        error
+    })?;
     identity
-        .caller_proof_headers(&owner, scope, target)
+        .client_proof_headers(&owner, scope, target)
         .map_err(|_| AuthError::SecureStorage)
 }
 
@@ -252,9 +246,12 @@ pub(super) fn note_signed_refusal(
             .iter()
             .find(|(key, _)| key == super::identity::CALLER_DEVICE_HEADER)
     {
-        let identity = identity_for_binding(binding);
+        let (identity, id) = match device.strip_prefix(CLIENT_PREFIX) {
+            Some(id) => (client_identity(binding), id),
+            None => (identity_for_binding(binding), device.as_str()),
+        };
         if let Some(owner) = identity.existing_for(&binding.user) {
-            if &owner.device_id != device {
+            if owner.device_id != id {
                 return;
             }
             identity.forget(&owner);

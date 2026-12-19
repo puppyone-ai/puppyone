@@ -3,6 +3,29 @@ use crate::workspace::hosts::remote::Device;
 use crate::workspace::machine::{MachineRegistry, PeerView};
 use std::collections::HashMap;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DirectoryFailure {
+    SessionRevoked,
+    DeviceRevoked,
+    Denied,
+    Unavailable,
+}
+
+impl DirectoryFailure {
+    pub fn from_catalog(code: &str, status: u16) -> Self {
+        match (code, status) {
+            ("session_revoked", 403) => Self::SessionRevoked,
+            ("device_revoked", 403) => Self::DeviceRevoked,
+            (_, 401 | 403) => Self::Denied,
+            _ => Self::Unavailable,
+        }
+    }
+
+    fn retired(self) -> bool {
+        matches!(self, Self::SessionRevoked | Self::DeviceRevoked)
+    }
+}
+
 #[derive(Default)]
 pub struct MachineDirectory {
     registry: MachineRegistry,
@@ -10,7 +33,7 @@ pub struct MachineDirectory {
     revision: u64,
     reading: bool,
     again: bool,
-    pub failed: bool,
+    pub failure: Option<DirectoryFailure>,
     pub loaded: bool,
 }
 
@@ -24,7 +47,7 @@ impl MachineDirectory {
     }
 
     pub fn peer(&self, device: &str) -> Option<PeerView<'_>> {
-        if self.failed {
+        if self.failure.is_some() {
             return None;
         }
         self.registry.relay(device).map(|d| PeerView::new(d, false))
@@ -47,6 +70,10 @@ impl MachineDirectory {
     }
 
     pub fn begin(&mut self) -> Option<u64> {
+        // A new login gets a new directory. Polling cannot restore a retired login.
+        if self.failure.is_some_and(DirectoryFailure::retired) {
+            return None;
+        }
         if self.reading {
             self.again = true;
             return None;
@@ -56,16 +83,31 @@ impl MachineDirectory {
         Some(self.revision)
     }
 
-    /// `None` means the request failed. Keep the last known rows but deny new access until refreshed.
-    pub fn finish(&mut self, revision: u64, result: Option<Vec<Device>>) -> Option<bool> {
+    /// Only an outage may retain display-only rows. A denial invalidates routes and live views.
+    pub fn finish(
+        &mut self,
+        revision: u64,
+        result: Result<Vec<Device>, DirectoryFailure>,
+    ) -> Option<bool> {
         if !self.reading || revision != self.revision {
             return None;
         }
-        self.failed = result.is_none();
         self.loaded = true;
-        if let Some(devices) = result {
-            self.registry.replace_devices(devices);
-        }
+        self.failure = match result {
+            Ok(devices) => {
+                self.registry.replace_devices(devices);
+                None
+            }
+            Err(issue) => {
+                if issue != DirectoryFailure::Unavailable {
+                    self.registry.replace_devices(Vec::new());
+                }
+                if issue.retired() {
+                    self.again = false;
+                }
+                Some(issue)
+            }
+        };
         self.reading = std::mem::take(&mut self.again);
         Some(self.reading)
     }

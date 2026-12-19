@@ -7,7 +7,7 @@ final class ChatDirectory {
     var computers: [Computer]
     var spaces: [SpaceInfo] = []
     var personalLoaded = false
-    var personalFailed = false
+    var personalIssue: PersonalIssue?
     private(set) var loadingSessions = Set<String>()
 
     func setLoadingSessions(_ loading: Bool, on id: String) {
@@ -109,7 +109,7 @@ final class ChatDirectory {
         presence = [:]
         syncedAt = nil
         personalLoaded = false
-        personalFailed = false
+        personalIssue = nil
         loadingSessions.removeAll()
     }
 }
