@@ -208,21 +208,9 @@ impl ContextDrawer {
             }))
             .child(leading_logo)
             .child(
-                div()
-                    .min_w_0()
+                crate::features::ui_templates::pane_title(&t)
                     .flex_shrink(1.)
                     .max_w(px(140.))
-                    .truncate()
-                    .text_size(px(drawer_ty.map_or(ty.content, |d| d.title)))
-                    .line_height(px(drawer_ty.map_or(ty.line_height, |d| d.title_line_height)))
-                    .font_weight(
-                        drawer_ty.map_or(FontWeight::MEDIUM, |d| FontWeight(d.title_weight)),
-                    )
-                    .text_color(if drawer_ty.is_some() {
-                        t.sidebar_text
-                    } else {
-                        t.text
-                    })
                     .child(computer.label.clone()),
             )
             .when(computer.running, |d| {

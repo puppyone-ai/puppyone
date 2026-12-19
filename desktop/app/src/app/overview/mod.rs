@@ -130,6 +130,7 @@ pub(super) struct Overview {
     columns: usize,
     tiles: Rc<RefCell<HashMap<Machine, Rect>>>,
     flight: Option<motion::Flight>,
+    reflow: Option<motion::Reflow>,
 }
 
 impl Overview {
@@ -148,6 +149,9 @@ impl Overview {
     pub fn set_chat(&mut self, card: Option<(Machine, String)>) {
         if card.is_none() {
             self.end_split_drag();
+        }
+        if self.chat.is_some() != card.is_some() {
+            self.reflow = None;
         }
         self.chat = card;
     }
@@ -177,6 +181,8 @@ impl Overview {
             self.back_to_grid();
         }
         self.selected = None;
+        self.reflow = None;
+        self.tiles.borrow_mut().clear();
         self.restoring_generation = None;
         self.cancel_flight();
         true
@@ -227,6 +233,7 @@ impl Overview {
 
     pub fn leave(&mut self) {
         self.visible = false;
+        self.reflow = None;
         self.selected = None;
         self.dragging_split = false;
         self.cycling = false;
@@ -360,6 +367,7 @@ impl Scene<'_> {
         }
         let in_end = self.agent.overview.showing_chat();
         if in_end && self.sidebar.read(cx).home_detail() {
+            self.agent.overview.reflow = None;
             return (None, Some(self.sidebar.clone().into_any_element()));
         }
         let panel = if in_end {
@@ -367,11 +375,20 @@ impl Scene<'_> {
         } else {
             frame.layout.editor
         };
-        let focused = self.agent.overview.focused.clone();
-        let content = match focused {
-            Some(machine) => self.overview_focus(machine, panel, in_end, frame, window, cx),
-            None => self.overview_grid(panel, in_end, frame, window, cx),
+        let computers = self.agent.sidebar.read(cx).computers(cx);
+        let transition = self.screen_reflow(&computers, in_end, window, cx);
+        let content = if self.agent.overview.focused.is_some() {
+            self.overview_focus(computers, panel, in_end, frame, window, cx)
+        } else {
+            self.overview_grid(computers, panel, in_end, frame, window, cx)
         };
+        let content = div()
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .child(content)
+            .children(transition)
+            .into_any_element();
         if in_end {
             (None, Some(content))
         } else {

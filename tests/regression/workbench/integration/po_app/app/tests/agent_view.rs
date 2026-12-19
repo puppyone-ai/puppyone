@@ -138,8 +138,10 @@ fn overview_round_trip_keeps_the_draft_and_drawer_and_never_captures_on_entry(
     // Clicking a screen tile in Home zooms only Home's screen surface without leaving Home.
     click(cx, "ade-overview-screen-local");
     assert!(cx.debug_bounds("ade-overview-focus").is_some());
-    assert!(cx.debug_bounds("ade-home-screen-actions").is_some());
-    assert!(cx.debug_bounds("ade-home-monitor-controls").is_none());
+    assert!(cx.debug_bounds("ade-home-screen-actions").is_none());
+    assert!(cx.debug_bounds("ade-overview-focus-chat").is_none());
+    assert!(cx.debug_bounds("ade-home-screen-transition").is_none());
+    assert!(cx.debug_bounds("cloud-screen-toolbar").is_none());
     assert!(cx.debug_bounds("ade-overview-here").is_some());
     assert!(cx.debug_bounds("inspector-tab-files").is_none());
     view.read_with(cx, |s, cx| {
@@ -411,7 +413,7 @@ fn overview_all_in_one_workbench_splits_chat_and_zooms_screens_independently(
         assert!(grid_right.left() >= px(s.frame.layout.editor.right() - 1.));
         assert!((f32::from(sash.center().x) - s.frame.layout.editor.right()).abs() < 2.);
     });
-    assert!(cx.debug_bounds("ade-home-locate-screen").is_some());
+    assert!(cx.debug_bounds("ade-home-locate-screen").is_none());
     assert!(cx.debug_bounds("ade-home-close-chat").is_some());
     assert!(cx.debug_bounds("ade-overview-screen-local").is_some());
     assert!(cx.debug_bounds("ade-overview-screen-project-a").is_some());
@@ -430,12 +432,24 @@ fn overview_all_in_one_workbench_splits_chat_and_zooms_screens_independently(
 
     // 3. Clicking another computer's screen on the right zooms ONLY the right panel
     //    into that computer while keeping the Local Chat & ActiveContext untouched.
+    let source = cx.debug_bounds("ade-overview-screen-project-a").unwrap();
+    cx.update(|_, cx| cx.set_reduce_motion(false));
     click(cx, "ade-overview-screen-project-a");
+    assert_eq!(cx.debug_bounds("ade-home-zooming-screen"), Some(source));
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    draw(cx);
     let focus_bounds = cx.debug_bounds("ade-overview-focus").unwrap();
-    assert!(cx.debug_bounds("ade-overview-ribbon").is_some());
-    assert!(cx.debug_bounds("ade-overview-mini-local").is_some());
-    assert!(cx.debug_bounds("ade-overview-mini-project-a").is_some());
-    assert!(cx.debug_bounds("ade-overview-mini-project-b").is_some());
+    let ribbon = cx.debug_bounds("ade-overview-ribbon").unwrap();
+    assert!(cx.debug_bounds("ade-overview-mini-project-a").is_none());
+    assert!(cx.debug_bounds("ade-overview-focus-chat").is_none());
+    assert!(ribbon.bottom() <= cx.debug_bounds("ade-overview-focus-stage").unwrap().top());
+    for id in ["ade-overview-mini-local", "ade-overview-mini-project-b"] {
+        let tile = cx.debug_bounds(id).unwrap();
+        assert!(
+            tile.top() > ribbon.top() && tile.bottom() < ribbon.bottom(),
+            "{id} must fit its picture and caption inside the scroll clip: {tile:?} in {ribbon:?}"
+        );
+    }
     view.read_with(cx, |s, cx| {
         assert!(s.agent.overview.open());
         assert!(s.agent.overview.showing_chat());
@@ -448,8 +462,10 @@ fn overview_all_in_one_workbench_splits_chat_and_zooms_screens_independently(
         assert!(focus_bounds.left() >= px(s.frame.layout.editor.right() - 1.));
     });
 
-    // 4. Switching mini-thumbnails in the bottom ribbon switches only the zoomed screen.
+    // 4. A click swaps the large screen with a thumbnail above it, never the chat.
     click(cx, "ade-overview-mini-project-b");
+    assert!(cx.debug_bounds("ade-overview-mini-project-b").is_none());
+    assert!(cx.debug_bounds("ade-overview-mini-project-a").is_some());
     view.read_with(cx, |s, cx| {
         assert_eq!(
             s.agent.overview.focused_machine(),
@@ -484,14 +500,18 @@ fn overview_all_in_one_workbench_splits_chat_and_zooms_screens_independently(
         assert!(!s.sidebar.read(cx).needs_cloud_compute(cx));
     });
 
-    // 5. Returning to all computers keeps the Chat open; clicking Locate focuses Local.
+    // 5. The reverse motion starts where the monitor was. Screen selection stays on the right.
+    cx.update(|_, cx| cx.set_reduce_motion(false));
     click(cx, "ade-overview-back-grid");
+    assert!(cx.debug_bounds("ade-home-zooming-screen").is_some());
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    draw(cx);
     assert!(cx.debug_bounds("ade-overview-grid").is_some());
     view.read_with(cx, |s, _| {
         assert!(s.agent.overview.showing_chat());
         assert_eq!(s.agent.overview.focused_machine(), None);
     });
-    click(cx, "ade-home-locate-screen");
+    click(cx, "ade-overview-screen-local");
     view.read_with(cx, |s, _| {
         assert_eq!(s.agent.overview.focused_machine(), Some(&Machine::Local));
     });

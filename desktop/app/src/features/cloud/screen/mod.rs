@@ -1064,7 +1064,27 @@ impl MachineScreen {
     }
 
     pub(crate) fn home_monitor_ready(&self, cx: &App) -> bool {
-        self.presentation == Presentation::Home && self.is_shown(cx) && self.surface_ready(cx)
+        self.in_home() && self.is_shown(cx) && self.surface_ready(cx)
+    }
+
+    fn template_controls(&self) -> bool {
+        // The official template also declares the individual button slots.
+        // Only an actual override should lay those slots out independently.
+        !self.in_home()
+            && self
+                .drawer_skin
+                .as_ref()
+                .is_some_and(|skin| skin.custom_screen_controls())
+    }
+
+    /// Reserve the same space before a stream attaches so the monitor stays put.
+    pub(crate) fn monitor_controls_height() -> f32 {
+        motion::toolbar_height()
+    }
+
+    pub(crate) fn monitor_bezel(&self, stage: Rect) -> Rect {
+        let aspect = motion::aspect(self.frame_dims().or(self.last_frame_dims));
+        Pose::in_drawer(stage, aspect, false).drawer_bezel(stage)
     }
 
     fn render_inline(&self, entity: &Entity<Self>, stage: Rect, cx: &App) -> Option<AnyElement> {
@@ -1072,18 +1092,8 @@ impl MachineScreen {
         {
             return None;
         }
-        let pose = if self.presentation == Presentation::Home {
-            // Picture and pointer mapping both contain the frame inside this rect.
-            Pose::at_rect(Place::Stage, stage)
-        } else {
-            let aspect = motion::aspect(self.frame_dims().or(self.last_frame_dims));
-            let split = self
-                .drawer_skin
-                .as_ref()?
-                .custom(po_ui_templates::surface::Region::Screen)
-                .is_some();
-            Pose::in_drawer(stage, aspect, split)
-        };
+        let aspect = motion::aspect(self.frame_dims().or(self.last_frame_dims));
+        let pose = Pose::in_drawer(stage, aspect, self.template_controls());
         let layout = ScreenLayout {
             stage,
             shown: Some(Shown {
@@ -1107,10 +1117,8 @@ impl MachineScreen {
         {
             return rect;
         }
-        motion::on_stage(
-            stage,
-            motion::aspect(self.frame_dims().or(self.last_frame_dims)),
-        )
+        let aspect = motion::aspect(self.frame_dims().or(self.last_frame_dims));
+        Pose::in_drawer(stage, aspect, self.template_controls()).rect
     }
 
     /// The machine this screen is bound to now, as the overview names it.
@@ -1726,10 +1734,10 @@ impl Render for MachineScreen {
                 })
                 .size_full();
             let input = input.child(picture).into_any_element();
-            return if self.presentation == Presentation::Home {
-                input
-            } else {
+            return if self.template_controls() {
                 self.drawer_page(&entity, input, cx)
+            } else {
+                input
             };
         }
         input

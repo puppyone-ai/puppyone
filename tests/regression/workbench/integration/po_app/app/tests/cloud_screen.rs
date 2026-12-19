@@ -23,6 +23,37 @@ fn click_selector(cx: &mut VisualTestContext, selector: &'static str) {
     draw(cx);
 }
 
+/// Native ADE placements must keep the monitor and the complete toolbar
+/// together, centered within their measured pane rather than the whole window.
+fn assert_centered_ade_monitor(cx: &mut VisualTestContext) {
+    let stage = cx.debug_bounds("cloud-screen-stage").unwrap();
+    let bezel = cx.debug_bounds("cloud-screen-bezel").unwrap();
+    let bar = cx.debug_bounds("cloud-screen-toolbar").unwrap();
+    let above = f32::from(bezel.top() - stage.top());
+    let below = f32::from(stage.bottom() - bar.bottom());
+    assert!(
+        above >= -1. && below >= -1. && (above - below).abs() <= 1.1,
+        "center the whole monitor: {bezel:?} and {bar:?} in {stage:?}"
+    );
+    assert!(bar.top() >= bezel.bottom());
+    for id in [
+        "cloud-screen-toolbar-control",
+        "cloud-screen-screenshot",
+        "cloud-screen-expand",
+        "cloud-screen-more-trigger",
+        "cloud-screen-led",
+        "cloud-screen-power",
+    ] {
+        let action = cx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"));
+        assert!(
+            action.left() >= bar.left() && action.right() <= bar.right(),
+            "{id}: {action:?} in {bar:?}"
+        );
+    }
+}
+
 /// The open screen sits inside its flush pure-black sidebar padding bezel at
 /// the top of the stage, horizontally centred at the desktop's shape (the test
 /// desktop is 4×2: 2:1), with room underneath for the restrained toolbar.
@@ -1125,14 +1156,11 @@ fn check_agent_screen(cx: &mut TestAppContext, custom: bool) {
         );
         let viewport = cx.debug_bounds("ade-overview-focus-stage").unwrap();
         let live = cx.debug_bounds("cloud-screen-live").unwrap();
-        let actions = cx.debug_bounds("ade-home-screen-actions").unwrap();
-        let controls = cx.debug_bounds("ade-home-monitor-controls").unwrap();
-        assert_eq!(
-            live, viewport,
-            "one measured rectangle for preview and stream"
-        );
-        assert!(controls.top() >= viewport.bottom());
-        assert!((f32::from(actions.center().y - controls.center().y)).abs() < 1.1);
+        let controls = cx.debug_bounds("cloud-screen-toolbar").unwrap();
+        assert_eq!(cx.debug_bounds("cloud-screen-stage").unwrap(), viewport);
+        assert_centered_ade_monitor(cx);
+        assert!(cx.debug_bounds("ade-overview-ribbon").unwrap().bottom() <= viewport.top());
+        assert!(cx.debug_bounds("ade-overview-mini-project-a").is_none());
         view.read_with(cx, |s, cx| {
             let screen = s.cloud.read(cx).screen.read(cx);
             assert!(screen.pointer_at(live.center()).is_some());
@@ -1555,7 +1583,7 @@ fn ade_unified_cloud_screen_gates_unpaid_and_streams_immediately_when_paid(
 }
 
 #[gpui::test]
-fn screen_is_top_aligned_and_changes_resolution_only_when_user_picks_preset(
+fn ade_screen_centers_with_its_toolbar_and_only_resizes_on_explicit_preset(
     cx: &mut TestAppContext,
 ) {
     let resize_requests: Arc<Mutex<Vec<(u16, u16)>>> = Arc::new(Mutex::new(Vec::new()));
@@ -1677,9 +1705,9 @@ fn screen_is_top_aligned_and_changes_resolution_only_when_user_picks_preset(
     );
     draw(cx);
 
-    // 1. Pure-black sidebar padding band sits flush with the right drawer's top,
-    //    left, and right edges (0px outer gray gap), insets the live desktop by 12px
-    //    of pure black padding, and puts the restrained toolbar cleanly below it.
+    // 1. Center the bezel and toolbar as a unit. Preserve the black side padding
+    //    and the actual desktop aspect ratio inside the display.
+    assert_centered_ade_monitor(cx);
     let stage = cx.debug_bounds("cloud-screen-stage").unwrap();
     let bezel = cx
         .debug_bounds("cloud-screen-bezel")
@@ -1690,9 +1718,8 @@ fn screen_is_top_aligned_and_changes_resolution_only_when_user_picks_preset(
         .expect("restrained screen toolbar sits directly below the bezel");
     assert!(
         (f32::from(bezel.origin.x - stage.origin.x)).abs() <= 1.
-            && (f32::from(bezel.origin.y - stage.origin.y)).abs() <= 1.
             && (f32::from(bezel.size.width - stage.size.width)).abs() <= 1.,
-        "black padding band must sit flush with sidebar edges (0px gray margin): bezel={bezel:?} stage={stage:?}"
+        "black padding band must span the sidebar: bezel={bezel:?} stage={stage:?}"
     );
     assert!(
         (f32::from(live.origin.x - bezel.origin.x) - 12.).abs() <= 1.

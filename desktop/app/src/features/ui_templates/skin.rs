@@ -223,6 +223,12 @@ impl Skin {
         }
     }
 
+    pub(crate) fn custom_screen_controls(&self) -> bool {
+        self.page_view(Region::Screen).is_some()
+            || (self.custom(Region::Screen).is_some()
+                && self.layout(Region::Screen) != reference(self.dark).layout(Region::Screen))
+    }
+
     /// More specialized native layouts can opt into their existing grouped view.
     pub fn custom(&self, region: Region) -> Option<&Node> {
         let root = self.root(region);

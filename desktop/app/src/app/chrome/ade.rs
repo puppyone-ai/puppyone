@@ -78,9 +78,7 @@ impl<'a> AdeChrome<'a> {
             .into_any_element()
     }
 
-    /// Quiet top-right Chat actions while Home (`All computers`) displays a Chat
-    /// beside the computers wall: jump the right panel to this chat's computer,
-    /// or tuck the Chat away while preserving its session and unsent draft.
+    /// Chat owns only its own visibility. Monitor navigation lives in Home's end pane.
     fn home_chat_controls(self) -> AnyElement {
         use crate::localization::t as tr;
         h_flex()
@@ -88,17 +86,6 @@ impl<'a> AdeChrome<'a> {
             .h_full()
             .flex_shrink_0()
             .items_center()
-            .gap(px(2.))
-            .child(
-                IconButton::new("ade-home-locate-screen", "monitor")
-                    .debug_selector(|| "ade-home-locate-screen".into())
-                    .label(tr("ade.overview.showScreen"))
-                    .w(px(theme::control_compact()))
-                    .rounded(px(theme::metric::TOOLBAR_ACTION_RADIUS))
-                    .on_click(self.chrome.listener(|s, _, _, cx| {
-                        s.command(Command::FocusOverviewActiveComputer, cx)
-                    })),
-            )
             .child(
                 IconButton::new("ade-home-close-chat", "chevrons-left")
                     .debug_selector(|| "ade-home-close-chat".into())
@@ -212,20 +199,23 @@ impl<'a> AdeChrome<'a> {
                 .h_full()
                 .flex_shrink_0()
                 .items_center()
-                .when(top.home_chat || show_right_toggle || notice.is_some(), |d| {
-                    d.child(
-                        h_flex()
-                            .h_full()
-                            .items_center()
-                            .gap(px(6.))
-                            .pr(px(pad_right))
-                            .children(notice)
-                            .when(top.home_chat, |d| d.child(self.home_chat_controls()))
-                            .when(show_right_toggle, |d| {
-                                d.child(self.toggle_right_sidebar_button(cx))
-                            }),
-                    )
-                })
+                .when(
+                    top.home_chat || show_right_toggle || notice.is_some(),
+                    |d| {
+                        d.child(
+                            h_flex()
+                                .h_full()
+                                .items_center()
+                                .gap(px(6.))
+                                .pr(px(pad_right))
+                                .children(notice)
+                                .when(top.home_chat, |d| d.child(self.home_chat_controls()))
+                                .when(show_right_toggle, |d| {
+                                    d.child(self.toggle_right_sidebar_button(cx))
+                                }),
+                        )
+                    },
+                )
                 .children(trailing_controls)
                 .into_any_element(),
         )

@@ -130,6 +130,7 @@ impl Shell {
         if self.agent.overview.focused_machine() == Some(machine) {
             return;
         }
+        self.agent.overview.begin_reflow(machine, cx);
         self.agent.overview.focus_screen(machine.clone());
         self.bind_home_monitor(cx);
         self.frame.focus.focus(window, cx);
@@ -153,9 +154,10 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.agent.overview.focused_machine().is_none() {
+        let Some(machine) = self.agent.overview.focused_machine().cloned() else {
             return;
-        }
+        };
+        self.agent.overview.begin_reflow(&machine, cx);
         self.agent.overview.back_to_grid();
         self.cloud.update(cx, |cloud, cx| {
             cloud.release_screen_control(cx);
@@ -456,7 +458,6 @@ impl Shell {
                     | Command::ToggleExplorer
                     | Command::ToggleOverview
                     | Command::CloseOverviewChat
-                    | Command::FocusOverviewActiveComputer
                     | Command::ToggleRightSidebar
                     | Command::ToggleFiles
                     | Command::TogglePreview
@@ -692,7 +693,6 @@ impl Shell {
             }
             Command::ToggleOverview => self.show_overview(window, cx),
             Command::CloseOverviewChat => self.close_overview_chat(window, cx),
-            Command::FocusOverviewActiveComputer => self.focus_overview_active_computer(window, cx),
             Command::ToggleExplorer => {
                 self.panes.update(cx, |p, cx| p.toggle_explorer(cx));
             }
