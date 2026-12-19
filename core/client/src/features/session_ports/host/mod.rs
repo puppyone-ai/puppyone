@@ -10,7 +10,7 @@ mod catalog;
 mod client;
 mod history;
 
-pub use catalog::CatalogStart;
+pub use catalog::{CatalogStart, PickerCatalog};
 
 pub use client::{
     CatalogUpdates, Channel1Connector, DirectClientTransport, DuplexServiceTransport, HostCatalog,

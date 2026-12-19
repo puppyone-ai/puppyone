@@ -34,7 +34,8 @@ final class ChatUITests: XCTestCase {
         XCTAssertTrue(app.buttons["chat-title"].waitForExistence(timeout: 5))
         let reply = composerFrames(leading: "Attach", input: "composer")
         attach("Reply in chat")
-        // Same columns on both pages (on a computer's page the composer sits above its tabs).
+        XCTAssertLessThan(reply.field.maxY, app.buttons["tab-Chats"].frame.minY)
+        // Both composers sit above the computer's tabs.
         XCTAssertEqual(starter.leading.midX, reply.leading.midX, accuracy: 1)
         XCTAssertEqual(starter.field.minX, reply.field.minX, accuracy: 1)
         XCTAssertEqual(starter.send.midX, reply.send.midX, accuracy: 1)
@@ -165,9 +166,12 @@ final class ChatUITests: XCTestCase {
         let back = bar.buttons.matching(NSPredicate(format: "label IN %@", ["To-Do-List", "Back"]))
         XCTAssertTrue(back.firstMatch.waitForExistence(timeout: 5))
         XCTAssertEqual(back.count, 1)
+        XCTAssertTrue(app.buttons["tab-Chats"].isSelected)
+        XCTAssertTrue(app.buttons["tab-Files"].isHittable)
+        XCTAssertTrue(app.buttons["tab-Screen"].isHittable)
         attach("Single back button")
         back.firstMatch.tap()
-        XCTAssertTrue(app.buttons["tab-Chats"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["chat-c1"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["tab-Chats"].isSelected)
         XCTAssertTrue(app.navigationBars["To-Do-List"].exists)
 
@@ -178,7 +182,7 @@ final class ChatUITests: XCTestCase {
         let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.015, dy: 0.5))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
         edge.press(forDuration: 0.01, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
-        XCTAssertTrue(app.buttons["tab-Chats"].waitForExistence(timeout: 5))
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
         XCTAssertTrue(app.navigationBars["To-Do-List"].exists)
     }
 

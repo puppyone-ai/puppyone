@@ -229,6 +229,7 @@ final class AppStore: BackendSink {
         model: String?,
         effort: String? = nil,
         mode: String? = nil,
+        workspaceFiles: [String] = [],
         text: String
     ) -> String {
         let id = backend.chats.makeNewChatId()
@@ -248,7 +249,7 @@ final class AppStore: BackendSink {
         ch.hostMode = mode
         directory.insertChatAtTop(ch)
         recomputePresence()
-        if !text.isEmpty && !send(id, text: text) { discardUnsentChat(id) }
+        if !text.isEmpty && !send(id, text: text, attachments: workspaceFiles) { discardUnsentChat(id) }
         return id
     }
 

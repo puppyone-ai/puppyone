@@ -12,7 +12,6 @@ struct ComputerPage: View {
     @Environment(\.layoutDirection) private var direction
     @State private var fileRegion = FileSwipeRegion()
     @State private var refreshID = 0
-    @State private var typing = false
     /// A suggestion tapped on an empty computer, for the box.
     @State private var prefill: String?
     @State private var fullScreen = false
@@ -33,7 +32,7 @@ struct ComputerPage: View {
                     }
                     switch tab {
                     case .chats:
-                        ComputerChatList(c: c, folder: chatFolder(for: c), refreshID: refreshID, pickFolder: { store.navigator.chatFolder[c.id] = $0 }) {
+                        ComputerChatList(c: c, folder: chatFolder(for: c), refreshID: refreshID, pickFolder: { store.navigator.selectChatFolder($0, on: c) }) {
                             prefill = $0
                         }
                     case .files:
@@ -57,7 +56,8 @@ struct ComputerPage: View {
                 up(from: folder)
             })
             .background(PO.canvas)
-            .safeAreaInset(edge: .bottom) { bottom(c, tabs: tabs, tab: tab) }
+            .safeAreaInset(edge: .bottom) { box(c, tab).padding(.bottom, 6).computerBarBackground() }
+            .onChange(of: tab) { boxFocus = false }
             .sensoryFeedback(.selection, trigger: tab)
             .sensoryFeedback(.impact(weight: .light), trigger: others) { _, now in now }
             .navigationTitle(c.name)
@@ -69,28 +69,6 @@ struct ComputerPage: View {
         }
     }
 
-    /// The box, and under it the tabs (out of the keyboard's way while typing).
-    private func bottom(_ c: Computer, tabs: [ComputerTab], tab: ComputerTab) -> some View {
-        let editing = typing || boxFocus
-        return VStack(spacing: 6) {
-            box(c, tab)
-            if !editing && tabs.count > 1 {
-                ComputerTabBar(tabs: tabs, selection: tab) { select($0) }
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-        }
-        .frame(maxWidth: .infinity)
-        // Only the lip fades. Nothing behind the box, tabs or home indicator shows through.
-        .background(PO.canvas, ignoresSafeAreaEdges: [.horizontal, .bottom])
-        .background(alignment: .top) {
-            LinearGradient(colors: [PO.canvas.opacity(0), PO.canvas], startPoint: .top, endPoint: .bottom)
-                .frame(height: 20)
-                .offset(y: -20)
-                .allowsHitTesting(false)
-        }
-        .animation(.snappy, value: editing)
-    }
-
     /// What the box does on each tab.
     @ViewBuilder
     private func box(_ c: Computer, _ tab: ComputerTab) -> some View {
@@ -99,8 +77,8 @@ struct ComputerPage: View {
         case .chats:
             let folder = chatFolder(for: c)
             if c.canSend(in: folder) {
-                ChatStarter(place: Place(cid: c.id, folder: folder), showPlace: false, agentRefreshID: refreshID,
-                            editing: $typing, prefill: $prefill, saved: $draft.chat) { id in
+                ChatStarter(place: Place(cid: c.id, folder: folder), showPlace: false,
+                            draft: draft, prefill: $prefill) { id in
                     store.navigator.path.append(.chat(id))
                 }
                 .id(folder)
@@ -182,12 +160,6 @@ struct ComputerPage: View {
         store.directory.computers.count > 1 || store.capabilities.createComputer
     }
 
-    private func select(_ t: ComputerTab) {
-        boxFocus = false
-        if t != .screen { store.navigator.tookOver.remove(cid) }
-        store.navigator.computerTab[cid] = t
-    }
-
     private func pick(_ id: String) {
         withAnimation(.snappy) { others = false }
         if id == ComputerSwitcher.newComputer {
@@ -207,6 +179,9 @@ struct ComputerPage: View {
               store.navigator.path.last == .computer(cid) else { return }
         store.reload()
         refreshID &+= 1
+        if tab == .chats, let c = store.directory.computer(cid), c.isPersonalHost, let folder = chatFolder(for: c) {
+            store.followAgents(draft.picker, at: Place(cid: cid, folder: folder), refresh: true)
+        }
         if tab == .files, case .failed = store.filesState[cid] {
             store.openFiles(cid, again: true)
         }

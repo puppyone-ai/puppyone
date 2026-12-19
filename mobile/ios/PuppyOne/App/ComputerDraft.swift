@@ -4,12 +4,33 @@ import Observation
 /// A draft belongs to one computer, even while the tab that renders it is absent.
 @MainActor @Observable
 final class ComputerDraft {
+    let picker = HostAgentPicker()
     var chat = ""
+    var references: [String] = []
+    private var parked: [String?: (text: String, files: [String])] = [:]
     var files = ""
     var instruction = ""
     var recipient: String?
     var feedback: String?
     var queuedChat: String?
+
+    /// Never transfer unsent text or file references to another grant.
+    func switchFolder(from old: String?, to next: String?) {
+        guard old != next else { return }
+        parked[old] = (chat, references)
+        let saved = parked.removeValue(forKey: next)
+        chat = saved?.text ?? ""
+        references = saved?.files ?? []
+        picker.stop(clear: true)
+    }
+
+    func revoke(_ folders: Set<String>, current: String?) {
+        for folder in folders { parked[folder] = nil }
+        guard let current, folders.contains(current) else { return }
+        chat = ""
+        references = []
+        picker.stop(clear: true)
+    }
 
     func choose(_ id: String) {
         recipient = id
@@ -44,7 +65,8 @@ extension AppStore {
         for old in directory.computers {
             let computer = next.first { $0.id == old.id }
             let replaced = old.isPersonalHost && old.registration != computer?.registration
-            if old.isPersonalHost && (replaced || computer?.status.isUp != true) {
+            if old.isPersonalHost && (replaced || computer?.status.isUp != true || computer?.paused == true) {
+                navigator.stopAgentPicker(on: old.id, clear: true)
                 navigator.tookOver.remove(old.id)
                 screens.removeValue(forKey: old.id)?.close()
             }

@@ -12,7 +12,8 @@ use std::sync::{Arc, Mutex};
 
 use po_contracts::agent::contract::activity_semantics::is_tool_activity;
 use po_contracts::agent::contract::dto::{AgentProjection, Part, Turn as SourceTurn};
-use po_contracts::agent::contract::session_port::AgentSessionPort;
+use po_contracts::agent::contract::reference_identity::normalize_agent_workspace_relative_path;
+use po_contracts::agent::contract::session_port::{AgentSessionPort, InputPart, SubmitTurn};
 use po_contracts::wake::Wake;
 use po_client::features::chat_session::domain::activity_presentation::{
     agent_activity_summary, command_metadata, format_agent_activity_label, output_for_activity,
@@ -409,19 +410,41 @@ impl LiveChat {
     /// Sends a message (a new chat's first message creates its session). It
     /// shows at once as the chat's pending prompt, until its turn arrives.
     pub fn send(&self, text: String) -> Result<(), MobileError> {
+        self.send_workspace_files(text, Vec::new())
+    }
+
+    /// Files already on this Host are workspace mentions, not uploaded bytes or
+    /// an instruction interpolated into the user's text. The Host resolves them.
+    pub fn send_workspace_files(&self, text: String, paths: Vec<String>) -> Result<(), MobileError> {
         let _selection = match &self.target {
             Some(Target::Cloud(target)) => Some(target.port.lock().unwrap()),
             _ => None,
         };
         if !self.active() { return Err(MobileError::Failed { reason: "Chat is no longer open.".into() }); }
+        let mut turn = SubmitTurn::default();
+        if !paths.is_empty() {
+            turn.parts.push(InputPart::Text { text: text.clone() });
+            for path in paths {
+                let value = serde_json::Value::String(path);
+                let relative_path = normalize_agent_workspace_relative_path(Some(&value))
+                    .filter(|p| p != "." && value.as_str() == Some(p.as_str()))
+                    .ok_or_else(|| MobileError::Failed { reason: "Choose a file inside this workspace.".into() })?;
+                turn.parts.push(InputPart::WorkspaceMention { relative_path, display_name: None });
+            }
+        }
         let after = self.controller.projection().turns.len();
         *self.sent.lock().unwrap() = Some(Sent {
-            text: text.clone(),
+            text: if turn.parts.is_empty() { text.clone() } else { turn.prompt_text() },
             after,
             error: None,
         });
         self.controller.set_draft(text);
-        self.controller.submit_draft().map(|_| ()).map_err(|e| {
+        let result = if turn.parts.is_empty() {
+            self.controller.submit_draft()
+        } else {
+            self.controller.submit(turn.parts)
+        };
+        result.map(|_| ()).map_err(|e| {
             if let Some(sent) = self.sent.lock().unwrap().as_mut() {
                 sent.error = Some(e.message.clone());
             }

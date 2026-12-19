@@ -341,6 +341,7 @@ struct FullScreenView: View {
             }
             .padding(.horizontal, 16).padding(.top, 8)
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) { ComputerDock(fullScreen: cid) { dismiss() } }
         .environment(\.colorScheme, .dark)
         .onChange(of: mine) { if !mine { typing = false } }
         .onAppear { Orientation.set(.landscapeRight) }

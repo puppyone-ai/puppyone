@@ -704,6 +704,27 @@ fn picker_rechecks_a_cached_login_refusal_once_before_offering_a_default() {
 }
 
 #[test]
+fn a_streaming_picker_offers_ready_agents_before_rechecking_other_logins() {
+    use crate::features::session_ports::host::CatalogStart;
+    let read = |start: CatalogStart| runtime().block_on(start.next_picker()).unwrap().unwrap();
+    let (client, host) = client_of(true);
+    *host.sign_out.lock().unwrap() = Some(true);
+    let early = read(CatalogStart::Load(client, false));
+    assert!(early.checking_logins);
+    assert_eq!(early.capabilities.providers.len(), 1);
+    assert_eq!(early.capabilities.providers[0].id, "codex");
+    assert_eq!(*host.asked.lock().unwrap(), [(None, false)]);
+    let settled = read(early.next);
+    assert!(!settled.checking_logins);
+    assert_eq!(settled.capabilities.providers.len(), 2);
+    assert_eq!(host.revision.receiver_count(), 1);
+    host.revision.send_replace(1);
+    let pushed = read(settled.next);
+    assert!(!pushed.checking_logins);
+    assert_eq!(*host.asked.lock().unwrap(), [(None, false), (None, true), (None, false)]);
+}
+
+#[test]
 fn catalog_refresh_and_subscription_use_one_connection_and_do_not_poll() {
     let (client, host) = client_of(false);
     let mut catalog = client

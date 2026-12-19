@@ -337,6 +337,13 @@ impl CatalogUpdates {
     }
 }
 
+pub(super) fn needs_login_recheck(caps: &MachineCapabilities) -> bool {
+    caps.agent_list
+        .iter()
+        .flatten()
+        .any(|row| row.availability == AgentAvailability::SignInRequired)
+}
+
 fn normalize_catalog(caps: &mut MachineCapabilities) {
     let mut ids = std::collections::HashSet::new();
     if let Some(rows) = &mut caps.agent_list {
@@ -507,11 +514,7 @@ impl HostClient {
             if opening
                 && !refresh
                 && mode == AgentCatalogMode::Detailed
-                && caps
-                    .agent_list
-                    .iter()
-                    .flatten()
-                    .any(|row| row.availability == AgentAvailability::SignInRequired)
+                && needs_login_recheck(&caps)
             {
                 caps = client.query_capabilities(None, true, Some(mode)).await?;
             }
