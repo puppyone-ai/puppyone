@@ -4163,6 +4163,17 @@ fn left_sidebar_multi_session_card_marks_follow_experimental_feature_flag(
 fn ade_new_cloud_machine_dialog_picks_identity_livery_screen_and_boots_without_ide_create_project(
     cx: &mut TestAppContext,
 ) {
+    new_machine_creation(cx, false);
+}
+
+#[gpui::test]
+fn ade_new_cloud_machine_keeps_the_form_on_project_limit_and_does_not_replay_blocked_invites(
+    cx: &mut TestAppContext,
+) {
+    new_machine_creation(cx, true);
+}
+
+fn new_machine_creation(cx: &mut TestAppContext, denials: bool) {
     use crate::features::cloud::{CatalogState, account};
     use crate::ui::components::ComputerShape;
     use std::sync::{Arc, Mutex};
@@ -4175,6 +4186,8 @@ fn ade_new_cloud_machine_dialog_picks_identity_livery_screen_and_boots_without_i
     let sandbox_req_r = sandbox_req.clone();
     let visibility_req_r = visibility_req.clone();
     let added_members_r = added_members.clone();
+    let creation_keys = Arc::new(Mutex::new(Vec::new()));
+    let keys = creation_keys.clone();
 
     let responder: crate::cloud::auth::Responder = Arc::new(move |request| {
         let path = request.path.as_str();
@@ -4215,6 +4228,15 @@ fn ade_new_cloud_machine_dialog_picks_identity_livery_screen_and_boots_without_i
             let body = request.body.clone().unwrap_or_default();
             let name = body["name"].as_str().unwrap_or("Lamp").to_owned();
             let org = body["org_id"].as_str().unwrap_or("").to_owned();
+            let mut keys = keys.lock().unwrap();
+            keys.push(request.idempotency_key.clone().expect("creation key"));
+            if denials && keys.len() == 1 {
+                return Err(crate::cloud::auth::Error::Response(
+                    403,
+                    Some(crate::cloud::auth::PROJECT_LIMIT_EXCEEDED),
+                    Default::default(),
+                ));
+            }
             *created_req_r.lock().unwrap() = Some((name.clone(), org));
             return Ok(serde_json::json!({
                 "code": 0,
@@ -4238,6 +4260,13 @@ fn ade_new_cloud_machine_dialog_picks_identity_livery_screen_and_boots_without_i
                     .lock()
                     .unwrap()
                     .push((uid.to_owned(), role.to_owned()));
+            }
+            if denials {
+                return Err(crate::cloud::auth::Error::Response(
+                    409,
+                    Some("seat_purchase_required"),
+                    Default::default(),
+                ));
             }
             return Ok(serde_json::json!({"code": 0, "data": null}));
         }
@@ -4445,6 +4474,27 @@ fn ade_new_cloud_machine_dialog_picks_identity_livery_screen_and_boots_without_i
         .debug_bounds("ade-new-machine-submit")
         .expect("Turn on button");
     cx.simulate_click(submit.center(), Modifiers::none());
+    if denials {
+        for selector in ["ade-new-machine-submit", "ade-new-machine-retry"] {
+            settle_cloud(&view, cx, selector, &|s, cx| {
+                s.top_dialog(cx).as_deref() == Some("Billing")
+            });
+            view.read_with(cx, |s, cx| {
+                assert!(s.has_dialog("NewCloudMachine", cx));
+                assert!(!s.agent.launcher.read(cx).is_cloud_live("project-lamp"));
+            });
+            view.update_in(cx, |s, w, cx| {
+                s.dialogs.update(cx, |d, cx| d.dismiss_top(w, cx))
+            });
+            cx.run_until_parked();
+            draw(cx);
+            let retry = cx.debug_bounds(selector).expect("original task stays open");
+            cx.simulate_click(retry.center(), Modifiers::none());
+        }
+        let keys = creation_keys.lock().unwrap();
+        assert_eq!(keys.len(), 2);
+        assert_eq!(keys[0], keys[1]);
+    }
     settle_cloud(&view, cx, "new cloud machine created and connected live", &|s, cx| {
         s.agent.launcher.read(cx).is_cloud_live("project-lamp")
             && s.top_dialog(cx).is_none()

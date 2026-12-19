@@ -96,7 +96,10 @@ fn cold_cloud_card_switch_locks_selection_shows_pending_skeleton_syncs_right_dra
             if request.path.ends_with("/agents/sessions") {
                 return Ok(serde_json::json!({"data": []}));
             }
-            if request.path.ends_with("/agents/sessions/cloud-hist-42/runs") {
+            if request
+                .path
+                .ends_with("/agents/sessions/cloud-hist-42/runs")
+            {
                 runs_fetched.fetch_add(1, Ordering::SeqCst);
                 return Ok(serde_json::json!([
                     {
@@ -350,9 +353,12 @@ fn warm_roundtrip_reuses_workspace_pool_and_retained_tree_at_zero_ms(cx: &mut Te
     assert!(cx.debug_bounds("ade-files-switching").is_none());
     assert!(cx.debug_bounds("ade-pending-card").is_none());
 
-    settle_cloud(&view, cx, "warm Cloud A re-entered via WorkspacePool", &|s, cx| {
-        s.hosted_project(cx).as_deref() == Some("project-a")
-    });
+    settle_cloud(
+        &view,
+        cx,
+        "warm Cloud A re-entered via WorkspacePool",
+        &|s, cx| s.hosted_project(cx).as_deref() == Some("project-a"),
+    );
     assert_eq!(
         prepare_calls.load(Ordering::SeqCst),
         1,
@@ -434,6 +440,174 @@ fn speculative_prewarm_warms_cloud_machine_silently_without_disrupting_active_co
         1,
         "promoting a pre-warmed Cloud Machine must reuse the pre-warmed Workspace without a second handshake"
     );
+}
+
+#[gpui::test]
+fn exhausted_prewarm_only_prompts_for_foreground_creation_and_keeps_manual_retry(
+    cx: &mut TestAppContext,
+) {
+    use crate::app::agent_bench::CloudConnectionState;
+    use crate::cloud::auth::Error;
+    use crate::features::cloud::CreatingCloudMachine;
+    use crate::ui::components::ComputerShape;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let starts = calls.clone();
+    let base = cloud_project_responder();
+    let responder: crate::cloud::auth::Responder = Arc::new(move |request| {
+        if request.path.ends_with("/workbench") {
+            starts.fetch_add(1, Ordering::SeqCst);
+            return Err(Error::Response(
+                402,
+                Some("workbench_hours_exhausted"),
+                Default::default(),
+            ));
+        }
+        base(request)
+    });
+    let (view, cx, _dir, root, _live) = setup_ade_with_local_and_cloud(cx, responder);
+    view.update(cx, |s, cx| {
+        s.cloud.read(cx).catalog.clone().update(cx, |c, _| {
+            let CatalogState::Ready(entries) = &mut c.state else {
+                panic!()
+            };
+            entries[0].org = Some("org-fixture".into());
+        });
+        s.prewarm_cloud_machine("project-a".into(), cx);
+    });
+    settle_cloud(&view, cx, "silent failed prewarm", &|s, cx| {
+        matches!(
+            s.agent.launcher.read(cx).cloud_state("project-a"),
+            CloudConnectionState::Failed(_)
+        )
+    });
+    view.read_with(cx, |s, cx| {
+        assert!(s.top_dialog(cx).is_none());
+        assert_eq!(s.workspace_root(cx).as_deref(), Some(root.as_path()));
+    });
+    view.update_in(cx, |s, w, cx| {
+        s.cloud.read(cx).catalog.clone().update(cx, |c, cx| {
+            c.set_creating(
+                CreatingCloudMachine {
+                    attempt: 1,
+                    project_id: Some("project-a".into()),
+                    name: "Lamp".into(),
+                    shape: ComputerShape::IMacG4,
+                    color: 0x059669,
+                },
+                cx,
+            );
+        });
+        s.prewarm_cloud_machine("project-a".into(), cx);
+        s.show_creating_cloud_machine_status(w, cx);
+    });
+    settle_cloud(&view, cx, "explicit new machine hours gate", &|s, cx| {
+        s.top_dialog(cx).as_deref() == Some("Billing")
+    });
+    view.update_in(cx, |s, w, cx| {
+        s.dialogs.update(cx, |d, cx| d.dismiss_top(w, cx))
+    });
+    cx.run_until_parked();
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        assert_eq!(s.top_dialog(cx).as_deref(), Some("NewCloudMachine"));
+        assert_eq!(s.workspace_root(cx).as_deref(), Some(root.as_path()));
+    });
+    assert!(cx.debug_bounds("ade-new-machine-retry").is_some());
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        2,
+        "dismiss must not restart compute"
+    );
+}
+
+#[gpui::test]
+fn a_submit_can_join_a_typing_wake_but_only_its_current_card_can_request_hours(
+    cx: &mut TestAppContext,
+) {
+    use crate::app::agent_bench::CloudConnectionState;
+    use crate::features::agent_bench::AgentBenchEvent;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let starts = calls.clone();
+    let base = cloud_project_responder();
+    let responder: crate::cloud::auth::Responder = Arc::new(move |request| {
+        if request.path.ends_with("/workbench") {
+            starts.fetch_add(1, Ordering::SeqCst);
+            return Err(crate::cloud::auth::Error::Response(
+                402,
+                Some("workbench_hours_exhausted"),
+                Default::default(),
+            ));
+        }
+        base(request)
+    });
+    let (view, cx, _dir, _root, _live) = setup_ade_with_local_and_cloud(cx, responder);
+    let (first, second) = view.update(cx, |s, cx| {
+        s.cloud.read(cx).catalog.clone().update(cx, |c, _| {
+            let CatalogState::Ready(entries) = &mut c.state else {
+                panic!()
+            };
+            entries[0].org = Some("org-fixture".into());
+        });
+        s.agent.sessions.update(cx, |sess, _| {
+            (
+                sess.insert_saved_cloud_for_test("project-a", "cloud-first", "First"),
+                sess.insert_saved_cloud_for_test("project-a", "cloud-second", "Second"),
+            )
+        })
+    });
+    view.update_in(cx, |s, w, cx| {
+        s.agent
+            .sessions
+            .update(cx, |sess, cx| sess.show_for_test(&first, w, cx))
+    });
+    cx.run_until_parked();
+    draw(cx);
+    for (idx, (submit, switch)) in [(false, false), (true, true), (true, false)]
+        .into_iter()
+        .enumerate()
+    {
+        view.update_in(cx, |s, w, cx| {
+            for &submit in if submit {
+                &[false, true][..]
+            } else {
+                &[false][..]
+            } {
+                s.agent_bench_event(
+                    &AgentBenchEvent::CloudComputeIntent {
+                        root: crate::workspace::machine::ConnectionTarget::cloud_tab_root(
+                            "project-a",
+                        ),
+                        submit,
+                    },
+                    w,
+                    cx,
+                );
+            }
+            if switch {
+                s.agent
+                    .sessions
+                    .update(cx, |sess, cx| sess.show_for_test(&second, w, cx));
+            }
+        });
+        settle_cloud(&view, cx, "hours refusal", &|s, cx| {
+            matches!(
+                s.agent.launcher.read(cx).cloud_state("project-a"),
+                CloudConnectionState::Failed(_)
+            )
+        });
+        view.read_with(cx, |s, cx| {
+            assert_eq!(
+                s.top_dialog(cx).as_deref(),
+                (submit && !switch).then_some("Billing")
+            );
+            assert!(!s.sidebar.read(cx).open(cx));
+        });
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            idx + 1,
+            "one wake per attempt"
+        );
+    }
 }
 
 #[gpui::test]
@@ -535,9 +709,7 @@ fn read_only_cloud_chat_opens_instantly_without_waking_sandbox_until_compute_int
             !s.agent.launcher.read(cx).is_cloud_live("project-a"),
             "Compute Plane stays Sleeping during read-only chat browse"
         );
-        assert!(
-            !s.agent.launcher.read(cx).has_cloud_workbench("project-a")
-        );
+        assert!(!s.agent.launcher.read(cx).has_cloud_workbench("project-a"));
     });
     assert_eq!(
         workbench_calls.load(Ordering::SeqCst),

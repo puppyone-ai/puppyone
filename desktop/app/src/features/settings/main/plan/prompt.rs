@@ -28,6 +28,10 @@ pub(crate) enum BillingIntent {
         name: String,
     },
     Hours(String),
+    // Creation has a selected Space but no project ID yet.
+    Projects(String),
+    Storage(String),
+    SeatReview(String),
     Unresolved,
     Seats {
         operation: String,
@@ -142,6 +146,14 @@ pub(crate) fn usage_summary(snapshot: &PlanSnapshot) -> Vec<(&'static str, Strin
     rows
 }
 
+fn storage_full(snapshot: &PlanSnapshot) -> bool {
+    snapshot
+        .usage
+        .as_ref()
+        .zip(snapshot.organization.as_deref())
+        .is_some_and(|(usage, org)| usage.storage_full_for(org))
+}
+
 fn pending_activation(operations: &[Operation], id: &str, seats: u64) -> bool {
     operations.iter().any(|o| {
         o.id == id
@@ -229,6 +241,7 @@ impl Surface {
                 };
                 Some(org)
             }
+            Projects(id) | Storage(id) | SeatReview(id) => Some(id.clone()),
             Seats { .. } | Stop => self.plan_org(),
         };
         if !matches!(intent, Credit) {
@@ -400,7 +413,7 @@ impl Surface {
                     }
                 }
                 Outcome::Waiting if c.polling.is_none() && p.refresh.is_none() => {
-                    // Add-ons have no Cloud operation; settlement can also lag an operation.
+                    // The entitlement read can lag a terminal operation.
                     p.refresh = Some(cx.spawn(async move |this, cx| {
                         for n in 0..30 {
                             cx.background_executor().timer(billing::poll_delay(n)).await;
@@ -443,6 +456,14 @@ impl Surface {
         let Some(summary) = page.snapshot.summary.as_ref() else {
             return;
         };
+        // A 409 is a reason to review pending activations, never to pick an
+        // arbitrary operation or infer a number of seats from the member list.
+        if matches!(p.intent, SeatReview(_)) || summary.status == "past_due" {
+            return;
+        }
+        if matches!(p.intent, Storage(_)) && !storage_full(&page.snapshot) {
+            return;
+        }
         p.seeded = true;
         if let Seats {
             ref operation,
@@ -496,6 +517,7 @@ impl Surface {
             || c.disabled
             || c.operations_loaded != Some(true)
             || !p.seeded
+            || (matches!(p.intent, Storage(_)) && !storage_full(&page.snapshot))
             || p.complete
         {
             return;

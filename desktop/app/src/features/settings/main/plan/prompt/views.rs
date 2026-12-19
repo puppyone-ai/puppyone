@@ -98,7 +98,9 @@ impl Surface {
         let (key, icon, ink) = match p.intent {
             Screen { .. } => ("native.billing.screen", "monitor", t.purple),
             Hours(_) => ("native.plan.computerHours", "clock", t.warning),
-            Seats { .. } => ("settings.plan.peopleLabel", "users", t.purple),
+            Projects(_) => ("settings.plan.spec.projects", "folder", t.warning),
+            Storage(_) => ("settings.plan.storageLabel", "hard-drive", t.warning),
+            Seats { .. } | SeatReview(_) => ("settings.plan.peopleLabel", "users", t.purple),
             Stop => ("settings.sidebar.seats", "calendar", t.muted),
             Credit | Unresolved => unreachable!(),
         };
@@ -198,8 +200,10 @@ impl Surface {
                     "native.billing.openScreen",
                     &[("name", name.clone().into())],
                 ),
-                Hours(_) => tr("native.billing.hoursBody").to_owned(),
-                Seats { .. } => tr("native.billing.seatTitle").to_owned(),
+                Hours(_) => tr("native.plan.computerHours").to_owned(),
+                Projects(_) => tr("native.billing.projectsFull").to_owned(),
+                Storage(_) => tr("native.billing.storageFull").to_owned(),
+                Seats { .. } | SeatReview(_) => tr("native.billing.seatTitle").to_owned(),
                 _ => tr(key).to_owned(),
             };
             let mut d = d.child(heads(
@@ -264,7 +268,28 @@ impl Surface {
             );
         }
         if snapshot.can_manage_billing == Some(false) && !snapshot.error {
-            let hours = matches!(p.intent, Hours(_));
+            if matches!(p.intent, SeatReview(_) | Seats { .. }) {
+                return shell(
+                    d.child(heads(
+                        tr("native.billing.seatTitle"),
+                        tr("native.billing.ownerOnly"),
+                        t,
+                    ))
+                    .footer(self.cancel_prompt(cx)),
+                );
+            }
+            let (title, request_key) = match &p.intent {
+                Hours(_) => ("native.billing.out", "native.billing.requestHours"),
+                Projects(_) => (
+                    "native.billing.projectsFull",
+                    "native.billing.requestProjects",
+                ),
+                Storage(_) => (
+                    "native.billing.storageFull",
+                    "native.billing.requestStorage",
+                ),
+                _ => ("native.billing.needSeat", "native.billing.requestScreen"),
+            };
             // Use only members already loaded for this session and space. Do not
             // fetch the whole directory just to identify the request recipient.
             let owner = self
@@ -305,53 +330,83 @@ impl Surface {
                 .child(fine(detail, t).max_w(px(150.)).truncate());
             let note = match &p.intent {
                 Hours(_) => "native.billing.hoursBody",
+                Projects(_) | Storage(_) => "native.billing.memberCapacity",
                 Screen {
                     target: ConnectionTarget::Cloud(_),
                     ..
                 } => "native.billing.cloudScreen",
                 _ => "native.billing.byod",
             };
-            let request = tf(
-                if hours {
-                    "native.billing.requestHours"
-                } else {
-                    "native.billing.requestScreen"
-                },
-                &[("space", name.clone().into())],
-            );
+            let request = tf(request_key, &[("space", name.clone().into())]);
             return shell(
-                d.child(heads(
-                    tr(if hours {
-                        "native.billing.out"
-                    } else {
-                        "native.billing.needSeat"
-                    }),
-                    tr("native.billing.ownerOnly"),
+                d.child(heads(tr(title), tr("native.billing.ownerOnly"), t))
+                    .child(box_frame(t).child(recipient).child(text(
+                        request.clone(),
+                        13.,
+                        20.,
+                        t.text,
+                    )))
+                    .child(fine(tr(note), t))
+                    .footer(self.cancel_prompt(cx))
+                    .footer(
+                        action(
+                            "billing-copy",
+                            tr(if self.is_copied("billing-request") {
+                                "native.billing.copied"
+                            } else {
+                                "native.billing.copyRequest"
+                            }),
+                            V::Solid,
+                        )
+                        .icon(Icon::new("copy").small())
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.copy("billing-request".into(), request.clone(), cx)
+                        })),
+                    ),
+            );
+        }
+        if let Some(summary) = snapshot.summary.as_ref().filter(|s| {
+            s.status == "past_due" && !snapshot.error && snapshot.can_manage_billing == Some(true)
+        }) {
+            let mut d = d
+                .child(heads(
+                    tr("native.billing.renewalFailed"),
+                    tr("native.billing.pastDue"),
                     t,
                 ))
-                .child(
-                    box_frame(t)
-                        .child(recipient)
-                        .child(text(request.clone(), 13., 20., t.text)),
-                )
-                .child(fine(tr(note), t))
-                .footer(self.cancel_prompt(cx))
-                .footer(
+                .children(c.error.map(|key| fine(tr(key), t)))
+                .footer(self.cancel_prompt(cx));
+            if summary.portal_available {
+                d = d.footer(
                     action(
-                        "billing-copy",
-                        tr(if self.is_copied("billing-request") {
-                            "native.billing.copied"
-                        } else {
-                            "native.billing.copyRequest"
-                        }),
+                        "billing-payment-method",
+                        tr("native.billing.paymentMethod"),
                         V::Solid,
                     )
-                    .icon(Icon::new("copy").small())
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.copy("billing-request".into(), request.clone(), cx)
+                    .trailing(more())
+                    .disabled(c.acting)
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        if s.billing_prompt_current(cx)
+                            && s.plan_page.snapshot.can_manage_billing == Some(true)
+                            && !s.plan_page.snapshot.loading
+                            && !s.plan_page.snapshot.error
+                            && s.plan_page
+                                .snapshot
+                                .summary
+                                .as_ref()
+                                .is_some_and(|a| a.status == "past_due" && a.portal_available)
+                        {
+                            s.open_portal(cx);
+                        }
                     })),
-                ),
-            );
+                );
+            } else {
+                d = d.footer(
+                    secondary("billing-check", "native.billing.check")
+                        .on_click(cx.listener(|s, _, _, cx| s.refresh_plan(cx))),
+                );
+            }
+            return shell(d);
         }
         let unavailable = snapshot.catalog_unavailable || c.disabled;
         if snapshot.error
@@ -389,12 +444,54 @@ impl Surface {
             ));
         }
         let summary = snapshot.summary.as_ref().unwrap();
-        let d = if matches!(p.intent, Seats { .. }) {
+        if matches!(p.intent, Storage(_)) && !storage_full(snapshot) {
+            return shell(
+                d.child(tr("native.billing.reviewPlan"))
+                    .footer(self.cancel_prompt(cx))
+                    .footer(self.plan_link(cx)),
+            );
+        }
+        let free = matches!(summary.status.as_str(), "free" | "revoked");
+        let d = if matches!(p.intent, SeatReview(_)) {
+            d.child(heads(
+                tr("native.billing.seatTitle"),
+                tr(if summary.plan_id == "team_v2" {
+                    "native.billing.needTeam"
+                } else {
+                    "native.billing.reviewPlan"
+                }),
+                t,
+            ))
+            .footer(self.cancel_prompt(cx))
+            .footer(
+                action(
+                    "billing-review-activation",
+                    tr("native.billing.reviewPlanAction"),
+                    V::Solid,
+                )
+                .on_click(cx.listener(|s, _, _, cx| s.compare_plans(cx))),
+            )
+        } else if matches!(p.intent, Seats { .. }) {
             self.seat_sheet(d, t, cx)
-        } else if matches!(summary.status.as_str(), "free" | "revoked")
-            && matches!(c.target, Some(Target::Plan(_)))
+        } else if free
+            && !pricing::resolve_catalog(snapshot.catalog.as_ref())
+                .plans
+                .iter()
+                .any(|o| o.purchasable && o.price_cents > 0)
         {
+            d.child(tr("native.billing.unavailable"))
+                .footer(self.cancel_prompt(cx))
+        } else if free && matches!(c.target, Some(Target::Plan(_))) {
             self.upgrade_sheet(d, p, t, cx)
+        } else if matches!(p.intent, Projects(_) | Storage(_)) {
+            let d = self
+                .capacity_reading(d, &p.intent, t)
+                .footer(self.cancel_prompt(cx));
+            if matches!(summary.status.as_str(), "free" | "revoked") {
+                d.child(fine(tr("native.billing.unavailable"), t))
+            } else {
+                d.footer(self.plan_link(cx))
+            }
         } else if matches!(p.intent, Hours(_))
             && summary.status == "active"
             && !summary.cancel_at_period_end
@@ -409,17 +506,40 @@ impl Surface {
                 } else {
                     "native.billing.needSeat"
                 }),
-                tr(if summary.status == "past_due" {
-                    "native.billing.pastDue"
-                } else {
-                    "native.billing.reviewPlan"
-                }),
+                tr("native.billing.reviewPlan"),
                 t,
             ))
             .footer(self.cancel_prompt(cx))
             .footer(self.plan_link(cx))
         };
         shell(d)
+    }
+    fn capacity_reading(&self, d: Dialog, intent: &BillingIntent, t: Theme) -> Dialog {
+        if matches!(intent, Projects(_)) {
+            return d.child(heads(
+                tr("native.billing.projectsFull"),
+                tr("native.billing.projectsHelp"),
+                t,
+            ));
+        }
+        let mut d = d.child(heads(
+            tr("native.billing.storageFull"),
+            tr("native.billing.storageHelp"),
+            t,
+        ));
+        if let Some(usage) = self.plan_page.snapshot.usage.as_ref()
+            && let Some(limit) = usage.storage.limit_bytes.filter(|limit| *limit > 0)
+        {
+            let used = usage.storage.logical_bytes;
+            d = d
+                .child(row(
+                    tr("settings.plan.storageLabel"),
+                    fine(format!("{} / {}", f::storage(used), f::storage(limit)), t),
+                    t,
+                ))
+                .child(meter(used as f64, limit as f64, false, t));
+        }
+        d
     }
     fn pay_actions(&self, d: Dialog, t: Theme, cx: &Context<Self>) -> Dialog {
         let c = &self.plan_page.controller;
@@ -519,6 +639,30 @@ impl Surface {
                             },
                         )),
                 );
+        } else if matches!(p.intent, Projects(_) | Storage(_)) {
+            d = self.capacity_reading(d, &p.intent, t);
+            let benefit = if matches!(p.intent, Projects(_)) {
+                offer.projects.map(|n| {
+                    tf(
+                        "native.plan.proProjects",
+                        &[("projects", n.to_string().into())],
+                    )
+                })
+            } else {
+                offer.storage_bytes.map(|n| {
+                    tf(
+                        "native.plan.proStorage",
+                        &[("storage", f::storage(n).into())],
+                    )
+                })
+            };
+            if let Some(benefit) = benefit {
+                d = d.child(value(
+                    format!("{} · {}", plan_name(chosen), benefit),
+                    true,
+                    t,
+                ));
+            }
         } else {
             d = d
                 .child(heads(

@@ -365,6 +365,8 @@ pub struct Documents {
     pub cloud_boot_stage: Arc<std::sync::Mutex<Option<crate::workspace::cloud::opening::BootStage>>>,
     /// Why the last Cloud opening failed (`describeCloudOpeningFailure`).
     pub cloud_failure: Arc<std::sync::Mutex<Option<crate::workspace::cloud::opening::Failure>>>,
+    /// The explicit UI action that joined this opening, even if later promoted.
+    pub(crate) cloud_action_generation: Option<u64>,
     cloud_run: Arc<std::sync::atomic::AtomicU64>,
     cloud_cancel: Option<crate::cloud::auth::Cancellation>,
     pub tree_update: Option<Vec<Node>>,
@@ -382,6 +384,7 @@ impl Default for Documents {
             cloud_phase: Default::default(),
             cloud_boot_stage: Default::default(),
             cloud_failure: Default::default(),
+            cloud_action_generation: None,
             cloud_run: Default::default(),
             cloud_cancel: None,
             tree_update: None,
@@ -520,6 +523,7 @@ impl Documents {
         let run = self.cloud_run.fetch_add(1, Ordering::SeqCst) + 1;
         let current = self.cloud_run.clone();
         let current_stage = self.cloud_run.clone();
+        self.cloud_action_generation = None;
         let failure_slot = self.cloud_failure.clone();
         *failure_slot.lock().unwrap() = None;
         let tx = self.folder_tx.clone();

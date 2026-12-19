@@ -231,6 +231,16 @@ pub struct Usage {
     #[serde(default)]
     pub computers: Vec<ComputerUsage>,
 }
+impl Usage {
+    pub fn storage_full_for(&self, org: &str) -> bool {
+        !org.is_empty()
+            && self.runtime.org_id == org
+            && self
+                .storage
+                .limit_bytes
+                .is_some_and(|limit| limit > 0 && self.storage.logical_bytes >= limit)
+    }
+}
 /// `catalogPersonalOffer`: one plan is sold, the cheapest public paid one. A
 /// purchase cannot start without it: an amount charged comes from the
 /// billing authority, never from a number the client rendered.

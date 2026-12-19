@@ -4,7 +4,7 @@ impl Surface {
     pub(crate) fn install_billing_lab(&mut self, case: &str, cx: &mut Context<Self>) {
         self.install_plan_lab(
             match case {
-                "hours" | "success" => "pro",
+                "hours" | "success" | "past-due" | "storage-pro" => "pro",
                 "hours-member" | "stop" => "team",
                 "seat" => "people",
                 _ => "choose",
@@ -13,7 +13,19 @@ impl Surface {
         );
         let page = &mut self.plan_page;
         page.controller.operations_loaded = Some(true);
-        if matches!(case, "member" | "hours-member") {
+        if case == "past-due" {
+            page.snapshot.summary.as_mut().unwrap().status = "past_due".into();
+        }
+        if case == "paused" {
+            page.controller.disabled = true;
+        }
+        if case.starts_with("storage")
+            && let Some(usage) = page.snapshot.usage.as_mut()
+        {
+            usage.storage.logical_bytes = usage.storage.limit_bytes.unwrap_or_default();
+            usage.storage.threshold_percent = 100;
+        }
+        if matches!(case, "member" | "hours-member" | "projects-member") {
             page.snapshot.can_manage_billing = Some(false);
             page.snapshot.usage = None;
             page.snapshot.summary = None;
@@ -46,6 +58,8 @@ impl Surface {
         }
         let intent = match case {
             "hours" | "hours-member" | "hours-free" => Hours("project".into()),
+            "projects" | "projects-member" => Projects("o1".into()),
+            "storage" | "storage-pro" => Storage("o1".into()),
             "seat" => Seats {
                 operation: "lab".into(),
                 seats: 5,

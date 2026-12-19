@@ -687,6 +687,33 @@ impl AgentBenchLauncher {
         cx.notify();
     }
 
+    /// A failed prewarm belongs to this machine, not a navigation or a submitted draft.
+    pub(crate) fn fail_cloud_prewarm(
+        &mut self,
+        project_id: &str,
+        reason: String,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.pool.is_connecting(project_id) {
+            return false;
+        }
+        self.mark_cloud_failure(project_id, reason);
+        cx.notify();
+        true
+    }
+
+    fn mark_cloud_failure(&mut self, project_id: &str, reason: String) {
+        self.pool.mark_failed(project_id, reason);
+        // Keep the composer intact, but a later wake must not flush the rejected send.
+        if self
+            .pending_cloud_prompt
+            .as_ref()
+            .is_some_and(|pending| pending.project_id == project_id)
+        {
+            self.pending_cloud_prompt = None;
+        }
+    }
+
     /// Marks `project_id` as failed in `MachinePool` and rolls back optimistic
     /// targeting if the active composer was waiting on `project_id`.
     pub(crate) fn fail_cloud_switch(
@@ -695,14 +722,7 @@ impl AgentBenchLauncher {
         reason: String,
         cx: &mut Context<Self>,
     ) {
-        self.pool.mark_failed(project_id, reason);
-        if self
-            .pending_cloud_prompt
-            .as_ref()
-            .is_some_and(|pending| pending.project_id == project_id)
-        {
-            self.pending_cloud_prompt = None;
-        }
+        self.mark_cloud_failure(project_id, reason);
         if self.active_cloud_target.as_deref() == Some(project_id)
             && !self.pool.is_live(project_id)
             && !self.pool.has_chat_plane(project_id)

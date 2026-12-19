@@ -14,7 +14,6 @@ use std::{
     path::PathBuf,
 };
 
-
 mod cloud;
 mod drops;
 mod navigation;
@@ -80,6 +79,21 @@ struct Host {
     /// show opens its starting file ([`Runtime::starting_file`]).
     starting: bool,
 }
+/// Preserve the reviewed opening code separately from localized diagnostics.
+#[derive(Debug)]
+pub struct RecoveryError {
+    pub message: String,
+    pub code: Option<&'static str>,
+}
+
+/// Keep the identity of the failed attempt, not the window's latest selection.
+pub struct FailedCloudOpen {
+    pub action_generation: Option<u64>,
+    pub authority: crate::documents::AuthorityKey,
+    pub project: String,
+    pub failure: crate::workspace::cloud::opening::Failure,
+}
+
 #[derive(Default)]
 pub struct Runtime {
     /// Running and unreconciled file operations, and those waiting for an
@@ -97,12 +111,12 @@ pub struct Runtime {
     preparing_device: Option<String>,
     /// `ProjectNavigationFailure`: a local Project that could not open.
     pub root_failure: Option<(PathBuf, String)>,
-    last_cloud_failure: Option<crate::workspace::cloud::opening::Failure>,
+    last_cloud_failure: Option<FailedCloudOpen>,
     /// A quiet reopen of the hosted Project shown, whose lease the service
     /// ended ([`Runtime::recover_cloud`]): prepared out of sight.
     recovering: Option<Documents>,
     /// How the last quiet reopen ended (`Err` says why), taken once.
-    recovery: Option<Result<(), String>>,
+    recovery: Option<Result<(), RecoveryError>>,
     /// A file asked for while the hosted Project shown was reconnecting, or
     /// refused because its lease ended: it opens once the Project is back.
     reopen_file: Option<PathBuf>,
@@ -164,6 +178,7 @@ pub struct Runtime {
     /// Newly pre-warmed Cloud workspaces ready for `Shell` to seed into
     /// `ExplorerSession::retained` and `MachinePool` silently.
     pub prewarmed: Vec<(std::sync::Arc<crate::workspace::Workspace>, Vec<Node>)>,
+    pub failed_prewarms: Vec<FailedCloudOpen>,
 }
 impl Deref for Runtime {
     type Target = Documents;

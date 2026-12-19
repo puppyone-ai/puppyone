@@ -194,7 +194,7 @@ impl RightSidebar {
             ContextDrawerEvent::OpenFile(path) => cx.emit(SidebarEvent::OpenFile(path.clone())),
             ContextDrawerEvent::OpenScreen => s.open_screen(cx),
             ContextDrawerEvent::ActivateScreen => {
-                s.open_screen(cx);
+                s.reveal_screen(cx);
                 s.context
                     .cloud_screen
                     .update(cx, |screen, cx| screen.install_screen_now(cx));
@@ -533,9 +533,15 @@ impl RightSidebar {
             && self.shows(Surface::Screen, cx)
             && self.screen_tab_available(cx)
             && !self.context.cloud_screen.read(cx).has_target();
-        self.context.cloud_screen.update(cx, |s, cx| {
-            s.set_pending_cloud_project(connecting_cloud, cx)
-        });
+        let pending = self
+            .host
+            .read(cx)
+            .project
+            .clone()
+            .filter(|_| connecting_cloud);
+        self.context
+            .cloud_screen
+            .update(cx, |s, cx| s.set_pending_cloud_project(pending, cx));
         let wants_screen = !self.home_visible
             && self.shows(Surface::Screen, cx)
             && (self.screen_live_available(cx) || connecting_cloud);
@@ -732,6 +738,15 @@ impl RightSidebar {
     /// Opens the ADE Screen (local snapshot, live screen or its activation
     /// prompt), falling back to Files if Screen is unavailable.
     pub fn open_screen(&mut self, cx: &mut Context<Self>) {
+        self.reveal_screen(cx);
+        if self.shows(Surface::Screen, cx) && self.screen_tab_available(cx) {
+            self.context
+                .cloud_screen
+                .update(cx, |s, cx| s.request_screen_access(cx));
+        }
+    }
+
+    pub(in crate::app) fn reveal_screen(&mut self, cx: &mut Context<Self>) {
         if !self.screen_tab_available(cx) {
             return self.open_files(cx);
         }

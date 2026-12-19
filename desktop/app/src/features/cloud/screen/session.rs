@@ -35,6 +35,8 @@ impl CloudScreen {
         self.last_error = None;
         cx.notify();
         let project = target.project_id().to_owned();
+        let expected = target.clone();
+        let requested_stream = patch.screen_stream == Some(true) || patch.desktop == Some(true);
         let cancel = Cancellation::default();
         cx.spawn(async move |this, cx| {
             let result = cx
@@ -42,6 +44,15 @@ impl CloudScreen {
                 .spawn(async move { target.update(patch, &cancel) })
                 .await;
             let _ = this.update(cx, |s, cx| {
+                if s.personal.is_some()
+                    || s.local.is_some()
+                    || !s
+                        .target
+                        .as_ref()
+                        .is_some_and(|t| t.same_instance(&expected))
+                {
+                    return;
+                }
                 s.saving = false;
                 let auto_open = std::mem::take(&mut s.open_after_install);
                 match result {
@@ -54,6 +65,15 @@ impl CloudScreen {
                     }
                     Err(err) => {
                         s.last_error = Some(err);
+                        if requested_stream
+                            && matches!(
+                                err,
+                                super::SandboxError::PlanRequired
+                                    | super::SandboxError::HoursExhausted
+                            )
+                        {
+                            s.request_screen_access(cx);
+                        }
                     }
                 }
                 cx.notify();
@@ -134,6 +154,7 @@ impl CloudScreen {
                                 if s.generation != generation {
                                     return false;
                                 }
+                                s.billing_requested = false;
                                 if let Some(caps) = session.capabilities {
                                     if s.display_id.is_none() {
                                         s.display_id = caps.select(None).map(|d| d.id.clone());
@@ -159,6 +180,7 @@ impl CloudScreen {
                                     crate::workspace::cloud::sandbox::SandboxError::PlanRequired,
                                 );
                                 s.phase = StreamPhase::Idle;
+                                s.check_requested_billing(cx);
                                 s.settle_visibility(was_shown, cx);
                                 cx.notify();
                             }
@@ -170,6 +192,7 @@ impl CloudScreen {
                             if s.generation == generation {
                                 s.teardown_active_handles(cx);
                                 s.phase = StreamPhase::Asleep;
+                                s.billing_requested = false;
                                 cx.notify();
                             }
                         });
@@ -188,6 +211,7 @@ impl CloudScreen {
                                 s.teardown_active_handles(cx);
                                 s.failure = Some(error);
                                 s.phase = StreamPhase::Failed;
+                                s.check_requested_billing(cx);
                                 cx.notify();
                             }
                         });

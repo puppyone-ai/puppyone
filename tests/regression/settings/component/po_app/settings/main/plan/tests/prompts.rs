@@ -261,6 +261,86 @@ fn cloud_hours_do_not_sell_extra_seats_or_packs_or_resume_automatically() {
     }
 }
 #[test]
+fn project_and_storage_limits_quote_only_for_the_matching_free_space() {
+    for storage in [false, true] {
+        let mut h = fixture();
+        h.enqueue("summary", Ok(free()));
+        let intent = if storage {
+            h.enqueue("usage", Ok(json!({"runtime":{"org_id":"o1"},"storage":{"logical_bytes":1000000000,"limit_bytes":1000000000,"threshold_percent":100}})));
+            BillingIntent::Storage("o1".into())
+        } else {
+            BillingIntent::Projects("o1".into())
+        };
+        let mut quote = quote_value("checkout");
+        quote["target_seats"] = json!(1);
+        quote["target_amount_cents"] = json!(2000);
+        h.enqueue("plan/quote", Ok(quote));
+        h.f.surface
+            .update(&mut h.f.cx, |s, cx| s.open_billing(intent, None, cx));
+        h.wait(|s| s.plan_page.controller.quote.is_some());
+        h.f.draw();
+        h.f.contains(if storage {
+            "Cloud storage is full"
+        } else {
+            "Cloud project limit reached"
+        });
+        h.f.contains("Continue to payment");
+        h.f.excludes("Out of computer hours this month");
+        assert_eq!(h.requests("plan/quote").len(), 1);
+        click(&mut h, "billing-cancel");
+        assert!(h.requests("checkout").is_empty());
+        assert!(h.requests("seats/quote").is_empty());
+        assert!(h.f.cx.opened_url().is_none());
+    }
+}
+
+#[test]
+fn stale_capacity_and_wrong_space_never_offer_a_purchase() {
+    for intent in [
+        BillingIntent::Storage("o1".into()),
+        BillingIntent::Projects("not-mine".into()),
+    ] {
+        let mut h = fixture();
+        h.enqueue("summary", Ok(free()));
+        h.f.surface
+            .update(&mut h.f.cx, |s, cx| s.open_billing(intent, None, cx));
+        h.wait(|s| {
+            !s.plan_page.snapshot.loading && s.plan_page.controller.operations_loaded.is_some()
+        });
+        h.f.draw();
+        h.f.excludes("Continue to payment");
+        assert!(h.requests("plan/quote").is_empty());
+    }
+}
+
+#[test]
+fn member_capacity_request_and_overdue_owner_are_not_a_checkout() {
+    for member in [true, false] {
+        let mut h = fixture();
+        if member {
+            h.server.lock().unwrap().replies.insert("/organizations/o1/access".into(), VecDeque::from([Ok(json!({"org_id":"o1","role":"member","user_id":"alice","can_manage_billing":false}))]));
+        } else {
+            h.enqueue("summary", Ok(json!({"org_id":"o1","plan_id":"team_v2","status":"past_due","seat_quantity":1,"portal_available":true})));
+        }
+        h.f.surface.update(&mut h.f.cx, |s, cx| {
+            s.open_billing(BillingIntent::Projects("o1".into()), None, cx)
+        });
+        h.wait(|s| {
+            !s.plan_page.snapshot.loading && s.plan_page.controller.operations_loaded.is_some()
+        });
+        h.f.draw();
+        h.f.contains(if member {
+            "Copy request"
+        } else {
+            "Renewal payment is overdue. Check your payment method instead of subscribing again."
+        });
+        assert!(h.f.cx.debug_bounds("billing-confirm").is_none());
+        assert!(h.requests("plan/quote").is_empty());
+        assert!(h.requests("checkout").is_empty());
+    }
+}
+
+#[test]
 fn stale_catalog_cannot_offer_a_pack_or_plan() {
     let mut h = fixture();
     let mut old = catalog();

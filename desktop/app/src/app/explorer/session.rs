@@ -52,7 +52,7 @@ pub(in crate::app) enum SessionEvent {
     FilesImported {
         imported: usize,
         failed: usize,
-        cloud: bool,
+        cloud: Option<(String, crate::documents::AuthorityKey)>,
     },
     /// A notice.
     Error(String),
@@ -1057,8 +1057,14 @@ impl ExplorerSession {
             let cloud = self
                 .workspace
                 .as_ref()
-                .is_some_and(|ws| ws.agent_target().is_some());
-            cloud_import = cloud;
+                .and_then(|ws| ws.agent_target())
+                .map(|t| {
+                    (
+                        t.project,
+                        crate::documents::AuthorityKey::from_binding(&t.binding),
+                    )
+                });
+            cloud_import = cloud.is_some();
             cx.emit(SessionEvent::FilesImported {
                 imported,
                 failed,

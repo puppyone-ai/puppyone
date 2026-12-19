@@ -377,6 +377,68 @@ fn a_project_that_keeps_losing_its_lease_reopens_once_then_offers_retry(cx: &mut
     );
 }
 
+#[gpui::test]
+fn a_quiet_reopen_refused_for_hours_offers_review_without_waking_again(cx: &mut TestAppContext) {
+    use crate::features::cloud::{CatalogState, account};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let (view, cx) = setup(cx);
+    let starts = Arc::new(AtomicUsize::new(0));
+    let calls = starts.clone();
+    let base = cloud_project_responder();
+    let responder: crate::cloud::auth::Responder = Arc::new(move |request| {
+        if request.path.ends_with("/projects/") {
+            return Ok(serde_json::json!({"code":0,"data":[{
+                "id":"project-a", "org_id":"org-a", "name":"Cloud", "updated_at":"2026-10-01T00:00:00Z"
+            }]}));
+        }
+        if request.path.ends_with("/workbench") && calls.fetch_add(1, Ordering::SeqCst) > 0 {
+            return Err(crate::cloud::auth::Error::Response(
+                402,
+                Some("workbench_hours_exhausted"),
+                Default::default(),
+            ));
+        }
+        base(request)
+    });
+    // The fixture has no event stream: the first lease ends immediately.
+    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    view.update(cx, |s, cx| {
+        s.prefs
+            .store
+            .update(cx, |p, _| p.state.experimental.cloud_workspace = true)
+    });
+    cx.update(|_, cx| account::install_fixture(broker, browser, cx));
+    settle_cloud(
+        &view,
+        cx,
+        "catalog",
+        &|s, cx| matches!(&s.cloud.read(cx).catalog.read(cx).state, CatalogState::Ready(v) if !v.is_empty()),
+    );
+    view.update(cx, |s, cx| s.open_cloud("project-a".into(), cx));
+    settle_cloud(&view, cx, "hours notice", &|s, cx| {
+        s.session.project.read(cx).record.notice.is_some()
+    });
+    view.read_with(cx, |s, cx| {
+        assert!(!s.modal(cx));
+        assert_eq!(s.hosted_project(cx).as_deref(), Some("project-a"));
+    });
+    draw(cx);
+    let label = crate::localization::t("native.billing.reviewPlanAction");
+    let review = cx
+        .debug_bounds(Box::leak(
+            format!("floating-notice-action:{label}").into_boxed_str(),
+        ))
+        .expect("hours action");
+    cx.simulate_click(review.center(), Modifiers::none());
+    settle_cloud(&view, cx, "manual review", &|s, cx| {
+        s.top_dialog(cx).as_deref() == Some("Billing")
+    });
+    assert_eq!(starts.load(Ordering::SeqCst), 2);
+}
+
 /// The service replaced the hosted Workspace while a document was open: the
 /// window reopens it quietly, the document stays open in its place, and the
 /// person on the Homepage stays there.

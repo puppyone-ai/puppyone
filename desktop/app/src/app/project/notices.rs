@@ -2,7 +2,7 @@
 //! change subscription (`workspaceSurfaceError`), with Retry, or a hosted
 //! Project reconnecting on its own, under the notices about the window's
 //! folder that lead it.
-use super::{ProjectEvent, ProjectLifecycle};
+use super::{ProjectEvent, ProjectLifecycle, WorkspaceNotice};
 use crate::{
     geometry::Rect,
     localization::t as tr,
@@ -45,12 +45,35 @@ impl ProjectLifecycle {
             return (!folder.is_empty()).then(|| stack().children(folder).into_any_element());
         };
         let dismiss = weak.clone();
+        let review = weak.clone();
+        let (text, project) = match message {
+            WorkspaceNotice::Message(text) => (text.clone(), None),
+            WorkspaceNotice::Hours { project } => (
+                tr("cloud.message.workspace-hours-exhausted").to_owned(),
+                Some(project.clone()),
+            ),
+        };
         Some(
             stack()
                 .children(folder)
                 .child(
-                    FloatingNotice::new("workspace-notice", message.clone())
+                    FloatingNotice::new("workspace-notice", text)
                         .tone(NoticeTone::Warning)
+                        .when_some(project, |notice, project| {
+                            notice.action(NoticeAction::new(
+                                "workspace-notice-hours",
+                                tr("native.billing.reviewPlanAction"),
+                                move |_, cx| {
+                                    let _ = review.update(cx, |p, cx| {
+                                        if matches!(&p.record.notice, Some(WorkspaceNotice::Hours { project: id }) if *id == project)
+                                            && p.hours_target_current(&project, cx)
+                                        {
+                                            cx.emit(ProjectEvent::ReviewHours(project.clone()));
+                                        }
+                                    });
+                                },
+                            ))
+                        })
                         .action(NoticeAction::new(
                             "workspace-notice-retry",
                             tr("common.action.retry"),
