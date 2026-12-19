@@ -386,9 +386,8 @@ impl CloudScreen {
             ));
         }
 
-        // Flush pure-black padding band directly from the sidebar edges around the
-        // remote screen (no floating rounded border, no shadow, 0px content loss),
-        // or a centered elevated dark bezel when opened in the fullscreen lightbox modal.
+        // ADE's rounded bezel sits inside the padded viewport. Keep the actual
+        // desktop square-cornered so the frame never clips remote pixels.
         let mut screen = div()
             .id("cloud-screen-bezel")
             .debug_selector(|| "cloud-screen-bezel".into())

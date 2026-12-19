@@ -1077,6 +1077,12 @@ impl MachineScreen {
                 .is_some_and(|skin| skin.custom_screen_controls())
     }
 
+    /// Space outside the rounded ADE monitor, distinct from its black bezel.
+    /// Home allocates it around the whole stage; the default drawer pads its viewport.
+    pub(crate) fn monitor_padding() -> f32 {
+        theme::visuals::spacing().panel
+    }
+
     /// Reserve the same space before a stream attaches so the monitor stays put.
     pub(crate) fn monitor_controls_height() -> f32 {
         motion::toolbar_height()
@@ -1117,8 +1123,21 @@ impl MachineScreen {
         {
             return rect;
         }
+        // Match the drawer's padded viewport even before its first prepaint.
+        let separate = self.template_controls();
+        let pad = if separate {
+            0.
+        } else {
+            Self::monitor_padding()
+        };
+        let stage = Rect::new(
+            stage.x + pad,
+            stage.y + pad,
+            stage.w - 2. * pad,
+            stage.h - 2. * pad,
+        );
         let aspect = motion::aspect(self.frame_dims().or(self.last_frame_dims));
-        Pose::in_drawer(stage, aspect, self.template_controls()).rect
+        Pose::in_drawer(stage, aspect, separate).rect
     }
 
     /// The machine this screen is bound to now, as the overview names it.
@@ -1733,8 +1752,14 @@ impl Render for MachineScreen {
                         .unwrap_or_else(|| div().into_any_element())
                 })
                 .size_full();
-            let input = input.child(picture).into_any_element();
-            return if self.template_controls() {
+            let separate = self.template_controls();
+            let input = input
+                .when(!self.in_home() && !separate, |d| {
+                    d.p(px(Self::monitor_padding()))
+                })
+                .child(picture)
+                .into_any_element();
+            return if separate {
                 self.drawer_page(&entity, input, cx)
             } else {
                 input
