@@ -552,7 +552,7 @@ fn native_block(
                 Slot::Paragraph,
                 size,
                 BODY_LINE_RATIO,
-                theme::conversation_weight(),
+                theme::reply_weight(),
             );
             if let Some(image) = try_render_inline_image(inlines, cx, path) {
                 image
@@ -711,7 +711,7 @@ fn render_list(
                         .child(rich(
                             &[Inline::Text(format!("{}. ", first + index as u64))],
                             true,
-                            theme::conversation_weight(),
+                            theme::reply_weight(),
                             size,
                             line,
                             cx,

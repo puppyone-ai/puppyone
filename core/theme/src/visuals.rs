@@ -19,7 +19,9 @@ pub fn agent_type() -> &'static [Metrics; 3] {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ConversationType {
     pub content: f32,
+    /// Conversation title and sent messages.
     pub weight: f32,
+    pub reply_weight: f32,
     pub unread: f32,
 }
 

@@ -66,6 +66,11 @@ pub fn conversation_size() -> f32 {
 pub fn conversation_weight() -> gpui::FontWeight {
     visuals::conversation().map_or(gpui::FontWeight::NORMAL, |t| gpui::FontWeight(t.weight))
 }
+pub fn reply_weight() -> gpui::FontWeight {
+    visuals::conversation().map_or(gpui::FontWeight::NORMAL, |t| {
+        gpui::FontWeight(t.reply_weight)
+    })
+}
 /// Re-scale a size authored against the Medium preset (see `Scale::scale_medium`).
 pub fn font_size(medium: f32) -> f32 {
     scale().scale_medium(medium)

@@ -250,6 +250,7 @@ fn default_reading_type_is_local_to_agent_and_keeps_compact_controls(
                         .apply(None, cx);
                     assert_eq!(theme::conversation_size(), body);
                     assert_eq!(theme::conversation_weight(), gpui::FontWeight(430.));
+                    assert_eq!(theme::reply_weight(), gpui::FontWeight::MEDIUM);
                     assert_eq!(theme::visuals::conversation().unwrap().unread, compact);
                     assert_eq!(theme::ty().left.content, compact, "composer and table");
                 }
@@ -265,6 +266,7 @@ fn default_reading_type_is_local_to_agent_and_keeps_compact_controls(
                         .apply(None, cx);
                     assert_eq!(theme::conversation_size(), theme::ty().left.content, "{id}");
                     assert_eq!(theme::conversation_weight(), gpui::FontWeight::NORMAL);
+                    assert_eq!(theme::reply_weight(), gpui::FontWeight::NORMAL);
                 }
             }
         }

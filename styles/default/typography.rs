@@ -192,6 +192,7 @@ const fn conversation(m: Metrics) -> ConversationType {
     ConversationType {
         content: m.ui.body,
         weight: 430.,
+        reply_weight: 500.,
         unread: m.left.content,
     }
 }
