@@ -37,6 +37,7 @@ impl AgentSidebar {
     pub(in crate::app) fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.menu = None;
         self.customizing = None;
+        self.history = None;
         self.search_open = true;
         let focus = self.search.read(cx).focus_handle(cx);
         focus.focus(window, cx);
@@ -2381,6 +2382,13 @@ impl AgentSidebar {
                 .pt(px(h.margin_top)),
             None => h_pad(div()),
         };
+        if let Some(section) = self.layout.sections.get(&row.key)
+            && !matches!((&self.renaming, &section.key), (Some((Naming::Space(id), _)), super::recent::Group::Space(key)) if id == key)
+        {
+            return heading_frame()
+                .child(self.recent_heading(section, s, t, cx))
+                .into_any_element();
+        }
         match &row.kind {
             SidebarRowKind::MachineHeading {
                 machine_idx,

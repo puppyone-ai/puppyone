@@ -31,6 +31,17 @@ pub struct GlobalTab {
 }
 
 impl AgentBench {
+    /// Resolve a submission by its actual source, never the active pane.
+    pub(crate) fn global_tab_for_view(&self, view: EntityId) -> Option<Id> {
+        self.projects
+            .get(&global_tab_store_key())?
+            .content
+            .iter()
+            .find_map(|(&id, content)| {
+                (content.item()?.view().entity_id() == view).then_some(id)
+            })
+    }
+
     /// Every tab of the global container, shown or not, by id.
     pub fn global_tabs(&self, cx: &App) -> Vec<GlobalTab> {
         let key = global_tab_store_key();

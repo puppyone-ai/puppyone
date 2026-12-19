@@ -1385,6 +1385,11 @@ impl Shell {
         use super::super::active_context::WorkspaceTarget;
         use sessions::SessionsEvent;
         match event {
+            SessionsEvent::LocalSubmitted { session } => {
+                self.agent
+                    .sidebar
+                    .update(cx, |sidebar, cx| sidebar.reveal_submission(session, cx));
+            }
             SessionsEvent::Activated { generation } => {
                 if self.agent.overview.open() && self.active_context(cx).is_current(*generation) {
                     self.dismiss_overview(cx);
@@ -2170,6 +2175,7 @@ impl Shell {
             | AgentBenchEvent::NewTerminalBeside(_)
             | AgentBenchEvent::Split { .. }
             | AgentBenchEvent::Close(_)
+            | AgentBenchEvent::ChatSubmitted(_)
             | AgentBenchEvent::GlobalTabClosed(_)
             | AgentBenchEvent::GlobalPanesResized => {}
         }

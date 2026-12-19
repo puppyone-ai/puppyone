@@ -273,6 +273,9 @@ impl AgentSidebar {
         let mut display_index = 0usize;
 
         if let Some(desc) = machines.iter().find(|d| d.machine == target_machine) {
+            if desc.is_local() && mode.group_heading.is_some() {
+                return self.local_layout(builder, s, query, style, stride);
+            }
             let paths = self.append_path_groups(
                 &mut builder,
                 s,
@@ -604,7 +607,7 @@ impl AgentSidebar {
                         place: place.clone(),
                         display_index: idx,
                         style: row_style,
-                        indent: if flat { 12. } else { SPACE_BODY_INSET },
+                        indent: if flat { 0. } else { SPACE_BODY_INSET },
                         subtitle: None,
                     },
                 );

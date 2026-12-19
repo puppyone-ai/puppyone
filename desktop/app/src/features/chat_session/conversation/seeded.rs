@@ -68,7 +68,7 @@ impl UnifiedChatConversation {
                 {
                     this.setup.compute_access_prompt = false;
                     this.transcript.update(cx, |t, _| t.follow_latest());
-                    let _ = this.session.submit_draft();
+                    this.send_user_draft(cx);
                 } else {
                     this.composer.update(cx, |c, cx| c.focus(window, cx));
                 }

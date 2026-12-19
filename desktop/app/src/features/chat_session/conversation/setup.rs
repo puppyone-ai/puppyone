@@ -271,7 +271,7 @@ impl UnifiedChatConversation {
         {
             self.setup.compute_access_prompt = false;
             self.transcript.update(cx, |t, _| t.follow_latest());
-            let _ = self.session.submit_draft();
+            self.send_user_draft(cx);
         }
         if !drives_runtimes {
             return;

@@ -89,6 +89,8 @@ pub(in crate::app) enum SessionsEvent {
     /// A card came to the front; the window's files/ContextDrawer follow the
     /// Machine (and local folder) of the focused session.
     Activated { generation: u64 },
+    /// Unlike activation, an accepted local prompt reveals its preview.
+    LocalSubmitted { session: String },
 }
 
 /// A sleeping Cloud Card clicked while its Cloud Machine was still `Cold` or
@@ -1148,6 +1150,15 @@ impl Sessions {
         cx: &mut Context<Self>,
     ) {
         match event {
+            AgentBenchEvent::ChatSubmitted(tab) => {
+                if let Some(id) = self.session_of_tab(*tab)
+                    && self.library.record_send(&id)
+                {
+                    self.persist();
+                    cx.emit(SessionsEvent::LocalSubmitted { session: id });
+                    cx.notify();
+                }
+            }
             AgentBenchEvent::GlobalTabClosed(tab) => self.tab_closed(*tab, cx),
             AgentBenchEvent::PaneDropped { tab, target, edge } => {
                 let (Some(session), Some(target)) =
@@ -1718,6 +1729,35 @@ impl Sessions {
                 )
             }
         })
+    }
+
+    /// The same ADE launcher as the computer pencil. The group supplies only
+    /// the location; no card is listed and no prompt is submitted here.
+    pub(in crate::app) fn local_launcher_at(
+        &mut self,
+        root: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !root.is_absolute() || !Machine::from_tab_root(&root).is_local() {
+            return;
+        }
+        self.new_session(None, window, cx);
+        let Some((group, tab)) = self.workbench.read(cx).active_blank_launcher() else {
+            return;
+        };
+        let Some(id) = self.session_of_tab(tab) else {
+            return;
+        };
+        if !self.library.card_of(&id).is_some_and(|c| {
+            c.machine.is_local() && c.space.is_none() && !self.listed(c)
+        }) {
+            return;
+        }
+        let slot = super::agent_bench::LauncherSlot::of(group, Some(tab));
+        self.launcher.update(cx, |l, cx| {
+            l.set_draft_folder(slot, group, tab, root, window, cx);
+        });
     }
 
     /// A new conversation on `This Mac`, as a card of its own in `space`.

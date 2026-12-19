@@ -4,6 +4,9 @@
 use super::*;
 use core::prelude::v1::test;
 
+#[path = "recent_groups.rs"]
+mod recent_groups;
+
 /// Starts a Shell window and switches it into Puppy Two's Agent outer shell so
 /// all Agent-view integration tests exercise the unified Agent shell directly.
 fn setup_agent_view(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
@@ -5184,7 +5187,19 @@ fn every_row_names_its_provider_and_no_computer_has_a_default(cx: &mut TestAppCo
         if !layout.is_empty() {
             switch_layout(&view, cx, layout);
         }
-        for card in [&cards[0], &cards[5]] {
+        // The grouped grid previews three cards. Its complete search results
+        // must still render every original provider, including the oldest.
+        if !layout.is_empty() {
+            assert!(cx.debug_bounds("agent-sidebar-group-count-home").is_some());
+            assert!(cx.debug_bounds(leak(format!("agent-sidebar-card-mark-{}", cards[0]))).is_none());
+            for card in &cards[3..] {
+                assert!(cx.debug_bounds(leak(format!("agent-sidebar-card-mark-{card}"))).is_some());
+            }
+            command(&view, cx, Command::SearchSessions);
+            cx.run_until_parked();
+            draw(cx);
+        }
+        for card in &cards {
             assert!(
                 cx.debug_bounds(leak(format!("agent-sidebar-card-mark-{card}")))
                     .is_some(),
@@ -5196,6 +5211,11 @@ fn every_row_names_its_provider_and_no_computer_has_a_default(cx: &mut TestAppCo
                 .is_none()
         );
     }
+
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("agent-sidebar-search").is_none());
 
     // Two-line: every row's second line carries its provider; the hidden
     // rows sit behind three dots, not a "N more" label.
@@ -5792,8 +5812,9 @@ fn selected_computer_keeps_home_chats_and_flat_path_and_saved_groups(cx: &mut Te
     assert!(mark(&path).bottom() < group.top());
     assert!(group.bottom() <= mark(&saved).top());
     assert_eq!(mark(&saved).left(), mark(&path).left());
-    assert_eq!(mark(&path).left() - mark(&home).left(), px(12.));
-    assert!(cx.debug_bounds("agent-sidebar-heading-rail-chats-local").is_none());
+    assert_eq!(mark(&path).left(), mark(&home).left());
+    let first = mark(&home);
+    assert!(cx.debug_bounds("agent-sidebar-heading-rail-chats-local").unwrap().bottom() <= first.top());
     assert!(cx.debug_bounds("agent-sidebar-machine-scope").is_none());
 
     // A missing or sparse style inherits the same Default grid in both
@@ -5830,11 +5851,11 @@ fn selected_computer_keeps_home_chats_and_flat_path_and_saved_groups(cx: &mut Te
     switch(cx, Some("custom"));
     default_grid(cx);
     assert!(cx.debug_bounds(path_key).is_some());
-    assert!(cx.debug_bounds("agent-sidebar-heading-rail-chats-local").is_none());
+    assert!(cx.debug_bounds("agent-sidebar-heading-rail-chats-local").is_some());
     switch(cx, None);
     default_grid(cx);
     assert!(cx.debug_bounds(path_key).is_some());
-    assert!(cx.debug_bounds("agent-sidebar-heading-rail-chats-local").is_none());
+    assert!(cx.debug_bounds("agent-sidebar-heading-rail-chats-local").is_some());
 }
 
 #[gpui::test]
