@@ -183,7 +183,7 @@ impl CodeExtension {
     fn drawer(&self) -> Option<po_theme::visuals::DrawerType> {
         self.reading_style
             .drawer
-            .map(|tiers| tiers[self.scale.index()])
+            .map(|reading| reading.at(self.scale.index()))
     }
 
     fn is_drawer_prose(&self) -> bool {

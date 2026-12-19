@@ -815,7 +815,7 @@ impl ImagePreview {
         let drawer = self
             .reading_style
             .drawer
-            .map(|tiers| tiers[theme::scale().index()]);
+            .map(|reading| reading.at(theme::scale().index()));
         let control_size = drawer.map_or_else(|| theme::ty().ui.caption, |d| d.control);
         let meta_size = drawer.map_or_else(|| theme::ty().ui.caption, |d| d.meta);
         let btn = |id: &'static str, label: SharedString, active: bool| {

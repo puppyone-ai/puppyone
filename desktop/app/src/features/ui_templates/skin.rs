@@ -112,6 +112,10 @@ impl Skin {
         self.visuals.components.path_heading
     }
 
+    pub(crate) fn resolve_drawer(&self) -> po_theme::visuals::DrawerStyle {
+        self.visuals.components.drawer
+    }
+
     pub(crate) fn resolve_computer_tile(&self) -> TileMetrics {
         let root = self.root(Region::ComputerTile);
         let v = &self.visuals;
@@ -343,6 +347,15 @@ impl Skin {
             table_background: fill(Slot::Table),
             drawer: None,
         }
+    }
+
+    /// Resolved presentation for an editor mounted in the Agent right drawer:
+    /// begins with the skin's `components.drawer.reading` and lets any explicit
+    /// `Region::FileMarkdown` template slot overrides layer on top.
+    pub(crate) fn drawer_reading_style(&self) -> crate::file_bench::registry::ReadingStyle {
+        let mut style = self.reading_style();
+        style.drawer = self.visuals.components.drawer.reading;
+        style
     }
 
     pub(crate) fn chat_layout(&self) -> Option<&po_ui_templates::ui::View> {

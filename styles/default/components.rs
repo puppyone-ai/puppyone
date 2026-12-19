@@ -49,5 +49,10 @@ pub fn components(v: &Visuals, _dark: bool) -> ComponentStyles {
             inset: v.spacing.normal,
             padding: v.spacing.normal,
         },
+        drawer: DrawerStyle {
+            divider: DrawerDivider::Inset(v.spacing.group),
+            header_secondary: true,
+            reading: Some(DrawerReading::balanced()),
+        },
     }
 }

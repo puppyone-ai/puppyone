@@ -758,6 +758,11 @@ impl FilesBrowser {
                         let content = if let Some(card) = custom {
                             vec![card]
                         } else {
+                            let drawer_ty = s
+                                .skin
+                                .resolve_drawer()
+                                .reading
+                                .map(|r| r.at(theme::scale().index()));
                             let (icon_box, label) = grid_tile_visuals(
                                 entry.name.clone(),
                                 folder,
@@ -766,6 +771,7 @@ impl FilesBrowser {
                                 pose,
                                 label_opacity,
                                 t.text,
+                                drawer_ty,
                             );
                             vec![icon_box, label]
                         };
@@ -1029,7 +1035,11 @@ impl FilesBrowser {
                                                     }),
                                             )
                                             .child({
-                                                let drawer_ty = visuals::drawer();
+                                                let drawer_ty = s
+                                                    .skin
+                                                    .resolve_drawer()
+                                                    .reading
+                                                    .map(|r| r.at(theme::scale().index()));
                                                 div()
                                                     .flex_1()
                                                     .min_w_0()
@@ -1220,7 +1230,11 @@ impl FilesBrowser {
                                                     }),
                                             )
                                             .child({
-                                                let drawer_ty = visuals::drawer();
+                                                let drawer_ty = s
+                                                    .skin
+                                                    .resolve_drawer()
+                                                    .reading
+                                                    .map(|r| r.at(theme::scale().index()));
                                                 div()
                                                     .flex_1()
                                                     .min_w_0()
@@ -1432,6 +1446,7 @@ impl FilesBrowser {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn grid_tile_visuals(
     name: String,
     folder: bool,
@@ -1440,6 +1455,7 @@ fn grid_tile_visuals(
     pose: TilePose,
     label_opacity: f32,
     text_color: Rgba,
+    drawer_ty: Option<po_theme::visuals::DrawerType>,
 ) -> (AnyElement, AnyElement) {
     let art = if folder {
         FileTileIcon::folder(icon_theme)
@@ -1462,7 +1478,6 @@ fn grid_tile_visuals(
         .child(art)
         .into_any_element();
     let ty = theme::ty();
-    let drawer_ty = visuals::drawer();
     let label = div()
         .w_full()
         .px(px(visuals::spacing().micro))
@@ -1544,6 +1559,11 @@ impl UniformListDecoration for ExitingTilesDecoration {
             let content = if let Some(card) = custom {
                 vec![card]
             } else {
+                let drawer_ty = s
+                    .skin
+                    .resolve_drawer()
+                    .reading
+                    .map(|r| r.at(theme::scale().index()));
                 let (icon_box, label) = grid_tile_visuals(
                     entry.name.clone(),
                     entry.folder,
@@ -1552,6 +1572,7 @@ impl UniformListDecoration for ExitingTilesDecoration {
                     pose,
                     pose.label_opacity(),
                     t.text,
+                    drawer_ty,
                 );
                 vec![icon_box, label]
             };

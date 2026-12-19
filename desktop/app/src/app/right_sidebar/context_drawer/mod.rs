@@ -254,6 +254,17 @@ impl ContextDrawer {
             Files,
             changed(FileTree) || skin.has_background(Files) || skin.has_background(Drawer)
         );
+        let explorer_reading = if active == Some(Surface::Files) {
+            skin.resolve_drawer().reading
+        } else {
+            None
+        };
+        if self.context.explorer.read(cx).drawer_reading != explorer_reading {
+            self.context.explorer.update(cx, |e, cx| {
+                e.drawer_reading = explorer_reading;
+                cx.notify();
+            });
+        }
         bind!(source_control, Git, changed(Git) || changed(Record));
         bind!(
             cloud_history,
@@ -265,14 +276,7 @@ impl ContextDrawer {
         // official skin. A custom Screen layout can still place its own controls.
         bind!(cloud_screen, Screen, true);
         let reading_style = if active == Some(Surface::Preview) {
-            let mut style = skin.reading_style();
-            if crate::features::ui_templates::default_drawer_active(
-                &self.preferences.read(cx).state,
-                cx,
-            ) {
-                style.drawer = Some(po_theme::visuals::default_drawer_type());
-            }
-            style
+            skin.drawer_reading_style()
         } else {
             Default::default()
         };

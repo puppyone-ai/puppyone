@@ -26,7 +26,8 @@ impl ContextDrawer {
     ) -> Vec<AnyElement> {
         let t = cx.palette();
         let ty = theme::ty().left;
-        let drawer_ty = visuals::drawer();
+        let drawer = self.files_browser.read(cx).skin.resolve_drawer();
+        let drawer_ty = drawer.reading.map(|r| r.at(theme::scale().index()));
         let computer = self.resolve_computer(cx);
         let (location, hint) = self.computer_location(&computer, cx);
         let hosted = computer.hosted;
@@ -211,6 +212,16 @@ impl ContextDrawer {
                 crate::features::ui_templates::pane_title(&t)
                     .flex_shrink(1.)
                     .max_w(px(140.))
+                    .text_color(if drawer.header_secondary {
+                        t.sidebar_text
+                    } else {
+                        t.text
+                    })
+                    .when_some(drawer_ty, |d, ty| {
+                        d.text_size(px(ty.title))
+                            .line_height(px(ty.title_line_height))
+                            .font_weight(FontWeight(ty.title_weight))
+                    })
                     .child(computer.label.clone()),
             )
             .when(computer.running, |d| {
@@ -580,20 +591,23 @@ impl ContextDrawer {
                     .apply(header.take()?, false)
                     .gap(px(n.gap_px().into()));
                 if !n.paint.has_border_bottom() {
-                    if drawer_ty.is_some() {
-                        let inset = visuals::components().sidebar.divider;
-                        bar = bar.child(
-                            div()
-                                .debug_selector(|| "inspector-drawer-header-divider".into())
-                                .absolute()
-                                .bottom_0()
-                                .left(px(inset))
-                                .right(px(inset))
-                                .h(px(visuals::spacing().stroke))
-                                .bg(t.sidebar_divider),
-                        );
-                    } else {
-                        bar = bar.border_b_1();
+                    match drawer.divider {
+                        po_theme::visuals::DrawerDivider::None => {}
+                        po_theme::visuals::DrawerDivider::Full => {
+                            bar = bar.border_b_1();
+                        }
+                        po_theme::visuals::DrawerDivider::Inset(inset) => {
+                            bar = bar.child(
+                                div()
+                                    .debug_selector(|| "inspector-drawer-header-divider".into())
+                                    .absolute()
+                                    .bottom_0()
+                                    .left(px(inset))
+                                    .right(px(inset))
+                                    .h(px(visuals::spacing().stroke))
+                                    .bg(t.sidebar_divider),
+                            );
+                        }
                     }
                 }
                 Some(bar.into_any_element())

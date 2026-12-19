@@ -20,7 +20,7 @@ fn resolves_the_reference_table_geometry() {
 #[test]
 fn drawer_balanced_reading_tightens_csv_grid_without_affecting_files_view() {
     let style = crate::file_bench::registry::ReadingStyle {
-        drawer: Some(po_theme::visuals::default_drawer_type()),
+        drawer: Some(po_theme::visuals::DrawerReading::balanced()),
         ..Default::default()
     };
     let mut t = CsvTheme::resolve(false, Scale::Medium);

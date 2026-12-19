@@ -187,17 +187,6 @@ pub(crate) fn settled(cx: &App) -> bool {
     cx.try_global::<Handle>()
         .is_none_or(|h| h.0.read(cx).scanned)
 }
-/// True when official Default owns the Agent right drawer and its embedded previews.
-pub(crate) fn default_drawer_active(prefs: &Preferences, cx: &App) -> bool {
-    if prefs.workspace_view != super::settings::WorkspaceView::Agent {
-        return false;
-    }
-    let store = cx.try_global::<Handle>().map(|h| h.0.read(cx));
-    let choice =
-        store.and_then(|s| s.workbench_choice(prefs.experimental.workbench_template.as_deref()));
-    creative::current(prefs) == "default" && choice.is_none_or(|id| id == "default")
-}
-
 /// Resolve geometry from the chosen style even when it has no colour theme.
 pub(crate) fn selected_visuals(
     prefs: &Preferences,
@@ -217,7 +206,6 @@ pub(crate) fn selected_visuals(
     // Templates can inherit every Default surface without opting into its reading scale.
     if creative::current(prefs) == "default" && choice.is_none_or(|id| id == "default") {
         visuals.conversation = Some(po_theme::visuals::default_conversation_type());
-        visuals.drawer = Some(po_theme::visuals::default_drawer_type());
     }
     visuals
 }

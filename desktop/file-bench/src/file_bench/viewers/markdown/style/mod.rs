@@ -55,15 +55,15 @@ pub struct MarkdownTheme {
 }
 
 impl MarkdownTheme {
-    /// Apply Default ADE right-drawer balanced proportions (live or source)
-    /// before any optional custom template overrides.
+    /// Apply right-drawer reading proportions (live or source) before any
+    /// optional `Region::FileMarkdown` template slot overrides.
     pub(super) fn apply_drawer_reading(
         &mut self,
-        tiers: &[po_theme::visuals::DrawerType; 3],
+        reading: po_theme::visuals::DrawerReading,
         live: bool,
     ) {
         use crate::file_bench::engines::view::style::{Edges, LineHeight, READING_WEIGHT};
-        let d = tiers[self.scale.index()];
+        let d = reading.at(self.scale.index());
         self.surface.gutter = d.edge;
         self.surface.scrollbar_gutter = 0.;
         self.surface.bottom_inset = Some(d.bottom);
@@ -138,7 +138,17 @@ impl MarkdownTheme {
             self.surface.caret = color;
         }
         if let Some(size) = style.size {
-            self.body.text.size = f32::from(size) * scale;
+            let next = f32::from(size) * scale;
+            if let Some(drawer) = style.drawer {
+                let base = drawer.at(self.scale.index()).body;
+                if base > 0. && (next - base).abs() > f32::EPSILON {
+                    let ratio = next / base;
+                    for level in &mut self.heading.levels {
+                        level.size = (level.size * ratio).max(next);
+                    }
+                }
+            }
+            self.body.text.size = next;
         }
         if let Some(line) = style.line_height {
             let line = (f32::from(line) * scale).max(self.body.text.size + 2.);

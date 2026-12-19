@@ -8016,6 +8016,47 @@ fn native_pane_header_preserves_drag_context_split_and_close(cx: &mut TestAppCon
     let divider = cx.debug_bounds("inspector-drawer-header-divider").unwrap();
     assert_eq!(divider.left() - drawer_header.left(), px(14.));
     assert_eq!(drawer_header.right() - divider.right(), px(14.));
+
+    // Styles can declare DrawerDivider::None or custom inset via components.rs.
+    let mut no_divider =
+        po_ui_templates::native::GroupedStyle::with_component_type("drawer-none", |_| Ok(()));
+    no_divider.components = Some(|v, dark| {
+        let mut c = po_ui_templates::visuals::ComponentStyles::for_mode(v, dark);
+        c.drawer.divider = po_ui_templates::visuals::DrawerDivider::None;
+        c
+    });
+    let mut wide_divider =
+        po_ui_templates::native::GroupedStyle::with_component_type("drawer-inset", |_| Ok(()));
+    wide_divider.components = Some(|v, dark| {
+        let mut c = po_ui_templates::visuals::ComponentStyles::for_mode(v, dark);
+        c.drawer.divider = po_ui_templates::visuals::DrawerDivider::Inset(22.);
+        c
+    });
+    cx.update(|_, cx| {
+        crate::features::ui_templates::install_native_for_test(cx, &no_divider);
+        crate::features::ui_templates::install_native_for_test(cx, &wide_divider);
+    });
+    for (id, expected_inset) in [("drawer-none", None), ("drawer-inset", Some(px(22.)))] {
+        view.update(cx, |s, cx| {
+            s.prefs.store.update(cx, |p, cx| {
+                p.change(
+                    |p| p.experimental.workbench_template = Some(id.to_string()),
+                    cx,
+                )
+            })
+        });
+        cx.run_until_parked();
+        draw(cx);
+        let header = cx.debug_bounds("inspector-drawer-header").unwrap();
+        match expected_inset {
+            None => assert!(cx.debug_bounds("inspector-drawer-header-divider").is_none()),
+            Some(inset) => {
+                let d = cx.debug_bounds("inspector-drawer-header-divider").unwrap();
+                assert_eq!(d.left() - header.left(), inset);
+                assert_eq!(header.right() - d.right(), inset);
+            }
+        }
+    }
 }
 
 #[gpui::test]

@@ -93,12 +93,12 @@ impl CsvTheme {
         }
     }
 
-    /// Apply Default ADE right-drawer balanced table proportions.
+    /// Apply right-drawer table proportions from `ReadingStyle.drawer`.
     pub fn apply_reading_style(&mut self, style: crate::file_bench::registry::ReadingStyle) {
-        let Some(tiers) = style.drawer else {
+        let Some(reading) = style.drawer else {
             return;
         };
-        let d = tiers[self.scale.index()];
+        let d = reading.at(self.scale.index());
         self.body.size = d.table;
         self.header.size = d.table;
         self.header.weight = d.table_header_weight;

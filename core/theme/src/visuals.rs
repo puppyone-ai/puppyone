@@ -29,8 +29,7 @@ pub fn default_conversation_type() -> &'static [ConversationType; 3] {
     defaults::typography::CONVERSATION
 }
 
-/// Opt-in right-drawer typography and reading rhythm for Default ADE.
-/// Applies only to the Agent right sidebar and its embedded file viewers.
+/// Right-drawer typography and narrow-drawer reading rhythm for one text scale.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DrawerType {
     /// Header computer name (`13 / 14 / 16`), aligned with Chat Header.
@@ -81,8 +80,90 @@ pub struct DrawerType {
     pub control: f32,
 }
 
-pub fn default_drawer_type() -> &'static [DrawerType; 3] {
-    defaults::typography::DRAWER
+impl DrawerType {
+    pub fn validate(&self) -> Result<(), String> {
+        let size_ok = |v: f32| (8.0..=48.).contains(&v);
+        let weight_ok = |v: f32| (100.0..=900.).contains(&v);
+        let inset_ok = |v: f32| (0.0..=96.).contains(&v);
+        if ![
+            self.title,
+            self.tile_name,
+            self.list_name,
+            self.body,
+            self.code,
+            self.table,
+            self.meta,
+            self.control,
+        ]
+        .into_iter()
+        .all(size_ok)
+            || !self.headings.into_iter().all(|h| (8.0..=64.).contains(&h))
+            || !(self.title..=96.).contains(&self.title_line_height)
+            || !(self.tile_name..=96.).contains(&self.tile_line_height)
+            || !(self.list_name..=96.).contains(&self.list_line_height)
+            || !(self.body..=96.).contains(&self.body_line_height)
+            || !(self.code..=96.).contains(&self.code_line_height)
+            || !(self.table..=96.).contains(&self.table_row)
+            || !weight_ok(self.title_weight)
+            || !weight_ok(self.table_header_weight)
+            || ![
+                self.edge,
+                self.top,
+                self.bottom,
+                self.heading_gap_before,
+                self.heading_gap_after,
+                self.quote_padding,
+                self.code_padding_y,
+                self.code_padding_x,
+                self.code_gap_before,
+                self.code_gap_after,
+                self.code_top,
+                self.code_indent,
+                self.code_num_width,
+                self.code_fold_width,
+                self.table_cell_x,
+                self.table_cell_y,
+                self.table_wrap_bottom,
+                self.csv_inset,
+            ]
+            .into_iter()
+            .all(inset_ok)
+            || self.code_indent < self.code_num_width + self.code_fold_width
+        {
+            return Err("Invalid drawer.reading typography in components.rs".into());
+        }
+        Ok(())
+    }
+}
+
+/// Three-tier right-drawer reading preset (Small / Medium / Large).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DrawerReading {
+    pub small: DrawerType,
+    pub medium: DrawerType,
+    pub large: DrawerType,
+}
+
+impl DrawerReading {
+    /// The Default ADE balanced preset across Small, Medium and Large scales.
+    pub const fn balanced() -> Self {
+        defaults::typography::DRAWER_READING
+    }
+
+    pub const fn at(self, index: usize) -> DrawerType {
+        match index {
+            0 => self.small,
+            2 => self.large,
+            _ => self.medium,
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        self.small.validate()?;
+        self.medium.validate()?;
+        self.large.validate()?;
+        Ok(())
+    }
 }
 
 // Each scalar field has exactly one definition and is checked on both modes.
@@ -428,7 +509,6 @@ pub struct ResolvedVisuals {
     pub components: ComponentStyles,
     /// Applied after style selection, never inherited by a sparse style.
     pub conversation: Option<&'static [ConversationType; 3]>,
-    pub drawer: Option<&'static [DrawerType; 3]>,
 }
 
 impl ResolvedVisuals {
@@ -437,7 +517,6 @@ impl ResolvedVisuals {
             values: values.into(),
             components,
             conversation: None,
-            drawer: None,
         }
     }
     pub fn for_mode(dark: bool) -> Self {

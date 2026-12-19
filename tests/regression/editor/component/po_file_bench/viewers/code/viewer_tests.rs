@@ -893,7 +893,7 @@ fn drawer_balanced_reading_formats_code_compactly_and_txt_as_prose(cx: &mut Test
     use crate::file_bench::registry::ReadingStyle;
 
     let drawer = ReadingStyle {
-        drawer: Some(po_theme::visuals::default_drawer_type()),
+        drawer: Some(po_theme::visuals::DrawerReading::balanced()),
         ..Default::default()
     };
 

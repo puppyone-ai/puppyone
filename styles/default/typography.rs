@@ -1,6 +1,7 @@
 // Small, medium and large. The Agent table inherits all other roles.
 use super::{
-    ConversationType, DrawerType, EditorType, HeaderType, Metrics, RightType, SidebarType, UiType,
+    ConversationType, DrawerReading, DrawerType, EditorType, HeaderType, Metrics, RightType,
+    SidebarType, UiType,
 };
 
 const SMALL: Metrics = Metrics {
@@ -205,8 +206,8 @@ pub const CONVERSATION: &[ConversationType; 3] = &[
     conversation(LARGE_AGENT),
 ];
 
-pub const DRAWER: &[DrawerType; 3] = &[
-    DrawerType {
+pub const DRAWER_READING: DrawerReading = DrawerReading {
+    small: DrawerType {
         title: SMALL_AGENT.ui.body,
         title_line_height: 18.,
         title_weight: 430.,
@@ -243,7 +244,7 @@ pub const DRAWER: &[DrawerType; 3] = &[
         meta: SMALL_AGENT.ui.caption,
         control: SMALL_AGENT.ui.meta,
     },
-    DrawerType {
+    medium: DrawerType {
         title: MEDIUM_AGENT.ui.body,
         title_line_height: 20.,
         title_weight: 430.,
@@ -280,7 +281,7 @@ pub const DRAWER: &[DrawerType; 3] = &[
         meta: MEDIUM_AGENT.ui.caption,
         control: MEDIUM_AGENT.ui.meta,
     },
-    DrawerType {
+    large: DrawerType {
         title: LARGE_AGENT.ui.body,
         title_line_height: 22.,
         title_weight: 430.,
@@ -317,4 +318,4 @@ pub const DRAWER: &[DrawerType; 3] = &[
         meta: LARGE_AGENT.ui.caption,
         control: LARGE_AGENT.ui.meta,
     },
-];
+};

@@ -253,8 +253,18 @@ fn default_reading_type_is_local_to_agent_and_keeps_compact_controls(
                     assert_eq!(theme::reply_weight(), gpui::FontWeight::MEDIUM);
                     assert_eq!(theme::visuals::conversation().unwrap().unread, compact);
                     assert_eq!(theme::ty().left.content, compact, "composer and table");
-                    assert_eq!(theme::visuals::components().pane_header.height, 40.);
-                    let drawer = theme::visuals::drawer().expect("Default ADE drawer roles");
+                    let components = theme::visuals::components();
+                    assert_eq!(components.pane_header.height, 40.);
+                    assert_eq!(
+                        components.drawer.divider,
+                        po_theme::visuals::DrawerDivider::Inset(14.)
+                    );
+                    assert!(components.drawer.header_secondary);
+                    let drawer = components
+                        .drawer
+                        .reading
+                        .expect("Default drawer reading")
+                        .at(scale.index());
                     assert_eq!(drawer.title, body);
                     assert_eq!(drawer.title_weight, 430.);
                     assert_eq!(drawer.tile_name, compact);
@@ -279,7 +289,6 @@ fn default_reading_type_is_local_to_agent_and_keeps_compact_controls(
                         );
                         assert_eq!((drawer.meta, drawer.control), (12., 13.));
                     }
-                    assert!(ui_templates::default_drawer_active(&prefs, cx));
                 }
             }
             for id in definitions().iter().map(|s| s.id).chain(["custom"]) {
@@ -287,8 +296,6 @@ fn default_reading_type_is_local_to_agent_and_keeps_compact_controls(
                     prefs.experimental.workbench_template = Some(id.to_owned());
                     let v = ui_templates::selected_visuals(&prefs, dark, cx);
                     assert!(v.conversation.is_none(), "{id}");
-                    assert!(v.drawer.is_none(), "{id}");
-                    assert!(!ui_templates::default_drawer_active(&prefs, cx), "{id}");
                     Appearance::new(dark, theme::DEFAULT_PACK, Scale::Medium, false)
                         .with_visuals(v)
                         .with_agent_stage(true)
@@ -296,7 +303,6 @@ fn default_reading_type_is_local_to_agent_and_keeps_compact_controls(
                     assert_eq!(theme::conversation_size(), theme::ty().left.content, "{id}");
                     assert_eq!(theme::conversation_weight(), gpui::FontWeight::NORMAL);
                     assert_eq!(theme::reply_weight(), gpui::FontWeight::NORMAL);
-                    assert!(theme::visuals::drawer().is_none(), "{id}");
                 }
             }
         }
@@ -304,8 +310,6 @@ fn default_reading_type_is_local_to_agent_and_keeps_compact_controls(
         prefs.workspace_view = WorkspaceView::Files;
         let files = ui_templates::selected_visuals(&prefs, false, cx);
         assert!(files.conversation.is_none());
-        assert!(files.drawer.is_none());
-        assert!(!ui_templates::default_drawer_active(&prefs, cx));
         Appearance::default().apply(None, cx);
     });
 }
@@ -567,5 +571,102 @@ fn old_component_literals_keep_all_mapped_roles_and_inherit_new_ones() {
         assert!(grouped.computer_tile.badges);
         assert_eq!(grouped.composer.attachment_padding, 6.);
         assert_eq!(grouped.sidebar.width, Some(320.));
+        assert_eq!(
+            grouped.drawer.divider,
+            DrawerDivider::Inset(v.spacing.group)
+        );
+        assert_eq!(grouped.drawer.reading, Some(DrawerReading::balanced()));
     }
+}
+
+#[test]
+fn drawer_component_contract_overrides_validate_and_project_into_skin() {
+    use po_ui_templates::visuals::*;
+    let mut catalog = catalog().unwrap();
+    let mut style =
+        po_ui_templates::native::GroupedStyle::with_component_type("drawer-custom", |_| Ok(()));
+    style.components = Some(|v, dark| {
+        let mut c = ComponentStyles::for_mode(v, dark);
+        c.drawer.divider = if dark {
+            DrawerDivider::None
+        } else {
+            DrawerDivider::Inset(22.)
+        };
+        c.drawer.header_secondary = false;
+        let mut reading = DrawerReading::balanced();
+        reading.medium.body = 15.;
+        reading.medium.body_line_height = 26.;
+        reading.medium.edge = 26.;
+        c.drawer.reading = if dark { None } else { Some(reading) };
+        c
+    });
+    install(&mut catalog, &style, &Default::default()).unwrap();
+
+    let light = catalog.bundles["drawer-custom"].appearance(false);
+    assert_eq!(light.resolve_drawer().divider, DrawerDivider::Inset(22.));
+    assert!(!light.resolve_drawer().header_secondary);
+    assert_eq!(light.reading_style(), Default::default());
+    let light_reading = light
+        .drawer_reading_style()
+        .drawer
+        .expect("custom light drawer reading");
+    assert_eq!(
+        (
+            light_reading.medium.body,
+            light_reading.medium.body_line_height,
+            light_reading.medium.edge
+        ),
+        (15., 26., 26.)
+    );
+
+    let dark = catalog.bundles["drawer-custom"].appearance(true);
+    assert_eq!(dark.resolve_drawer().divider, DrawerDivider::None);
+    assert_eq!(dark.drawer_reading_style().drawer, None);
+
+    let prior = catalog.clone();
+    style.components = Some(|v, dark| {
+        let mut c = ComponentStyles::for_mode(v, dark);
+        if !dark {
+            c.drawer.divider = DrawerDivider::Inset(99.);
+        }
+        c
+    });
+    assert!(
+        install(&mut catalog, &style, &Default::default())
+            .unwrap_err()
+            .contains("drawer.divider")
+    );
+    assert!(catalog == prior);
+
+    style.components = Some(|v, dark| {
+        let mut c = ComponentStyles::for_mode(v, dark);
+        if dark {
+            let mut r = DrawerReading::balanced();
+            r.medium.body_line_height = r.medium.body - 1.;
+            c.drawer.reading = Some(r);
+        }
+        c
+    });
+    assert!(
+        install(&mut catalog, &style, &Default::default())
+            .unwrap_err()
+            .contains("drawer.reading")
+    );
+    assert!(catalog == prior);
+
+    style.components = Some(|v, dark| {
+        let mut c = ComponentStyles::for_mode(v, dark);
+        if !dark {
+            let mut r = DrawerReading::balanced();
+            r.medium.code_indent = r.medium.code_num_width;
+            c.drawer.reading = Some(r);
+        }
+        c
+    });
+    assert!(
+        install(&mut catalog, &style, &Default::default())
+            .unwrap_err()
+            .contains("drawer.reading")
+    );
+    assert!(catalog == prior);
 }

@@ -1081,8 +1081,8 @@ impl CsvEditor {
 
     /// `.plain-text-editor__surface`: the content face at the reading weight.
     fn source_style(&self) -> TextStyle {
-        if let Some(tiers) = self.reading_style.drawer {
-            let d = tiers[self.theme.scale.index()];
+        if let Some(reading) = self.reading_style.drawer {
+            let d = reading.at(self.theme.scale.index());
             return TextStyle {
                 size: d.code,
                 weight: crate::file_bench::engines::view::style::READING_WEIGHT,

@@ -17,6 +17,8 @@ REQUIRED = {
                                                     "draw the resolved pane header"),
     "desktop/app/src/features/agent_bench/view.rs": (r"\bheight\s*-\s*metrics\.header_height\b",
                                                     "reserve the resolved pane header"),
+    "desktop/app/src/app/right_sidebar/context_drawer/header.rs": (r"\bresolve_drawer\s*\(",
+                                                                   "read drawer divider and typography from Skin"),
 }
 
 

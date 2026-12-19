@@ -132,6 +132,7 @@ pub(in crate::app) enum ExplorerEvent {
 
 pub(in crate::app) struct Explorer {
     pub(crate) drawer_skin: Option<std::sync::Arc<crate::features::ui_templates::Skin>>,
+    pub(crate) drawer_reading: Option<po_theme::visuals::DrawerReading>,
     session: Entity<ExplorerSession>,
     preferences: Entity<PreferencesStore>,
     /// The window whose terminals' Agent file activity rows show.
@@ -227,6 +228,7 @@ impl Explorer {
         });
         Self {
             drawer_skin: None,
+            drawer_reading: None,
             session,
             preferences,
             presence_owner: String::new(),

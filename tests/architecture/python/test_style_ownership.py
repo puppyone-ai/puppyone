@@ -59,3 +59,8 @@ fn render() { let help = ".text_sm()"; div().text_sm(); }"""
             for snippet in ("p.explorer_width == DEFAULT_EXPLORER_WIDTH",
                             "p.explorer_width != 320.", "320. == p.explorer_width"):
                 self.assertTrue(list(violations(path, snippet)))
+
+    def test_drawer_header_reads_resolved_skin(self):
+        path = "desktop/app/src/app/right_sidebar/context_drawer/header.rs"
+        self.assertFalse(list(violations(path, "let drawer = skin.resolve_drawer();")))
+        self.assertTrue(list(violations(path, "let divider = visuals::components().sidebar.divider;")))

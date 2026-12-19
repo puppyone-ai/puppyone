@@ -113,11 +113,21 @@ pub fn components(v: &Visuals, dark: bool) -> ComponentStyles {
     c.composer.attachment_padding = 8.;
     c.pane_header.height = 48.;
     c.pane_header.location = Location::DrawerButton;
+    c.drawer.divider = DrawerDivider::Inset(14.);
+    c.drawer.header_secondary = true;
+    if let Some(mut reading) = c.drawer.reading {
+        reading.medium.body = 15.;
+        reading.medium.body_line_height = 26.;
+        reading.medium.edge = 24.;
+        c.drawer.reading = Some(reading);
+    }
     c
 }
 ```
 
 `sidebar.width` 指定初始宽度，用户拖过左栏之后优先使用保存的宽度。按路径分组时，目录标题和已保存分组共用 `path_heading`。高度范围为 24–96，上间距为 0–96，外侧缩进 `inset` 和内边距 `padding` 分别为 0–64。默认后三项跟随 `v.spacing.normal`。
+
+`drawer` 控制右侧抽屉顶栏与窄栏文件排版：`divider` 可选 `DrawerDivider::None`、`DrawerDivider::Full` 或 `DrawerDivider::Inset(0..=64)`（当 `context_drawer/layout.rs` 已声明显式 `border_b` 时以布局边框为准）；`header_secondary` 决定抽屉电脑名是否采用次级文字色；`reading` 提供小/中/大三档 `DrawerReading`（默认 `Some(DrawerReading::balanced())`，设为 `None` 可退回紧凑文件列表和编辑器默认间距）。所有字段都会在安装前校验范围。
 
 `computer_tile.size`（28–44）和 `mark`（14–32）默认继承 `v.sidebar.tile_size` 和 `v.sidebar.mark_size`。显式设置 `computer_tile().size(px(40.))` 会覆盖该尺寸，图标和内边距需要放得下。中心由 `computer_tile.center` 控制。图标闪动表示电脑有任务在运行，连接中由状态灯提示。`badges` 控制网格角标显示的细节。
 
