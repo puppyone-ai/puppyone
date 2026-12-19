@@ -144,6 +144,71 @@ fn glass_styled(view: GlassView, mini: bool) -> Div {
     }
 }
 
+/// Continuous, strictly monotonic column geometry for the All Computers grid.
+/// Smoothly eases insets, gaps and minimum card width from compact narrow panes
+/// (`<= 460px`) to full-canvas metrics (`>= 960px`) so widening the window or
+/// split sash never drops column count or shrinks cards mid-band.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct OverviewGridMetrics {
+    pub left_inset: f32,
+    pub inset: f32,
+    pub gap: f32,
+    pub row_gap: f32,
+    pub cols: usize,
+    pub card_width: f32,
+}
+
+impl OverviewGridMetrics {
+    const COMPACT_WIDTH: f32 = 460.;
+    const EXPAND_SPAN: f32 = 500.;
+
+    pub(super) fn resolve(
+        panel_w: f32,
+        count: usize,
+        in_end_pane: bool,
+        stack: bool,
+        metrics: po_theme::visuals::Sidebar,
+        spacing: po_theme::visuals::Spacing,
+    ) -> Self {
+        let left_inset = if in_end_pane {
+            theme::metric::PEER_DIVIDER_WIDTH
+        } else {
+            0.
+        };
+        let t = ((panel_w - Self::COMPACT_WIDTH) / Self::EXPAND_SPAN).clamp(0., 1.);
+        let compact_inset = spacing.outer.min(metrics.overview_inset);
+        let compact_gap = spacing.panel.min(metrics.overview_gap);
+        let compact_row_gap = spacing.panel.min(spacing.outer);
+        let compact_min_w = (metrics.overview_min_width * 0.82)
+            .round()
+            .clamp(160., metrics.overview_min_width);
+        let inset = compact_inset + (metrics.overview_inset - compact_inset) * t;
+        let gap = compact_gap + (metrics.overview_gap - compact_gap) * t;
+        let row_gap = compact_row_gap + (spacing.outer - compact_row_gap) * t;
+        let min_width = compact_min_w + (metrics.overview_min_width - compact_min_w) * t;
+        let room = (panel_w - left_inset - inset * 2.).max(1.);
+        let cols = if stack {
+            1
+        } else {
+            (((room + gap) / (min_width + gap).max(1.)).floor() as usize).clamp(1, count.max(1))
+        };
+        let max_width = if stack {
+            room.min(metrics.overview_max_width * 1.55)
+        } else {
+            metrics.overview_max_width
+        };
+        let card_width = ((room + gap) / cols as f32 - gap).clamp(1., max_width.max(1.));
+        Self {
+            left_inset,
+            inset,
+            gap,
+            row_gap,
+            cols,
+            card_width,
+        }
+    }
+}
+
 impl Scene<'_> {
     /// Only what this window already has: the bound stream, its state, or
     /// the last still it saw. Never a stream started for the grid.
@@ -522,33 +587,19 @@ impl Scene<'_> {
         let spacing = visuals::spacing();
         let metrics = visuals::sidebar();
         let count = computers.len();
-        let compact_pane = in_end_pane && panel.w < 720.;
-        let inset = if compact_pane {
-            spacing.outer
-        } else {
-            metrics.overview_inset
-        };
-        let gap = if compact_pane {
-            spacing.panel
-        } else {
-            metrics.overview_gap
-        };
-        let left_inset = if in_end_pane {
-            theme::metric::PEER_DIVIDER_WIDTH
-        } else {
-            0.
-        };
-        let room = (panel.w - left_inset - inset * 2.).max(1.);
-        let min_width = if compact_pane {
-            196.
-        } else {
-            metrics.overview_min_width
-        };
-        let cols = if self.agent.overview.layout_mode == GridLayout::Stack {
-            1
-        } else {
-            (((room + gap) / (min_width + gap).max(1.)).floor() as usize).clamp(1, count.max(1))
-        };
+        let stack = self.agent.overview.layout_mode == GridLayout::Stack;
+        let layout = OverviewGridMetrics::resolve(
+            panel.w,
+            count,
+            in_end_pane,
+            stack,
+            metrics,
+            spacing,
+        );
+        let cols = layout.cols;
+        let gap = layout.gap;
+        let left_inset = layout.left_inset;
+        let width = layout.card_width;
         self.agent.overview.columns = cols;
         if self.agent.overview.reveal {
             if let Some(index) = computers
@@ -559,12 +610,6 @@ impl Scene<'_> {
             }
             self.agent.overview.reveal = false;
         }
-        let max_width = if self.agent.overview.layout_mode == GridLayout::Stack {
-            room.min(metrics.overview_max_width * 1.55)
-        } else {
-            metrics.overview_max_width
-        };
-        let width = ((room + gap) / cols as f32 - gap).clamp(1., max_width.max(1.));
         let tiles: Vec<_> = computers
             .into_iter()
             .map(|m| self.computer_card(m, width, in_end_pane, cx))
@@ -578,11 +623,7 @@ impl Scene<'_> {
             .min_h_0()
             .items_center()
             .py(px(spacing.outer))
-            .gap(px(if compact_pane {
-                spacing.panel
-            } else {
-                spacing.outer
-            }))
+            .gap(px(layout.row_gap))
             .track_scroll(scroll)
             .overflow_y_scroll();
         let mut tiles = tiles.into_iter().peekable();
@@ -699,3 +740,7 @@ impl Scene<'_> {
             .into_any_element()
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../../tests/regression/workbench/unit/po_app/app/overview_grid.rs"]
+mod unit_tests;
