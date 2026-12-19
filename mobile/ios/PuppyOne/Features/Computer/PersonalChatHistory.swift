@@ -62,3 +62,21 @@ struct PersonalChatHistory: View {
         }
     }
 }
+
+struct PersonalChatGroupHeader: View {
+    let computer: Computer
+    let group: ChatDirectory.Group
+
+    var body: some View {
+        HStack {
+            Label(computer.label(for: group.id), systemImage: "folder")
+            Spacer()
+            Text(group.chats.count, format: .number).monospacedDigit()
+        }
+        .font(PO.note).foregroundStyle(PO.muted)
+        .padding(.horizontal, 22).padding(.top, 14).padding(.bottom, 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityIdentifier("chat-folder-\(group.id)")
+    }
+}

@@ -221,16 +221,7 @@ struct ComputerChatList: View {
                 LazyVStack(spacing: 0) {
                     ForEach(groups) { group in
                         if c.isPersonalHost {
-                            HStack {
-                                Label(c.label(for: group.id), systemImage: "folder")
-                                Spacer()
-                                Text(group.chats.count, format: .number).monospacedDigit()
-                            }
-                            .font(PO.note).foregroundStyle(PO.muted)
-                            .padding(.horizontal, 22).padding(.top, 14).padding(.bottom, 4)
-                            .accessibilityElement(children: .combine)
-                            .accessibilityAddTraits(.isHeader)
-                            .accessibilityIdentifier("chat-folder-\(group.id)")
+                            PersonalChatGroupHeader(computer: c, group: group)
                         }
                         ForEach(group.chats, id: \.id) { ch in
                             NavigationLink(value: Route.chat(ch.id)) {
