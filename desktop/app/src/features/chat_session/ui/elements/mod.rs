@@ -17,6 +17,7 @@ mod command_card;
 mod detail_surface;
 mod evidence;
 mod tool;
+mod tool_title;
 mod turn_timeline;
 
 pub use crate::ui::disclosure::{
@@ -26,6 +27,7 @@ pub use command_card::*;
 pub use detail_surface::*;
 pub use evidence::*;
 pub use tool::*;
+pub use tool_title::StepTitle;
 pub use turn_timeline::*;
 
 /// `.desktop-agent-context-divider`: a rule on both sides of a small label.

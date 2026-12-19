@@ -20,6 +20,12 @@ fn the_empty_stream_placeholder_does_not_hide_thinking_before_first_text(cx: &mu
     draw(cx);
     assert!(cx.debug_bounds(LIVE).is_none());
     assert_eq!(shown_turns(&chat.ctrl)[0].answer, "开始\n\n");
+    // The provider delta precedes the first visible paragraph by one native
+    // stream frame. Until that commit, the empty body has no footer.
+    assert!(cx.debug_bounds("agent-reply-dots").is_none());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(16));
+    draw(cx);
     let dots = cx
         .debug_bounds("agent-reply-dots")
         .expect("visible output owns the dots");
@@ -56,6 +62,9 @@ fn reply_footer_workbench_and_timeout_follow_the_same_turn(cx: &mut TestAppConte
         .push(|run| run.assistant_text = "First paragraph.\n\n".into());
     quiet(cx);
     assert!(badge(cx));
+    assert!(cx.debug_bounds("agent-turn-wait:unresponsive").is_none());
+    cx.executor().advance_clock(Duration::from_millis(16));
+    draw(cx);
     assert!(cx.debug_bounds("agent-reply-dots").is_some());
     assert!(cx.debug_bounds("agent-turn-wait:unresponsive").is_none());
     chat.machine.push(|run| {
@@ -77,6 +86,8 @@ fn reply_footer_workbench_and_timeout_follow_the_same_turn(cx: &mut TestAppConte
         run.assistant_text.push_str("Final answer.\n\n");
     });
     quiet(cx);
+    cx.executor().advance_clock(Duration::from_millis(16));
+    draw(cx);
     assert!(cx.debug_bounds("agent-reply-dots").is_some());
     assert!(cx.debug_bounds("agent-tool-active").is_none());
     chat.machine

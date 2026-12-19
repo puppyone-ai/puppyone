@@ -113,6 +113,8 @@ impl EventEmitter<TranscriptEvent> for TranscriptView {}
 pub(super) struct TranscriptModel {
     pub(super) skin: std::sync::Arc<crate::features::ui_templates::Skin>,
     pub(super) input: TranscriptInput,
+    /// At most one verb moves, even when several groups or all steps are visible.
+    pub(super) tool_focus: Option<String>,
     pub(super) selection: DocumentSelection,
     pub(super) scroll: ScrollBridge,
     pub(super) scroll_latch: crate::ui::scroll_axis::ScrollGestureLatch,
@@ -293,6 +295,7 @@ impl TranscriptView {
                 let model = Rc::new(RefCell::new(TranscriptModel {
                     skin: crate::features::ui_templates::official(),
                     input: TranscriptInput::default(),
+                    tool_focus: None,
                     selection: selection.clone(),
                     scroll: scroll.clone(),
                     scroll_latch,
