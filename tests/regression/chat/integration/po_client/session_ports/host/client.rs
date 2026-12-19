@@ -394,6 +394,7 @@ fn a_lost_terminal_push_reconciles_without_resending_the_turn() {
 struct Machine {
     revision: tokio::sync::watch::Sender<u64>,
     answers_one: bool,
+    sign_out: Mutex<Option<bool>>,
     asked: Mutex<Vec<(Option<String>, bool)>>,
 }
 
@@ -434,6 +435,29 @@ impl crate::workspace::hosts::agent_session::Channel1Handler for Machine {
             true,
             true,
         );
+        if let Some(recovers) = *self.sign_out.lock().unwrap() {
+            use crate::agent::contract::session_port::AgentListing;
+            let signed_in = refresh && recovers;
+            caps.agent_list = Some(
+                caps.providers
+                    .iter()
+                    .map(|p| AgentListing {
+                        id: p.id.clone(),
+                        display_name: p.display_name.clone(),
+                        icon_key: None,
+                        availability: if p.id == "antigravity" && !signed_in {
+                            AgentAvailability::SignInRequired
+                        } else {
+                            AgentAvailability::Ready
+                        },
+                        can_sign_in: false,
+                    })
+                    .collect(),
+            );
+            if !signed_in {
+                caps.providers.retain(|p| p.id != "antigravity");
+            }
+        }
         if let Some(id) = runtime_id.filter(|_| self.answers_one) {
             caps.providers.retain(|p| p.id == id);
             caps.runtime_readiness = Some(Box::new(if id == "claude" {
@@ -463,6 +487,7 @@ fn client_of(answers_one: bool) -> (HostClient, Arc<Machine>) {
     let machine = Arc::new(Machine {
         revision: tokio::sync::watch::channel(0).0,
         answers_one,
+        sign_out: Mutex::default(),
         asked: Mutex::default(),
     });
     let client = HostClient::duplex_service(
@@ -644,6 +669,38 @@ fn a_catalog_push_between_request_chunks_preserves_the_request() {
         .await
         .unwrap();
     });
+}
+
+#[test]
+fn picker_rechecks_a_cached_login_refusal_once_before_offering_a_default() {
+    use crate::features::session_ports::host::CatalogStart;
+    let read = |start: CatalogStart, mode| runtime().block_on(start.next(mode)).unwrap().unwrap();
+    for recovered in [true, false] {
+        let (client, host) = client_of(true);
+        *host.sign_out.lock().unwrap() = Some(recovered);
+        let open = |refresh| CatalogStart::Load(client.clone(), refresh);
+        let catalog = read(open(false), AgentCatalogMode::Detailed);
+        assert_eq!(
+            host.asked.lock().unwrap().as_slice(),
+            &[(None, false), (None, true)]
+        );
+        assert_eq!(
+            catalog.capabilities.providers.iter().any(|p| p.id == "antigravity"),
+            recovered
+        );
+        assert_eq!(host.revision.receiver_count(), 1);
+        host.revision.send_replace(1);
+        let _ = read(CatalogStart::Follow(catalog.updates), AgentCatalogMode::Detailed);
+        let _ = read(open(true), AgentCatalogMode::Detailed);
+        let _ = read(open(false), AgentCatalogMode::Summary);
+        assert_eq!(
+            host.asked.lock().unwrap()[2..],
+            [(None, false), (None, true), (None, false)]
+        );
+    }
+    let (client, host) = client_of(true);
+    let _ = read(CatalogStart::Load(client, false), AgentCatalogMode::Detailed);
+    assert_eq!(host.asked.lock().unwrap().as_slice(), &[(None, false)]);
 }
 
 #[test]

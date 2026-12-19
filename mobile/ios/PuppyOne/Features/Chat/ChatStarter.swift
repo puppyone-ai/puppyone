@@ -12,6 +12,7 @@ struct ChatStarter: View {
     var placeholder: String?
     var initialText = ""
     var demoOpenAgentMenu = false
+    var agentRefreshID = 0
     /// Told whether the person is typing (a computer's page moves its tabs out of the keyboard's way).
     var editing: Binding<Bool>?
     /// Something to put in the box (a suggestion tapped on an empty computer); taken and cleared.
@@ -161,7 +162,7 @@ struct ChatStarter: View {
                     } label: {
                         HStack(spacing: 10) {
                             AgentMark(kind: kind, size: 18)
-                            Text(cli.loggedIn ? cli.label : "\(cli.label) · Sign in").foregroundStyle(.primary)
+                            Text(cli.label).foregroundStyle(.primary)
                             Spacer()
                             if agent == kind {
                                 Image(systemName: "checkmark").font(.footnote.weight(.semibold)).foregroundStyle(Color.accentColor)
@@ -218,7 +219,8 @@ struct ChatStarter: View {
 
     @ViewBuilder private var agentMenu: some View {
         if personal, let place {
-            HostAgentMenu(place: place, registration: registration, choice: $hostPick).id(place).id(registration)
+            HostAgentMenu(place: place, registration: registration, refreshID: agentRefreshID, choice: $hostPick)
+                .id(place).id(registration)
         } else { cloudMenu }
     }
 
@@ -308,9 +310,9 @@ struct ChatStarter: View {
             Button {
                 chooseCli(kind, cliId: cli.id, model: cli.selectedModel, effort: cli.selectedEffort)
             } label: {
-                let subtitle = cli.loggedIn ? cli.label : "\(cli.label) · Sign in"
-                if agent == kind { Label(subtitle, systemImage: "checkmark") }
-                else { Text(subtitle) }
+                if agent == kind { Label(cli.label, systemImage: "checkmark") }
+                else if kind.hasAsset { Label(cli.label, image: kind.asset) }
+                else { Text(cli.label) }
             }
         }
     }

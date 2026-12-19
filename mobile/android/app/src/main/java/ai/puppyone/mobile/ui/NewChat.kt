@@ -180,7 +180,7 @@ fun NewChatScreen(store: Store, r: Route.NewChatR, initialAgentMenuOpen: Boolean
                             Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable { agentMenu = true }.padding(8.dp),
                                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 if (!personal) AgentMark(agent, 18.dp)
-                                else host.selected?.let { AgentMark(Agent.of(it.iconKey ?: it.id), 18.dp) }
+                                else host.selected?.let { AgentMark(Agent.mark(it.id, it.iconKey), 18.dp) }
                                 Text(pickerLabel, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Sym(R.drawable.ms_arrow_drop_down, 20.dp)
                             }
@@ -226,7 +226,7 @@ fun NewChatScreen(store: Store, r: Route.NewChatR, initialAgentMenuOpen: Boolean
                                                 }
                                             } else {
                                                 DropdownMenuItem(
-                                                    text = { Text(if (cli.loggedIn) cli.label else "${cli.label} · Sign in") },
+                                                    text = { Text(cli.label) },
                                                     onClick = {
                                                         agent = a; model = cli.selectedModel; effort = cli.selectedEffort; agentMenu = false
                                                         selectedCid?.let { store.selectPersonalAgent(it, cli.id, cli.selectedModel, cli.selectedEffort) }

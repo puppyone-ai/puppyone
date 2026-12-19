@@ -66,7 +66,7 @@ struct AgentPicker: View {
             all += info.clis.map { cli in
                 let kind = AgentKind(agentId: cli.id)
                 return AgentChoice(id: cli.id, kind: kind, name: cli.label,
-                                   note: cli.loggedIn ? nil : String(localized: "Sign in required"),
+                                   note: nil,
                                    chosen: ch?.agent == kind) {
                     store.setAgent(chatId, kind, model: cli.selectedModel, effort: cli.selectedEffort)
                 }

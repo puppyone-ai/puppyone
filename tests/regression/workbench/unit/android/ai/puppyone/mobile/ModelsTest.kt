@@ -40,12 +40,16 @@ import java.util.Locale
 
 class ModelsTest {
     @Test
-    fun agentLookupMapsKnownKeysAndFallsBackToPuppy() {
+    fun agentMarksDoNotReplaceProviderIdentity() {
         assertEquals(Agent.PUPPY, Agent.of("puppy"))
         assertEquals(Agent.CLAUDE, Agent.of("claude"))
         assertEquals(Agent.CODEX, Agent.of("codex"))
         assertEquals(Agent.COPILOT, Agent.of("copilot"))
         assertEquals("unknown-agent", Agent.of("unknown-agent").key)
+        assertEquals("Antigravity", Agent.of("antigravity").label)
+        assertEquals(R.drawable.agent_antigravity, Agent.mark("antigravity", "new-icon").icon)
+        assertEquals(R.drawable.agent_antigravity, Agent.mark("custom", "antigravity").icon)
+        assertEquals("google-antigravity", Agent.of("google-antigravity").key)
         assertEquals("", Agent.of("").key)
         assertEquals("acp-codex-custom", Agent.of("acp-codex-custom").key)
         assertEquals(listOf("Opus 5.5", "Sonnet 5.5", "Haiku 4.5"), Agent.CLAUDE.models)

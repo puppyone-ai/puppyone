@@ -306,12 +306,19 @@ impl Computer {
             })
             .unwrap_or_else(cloud_agents);
         if let Some(rows) = &self.agent_list {
-            allowed.retain(|id| {
-                rows.iter()
-                    .any(|row| row.id == *id && row.availability != AgentAvailability::NotInstalled)
-            });
+            allowed.retain(|id| self.listed_action(rows, id).is_some());
         }
         allowed
+    }
+
+    /// Once the Host answered, only offer actions it can actually perform.
+    fn listed_action(&self, rows: &[AgentListing], agent: &str) -> Option<Readiness> {
+        let row = rows.iter().find(|row| row.id == agent)?;
+        match row.availability {
+            AgentAvailability::Ready if self.offered(agent).is_some() => Some(Readiness::Ready),
+            AgentAvailability::SignInRequired if row.can_sign_in => Some(Readiness::NeedsSignIn),
+            _ => None,
+        }
     }
 
     /// Display name for `agent`: prefers Host's `ProviderCapability`, then the
@@ -379,20 +386,9 @@ impl Computer {
         if let Some(rows) = &self.agent_list
             && matches!(self.state, ComputerState::Reached(_))
         {
-            return match rows.iter().find(|row| row.id == agent) {
-                Some(row)
-                    if row.availability == AgentAvailability::Ready
-                        && self.offered(agent).is_some() =>
-                {
-                    Readiness::Ready
-                }
-                Some(row)
-                    if row.availability == AgentAvailability::SignInRequired && row.can_sign_in =>
-                {
-                    Readiness::NeedsSignIn
-                }
-                _ => Readiness::Failed(crate::localization::t("hosts.agent.chooseAgain").into()),
-            };
+            return self.listed_action(rows, agent).unwrap_or_else(|| {
+                Readiness::Failed(crate::localization::t("hosts.agent.chooseAgain").into())
+            });
         }
         match (&self.state, &self.offered) {
             (ComputerState::Reached(_), Some(_)) if self.offered(agent).is_some() => {

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generates what both phone apps share from the design's sample data.
 
-Run from anywhere: python3 mobile/tools/gen_assets.py
+Run from anywhere: python3 mobile/tools/gen_assets.py (requires Pillow and resvg 0.46 on PATH)
 
 Inputs:
   mobile/shared/design-data.js   the mobile design's sample data (ade-mobile v1.1 03-data.js)
@@ -265,6 +265,38 @@ def svg_to_vd_paths(svg):
     return paths
 
 
+def provider_marks():
+    """Rasterize desktop artwork once for both platforms, including ACP masks and SVG filters."""
+    agents = REPO / 'assets/agents'
+    sources = {key: agents / f'{key}.svg' for key in ('github-copilot', 'cursor', 'gemini', 'opencode', 'pi')}
+    sources.update({key: agents / f'{key}.png' for key in ('hermes', 'workbuddy')})
+    for icon in sorted(agents.glob('acp/*/icon.svg')):
+        sources[icon.parent.name] = icon
+    for key, source in sources.items():
+        dest = IOS_MARKS / f'agent-{key}.imageset'
+        dest.mkdir(parents=True, exist_ok=True)
+        images = []
+        for dark, path in [(False, source), (True, source.with_stem(source.stem + '-dark'))]:
+            if dark and not path.exists():
+                continue
+            png = dest / ('dark.png' if dark else 'light.png')
+            if path.suffix == '.svg':
+                subprocess.run(['resvg', '--width', '120', str(path), str(png)], check=True)
+            else:
+                with Image.open(path) as image:
+                    image.thumbnail((120, 120), Image.LANCZOS)
+                    image.save(png)
+            entry = {'filename': png.name, 'idiom': 'universal', 'scale': '3x'}
+            if dark:
+                entry['appearances'] = [{'appearance': 'luminosity', 'value': 'dark'}]
+            images.append(entry)
+            drawable = RES / ('drawable-night-nodpi' if dark else 'drawable-nodpi')
+            drawable.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(png, drawable / f"agent_{key.replace('-', '_')}.png")
+        contents = {'images': images, 'info': {'author': 'xcode', 'version': 1}}
+        (dest / 'Contents.json').write_text(json.dumps(contents, indent=2) + '\n')
+
+
 def main():
     d = run_js()
     fame, picker = hall_of_fame()
@@ -296,6 +328,7 @@ def main():
         imageset(f'file-{tile.stem}', tile.name, tile.read_text())
 
     # Agent marks
+    provider_marks()
     agents = REPO / 'assets/agents'
     for key, file in [('puppy', 'built-in-agent.svg'), ('claude', 'claude-code.svg')]:
         svg = (agents / file).read_text()

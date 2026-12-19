@@ -1206,6 +1206,20 @@ fn reached_catalog_is_scoped_by_machine_and_path_and_keeps_an_unavailable_choice
             .sign_in
             .is_none()
     );
+    assert!(agents.project("p").unwrap().cloud_cli_ids().is_empty());
+    for state in [
+        AgentAvailability::Detected,
+        AgentAvailability::NotInstalled,
+        AgentAvailability::Ready, // Missing the matching runnable provider.
+        AgentAvailability::Unavailable,
+    ] {
+        caps.agent_list.as_mut().unwrap()[0].availability = state;
+        assert!(agents.update_catalog("p", &host, Ok(caps.clone())));
+        assert!(
+            agents.project("p").unwrap().cloud_cli_ids().is_empty(),
+            "{state:?}"
+        );
+    }
     caps.agent_list = Some(vec![]);
     assert!(agents.update_catalog("p", &host, Ok(caps.clone())));
     assert!(matches!(

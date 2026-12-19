@@ -64,7 +64,7 @@ struct ComputerFiles: View {
     /// The box's search: what to keep of the open folder (by name).
     var query = ""
     let refreshID: Int
-    @Binding var filesTop: CGFloat
+    let region: FileSwipeRegion
     @State private var rootError: String?
 
     var body: some View {
@@ -90,7 +90,7 @@ struct ComputerFiles: View {
                     .accessibilityIdentifier("computer-history")
                 }
             }
-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { filesTop = $0 }
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { region.top = $0 }
             if c.paused {
                 Notice(title: "Access paused", text: "Resume computer access on \(c.name).")
             } else if c.noPaths && c.status.isUp {

@@ -8,6 +8,8 @@ import uniffi.po_mobile.ApprovalDecision
 import uniffi.po_mobile.Change
 import uniffi.po_mobile.ComputerAgentsInfo
 import uniffi.po_mobile.ChatInfo
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
 import uniffi.po_mobile.LoadState
 import uniffi.po_mobile.Mobile
@@ -44,7 +46,7 @@ sealed interface Route {
     data object Settings : Route
 }
 
-enum class ComputerTab(val label: String) { FILES("Files"), SCREEN("Screen"), HISTORY("History"), SETTINGS("Settings") }
+enum class ComputerTab(val label: String) { CHATS("Chats"), FILES("Files"), SCREEN("Screen"), HISTORY("History"), SETTINGS("Settings") }
 enum class Appearance(val label: String) { SYSTEM("System"), LIGHT("Light"), DARK("Dark") }
 enum class Decision { ONCE, ALWAYS, DENY }
 
@@ -289,12 +291,17 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
         chats.clear(); chats.addAll(sorted)
     }
 
-    /** Only an explicit action reads history on a personal Host. Live handles own their status. */
+    /** Scoped to the visible Chats tab. Never let a late read replace a newer page or an open chat. */
     suspend fun loadHostChats(c: Computer, folder: String) {
+        fun valid(): Boolean {
+            val current = computer(c.id) ?: return false
+            return signedIn && !signingOut && current.personal && current.registration == c.registration && current.canSend(folder)
+        }
+        if (!valid()) return
         val page = personal.grant(c.id, folder, true).sessions()
+        currentCoroutineContext().ensureActive()
+        if (!valid()) return
         val rows = page.rows
-        val current = computer(c.id) ?: return
-        if (!signedIn || signingOut || current.registration != c.registration || !current.canSend(folder)) return
         val old = chats.filter { it.c == c.id && it.f == folder && it.sessionId != null }.associateBy { it.sessionId }
         val next = rows.filter { it.computerId == c.id }.distinctBy { it.id }.map { row ->
             val prior = old[row.id]
