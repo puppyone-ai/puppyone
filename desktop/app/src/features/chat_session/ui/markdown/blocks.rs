@@ -33,7 +33,7 @@ const LIST_INDENT_EM: f32 = 2.05;
 const HEADING_EM: [f32; 6] = [1., 1., 1., 1., 1., 1.];
 
 pub(super) fn em(value: f32) -> f32 {
-    value * theme::ty().left.content
+    value * theme::conversation_size()
 }
 
 /// `(top, bottom)` margins of a block before collapsing:
@@ -526,7 +526,7 @@ fn native_block(
 ) -> AnyElement {
     let t = cx.t;
     let a = super::super::theme::AgentTheme::new(&t);
-    let size = theme::ty().left.content;
+    let size = theme::conversation_size();
     let line = size * BODY_LINE_RATIO;
     use po_ui_templates::surface::Slot;
     let type_style = |slot, default: f32, ratio: f32, weight: FontWeight| {
@@ -548,8 +548,12 @@ fn native_block(
     };
     match block {
         Block::Paragraph { inlines, tight } => {
-            let (size, line, weight) =
-                type_style(Slot::Paragraph, size, BODY_LINE_RATIO, FontWeight::NORMAL);
+            let (size, line, weight) = type_style(
+                Slot::Paragraph,
+                size,
+                BODY_LINE_RATIO,
+                theme::conversation_weight(),
+            );
             if let Some(image) = try_render_inline_image(inlines, cx, path) {
                 image
             } else if let Some(mixed) =
@@ -707,7 +711,7 @@ fn render_list(
                         .child(rich(
                             &[Inline::Text(format!("{}. ", first + index as u64))],
                             true,
-                            FontWeight::NORMAL,
+                            theme::conversation_weight(),
                             size,
                             line,
                             cx,

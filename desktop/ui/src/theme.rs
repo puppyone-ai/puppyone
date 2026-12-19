@@ -59,6 +59,13 @@ pub fn ty() -> &'static Metrics {
         scale().metrics()
     }
 }
+/// Conversation labels and prose, not the composer or table cells.
+pub fn conversation_size() -> f32 {
+    visuals::conversation().map_or_else(|| ty().left.content, |t| t.content)
+}
+pub fn conversation_weight() -> gpui::FontWeight {
+    visuals::conversation().map_or(gpui::FontWeight::NORMAL, |t| gpui::FontWeight(t.weight))
+}
 /// Re-scale a size authored against the Medium preset (see `Scale::scale_medium`).
 pub fn font_size(medium: f32) -> f32 {
     scale().scale_medium(medium)

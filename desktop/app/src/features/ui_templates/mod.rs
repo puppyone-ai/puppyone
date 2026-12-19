@@ -172,17 +172,21 @@ pub(crate) fn selected_visuals(
     dark: bool,
     cx: &App,
 ) -> po_theme::visuals::ResolvedVisuals {
-    if prefs.workspace_view == super::settings::WorkspaceView::Agent
-        && let Some(handle) = cx.try_global::<Handle>()
-    {
-        let store = handle.0.read(cx);
-        if let Some(id) = store.workbench_choice(prefs.experimental.workbench_template.as_deref())
-            && let Some(bundle) = store.catalog.bundles.get(id)
-        {
-            return bundle.appearance(dark).visuals.clone();
-        }
+    if prefs.workspace_view != super::settings::WorkspaceView::Agent {
+        return skin::reference(dark).visuals.clone();
     }
-    skin::reference(dark).visuals.clone()
+    let store = cx.try_global::<Handle>().map(|h| h.0.read(cx));
+    let choice =
+        store.and_then(|s| s.workbench_choice(prefs.experimental.workbench_template.as_deref()));
+    let mut visuals = store
+        .and_then(|s| s.catalog.bundles.get(choice?))
+        .map(|bundle| bundle.appearance(dark).visuals.clone())
+        .unwrap_or_else(|| skin::reference(dark).visuals.clone());
+    // Templates can inherit every Default surface without opting into its reading scale.
+    if creative::current(prefs) == "default" && choice.is_none_or(|id| id == "default") {
+        visuals.conversation = Some(po_theme::visuals::default_conversation_type());
+    }
+    visuals
 }
 
 /// Files keeps its own appearance when an Agent style is selected.

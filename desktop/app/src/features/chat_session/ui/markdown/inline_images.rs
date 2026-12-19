@@ -108,7 +108,7 @@ pub(super) fn try_render_paragraph_with_images(
                     col = col.child(super::blocks::rich(
                         run,
                         !tight,
-                        FontWeight::NORMAL,
+                        crate::theme::conversation_weight(),
                         size,
                         line,
                         cx,
@@ -138,7 +138,7 @@ pub(super) fn try_render_paragraph_with_images(
                         row = row.child(super::blocks::rich(
                             &[Inline::Text(alt.to_owned())],
                             false,
-                            FontWeight::NORMAL,
+                            crate::theme::conversation_weight(),
                             size,
                             line,
                             cx,

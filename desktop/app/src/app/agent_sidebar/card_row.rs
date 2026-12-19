@@ -145,6 +145,7 @@ impl AgentSidebar {
                 .resolve_chat_card(t, info.shown || menu_open, info.draft, info.unread);
         let mut row = SidebarRow::new(row_id)
             .variant(RowVariant::Nav)
+            .text_size(px(theme::conversation_size()))
             .when(align_to_machine, |r| r.indent(SECTION_ICON_ALIGN_INSET))
             .when_some(inset, |r, indent| {
                 r.h(px(theme::sidebar_stride()))
@@ -549,7 +550,7 @@ impl AgentSidebar {
                                 .min_w_0()
                                 .items_center()
                                 .gap(px(visuals::spacing().compact))
-                                .text_size(px(theme::ty().left.content))
+                                .text_size(px(theme::conversation_size()))
                                 .line_height(px(theme::ty().left.line_height))
                                 .when(info.unread, |d| d.font_weight(FontWeight::SEMIBOLD))
                                 .child(title_el)

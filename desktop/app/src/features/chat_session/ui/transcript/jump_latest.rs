@@ -133,7 +133,8 @@ impl Render for JumpLatestOverlay {
                 .when(unread > 0, |d| {
                     d.child(
                         div()
-                            .text_size(px(visuals::labels().note))
+                            .text_size(px(visuals::conversation()
+                                .map_or_else(|| visuals::labels().note, |t| t.unread)))
                             .line_height(px(visuals::lines().tag))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(a.text_muted)

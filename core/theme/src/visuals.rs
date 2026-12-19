@@ -15,6 +15,18 @@ pub fn agent_type() -> &'static [Metrics; 3] {
     defaults::typography::AGENT
 }
 
+/// Opt-in reading roles, separate from the compact ADE controls and table cells.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ConversationType {
+    pub content: f32,
+    pub weight: f32,
+    pub unread: f32,
+}
+
+pub fn default_conversation_type() -> &'static [ConversationType; 3] {
+    defaults::typography::CONVERSATION
+}
+
 // Each scalar field has exactly one definition and is checked on both modes.
 macro_rules! measurements {
     ($(#[$attr:meta])* $name:ident, $bounds:expr, $($field:ident),+ $(,)?) => {
@@ -356,6 +368,8 @@ pub use components::*;
 pub struct ResolvedVisuals {
     values: std::sync::Arc<Visuals>,
     pub components: ComponentStyles,
+    /// Applied after style selection, never inherited by a sparse style.
+    pub conversation: Option<&'static [ConversationType; 3]>,
 }
 
 impl ResolvedVisuals {
@@ -363,6 +377,7 @@ impl ResolvedVisuals {
         Self {
             values: values.into(),
             components,
+            conversation: None,
         }
     }
     pub fn for_mode(dark: bool) -> Self {

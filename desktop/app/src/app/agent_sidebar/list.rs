@@ -153,7 +153,7 @@ impl AgentSidebar {
             .gap(px(AVATAR_GAP))
             .items_center()
             .rounded(px(metric::SIDEBAR_ROW_RADIUS))
-            .text_size(px(theme::ty().left.content))
+            .text_size(px(theme::conversation_size()))
             .line_height(px(theme::ty().left.line_height))
             .font_weight(FontWeight::NORMAL)
             .text_color(if selected { t.text } else { t.sidebar_text })
@@ -269,6 +269,10 @@ impl AgentSidebar {
                     .items_center()
                     .gap(px(visuals::spacing().mark))
                     .text_size(px(theme::ty().left.meta))
+                    .when_some(
+                        visuals::conversation().filter(|_| mark == Mark::Unread),
+                        |d, ty| d.text_size(px(ty.unread)),
+                    )
                     .font_weight(FontWeight::NORMAL)
                     .text_color(color)
                     .child(Self::status_mark(mark, &format!("{key}-{slug}"), 15.))
