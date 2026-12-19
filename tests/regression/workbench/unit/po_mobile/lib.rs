@@ -10,6 +10,40 @@ use std::collections::HashMap;
 use std::sync::{Condvar, OnceLock};
 use std::time::{Duration, Instant};
 
+#[test]
+fn only_a_fresh_unambiguous_host_draft_takes_a_default() {
+    use po_contracts::agent::contract::session_port::{
+        AgentAvailability, AgentListing, MachineCapabilities, ProviderCapability,
+    };
+    let mut caps = MachineCapabilities::remote_host(vec![]);
+    caps.agent_list = Some([("hermes", AgentAvailability::Detected),
+        ("claude-code", AgentAvailability::SignInRequired),
+        ("gemini", AgentAvailability::NotInstalled),
+        ("legacy", AgentAvailability::Unavailable)]
+        .into_iter().map(|(id, availability)| AgentListing {
+            id: id.into(), display_name: id.into(), icon_key: None, availability, can_sign_in: false,
+        }).collect());
+    let summary = HostAgentCatalog(caps.clone());
+    assert!(summary.selection(None, true).is_none());
+    assert_eq!(summary.rows().iter().map(|r| r.state).collect::<Vec<_>>(), [
+        HostAgentState::Detected, HostAgentState::SignInRequired,
+        HostAgentState::NotInstalled, HostAgentState::Unavailable,
+    ]);
+    caps.agent_list.as_mut().unwrap()[0].availability = AgentAvailability::Ready;
+    caps.providers.push(ProviderCapability {
+        id: "hermes".into(), display_name: "Custom Agent".into(), models: vec!["my-model".into()],
+        ..Default::default()
+    });
+    let live = HostAgentCatalog(caps);
+    let mut pick = live.selection(None, true).unwrap();
+    assert_eq!(pick.provider, "hermes");
+    assert_eq!(pick.model.as_deref(), Some("my-model"));
+    assert_eq!(live.rows().len(), 4);
+    assert!(live.selection(None, false).is_none());
+    pick.provider = "removed".into();
+    assert!(live.selection(Some(pick), true).is_none());
+}
+
 struct MemorySecureStore {
     entries: Mutex<HashMap<String, Vec<u8>>>,
 }

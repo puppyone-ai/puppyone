@@ -25,7 +25,7 @@ fn directory_hints_follow_the_history_fold_without_granting_approval() {
 
 #[test]
 fn machine_discovery_is_independent_of_folder_access_and_alias_order() {
-    use po_client::features::machine_directory::MachineDirectory;
+    use po_client::features::machine_directory::{DirectoryFailure, MachineDirectory};
     use po_workspace::workspace::hosts::{remote::parse_catalog, testing::DEVICE};
     let mut dir = MachineDirectory::default();
     let load = dir.begin().unwrap();
@@ -36,16 +36,54 @@ fn machine_discovery_is_independent_of_folder_access_and_alias_order() {
         {"id":"02020202-1223-4a88-92d0-000000000000","name":"VM","managed_by":"cloud"},
         {"id":"03030303-1223-4a88-92d0-000000000000","name":"Gone","state":"revoked"}
     ]})).unwrap();
-    assert_eq!(dir.finish(load, Some(rows)), Some(true));
+    assert_eq!(dir.finish(load, Ok(rows)), Some(true));
     assert_eq!(dir.peers().count(), 2);
     let peer = dir.peer(DEVICE).unwrap();
     assert!(peer.reachable() && peer.paths.is_empty());
-    assert_eq!(dir.finish(load, None), Some(false));
-    assert!(dir.failed && dir.peer(DEVICE).is_none());
+    assert_eq!(dir.finish(load, Err(DirectoryFailure::Unavailable)), Some(false));
+    assert!(dir.failure.is_some() && dir.peer(DEVICE).is_none());
     assert_eq!(dir.peers().count(), 2);
     assert!(dir.link("project", Some(DEVICE.to_owned())));
     assert_eq!(dir.peers().count(), 1);
-    assert_eq!(dir.finish(load, Some(vec![])), None);
+    assert_eq!(dir.finish(load, Ok(vec![])), None);
+}
+
+#[test]
+fn retiring_a_login_clears_personal_routes_and_stops_pending_retries() {
+    use po_client::features::machine_directory::{DirectoryFailure, MachineDirectory};
+    use po_workspace::workspace::hosts::{remote::parse_catalog, testing::DEVICE};
+    let mut dir = MachineDirectory::default();
+    let load = dir.begin().unwrap();
+    let rows = parse_catalog(&serde_json::json!({"devices":[{"id":DEVICE,"name":"PC"}]})).unwrap();
+    assert_eq!(dir.finish(load, Ok(rows)), Some(false));
+    assert_eq!(dir.peers().count(), 1);
+    let load = dir.begin().unwrap();
+    assert!(dir.begin().is_none());
+    let error = DirectoryFailure::from_catalog("session_revoked", 403);
+    assert_eq!(dir.finish(load, Err(error)), Some(false));
+    assert!(dir.begin().is_none());
+    assert_eq!(dir.peers().count(), 0);
+    assert_eq!(DirectoryFailure::from_catalog("unknown", 403), DirectoryFailure::Denied);
+    assert_eq!(DirectoryFailure::from_catalog("device_revoked", 403), DirectoryFailure::DeviceRevoked);
+    let hint = crate::PersonalIssue::from(error);
+    assert!(!hint.retryable && hint.message.contains("Sign out"));
+    assert!(MachineDirectory::default().begin().is_some());
+}
+
+#[test]
+fn screen_route_uses_current_registration_not_the_stable_computer_id() {
+    use po_client::features::machine_directory::{DirectoryFailure, MachineDirectory};
+    use po_workspace::workspace::hosts::{remote::parse_catalog, testing::DEVICE};
+    let mut dir = MachineDirectory::default();
+    let stable = "43124816-c549-4a0d-9608-88ae1778aad8";
+    let rows = parse_catalog(&serde_json::json!({"devices":[{"id":DEVICE,"registration_id":DEVICE,
+        "device_id":stable,"name":"PC","online":true,"state":"active"}]})).unwrap();
+    let load = dir.begin().unwrap();
+    dir.finish(load, Ok(rows)).unwrap();
+    assert_eq!(dir.registration(stable), Some(DEVICE));
+    let load = dir.begin().unwrap();
+    dir.finish(load, Err(DirectoryFailure::Unavailable)).unwrap();
+    assert_eq!(dir.registration(stable), None);
 }
 
 #[test]

@@ -221,7 +221,7 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
             let spaces = core.spaces()
             let snapshot = core.machineSnapshot()
             personal.apply(snapshot)
-            (sink as? MachineDirectorySink)?.didReadMachines(loaded: snapshot.personalLoaded, failed: snapshot.personalFailed)
+            (sink as? MachineDirectorySink)?.didReadMachines(loaded: snapshot.personalLoaded, issue: snapshot.personalIssue)
             let next = snapshot.cloud.map(Computer.init)
             computerNames = Dictionary(uniqueKeysWithValues: next.map { ($0.id, $0.name) })
             let newlyAdded = next.filter { !knownComputerIds.contains($0.id) }
@@ -272,7 +272,8 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
         let session = chat.sessionId ?? (chat.id.hasPrefix("new-") ? nil : chat.id)
         if chat.c.hasPrefix("device:") {
             let grant = try personal.folder(chat.c, chat.f, agent: true)
-            return try CoreChatHandle(live: grant.openChat(sessionId: session, events: ChatListener(onChange: onChange)))
+            let choice = HostAgentChoice(provider: chat.a, model: chat.model, effort: chat.effort, mode: chat.hostMode)
+            return try CoreChatHandle(live: grant.openChat(sessionId: session, choice: choice, events: ChatListener(onChange: onChange)))
         }
         let cliId = chat.a == AgentKind.puppy.rawValue ? nil : chat.a
         let live = try core.openChat(
@@ -372,6 +373,7 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
     }
 
     func selectPersonalAgent(computerId: String, cliId: String?, model: String?, effort: String?) {
+        guard !computerId.hasPrefix("device:") else { return }
         personalAgentsClient?.selectAgent(computerId: computerId, cliId: cliId, model: model, effort: effort)
         notifyAgentsChanged(computerId, copiedCode: nil)
     }

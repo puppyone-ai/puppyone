@@ -162,8 +162,10 @@ fun CoreFilesTab(store: Store, c: Computer) {
         try {
             val rows = store.listEntries(c.id, "")
             root = rows; error = null
-            // The first folder starts open.
-            if (!c.personal && opened.isEmpty()) rows.firstOrNull { it.folder }?.let { opened[it.path] = true }
+            if (opened.isEmpty()) {
+                val entry = if (c.personal) c.entryFolder else rows.firstOrNull { it.folder }?.path
+                if (entry != null && rows.any { it.folder && it.path == entry }) opened[entry] = true
+            }
             opened.filterValues { it }.keys.forEach { loadKids(it) }
         } catch (e: Exception) { error = e.text() }
     }

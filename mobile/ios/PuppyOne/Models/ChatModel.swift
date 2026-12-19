@@ -12,6 +12,7 @@ final class ChatModel: Identifiable {
     var a: String
     var model: String?
     var effort: String?
+    var hostMode: String?
     var t: String
     var tm: String
     var st: ChatState
@@ -122,7 +123,7 @@ final class ChatModel: Identifiable {
             id: v.id,
             c: v.computerId,
             f: nil,
-            a: AgentKind(agentId: v.agentId).rawValue,
+            a: AgentKind(cloudId: v.agentId).rawValue,
             model: nil,
             t: v.title,
             tm: updated.map(Chat.compactTime) ?? "",
@@ -226,7 +227,7 @@ final class ChatModel: Identifiable {
         } else {
             if t != row.title { t = row.title }
             applySummary(row)
-            let nextAgent = AgentKind(agentId: row.agentId).rawValue
+            let nextAgent = row.computerId.hasPrefix("device:") ? row.agentId : AgentKind(cloudId: row.agentId).rawValue
             if a != nextAgent { a = nextAgent }
         }
         if owner != row.ownerName { owner = row.ownerName }

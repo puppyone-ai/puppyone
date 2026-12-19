@@ -228,6 +228,7 @@ final class AppStore: BackendSink {
         agent: AgentKind,
         model: String?,
         effort: String? = nil,
+        mode: String? = nil,
         text: String
     ) -> String {
         let id = backend.chats.makeNewChatId()
@@ -244,11 +245,10 @@ final class AppStore: BackendSink {
             turns: [],
             computerName: directory.computer(cid)?.name
         )
+        ch.hostMode = mode
         directory.insertChatAtTop(ch)
         recomputePresence()
-        if !text.isEmpty {
-            send(id, text: text)
-        }
+        if !text.isEmpty && !send(id, text: text) { discardUnsentChat(id) }
         return id
     }
 

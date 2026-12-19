@@ -111,11 +111,19 @@ struct MobileSessionContractTests {
         #expect(nav.draft(for: "todo").files.isEmpty)
     }
 
+    @Test func providerIdentityDoesNotDependOnTheBundledMarks() {
+        let custom = AgentKind(agentId: "acp-claude-experimental")
+        #expect(custom.rawValue == "acp-claude-experimental")
+        #expect(!custom.hasAsset)
+        #expect(custom != .claude && custom != .puppy)
+        #expect(AgentKind(agentId: "github-copilot").rawValue == "github-copilot")
+    }
+
     @Test func personalScreenWithoutFoldersIsVisibleButDoesNotGrantChatOrFiles() throws {
         let personal = PersonalDirectory()
-        let device = PersonalComputerInfo(id: "device:1", name: "Work", online: true, paused: false,
+        let device = PersonalComputerInfo(id: "device:1", registration: "reg", entryFolder: nil, name: "Work", online: true, paused: false,
                                           platform: "windows", lastSeenAt: nil, folders: [])
-        personal.apply(MachineSnapshot(cloud: [], personal: [device], personalFailed: false, personalLoaded: true))
+        personal.apply(MachineSnapshot(cloud: [], personal: [device], personalIssue: nil, personalLoaded: true))
         let c = try #require(personal.computers.first)
         #expect(c.noPaths)
         #expect(c.status == .online)

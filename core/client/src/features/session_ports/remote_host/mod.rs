@@ -8,5 +8,5 @@
 mod lazy;
 mod port;
 
-pub use lazy::LazyRemoteAgentSessionPort;
+pub use lazy::{LazyRemoteAgentSessionPort, RemoteSelection};
 pub use port::RemoteAgentSessionPort;

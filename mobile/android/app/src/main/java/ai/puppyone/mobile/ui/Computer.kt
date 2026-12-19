@@ -149,7 +149,10 @@ fun ComputerScreen(store: Store, cid: String) {
             }
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = pad.calculateBottomPadding() + 24.dp)) {
                 when (tab) {
-                    ComputerTab.FILES -> if (store.isSample) filesTab(store, c) else item { CoreFilesTab(store, c) }
+                    ComputerTab.FILES -> if (store.isSample) filesTab(store, c) else {
+                        if (c.personal && c.status.isUp) item { HostChats(store, c) }
+                        item { CoreFilesTab(store, c) }
+                    }
                     ComputerTab.SCREEN -> item { ScreenTab(store, c) }
                     ComputerTab.HISTORY -> when {
                         !store.isSample -> item { CoreHistoryTab(store, c) }

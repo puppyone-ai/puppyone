@@ -24,7 +24,7 @@ pub use agent_host_global::install_for_test;
 pub use agent_host_global::in_process_channel1_service;
 #[allow(unused_imports)]
 pub use po_client::features::session_ports::host::{
-    CatalogUpdates, HostClient, HostHistorySource, inspection_from_capabilities,
+    HostClient, HostHistorySource, inspection_from_capabilities,
 };
 #[allow(unused_imports)]
 pub use local::resolve_agent_workspace_provider_path;

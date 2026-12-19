@@ -151,13 +151,12 @@ fun Chat.Companion.of(v: SessionInfo): Chat {
 }
 
 /** The Agent a session runs (`cloud_pi` sessions run the built-in PuppyOne Agent). */
-fun agentKey(agentId: String): String = agentId.lowercase().let {
-    when {
-        "claude" in it -> "claude"
-        "codex" in it -> "codex"
-        "copilot" in it -> "copilot"
-        else -> "puppy"
-    }
+fun agentKey(agentId: String): String = when (agentId) {
+    "cloud_pi", "puppyone-agent" -> "puppy"
+    "github-copilot" -> "copilot"
+    "claude-code" -> "claude"
+    "CODEX" -> "codex"
+    else -> agentId
 }
 
 fun parseTime(s: String): Long? = runCatching { OffsetDateTime.parse(s).toInstant().toEpochMilli() }.getOrNull()

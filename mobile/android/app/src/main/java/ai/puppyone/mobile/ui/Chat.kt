@@ -197,9 +197,10 @@ fun ChatScreen(store: Store, id: String) {
                 }
             }
             Composer(store, ch, draft, { draft = it }, attachments, pickAgent = { agentSheet = true }, attach = { attachSheet = true }) {
-                store.send(ch.id, draft.trim(), attachments.toList())
-                draft = ""
-                attachments.clear()
+                if (store.send(ch.id, draft.trim(), attachments.toList())) {
+                    draft = ""
+                    attachments.clear()
+                }
             }
         }
     }
@@ -392,7 +393,9 @@ private fun AgentSheet(store: Store, ch: Chat, dismiss: () -> Unit) {
                 }
             }
             GroupHeader("Agent")
-            if (store.isSample) {
+            if (store.computer(ch.c)?.personal == true) {
+                ListItem(headlineContent = { Text(ch.agent.label) }, leadingContent = { AgentMark(ch.agent, 24.dp) })
+            } else if (store.isSample) {
                 store.agents(ch.c).forEach { a ->
                     ListItem(
                         headlineContent = { Text(a.label) },

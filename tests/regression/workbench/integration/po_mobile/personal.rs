@@ -1,10 +1,19 @@
 use super::*;
 use po_client::features::session_ports::cloud_computer::Access;
 use po_contracts::agent::contract::session_port::{
-    ProviderCapability, SessionPortError, SubmitTurn,
+    ProviderCapability, ProviderModelInfo, SessionPortError, SubmitTurn,
 };
 use po_workspace::workspace::hosts::remote::Hosts;
 use po_workspace::workspace::hosts::testing::{ACCOUNT, FOLDER, Fake, agent_peer, fake};
+
+fn choice(provider: &str) -> HostAgentChoice {
+    HostAgentChoice {
+        provider: provider.into(),
+        model: None,
+        effort: None,
+        mode: None,
+    }
+}
 
 struct Listener;
 impl MobileEvents for Listener {
@@ -49,7 +58,14 @@ fn personal_folder_is_scoped_to_the_login_and_does_not_implicitly_grant_agent_ac
     let grant = &computers[0].folders[0];
     assert_eq!(grant.id, FOLDER);
     assert!(!grant.agent);
-    assert!(grant.handle.open_chat(None, Arc::new(Listener)).is_err());
+    assert!(grant.handle.clone().agent_feed(false).is_err());
+    assert!(
+        grant
+            .handle
+            .clone()
+            .open_chat(None, choice("codex"), Arc::new(Listener))
+            .is_err()
+    );
     assert!(host.tunnels.lock().unwrap().is_empty());
     let files = runtime::get()
         .block_on(grant.handle.clone().list_files(String::new()))
@@ -70,13 +86,32 @@ fn personal_folder_is_scoped_to_the_login_and_does_not_implicitly_grant_agent_ac
 struct Echo;
 impl agent_peer::Agent for Echo {
     fn providers(&self) -> Vec<ProviderCapability> {
-        vec![ProviderCapability {
-            id: "antigravity".into(),
-            ..Default::default()
-        }]
+        vec![
+            ProviderCapability {
+                id: "codex".into(),
+                ..Default::default()
+            },
+            ProviderCapability {
+                id: "antigravity".into(),
+                display_name: "Antigravity".into(),
+                model_infos: vec![ProviderModelInfo {
+                    id: "model-b".into(),
+                    is_default: true,
+                    reasoning_efforts: vec!["low".into(), "high".into()],
+                    ..Default::default()
+                }],
+                modes: vec!["plan".into(), "act".into()],
+                ..Default::default()
+            },
+        ]
     }
     fn reply(&self, turn: SubmitTurn) -> Result<String, SessionPortError> {
         assert_eq!(turn.provider_id.as_deref(), Some("antigravity"));
+        if turn.session_id.is_none() {
+            assert_eq!(turn.model_id.as_deref(), Some("model-b"));
+            assert_eq!(turn.effort.as_deref(), Some("high"));
+            assert_eq!(turn.mode_id.as_deref(), Some("plan"));
+        }
         Ok(turn.prompt_text())
     }
 }
@@ -85,13 +120,68 @@ impl agent_peer::Agent for Echo {
 fn personal_chat_reaches_the_granted_host_and_is_listed_by_that_folder() {
     let dir = tempfile::tempdir().unwrap();
     let root = po_platform::platform::paths::canonical_user_path(dir.path()).unwrap();
-    let mobile = phone(agent_peer::fake_with_agent(root, Arc::new(Echo)));
+    let host = agent_peer::fake_with_agent(root, Arc::new(Echo));
+    let mobile = phone(host.clone());
     let computers = runtime::get()
         .block_on(mobile.personal_computers())
         .unwrap();
     let grant = &computers[0].folders[0];
     assert!(grant.agent);
-    let live = grant.handle.open_chat(None, Arc::new(Listener)).unwrap();
+    let feed = grant.handle.clone().agent_feed(false).unwrap();
+    let catalog = runtime::get()
+        .block_on(feed.next_agents())
+        .unwrap()
+        .unwrap();
+    let agents = catalog.rows();
+    assert!(catalog.selection(None, true).is_none());
+    let selected = HostAgentChoice {
+        provider: agents[1].id.clone(),
+        model: Some("model-b".into()),
+        effort: Some("high".into()),
+        mode: Some("plan".into()),
+    };
+    assert!(catalog.selection(Some(selected.clone()), false).is_some());
+    for invalid in [
+        choice("gone"),
+        HostAgentChoice {
+            model: Some("gone".into()),
+            ..selected.clone()
+        },
+        HostAgentChoice {
+            effort: Some("gone".into()),
+            ..selected.clone()
+        },
+        HostAgentChoice {
+            mode: Some("gone".into()),
+            ..selected.clone()
+        },
+    ] {
+        assert!(catalog.selection(Some(invalid), true).is_none());
+    }
+    assert_eq!(
+        agents.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
+        ["codex", "antigravity"]
+    );
+    assert_eq!(agents[1].models[0].id, "model-b");
+    feed.stop_following();
+    assert!(
+        runtime::get()
+            .block_on(feed.next_agents())
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        grant
+            .handle
+            .clone()
+            .open_chat(None, choice(""), Arc::new(Listener))
+            .is_err()
+    );
+    let live = grant
+        .handle
+        .clone()
+        .open_chat(None, selected, Arc::new(Listener))
+        .unwrap();
     assert!(!live.choose(Some("codex".into()), None, None));
     live.send("bound to notes".into()).unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -100,16 +190,23 @@ fn personal_chat_reaches_the_granted_host_and_is_listed_by_that_folder() {
     }
     let info = live.info();
     assert!(info.error.is_none(), "{:?}", info.error);
-    let rows = runtime::get()
+    let page = runtime::get()
         .block_on(grant.handle.clone().sessions())
         .unwrap();
+    assert!(page.complete);
+    let rows = page.rows;
     assert_eq!(rows[0].id, info.session_id.unwrap());
     assert_eq!(rows[0].title, "bound to notes");
     assert_eq!(rows[0].agent_id, "antigravity");
     live.leave();
     let live = grant
         .handle
-        .open_chat(Some(rows[0].id.clone()), Arc::new(Listener))
+        .clone()
+        .open_chat(
+            Some(rows[0].id.clone()),
+            choice(&rows[0].agent_id),
+            Arc::new(Listener),
+        )
         .unwrap();
     while live.info().loading && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(10));
@@ -121,6 +218,15 @@ fn personal_chat_reaches_the_granted_host_and_is_listed_by_that_folder() {
     }
     assert!(live.info().error.is_none());
     assert_eq!(live.info().session_id.as_ref(), Some(&rows[0].id));
+    *host.online.lock().unwrap() = false;
+    runtime::get()
+        .block_on(mobile.personal_computers())
+        .unwrap();
+    assert!(live.send("unavailable grant".into()).is_err());
+    *host.online.lock().unwrap() = true;
+    runtime::get()
+        .block_on(mobile.personal_computers())
+        .unwrap();
     auth::sign_in_again(&mobile.shared.broker, ACCOUNT);
     assert!(live.send("old login".into()).is_err());
     live.leave();

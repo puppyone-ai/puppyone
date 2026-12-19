@@ -1,15 +1,10 @@
 //! One cancellable subscription per live picker target. The Host coalesces
 //! invalidations. Idle pickers do no polling and never wake a sleeping VM.
-use super::{CatalogUpdates, HostClient};
 use crate::agent::contract::session_port::{
     AgentCatalogMode, MachineCapabilities, SessionPortError,
 };
 use gpui::{Context, Task};
-
-pub(crate) enum CatalogStart {
-    Load(HostClient, bool),
-    Follow(CatalogUpdates),
-}
+pub(crate) use po_client::features::session_ports::host::CatalogStart;
 
 pub(crate) fn follow_catalog<T: 'static>(
     cx: &mut Context<T>,
@@ -21,19 +16,9 @@ pub(crate) fn follow_catalog<T: 'static>(
     cx.spawn(async move |this, cx| {
         let mut next = start;
         loop {
-            let (client, refresh) = match next {
-                CatalogStart::Load(client, refresh) => (client, refresh),
-                CatalogStart::Follow(mut updates) => {
-                    if !updates.changed().await {
-                        break;
-                    }
-                    (updates.client(), false)
-                }
+            let Some(response) = next.next(mode).await else {
+                break;
             };
-            let response = cx
-                .background_executor()
-                .spawn(async move { client.agent_catalog(mode, refresh) })
-                .await;
             let (result, updates) = match response {
                 Ok(snapshot) => (Ok(snapshot.capabilities), Some(snapshot.updates)),
                 Err(error) => (Err(error), None),

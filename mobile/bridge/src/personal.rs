@@ -2,6 +2,8 @@
 //! owner's Host, with the same device/folder binding and grants as desktop.
 use std::sync::{Arc, Weak};
 
+use po_client::features::machine_directory::DirectoryFailure;
+use po_client::features::session_ports::HostClient;
 use po_client::features::session_ports::remote_host::LazyRemoteAgentSessionPort;
 use po_contracts::agent::contract::session_port::AgentSessionPort;
 use po_workspace::cloud::auth::model::Binding;
@@ -16,12 +18,20 @@ use crate::{
 #[derive(uniffi::Record)]
 pub struct PersonalComputerInfo {
     pub id: String,
+    pub registration: String,
+    pub entry_folder: Option<String>,
     pub name: String,
     pub online: bool,
     pub paused: bool,
     pub platform: String,
     pub last_seen_at: Option<String>,
     pub folders: Vec<SharedFolderInfo>,
+}
+
+#[derive(uniffi::Record)]
+pub struct PersonalHistoryPage {
+    pub rows: Vec<SessionInfo>,
+    pub complete: bool,
 }
 
 #[derive(uniffi::Record)]
@@ -38,6 +48,7 @@ pub struct SharedFolder {
     account: Binding,
     hosts: Arc<Hosts>,
     device: String,
+    registration: String,
     folder: String,
     name: String,
     host: String,
@@ -66,8 +77,8 @@ pub(crate) async fn catalog(shared: Arc<Shared>) -> Result<Vec<PersonalComputerI
             let result = crate::runtime::get()
                 .spawn(async move { pool.catalog().await })
                 .await
-                .ok()
-                .and_then(Result::ok);
+                .map_err(|_| DirectoryFailure::Unavailable)
+                .and_then(|r| r.map_err(|e| DirectoryFailure::from_catalog(&e.code, e.status)));
             let again = {
                 let mut state = shared.places.lock().unwrap();
                 if shared.broker.signed_in_binding().as_ref() != Some(&account) {
@@ -85,7 +96,7 @@ pub(crate) async fn catalog(shared: Arc<Shared>) -> Result<Vec<PersonalComputerI
         }
     }
     let state = shared.places.lock().unwrap();
-    if state.peers.failed {
+    if state.peers.failure.is_some() {
         return Err(unavailable());
     }
     Ok(project(&shared, &account, &hosts, &state))
@@ -99,10 +110,37 @@ pub(crate) fn refresh(shared: &Arc<Shared>) {
 }
 
 #[derive(uniffi::Record)]
+pub struct PersonalIssue {
+    pub message: String,
+    pub retryable: bool,
+}
+
+impl From<DirectoryFailure> for PersonalIssue {
+    fn from(issue: DirectoryFailure) -> Self {
+        let message = match issue {
+            DirectoryFailure::SessionRevoked => {
+                "Computer access for this sign-in was revoked. Sign out and sign in again."
+            }
+            DirectoryFailure::DeviceRevoked => {
+                "This device's computer access was revoked. Review access in Settings."
+            }
+            DirectoryFailure::Denied => {
+                "Computer access was denied. Check your account in Settings."
+            }
+            DirectoryFailure::Unavailable => "Couldn’t refresh personal computers. Retry",
+        };
+        Self {
+            message: message.into(),
+            retryable: issue == DirectoryFailure::Unavailable,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
 pub struct MachineSnapshot {
     pub cloud: Vec<crate::ComputerInfo>,
     pub personal: Vec<PersonalComputerInfo>,
-    pub personal_failed: bool,
+    pub personal_issue: Option<PersonalIssue>,
     pub personal_loaded: bool,
 }
 
@@ -117,7 +155,7 @@ pub(crate) fn snapshot(shared: &Arc<Shared>) -> MachineSnapshot {
     MachineSnapshot {
         cloud: state.computers.clone(),
         personal,
-        personal_failed: state.peers.failed,
+        personal_issue: state.peers.failure.map(Into::into),
         personal_loaded: state.peers.loaded,
     }
 }
@@ -131,7 +169,7 @@ fn project(
     state
         .peers
         .peers()
-        .map(|view| computer(shared, account, hosts, view, state.peers.failed))
+        .map(|view| computer(shared, account, hosts, view, state.peers.failure.is_some()))
         .collect()
 }
 
@@ -155,6 +193,7 @@ fn computer(
                 account: account.clone(),
                 hosts: hosts.clone(),
                 device: device.id.clone(),
+                registration: device.registration().to_owned(),
                 folder: f.id.clone(),
                 name: f.name.clone(),
                 host: device.name.clone(),
@@ -164,6 +203,11 @@ fn computer(
     }
     PersonalComputerInfo {
         id: format!("device:{}", device.id),
+        registration: device.registration().to_owned(),
+        entry_folder: device
+            .entry_project(None)
+            .filter(|entry| online && folders.iter().any(|row| row.id == entry.id))
+            .map(|entry| entry.id.clone()),
         name: device.name.clone(),
         online,
         paused: device.paused(),
@@ -174,7 +218,7 @@ fn computer(
 }
 
 impl SharedFolder {
-    fn current(&self, need: Capability) -> Result<Arc<Shared>, MobileError> {
+    pub(crate) fn current(&self, need: Capability) -> Result<Arc<Shared>, MobileError> {
         let shared = self
             .owner
             .upgrade()
@@ -186,24 +230,38 @@ impl SharedFolder {
             .unwrap()
             .peers
             .peer(&self.device)
+            .filter(|v| v.device.registration() == self.registration)
             .and_then(|v| v.path(&self.folder, need))
             .ok_or_else(unavailable)?;
         Ok(shared)
     }
 
-    fn port(&self) -> Result<Arc<LazyRemoteAgentSessionPort>, MobileError> {
+    fn check_agent(&self) -> Result<(), MobileError> {
         self.current(Capability::Agent)?;
         if !self.agent {
             return Err(unavailable());
         }
         self.hosts
             .bind_folder(&self.device, &self.folder)
-            .map_err(|_| unavailable())?;
-        Ok(Arc::new(LazyRemoteAgentSessionPort::new(
+            .map_err(|_| unavailable())
+    }
+
+    pub(crate) fn host_client(&self) -> Result<HostClient, MobileError> {
+        self.check_agent()?;
+        Ok(HostClient::remote_ssh(
             self.hosts.clone(),
             self.folder.clone(),
             self.host.clone(),
-        )))
+        ))
+    }
+
+    fn port(&self) -> Result<LazyRemoteAgentSessionPort, MobileError> {
+        self.check_agent()?;
+        Ok(LazyRemoteAgentSessionPort::new(
+            self.hosts.clone(),
+            self.folder.clone(),
+            self.host.clone(),
+        ))
     }
 
     fn workspace(&self) -> Result<Arc<Workspace>, MobileError> {
@@ -217,47 +275,60 @@ impl SharedFolder {
             host: self.host.clone(),
             writable: false,
         };
-        device::workspace(self.hosts.clone(), opened)
-            .map_err(|e| MobileError::Failed {
-                reason: e.to_string(),
-            })
+        device::workspace(self.hosts.clone(), opened).map_err(|e| MobileError::Failed {
+            reason: e.to_string(),
+        })
     }
 }
 
 #[uniffi::export]
 impl SharedFolder {
     pub fn open_chat(
-        &self,
+        self: Arc<Self>,
         session_id: Option<String>,
+        choice: crate::HostAgentChoice,
         events: Arc<dyn ChatEvents>,
     ) -> Result<Arc<LiveChat>, MobileError> {
-        let port = self.port()?;
+        let mut port = self.port()?;
+        if choice.provider.trim().is_empty() {
+            return Err(MobileError::Failed {
+                reason: "Choose an Agent on this computer.".into(),
+            });
+        }
         if let Some(id) = &session_id {
-            port.restore_saved_session(id.clone(), None)
+            port.restore_saved_session(id.clone(), Some(choice.provider))
                 .map_err(|e| MobileError::Failed { reason: e.message })?;
+        } else {
+            port = port.with_selection(choice.into());
         }
         chat::open_personal(
-            &self.current(Capability::Agent)?,
-            self.account.clone(),
-            port,
+            self.account.user.clone(),
+            self,
+            Arc::new(port),
             session_id,
             events,
         )
     }
 
-    pub async fn sessions(self: Arc<Self>) -> Result<Vec<SessionInfo>, MobileError> {
+    pub async fn sessions(self: Arc<Self>) -> Result<PersonalHistoryPage, MobileError> {
         blocking(move || {
+            const LIMIT: usize = 100;
             let rows = self
                 .port()?
-                .list_sessions(100)
+                .list_sessions(LIMIT)
                 .map_err(|e| MobileError::Failed { reason: e.message })?;
             self.current(Capability::Agent)?;
             let cid = format!("device:{}", self.device);
-            Ok(rows
+            let visible: Vec<_> = rows.iter().filter(|s| !s.archived).collect();
+            let entries: Vec<_> = visible
                 .iter()
-                .filter(|s| !s.archived)
                 .filter_map(|s| places::session_info(&cid, s, s.provider_id.clone()?))
-                .collect())
+                .collect();
+            // An incomplete or legacy page cannot prove an older chat was removed.
+            Ok(PersonalHistoryPage {
+                complete: rows.len() < LIMIT && entries.len() == visible.len(),
+                rows: entries,
+            })
         })
         .await
     }
