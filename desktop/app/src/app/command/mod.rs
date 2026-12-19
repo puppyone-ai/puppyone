@@ -41,6 +41,10 @@ pub enum Command {
     CloseProjectFailure,
     ToggleExplorer,
     ToggleOverview,
+    /// Hide the Chat split inside All computers while keeping its session & draft.
+    CloseOverviewChat,
+    /// Zoom the active Chat's computer screen on the right side of All computers.
+    FocusOverviewActiveComputer,
     ToggleRightSidebar,
     /// Toggle Files panel in Agent view Inspector Drawer (or Explorer in Files view).
     ToggleFiles,

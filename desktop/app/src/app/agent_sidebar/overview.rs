@@ -4,8 +4,14 @@ use super::*;
 use crate::app::overview::{Activity, Computer};
 
 impl AgentSidebar {
-    pub(in crate::app) fn set_overview(&mut self, open: bool, cx: &mut Context<Self>) {
+    pub(in crate::app) fn set_overview(
+        &mut self,
+        open: bool,
+        chat_open: bool,
+        cx: &mut Context<Self>,
+    ) {
         self.overview = open;
+        self.overview_chat_open = open && chat_open;
         self.menu = None;
         self.customizing = None;
         self.mark_dirty(cx);

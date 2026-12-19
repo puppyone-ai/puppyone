@@ -377,6 +377,24 @@ pub struct SandboxTarget {
 }
 
 impl SandboxTarget {
+    /// Fetches a Cloud Computer's sandbox descriptor without opening or waking
+    /// its workspace lease, so Home can inspect and connect its screen in place.
+    pub fn fetch(
+        broker: Arc<Broker>,
+        binding: Binding,
+        project: String,
+        cancel: &Cancellation,
+    ) -> std::result::Result<Self, SandboxError> {
+        let sandbox = fetch_project_sandbox(&broker, &binding, &project, cancel)?;
+        Ok(Self {
+            broker,
+            binding,
+            storage: format!("puppyone-cloud://{project}"),
+            project,
+            sandbox: Arc::new(Mutex::new(sandbox)),
+        })
+    }
+
     pub fn same_instance(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.sandbox, &other.sandbox)
     }

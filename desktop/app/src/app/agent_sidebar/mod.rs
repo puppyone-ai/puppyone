@@ -210,6 +210,7 @@ enum Naming {
 
 pub(super) struct AgentSidebar {
     overview: bool,
+    overview_chat_open: bool,
     sessions: Entity<Sessions>,
     catalog: Entity<CloudCatalog>,
     preferences: Entity<PreferencesStore>,
@@ -315,6 +316,7 @@ impl AgentSidebar {
         let view = templates.read(cx).resolve(&preferences.read(cx).state);
         let sidebar = Self {
             overview: false,
+            overview_chat_open: false,
             sessions,
             catalog,
             preferences,

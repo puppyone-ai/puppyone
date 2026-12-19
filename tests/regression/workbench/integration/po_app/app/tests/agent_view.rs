@@ -74,6 +74,17 @@ fn overview_round_trip_keeps_the_draft_and_drawer_and_never_captures_on_entry(
     cx: &mut TestAppContext,
 ) {
     let (view, cx) = setup_agent_view(cx);
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| {
+                    p.experimental.left_sidebar_layout =
+                        crate::features::settings::LeftSidebarLayout::ComputerGrid;
+                },
+                cx,
+            )
+        });
+    });
     cx.update(|_, cx| cx.set_reduce_motion(true));
     cx.simulate_resize(size(px(1280.), px(800.)));
     command(&view, cx, Command::ToggleFiles);
@@ -119,11 +130,29 @@ fn overview_round_trip_keeps_the_draft_and_drawer_and_never_captures_on_entry(
         cx.debug_bounds("ade-overview-here").unwrap(),
         cx.debug_bounds("ade-overview-screen-local").unwrap()
     );
+    // Clicking a screen tile in Home zooms only Home's screen surface without leaving Home.
     click(cx, "ade-overview-screen-local");
+    assert!(cx.debug_bounds("ade-overview-focus").is_some());
+    assert!(cx.debug_bounds("ade-overview-here").is_some());
+    assert!(cx.debug_bounds("inspector-tab-files").is_none());
+    view.read_with(cx, |s, cx| {
+        assert!(s.agent.overview.open());
+        assert_eq!(
+            s.agent.overview.focused_machine(),
+            Some(&crate::app::sessions::Machine::Local)
+        );
+        let screen = s.cloud.read(cx).screen.read(cx);
+        assert!(screen.bound_machine().is_none() && !screen.has_live_frame());
+    });
+    // Back to grid stays in Home; clicking the computer icon in the left rail enters it.
+    click(cx, "ade-overview-back-grid");
+    assert!(cx.debug_bounds("ade-overview-grid").is_some());
+    click(cx, "agent-sidebar-grid-machine-local");
     assert!(cx.debug_bounds("inspector-tab-files").is_some());
     assert!(cx.debug_bounds("inspector-tab-screen").is_none());
     assert!(cx.debug_bounds("ade-overview-flight").is_none());
     view.read_with(cx, |s, cx| {
+        assert!(!s.agent.overview.open());
         assert_eq!(s.agent.sessions.read(cx).shown(), Some(initial.0.as_str()));
         assert!(s.right_shows(Surface::Files, cx));
         let screen = s.cloud.read(cx).screen.read(cx);
@@ -211,6 +240,8 @@ fn overview_moves_one_screen_between_the_grid_and_the_drawer(cx: &mut TestAppCon
         s.prefs.store.update(cx, |p, cx| {
             p.change(
                 |p| {
+                    p.experimental.left_sidebar_layout =
+                        crate::features::settings::LeftSidebarLayout::ComputerGrid;
                     p.experimental.cloud_workspace = true;
                     p.experimental.cloud_computer_screen = true;
                 },
@@ -228,7 +259,11 @@ fn overview_moves_one_screen_between_the_grid_and_the_drawer(cx: &mut TestAppCon
     cx.update(|_, cx| cx.set_reduce_motion(false));
     command(&view, cx, Command::ToggleOverview);
     let tile = cx.debug_bounds("ade-overview-screen-project-a").unwrap();
-    cx.simulate_click(tile.center(), Modifiers::none());
+    // Explicit machine selection in the left sidebar enters the computer and runs the shared flight.
+    let rail_tile = cx
+        .debug_bounds("agent-sidebar-grid-machine-project-a")
+        .unwrap();
+    cx.simulate_click(rail_tile.center(), Modifiers::none());
     draw(cx);
     view.read_with(cx, |s, cx| assert!(s.right_shows(Surface::Screen, cx)));
     let flight = cx
@@ -259,7 +294,8 @@ fn overview_moves_one_screen_between_the_grid_and_the_drawer(cx: &mut TestAppCon
     let here = cx.debug_bounds("ade-overview-here").unwrap();
     assert_eq!(here, cx.debug_bounds("ade-overview-screen-local").unwrap());
     cx.update(|_, cx| cx.set_reduce_motion(false));
-    cx.simulate_click(here.center(), Modifiers::none());
+    let local_rail = cx.debug_bounds("agent-sidebar-grid-machine-local").unwrap();
+    cx.simulate_click(local_rail.center(), Modifiers::none());
     draw(cx);
     assert!(cx.debug_bounds("ade-overview-flight").is_none());
     assert!(cx.debug_bounds("inspector-tab-screen").is_none());
@@ -268,6 +304,179 @@ fn overview_moves_one_screen_between_the_grid_and_the_drawer(cx: &mut TestAppCon
         assert!(s.active_context(cx).machine().is_local());
         assert!(s.right_shows(Surface::Files, cx));
         assert!(!s.cloud.read(cx).screen_shown(cx));
+    });
+}
+
+#[gpui::test]
+fn overview_all_in_one_workbench_splits_chat_and_zooms_screens_independently(
+    cx: &mut TestAppContext,
+) {
+    use crate::app::sessions::Machine;
+    use crate::features::cloud::{CatalogState, account};
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_resize(size(px(1400.), px(820.)));
+    let base = cloud_project_responder();
+    let responder: crate::cloud::auth::Responder = std::sync::Arc::new(move |request| {
+        if request.path.contains("/projects/")
+            && !request.path.contains("/projects/project-a")
+            && !request.path.contains("/projects/project-b")
+        {
+            return Ok(serde_json::json!({"code": 0, "data": [
+                {"id": "project-a", "name": "Design Studio", "updated_at": "2026-10-02T00:00:00Z"},
+                {"id": "project-b", "name": "Build Box", "updated_at": "2026-10-01T00:00:00Z"}
+            ]}));
+        }
+        base(request)
+    });
+    let (broker, browser, _live) = crate::cloud::auth::responding_live_account_fixture(responder);
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| {
+                    p.experimental.left_sidebar_layout =
+                        crate::features::settings::LeftSidebarLayout::ComputerGrid;
+                    p.experimental.cloud_workspace = true;
+                    p.experimental.cloud_computer_screen = true;
+                },
+                cx,
+            )
+        });
+    });
+    cx.update(|_, cx| account::install_fixture(broker, browser, cx));
+    settle_cloud(
+        &view,
+        cx,
+        "all-in-one home computers",
+        &|s, cx| matches!(s.cloud.read(cx).catalog.read(cx).state, CatalogState::Ready(ref entries) if entries.len() >= 2),
+    );
+    // Record a saved local conversation so it appears in Home's left sidebar list.
+    let local_card = view.update(cx, |s, cx| {
+        let local_root = std::env::temp_dir().join("po-home-all-in-one-local");
+        let _ = std::fs::create_dir_all(&local_root);
+        let card = s.agent.sessions.update(cx, |sessions, cx| {
+            let id = sessions.add_saved_session_for_test("Weekly summary", Some(local_root));
+            cx.notify();
+            id
+        });
+        card
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let saved_drawer_width = view.read_with(cx, |s, cx| s.panes.read(cx).right().width);
+    let click = |cx: &mut VisualTestContext, id: &'static str| {
+        let b = cx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"));
+        cx.simulate_click(b.center(), Modifiers::none());
+        cx.run_until_parked();
+        draw(cx);
+    };
+
+    // 1. Open Home: full-width grid, left overview button retains native grid tile geometry.
+    click(cx, "agent-sidebar-overview");
+    let overview_tile = cx.debug_bounds("agent-sidebar-overview").unwrap();
+    let local_tile = cx.debug_bounds("agent-sidebar-grid-machine-local").unwrap();
+    assert_eq!(overview_tile.size, local_tile.size);
+    assert!(cx.debug_bounds("ade-overview-grid").is_some());
+    view.read_with(cx, |s, _| {
+        assert!(s.agent.overview.open());
+        assert!(!s.agent.overview.showing_chat());
+        assert_eq!(s.agent.overview.focused_machine(), None);
+    });
+
+    // 2. Clicking a Chat in the left sidebar stays in Home, opens Chat on the left/center,
+    //    and pushes all computers into the right pane with an independent resize sash.
+    click(cx, "agent-sidebar-row-0");
+    view.read_with(cx, |s, cx| {
+        assert!(s.agent.overview.open(), "opening a chat must stay in Home");
+        assert!(s.agent.overview.showing_chat());
+        assert_eq!(s.agent.sessions.read(cx).shown(), Some(local_card.as_str()));
+        assert!(s.active_context(cx).machine().is_local());
+        assert!(s.frame.layout.editor.w >= theme::pane::MIN_MAIN_PANE_WIDTH);
+        assert!(s.frame.layout.auxiliary.w >= theme::pane::MIN_RIGHT_SIDEBAR_WIDTH);
+    });
+    let grid_right = cx.debug_bounds("ade-overview-grid").unwrap();
+    let sash = cx.debug_bounds("ade-overview-sash").unwrap();
+    view.read_with(cx, |s, _| {
+        assert!(grid_right.left() >= px(s.frame.layout.editor.right() - 1.));
+        assert!((f32::from(sash.center().x) - s.frame.layout.editor.right()).abs() < 2.);
+    });
+    assert!(cx.debug_bounds("ade-home-locate-screen").is_some());
+    assert!(cx.debug_bounds("ade-home-close-chat").is_some());
+    assert!(cx.debug_bounds("ade-overview-screen-local").is_some());
+    assert!(cx.debug_bounds("ade-overview-screen-project-a").is_some());
+    assert!(cx.debug_bounds("ade-overview-screen-project-b").is_some());
+
+    // Resizing Home's split sash updates Home's ratio without touching ContextDrawer's width.
+    view.update(cx, |s, cx| {
+        s.agent.overview.step_split(-48., 1000.);
+        cx.notify();
+    });
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        assert!(s.agent.overview.split_ratio().is_some());
+        assert_eq!(s.panes.read(cx).right().width, saved_drawer_width);
+    });
+
+    // 3. Clicking another computer's screen on the right zooms ONLY the right panel
+    //    into that computer while keeping the Local Chat & ActiveContext untouched.
+    click(cx, "ade-overview-screen-project-a");
+    let focus_bounds = cx.debug_bounds("ade-overview-focus").unwrap();
+    assert!(cx.debug_bounds("ade-overview-ribbon").is_some());
+    assert!(cx.debug_bounds("ade-overview-mini-local").is_some());
+    assert!(cx.debug_bounds("ade-overview-mini-project-a").is_some());
+    assert!(cx.debug_bounds("ade-overview-mini-project-b").is_some());
+    view.read_with(cx, |s, cx| {
+        assert!(s.agent.overview.open());
+        assert!(s.agent.overview.showing_chat());
+        assert_eq!(
+            s.agent.overview.focused_machine(),
+            Some(&Machine::cloud("project-a"))
+        );
+        assert!(s.active_context(cx).machine().is_local());
+        assert_eq!(s.agent.sessions.read(cx).shown(), Some(local_card.as_str()));
+        assert!(focus_bounds.left() >= px(s.frame.layout.editor.right() - 1.));
+    });
+
+    // 4. Switching mini-thumbnails in the bottom ribbon switches only the zoomed screen.
+    click(cx, "ade-overview-mini-project-b");
+    view.read_with(cx, |s, cx| {
+        assert_eq!(
+            s.agent.overview.focused_machine(),
+            Some(&Machine::cloud("project-b"))
+        );
+        assert!(s.active_context(cx).machine().is_local());
+    });
+
+    // 5. Returning to all computers keeps the Chat open; clicking Locate focuses Local.
+    click(cx, "ade-overview-back-grid");
+    assert!(cx.debug_bounds("ade-overview-grid").is_some());
+    view.read_with(cx, |s, _| {
+        assert!(s.agent.overview.showing_chat());
+        assert_eq!(s.agent.overview.focused_machine(), None);
+    });
+    click(cx, "ade-home-locate-screen");
+    view.read_with(cx, |s, _| {
+        assert_eq!(s.agent.overview.focused_machine(), Some(&Machine::Local));
+    });
+
+    // 6. Clicking Hide chat expands Home back to full-width while staying in Home.
+    click(cx, "ade-home-close-chat");
+    view.read_with(cx, |s, _| {
+        assert!(s.agent.overview.open());
+        assert!(!s.agent.overview.showing_chat());
+        assert_eq!(s.agent.overview.focused_machine(), Some(&Machine::Local));
+    });
+    click(cx, "ade-overview-back-grid");
+    assert!(cx.debug_bounds("ade-overview-grid").is_some());
+
+    // 7. Only clicking a concrete computer icon in the left sidebar exits Home.
+    click(cx, "agent-sidebar-grid-machine-project-a");
+    view.read_with(cx, |s, cx| {
+        assert!(!s.agent.overview.open());
+        assert_eq!(s.active_context(cx).machine(), &Machine::cloud("project-a"));
+        assert_eq!(s.panes.read(cx).right().width, saved_drawer_width);
     });
 }
 

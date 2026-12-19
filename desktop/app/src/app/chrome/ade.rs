@@ -78,6 +78,41 @@ impl<'a> AdeChrome<'a> {
             .into_any_element()
     }
 
+    /// Quiet top-right Chat actions while Home (`All computers`) displays a Chat
+    /// beside the computers wall: jump the right panel to this chat's computer,
+    /// or tuck the Chat away while preserving its session and unsent draft.
+    fn home_chat_controls(self) -> AnyElement {
+        use crate::localization::t as tr;
+        h_flex()
+            .debug_selector(|| "ade-home-chat-controls".into())
+            .h_full()
+            .flex_shrink_0()
+            .items_center()
+            .gap(px(2.))
+            .child(
+                IconButton::new("ade-home-locate-screen", "monitor")
+                    .debug_selector(|| "ade-home-locate-screen".into())
+                    .label(tr("ade.overview.showScreen"))
+                    .w(px(theme::control_compact()))
+                    .rounded(px(theme::metric::TOOLBAR_ACTION_RADIUS))
+                    .on_click(self.chrome.listener(|s, _, _, cx| {
+                        s.command(Command::FocusOverviewActiveComputer, cx)
+                    })),
+            )
+            .child(
+                IconButton::new("ade-home-close-chat", "chevrons-left")
+                    .debug_selector(|| "ade-home-close-chat".into())
+                    .label(tr("ade.overview.closeChat"))
+                    .w(px(theme::control_compact()))
+                    .rounded(px(theme::metric::TOOLBAR_ACTION_RADIUS))
+                    .on_click(
+                        self.chrome
+                            .listener(|s, _, _, cx| s.command(Command::CloseOverviewChat, cx)),
+                    ),
+            )
+            .into_any_element()
+    }
+
     /// Trailing computer-logo trigger shown while ADE View's right Computer
     /// drawer is settled closed; hovering morphs the logo into `«`
     /// (`sidebar-drawer-expand`) purely via GPUI `group_hover` with zero click
@@ -155,7 +190,7 @@ impl<'a> AdeChrome<'a> {
             .captions
             .then(|| window_controls::render(window, cx))
             .flatten();
-        let show_right_toggle = top.right_phase.is_settled_closed();
+        let show_right_toggle = !top.home_chat && top.right_phase.is_settled_closed();
         let compact = width
             < if trailing_controls.is_some() {
                 560.
@@ -163,7 +198,7 @@ impl<'a> AdeChrome<'a> {
                 420.
             };
         let notice = update::notice(compact, cx);
-        if !show_right_toggle && trailing_controls.is_none() && notice.is_none() {
+        if !top.home_chat && !show_right_toggle && trailing_controls.is_none() && notice.is_none() {
             return None;
         }
         let pad_right = if trailing_controls.is_some() {
@@ -177,7 +212,7 @@ impl<'a> AdeChrome<'a> {
                 .h_full()
                 .flex_shrink_0()
                 .items_center()
-                .when(show_right_toggle || notice.is_some(), |d| {
+                .when(top.home_chat || show_right_toggle || notice.is_some(), |d| {
                     d.child(
                         h_flex()
                             .h_full()
@@ -185,6 +220,7 @@ impl<'a> AdeChrome<'a> {
                             .gap(px(6.))
                             .pr(px(pad_right))
                             .children(notice)
+                            .when(top.home_chat, |d| d.child(self.home_chat_controls()))
                             .when(show_right_toggle, |d| {
                                 d.child(self.toggle_right_sidebar_button(cx))
                             }),
@@ -200,6 +236,7 @@ impl<'a> AdeChrome<'a> {
         self,
         leading: bool,
         captions: bool,
+        home_chat: bool,
         window: &Window,
         cx: &App,
     ) -> AnyElement {
@@ -208,6 +245,7 @@ impl<'a> AdeChrome<'a> {
             leading,
             captions,
             right_phase: self.chrome.owners.panes.read(cx).right_phase().kind(),
+            home_chat,
         };
         h_flex()
             .relative()
@@ -232,6 +270,7 @@ impl<'a> AdeChrome<'a> {
         self,
         leading: bool,
         end_open: bool,
+        home_chat: bool,
         content: AnyElement,
         owns_top_bar: bool,
         window: &Window,
@@ -259,7 +298,7 @@ impl<'a> AdeChrome<'a> {
                     .h(px(theme::HEADER))
                     .occlude()
                     .cursor(CursorStyle::Arrow)
-                    .child(self.main_bar(leading, !end_open, window, cx)),
+                    .child(self.main_bar(leading, !end_open, home_chat, window, cx)),
             )
             .into_any_element()
     }

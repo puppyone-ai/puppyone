@@ -456,11 +456,14 @@ impl Shell {
         let local = (!home && !self.file_mode() && sandbox.is_none() && view.device.is_none())
             .then(|| view.root.clone())
             .flatten();
+        let in_overview = self.agent.overview.open();
         self.cloud.update(cx, |c, cx| {
             c.set_session(view, cx);
             c.set_popover(popover, cx);
-            c.set_screen_target(sandbox, cx);
-            c.set_screen_local(local, cx);
+            if !in_overview {
+                c.set_screen_target(sandbox, cx);
+                c.set_screen_local(local, cx);
+            }
         });
         self.guard_cloud_history(cx);
     }

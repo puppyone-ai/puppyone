@@ -10,7 +10,7 @@ impl super::Shell {
         let overlay = if !self.dialogs.read(cx).is_empty()
             || self.agent.bench.read(cx).dialog_open()
             || self.cloud.read(cx).screen_shown(cx)
-            || self.agent.overview.open()
+            || (self.agent.overview.open() && !self.agent.overview.showing_chat())
             || crossing
         {
             Overlay::All

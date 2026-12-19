@@ -314,15 +314,21 @@ impl<'a> PaneChrome<'a> {
     pub(in crate::app) fn agent_main_pane(
         self,
         leading: bool,
+        home_chat: bool,
         content: AnyElement,
         owns_top_bar: bool,
         window: &Window,
         cx: &App,
     ) -> AnyElement {
-        self.chrome
-            .read(cx)
-            .ade()
-            .main_pane(leading, self.end_open, content, owns_top_bar, window, cx)
+        self.chrome.read(cx).ade().main_pane(
+            leading,
+            self.end_open,
+            home_chat,
+            content,
+            owns_top_bar,
+            window,
+            cx,
+        )
     }
 
     /// The right sidebar pane without a Header: straight from `y = 0` on

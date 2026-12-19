@@ -1,12 +1,15 @@
 //! A grid of real computers, not a second list of projects. The window's
 //! authorized screen may be shown here, but the grid never starts a stream.
+//! Clicking a screen zooms only this surface into that computer; clicking an
+//! Agent activity opens that conversation beside the computers without leaving
+//! Home.
 use super::*;
 use crate::features::cloud::Glance;
 use gpui_kit::component::Sizable as _;
 
-// Dispatch after the pointer event: navigation swaps both sides of the window
-// and may be triggered by a synthetic click during a window update.
-fn activate(
+// Dispatch after the pointer event: navigation may swap panes or focus and may
+// be triggered by a synthetic click during a window update.
+pub(super) fn activate(
     cx: &Context<Shell>,
     action: impl Fn(&mut Shell, Point<Pixels>, &mut Window, &mut Context<Shell>) + Clone + 'static,
 ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
@@ -25,7 +28,7 @@ fn activate(
 
 /// One screen, as dark as a monitor that is off unless it has a picture.
 /// The words match the drawer's monitor. Identity lives in the caption.
-enum GlassView {
+pub(super) enum GlassView {
     Here,
     Picture(AnyElement),
     Last(AnyElement, String),
@@ -36,36 +39,60 @@ enum GlassView {
     },
 }
 
-fn glass(view: GlassView) -> Div {
+pub(super) fn glass(view: GlassView) -> Div {
+    glass_styled(view, false, false)
+}
+
+pub(super) fn glass_styled(view: GlassView, mini: bool, show_here_hint: bool) -> Div {
     let spacing = visuals::spacing();
+    let radius = if mini {
+        visuals::corners().control
+    } else {
+        visuals::corners().dialog
+    };
     let frame = div()
         .relative()
         .size_full()
-        .rounded(px(visuals::corners().dialog))
+        .rounded(px(radius))
         .overflow_hidden()
         .bg(theme::screen_sleep_glass());
     match view {
         // A location cue, not an off monitor. It stays here even when the
         // active conversation (and the Current badge) moves to another machine.
         GlassView::Here => frame
-            .debug_selector(|| "ade-overview-here".into())
+            .when(!mini, |d| d.debug_selector(|| "ade-overview-here".into()))
             .flex()
             .flex_col()
             .items_center()
             .justify_center()
             .gap(px(spacing.inline))
+            .px(px(spacing.content))
             .child(
                 Icon::new("mouse-pointer-2")
-                    .with_size(px(spacing.wide))
+                    .with_size(px(if mini {
+                        visuals::sidebar().rail_icon
+                    } else {
+                        spacing.wide
+                    }))
                     .stroke(visuals::sidebar().detail_stroke)
                     .color(theme::screen_overlay_muted()),
             )
-            .child(
-                div()
-                    .text_size(px(visuals::labels().meta))
-                    .text_color(theme::screen_overlay_muted())
-                    .child(tr("ade.overview.glass.here")),
-            ),
+            .when(!mini, |d| {
+                d.child(
+                    div()
+                        .text_size(px(visuals::labels().meta))
+                        .text_color(theme::screen_overlay_muted())
+                        .child(tr("ade.overview.glass.here")),
+                )
+            })
+            .when(!mini && show_here_hint, |d| {
+                d.child(
+                    div()
+                        .text_size(px(visuals::labels().small))
+                        .text_color(theme::screen_hint())
+                        .child(tr("ade.overview.glass.hereHint")),
+                )
+            }),
         GlassView::Picture(picture) => frame.bg(theme::screen_surface()).child(picture),
         GlassView::Last(picture, stamp) => frame
             .bg(theme::screen_surface())
@@ -74,29 +101,31 @@ fn glass(view: GlassView) -> Div {
                 theme::screen_sleep_glass(),
                 visuals::tints().overview_still,
             )))
-            .child(
-                div()
-                    .absolute()
-                    .left(px(spacing.compact))
-                    .bottom(px(spacing.compact))
-                    .px(px(spacing.compact))
-                    .py(px(spacing.stroke))
-                    .rounded(px(visuals::corners().chip))
-                    .bg(theme::alpha(
-                        theme::screen_bezel_surface(),
-                        visuals::tints().overview_stamp,
-                    ))
-                    .text_size(px(visuals::labels().small))
-                    .text_color(theme::screen_overlay_ink())
-                    .child(stamp),
-            ),
+            .when(!mini, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left(px(spacing.compact))
+                        .bottom(px(spacing.compact))
+                        .px(px(spacing.compact))
+                        .py(px(spacing.stroke))
+                        .rounded(px(visuals::corners().chip))
+                        .bg(theme::alpha(
+                            theme::screen_bezel_surface(),
+                            visuals::tints().overview_stamp,
+                        ))
+                        .text_size(px(visuals::labels().small))
+                        .text_color(theme::screen_overlay_ink())
+                        .child(stamp),
+                )
+            }),
         GlassView::Says { text, hint, lit } => frame
             .flex()
             .flex_col()
             .items_center()
             .justify_center()
             .gap(px(spacing.inline))
-            .px(px(spacing.content))
+            .px(px(if mini { spacing.tight } else { spacing.content }))
             .when(lit, |d| {
                 d.child(
                     div()
@@ -105,19 +134,21 @@ fn glass(view: GlassView) -> Div {
                         .bg(theme::screen_led_sleep()),
                 )
             })
-            .child(
-                div()
-                    .text_size(px(visuals::labels().meta))
-                    .text_color(theme::screen_overlay_muted())
-                    .child(tr(text)),
-            )
-            .when_some(hint, |d, hint| {
+            .when(!mini, |d| {
                 d.child(
                     div()
-                        .text_size(px(visuals::labels().small))
-                        .text_color(theme::screen_hint())
-                        .child(tr(hint)),
+                        .text_size(px(visuals::labels().meta))
+                        .text_color(theme::screen_overlay_muted())
+                        .child(tr(text)),
                 )
+                .when_some(hint, |d, hint| {
+                    d.child(
+                        div()
+                            .text_size(px(visuals::labels().small))
+                            .text_color(theme::screen_hint())
+                            .child(tr(hint)),
+                    )
+                })
             }),
     }
 }
@@ -125,7 +156,7 @@ fn glass(view: GlassView) -> Div {
 impl Scene<'_> {
     /// Only what this window already has: the bound stream, its state, or
     /// the last still it saw. Never a stream started for the grid.
-    fn glass_view(&self, m: &Computer, cx: &App) -> GlassView {
+    pub(super) fn glass_view(&self, m: &Computer, radius: f32, cx: &App) -> GlassView {
         let says = |text, hint, lit| GlassView::Says { text, hint, lit };
         if m.offline {
             return says("hosts.paths.offline", None, false);
@@ -133,12 +164,17 @@ impl Scene<'_> {
         if m.creating {
             return says("ade.newMachine.creatingBadge", None, false);
         }
+        let connecting = m.connecting
+            || matches!(
+                &m.machine,
+                Machine::Cloud(pid) if self.agent.overview.cloud_connecting.as_deref() == Some(pid.as_str())
+            );
         let screen = self.cloud.read(cx).screen.read(cx);
-        let glance = screen.glance(&m.machine, visuals::corners().dialog, cx);
+        let glance = screen.glance(&m.machine, radius, cx);
         match glance {
             Glance::Here => GlassView::Here,
             Glance::Live(picture) => GlassView::Picture(picture),
-            _ if m.connecting => says("ade.overview.glass.connecting", None, false),
+            _ if connecting => says("ade.overview.glass.connecting", None, false),
             Glance::Last(picture, at_ms) => GlassView::Last(
                 picture,
                 tf(
@@ -161,7 +197,15 @@ impl Scene<'_> {
     }
 
     pub(super) fn computer_glass(&self, m: &Computer, cx: &App) -> Div {
-        glass(self.glass_view(m, cx))
+        glass(self.glass_view(m, visuals::corners().dialog, cx))
+    }
+
+    pub(super) fn mini_glass(&self, m: &Computer, cx: &App) -> Div {
+        glass_styled(
+            self.glass_view(m, visuals::corners().control, cx),
+            true,
+            false,
+        )
     }
 
     fn open_card(
@@ -171,26 +215,11 @@ impl Scene<'_> {
     ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
         let (machine, card) = (machine.clone(), card.to_owned());
         activate(cx, move |s, _, window, cx| {
-            if !s
-                .agent
-                .sidebar
-                .read(cx)
-                .overview_cards(s.agent.sessions.read(cx), &machine, cx)
-                .iter()
-                .any(|c| c.id == card)
-            {
-                return;
-            }
-            s.enter_computer(&machine, window, cx);
-            if s.agent.sessions.read(cx).active_machine() == machine && !s.agent.overview.open() {
-                s.agent
-                    .sidebar
-                    .update(cx, |side, cx| side.show_card(&card, None, window, cx));
-            }
+            s.open_overview_card(&machine, &card, window, cx);
         })
     }
 
-    fn mark_color(mark: Option<Mark>, t: &theme::Theme) -> Option<Rgba> {
+    pub(super) fn mark_color(mark: Option<Mark>, t: &theme::Theme) -> Option<Rgba> {
         match mark {
             Some(Mark::Waiting) => Some(theme::sidebar_status_waiting(t.dark)),
             Some(Mark::Failed) => Some(theme::sidebar_status_failed(t.dark)),
@@ -234,23 +263,34 @@ impl Scene<'_> {
             .into_any_element()
     }
 
-    fn computer_card(&self, m: Computer, width: f32, cx: &Context<Shell>) -> AnyElement {
+    fn computer_card(
+        &self,
+        m: Computer,
+        width: f32,
+        in_end_pane: bool,
+        cx: &Context<Shell>,
+    ) -> AnyElement {
         let t = cx.palette();
         let spacing = visuals::spacing();
-        let selected = self.agent.overview.selected.as_ref() == Some(&m.machine);
+        let chat_open = self.agent.overview.chat_open;
         let current = self.agent.sessions.read(cx).active_machine() == m.machine;
+        let selected = if chat_open {
+            current
+        } else {
+            self.agent.overview.selected.as_ref() == Some(&m.machine)
+        };
         let hidden = self
             .agent
             .overview
             .flight
             .as_ref()
             .is_some_and(|f| f.computer.machine == m.machine);
-        let machine = m.machine.clone();
+        let machine_measure = m.machine.clone();
         let tiles = self.agent.overview.tiles.clone();
         let measure = canvas(
             move |b, _, _| {
                 tiles.borrow_mut().insert(
-                    machine,
+                    machine_measure,
                     Rect::new(
                         b.origin.x.into(),
                         b.origin.y.into(),
@@ -263,23 +303,30 @@ impl Scene<'_> {
         )
         .absolute()
         .inset_0();
-        let machine = m.machine.clone();
-        let view = self.glass_view(&m, cx);
+        let machine_click = m.machine.clone();
+        let machine_caption = m.machine.clone();
+        let view = self.glass_view(&m, visuals::corners().dialog, cx);
         let id = format!("ade-overview-screen-{}", m.key);
+        let tile_group: SharedString = format!("ade-overview-tile-group-{}", m.key).into();
         let radius = visuals::corners().dialog;
         let ring = spacing.inline;
+        let can_zoom = !m.offline;
+        let focus_handler = |machine: Machine| {
+            activate(cx, move |s, _, w, cx| {
+                s.focus_overview_computer(&machine, w, cx);
+            })
+        };
         let thumb = div()
             .id(SharedString::from(id.clone()))
             .debug_selector(move || id.clone())
+            .group(tile_group.clone())
             .relative()
             .w_full()
             .h(px(width / ASPECT))
             .flex_none()
-            .when(!m.offline, |d| {
+            .when(can_zoom, |d| {
                 d.cursor(theme::clickable_cursor())
-                    .on_click(activate(cx, move |s, _, w, cx| {
-                        s.enter_computer(&machine, w, cx)
-                    }))
+                    .on_click(focus_handler(machine_click))
             })
             .child(measure)
             .child(
@@ -290,15 +337,41 @@ impl Scene<'_> {
                     .rounded(px(radius + ring))
                     .border_2()
                     .border_color(if selected {
-                        t.ink_faint()
+                        if chat_open { t.accent } else { t.ink_faint() }
                     } else {
                         theme::fade(t.text, 0.)
                     })
-                    .when(!selected && !m.offline, |d| {
+                    .when(!selected && can_zoom, |d| {
                         d.hover(move |s| s.border_color(t.sidebar_divider))
                     }),
             )
-            .when(!hidden, |d| d.child(glass(view)));
+            .when(!hidden, |d| {
+                d.child(glass(view)).when(can_zoom && !m.creating, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .top(px(spacing.compact))
+                            .right(px(spacing.compact))
+                            .size(px(visuals::spacing().outer + spacing.tight))
+                            .rounded(px(visuals::corners().chip))
+                            .bg(theme::alpha(
+                                theme::screen_bezel_surface(),
+                                visuals::tints().overview_stamp,
+                            ))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .invisible()
+                            .group_hover(tile_group, |s| s.visible())
+                            .child(
+                                Icon::new("maximize-2")
+                                    .with_size(px(visuals::sidebar().muted_icon))
+                                    .stroke(visuals::sidebar().detail_stroke)
+                                    .color(theme::screen_overlay_ink()),
+                            ),
+                    )
+                })
+            });
         // The machine is named once, below its screen. Waiting outranks everything.
         let waiting = m.waiting && !m.offline;
         let status = if m.offline {
@@ -307,29 +380,41 @@ impl Scene<'_> {
             Some("ade.newMachine.creatingBadge")
         } else if waiting {
             Some("puppytwo.sidebar.statusWaiting")
+        } else if current && chat_open {
+            Some("ade.overview.activeChat")
         } else if current {
             Some("ade.overview.current")
         } else {
             None
         };
+        let narrow_card = in_end_pane && width < 220.;
         // Waiting names only the Agents that wait, so the name stays readable.
         let activities: Vec<_> = if waiting {
             m.activities
                 .into_iter()
                 .filter(|a| a.mark == Some(Mark::Waiting))
-                .take(2)
+                .take(if narrow_card { 1 } else { 2 })
                 .collect()
+        } else if narrow_card {
+            m.activities.into_iter().take(2).collect()
         } else {
             m.activities
         };
         let idle = activities.is_empty();
-        let when = m.last_active.clone().filter(|_| idle && !current);
-        let caption = h_flex()
-            .w_full()
-            .h(px(visuals::sidebar().overview_caption))
+        let when = m
+            .last_active
+            .clone()
+            .filter(|_| idle && !current && !narrow_card);
+        let caption_title = h_flex()
+            .id(SharedString::from(format!("ade-overview-name-{}", m.key)))
+            .flex_1()
+            .min_w_0()
             .items_center()
-            .px(px(spacing.tight))
             .gap(px(spacing.inline))
+            .when(can_zoom, |d| {
+                d.cursor(theme::clickable_cursor())
+                    .on_click(focus_handler(machine_caption))
+            })
             .child(
                 div().flex_none().child(
                     ComputerMark::from_identity(&m.identity)
@@ -344,11 +429,25 @@ impl Scene<'_> {
                     .truncate()
                     .min_w(px(visuals::sidebar().overview_name))
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(if m.offline { t.ink_tertiary() } else { t.text })
+                    .text_color(if m.offline {
+                        t.ink_tertiary()
+                    } else if current && chat_open {
+                        t.accent_text
+                    } else {
+                        t.text
+                    })
                     .text_size(px(theme::ty().left.content))
                     .child(m.title),
-            )
+            );
+        let caption = h_flex()
+            .w_full()
+            .h(px(visuals::sidebar().overview_caption))
+            .items_center()
+            .px(px(spacing.tight))
+            .gap(px(spacing.inline))
+            .child(caption_title)
             .when_some(status, |row, label| {
+                let active_chat_pill = current && chat_open && !waiting;
                 row.child(
                     div()
                         .flex_none()
@@ -359,11 +458,15 @@ impl Scene<'_> {
                                 theme::sidebar_status_waiting(t.dark),
                                 visuals::tints().overview_waiting,
                             )
+                        } else if active_chat_pill {
+                            theme::alpha(t.accent, visuals::tints().overview_waiting)
                         } else {
                             t.hover
                         })
                         .text_color(if waiting {
                             theme::sidebar_status_waiting(t.dark)
+                        } else if active_chat_pill {
+                            t.accent_text
                         } else {
                             t.muted
                         })
@@ -396,23 +499,95 @@ impl Scene<'_> {
             .into_any_element()
     }
 
-    pub(in crate::app) fn overview_page(
+    fn layout_toggle(&self, cx: &Context<Shell>) -> AnyElement {
+        let t = cx.palette();
+        let spacing = visuals::spacing();
+        let mode = self.agent.overview.layout_mode;
+        let btn = |id: &'static str,
+                   icon: Icon,
+                   label: &'static str,
+                   target: GridLayout,
+                   active: bool| {
+            h_flex()
+                .id(id)
+                .debug_selector(move || id.into())
+                .size(px(theme::control_compact()))
+                .items_center()
+                .justify_center()
+                .rounded(px(visuals::corners().control))
+                .cursor(theme::clickable_cursor())
+                .when(active, |d| d.bg(t.selected))
+                .when(!active, |d| d.hover(move |s| s.bg(t.hover)))
+                .tooltip(tooltip(tr(label)))
+                .on_click(activate(cx, move |s, _, _, cx| {
+                    s.agent.overview.set_layout_mode(target);
+                    cx.notify();
+                }))
+                .child(icon.color(if active { t.text } else { t.muted }))
+        };
+        h_flex()
+            .flex_none()
+            .items_center()
+            .gap(px(spacing.micro))
+            .child(btn(
+                "ade-overview-layout-grid",
+                Icon::product(ProductIcon::Computers).with_size(px(visuals::sidebar().footer_icon)),
+                "ade.overview.layoutGrid",
+                GridLayout::Auto,
+                mode == GridLayout::Auto,
+            ))
+            .child(btn(
+                "ade-overview-layout-stack",
+                Icon::new("list")
+                    .with_size(px(visuals::sidebar().footer_icon))
+                    .stroke(visuals::sidebar().detail_stroke),
+                "ade.overview.layoutStack",
+                GridLayout::Stack,
+                mode == GridLayout::Stack,
+            ))
+            .into_any_element()
+    }
+
+    pub(super) fn overview_grid(
         &mut self,
+        panel: Rect,
+        in_end_pane: bool,
         frame: &views::ViewFrame<'_>,
         window: &Window,
         cx: &Context<Shell>,
-    ) -> Option<AnyElement> {
-        if !self.agent.overview.open() {
-            return None;
-        }
+    ) -> AnyElement {
         let t = cx.palette();
+        let spacing = visuals::spacing();
         let metrics = visuals::sidebar();
         let computers = self.agent.sidebar.read(cx).computers(cx);
         let count = computers.len();
-        let gap = metrics.overview_gap;
-        let room = (frame.layout.editor.w - metrics.overview_inset * 2.).max(1.);
-        let cols = (((room + gap) / (metrics.overview_min_width + gap).max(1.)).floor() as usize)
-            .clamp(1, count + 1);
+        let compact_pane = in_end_pane && panel.w < 720.;
+        let inset = if compact_pane {
+            spacing.outer
+        } else {
+            metrics.overview_inset
+        };
+        let gap = if compact_pane {
+            spacing.panel
+        } else {
+            metrics.overview_gap
+        };
+        let left_inset = if in_end_pane {
+            theme::metric::PEER_DIVIDER_WIDTH
+        } else {
+            0.
+        };
+        let room = (panel.w - left_inset - inset * 2.).max(1.);
+        let min_width = if compact_pane {
+            196.
+        } else {
+            metrics.overview_min_width
+        };
+        let cols = if self.agent.overview.layout_mode == GridLayout::Stack {
+            1
+        } else {
+            (((room + gap) / (min_width + gap).max(1.)).floor() as usize).clamp(1, count.max(1))
+        };
         self.agent.overview.columns = cols;
         if self.agent.overview.reveal {
             if let Some(index) = computers
@@ -423,11 +598,15 @@ impl Scene<'_> {
             }
             self.agent.overview.reveal = false;
         }
-        let width =
-            ((room + gap) / cols as f32 - gap).clamp(1., metrics.overview_max_width.max(1.));
+        let max_width = if self.agent.overview.layout_mode == GridLayout::Stack {
+            room.min(metrics.overview_max_width * 1.55)
+        } else {
+            metrics.overview_max_width
+        };
+        let width = ((room + gap) / cols as f32 - gap).clamp(1., max_width.max(1.));
         let tiles: Vec<_> = computers
             .into_iter()
-            .map(|m| self.computer_card(m, width, cx))
+            .map(|m| self.computer_card(m, width, in_end_pane, cx))
             .collect();
         let scroll = &self.agent.overview.scroll;
         let mut grid = v_flex()
@@ -437,8 +616,12 @@ impl Scene<'_> {
             .flex_1()
             .min_h_0()
             .items_center()
-            .py(px(visuals::spacing().outer))
-            .gap(px(visuals::spacing().outer))
+            .py(px(spacing.outer))
+            .gap(px(if compact_pane {
+                spacing.panel
+            } else {
+                spacing.outer
+            }))
             .track_scroll(scroll)
             .overflow_y_scroll();
         let mut tiles = tiles.into_iter().peekable();
@@ -455,24 +638,38 @@ impl Scene<'_> {
         let key = crate::platform::conventions::Conventions::current().alt_modifier_symbol;
         let hint = tf("ade.overview.hint", &[("key", key.into())]);
         let heading = tf("ade.overview.count", &[("count", count.to_string().into())]);
+        let show_add_label = !in_end_pane || panel.w >= 430.;
         let header = h_flex()
             .h(px(theme::HEADER))
             .flex_none()
             .w_full()
             .relative()
             .items_center()
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_color(t.ink_tertiary())
-                    .text_size(px(theme::ty().left.meta))
-                    .child(heading),
-            )
-            .when(frame.headerless, |d| {
+            .when(!in_end_pane, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_color(t.ink_tertiary())
+                        .text_size(px(theme::ty().left.meta))
+                        .child(heading.clone()),
+                )
+            })
+            .when(in_end_pane, |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .pl(px(spacing.panel))
+                        .text_color(t.ink_secondary())
+                        .text_size(px(theme::ty().left.meta))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(heading),
+                )
+            })
+            .when(!in_end_pane && frame.headerless, |d| {
                 d.when(frame.plane.is_none(), |d| {
                     d.child(self.chrome.read(cx).ade().main_leading(cx))
                 })
@@ -482,70 +679,90 @@ impl Scene<'_> {
                         .h_full(),
                 )
             })
+            .when(in_end_pane && frame.headerless, |d| {
+                d.child(
+                    chrome::window_frame::title_bar::drag_area("ade-overview-drag")
+                        .flex_1()
+                        .h_full(),
+                )
+            })
             .when(!frame.headerless, |d| d.child(div().flex_1()))
             // Adding is an action, not a computer: it stays out of the grid.
             .child(
                 h_flex()
-                    .id("ade-overview-add")
-                    .debug_selector(|| "ade-overview-add".into())
                     .flex_none()
-                    .mr(px(visuals::spacing().content))
-                    .h(px(theme::control_compact()))
-                    .px(px(visuals::spacing().normal))
-                    .gap(px(visuals::spacing().inline))
                     .items_center()
-                    .rounded(px(visuals::corners().button))
-                    .text_size(px(theme::ty().left.meta))
-                    .text_color(t.muted)
-                    .cursor(theme::clickable_cursor())
-                    .hover(move |s| s.bg(t.hover).text_color(t.text))
-                    .on_click(activate(cx, |s, at, _, cx| {
-                        if !s.panes.read(cx).explorer().open {
-                            s.panes.update(cx, |p, cx| p.toggle_explorer(cx));
-                        }
-                        s.agent
-                            .sidebar
-                            .update(cx, |side, cx| side.add_computer(at, cx));
-                    }))
+                    .gap(px(spacing.tight))
+                    .mr(px(spacing.content))
                     .child(
-                        Icon::product(ProductIcon::Add)
-                            .with_size(px(visuals::sidebar().rail_icon))
-                            .stroke(visuals::sidebar().detail_stroke)
-                            .color(t.muted),
+                        h_flex()
+                            .id("ade-overview-add")
+                            .debug_selector(|| "ade-overview-add".into())
+                            .flex_none()
+                            .h(px(theme::control_compact()))
+                            .px(px(if show_add_label {
+                                spacing.normal
+                            } else {
+                                spacing.compact
+                            }))
+                            .gap(px(spacing.inline))
+                            .items_center()
+                            .rounded(px(visuals::corners().button))
+                            .text_size(px(theme::ty().left.meta))
+                            .text_color(t.muted)
+                            .cursor(theme::clickable_cursor())
+                            .hover(move |s| s.bg(t.hover).text_color(t.text))
+                            .when(!show_add_label, |d| {
+                                d.tooltip(tooltip(tr("hosts.settings.add")))
+                            })
+                            .on_click(activate(cx, |s, at, _, cx| {
+                                if !s.panes.read(cx).explorer().open {
+                                    s.panes.update(cx, |p, cx| p.toggle_explorer(cx));
+                                }
+                                s.agent
+                                    .sidebar
+                                    .update(cx, |side, cx| side.add_computer(at, cx));
+                            }))
+                            .child(
+                                Icon::product(ProductIcon::Add)
+                                    .with_size(px(visuals::sidebar().rail_icon))
+                                    .stroke(visuals::sidebar().detail_stroke)
+                                    .color(t.muted),
+                            )
+                            .when(show_add_label, |d| d.child(tr("hosts.settings.add"))),
                     )
-                    .child(tr("hosts.settings.add")),
+                    .when(count > 1, |d| d.child(self.layout_toggle(cx))),
             )
             .when(frame.headerless, |d| {
                 d.children(chrome::window_frame::window_controls::render(window, cx))
             });
-        Some(
-            v_flex()
-                .size_full()
-                .relative()
-                .bg(t.canvas)
-                .child(header)
-                .child(grid)
-                .when(count > 1, |d| {
-                    d.child(
-                        h_flex()
-                            .w_full()
-                            .flex_none()
-                            .justify_center()
-                            .pb(px(visuals::spacing().panel))
-                            .child(
-                                div()
-                                    .rounded(px(visuals::corners().panel))
-                                    .border_1()
-                                    .border_color(t.divider)
-                                    .px(px(visuals::spacing().panel))
-                                    .py(px(visuals::spacing().content))
-                                    .text_size(px(theme::ty().left.meta))
-                                    .text_color(t.muted)
-                                    .child(hint),
-                            ),
-                    )
-                })
-                .into_any_element(),
-        )
+        v_flex()
+            .size_full()
+            .relative()
+            .bg(if in_end_pane { t.auxiliary() } else { t.canvas })
+            .when(in_end_pane, |d| d.pl(px(left_inset)))
+            .child(header)
+            .child(grid)
+            .when(count > 1 && !in_end_pane, |d| {
+                d.child(
+                    h_flex()
+                        .w_full()
+                        .flex_none()
+                        .justify_center()
+                        .pb(px(spacing.panel))
+                        .child(
+                            div()
+                                .rounded(px(visuals::corners().panel))
+                                .border_1()
+                                .border_color(t.divider)
+                                .px(px(spacing.panel))
+                                .py(px(spacing.content))
+                                .text_size(px(theme::ty().left.meta))
+                                .text_color(t.muted)
+                                .child(hint),
+                        ),
+                )
+            })
+            .into_any_element()
     }
 }
