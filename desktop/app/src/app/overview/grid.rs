@@ -164,11 +164,11 @@ impl Scene<'_> {
         if m.creating {
             return says("ade.newMachine.creatingBadge", None, false);
         }
-        let connecting = m.connecting
-            || matches!(
-                &m.machine,
-                Machine::Cloud(pid) if self.agent.overview.cloud_connecting.as_deref() == Some(pid.as_str())
-            );
+        let focused = self.agent.overview.focused_machine() == Some(&m.machine);
+        if focused && self.agent.overview.lookup_failed {
+            return says("native.screen.disconnected", None, false);
+        }
+        let connecting = m.connecting || (focused && self.agent.overview.lookup.is_some());
         let screen = self.cloud.read(cx).screen.read(cx);
         let glance = screen.glance(&m.machine, radius, cx);
         match glance {
@@ -272,7 +272,7 @@ impl Scene<'_> {
     ) -> AnyElement {
         let t = cx.palette();
         let spacing = visuals::spacing();
-        let chat_open = self.agent.overview.chat_open;
+        let chat_open = self.agent.overview.showing_chat();
         let current = self.agent.sessions.read(cx).active_machine() == m.machine;
         let selected = if chat_open {
             current

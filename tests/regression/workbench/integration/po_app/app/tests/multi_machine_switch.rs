@@ -614,6 +614,15 @@ fn a_submit_can_join_a_typing_wake_but_only_its_current_card_can_request_hours(
 fn read_only_cloud_chat_opens_instantly_without_waking_sandbox_until_compute_intent(
     cx: &mut TestAppContext,
 ) {
+    check_history_compute_demand(cx, false);
+}
+
+#[gpui::test]
+fn home_hides_drawer_compute_demand_until_the_chat_opens_files(cx: &mut TestAppContext) {
+    check_history_compute_demand(cx, true);
+}
+
+fn check_history_compute_demand(cx: &mut TestAppContext, home: bool) {
     use crate::agent::contract::session_port::{DurableRun, DurableRunState, SessionSummary};
     use crate::features::cloud::agent_compute::{
         global_computer_agents, testing as computer_testing,
@@ -659,9 +668,16 @@ fn read_only_cloud_chat_opens_instantly_without_waking_sandbox_until_compute_int
         let store = global_computer_agents(cx);
         computer_testing::install(&store, &comp, cx);
     });
-    // Ensure right drawer is CLOSED (read-only Chat browse).
+    // Home covers a previously open Files drawer. That stored preference must
+    // not turn browsing a saved cloud chat into a compute request.
+    if home {
+        command(&view, cx, Command::ToggleFiles);
+        command(&view, cx, Command::ToggleOverview);
+    }
     view.read_with(cx, |s, cx| {
-        assert!(!s.sidebar.read(cx).open(cx), "right drawer starts closed");
+        assert_eq!(s.panes.read(cx).right().open, home);
+        assert!(!s.sidebar.read(cx).open(cx));
+        assert!(!s.sidebar.read(cx).needs_cloud_compute(cx));
     });
 
     // 1. Expanding a folded Cloud Computer syncs sessions via Host probe with 0 sandbox wakes.

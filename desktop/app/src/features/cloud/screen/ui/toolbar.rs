@@ -171,7 +171,24 @@ impl CloudScreen {
             )
             .into_any_element()
     }
+    /// Same actions and permission gates, without the workspace hardware bezel.
+    pub(crate) fn home_controls(&self, entity: &Entity<Self>, cx: &App) -> AnyElement {
+        let c = self.controls(entity, Instant::now(), cx);
+        h_flex()
+            .debug_selector(|| "ade-home-monitor-controls".into())
+            .flex_none()
+            .items_center()
+            .gap(px(visuals::spacing().tight))
+            .child(c.control_btn)
+            .child(c.screenshot_btn)
+            .child(c.expand_btn)
+            .child(c.display_menu)
+            .child(c.power_btn)
+            .into_any_element()
+    }
+
     fn controls(&self, entity: &Entity<Self>, now: Instant, cx: &App) -> Controls {
+        let compact = self.presentation == super::super::Presentation::Home && !self.expanded;
         let t = cx.palette();
         let (cur_w, cur_h) = self.current_resolution();
         let active_req = self.requested_resolution;
@@ -218,7 +235,17 @@ impl CloudScreen {
             t.border_subtle
         };
 
-        // Left: high-frequency controls (Take/Release control + Screenshot).
+        // Home keeps the same actions and accessible names in an icon-only row.
+        let action = |button: Button, label: &'static str| {
+            if compact {
+                button
+                    .px(px(visuals::spacing().tight))
+                    .tooltip(label)
+                    .accessibility_label(label)
+            } else {
+                button.label(label)
+            }
+        };
         let control_btn = if self.interactive {
             let release = entity.clone();
             let accent = if t.dark { t.accent } else { t.brand_blue };
@@ -248,18 +275,22 @@ impl CloudScreen {
                         .stroke(1.85)
                         .color(accent),
                 )
-                .child(tr("cloud.sandbox.screen.release-control"))
-                .child(
-                    div()
-                        .px(px(visuals::spacing().tight))
-                        .py(px(visuals::spacing().stroke))
-                        .rounded(px(visuals::corners().small))
-                        .bg(theme::alpha(accent, 0.14))
-                        .font_family(theme::mono())
-                        .text_size(px(visuals::labels().detail))
-                        .text_color(theme::alpha(accent, 0.85))
-                        .child(tr("cloud.sandbox.screen.release-shortcut")),
-                )
+                .when(compact, |d| {
+                    d.tooltip(tooltip(tr("cloud.sandbox.screen.release-control")))
+                })
+                .when(!compact, |d| {
+                    d.child(tr("cloud.sandbox.screen.release-control")).child(
+                        div()
+                            .px(px(visuals::spacing().tight))
+                            .py(px(visuals::spacing().stroke))
+                            .rounded(px(visuals::corners().small))
+                            .bg(theme::alpha(accent, 0.14))
+                            .font_family(theme::mono())
+                            .text_size(px(visuals::labels().detail))
+                            .text_color(theme::alpha(accent, 0.85))
+                            .child(tr("cloud.sandbox.screen.release-shortcut")),
+                    )
+                })
                 .into_any_element()
         } else {
             let take = entity.clone();
@@ -278,7 +309,7 @@ impl CloudScreen {
                         .stroke(1.75)
                         .color(ink),
                 )
-                .label(tr("cloud.sandbox.screen.take-control"))
+                .map(|button| action(button, tr("cloud.sandbox.screen.take-control")))
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
                     take.update(cx, |s, cx| s.take_control(window, cx));
@@ -312,11 +343,14 @@ impl CloudScreen {
                 .stroke(1.75)
                 .color(shot_color),
             )
-            .label(tr(if self.screenshot_copied {
-                "cloud.sandbox.screen.screenshotCopied"
-            } else {
-                "cloud.sandbox.screen.screenshot"
-            }))
+            .map(|button| {
+                let label = tr(if self.screenshot_copied {
+                    "cloud.sandbox.screen.screenshotCopied"
+                } else {
+                    "cloud.sandbox.screen.screenshot"
+                });
+                action(button, label)
+            })
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
                 shot_entity.update(cx, |s, cx| s.copy_screenshot(cx));

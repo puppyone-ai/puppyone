@@ -94,6 +94,14 @@ impl AgentSidebar {
             .collect()
     }
 
+    /// Validate a bookmark without rebuilding the activity rows of every computer.
+    pub(in crate::app) fn overview_available(&self, machine: &Machine, cx: &App) -> bool {
+        let s = self.sessions.read(cx);
+        self.overview_scope(s, &self.visible_cloud_entries(s, cx), cx)
+            .iter()
+            .any(|m| &m.machine == machine && !m.creating && m.remote_online != Some(false))
+    }
+
     pub(in crate::app) fn computers(&self, cx: &App) -> Vec<Computer> {
         let s = self.sessions.read(cx);
         let machines = self.overview_scope(s, &self.visible_cloud_entries(s, cx), cx);

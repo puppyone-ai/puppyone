@@ -116,11 +116,16 @@ fn overview_round_trip_keeps_the_draft_and_drawer_and_never_captures_on_entry(
     );
     cx.simulate_keystrokes("escape");
     draw(cx);
-    cx.update(|w, _| assert!(previous_focus.is_focused(w)));
+    cx.update(|w, _| assert!(!previous_focus.is_focused(w)));
     view.read_with(cx, |s, cx| {
-        assert!(!s.agent.overview.open());
-        assert!(s.right_shows(Surface::Files, cx));
-        assert_eq!(s.frame.layout.auxiliary.w, initial.1);
+        assert!(
+            s.agent.overview.open(),
+            "Escape at the wall is not navigation"
+        );
+        assert!(s.panes.read(cx).right().open, "saved drawer preference");
+        assert!(!s.right_shows(Surface::Files, cx));
+        assert!(!s.sidebar.read(cx).needs_cloud_compute(cx));
+        assert!(!s.agent.bench.read(cx).content_visible());
     });
     // The chat no longer carries an overview button; the sidebar owns it.
     assert!(cx.debug_bounds("ade-overview-toggle").is_none());
@@ -133,6 +138,8 @@ fn overview_round_trip_keeps_the_draft_and_drawer_and_never_captures_on_entry(
     // Clicking a screen tile in Home zooms only Home's screen surface without leaving Home.
     click(cx, "ade-overview-screen-local");
     assert!(cx.debug_bounds("ade-overview-focus").is_some());
+    assert!(cx.debug_bounds("ade-home-screen-actions").is_some());
+    assert!(cx.debug_bounds("ade-home-monitor-controls").is_none());
     assert!(cx.debug_bounds("ade-overview-here").is_some());
     assert!(cx.debug_bounds("inspector-tab-files").is_none());
     view.read_with(cx, |s, cx| {
@@ -154,6 +161,7 @@ fn overview_round_trip_keeps_the_draft_and_drawer_and_never_captures_on_entry(
     view.read_with(cx, |s, cx| {
         assert!(!s.agent.overview.open());
         assert_eq!(s.agent.sessions.read(cx).shown(), Some(initial.0.as_str()));
+        assert_eq!(s.frame.layout.auxiliary.w, initial.1);
         assert!(s.right_shows(Surface::Files, cx));
         let screen = s.cloud.read(cx).screen.read(cx);
         assert!(screen.bound_machine().is_none() && !screen.has_live_frame());
@@ -161,9 +169,10 @@ fn overview_round_trip_keeps_the_draft_and_drawer_and_never_captures_on_entry(
     command(&view, cx, Command::ToggleOverview);
     cx.simulate_keystrokes("enter");
     draw(cx);
-    assert!(cx.debug_bounds("inspector-tab-files").is_some());
-    assert!(cx.debug_bounds("inspector-tab-screen").is_none());
+    assert!(cx.debug_bounds("ade-overview-focus").is_some());
+    assert!(cx.debug_bounds("inspector-tab-files").is_none());
     command(&view, cx, Command::ToggleOverview);
+    assert!(cx.debug_bounds("ade-overview-focus").is_some());
     command(
         &view,
         cx,
@@ -447,6 +456,32 @@ fn overview_all_in_one_workbench_splits_chat_and_zooms_screens_independently(
             Some(&Machine::cloud("project-b"))
         );
         assert!(s.active_context(cx).machine().is_local());
+    });
+
+    // A chat resource temporarily occupies the end pane. Neither route changes.
+    let saved_ratio = view.read_with(cx, |s, _| s.agent.overview.split_ratio());
+    command(&view, cx, Command::ToggleFiles);
+    assert!(cx.debug_bounds("inspector-tab-files").is_some());
+    assert!(cx.debug_bounds("ade-overview-focus").is_none());
+    command(&view, cx, Command::Escape);
+    assert!(cx.debug_bounds("ade-overview-focus").is_some());
+    click(cx, "agent-sidebar-overview");
+    assert!(cx.debug_bounds("ade-overview-focus").is_some());
+    // Visit a different workspace. Home must restore the local chat, not the
+    // computer we just visited, and independently restore project-b's screen.
+    click(cx, "agent-sidebar-grid-machine-project-a");
+    assert!(!view.read_with(cx, |s, _| s.agent.overview.open()));
+    click(cx, "agent-sidebar-overview");
+    view.read_with(cx, |s, cx| {
+        assert!(s.agent.overview.showing_chat());
+        assert_eq!(s.agent.sessions.read(cx).shown(), Some(local_card.as_str()));
+        assert!(s.active_context(cx).machine().is_local());
+        assert_eq!(
+            s.agent.overview.focused_machine(),
+            Some(&Machine::cloud("project-b"))
+        );
+        assert_eq!(s.agent.overview.split_ratio(), saved_ratio);
+        assert!(!s.sidebar.read(cx).needs_cloud_compute(cx));
     });
 
     // 5. Returning to all computers keeps the Chat open; clicking Locate focuses Local.

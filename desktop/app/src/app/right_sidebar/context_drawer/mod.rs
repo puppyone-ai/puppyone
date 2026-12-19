@@ -279,10 +279,6 @@ impl ContextDrawer {
             .update(cx, |editor, cx| editor.set_reading_style(reading_style, cx));
     }
 
-    pub fn refresh_borrowed_views(&self, cx: &mut App) {
-        self.sync_borrowed_views(cx);
-    }
-
     pub fn set_surface(&mut self, surface: Surface, agent_shell: bool, cx: &mut Context<Self>) {
         if self.surface != surface || self.agent_shell != agent_shell {
             self.agent_shell = agent_shell;

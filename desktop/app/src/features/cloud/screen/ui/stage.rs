@@ -139,14 +139,17 @@ impl CloudScreen {
         let on_stage = shown.place == Place::Stage && !shown.moving;
         let (rect, radius) = (pose.rect, pose.radius);
         self.live_display_rect.set(Some(rect));
-        let inline = self.drawer_skin.is_some() && !self.expanded;
+        let inline = self.inline() && !self.expanded;
+        let home = inline && self.presentation == super::super::Presentation::Home;
         let custom = inline
             && self
                 .drawer_skin
                 .as_ref()
                 .and_then(|skin| skin.custom(po_ui_templates::surface::Region::Screen))
                 .is_some();
-        let bezel = if self.expanded || custom {
+        let bezel = if home {
+            stage
+        } else if self.expanded || custom {
             modal_bezel_rect(rect)
         } else {
             bezel_rect(stage, rect)
@@ -465,8 +468,8 @@ impl CloudScreen {
         screen = screen.child(live_viewport);
         // Physical monitor controls stay mounted whenever the monitor chassis is
         // visible — never disappearing while sleeping, off, waking, or connecting.
-        let toolbar =
-            (!custom).then(|| self.screen_toolbar(entity, bezel, clip, pose.opacity, now, cx));
+        let toolbar = (!home && !custom)
+            .then(|| self.screen_toolbar(entity, bezel, clip, pose.opacity, now, cx));
         let container = div()
             .absolute()
             .left(px(if inline { 0. } else { clip.x }))

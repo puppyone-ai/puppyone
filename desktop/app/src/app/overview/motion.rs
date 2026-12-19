@@ -48,7 +48,7 @@ impl Scene<'_> {
         if cx.reduce_motion()
             || progress >= 1.
             || self.agent.sessions.read(cx).active_machine() != *machine
-            || !self.sidebar.read(cx).viewing_screen(cx)
+            || (!flight.returning && !self.sidebar.read(cx).viewing_screen(cx))
             || self.cloud.read(cx).screen_expanded(cx)
         {
             overview.cancel_flight();
