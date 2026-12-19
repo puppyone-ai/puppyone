@@ -426,6 +426,7 @@ fn first_run_waits_on_the_browser_and_continues_locally_after_an_error(cx: &mut 
     use crate::features::cloud::account;
     let (view, cx) = setup(cx);
     let (broker, browser, control) = crate::cloud::auth::sign_in_fixture();
+    let login = broker.subscribe();
     cx.update(|_, cx| account::install_fixture(broker, browser, cx));
     settle_cloud(&view, cx, "the signed-out account", &|_, cx| {
         account::status(cx) == Some(crate::cloud::auth::Status::SignedOut)
@@ -446,18 +447,15 @@ fn first_run_waits_on_the_browser_and_continues_locally_after_an_error(cx: &mut 
         account::status(cx) == Some(crate::cloud::auth::Status::SigningIn)
     });
     assert!(cx.debug_bounds("first-run-waiting").is_some());
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while control.starts() < 1 {
-        assert!(std::time::Instant::now() < deadline);
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
-    // Asked again while waiting: it starts again.
+    settle_cloud(&view, cx, "initial provider lookup", &|_, _| control.starts() == 1);
+    // The fixture holds provider discovery. A second click must not replace the
+    // pending browser handoff, even before it has a URL to reopen.
+    let epoch = login.borrow().epoch;
+    assert!(!login.borrow().can_reopen);
     let sign_in = cx.debug_bounds("first-run-sign-in").unwrap();
     cx.simulate_click(sign_in.center(), Modifiers::none());
-    while control.starts() < 2 {
-        assert!(std::time::Instant::now() < deadline);
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    assert_eq!(login.borrow().epoch, epoch);
+    assert_eq!(control.starts(), 1);
     control.fail(crate::cloud::auth::Error::Unavailable);
     settle_cloud(&view, cx, "the error", &|_, cx| {
         account::snapshot(cx)
@@ -466,6 +464,19 @@ fn first_run_waits_on_the_browser_and_continues_locally_after_an_error(cx: &mut 
     assert!(cx.debug_bounds("first-run-error").is_some());
     assert!(cx.debug_bounds("first-run-waiting").is_none());
     assert!(first_run(&view, cx));
+    // A retry after a terminal error does start a new flow.
+    control.hold();
+    let sign_in = cx.debug_bounds("first-run-sign-in").unwrap();
+    cx.simulate_click(sign_in.center(), Modifiers::none());
+    settle_cloud(&view, cx, "retry after failure", &|_, cx| {
+        control.starts() == 2 && account::status(cx) == Some(crate::cloud::auth::Status::SigningIn)
+    });
+    assert_ne!(login.borrow().epoch, epoch);
+    control.fail(crate::cloud::auth::Error::Unavailable);
+    settle_cloud(&view, cx, "retry failure", &|_, cx| {
+        account::snapshot(cx)
+            .is_some_and(|s| s.status == crate::cloud::auth::Status::SignedOut && s.error.is_some())
+    });
     let local = cx.debug_bounds("first-run-continue").unwrap();
     cx.simulate_click(local.center(), Modifiers::none());
     draw(cx);
