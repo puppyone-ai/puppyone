@@ -261,7 +261,9 @@ impl ContextDrawer {
             changed(History) || changed(Record)
         );
         bind!(host_tools, HostTools, changed(HostTools));
-        bind!(cloud_screen, Screen, changed(Screen) || changed(Drawer));
+        // All ADE monitors measure their native viewport inline, including the
+        // official skin. A custom Screen layout can still place its own controls.
+        bind!(cloud_screen, Screen, true);
         let reading_style = if active == Some(Surface::Preview) {
             let mut style = skin.reading_style();
             if crate::features::ui_templates::default_drawer_active(

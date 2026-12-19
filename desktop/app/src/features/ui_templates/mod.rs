@@ -30,6 +30,27 @@ pub(crate) use native::Developer;
 #[cfg(test)]
 pub(crate) use native::{install_native_for_test, install_regions_for_test};
 
+/// The native ADE chat, Home and computer drawer share one title treatment.
+/// Respect the active conversation text scale rather than a sidebar caption size.
+pub(crate) fn pane_title(t: &crate::theme::Theme) -> gpui::Div {
+    use crate::theme::{self, visuals};
+    use gpui::{FontWeight, div, prelude::*, px};
+    let color = if visuals::components().pane_header.secondary {
+        t.sidebar_text
+    } else {
+        t.text
+    };
+    div()
+        .min_w_0()
+        .truncate()
+        .text_color(color)
+        .text_size(px(theme::ty().left.content))
+        .when_some(visuals::conversation(), |d, ty| {
+            d.text_size(px(ty.content))
+                .font_weight(FontWeight(ty.weight))
+        })
+}
+
 pub(crate) fn inks(t: &crate::theme::Theme) -> po_ui_templates::native::Inks {
     po_ui_templates::native::Inks {
         dark: t.dark,

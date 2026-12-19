@@ -1,7 +1,132 @@
-//! One moving copy above both pane clips. The grid reports actual prepaint
-//! bounds (including scrolling); the destination uses the live monitor fit.
+//! Two transitions use the same measured screen positions and easing: reflow
+//! within Home, and a single monitor flying across panes on workspace navigation.
 use super::*;
 use std::time::Instant;
+
+/// FLIP for Home's grid ↔ strip and strip ↔ monitor transitions. Retain only
+/// rectangles, never a second monitor, decoder, or stale image of a computer.
+pub(super) struct Reflow {
+    from: Rc<HashMap<Machine, Rect>>,
+    front: Machine,
+    start: Option<Instant>,
+}
+
+impl Overview {
+    pub(in crate::app) fn begin_reflow(&mut self, front: &Machine, cx: &App) {
+        self.reflow = None;
+        if cx.reduce_motion() || !self.tiles.borrow().contains_key(front) {
+            return;
+        }
+        self.reflow = Some(Reflow {
+            from: Rc::new(std::mem::take(&mut *self.tiles.borrow_mut())),
+            front: front.clone(),
+            start: None,
+        });
+    }
+
+    pub(super) fn measure_tile(
+        &self,
+        machine: &Machine,
+        monitor: Option<Entity<crate::features::cloud::CloudScreen>>,
+    ) -> AnyElement {
+        let tiles = self.tiles.clone();
+        let machine = machine.clone();
+        canvas(
+            move |b, _, cx| {
+                let rect = Rect::new(
+                    b.origin.x.into(),
+                    b.origin.y.into(),
+                    b.size.width.into(),
+                    b.size.height.into(),
+                );
+                let rect = monitor.map_or(rect, |m| m.read(cx).monitor_bezel(rect));
+                tiles.borrow_mut().insert(machine, rect);
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0()
+        .into_any_element()
+    }
+}
+
+impl Scene<'_> {
+    /// The destination is laid out first. This last sibling reads its measured
+    /// window coordinates in the same prepaint pass, including scroll offsets.
+    pub(super) fn screen_reflow(
+        &mut self,
+        computers: &[Computer],
+        in_end: bool,
+        window: &Window,
+        cx: &Context<Shell>,
+    ) -> Option<AnyElement> {
+        let motion = self.agent.overview.reflow.as_mut()?;
+        let now = cx.background_executor().now();
+        let elapsed = now.saturating_duration_since(*motion.start.get_or_insert(now));
+        let progress =
+            elapsed.as_secs_f32() * 1000. / visuals::sidebar().overview_flight_ms.max(1.);
+        if cx.reduce_motion() || progress >= 1. || self.cloud.read(cx).screen_expanded(cx) {
+            self.agent.overview.reflow = None;
+            return None;
+        }
+        let from = motion.from.clone();
+        let front = motion.front.clone();
+        let tiles = self.agent.overview.tiles.clone();
+        let mut pictures: Vec<_> = computers
+            .iter()
+            .filter(|m| from.contains_key(&m.machine))
+            .map(|m| (m.machine.clone(), self.mini_glass(m, cx)))
+            .collect();
+        pictures.sort_by_key(|(machine, _)| *machine == front);
+        let t = cx.palette();
+        let bg = if in_end { t.auxiliary() } else { t.canvas };
+        window.request_animation_frame();
+        Some(
+            crate::ui::layout::with_bounds("ade-home-transition", move |bounds, _, _| {
+                let mut positions = tiles.borrow_mut();
+                let mut layer = div()
+                    .debug_selector(|| "ade-home-screen-transition".into())
+                    .size_full()
+                    .relative()
+                    .overflow_hidden()
+                    .occlude()
+                    .bg(bg)
+                    .opacity(((1. - progress) * 4.).min(1.));
+                for (machine, glass) in pictures {
+                    let Some(dst) = positions.get_mut(&machine) else {
+                        continue;
+                    };
+                    let mut rect = interpolate(from[&machine], *dst, progress);
+                    // Rapidly picking a different screen should start at the visible
+                    // position, not snap to the previous animation's endpoint.
+                    *dst = rect;
+                    rect.x -= f32::from(bounds.origin.x);
+                    rect.y -= f32::from(bounds.origin.y);
+                    if rect.right() > 0.
+                        && rect.bottom() > 0.
+                        && rect.x < f32::from(bounds.size.width)
+                        && rect.y < f32::from(bounds.size.height)
+                    {
+                        layer = layer.child(
+                            at(rect)
+                                .when(machine == front, |d| {
+                                    d.debug_selector(|| "ade-home-zooming-screen".into())
+                                })
+                                .child(glass),
+                        );
+                    }
+                }
+                layer.into_any_element()
+            })
+            .absolute()
+            .top(px(theme::HEADER))
+            .bottom_0()
+            .left_0()
+            .right_0()
+            .into_any_element(),
+        )
+    }
+}
 
 pub(super) struct Flight {
     pub computer: Computer,

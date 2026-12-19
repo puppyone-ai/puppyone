@@ -40,10 +40,10 @@ pub(super) enum GlassView {
 }
 
 pub(super) fn glass(view: GlassView) -> Div {
-    glass_styled(view, false, false)
+    glass_styled(view, false)
 }
 
-pub(super) fn glass_styled(view: GlassView, mini: bool, show_here_hint: bool) -> Div {
+fn glass_styled(view: GlassView, mini: bool) -> Div {
     let spacing = visuals::spacing();
     let radius = if mini {
         visuals::corners().control
@@ -57,8 +57,7 @@ pub(super) fn glass_styled(view: GlassView, mini: bool, show_here_hint: bool) ->
         .overflow_hidden()
         .bg(theme::screen_sleep_glass());
     match view {
-        // A location cue, not an off monitor. It stays here even when the
-        // active conversation (and the Current badge) moves to another machine.
+        // A location cue, not an off monitor. It never follows the active chat.
         GlassView::Here => frame
             .when(!mini, |d| d.debug_selector(|| "ade-overview-here".into()))
             .flex()
@@ -83,14 +82,6 @@ pub(super) fn glass_styled(view: GlassView, mini: bool, show_here_hint: bool) ->
                         .text_size(px(visuals::labels().meta))
                         .text_color(theme::screen_overlay_muted())
                         .child(tr("ade.overview.glass.here")),
-                )
-            })
-            .when(!mini && show_here_hint, |d| {
-                d.child(
-                    div()
-                        .text_size(px(visuals::labels().small))
-                        .text_color(theme::screen_hint())
-                        .child(tr("ade.overview.glass.hereHint")),
                 )
             }),
         GlassView::Picture(picture) => frame.bg(theme::screen_surface()).child(picture),
@@ -201,11 +192,7 @@ impl Scene<'_> {
     }
 
     pub(super) fn mini_glass(&self, m: &Computer, cx: &App) -> Div {
-        glass_styled(
-            self.glass_view(m, visuals::corners().control, cx),
-            true,
-            false,
-        )
+        glass_styled(self.glass_view(m, visuals::corners().control, cx), true)
     }
 
     fn open_card(
@@ -285,24 +272,7 @@ impl Scene<'_> {
             .flight
             .as_ref()
             .is_some_and(|f| f.computer.machine == m.machine);
-        let machine_measure = m.machine.clone();
-        let tiles = self.agent.overview.tiles.clone();
-        let measure = canvas(
-            move |b, _, _| {
-                tiles.borrow_mut().insert(
-                    machine_measure,
-                    Rect::new(
-                        b.origin.x.into(),
-                        b.origin.y.into(),
-                        b.size.width.into(),
-                        b.size.height.into(),
-                    ),
-                );
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .inset_0();
+        let measure = self.agent.overview.measure_tile(&m.machine, None);
         let machine_click = m.machine.clone();
         let machine_caption = m.machine.clone();
         let view = self.glass_view(&m, visuals::corners().dialog, cx);
@@ -380,10 +350,6 @@ impl Scene<'_> {
             Some("ade.newMachine.creatingBadge")
         } else if waiting {
             Some("puppytwo.sidebar.statusWaiting")
-        } else if current && chat_open {
-            Some("ade.overview.activeChat")
-        } else if current {
-            Some("ade.overview.current")
         } else {
             None
         };
@@ -447,7 +413,6 @@ impl Scene<'_> {
             .gap(px(spacing.inline))
             .child(caption_title)
             .when_some(status, |row, label| {
-                let active_chat_pill = current && chat_open && !waiting;
                 row.child(
                     div()
                         .flex_none()
@@ -458,15 +423,11 @@ impl Scene<'_> {
                                 theme::sidebar_status_waiting(t.dark),
                                 visuals::tints().overview_waiting,
                             )
-                        } else if active_chat_pill {
-                            theme::alpha(t.accent, visuals::tints().overview_waiting)
                         } else {
                             t.hover
                         })
                         .text_color(if waiting {
                             theme::sidebar_status_waiting(t.dark)
-                        } else if active_chat_pill {
-                            t.accent_text
                         } else {
                             t.muted
                         })
@@ -550,6 +511,7 @@ impl Scene<'_> {
 
     pub(super) fn overview_grid(
         &mut self,
+        computers: Vec<Computer>,
         panel: Rect,
         in_end_pane: bool,
         frame: &views::ViewFrame<'_>,
@@ -559,7 +521,6 @@ impl Scene<'_> {
         let t = cx.palette();
         let spacing = visuals::spacing();
         let metrics = visuals::sidebar();
-        let computers = self.agent.sidebar.read(cx).computers(cx);
         let count = computers.len();
         let compact_pane = in_end_pane && panel.w < 720.;
         let inset = if compact_pane {
@@ -635,9 +596,7 @@ impl Scene<'_> {
                     .children(tiles.by_ref().take(cols)),
             );
         }
-        let key = crate::platform::conventions::Conventions::current().alt_modifier_symbol;
-        let hint = tf("ade.overview.hint", &[("key", key.into())]);
-        let heading = tf("ade.overview.count", &[("count", count.to_string().into())]);
+        let heading = tr("ade.overview.title");
         let show_add_label = !in_end_pane || panel.w >= 430.;
         let header = h_flex()
             .h(px(theme::HEADER))
@@ -653,19 +612,13 @@ impl Scene<'_> {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_color(t.ink_tertiary())
-                        .text_size(px(theme::ty().left.meta))
-                        .child(heading.clone()),
+                        .child(crate::features::ui_templates::pane_title(&t).child(heading)),
                 )
             })
             .when(in_end_pane, |d| {
                 d.child(
-                    div()
-                        .flex_none()
+                    crate::features::ui_templates::pane_title(&t)
                         .pl(px(spacing.panel))
-                        .text_color(t.ink_secondary())
-                        .text_size(px(theme::ty().left.meta))
-                        .font_weight(FontWeight::MEDIUM)
                         .child(heading),
                 )
             })
@@ -743,26 +696,6 @@ impl Scene<'_> {
             .when(in_end_pane, |d| d.pl(px(left_inset)))
             .child(header)
             .child(grid)
-            .when(count > 1 && !in_end_pane, |d| {
-                d.child(
-                    h_flex()
-                        .w_full()
-                        .flex_none()
-                        .justify_center()
-                        .pb(px(spacing.panel))
-                        .child(
-                            div()
-                                .rounded(px(visuals::corners().panel))
-                                .border_1()
-                                .border_color(t.divider)
-                                .px(px(spacing.panel))
-                                .py(px(spacing.content))
-                                .text_size(px(theme::ty().left.meta))
-                                .text_color(t.muted)
-                                .child(hint),
-                        ),
-                )
-            })
             .into_any_element()
     }
 }

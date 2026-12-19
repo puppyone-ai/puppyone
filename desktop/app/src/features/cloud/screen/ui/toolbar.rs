@@ -53,7 +53,7 @@ impl CloudScreen {
         else {
             return stage;
         };
-        let controls = self.controls(entity, Instant::now(), cx);
+        let controls = self.controls(entity, Instant::now(), false, cx);
         let reconnect = entity.clone();
         let retry = IconButton::new(
             "cloud-screen-retry-button",
@@ -105,6 +105,10 @@ impl CloudScreen {
         now: Instant,
         cx: &App,
     ) -> AnyElement {
+        // Width, not navigation, selects the compact labels. The two groups,
+        // status LED and every action stay mounted in both ADE presentations.
+        let compact =
+            self.inline() && !self.expanded && bezel.w < if self.interactive { 480. } else { 400. };
         let Controls {
             control_btn,
             screenshot_btn,
@@ -114,16 +118,19 @@ impl CloudScreen {
             power_btn,
             divider_color,
             ..
-        } = self.controls(entity, now, cx);
+        } = self.controls(entity, now, compact, cx);
         let in_modal = self.expanded;
         h_flex()
             .id("cloud-screen-toolbar")
             .debug_selector(|| "cloud-screen-toolbar".into())
             .absolute()
             .left(px(bezel.x - clip.x))
-            .top(px(
-                (bezel.bottom() - clip.y) + if in_modal { 10. } else { 8. }
-            ))
+            .top(px((bezel.bottom() - clip.y)
+                + if in_modal {
+                    visuals::spacing().content
+                } else {
+                    visuals::spacing().normal
+                }))
             .w(px(bezel.w))
             .h(px(if in_modal {
                 visuals::controls().screen_modal
@@ -171,24 +178,8 @@ impl CloudScreen {
             )
             .into_any_element()
     }
-    /// Same actions and permission gates, without the workspace hardware bezel.
-    pub(crate) fn home_controls(&self, entity: &Entity<Self>, cx: &App) -> AnyElement {
-        let c = self.controls(entity, Instant::now(), cx);
-        h_flex()
-            .debug_selector(|| "ade-home-monitor-controls".into())
-            .flex_none()
-            .items_center()
-            .gap(px(visuals::spacing().tight))
-            .child(c.control_btn)
-            .child(c.screenshot_btn)
-            .child(c.expand_btn)
-            .child(c.display_menu)
-            .child(c.power_btn)
-            .into_any_element()
-    }
 
-    fn controls(&self, entity: &Entity<Self>, now: Instant, cx: &App) -> Controls {
-        let compact = self.presentation == super::super::Presentation::Home && !self.expanded;
+    fn controls(&self, entity: &Entity<Self>, now: Instant, compact: bool, cx: &App) -> Controls {
         let t = cx.palette();
         let (cur_w, cur_h) = self.current_resolution();
         let active_req = self.requested_resolution;
@@ -235,7 +226,7 @@ impl CloudScreen {
             t.border_subtle
         };
 
-        // Home keeps the same actions and accessible names in an icon-only row.
+        // Narrow panes keep the same actions and accessible names.
         let action = |button: Button, label: &'static str| {
             if compact {
                 button
