@@ -81,6 +81,8 @@ pub type ChatSyncToggleHook = Rc<dyn Fn(&str, bool, &mut Window, &mut App)>;
 /// Events emitted by [`UnifiedChatConversation`] to its enclosing workbench item.
 #[derive(Clone, Debug)]
 pub enum UnifiedChatEvent {
+    /// The local controller accepted the user's prompt, not an incoming run update.
+    Submitted,
     Presentation,
     PrivateCloudChat,
     OpenFile(String),

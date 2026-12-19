@@ -83,6 +83,9 @@ pub struct Session {
     /// session metadata, imported history, and live local turns.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_at_ms: Option<i64>,
+    /// Explicit user sends on this client only. Status, restore and title updates never advance it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent_order: Option<u64>,
     /// What it reopens as, once it has run. A new conversation has none and is
     /// never saved.
     #[serde(default)]
@@ -93,6 +96,7 @@ impl Session {
         Self {
             id: new_id(),
             folder,
+            sent_order: None,
             cloud_project: None,
             remote_device: None,
             remote_folder: None,
@@ -109,6 +113,7 @@ impl Session {
         Self {
             id: new_id(),
             folder: None,
+            sent_order: None,
             cloud_project: Some(project_id.into()),
             remote_device: None,
             remote_folder: None,
@@ -126,6 +131,7 @@ impl Session {
             id: new_id(),
             folder: None,
             cloud_project: None,
+            sent_order: None,
             remote_device: Some(device_id.into()),
             remote_folder: Some(folder_id.into()),
             remote_initiated: false,
@@ -384,6 +390,33 @@ impl PartialEq for DefaultIdentities {
 /// `preferred` when no one uses it yet, else the next unused entry of
 /// `palette` after it; once every entry is used a new round starts.
 impl Library {
+    /// Sections use a local ordinal rather than the computer clock or imported
+    /// activity timestamps. Rows keep the library's one real order: sending
+    /// promotes within the same Place, and an explicit drag still works afterwards.
+    pub(super) fn record_send(&mut self, id: &str) -> bool {
+        let Some(index) = self.cards.iter().position(|card| {
+            card.machine.is_local() && card.sessions.iter().any(|session| session.id == id)
+        }) else {
+            return false;
+        };
+        let last = self
+            .cards
+            .iter()
+            .flat_map(|card| &card.sessions)
+            .filter_map(|s| s.sent_order)
+            .max()
+            .unwrap_or(0);
+        let mut card = self.cards.remove(index);
+        if let Some(session) = card.sessions.iter_mut().find(|s| s.id == id) {
+            session.sent_order = Some(last.saturating_add(1));
+        }
+        if let Some(space) = &card.space {
+            self.fold_space(space, false);
+        }
+        self.insert_first(card);
+        true
+    }
+
     /// Upgrade legacy addresses only from the signed-in catalog. Keep the
     /// original folder, thread, card, order and draft, including offline ones.
     /// An absent or revoked registration has no mapping.
@@ -1509,6 +1542,7 @@ pub(super) mod legacy {
                     owner_name: None,
                     title: self.title,
                     updated_at_ms: None,
+                    sent_order: None,
                     saved: self.chat,
                 },
             );

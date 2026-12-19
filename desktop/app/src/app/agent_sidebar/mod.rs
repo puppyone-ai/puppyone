@@ -55,6 +55,7 @@ mod card_mark;
 mod card_row;
 mod customize;
 mod drag;
+mod group_history;
 mod layout;
 mod list;
 mod model;
@@ -62,6 +63,7 @@ mod motion;
 mod overview;
 mod path_groups;
 mod rail;
+mod recent;
 mod remote_projects;
 mod renderer;
 mod strategies;
@@ -244,6 +246,9 @@ pub(super) struct AgentSidebar {
     /// density, or disclosure motion changes — never while scrolling.
     layout: layout::SidebarLayout,
     layout_dirty: bool,
+    group_viewport: f32,
+    folded_groups: HashSet<recent::Group>,
+    history: Option<group_history::History>,
     /// The search over the list (⌘K; hidden until invoked).
     search: Entity<TextInput>,
     search_open: bool,
@@ -331,6 +336,9 @@ impl AgentSidebar {
             list_state: ListState::new(0, ListAlignment::Top, px(200.)),
             layout: layout::SidebarLayout::default(),
             layout_dirty: true,
+            group_viewport: f32::INFINITY,
+            folded_groups: HashSet::new(),
+            history: None,
             search: Self::search_input(window, cx),
             search_open: false,
             drag: drag::SidebarDragState::default(),
@@ -837,7 +845,13 @@ impl AgentSidebar {
         self.account_menu_open = false;
         self.local_folded = false;
         self.layout_dirty = true;
-        self.new_session(None, window, cx);
+        if self.view.groups_by_path() {
+            self.sessions.update(cx, |s, cx| {
+                s.local_launcher_at(crate::platform::paths::home_dir(), window, cx)
+            });
+        } else {
+            self.new_session(None, window, cx);
+        }
     }
 
     /// Opens a fresh blank chat page on a Cloud Computer (triggered by the heading's `+` action).
@@ -1918,6 +1932,7 @@ impl Render for AgentSidebar {
         .size_full();
         let s = self.sessions.read(cx);
         let menu = self.render_menu(s, cx);
+        let history = self.render_group_history(window, cx);
         let customize_sheet = self.render_customize_sheet(cx);
         let scroll_frame = div()
             .id("agent-sidebar-scroll-frame")
@@ -1940,6 +1955,29 @@ impl Render for AgentSidebar {
                 s.handle_pane_drop(drag, window, cx);
             }))
             .child(list_el)
+            .when(!self.layout.sections.is_empty(), |d| {
+                // Measure the actual list slot, including custom templates and resized grids.
+                let weak = cx.weak_entity();
+                let previous = self.group_viewport;
+                d.child(
+                    canvas(
+                        move |bounds, _, cx| {
+                            let height = f32::from(bounds.size.height);
+                            if height > 0. && (height - previous).abs() >= 0.5 {
+                                cx.defer(move |cx| {
+                                    let _ = weak.update(cx, |sidebar, cx| {
+                                        sidebar.group_viewport = height;
+                                        sidebar.mark_dirty(cx);
+                                    });
+                                });
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
+            })
             .children(pinned)
             .child(crate::ui::scrollbar::vertical(
                 "agent-sidebar-scrollbar",
@@ -2001,6 +2039,7 @@ impl Render for AgentSidebar {
             .children(self.render_wallpaper())
             .children(body)
             .children(menu)
+            .children(history)
             .children(customize_sheet)
     }
 }

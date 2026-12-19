@@ -38,7 +38,7 @@ impl AgentSidebar {
         let flat = self.view.groups_by_path();
         let heading_height = builder.group_heading_height();
         let matches = |card: &Card| query.is_none_or(|q| Self::card_matches(s, card, q));
-        let mut push_card = |builder: &mut LayoutBuilder, card: &Card, grouped: bool| {
+        let mut push_card = |builder: &mut LayoutBuilder, card: &Card| {
             let index = *display_index;
             *display_index += 1;
             builder.push_row(
@@ -52,13 +52,7 @@ impl AgentSidebar {
                     },
                     display_index: index,
                     style,
-                    indent: if !flat {
-                        SPACE_BODY_INSET
-                    } else if grouped {
-                        12.
-                    } else {
-                        0.
-                    },
+                    indent: if flat { 0. } else { SPACE_BODY_INSET },
                     subtitle: None,
                 },
             );
@@ -131,7 +125,7 @@ impl AgentSidebar {
                 if flat && path.is_home {
                     if path.agent() {
                         for card in cards {
-                            push_card(builder, card, false);
+                            push_card(builder, card);
                         }
                     }
                     continue;
@@ -150,7 +144,7 @@ impl AgentSidebar {
                 );
                 if path.agent() {
                     for card in cards {
-                        push_card(builder, card, true);
+                        push_card(builder, card);
                     }
                 }
             }
@@ -195,7 +189,7 @@ impl AgentSidebar {
         }
         if flat {
             for card in loose.drain(..) {
-                push_card(builder, card, false);
+                push_card(builder, card);
             }
         }
         let mut leaves = std::collections::HashMap::new();
@@ -227,7 +221,7 @@ impl AgentSidebar {
                 }),
             );
             for card in cards {
-                push_card(builder, card, true);
+                push_card(builder, card);
             }
         }
         if !loose.is_empty() {
@@ -241,7 +235,7 @@ impl AgentSidebar {
                 },
             );
             for card in loose {
-                push_card(builder, card, true);
+                push_card(builder, card);
             }
         }
         true

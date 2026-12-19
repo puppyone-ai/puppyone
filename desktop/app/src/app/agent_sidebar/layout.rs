@@ -263,6 +263,8 @@ pub(super) struct ComputerGroup {
 /// Complete cached flat snapshot of the sidebar list.
 #[derive(Default)]
 pub(super) struct SidebarLayout {
+    /// Full history behind each bounded preview, keyed by its heading row.
+    pub sections: HashMap<String, super::recent::Section>,
     pub mode: ListMode,
     pub rows: Vec<SidebarRow>,
     pub machines: Vec<MachineMeta>,
@@ -507,6 +509,7 @@ impl LayoutBuilder {
             .map(|row| (row.key.clone(), row.height))
             .collect();
         SidebarLayout {
+            sections: HashMap::new(),
             mode: self.mode,
             rows: self.rows,
             machines: self.machines,

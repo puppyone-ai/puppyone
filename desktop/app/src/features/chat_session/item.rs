@@ -259,7 +259,12 @@ impl AgentBenchItem for UnifiedChatItem {
         let preferences = self.preferences.clone();
         cx.subscribe(
             &self.conversation,
-            move |_, source, event, cx| match event {
+            move |bench, source, event, cx| match event {
+                UnifiedChatEvent::Submitted => {
+                    if let Some(tab) = bench.global_tab_for_view(source.entity_id()) {
+                        cx.emit(AgentBenchEvent::ChatSubmitted(tab));
+                    }
+                }
                 UnifiedChatEvent::PrivateCloudChat => cx.emit(AgentBenchEvent::PrivateCloudChat {
                     source: source.downgrade(),
                 }),
