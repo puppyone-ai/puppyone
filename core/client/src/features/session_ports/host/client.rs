@@ -130,25 +130,17 @@ impl SshHostTransport {
         if err.code == "app_not_running" {
             return self.localized_app_not_running();
         }
-        if err.status == 401 || err.status == 403 || err.code == "folder_unavailable" {
+        use crate::workspace::hosts::device::Availability;
+        let availability = Availability::of(&err);
+        if availability != Availability::Online {
             return SessionPortError::new(
-                SessionPortErrorCode::PermissionDenied,
-                crate::localization::t("hosts.folder.denied"),
-                false,
-            );
-        }
-        if matches!(
-            err.code.as_str(),
-            "device_offline" | "device_disconnected" | "device_timeout" | "network_unavailable"
-        ) || err.status == 0
-        {
-            return SessionPortError::new(
-                SessionPortErrorCode::Unavailable,
-                crate::localization::tf(
-                    "hosts.folder.offline",
-                    &[("computer", self.device_name.clone().into())],
-                ),
-                true,
+                if availability.retryable() || availability == Availability::Protocol {
+                    SessionPortErrorCode::Unavailable
+                } else {
+                    SessionPortErrorCode::PermissionDenied
+                },
+                availability.message(&self.device_name),
+                availability.retryable(),
             );
         }
         SessionPortError::unavailable(err.code)

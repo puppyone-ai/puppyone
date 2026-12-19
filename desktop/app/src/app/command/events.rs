@@ -774,6 +774,15 @@ impl Shell {
             DialogEvent::CreateSpace => self
                 .cloud
                 .update(cx, |c, cx| c.open_create_space(window, cx)),
+            DialogEvent::RequestSignIn => self.cloud.update(cx, |c, cx| {
+                if crate::features::cloud::account::has_account(cx)
+                    && crate::features::hosts::read(cx).is_some_and(|catalog| catalog.reauth)
+                {
+                    c.open_ade_sign_in(window_cloud::sign_in::Reason::VerifyAccess, window, cx);
+                } else {
+                    c.open_sign_in(window, cx);
+                }
+            }),
             DialogEvent::AddSharedFolder => {
                 if crate::features::flags::host_devices_enabled(&self.prefs.store, cx) {
                     self.cloud

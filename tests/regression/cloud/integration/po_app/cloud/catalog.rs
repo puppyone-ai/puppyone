@@ -306,3 +306,79 @@ fn the_project_envelope_parses_into_catalog_entries() {
     assert_eq!(entries[1].updated, None);
     assert!(parse_projects(&serde_json::json!({"code":0})).is_empty());
 }
+
+/// Simulate an actual in-flight browser round trip. sign_in_again() alone
+/// skips SigningIn, which hid an early request consuming the pending epoch.
+#[gpui::test]
+fn verifying_access_keeps_projects_and_recovers_mac_windows_and_cloud(cx: &mut TestAppContext) {
+    use crate::cloud::auth;
+    use crate::features::{cloud::account, hosts};
+    use crate::workspace::machine::MachineRoute;
+    cx.executor().allow_parking();
+    let (broker, browser, control) = auth::sign_in_fixture();
+    let script = Arc::new(Script::default());
+    script.answer(LISTING, Some(listing(&["cloud-a"])));
+    for id in ["cloud-a", "cloud-b"] {
+        script.answer(&commits(id), Some(history("2026-05-01T00:00:00Z")));
+    }
+    control.respond_with(script.responder());
+    auth::relogin(&broker, "alice");
+    let catalog = cx.update(|cx| {
+        account::install_fixture(broker.clone(), browser, cx);
+        global(cx)
+    });
+    settle(cx, |cx| account::status(cx) == Some(Status::Authenticated));
+    catalog.update(cx, |c, cx| c.ensure(true, false, cx));
+    settle(cx, |cx| catalog.read(cx).fresh);
+    let initial = catalog.read_with(cx, |c, _| c.loaded_for.clone()).unwrap();
+    assert!(!cx.update(|cx| account::sign_in_or_reopen(cx)));
+    assert_eq!(control.starts(), 0);
+    assert!(cx.update(|cx| account::verify_access(cx)));
+    settle(cx, account::signing_in);
+    let pending = cx.update(|cx| account::snapshot(cx).unwrap().epoch);
+    assert!(cx.update(|cx| account::sign_in_or_reopen(cx)));
+    assert!(cx.update(|cx| account::sign_up(cx)));
+    assert_eq!(broker.subscribe().borrow().epoch, pending);
+    assert_ne!(pending, initial.epoch);
+    catalog.update(cx, |c, cx| c.ensure(true, true, cx));
+    cx.run_until_parked();
+    catalog.read_with(cx, |c, _| {
+        assert_eq!(c.loaded_for.as_ref(), Some(&initial));
+        assert_eq!(c.projects()[0].id, "cloud-a");
+    });
+    script.answer(LISTING, Some(listing(&["cloud-a", "cloud-b"])));
+    // Complete on the *same* generation as SigningIn, like the OAuth callback.
+    auth::relogin(&broker, "alice");
+    settle(cx, |cx| account::status(cx) == Some(Status::Authenticated));
+    assert_eq!(
+        cx.update(|cx| account::snapshot(cx).unwrap().epoch),
+        pending
+    );
+    catalog.update(cx, |c, cx| c.ensure(true, false, cx));
+    settle(cx, |cx| catalog.read(cx).fresh);
+    let mac = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let win = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    cx.update(|cx| {
+        let data = json!({"devices":[
+            {"id":mac,"platform":"darwin","name":"STEVE","online":true,"state":"active","folders":[]},
+            {"id":win,"platform":"win32","name":"CNM","online":true,"state":"active","folders":[]},
+            {"id":"cccccccc-cccc-4ccc-8ccc-cccccccccccc","platform":"linux","managed_by":"cloud",
+                "name":"VM","online":true,"state":"active","folders":[]}
+        ]});
+        hosts::global(cx).update(cx, |h,cx| h.install_fixture(&data,mac,cx));
+        let projects = catalog.read(cx).projects();
+        let registry = hosts::current(cx).unwrap().registry();
+        let routes = registry.routes(projects).collect::<Vec<_>>();
+        assert!(matches!(&routes[..], [MachineRoute::LocalIpc(_), MachineRoute::VmGateway(a),
+            MachineRoute::VmGateway(b), MachineRoute::Relay(d)] if a.id=="cloud-a" && b.id=="cloud-b" && d.id==win));
+    });
+    // A different user must never inherit the previous names.
+    auth::sign_in_again(&broker, "bob");
+    settle(cx, |cx| {
+        account::broker_and_binding(cx).is_some_and(|(_, b)| b.user == "bob")
+    });
+    catalog.update(cx, |c, cx| c.ensure(true, false, cx));
+    assert!(catalog.read_with(cx, |c, _| c.projects().is_empty()));
+    assert!(cx.update(|cx| hosts::current(cx).is_none()));
+    broker.shutdown();
+}

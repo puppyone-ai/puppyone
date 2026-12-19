@@ -162,6 +162,18 @@ impl WindowCloud {
         if state.lab {
             return;
         }
+        if state.reason == Some(Reason::VerifyAccess)
+            && account::snapshot(cx).is_some_and(|s| {
+                s.status == Status::SigningIn
+                    || (s.account.is_some()
+                        && (!state.submitted
+                            || s.status != Status::Authenticated
+                            || s.error.is_some()
+                            || state.submitted_epoch == Some(s.epoch)))
+            })
+        {
+            return;
+        }
         if account::has_account(cx) {
             if state.reason == Some(Reason::AddComputer) {
                 state.instructions = true;
@@ -188,9 +200,21 @@ impl WindowCloud {
     fn submit_sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(state) = self.sign_in.as_mut() {
             state.submitted = true;
-            state.submitted_epoch = account::snapshot(cx).map(|s| s.epoch);
+            if !account::signing_in(cx) {
+                state.submitted_epoch = account::snapshot(cx).map(|s| s.epoch);
+            }
         }
-        if !account::sign_in_or_reopen(cx) {
+        let verifying = self
+            .sign_in
+            .as_ref()
+            .is_some_and(|s| s.reason == Some(Reason::VerifyAccess));
+        let started = if verifying {
+            (account::signing_in(cx) || crate::features::hosts::read(cx).is_some_and(|c| c.reauth))
+                && account::verify_access(cx)
+        } else {
+            account::sign_in_or_reopen(cx)
+        };
+        if !started {
             self.close_sign_in(window, cx);
             return;
         }
@@ -201,7 +225,9 @@ impl WindowCloud {
     fn submit_sign_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(state) = self.sign_in.as_mut() {
             state.submitted = true;
-            state.submitted_epoch = account::snapshot(cx).map(|s| s.epoch);
+            if !account::signing_in(cx) {
+                state.submitted_epoch = account::snapshot(cx).map(|s| s.epoch);
+            }
         }
         if !account::sign_up(cx) {
             self.close_sign_in(window, cx);

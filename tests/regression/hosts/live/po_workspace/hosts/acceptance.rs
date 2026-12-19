@@ -181,24 +181,37 @@ impl Access {
             Box::new(MemoryKeys::default()),
             &account.api,
         );
+        // A uses the legacy registration. B exercises the same signed DeviceId
+        // contract as the desktop and keeps the registration for caller proofs.
+        let profile = uuid::Uuid::new_v4();
+        let name = "Rust acceptance B";
+        let platform = super::service::platform();
         let owner = identity
-            .register(&account.user, |public_key| {
-                let registration = account
-                    .blocking(
-                        "POST",
-                        "/hosts/devices",
-                        Some(json!({
-                            "name": "Rust acceptance B",
-                            "public_key": public_key,
-                            "platform": super::service::platform(),
-                        })),
-                    )
-                    .map_err(|(status, _)| format!("register access device: HTTP {status}"))?;
-                registration["device_id"]
-                    .as_str()
-                    .map(str::to_owned)
-                    .ok_or_else(|| "missing access device id".to_owned())
-            })
+            .register_named(
+                &account.user,
+                false,
+                Some((name.to_owned(), platform.to_owned())),
+                Some(profile),
+                |public_key, proof| {
+                    let registration = account
+                        .blocking(
+                            "POST",
+                            "/hosts/devices",
+                            Some(json!({
+                                "name": name,
+                                "public_key": public_key,
+                                "platform": platform,
+                                "identity": proof.expect("signed DeviceId"),
+                            })),
+                        )
+                        .map_err(|(status, _)| format!("register access device: HTTP {status}"))?;
+                    assert_eq!(registration["device_id"], json!(profile));
+                    registration["registration_id"]
+                        .as_str()
+                        .map(str::to_owned)
+                        .ok_or_else(|| "missing registration id".to_owned())
+                },
+            )
             .unwrap();
         let guard = TestDevice {
             account: account.clone(),

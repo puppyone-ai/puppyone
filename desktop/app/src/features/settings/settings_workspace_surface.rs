@@ -21,6 +21,7 @@ use gpui_kit::{
 use std::path::PathBuf;
 #[derive(Clone)]
 pub enum SettingsEvent {
+    RequestSignIn,
     Billing(bool),
     ComparePlans,
     DesignStyle(PathBuf, String),
@@ -490,7 +491,7 @@ impl SettingsWorkspaceSurface {
     }
     /// Dev-capture: follow an account a fixture installed after Settings was
     /// made (the app's own account lives as long as the app).
-    #[cfg(feature = "dev-capture")]
+    #[cfg(any(test, feature = "dev-capture"))]
     pub fn lab_follow_account(&mut self, cx: &mut Context<Self>) {
         self.cloud = crate::features::cloud::account::account(cx);
         if let Some(cloud) = &self.cloud {

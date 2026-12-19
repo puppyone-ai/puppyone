@@ -7,6 +7,7 @@ use gpui_kit::component::Disableable as _;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::app) enum Reason {
     Account,
+    VerifyAccess,
     Model,
     AddComputer,
     NewCloud,
@@ -15,6 +16,7 @@ impl Reason {
     fn title(self) -> &'static str {
         tr(match self {
             Self::Account => "native.billing.signIn",
+            Self::VerifyAccess => "hosts.settings.verify",
             Self::Model => "native.billing.signModel",
             Self::AddComputer => "native.billing.signComputer",
             Self::NewCloud => "native.billing.signCloud",
@@ -23,6 +25,7 @@ impl Reason {
     fn next(self) -> &'static str {
         tr(match self {
             Self::Account => "settings.sidebar.account",
+            Self::VerifyAccess => "hosts.settings.thisComputer",
             Self::Model => "native.billing.manualSend",
             Self::AddComputer => "hosts.settings.add",
             Self::NewCloud => "puppytwo.place.newCloudMachine",
@@ -50,13 +53,14 @@ impl WindowCloud {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if account::has_account(cx) && reason != Reason::AddComputer {
+        if account::has_account(cx) && !matches!(reason, Reason::AddComputer | Reason::VerifyAccess)
+        {
             return;
         }
         self.show_popover(None, cx);
         let mut state = SignInDialog::new(cx);
         state.reason = Some(reason);
-        state.instructions = account::has_account(cx);
+        state.instructions = reason == Reason::AddComputer && account::has_account(cx);
         self.sign_in = Some(state);
         self.open_dialog(DialogKey::SignIn, cx);
         self.dialog_focus.focus(window, cx);
@@ -242,6 +246,27 @@ impl WindowCloud {
                 })
             })
             .flatten();
+        if reason == Reason::VerifyAccess {
+            return d
+                .child(heads(reason.title(), tr("hosts.settings.sessionEnded"), t))
+                .children(error.map(|e| {
+                    text(
+                        account::error_message(e, snapshot.as_ref().map(|s| s.status)),
+                        13.,
+                        20.,
+                        t.danger,
+                    )
+                }))
+                .footer(
+                    action(
+                        "ade-sign-primary",
+                        tr("native.billing.signBrowser"),
+                        ButtonVariant::Brand,
+                    )
+                    .on_click(cx.listener(|s, _, w, cx| s.submit_sign_in(w, cx))),
+                )
+                .into_any_element();
+        }
         let trial = crate::features::model_connections::global_compute(cx)
             .read(cx)
             .trial_credit_micro_usd();

@@ -125,6 +125,7 @@ pub(super) enum Modal {
 
 /// What the layer asks of the shell.
 pub(super) enum DialogEvent {
+    RequestSignIn,
     DesignStyle(PathBuf, String),
     /// A dialog's button: the shell runs the command.
     Command(Command),
@@ -253,6 +254,7 @@ impl DialogLayer {
                     s.close_tasks(cx);
                     cx.emit(DialogEvent::OpenImport);
                 }
+                SettingsEvent::RequestSignIn => cx.emit(DialogEvent::RequestSignIn),
                 SettingsEvent::AddSharedFolder => cx.emit(DialogEvent::AddSharedFolder),
                 SettingsEvent::FolderSharing { folder, name } => {
                     cx.emit(DialogEvent::FolderSharing {

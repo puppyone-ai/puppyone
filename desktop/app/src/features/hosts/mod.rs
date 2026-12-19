@@ -120,6 +120,9 @@ pub fn current(cx: &App) -> Option<&HostCatalog> {
 
 /// The signed-in account's Hosts pool, or `None` when signed out.
 pub fn account_hosts(cx: &mut App) -> Option<Arc<Hosts>> {
+    if crate::features::cloud::account::signing_in(cx) {
+        return None;
+    }
     let (broker, binding) = crate::features::cloud::account::broker_and_binding(cx)?;
     let authority = account_key(&binding);
     if is_removed(&binding)
@@ -159,6 +162,9 @@ pub fn discover(enabled: bool, retry: bool, cx: &mut App) {
 /// Settings may inspect or revoke registrations even with discovery off.
 /// Reading the list alone must not announce a device or offer its home.
 pub fn refresh_catalog(enabled: bool, retry: bool, cx: &mut App) {
+    if enabled && crate::features::cloud::account::signing_in(cx) {
+        return;
+    }
     let catalog = global(cx);
     if catalog.read(cx).is_fixture() {
         return;
@@ -282,6 +288,9 @@ impl HostCatalog {
     /// `visible`: once per session, again after [`REFRESH`], and at once on
     /// `retry`. Another account's connections end when it changes.
     pub fn ensure(&mut self, enabled: bool, visible: bool, retry: bool, cx: &mut Context<Self>) {
+        if enabled && crate::features::cloud::account::signing_in(cx) {
+            return;
+        }
         let Some((broker, binding)) =
             crate::features::cloud::account::broker_and_binding(cx).filter(|_| enabled)
         else {
@@ -329,7 +338,10 @@ impl HostCatalog {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |s, cx| {
-                if s.epoch != epoch || s.authority.as_ref() != Some(&authority) {
+                if s.epoch != epoch
+                    || s.authority.as_ref() != Some(&authority)
+                    || !crate::features::cloud::account::binding_is_current(cx, &binding)
+                {
                     return;
                 }
                 if is_removed(&binding) {

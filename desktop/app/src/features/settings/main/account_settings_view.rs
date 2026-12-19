@@ -3,7 +3,7 @@
 //! own, drawn as every Settings page is: who is signed in and the service,
 //! one row each, then their AI balance with its top-ups. A space's plan is
 //! on Plan, beside it.
-use super::super::settings_workspace_surface::SettingsWorkspaceSurface;
+use super::super::settings_workspace_surface::{SettingsEvent, SettingsWorkspaceSurface};
 use super::Page;
 use crate::{
     localization::{t as tr, tf},
@@ -73,14 +73,11 @@ impl SettingsWorkspaceSurface {
             // to finish. There is no separate reopen or cancel.
             sign_in = sign_in.child(
                 Button::new("sign-in")
+                    .debug_selector(|| "account-browser-sign-in".into())
                     .variant(ButtonVariant::OutlinePrimary)
                     .label(tr("settings.account.signInWithBrowser"))
                     .disabled(closing || !snapshot.as_ref().is_some_and(|s| s.can_reopen))
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        if let Some(cloud) = &s.cloud {
-                            cloud.read(cx).reopen();
-                        }
-                    })),
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::RequestSignIn))),
             );
         } else if account.is_some() || status == Status::StorageBlocked {
             sign_in = sign_in.child(
@@ -108,14 +105,11 @@ impl SettingsWorkspaceSurface {
         } else {
             sign_in = sign_in.child(
                 Button::new("sign-in")
+                    .debug_selector(|| "account-browser-sign-in".into())
                     .variant(ButtonVariant::OutlinePrimary)
                     .label(tr("settings.account.signInWithBrowser"))
                     .disabled(busy || unavailable.is_some() || self.cloud.is_none())
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        if let Some(cloud) = &s.cloud {
-                            cloud.read(cx).sign_in();
-                        }
-                    })),
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::RequestSignIn))),
             );
         }
         let service = snapshot.as_ref().map(|snapshot| {

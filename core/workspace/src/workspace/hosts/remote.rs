@@ -342,7 +342,7 @@ pub fn auth_failure(error: &AuthError) -> HostError {
 
 /// A caller failure happens before the target even gets a chance to authorize a folder.
 /// In particular a 403 here is not evidence that the folder was revoked.
-fn caller_failure(error: AuthError) -> HostError {
+pub fn caller_failure(error: AuthError) -> HostError {
     let mut failure = auth_failure(&error);
     if super::status_client::removal_code(&error).is_some() {
         return failure;
@@ -351,6 +351,8 @@ fn caller_failure(error: AuthError) -> HostError {
         AuthError::SecureStorage => "caller_identity",
         AuthError::Expired | AuthError::InvalidCredentials | AuthError::SessionChanged => "caller_session",
         _ if failure.status == 401 => "caller_session",
+        _ if failure.status == 422 => "caller_protocol",
+        _ if matches!(failure.status, 0 | 502..=504) => "caller_network",
         _ => "caller_registration",
     }.into();
     // Registration did not write a file. An ambiguous response concerns only the registration.
@@ -517,7 +519,7 @@ async fn ready(socket: &mut Box<dyn Socket>) -> Result<(), HostError> {
     };
     tokio::time::timeout(Duration::from_secs(20), wait)
         .await
-        .map_err(|_| HostError::new("device_offline"))?
+        .map_err(|_| HostError::new("device_timeout"))?
 }
 /// The tunnel's binary messages as a byte stream (`socketStream`).
 pub(super) fn bytes(socket: Box<dyn Socket>) -> tokio::io::DuplexStream {
@@ -926,7 +928,7 @@ impl Hosts {
                         }
                     }
                     drop(guard);
-                    "device_offline".to_owned()
+                    "device_disconnected".to_owned()
                 }
                 Err(error) if matches!(error.status, 401 | 403 | 404) => {
                     emit(FolderEvent::Unavailable(error));
