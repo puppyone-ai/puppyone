@@ -20,6 +20,8 @@ pub(super) struct Section {
     pub name: String,
     parent: Option<String>,
     pub cards: Vec<String>,
+    chat_count: usize,
+    heading_id: String,
     folded: bool,
     hidden_mark: Option<Mark>,
 }
@@ -40,6 +42,26 @@ impl<'a> Bucket<'a> {
             folded,
         }
     }
+    fn chat_count(&self, home: &std::path::Path) -> usize {
+        self.cards
+            .iter()
+            .flat_map(|c| &c.sessions)
+            .filter(|s| {
+                let folder = s
+                    .folder
+                    .as_deref()
+                    .filter(|p| p.is_absolute() && *p != home);
+                match &self.key {
+                    Group::Chats => folder.is_none(),
+                    Group::Folder(root) => folder == Some(root.as_path()),
+                    Group::Space(_) => true,
+                }
+            })
+            .filter_map(|pane| pane.thread_id().filter(|id| !id.trim().is_empty()))
+            .collect::<HashSet<_>>()
+            .len()
+    }
+
     fn rank(&self) -> Option<u64> {
         self.cards
             .iter()
@@ -91,8 +113,8 @@ impl AgentSidebar {
         self.mark_dirty(cx);
     }
 
-    /// A saved Space owns its cards even when they have project roots. A split
-    /// card follows its last sending pane, not incidental keyboard focus.
+    /// A saved Space owns its cards. A split spanning projects is reachable
+    /// in each relevant group. Only its threads in that workspace count.
     fn local_buckets<'a>(&self, s: &'a Sessions, query: Option<&str>) -> Vec<Bucket<'a>> {
         let home = crate::platform::paths::home_dir();
         let mut buckets = vec![Bucket::new(
@@ -129,31 +151,45 @@ impl AgentSidebar {
                 saved[*id].cards.push(card);
                 continue;
             }
-            let pane = card
+            let mut placed = HashSet::new();
+            let mut place = |pane: &'a crate::app::sessions::Session| {
+                let index = match pane
+                    .folder
+                    .as_deref()
+                    .filter(|p| p.is_absolute() && *p != home)
+                {
+                    None => 0,
+                    Some(root) => *folders.entry(root).or_insert_with(|| {
+                        let key = Group::Folder(root.to_owned());
+                        let name = root
+                            .file_name()
+                            .unwrap_or(root.as_os_str())
+                            .to_string_lossy()
+                            .into_owned();
+                        let folded = self.folded_groups.contains(&key);
+                        buckets.push(Bucket::new(key, name, folded));
+                        buckets.len() - 1
+                    }),
+                };
+                if placed.insert(index) {
+                    buckets[index].cards.push(card);
+                }
+            };
+            let mut threads = card
                 .sessions
                 .iter()
-                .filter(|p| p.sent_order.is_some())
-                .max_by_key(|p| p.sent_order)
-                .or_else(|| card.sessions.iter().find(|p| !p.is_draft()))
-                .or_else(|| card.sessions.first());
-            let index = match pane
-                .and_then(|p| p.folder.as_deref())
-                .filter(|p| p.is_absolute() && *p != home)
+                .filter(|pane| pane.thread_id().is_some())
+                .peekable();
+            if threads.peek().is_some() {
+                threads.for_each(place);
+            } else if let Some(pane) = card
+                .sessions
+                .iter()
+                .find(|p| !p.is_draft())
+                .or_else(|| card.sessions.first())
             {
-                None => 0,
-                Some(root) => *folders.entry(root).or_insert_with(|| {
-                    let key = Group::Folder(root.to_owned());
-                    let name = root
-                        .file_name()
-                        .unwrap_or(root.as_os_str())
-                        .to_string_lossy()
-                        .into_owned();
-                    let folded = self.folded_groups.contains(&key);
-                    buckets.push(Bucket::new(key, name, folded));
-                    buckets.len() - 1
-                }),
-            };
-            buckets[index].cards.push(card);
+                place(pane);
+            }
         }
         buckets.extend(saved);
         // Rank before filtering so a search cannot reorder groups. Stable ties
@@ -237,10 +273,14 @@ impl AgentSidebar {
         };
         let mut sections = HashMap::new();
         let mut display_index = 0;
+        let home = crate::platform::paths::home_dir();
+        let mut rendered = HashSet::new();
+        let mut headings = HashSet::new();
         for (b, limit) in buckets.into_iter().zip(slots) {
             let folded = b.folded && !browsing;
             let mut place = Place::loose(Machine::Local);
             let mut parent = None;
+            let mut heading_id = String::new();
             let (row_key, kind) = match &b.key {
                 Group::Chats => (
                     "local:home".into(),
@@ -258,8 +298,16 @@ impl AgentSidebar {
                             .map(|n| n.to_string_lossy().into_owned());
                     }
                     let card = b.cards[0].id.clone();
+                    heading_id = if headings.insert(card.clone()) {
+                        card.clone()
+                    } else {
+                        format!(
+                            "{card}-{}",
+                            blake3::hash(path.as_os_str().as_encoded_bytes()).to_hex()
+                        )
+                    };
                     (
-                        format!("local-path:{card}"),
+                        format!("local-path:{heading_id}"),
                         SidebarRowKind::PathHeading(PathHeading::Folder {
                             name: b.name.clone(),
                             parent: parent.clone(),
@@ -305,7 +353,11 @@ impl AgentSidebar {
             }
             for card in b.cards.iter().take(limit) {
                 builder.push_row(
-                    format!("card:{}", card.id),
+                    if rendered.insert(card.id.as_str()) {
+                        format!("card:{}", card.id)
+                    } else {
+                        format!("{row_key}:card:{}", card.id)
+                    },
                     stride,
                     SidebarRowKind::Card {
                         card_id: card.id.clone(),
@@ -327,6 +379,8 @@ impl AgentSidebar {
             sections.insert(
                 row_key,
                 Section {
+                    chat_count: b.chat_count(&home),
+                    heading_id,
                     key: b.key,
                     name: b.name,
                     parent,
@@ -371,7 +425,7 @@ impl AgentSidebar {
                 "agent-sidebar-heading-rail-chats-local".to_owned(),
             ),
             Group::Folder(_) => {
-                let id = format!("local-{}", section.cards[0]);
+                let id = format!("local-{}", section.heading_id);
                 let selector = format!("agent-sidebar-path-{id}");
                 (id, selector)
             }
@@ -381,7 +435,7 @@ impl AgentSidebar {
         let fold = section.key.clone();
         let new = fold.clone();
         let history = fold.clone();
-        let count = section.cards.len();
+        let count = section.chat_count;
         let count_id = format!("agent-sidebar-group-count-{id}");
         let new_id = format!("agent-sidebar-group-new-{id}");
         let hover = t.hover;
@@ -524,3 +578,7 @@ impl AgentSidebar {
             .into_any_element()
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../../tests/regression/workbench/unit/po_app/app/agent_sidebar/recent.rs"]
+mod unit_tests;

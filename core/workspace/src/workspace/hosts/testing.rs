@@ -347,10 +347,16 @@ pub mod agent_peer {
                     runs: runs.iter().filter(|r|r.session_id == session_id).cloned().collect(),
                 },
                 Request::ListSessions { .. } => Response::Sessions {
-                    sessions: runs.iter().map(|r|SessionSummary {
-                        id:r.session_id.clone(), title:Some(r.prompt.clone()),
-                        provider_id:r.provider_id.clone(), ..Default::default()
-                    }).collect(),
+                    directory: None,
+                    sessions: runs
+                        .iter()
+                        .map(|r| SessionSummary {
+                            id: r.session_id.clone(),
+                            title: Some(r.prompt.clone()),
+                            provider_id: r.provider_id.clone(),
+                            ..Default::default()
+                        })
+                        .collect(),
                 },
                 Request::Receipt { request_id } => Response::Receipt {
                     run: runs.iter().find(|r|r.request_id == request_id).cloned(),
