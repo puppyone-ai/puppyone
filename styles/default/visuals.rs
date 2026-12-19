@@ -98,8 +98,6 @@ pub fn visuals(dark: bool) -> Visuals {
             focus: 0.58,
             lane_track: if dark { 0.055 } else { 0.045 },
             grid: 0.065,
-            // A still frame is dimmed so it never reads as live.
-            overview_still: 0.5,
             overview_stamp: 0.6,
             overview_waiting: 0.14,
             now_line: 0.50,
@@ -299,7 +297,6 @@ pub fn visuals(dark: bool) -> Visuals {
             led_sleep: 0xff9f0aff,
             shadow: if dark { 0x00000073 } else { 0x0000002e },
             pill_shadow: 0x00000059,
-            veil: 0x0000008c,
             overlay: 0x161618de,
             hover: 0x222226f5,
             ink: 0xfffffffa,

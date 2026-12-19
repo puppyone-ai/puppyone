@@ -217,6 +217,16 @@ where
 
     let (end_tx, mut end_rx) = tokio::sync::mpsc::channel::<Result<(), TransportError>>(4);
 
+    // The personal host drops the input lease when its data channel closes.
+    // Mirror that boundary even when the video track is still delivering frames.
+    if personal {
+        let input_end = end_tx.clone();
+        dc.on_close(Box::new(move || {
+            let _ = input_end.try_send(Err(TransportError::Closed));
+            Box::pin(async {})
+        }));
+    }
+
     // Trickle local ICE candidates to sandbox.
     let ice_sig_tx = sig_tx.clone();
     pc.on_ice_candidate(Box::new(move |cand| {
@@ -457,12 +467,18 @@ where
                 *resize_for_cmd.lock().unwrap() = Some((width, height));
             }
             if personal && ready.wait_for(|v| *v).await.is_err() {
-                break;
+                let _ = cmd_end_tx.try_send(Err(TransportError::Closed));
+                return;
             }
             let payload = encode_input_command(cmd);
             let sent = dc_for_cmd.send_text(payload).await.is_ok();
             if personal && !sent {
-                break;
+                crate::platform::diagnostics::note(
+                    "[cloud-screen][webrtc] input channel failed",
+                    &[],
+                );
+                let _ = cmd_end_tx.try_send(Err(TransportError::Closed));
+                return;
             }
             if sent && matches!(cmd, ScreenCommand::Resize { .. }) {
                 *resize_for_cmd.lock().unwrap() = None;

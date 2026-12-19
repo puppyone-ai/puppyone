@@ -426,7 +426,6 @@ pub struct Screen {
     pub led_sleep: u32,
     pub shadow: u32,
     pub pill_shadow: u32,
-    pub veil: u32,
     pub overlay: u32,
     pub hover: u32,
     pub ink: u32,
@@ -462,7 +461,7 @@ pub struct Indicators {
 }
 
 measurements! { Tints, 0.0..=1.,
-    code_header, diff_added, diff_removed, approval_border, approval_backdrop, approval_icon, disabled_text, disabled_surface, hover, placeholder, focus, lane_track, grid, overview_still, overview_stamp, overview_waiting, now_line, code_tint, dark_sidebar, sidebar_threshold,
+    code_header, diff_added, diff_removed, approval_border, approval_backdrop, approval_icon, disabled_text, disabled_surface, hover, placeholder, focus, lane_track, grid, overview_stamp, overview_waiting, now_line, code_tint, dark_sidebar, sidebar_threshold,
     location_muted, computer_color, nav_selected, nav_hover, minimap_fallback,
     tree_hover, tree_gradient_start, tree_gradient_end,
     sidebar_search, filter_active, filter_idle, spinner_track, remote_badge,

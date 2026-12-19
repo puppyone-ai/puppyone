@@ -107,8 +107,7 @@ impl CloudScreen {
     ) -> AnyElement {
         // Width, not navigation, selects the compact labels. The two groups,
         // status LED and every action stay mounted in both ADE presentations.
-        let compact =
-            self.inline() && !self.expanded && bezel.w < if self.interactive { 480. } else { 400. };
+        let compact = self.inline() && !self.expanded && bezel.w < 480.;
         let Controls {
             control_btn,
             screenshot_btn,
@@ -197,17 +196,9 @@ impl CloudScreen {
             && !connecting_cloud
             && self.phase == StreamPhase::Failed;
         let powered_off = stream_off || machine_asleep || self.display_sleeping;
-        let live_connected = !powered_off
-            && !local_starting
-            && !connecting_cloud
-            && !failed
-            && self.phase == StreamPhase::Connected;
-        let can_control = self.can_control() && live_connected && self.surface.is_some();
-        let can_screenshot = !powered_off
-            && !local_starting
-            && !connecting_cloud
-            && !failed
-            && self.surface.is_some();
+        let live_connected = self.live(cx);
+        let can_control = self.can_control() && live_connected;
+        let can_screenshot = live_connected;
         let can_display_menu = !powered_off && !local_starting && !connecting_cloud;
         let in_modal = self.expanded;
         let muted_ink = if in_modal {
@@ -285,6 +276,7 @@ impl CloudScreen {
                 .into_any_element()
         } else {
             let take = entity.clone();
+            let generation = self.generation;
             let ink = if can_control { muted_ink } else { subtle_ink };
             Button::new("cloud-screen-toolbar-control")
                 .debug_selector(|| "cloud-screen-toolbar-control".into())
@@ -303,7 +295,11 @@ impl CloudScreen {
                 .map(|button| action(button, tr("cloud.sandbox.screen.take-control")))
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
-                    take.update(cx, |s, cx| s.take_control(window, cx));
+                    take.update(cx, |s, cx| {
+                        if s.generation == generation {
+                            s.take_control(window, cx);
+                        }
+                    });
                 })
                 .into_any_element()
         };
@@ -474,12 +470,7 @@ impl CloudScreen {
                                 .checked(selected_display.as_ref() == Some(&id))
                                 .on_click(move |_, cx| {
                                     screen.update(cx, |s, cx| {
-                                        if s.personal.is_some()
-                                            && s.display_id.as_ref() != Some(&id)
-                                        {
-                                            s.display_id = Some(id.clone());
-                                            s.retry(cx);
-                                        }
+                                        s.select_display(&id, cx);
                                     })
                                 }),
                             );
