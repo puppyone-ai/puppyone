@@ -52,7 +52,7 @@ pub struct CloudCatalog {
     /// the real one (`fresh`).
     pub fresh: bool,
     epoch: u64,
-    loaded_for: Option<(String, u64)>,
+    loaded_for: Option<crate::cloud::auth::model::Binding>,
     /// Where the account's last list is kept; none in tests unless given.
     pub cache_dir: Option<std::path::PathBuf>,
     /// History reads still on their way for this listing.
@@ -347,6 +347,11 @@ impl CloudCatalog {
     }
     /// Loads for the current account once; `retry` forces a reload.
     pub fn ensure(&mut self, enabled: bool, retry: bool, cx: &mut Context<Self>) {
+        if enabled && crate::features::cloud::account::signing_in(cx) {
+            // Do not mark the pending generation as loaded. Keep the previous
+            // snapshot for display only until sign-in completes or is cancelled.
+            return;
+        }
         let Some((broker, binding)) =
             crate::features::cloud::account::broker_and_binding(cx).filter(|_| enabled)
         else {
@@ -368,12 +373,17 @@ impl CloudCatalog {
             }
             return;
         };
-        let key = (binding.user.clone(), binding.epoch);
-        if !retry && self.loaded_for.as_ref() == Some(&key) {
+        if !retry && self.loaded_for.as_ref() == Some(&binding) {
             return;
         }
-        let own = self.loaded_for.as_ref().map(|(user, _)| user) == Some(&key.0);
-        self.loaded_for = Some(key);
+        let own = self.loaded_for.as_ref().is_some_and(|last| {
+            last.environment == binding.environment && last.user == binding.user
+        });
+        if !own && self.loaded_for.is_some() {
+            self.activity.clear();
+            self.creating = None;
+        }
+        self.loaded_for = Some(binding.clone());
         self.epoch += 1;
         let epoch = self.epoch;
         self.fresh = false;
@@ -410,7 +420,9 @@ impl CloudCatalog {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |c, cx| {
-                if c.epoch != epoch {
+                if c.epoch != epoch
+                    || !crate::features::cloud::account::binding_is_current(cx, &binding)
+                {
                     return;
                 }
                 match result {
@@ -457,6 +469,7 @@ impl CloudCatalog {
         }
         for chunk in chunks {
             let (broker, binding) = (broker.clone(), binding.clone());
+            let expected = binding.clone();
             let task = cx.background_executor().spawn(async move {
                 chunk
                     .into_iter()
@@ -486,7 +499,9 @@ impl CloudCatalog {
             cx.spawn(async move |this, cx| {
                 let found = task.await;
                 let _ = this.update(cx, |c, cx| {
-                    if c.epoch == epoch {
+                    if c.epoch == epoch
+                        && crate::features::cloud::account::binding_is_current(cx, &expected)
+                    {
                         // A failed history read keeps the project's last
                         // known date, so it does not move.
                         c.activity.extend(found);

@@ -2,7 +2,9 @@
 //! allocation-free row signature hashing, and offscreen row text lookup.
 use crate::features::chat_session::domain::history_presentation::agent_history_notice;
 use super::super::markdown;
-use super::super::tool_group_presentation::{AgentTranscriptRow, group_agent_tool_rows};
+use super::super::tool_group_presentation::{
+    AgentTranscriptRow, focused_tool, group_agent_tool_rows,
+};
 use super::live_tail::live_tail_for;
 use super::transcript_layout::{AGENT_TIMELINE_SPACING, build_agent_timeline_layout};
 use super::transcript_rows::{STANDARD_CONTROL_SIZE, build_agent_timeline};
@@ -33,6 +35,11 @@ impl TranscriptView {
         let has_turn_live = rows.iter().any(|row| row.row.kind == TURN_LIVE_KIND);
         let tail = live_tail_for(&m.input, has_turn_live);
         let history_notice = agent_history_notice(&m.input.projection);
+        m.tool_focus = if m.input.working && m.input.submission_stage.is_none() {
+            focused_tool(&m.input.projection, &rows, &timeline.parts)
+        } else {
+            None
+        };
         m.parts = Arc::new(timeline.parts);
         m.rows = Arc::new(rows);
         // Capture wall-clock send time once per optimistic pending submission so
@@ -250,6 +257,9 @@ impl TranscriptModel {
         ]);
         for id in &row.part_ids {
             hasher.update(id.as_bytes());
+            if self.tool_focus.as_ref() == Some(id) {
+                hasher.update(b"tool-focus");
+            }
             if let Some(part) = self.parts.get(id) {
                 hash_part(&mut hasher, part);
             }

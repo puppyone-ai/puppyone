@@ -1031,9 +1031,10 @@ fn check_agent_screen(cx: &mut TestAppContext, custom: bool) {
     );
     command(&view, cx, Command::ToggleFiles);
     draw(cx);
-    assert!(cx.debug_bounds("inspector-tab-files").is_some());
-    assert!(cx.debug_bounds("inspector-tab-screen").is_some());
-    assert!(cx.debug_bounds("inspector-computer-more").is_some());
+    let files = cx.debug_bounds("inspector-tab-files").unwrap();
+    let screen = cx.debug_bounds("inspector-tab-screen").unwrap();
+    let more = cx.debug_bounds("inspector-computer-more").unwrap();
+    assert!(more.right() < screen.left() && screen.right() <= files.left());
     assert!(cx.debug_bounds("inspector-tab-changes").is_none());
 
     let screen_tab = cx.debug_bounds("inspector-tab-screen").unwrap().center();
@@ -1084,7 +1085,7 @@ fn check_agent_screen(cx: &mut TestAppContext, custom: bool) {
                 glance(&Machine::cloud("project-b")),
                 Glance::Live(_)
             ));
-            assert!(!matches!(glance(&Machine::Local), Glance::Live(_)));
+            assert!(matches!(glance(&Machine::Local), Glance::Here));
         });
         let tile = cx.debug_bounds("ade-overview-screen-project-a").unwrap();
         cx.simulate_click(tile.center(), Modifiers::none());

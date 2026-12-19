@@ -111,30 +111,26 @@ fn overview_round_trip_keeps_the_draft_and_drawer_and_never_captures_on_entry(
     // The chat no longer carries an overview button; the sidebar owns it.
     assert!(cx.debug_bounds("ade-overview-toggle").is_none());
     click(cx, "agent-sidebar-overview");
-    // No picture yet: a dark monitor says why, and nothing connects for it.
-    view.read_with(cx, |s, cx| {
-        let glance =
-            s.cloud
-                .read(cx)
-                .screen
-                .read(cx)
-                .glance(&crate::app::sessions::Machine::Local, 0., cx);
-        assert!(matches!(glance, crate::features::cloud::Glance::Off));
-    });
+    // The physical computer is a location, not a monitor waiting for power.
+    assert_eq!(
+        cx.debug_bounds("ade-overview-here").unwrap(),
+        cx.debug_bounds("ade-overview-screen-local").unwrap()
+    );
     click(cx, "ade-overview-screen-local");
-    // This Mac uses the same monitor, dark until the person turns it on.
-    assert!(cx.debug_bounds("cloud-screen-sleep-surface").is_some());
+    assert!(cx.debug_bounds("inspector-tab-files").is_some());
+    assert!(cx.debug_bounds("inspector-tab-screen").is_none());
     assert!(cx.debug_bounds("ade-overview-flight").is_none());
     view.read_with(cx, |s, cx| {
         assert_eq!(s.agent.sessions.read(cx).shown(), Some(initial.0.as_str()));
-        assert!(s.right_shows(Surface::Screen, cx));
+        assert!(s.right_shows(Surface::Files, cx));
         let screen = s.cloud.read(cx).screen.read(cx);
-        assert!(screen.is_display_sleeping() && !screen.has_live_frame());
+        assert!(screen.bound_machine().is_none() && !screen.has_live_frame());
     });
     command(&view, cx, Command::ToggleOverview);
     cx.simulate_keystrokes("enter");
     draw(cx);
-    assert!(cx.debug_bounds("cloud-screen-sleep-surface").is_some());
+    assert!(cx.debug_bounds("inspector-tab-files").is_some());
+    assert!(cx.debug_bounds("inspector-tab-screen").is_none());
     command(&view, cx, Command::ToggleOverview);
     command(
         &view,
@@ -167,90 +163,71 @@ fn overview_drawer_resize_is_independent_of_the_ide_agent_column(cx: &mut TestAp
     assert_eq!(width(cx), theme::pane::DEFAULT_RIGHT_SIDEBAR_WIDTH);
     command(&view, cx, Command::SetWorkspaceView(WorkspaceView::Agent));
     assert_eq!(width(cx), resized);
-    assert!(cx.debug_bounds("cloud-screen-power").is_some());
+    assert!(cx.debug_bounds("inspector-tab-files").is_some());
+    assert!(cx.debug_bounds("inspector-tab-screen").is_none());
 }
 
 #[gpui::test]
-fn this_mac_screen_has_the_monitor_controls_and_stays_dark_until_power(cx: &mut TestAppContext) {
+fn this_mac_opens_files_even_for_screen_requests_and_edge_reopen(cx: &mut TestAppContext) {
     let (view, cx) = setup_agent_view(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
-    cx.simulate_resize(size(px(1440.), px(900.)));
+    let check = |cx: &mut VisualTestContext| {
+        draw(cx);
+        assert!(cx.debug_bounds("inspector-tab-files").is_some());
+        for id in [
+            "inspector-tab-screen",
+            "cloud-screen-stage",
+            "cloud-screen-power",
+        ] {
+            assert!(cx.debug_bounds(id).is_none(), "unexpected {id}");
+        }
+        view.read_with(cx, |s, cx| {
+            assert!(s.right_shows(Surface::Files, cx));
+            let screen = s.cloud.read(cx).screen.read(cx);
+            assert!(!screen.entry_available(cx) && !screen.is_shown(cx));
+            assert!(screen.bound_machine().is_none() && !screen.has_live_frame());
+        });
+    };
     view.update(cx, |s, cx| {
         s.sidebar.update(cx, |sb, cx| sb.open_screen(cx))
     });
-    draw(cx);
-    for control in [
-        "cloud-screen-toolbar-control",
-        "cloud-screen-screenshot",
-        "cloud-screen-expand",
-        "cloud-screen-more-trigger",
-        "cloud-screen-power",
-    ] {
-        assert!(cx.debug_bounds(control).is_some(), "{control}");
-    }
-    let has_frame = |cx: &mut VisualTestContext| {
-        view.read_with(cx, |s, cx| {
-            s.cloud.read(cx).screen.read(cx).has_live_frame()
-        })
-    };
-    assert!(!has_frame(cx), "nothing is captured before power");
-    let click = |cx: &mut VisualTestContext, id: &'static str| {
-        let b = cx
-            .debug_bounds(id)
-            .unwrap_or_else(|| panic!("missing {id}"));
-        cx.simulate_click(b.center(), Modifiers::none());
-        draw(cx);
-    };
-    click(cx, "cloud-screen-power");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while !has_frame(cx) {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "This Mac never streamed"
-        );
-        cx.run_until_parked();
-        draw(cx);
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    // You are already at this computer: viewing never offers control.
-    click(cx, "cloud-screen-toolbar-control");
-    assert!(cx.debug_bounds("cloud-screen-take-control").is_none());
-    view.read_with(cx, |s, cx| {
-        assert!(!s.cloud.read(cx).screen_interactive(cx))
-    });
-    click(cx, "cloud-screen-screenshot");
-    assert!(cx.read_from_clipboard().is_some());
-    click(cx, "cloud-screen-expand");
-    assert!(cx.debug_bounds("cloud-screen-modal-backdrop").is_some());
-    click(cx, "cloud-screen-expand");
-    assert!(cx.debug_bounds("cloud-screen-modal-backdrop").is_none());
-    // The overview may now borrow This Mac's picture.
-    command(&view, cx, Command::ToggleOverview);
-    view.read_with(cx, |s, cx| {
-        let glance =
-            s.cloud
-                .read(cx)
-                .screen
-                .read(cx)
-                .glance(&crate::app::sessions::Machine::Local, 0., cx);
-        assert!(matches!(glance, crate::features::cloud::Glance::Live(_)));
-    });
-    command(&view, cx, Command::ToggleOverview);
-    click(cx, "cloud-screen-power");
-    view.read_with(cx, |s, cx| {
-        let screen = s.cloud.read(cx).screen.read(cx);
-        assert!(screen.is_display_sleeping() && !screen.has_live_frame());
-    });
+    check(cx);
+    command(&view, cx, Command::ToggleRightSidebar);
+    view.update(cx, |s, cx| s.sidebar.update(cx, |sb, cx| sb.pulled_out(cx)));
+    check(cx);
 }
 
 #[gpui::test]
 fn overview_moves_one_screen_between_the_grid_and_the_drawer(cx: &mut TestAppContext) {
+    use crate::features::cloud::{CatalogState, account};
     let (view, cx) = setup_agent_view(cx);
+    let (broker, browser, _live) = crate::cloud::auth::responding_live_account_fixture(
+        with_catalog(cloud_project_responder()),
+    );
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| {
+                    p.experimental.cloud_workspace = true;
+                    p.experimental.cloud_computer_screen = true;
+                },
+                cx,
+            )
+        });
+    });
+    cx.update(|_, cx| account::install_fixture(broker, browser, cx));
+    settle_cloud(
+        &view,
+        cx,
+        "overview computers",
+        &|s, cx| matches!(s.cloud.read(cx).catalog.read(cx).state, CatalogState::Ready(ref entries) if !entries.is_empty()),
+    );
     cx.update(|_, cx| cx.set_reduce_motion(false));
     command(&view, cx, Command::ToggleOverview);
-    let tile = cx.debug_bounds("ade-overview-screen-local").unwrap();
+    let tile = cx.debug_bounds("ade-overview-screen-project-a").unwrap();
     cx.simulate_click(tile.center(), Modifiers::none());
     draw(cx);
+    view.read_with(cx, |s, cx| assert!(s.right_shows(Surface::Screen, cx)));
     let flight = cx
         .debug_bounds("ade-overview-flight")
         .expect("forward flight");
@@ -260,9 +237,12 @@ fn overview_moves_one_screen_between_the_grid_and_the_drawer(cx: &mut TestAppCon
         assert_eq!(layout.editor.right(), layout.auxiliary.x);
         assert!(header.left() >= px(layout.auxiliary.x));
     });
-    // The click itself can draw a frame before this sample. The moving
-    // preview must start on the tile, not jump to the far edge of the window.
-    assert!(flight.intersects(&tile), "tile={tile:?}, flight={flight:?}");
+    // Opening the cloud workspace may run many frames. Only advance the
+    // animation clock after checking that the first one starts on its tile.
+    assert_eq!(flight, tile);
+    cx.executor().advance_clock(MOTION_EARLY);
+    draw(cx);
+    assert!(cx.debug_bounds("ade-overview-flight").unwrap().left() > tile.left());
     command(&view, cx, Command::ToggleOverview);
     draw(cx);
     assert!(
@@ -272,7 +252,20 @@ fn overview_moves_one_screen_between_the_grid_and_the_drawer(cx: &mut TestAppCon
     cx.update(|_, cx| cx.set_reduce_motion(true));
     draw(cx);
     assert!(cx.debug_bounds("ade-overview-flight").is_none());
-    assert!(cx.debug_bounds("ade-overview-screen-local").is_some());
+    // The physical location stays local while the selected computer is remote.
+    let here = cx.debug_bounds("ade-overview-here").unwrap();
+    assert_eq!(here, cx.debug_bounds("ade-overview-screen-local").unwrap());
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    cx.simulate_click(here.center(), Modifiers::none());
+    draw(cx);
+    assert!(cx.debug_bounds("ade-overview-flight").is_none());
+    assert!(cx.debug_bounds("inspector-tab-screen").is_none());
+    assert!(cx.debug_bounds("inspector-tab-files").is_some());
+    view.read_with(cx, |s, cx| {
+        assert!(s.active_context(cx).machine().is_local());
+        assert!(s.right_shows(Surface::Files, cx));
+        assert!(!s.cloud.read(cx).screen_shown(cx));
+    });
 }
 
 #[gpui::test]
@@ -532,7 +525,7 @@ fn inspector_drawer_toggles_files_preview_changes_and_auto_opens_on_file_open(
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
 
-    // File navigation is explicit, even with Screen as the primary tab.
+    // This Mac has only Files in the resource switcher.
     command(&view, cx, Command::ToggleFiles);
     draw(cx);
     view.update(cx, |s, cx| {
@@ -545,16 +538,15 @@ fn inspector_drawer_toggles_files_preview_changes_and_auto_opens_on_file_open(
         .debug_bounds("inspector-computer-identity")
         .expect("v3 Design B leading computer identity");
     let files_bounds = cx.debug_bounds("inspector-tab-files").expect("Files tab");
-    let screen_bounds = cx.debug_bounds("inspector-tab-screen").unwrap();
+    assert!(cx.debug_bounds("inspector-tab-screen").is_none());
     let more_bounds = cx
         .debug_bounds("inspector-computer-more")
         .expect("Computer actions overflow button");
     assert!(
         computer_bounds.right() <= more_bounds.left()
-            && more_bounds.right() < screen_bounds.left()
-            && screen_bounds.right() <= files_bounds.left()
+            && more_bounds.right() < files_bounds.left()
             && header_bounds.right() - files_bounds.right() <= px(12.),
-        "identity and menu on the left; Screen, Files at the trailing edge"
+        "identity and menu on the left; Files at the trailing edge"
     );
     assert!(
         more_bounds.right() <= header_bounds.right(),
@@ -603,23 +595,18 @@ fn inspector_drawer_toggles_files_preview_changes_and_auto_opens_on_file_open(
         assert!(s.right_shows(Surface::Git, cx));
     });
 
-    // This Mac shows the same monitor, dark until its power is pressed.
-    view.update(cx, |s, cx| {
-        s.sidebar.update(cx, |sb, cx| sb.open_screen(cx));
-    });
-    draw(cx);
+    // Changes has no file-layout actions or local screen activation.
     view.read_with(cx, |s, cx| {
         use crate::ui::appearance::ActiveAppearance as _;
-        assert!(s.right_shows(Surface::Screen, cx));
-        assert!(s.cloud.read(cx).screen.read(cx).is_display_sleeping());
         assert_eq!(s.sidebar.read(cx).surface_bg(cx), cx.palette().sidebar);
     });
-    assert!(cx.debug_bounds("cloud-screen-power").is_some());
+    assert!(cx.debug_bounds("inspector-tab-screen").is_none());
     cx.simulate_click(more_bounds.center(), Modifiers::none());
     draw(cx);
     assert!(cx.debug_bounds("inspector-menu-settings").is_some());
     assert!(cx.debug_bounds("inspector-menu-view-grid").is_none());
     assert!(cx.debug_bounds("inspector-menu-show-hidden").is_none());
+    assert!(cx.debug_bounds("inspector-menu-activate-screen").is_none());
     cx.simulate_keystrokes("escape");
     draw(cx);
 
@@ -1077,7 +1064,7 @@ fn right_sidebar_toggle_button_expands_and_collapses_from_same_top_right_spot(
     let files_tab_bounds = cx
         .debug_bounds("inspector-tab-files")
         .expect("Files tab renders inside open inspector header");
-    assert!(cx.debug_bounds("inspector-tab-screen").unwrap().right() <= files_tab_bounds.left());
+    assert!(cx.debug_bounds("inspector-tab-screen").is_none());
     let more_btn_bounds = cx
         .debug_bounds("inspector-computer-more")
         .expect("Overflow menu button renders inside open inspector header");
@@ -1300,8 +1287,8 @@ fn right_sidebar_toggle_button_expands_and_collapses_from_same_top_right_spot(
     draw(cx);
     view.read_with(cx, |s, cx| {
         assert!(
-            s.right_shows(Surface::Screen, cx),
-            "expanding the ADE View right sidebar defaults to Screen, not Changes"
+            s.right_shows(Surface::Files, cx),
+            "reopening This Mac defaults to Files, not Changes or Screen"
         );
     });
 }
@@ -7647,6 +7634,7 @@ fn native_pane_header_preserves_drag_context_split_and_close(cx: &mut TestAppCon
     };
     let key = keys_for(cx, tab);
     assert!(cx.debug_bounds("native-chat-card").is_some());
+    assert!(cx.debug_bounds(key("location")).is_some());
     let bar = cx.debug_bounds(key("bar")).unwrap();
     let grip = cx.debug_bounds(key("grip")).unwrap();
     assert_eq!(bar.size.height, px(52.));
@@ -7677,6 +7665,7 @@ fn native_pane_header_preserves_drag_context_split_and_close(cx: &mut TestAppCon
     let key = keys_for(cx, tab);
     assert!(cx.debug_bounds("native-caption").is_none());
     assert!(cx.debug_bounds("native-chat-card").is_none());
+    assert!(cx.debug_bounds(key("location")).is_none());
     assert!(
         cx.debug_bounds(key("grip")).unwrap().left() < cx.debug_bounds(key("name")).unwrap().left()
     );

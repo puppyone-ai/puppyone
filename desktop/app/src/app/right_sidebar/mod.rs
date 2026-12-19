@@ -321,6 +321,11 @@ impl RightSidebar {
     ) {
         cx.observe(&sessions, |s, _, cx| {
             s.notify_if_badge_changed(cx);
+            // A peer and This Mac can both have no hosted workspace.
+            if s.guard_screen_surface(cx) {
+                s.sync_shells(cx);
+                cx.notify();
+            }
             s.sync_screen_visibility(cx);
         })
         .detach();
@@ -512,10 +517,6 @@ impl RightSidebar {
     /// `Screen` resource tab (no-op in IDE View where Header owns the screen).
     fn sync_screen_visibility(&self, cx: &mut App) {
         if !self.is_agent_shell() {
-            // The IDE Header owns its screen; This Mac has none there.
-            self.context
-                .cloud_screen
-                .update(cx, |s, cx| s.bind_this_display(false, cx));
             return;
         }
         let remote = self.context_drawer.read(cx).remote_device(cx);
@@ -523,12 +524,7 @@ impl RightSidebar {
         self.context
             .cloud_screen
             .update(cx, |s, cx| s.bind_personal(remote, cx));
-        let local = self.context_drawer.read(cx).local_computer(cx);
-        self.context
-            .cloud_screen
-            .update(cx, |s, cx| s.bind_this_display(local, cx));
         let connecting_cloud = !personal
-            && !local
             && !self.home_visible
             && self.shows(Surface::Screen, cx)
             && self.screen_tab_available(cx)
@@ -729,8 +725,7 @@ impl RightSidebar {
         self.open_preview(cx);
     }
 
-    /// Opens the ADE Screen (local snapshot, live screen or its activation
-    /// prompt), falling back to Files if Screen is unavailable.
+    /// Open a remote screen or its activation prompt. This Mac opens Files.
     pub fn open_screen(&mut self, cx: &mut Context<Self>) {
         if !self.screen_tab_available(cx) {
             return self.open_files(cx);
@@ -791,7 +786,7 @@ impl RightSidebar {
     /// ⌘J (`ToggleRightSidebar`):
     /// - In `Files` view (or File Mode): close `AgentBench` when it shows, else reveal it.
     /// - In `Agent` view: resume previews, the browser or computer settings;
-    ///   otherwise start on Screen.
+    ///   otherwise start on Files here and Screen on other computers.
     pub fn toggle_agent(&mut self, cx: &mut Context<Self>) {
         if self.is_agent_shell() {
             if self.open(cx) {

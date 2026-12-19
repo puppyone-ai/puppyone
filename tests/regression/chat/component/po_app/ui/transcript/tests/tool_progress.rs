@@ -127,6 +127,99 @@ fn a_new_parallel_batch_never_spills_the_previous_steps(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn only_the_current_tool_verb_moves_without_reflowing_the_group(cx: &mut TestAppContext) {
+    let (view, cx) = setup(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    view.update(cx, |v, _| v.model.borrow_mut().reduce_motion = false);
+    let live = batch(3, 0, &[0, 1, 2]);
+    render(&view, cx, live.clone());
+    let (fold, steps) = selectors(&view, cx);
+    let verbs = view.read_with(cx, |v, _| {
+        let m = v.model.borrow();
+        m.rows
+            .iter()
+            .find(|r| r.tool_group)
+            .unwrap()
+            .part_ids
+            .iter()
+            .map(|id| leak(format!("agent-tool-sheen:{id}")))
+            .collect::<Vec<_>>()
+    });
+    let latest = cx
+        .debug_bounds(verbs[2])
+        .expect("current command has a verb sheen");
+    let row = cx.debug_bounds(steps[2]).unwrap();
+    assert!(latest.left() > row.left() && latest.right() < row.right());
+    for ms in [90, 470, 880, 900, 610] {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(ms));
+        draw(cx);
+        assert_eq!(cx.debug_bounds(verbs[2]), Some(latest));
+        assert_eq!(cx.debug_bounds(steps[2]), Some(row));
+    }
+    let toggle = cx.debug_bounds(fold).unwrap().center();
+    cx.simulate_click(toggle, Modifiers::none());
+    draw(cx);
+    for (index, step) in steps.iter().enumerate() {
+        assert!(cx.debug_bounds(step).is_some());
+        assert_eq!(cx.debug_bounds(verbs[index]).is_some(), index == 2);
+    }
+    render(&view, cx, batch(3, 0, &[0, 1]));
+    assert!(cx.debug_bounds(verbs[1]).is_some());
+    assert!(cx.debug_bounds(verbs[2]).is_none());
+    render(&view, cx, batch(3, 0, &[]));
+    for verb in verbs {
+        assert!(cx.debug_bounds(verb).is_none());
+    }
+}
+
+#[gpui::test]
+fn verb_motion_obeys_the_active_turn_connection_and_motion_preference(cx: &mut TestAppContext) {
+    let (view, cx) = setup(cx);
+    let live = batch(1, 0, &[0]);
+    view.update(cx, |v, _| v.model.borrow_mut().reduce_motion = false);
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    render(&view, cx, live.clone());
+    let id = live
+        .parts
+        .iter()
+        .find(|p| p.kind == "command")
+        .unwrap()
+        .id
+        .clone();
+    let shine = leak(format!("agent-tool-sheen:{id}"));
+    let step = leak(format!("agent-step:{id}"));
+    let bounds = cx.debug_bounds(step).unwrap();
+    assert!(cx.debug_bounds(shine).is_some());
+    let mut disconnected = live.clone();
+    disconnected.connection_status = Some(
+        serde_json::from_value(json!({
+            "state":"reconnecting", "message":"Retrying", "turnId":"work", "sequence":3
+        }))
+        .unwrap(),
+    );
+    let mut pending = live.clone();
+    let command = pending.parts.iter_mut().find(|p| p.id == id).unwrap();
+    std::sync::Arc::make_mut(command).status = "pending".into();
+    let mut other = live.clone();
+    other.running_turn_id = Some("new-turn".into());
+    let mut waiting = live.clone();
+    waiting.approvals.push(Default::default());
+    for snapshot in [disconnected, pending, other, waiting] {
+        render(&view, cx, snapshot);
+        assert!(cx.debug_bounds(step).is_some());
+        assert!(cx.debug_bounds(shine).is_none());
+        render(&view, cx, live.clone());
+        assert!(cx.debug_bounds(shine).is_some());
+    }
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    view.update(cx, |v, cx| v.notify_list(cx));
+    draw(cx);
+    assert!(cx.debug_bounds(shine).is_none());
+    assert_eq!(cx.debug_bounds(step), Some(bounds));
+}
+
+#[gpui::test]
 fn a_manual_fold_choice_survives_completion_and_another_command(cx: &mut TestAppContext) {
     let (view, cx) = setup(cx);
     render(&view, cx, batch(3, 0, &[0, 1, 2]));

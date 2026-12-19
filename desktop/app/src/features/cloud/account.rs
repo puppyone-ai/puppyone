@@ -150,24 +150,9 @@ impl CloudAccount {
             .as_ref()
             .filter(|_| !self.closing && !self.close_ready)
     }
-    pub fn sign_in(&self) {
-        if let Some(broker) = self.admitted() {
-            broker.sign_in();
-        }
-    }
-    pub fn sign_up(&self) {
-        if let Some(broker) = self.admitted() {
-            broker.sign_up();
-        }
-    }
     pub fn sign_out(&self) {
         if let Some(broker) = self.admitted() {
             broker.sign_out();
-        }
-    }
-    pub fn reopen(&self) {
-        if let Some(broker) = self.admitted() {
-            broker.reopen();
         }
     }
     pub fn retry(&self) {
@@ -287,50 +272,72 @@ pub(crate) fn error_message_for_os(
 }
 /// Starts the browser sign-in (`CloudSignedOutRoute`).
 pub fn sign_in(cx: &App) {
-    if let Some(service) = cx.try_global::<CloudAccountService>() {
-        service.0.read(cx).sign_in();
-    }
+    sign_in_or_reopen(cx);
+}
+
+/// A browser round trip may keep a display account, but its new binding
+/// does not authorize requests until the broker adopts the callback.
+pub fn signing_in(cx: &App) -> bool {
+    status(cx) == Some(Status::SigningIn)
 }
 /// Starts the browser sign-in or reopens the active browser page
 /// (`CloudSignInDialog`). Returns `false` when no native sign-in service is
 /// installed (e.g. offline capture), so the dialog may close itself.
 pub fn sign_in_or_reopen(cx: &App) -> bool {
-    let Some(service) = cx.try_global::<CloudAccountService>() else {
-        return false;
-    };
-    let account = service.0.read(cx);
-    if account.admitted().is_none() {
-        return account.unavailable.is_some();
-    }
-    if account
-        .snapshot
-        .as_ref()
-        .is_some_and(|s| s.status == Status::SigningIn && s.can_reopen)
-    {
-        account.reopen();
-    } else if account
-        .snapshot
-        .as_ref()
-        .is_none_or(|s| s.status != Status::SigningIn)
-    {
-        account.sign_in();
-    }
-    true
+    request_sign_in(cx, LoginIntent::SignIn)
 }
-/// Starts the browser sign-in on the web's sign-up page (`CloudSignInDialog`'s
-/// "Sign up"), replacing any sign-in page still open. Returns `false` when no
-/// native sign-in service is installed, so the dialog may close itself.
+
+/// Only the account dialog may request an explicit renewal of a refused login.
+pub(crate) fn verify_access(cx: &App) -> bool {
+    request_sign_in(cx, LoginIntent::VerifyAccess)
+}
+
+/// Sign-up uses the same browser flow. A second window can only reopen it.
 pub fn sign_up(cx: &App) -> bool {
+    request_sign_in(cx, LoginIntent::SignUp)
+}
+
+enum LoginIntent {
+    SignIn,
+    SignUp,
+    VerifyAccess,
+}
+
+fn request_sign_in(cx: &App, intent: LoginIntent) -> bool {
     let Some(service) = cx.try_global::<CloudAccountService>() else {
         return false;
     };
     let account = service.0.read(cx);
-    if account.admitted().is_none() {
+    // Two windows can submit before the UI observes the broker's first update.
+    let Some(broker) = account.admitted() else {
         return account.unavailable.is_some();
+    };
+    let snapshot = broker.subscribe().borrow().clone();
+    match snapshot.status {
+        Status::SigningIn if snapshot.can_reopen => broker.reopen(),
+        Status::SigningIn => {}
+        Status::SignedOut if snapshot.account.is_none() => match intent {
+            LoginIntent::SignUp => broker.sign_up(),
+            _ => broker.sign_in(),
+        },
+        Status::Authenticated | Status::Offline
+            if matches!(intent, LoginIntent::VerifyAccess) && snapshot.account.is_some() =>
+        {
+            broker.sign_in();
+        }
+        _ => return false,
     }
-    account.sign_up();
     true
 }
+
+/// A callback may arrive before the UI observes an account change. Check
+/// the broker generation as well as the account shown by this window.
+pub fn binding_is_current(cx: &App, expected: &crate::cloud::auth::model::Binding) -> bool {
+    broker_and_binding(cx).is_some_and(|(broker, binding)| {
+        binding == *expected && broker.current(binding.epoch) && !signing_in(cx)
+    })
+}
+
 /// The account's sign-in status, once the Broker has reported one.
 pub fn status(cx: &App) -> Option<crate::cloud::auth::Status> {
     let account = cx.try_global::<CloudAccountService>()?.0.read(cx);

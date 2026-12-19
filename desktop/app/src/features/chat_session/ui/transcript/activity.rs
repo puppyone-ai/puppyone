@@ -9,7 +9,7 @@ use super::super::activity::agent_tool_steps::{AgentToolStepSegment, agent_tool_
 use super::super::activity::folding_policy::StepGroupKind;
 use super::super::activity::viewed_images::render_viewed_images_strip;
 use super::super::elements::{
-    OpenFile, StepLine, ToggleDetailKey, ToggleLines, command_card, command_group_icon,
+    OpenFile, StepLine, StepTitle, ToggleDetailKey, ToggleLines, command_card, command_group_icon,
     context_divider, disclosure_reveal, evidence_detail, explore_icon, metadata_element, plan_list,
     prose_branch, step_icon, step_line, subject_element, work_summary_line,
 };
@@ -113,6 +113,13 @@ impl TranscriptModel {
         let root = self.skin.root(Region::Activity);
         let custom = root.find(Slot::ActivityTitle).is_some();
         let template = super::activity_template::layout(&self.skin, shell);
+        let title = StepTitle {
+            text: &shell.title,
+            moving: self
+                .tool_focus
+                .as_deref()
+                .filter(|id| *id == part_id && !cx.reduce_motion() && !self.reduce_motion),
+        };
         let line = if let Some(render) = self.skin.regions.activity {
             use super::activity_template::{kind, step_status};
             let mut ui = po_ui_templates::native::ActivityUi {
@@ -125,14 +132,8 @@ impl TranscriptModel {
                     .duration_ms
                     .or_else(|| part.detail.view().finite("durationMs"))
                     .filter(|v| v.is_finite() && *v >= 0.),
-                icon: Some(step_icon(format!("step-{key}"), shell.icon, &a)),
-                title: Some(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .child(shell.title.clone())
-                        .into_any_element(),
-                ),
+                icon: Some(step_icon(shell.icon, &a)),
+                title: Some(title.mount(div().min_w_0().truncate()).into_any_element()),
                 subject: shell.subject.as_ref().map(|s| subject_element(s, &a)),
                 metadata: shell
                     .metadata
@@ -168,17 +169,17 @@ impl TranscriptModel {
                     view,
                     shell,
                     part,
-                    &key,
+                    title,
                     disclosure.openness,
                     &a,
                 ))
         } else if custom {
             let items = parts::children(root, |n| {
                 Some(match n.slot {
-                    Slot::ActivityIcon => {
-                        parts::decorate(n, step_icon(format!("step-{key}"), shell.icon, &a))
-                    }
-                    Slot::ActivityTitle => parts::label(n, shell.title.clone()),
+                    Slot::ActivityIcon => parts::decorate(n, step_icon(shell.icon, &a)),
+                    Slot::ActivityTitle => title
+                        .mount(n.paint.apply(div().min_w_0().truncate(), true))
+                        .into_any_element(),
                     Slot::ActivitySummary => {
                         if let Some(summary) = shell.summary.as_ref().filter(|s| !s.is_empty()) {
                             parts::label(n, summary.clone())
@@ -230,8 +231,8 @@ impl TranscriptModel {
             step_line(
                 StepLine {
                     id: SharedString::from(format!("tool-step-{key}")),
-                    icon: step_icon(format!("step-{key}"), shell.icon, &a),
-                    title: shell.title.clone(),
+                    icon: step_icon(shell.icon, &a),
+                    title,
                     subject: shell
                         .subject
                         .as_ref()
@@ -650,7 +651,10 @@ impl TranscriptModel {
                         StepLine {
                             id: SharedString::from(format!("tool-fold-{key}")),
                             icon,
-                            title,
+                            title: StepTitle {
+                                text: &title,
+                                moving: None,
+                            },
                             subject: (!summary.is_empty())
                                 .then(|| subject_element(&StepSubject::Text(summary), &a)),
                             metadata: None,

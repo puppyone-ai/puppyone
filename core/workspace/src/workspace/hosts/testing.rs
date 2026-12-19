@@ -33,9 +33,13 @@ pub fn personal_host(
 ) -> Arc<super::service::HostService> {
     let authority = super::access::AgentAuthority::PersonalOwner;
     let access = super::access::FolderAccess::for_host(true, sandbox.is_some(), authority, true);
-    super::service::HostService::with_access(
+    let mut host = super::service::HostService::with_access(
         dir, app_data, version, gateways, keys, sandbox, access, authority,
-    )
+    );
+    Arc::get_mut(&mut host)
+        .expect("new fixture host is unshared")
+        .disable_fixture_home();
+    host
 }
 
 pub struct Shared(std::path::PathBuf);

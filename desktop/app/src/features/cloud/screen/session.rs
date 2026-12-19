@@ -3,13 +3,13 @@
 use super::{
     ActiveTransport, CloudScreen, StreamPhase,
     input::button_bit,
-    transport::{FramePayload, FrameSlot, ScreenCommand, rfb, this_display::Connector, webrtc},
+    transport::{FramePayload, FrameSlot, ScreenCommand, rfb, webrtc},
     video::ScreenSurface,
 };
 use crate::{
     cloud::auth::Cancellation,
     workspace::cloud::sandbox::{CLOUD_SCREEN_RECONNECTS, ConnectedScreen, SandboxSettings},
-    workspace::screen::{ScreenFailure as ScreenConnectError, ScreenTarget},
+    workspace::screen::{ScreenFailure as ScreenConnectError, ScreenPort, ScreenTarget},
 };
 use gpui::{
     Bounds, ClipboardItem, Context, KeyDownEvent, KeyUpEvent, ModifiersChangedEvent,
@@ -73,27 +73,22 @@ impl CloudScreen {
             else {
                 return;
             };
-            Connector::Machine(ScreenTarget::Personal {
+            ScreenTarget::Personal {
                 broker,
                 binding,
                 device: peer.registration().to_owned(),
                 display: self.display_id.clone(),
-            })
+            }
         } else {
             match (self.local_port(cx), self.target.clone()) {
-                (Some(port), _) => Connector::Machine(ScreenTarget::Local(port)),
-                (None, Some(target)) if !self.is_local() => {
-                    Connector::Machine(ScreenTarget::Cloud(target))
-                }
-                _ if self.this_display_active() => Connector::ThisDisplay(self.display_id.clone()),
+                // Computer Mode's virtual desktop, not the user's own display.
+                (Some(port), _) => ScreenTarget::Local(port),
+                (None, Some(target)) if !self.is_local() => ScreenTarget::Cloud(target),
                 _ => return,
             }
         };
         // Owned displays keep their size and select a display; they never fall back.
-        let personal = matches!(
-            target,
-            Connector::Machine(ScreenTarget::Personal { .. }) | Connector::ThisDisplay(_)
-        );
+        let personal = matches!(target, ScreenTarget::Personal { .. });
         self.failure = None;
         self.teardown_session(cx);
         self.generation = self.generation.wrapping_add(1);
@@ -216,10 +211,7 @@ impl CloudScreen {
                     });
                 }
 
-                let is_local = matches!(
-                    target,
-                    Connector::Machine(ScreenTarget::Local(_)) | Connector::ThisDisplay(_)
-                );
+                let is_local = matches!(target, ScreenTarget::Local(_));
                 let is_webrtc = matches!(connected_screen, ConnectedScreen::WebRtc { .. });
                 let active_transport = if is_local {
                     ActiveTransport::LocalVnc

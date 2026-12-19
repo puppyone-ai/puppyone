@@ -59,7 +59,10 @@ impl SettingsWorkspaceSurface {
             .as_ref()
             .and_then(|c| c.read(cx).snapshot.as_ref().map(|s| s.status))
             .unwrap_or(Status::SignedOut);
-        let access = if status == Status::Restoring {
+        let access = if matches!(
+            status,
+            Status::Restoring | Status::SigningIn | Status::SigningOut
+        ) {
             Access::Checking
         } else if hosts::read(cx).is_some_and(|c| c.reauth) {
             Access::Revoked
@@ -71,10 +74,10 @@ impl SettingsWorkspaceSurface {
         let remote = if access == Access::Ready {
             self.other_computer_list(t, ComputerList::Sidebar, cx)
         } else {
-            access_panel(t).child(MutedRow::new(tr(if access == Access::Checking {
-                "common.status.loading"
-            } else {
-                "hosts.settings.signInList"
+            access_panel(t).child(MutedRow::new(tr(match access {
+                Access::Checking => "common.status.loading",
+                Access::Revoked => "hosts.settings.verifyHint",
+                _ => "hosts.settings.signInList",
             })))
         };
         SettingsSection::new(tr(Page::OtherComputers.title()))
@@ -156,14 +159,12 @@ impl SettingsWorkspaceSurface {
         );
         if matches!(access, Access::SignedOut | Access::Revoked) {
             device = device.child(
-                Button::new("computers-sign-in")
-                    .debug_selector(|| "sharing-sign-in".into())
+                Button::new("computer-access-account")
+                    .debug_selector(|| "computer-access-account".into())
                     .variant(ButtonVariant::OutlinePrimary)
-                    .label(tr("settings.account.signInWithBrowser"))
+                    .label(tr("settings.sidebar.account"))
                     .disabled(self.cloud.is_none())
-                    .on_click(|_, _, cx| {
-                        crate::features::cloud::account::sign_in_or_reopen(cx);
-                    }),
+                    .on_click(cx.listener(|s, _, _, cx| s.select_page(Page::Account, cx))),
             );
         }
         if can_pause {
@@ -200,7 +201,7 @@ impl SettingsWorkspaceSurface {
         let reason = match access {
             Access::Checking => Some("common.status.loading"),
             Access::SignedOut => Some("hosts.settings.signInLocal"),
-            Access::Revoked => Some("hosts.settings.sessionEnded"),
+            Access::Revoked => Some("hosts.settings.accessRevoked"),
             Access::Ready if restart => Some("hosts.settings.restart"),
             Access::Ready if reconnect => Some("hosts.settings.reconnectHint"),
             Access::Ready if outdated => Some("hosts.sharing.outdated"),
@@ -424,7 +425,20 @@ impl SettingsWorkspaceSurface {
             return None;
         }
         let panel = if hosts::read(cx).is_some_and(|c| c.reauth) {
-            access_panel(t).child(SettingsNote::new(tr("hosts.settings.sessionEnded")))
+            access_panel(t).child(
+                h_flex()
+                    .w_full()
+                    .justify_between()
+                    .child(SettingsNote::new(tr("hosts.settings.sessionEnded")))
+                    .child(
+                        Button::new("account-verify-access")
+                            .debug_selector(|| "account-verify-access".into())
+                            .label(tr("hosts.settings.verify"))
+                            .on_click(
+                                cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::RequestSignIn)),
+                            ),
+                    ),
+            )
         } else {
             self.other_computer_list(t, ComputerList::Security, cx)
                 .child(SettingsNote::new(tr("hosts.settings.securityHint")))

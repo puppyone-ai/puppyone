@@ -284,6 +284,13 @@ impl HostService {
             methods: Mutex::new(None),
         })
     }
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn disable_fixture_home(&mut self) {
+        // A test binary can link this crate without cfg(test). Never offer
+        // the developer's real home as an implicit grant to a fixture.
+        self.personal_home = None;
+    }
+
     /// Attaches a host-side Channel 1 [`super::agent_session::Channel1Handler`]
     /// supplied by the composition root (e.g. `po-agent`'s `AgentHostHandle`).
     pub fn set_channel1(&self, executor: Arc<dyn super::agent_session::Channel1Handler>) {

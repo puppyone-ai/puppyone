@@ -66,9 +66,13 @@ impl CloudMachines {
     /// Reads the spaces for the signed-in account once per authority while
     /// `enabled` and `visible`; `retry` reads again.
     pub fn ensure(&mut self, enabled: bool, visible: bool, retry: bool, cx: &mut Context<Self>) {
+        if enabled && crate::features::cloud::account::signing_in(cx) {
+            return;
+        }
         let account = crate::features::cloud::account::broker_and_binding(cx);
         let signed_out = crate::features::cloud::account::status(cx)
             == Some(crate::cloud::auth::Status::SignedOut);
+        let expected = account.as_ref().map(|(_, binding)| binding.clone());
         let step = self
             .core
             .ensure_for_binding(enabled, visible, retry, signed_out, account);
@@ -77,7 +81,10 @@ impl CloudMachines {
             cx.spawn(async move |this, cx| {
                 let done = task.await;
                 let _ = this.update(cx, |s, cx| {
-                    if s.core.finish(done) {
+                    if expected.as_ref().is_some_and(|binding| {
+                        crate::features::cloud::account::binding_is_current(cx, binding)
+                    }) && s.core.finish(done)
+                    {
                         cx.notify();
                     }
                 });

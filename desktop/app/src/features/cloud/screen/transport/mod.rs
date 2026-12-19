@@ -15,8 +15,6 @@ pub(super) use crate::workspace::cloud::screen::{
 use super::video::videotoolbox::{HardwarePixelBuffer, VideoToolboxDecoder};
 use std::sync::{Arc, Mutex};
 
-pub(super) mod this_display;
-
 /// Decoded frame payload handed from any background transport to GPUI.
 #[derive(Clone)]
 pub(super) enum FramePayload {

@@ -1,13 +1,14 @@
 //! `ui/agent-tool-group-presentation.ts`: groups adjacent tools only at the
 //! Renderer boundary. The durable event ledger, provider ordering, and
 //! individual tool identities remain untouched.
+use super::activity::agent_activity_views::agent_tool_glyph_active;
 use super::activity::agent_tool_steps::{
     AgentToolStepKind, agent_tool_step_kind, agent_work_summary, is_active_tool_status,
     is_exploration_step,
 };
 use super::transcript::transcript_rows::TimelineRow;
 use crate::agent::contract::activity_semantics::is_tool_activity;
-use crate::agent::contract::dto::Part;
+use crate::agent::contract::dto::{AgentProjection, Part};
 use crate::features::chat_session::domain::activity_presentation::is_context_compaction_activity;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -25,11 +26,51 @@ pub const AGENT_TOOL_GROUP_LIMIT: usize = 64;
 /// A group's identity and disclosure never depend on which tool finished last.
 /// Prefer actual execution to pending work and break ties in transcript order.
 pub(super) fn live_preview(parts: &[Arc<Part>]) -> Option<&Part> {
-    parts
+    preferred_step(parts.iter().map(Arc::as_ref))
+}
+
+fn preferred_step<'a>(parts: impl DoubleEndedIterator<Item = &'a Part>) -> Option<&'a Part> {
+    let mut pending = None;
+    for part in parts.rev() {
+        if agent_tool_glyph_active(&part.status) {
+            return Some(part);
+        }
+        if pending.is_none() && is_active_tool_status(&part.status) {
+            pending = Some(part);
+        }
+    }
+    pending
+}
+
+/// Derive motion once per input, in the same order as the collapsed preview.
+/// Pending tools can be previewed, but they are not executing yet.
+pub(super) fn focused_tool(
+    projection: &AgentProjection,
+    rows: &[AgentTranscriptRow],
+    parts: &HashMap<String, Arc<Part>>,
+) -> Option<String> {
+    let turn = projection.running_turn()?;
+    if projection.connection_status.is_some()
+        || projection
+            .approvals
+            .iter()
+            .any(|r| r.turn_id.is_empty() || r.turn_id == turn)
+        || projection
+            .questions
+            .iter()
+            .any(|r| r.turn_id.is_empty() || r.turn_id == turn)
+        || projection.presentation.as_ref().is_some_and(|p| p.stopping)
+    {
+        return None;
+    }
+    let candidates = rows
         .iter()
-        .filter(|part| is_active_tool_status(&part.status))
-        .max_by_key(|part| part.status != "pending")
-        .map(Arc::as_ref)
+        .filter(|row| row.tool_group && row.row.turn_id.as_deref() == Some(turn))
+        .flat_map(|row| row.part_ids.iter())
+        .filter_map(|id| parts.get(id).map(Arc::as_ref));
+    preferred_step(candidates)
+        .filter(|part| agent_tool_glyph_active(&part.status))
+        .map(|part| part.id.clone())
 }
 
 /// The outer disclosure already represents this bucket. Don't introduce a

@@ -47,6 +47,12 @@ pub fn storage(api: &str, account: &str, device: &str, folder: &str) -> Result<S
 pub enum Availability {
     Online,
     Offline,
+    Network,
+    Busy,
+    Identity,
+    Session,
+    Registration,
+    Protocol,
     Revoked,
     Denied,
     /// This computer itself was removed from the account; sign in again.
@@ -56,20 +62,46 @@ impl Availability {
     pub fn of(error: &HostError) -> Self {
         match (error.code.as_str(), error.status) {
             ("computer_removed", _) => Self::Removed,
+            ("device_offline", _) => Self::Offline,
+            ("device_busy", _) => Self::Busy,
+            ("caller_identity", _) => Self::Identity,
+            ("caller_session", _) => Self::Session,
+            ("caller_protocol", _) => Self::Protocol,
+            ("caller_registration", _) => Self::Registration,
             (
-                "device_offline"
-                | "device_disconnected"
+                "device_disconnected"
                 | "device_timeout"
-                | "device_busy"
-                | "network_unavailable",
+                | "network_unavailable"
+                | "caller_network"
+                | "tunnel_unavailable",
                 _,
             )
-            | (_, 0 | 502 | 503 | 504) => Self::Offline,
+            | (_, 0 | 502..=504) => Self::Network,
             ("folder_unavailable", 403 | 404) => Self::Revoked,
             (_, 401 | 403) => Self::Denied,
             _ => Self::Online,
         }
     }
+    pub fn retryable(self) -> bool {
+        matches!(
+            self,
+            Self::Network | Self::Busy | Self::Offline | Self::Registration
+        )
+    }
+    /// Messages common to files, Agent sessions, and screen signaling.
+    pub fn access_key(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Network => "hosts.access.network",
+            Self::Busy => "hosts.access.busy",
+            Self::Identity => "hosts.access.identity",
+            Self::Session => "hosts.access.session",
+            Self::Registration => "hosts.access.registration",
+            Self::Protocol => "hosts.access.protocol",
+            Self::Removed => "hosts.computerRemoved",
+            Self::Offline | Self::Online | Self::Revoked | Self::Denied => return None,
+        })
+    }
+
     pub fn message(self, host: &str) -> String {
         use crate::localization::{t, tf};
         match self {
@@ -77,7 +109,7 @@ impl Availability {
             Self::Offline => tf("hosts.folder.offline", &[("host", host.into())]),
             Self::Revoked => t("hosts.folder.revoked").into(),
             Self::Denied => t("hosts.folder.denied").into(),
-            Self::Removed => t("hosts.computerRemoved").into(),
+            _ => t(self.access_key().unwrap_or("hosts.access.network")).into(),
         }
     }
 }
@@ -227,12 +259,6 @@ impl FileVersion {
 
 impl DeviceFolder {
     fn error(&self, error: HostError) -> Error {
-        match error.code.as_str() {
-            "caller_identity" => return Error::new(ErrorKind::PermissionDenied, "Could not verify this device's local identity. Unlock it and retry."),
-            "caller_session" => return Error::new(ErrorKind::PermissionDenied, "This device's sign-in is no longer valid. Sign in again."),
-            "caller_registration" => return Error::new(ErrorKind::Io, "This device could not register for computer access. Check the connection and retry."),
-            _ => {}
-        }
         if error.outcome_unknown {
             return Error::new(
                 ErrorKind::OutcomeUnknown,
@@ -242,9 +268,10 @@ impl DeviceFolder {
         let availability = Availability::of(&error);
         if availability != Availability::Online {
             *self.availability.lock().unwrap() = availability;
-            let kind = match availability {
-                Availability::Offline => ErrorKind::Io,
-                _ => ErrorKind::PermissionDenied,
+            let kind = if availability.retryable() || availability == Availability::Protocol {
+                ErrorKind::Io
+            } else {
+                ErrorKind::PermissionDenied
             };
             return Error::new(kind, availability.message(&self.opened.host));
         }
@@ -355,11 +382,15 @@ impl DeviceFolder {
                             *availability.lock().unwrap() = Availability::Online;
                             deliver(changed(&paths, reset))
                         }
-                        FolderEvent::Offline(_) => {
-                            *availability.lock().unwrap() = Availability::Offline;
+                        FolderEvent::Offline(code) => {
+                            let mut kind = Availability::of(&HostError::new(&code));
+                            if kind == Availability::Online {
+                                kind = Availability::Network;
+                            }
+                            *availability.lock().unwrap() = kind;
                             deliver(WatchEvent::Failed(Error::new(
                                 ErrorKind::Io,
-                                Availability::Offline.message(&host),
+                                kind.message(&host),
                             )))
                         }
                         FolderEvent::Unavailable(error) => {

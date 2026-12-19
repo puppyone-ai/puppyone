@@ -201,7 +201,7 @@ fn this_computer_and_the_others_read_as_the_host_and_the_catalog_say() {
     assert!(f.said("Paused") && f.said("Resume"));
     f.cx.update(|_, cx| hosts::global(cx).update(cx, |c, _| c.reauth = true));
     f.draw();
-    assert!(f.cx.debug_bounds("sharing-sign-in").is_some());
+    assert!(f.cx.debug_bounds("computer-access-account").is_some());
     assert!(f.cx.debug_bounds("sharing-pause").is_none());
     assert!(f.cx.debug_bounds("sharing-add-folder").is_none());
     assert!(f.cx.debug_bounds("computer-this-computer").is_some());
@@ -242,7 +242,7 @@ fn expired_cloud_login_does_not_hide_local_stop_controls_or_expose_paths() {
     }));
     assert!(f.cx.debug_bounds("sharing-pause").is_some());
     assert!(f.said("Pause") && f.said("Other computers"));
-    assert!(f.cx.debug_bounds("sharing-sign-in").is_some());
+    assert!(f.cx.debug_bounds("computer-access-account").is_some());
     assert!(f.cx.debug_bounds("sharing-add-folder").is_none());
     assert!(!f.said("Private path"));
     assert!(f.said("Your screen is being shared"));
@@ -262,7 +262,8 @@ fn removed_computer_explains_recovery_and_keeps_both_permissions_visible() {
         ..Default::default()
     }));
     let local = f.cx.debug_bounds("computer-this-computer").unwrap();
-    let sign_in = f.cx.debug_bounds("sharing-sign-in").unwrap();
+    let sign_in = f.cx.debug_bounds("computer-access-account").unwrap();
+    assert!(f.cx.debug_bounds("sharing-sign-in").is_none());
     let view =
         f.cx.debug_bounds("switch:Allow screen viewing:off")
             .unwrap();
@@ -272,7 +273,8 @@ fn removed_computer_explains_recovery_and_keeps_both_permissions_visible() {
     assert!(local.contains(&sign_in.center()));
     assert!(view.origin.y > local.origin.y && control.origin.y > view.origin.y);
     assert!(f.said("Access to this computer was revoked"));
-    assert!(f.said("Sign in again, then reconnect it."));
+    assert!(f.said("Verify your account"));
+    assert!(!f.said("Sign in with browser"));
     assert!(f.cx.debug_bounds("sharing-add-folder").is_none());
     assert!(f.cx.debug_bounds("sharing-reconnect").is_none());
 }

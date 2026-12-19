@@ -191,9 +191,15 @@ impl CloudMachinesCore {
         serde_json::json!([binding.environment.api(), binding.user]).to_string()
     }
 
-    /// `[api, user, epoch]`: one sign-in authority.
+    /// `[api, user, instance, epoch]`: one sign-in authority.
     pub fn authority_key(binding: &Binding) -> String {
-        serde_json::json!([binding.environment.api(), binding.user, binding.epoch]).to_string()
+        serde_json::json!([
+            binding.environment.api(),
+            binding.user,
+            binding.instance,
+            binding.epoch
+        ])
+        .to_string()
     }
 
     /// Convenience wrapper over [`Self::ensure`] for a `(Broker, Binding)` pair.

@@ -183,7 +183,7 @@ fn caller_setup_failure_does_not_revoke_a_folder_or_retry_the_read() {
     let cloud = Arc::new(RefusingCaller(AtomicUsize::new(0)));
     let hosts = Hosts::new(cloud.clone());
     let error = runtime().block_on(hosts.request(FOLDER, &Request::List { path: String::new() })).unwrap_err();
-    assert_eq!(error.code, "caller_registration");
+    assert_eq!(error.code, "caller_network");
     assert_eq!(cloud.0.load(Ordering::SeqCst), 1);
     assert_eq!(caller_failure(AuthError::Http(403)).code, "caller_registration");
     assert_eq!(caller_failure(AuthError::SecureStorage).code, "caller_identity");
@@ -370,4 +370,30 @@ fn only_one_explicit_home_is_preferred_and_never_replaces_a_remembered_path() {
             .entry_project(None)
             .is_none()
     );
+}
+
+#[test]
+fn only_confirmed_offline_reports_the_other_computer_as_offline() {
+    use super::super::device::Availability as State;
+    for (source, expected) in [
+        (AuthError::Http(422), State::Protocol),
+        (AuthError::Http(403), State::Registration),
+        (AuthError::Expired, State::Session),
+        (AuthError::SecureStorage, State::Identity),
+        (AuthError::Unavailable, State::Network),
+    ] {
+        let error = caller_failure(source);
+        assert_eq!(State::of(&error), expected);
+        // Reconnection events previously collapsed every failure to offline.
+        assert_eq!(State::of(&HostError::new(&error.code)), expected);
+    }
+    for (code, expected) in [
+        ("device_disconnected", State::Network),
+        ("device_timeout", State::Network),
+        ("device_busy", State::Busy),
+        ("device_offline", State::Offline),
+        ("folder_unavailable", State::Revoked),
+    ] {
+        assert_eq!(State::of(&HostError::new(code)), expected);
+    }
 }

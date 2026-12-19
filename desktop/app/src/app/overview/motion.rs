@@ -40,7 +40,7 @@ impl Scene<'_> {
         let overview = &mut self.agent.overview;
         let flight = overview.flight.as_mut()?;
         let machine = &flight.computer.machine;
-        let now = Instant::now();
+        let now = cx.background_executor().now();
         let first = flight.started.is_none();
         let elapsed = now.saturating_duration_since(*flight.started.get_or_insert(now));
         let progress =
@@ -69,7 +69,6 @@ impl Scene<'_> {
             window,
             cx,
         );
-        // Every machine, This Mac included, lands in the same monitor.
         let target = self.cloud.read(cx).screen.read(cx).drawer_display(stage);
         let tile = tile.unwrap_or(target);
         let returning = flight.returning;
