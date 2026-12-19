@@ -185,12 +185,6 @@ struct ChatView: View {
 
     @ToolbarContentBuilder
     private func toolbar(_ ch: ChatModel, _ c: Computer) -> some ToolbarContent {
-        // The computer the chat is on, beside the stack's own back button (which keeps the system swipe-back).
-        ToolbarItem(placement: .topBarLeading) {
-            Button { store.navigator.path.removeLast() } label: { ComputerMark(c, size: 22) }
-                .accessibilityLabel("Back to \(c.name)")
-                .accessibilityIdentifier("chat-back")
-        }
         // Who you're talking to and about what. Tap to change the Agent or its model.
         ToolbarItem(placement: .principal) {
             Button { sheet = .agent } label: {
