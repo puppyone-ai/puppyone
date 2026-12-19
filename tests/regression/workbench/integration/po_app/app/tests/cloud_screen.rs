@@ -1158,6 +1158,11 @@ fn check_agent_screen(cx: &mut TestAppContext, custom: bool) {
         let live = cx.debug_bounds("cloud-screen-live").unwrap();
         let controls = cx.debug_bounds("cloud-screen-toolbar").unwrap();
         assert_eq!(cx.debug_bounds("cloud-screen-stage").unwrap(), viewport);
+        let bezel = cx.debug_bounds("cloud-screen-bezel").unwrap();
+        assert_eq!(
+            bezel.size.width, viewport.size.width,
+            "Home already pads the stage"
+        );
         assert_centered_ade_monitor(cx);
         assert!(cx.debug_bounds("ade-overview-ribbon").unwrap().bottom() <= viewport.top());
         assert!(cx.debug_bounds("ade-overview-mini-project-a").is_none());
@@ -1711,22 +1716,24 @@ fn ade_screen_centers_with_its_toolbar_and_only_resizes_on_explicit_preset(
     let stage = cx.debug_bounds("cloud-screen-stage").unwrap();
     let bezel = cx
         .debug_bounds("cloud-screen-bezel")
-        .expect("flush pure-black bezel band wraps the live screen");
+        .expect("rounded black bezel wraps the live screen");
     let live = cx.debug_bounds("cloud-screen-live").unwrap();
     let toolbar = cx
         .debug_bounds("cloud-screen-toolbar")
         .expect("restrained screen toolbar sits directly below the bezel");
     assert!(
-        (f32::from(bezel.origin.x - stage.origin.x)).abs() <= 1.
-            && (f32::from(bezel.size.width - stage.size.width)).abs() <= 1.,
-        "black padding band must span the sidebar: bezel={bezel:?} stage={stage:?}"
+        (f32::from(bezel.left() - stage.left()) - 16.).abs() <= 1.
+            && (f32::from(stage.right() - bezel.right()) - 16.).abs() <= 1.
+            && bezel.top() >= stage.top() + px(15.)
+            && toolbar.bottom() <= stage.bottom() - px(15.),
+        "rounded monitor and controls need outer padding: bezel={bezel:?} stage={stage:?}"
     );
     assert!(
         (f32::from(live.origin.x - bezel.origin.x) - 12.).abs() <= 1.
             && (f32::from(live.origin.y - bezel.origin.y) - 12.).abs() <= 1.
             && (f32::from(bezel.bottom_right().x - live.bottom_right().x) - 12.).abs() <= 1.
             && (f32::from(bezel.bottom_right().y - live.bottom_right().y) - 12.).abs() <= 1.,
-        "sidebar-to-screen padding must be 12px pure black on all sides: bezel={bezel:?} live={live:?}"
+        "the inner bezel must remain 12px on all sides: bezel={bezel:?} live={live:?}"
     );
     assert!(
         f32::from(toolbar.origin.y) >= f32::from(bezel.bottom()) + 4.

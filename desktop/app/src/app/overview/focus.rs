@@ -34,7 +34,8 @@ impl Scene<'_> {
         } else {
             0.
         };
-        let available = (panel.w - inset - 2. * spacing.dialog).max(1.);
+        let padding = CloudScreen::monitor_padding();
+        let available = (panel.w - inset - 2. * padding).max(1.);
         let others = computers.len() - 1;
         let header = h_flex()
             .h(px(theme::HEADER))
@@ -127,7 +128,7 @@ impl Scene<'_> {
         // A change of transport must not move the strip. The stage always has
         // room for the same hardware controls that the workspace uses.
         let controls_h = CloudScreen::monitor_controls_height();
-        let height = (panel.h - theme::HEADER - rail_h - 2. * spacing.content - controls_h).max(1.);
+        let height = (panel.h - theme::HEADER - rail_h - 2. * padding - controls_h).max(1.);
         let width = available.min(height * ASPECT);
         let picture = if mounted {
             monitor.clone().into_any_element()
@@ -247,7 +248,7 @@ impl Scene<'_> {
             .h(px(height))
             .flex_none()
             .w_full()
-            .px(px(spacing.dialog))
+            .px(px(CloudScreen::monitor_padding()))
             .py(px(spacing.inline))
             .items_center()
             .when(w * count as f32 + gaps <= available, |d| d.justify_center())
