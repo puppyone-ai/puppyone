@@ -7634,6 +7634,7 @@ fn native_pane_header_preserves_drag_context_split_and_close(cx: &mut TestAppCon
     };
     let key = keys_for(cx, tab);
     assert!(cx.debug_bounds("native-chat-card").is_some());
+    assert!(cx.debug_bounds(key("location")).is_some());
     let bar = cx.debug_bounds(key("bar")).unwrap();
     let grip = cx.debug_bounds(key("grip")).unwrap();
     assert_eq!(bar.size.height, px(52.));
@@ -7664,6 +7665,7 @@ fn native_pane_header_preserves_drag_context_split_and_close(cx: &mut TestAppCon
     let key = keys_for(cx, tab);
     assert!(cx.debug_bounds("native-caption").is_none());
     assert!(cx.debug_bounds("native-chat-card").is_none());
+    assert!(cx.debug_bounds(key("location")).is_none());
     assert!(
         cx.debug_bounds(key("grip")).unwrap().left() < cx.debug_bounds(key("name")).unwrap().left()
     );
