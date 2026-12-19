@@ -240,7 +240,7 @@ impl Shell {
             editor_body,
             self.frame.layout.auxiliary,
             headerless,
-            right_sidebar::INSPECTOR_HEADER_HEIGHT,
+            right_sidebar::inspector_header_height(),
             window,
             cx,
         )

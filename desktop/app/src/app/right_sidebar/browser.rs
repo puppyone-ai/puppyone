@@ -8,7 +8,7 @@ use crate::{
     file_bench::viewers::web::{WebFallbackAction, WebFrame},
     localization::t as tr,
     platform::webview::Content,
-    theme::{self, metric},
+    theme,
     ui::{
         appearance::ActiveAppearance,
         components::{Icon, tooltip},
@@ -88,9 +88,11 @@ impl BrowserPane {
 
 impl Render for BrowserPane {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let drawer_metrics = visuals::drawer();
         let t = cx.palette();
-        let hover_bg = theme::alpha(t.hover, 0.9);
-        let back_fg = theme::mix(t.text, t.muted, 0.45);
+        let colors = t.drawer_colors();
+        let hover_bg = colors.browser_hover;
+        let back_fg = colors.browser_back;
         let url_str = self.url.clone().unwrap_or_default();
         let display = Self::display_url(&url_str);
         let external_url = url_str.clone();
@@ -98,17 +100,21 @@ impl Render for BrowserPane {
             div()
                 .id(id)
                 .debug_selector(move || id.into())
-                .size(px(26.))
+                .size(px(drawer_metrics.controls.button))
                 .flex()
                 .flex_none()
                 .items_center()
                 .justify_center()
-                .rounded(px(metric::SIDEBAR_ROW_RADIUS))
+                .rounded(px(visuals::corners().button))
                 .text_color(t.muted)
                 .cursor(theme::navigation_cursor())
                 .hover(move |s| s.bg(hover_bg).text_color(t.text))
                 .when_some(tip, |d, tip| d.tooltip(tooltip(tip)))
-                .child(Icon::new(icon).with_size(px(14.)).stroke(1.8))
+                .child(
+                    Icon::new(icon)
+                        .with_size(px(drawer_metrics.controls.small_icon))
+                        .stroke(drawer_metrics.lines.emphasis),
+                )
         };
 
         use po_ui_templates::surface::{Region, Slot};
@@ -119,16 +125,20 @@ impl Render for BrowserPane {
                     .id("context-browser-back")
                     .debug_selector(|| "context-browser-back".into())
                     .flex_shrink_0()
-                    .h(px(26.))
+                    .h(px(drawer_metrics.controls.button))
                     .px(px(visuals::spacing().inline))
                     .gap(px(visuals::spacing().tight))
                     .items_center()
-                    .rounded(px(metric::SIDEBAR_ROW_RADIUS))
+                    .rounded(px(visuals::corners().button))
                     .text_color(back_fg)
                     .cursor(theme::navigation_cursor())
                     .hover(move |s| s.bg(hover_bg).text_color(t.text))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(BrowserPaneEvent::Close)))
-                    .child(Icon::new("arrow-left").with_size(px(13.)).stroke(1.9))
+                    .child(
+                        Icon::new("arrow-left")
+                            .with_size(px(drawer_metrics.controls.secondary_icon))
+                            .stroke(drawer_metrics.lines.back),
+                    )
                     .child(
                         div()
                             .text_size(px(theme::ty().left.meta))
@@ -145,7 +155,7 @@ impl Render for BrowserPane {
                     .debug_selector(|| "context-browser-url".into())
                     .flex_1()
                     .min_w_0()
-                    .h(px(26.))
+                    .h(px(drawer_metrics.controls.button))
                     .px(px(visuals::spacing().normal))
                     .gap(px(visuals::spacing().inline))
                     .items_center()
@@ -154,8 +164,8 @@ impl Render for BrowserPane {
                     .tooltip(tooltip(url_str.clone()))
                     .child(
                         Icon::new("globe-2")
-                            .with_size(px(12.5))
-                            .stroke(1.8)
+                            .with_size(px(drawer_metrics.controls.browser_link))
+                            .stroke(drawer_metrics.lines.emphasis)
                             .color(t.subtle),
                     )
                     .child(
@@ -210,7 +220,7 @@ impl Render for BrowserPane {
             .id("context-browser-bar")
             .debug_selector(|| "context-browser-bar".into())
             .w_full()
-            .h(px(40.))
+            .h(px(drawer_metrics.controls.browser_bar))
             .flex_shrink_0()
             .px(px(visuals::spacing().normal))
             .gap(px(visuals::spacing().inline))

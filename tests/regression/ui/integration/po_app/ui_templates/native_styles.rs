@@ -727,3 +727,65 @@ fn custom_reading_scales_validate_both_modes_before_replacing_a_style() {
         );
     }
 }
+
+#[gpui::test]
+fn drawer_style_projects_navigation_and_rejects_invalid_sizes(cx: &mut gpui::TestAppContext) {
+    use crate::{theme, typography::Scale, ui::appearance::Appearance};
+    use po_theme::visuals::Visuals;
+    let mut catalog = Catalog::default();
+    let mut style = Style::new("custom-drawer", |_| Ok(()));
+    style.visuals = Some(|dark| {
+        let mut v = Visuals::for_mode(dark);
+        v.drawer.controls.header = 48.;
+        v.drawer.files.toolbar = 42.;
+        v.drawer.tints.tab_selected = if dark { 0.23 } else { 0.71 };
+        v.drawer.tints.hover = 0.41;
+        v
+    });
+    install(&mut catalog, &style, &Default::default()).unwrap();
+    cx.update(|cx| {
+        for dark in [false, true] {
+            let v = catalog.bundles["custom-drawer"]
+                .appearance(dark)
+                .visuals
+                .clone();
+            let active = Appearance::new(dark, theme::DEFAULT_PACK, Scale::Medium, false)
+                .with_agent_stage(true)
+                .with_visuals(v);
+            let t = active.palette;
+            active.apply(None, cx);
+            let colors = t.drawer_colors();
+            assert_eq!(
+                colors.selected,
+                theme::alpha(t.hover, if dark { 0.23 } else { 0.71 })
+            );
+            assert_eq!(colors.hover, theme::alpha(t.hover, 0.41));
+            assert_eq!(theme::visuals::drawer().controls.header, 48.);
+            assert_eq!(theme::visuals::drawer().files.toolbar, 42.);
+            let files = t.with_agent_stage(false);
+            assert_eq!(files.drawer_colors().selected, files.selected);
+        }
+        Appearance::default().apply(None, cx);
+    });
+    let before = catalog.clone();
+    style.visuals = Some(|dark| {
+        let mut v = Visuals::for_mode(dark);
+        if dark {
+            v.drawer.controls.button = v.drawer.files.toolbar + 1.;
+        }
+        v
+    });
+    assert!(
+        install(&mut catalog, &style, &Default::default())
+            .unwrap_err()
+            .contains("drawer")
+    );
+    assert!(catalog == before);
+    let mut v = Visuals::for_mode(true);
+    v.drawer.tints.tab_selected = f32::NAN;
+    assert!(
+        v.validate()
+            .unwrap_err()
+            .contains("DrawerTints.tab_selected")
+    );
+}

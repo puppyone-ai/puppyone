@@ -328,7 +328,7 @@ pub(super) fn render_ade_shell(
             let drawer_body = chrome::seam::end_drawer_body(
                 frame.layout.auxiliary,
                 frame.headerless,
-                right_sidebar::INSPECTOR_HEADER_HEIGHT,
+                right_sidebar::inspector_header_height(),
                 window,
                 cx,
             );

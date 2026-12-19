@@ -32,9 +32,10 @@ use gpui::{prelude::*, *};
 use gpui_kit::base::v_flex;
 use std::path::PathBuf;
 
-/// Height of the right Context Drawer's Row 1 header, matching `theme::HEADER`
-/// so it aligns flush with the window's top bar in headerless mode.
-pub(in crate::app) const INSPECTOR_HEADER_HEIGHT: f32 = theme::HEADER;
+/// One height for painting, pane allocation, monitor motion and hit testing.
+pub(in crate::app) fn inspector_header_height() -> f32 {
+    visuals::drawer().controls.header
+}
 
 /// User actions emitted by the ADE View Context Drawer.
 pub(super) enum ContextDrawerEvent {

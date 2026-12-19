@@ -2,6 +2,8 @@
 // A sparse style starts from Visuals::for_mode(dark) and sets just its changes.
 use po_ui_templates::visuals::*;
 
+#[path = "drawer.rs"]
+mod drawer;
 #[path = "typography.rs"]
 pub mod typography;
 
@@ -9,6 +11,7 @@ pub fn visuals(dark: bool) -> Visuals {
     Visuals {
         typography: typography::AGENT,
         conversation: Some(*typography::CONVERSATION),
+        drawer: drawer::drawer(dark),
         spacing: Spacing {
             hairline: 0.5,
             stroke: 1.,

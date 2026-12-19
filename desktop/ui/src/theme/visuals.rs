@@ -101,6 +101,10 @@ pub fn indicators() -> Indicators {
     ACTIVE.with_borrow(|v| v.indicators)
 }
 
+pub fn drawer() -> DrawerVisuals {
+    ACTIVE.with_borrow(|v| v.drawer)
+}
+#[inline]
 pub fn components() -> ComponentStyles {
     ACTIVE.with_borrow(|v| v.components)
 }

@@ -236,6 +236,7 @@ pub struct Visuals {
     pub attachments: Attachments,
     pub marks: MachineMarks,
     pub sidebar: Sidebar,
+    pub drawer: DrawerVisuals,
     pub bench: Bench,
     pub files: Files,
     pub screen: Screen,
@@ -273,6 +274,7 @@ impl Visuals {
             return Err("Invalid attachment card or remove button geometry in visuals.rs".into());
         }
         self.tints.validate()?;
+        self.drawer.validate()?;
         self.sidebar.validate()?;
         if self.sidebar.overview_min_width < 1.
             || self.sidebar.overview_max_width < self.sidebar.overview_min_width
@@ -515,6 +517,9 @@ pub enum Location {
     Pane,
     DrawerButton,
 }
+
+mod drawer;
+pub use drawer::*;
 
 mod components;
 pub use components::*;

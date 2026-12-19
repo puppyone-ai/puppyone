@@ -190,7 +190,7 @@ impl Scene<'_> {
         let stage = chrome::seam::end_drawer_body(
             frame.layout.auxiliary,
             frame.headerless,
-            super::super::right_sidebar::INSPECTOR_HEADER_HEIGHT,
+            super::super::right_sidebar::inspector_header_height(),
             window,
             cx,
         );
