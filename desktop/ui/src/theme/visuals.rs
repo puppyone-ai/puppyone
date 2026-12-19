@@ -26,6 +26,10 @@ pub(super) fn typography() -> &'static [Metrics; 3] {
     ACTIVE.with_borrow(|v| v.typography)
 }
 #[inline]
+pub fn conversation() -> Option<ConversationType> {
+    ACTIVE.with_borrow(|v| v.conversation.map(|tiers| tiers[super::scale().index()]))
+}
+#[inline]
 pub fn spacing() -> Spacing {
     ACTIVE.with_borrow(|v| v.spacing)
 }

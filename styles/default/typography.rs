@@ -1,5 +1,5 @@
 // Small, medium and large. The Agent table inherits all other roles.
-use super::{EditorType, HeaderType, Metrics, RightType, SidebarType, UiType};
+use super::{ConversationType, EditorType, HeaderType, Metrics, RightType, SidebarType, UiType};
 
 const SMALL: Metrics = Metrics {
     control_size: 30.,
@@ -158,10 +158,8 @@ const LARGE: Metrics = Metrics {
     },
 };
 
-/// The ADE View (`WorkspaceView::Agent`) sets its sidebar and conversation,
-/// which share the left role, a step under the product's table, as Codex's
-/// sidebar does: 13px text and 12px meta at Medium instead of 14 and 12.
-/// Every other role keeps the preset.
+/// Compact ADE controls, table cells and the shared base for sparse styles.
+/// Default's reading roles are selected separately below.
 const SMALL_AGENT: Metrics = Metrics {
     left: SidebarType {
         content: 12.,
@@ -189,3 +187,17 @@ const LARGE_AGENT: Metrics = Metrics {
 
 pub const PRODUCT: &[Metrics; 3] = &[SMALL, MEDIUM, LARGE];
 pub const AGENT: &[Metrics; 3] = &[SMALL_AGENT, MEDIUM_AGENT, LARGE_AGENT];
+
+const fn conversation(m: Metrics) -> ConversationType {
+    ConversationType {
+        content: m.ui.body,
+        weight: 430.,
+        unread: m.left.content,
+    }
+}
+
+pub const CONVERSATION: &[ConversationType; 3] = &[
+    conversation(SMALL_AGENT),
+    conversation(MEDIUM_AGENT),
+    conversation(LARGE_AGENT),
+];

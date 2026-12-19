@@ -389,6 +389,10 @@ impl AgentBench {
                     .min_w_0()
                     .truncate()
                     .text_size(px(theme::ty().left.content))
+                    .when_some(visuals::conversation().filter(|_| !is_terminal), |d, ty| {
+                        d.text_size(px(ty.content))
+                            .font_weight(FontWeight(ty.weight))
+                    })
                     .text_color(header_color)
                     .child(name_text.clone());
                 let location = location.map(|place| {

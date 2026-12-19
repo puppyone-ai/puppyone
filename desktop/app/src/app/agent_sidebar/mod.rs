@@ -1138,7 +1138,8 @@ impl AgentSidebar {
                         button
                             .pl(px(visuals::spacing().normal))
                             .gap(px(visuals::spacing().normal))
-                            .text_size(px(theme::ty().left.content - 0.5))
+                            .text_size(px(visuals::conversation()
+                                .map_or_else(|| theme::ty().left.content - 0.5, |ty| ty.content)))
                             .text_color(t.sidebar_text)
                     })
                     .leading(avatar)

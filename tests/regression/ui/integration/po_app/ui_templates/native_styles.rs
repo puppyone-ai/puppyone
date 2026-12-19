@@ -225,6 +225,57 @@ fn sparse_and_shipped_styles_have_one_default_for_cards_launcher_and_grid() {
     }
 }
 
+#[gpui::test]
+fn default_reading_type_is_local_to_agent_and_keeps_compact_controls(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::features::{settings::WorkspaceView, ui_templates};
+    use crate::{theme, typography::Scale, ui::appearance::Appearance};
+    cx.update(|cx| {
+        let store = ui_templates::global(cx);
+        store.update(cx, |s, _| s.catalog = catalog().unwrap());
+        let mut prefs = ui_templates::Preferences::default();
+        for dark in [false, true] {
+            for id in [None, Some("default"), Some("official")] {
+                prefs.experimental.workbench_template = id.map(str::to_owned);
+                let v = ui_templates::selected_visuals(&prefs, dark, cx);
+                for (scale, body, compact) in [
+                    (Scale::Small, 13., 12.),
+                    (Scale::Medium, 14., 13.),
+                    (Scale::Large, 16., 15.),
+                ] {
+                    Appearance::new(dark, theme::DEFAULT_PACK, scale, false)
+                        .with_visuals(v.clone())
+                        .with_agent_stage(true)
+                        .apply(None, cx);
+                    assert_eq!(theme::conversation_size(), body);
+                    assert_eq!(theme::conversation_weight(), gpui::FontWeight(430.));
+                    assert_eq!(theme::visuals::conversation().unwrap().unread, compact);
+                    assert_eq!(theme::ty().left.content, compact, "composer and table");
+                }
+            }
+            for id in definitions().iter().map(|s| s.id).chain(["custom"]) {
+                if id != "default" {
+                    prefs.experimental.workbench_template = Some(id.to_owned());
+                    let v = ui_templates::selected_visuals(&prefs, dark, cx);
+                    assert!(v.conversation.is_none(), "{id}");
+                    Appearance::new(dark, theme::DEFAULT_PACK, Scale::Medium, false)
+                        .with_visuals(v)
+                        .with_agent_stage(true)
+                        .apply(None, cx);
+                    assert_eq!(theme::conversation_size(), theme::ty().left.content, "{id}");
+                    assert_eq!(theme::conversation_weight(), gpui::FontWeight::NORMAL);
+                }
+            }
+        }
+        prefs.experimental.workbench_template = None;
+        prefs.workspace_view = WorkspaceView::Files;
+        let files = ui_templates::selected_visuals(&prefs, false, cx);
+        assert!(files.conversation.is_none());
+        Appearance::default().apply(None, cx);
+    });
+}
+
 #[test]
 fn visual_only_styles_validate_each_mode_and_publish_atomically() {
     use po_ui_templates::visuals::Visuals;

@@ -96,7 +96,7 @@ impl TranscriptModel {
                 .and_then(|s| s.weight)
                 .or_else(|| face.weight())
                 .map(|w| FontWeight(f32::from(w)))
-                .unwrap_or(FontWeight::NORMAL),
+                .unwrap_or_else(theme::conversation_weight),
             family: authored
                 .and_then(|s| s.family.as_deref())
                 .or_else(|| face.family())
@@ -116,7 +116,7 @@ impl TranscriptModel {
         let content_size = authored
             .and_then(|s| s.font)
             .or_else(|| face.font_px().map(f32::from))
-            .unwrap_or(m.left.content);
+            .unwrap_or_else(theme::conversation_size);
         let line_height = authored
             .and_then(|s| s.line)
             .or_else(|| face.line_px().map(f32::from))
