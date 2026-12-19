@@ -36,6 +36,10 @@ final class ChatModel: Identifiable {
     // MARK: Turns (for ChatView)
     var turns: [Turn]
 
+    // Switching tabs pops the view, not its unsent reply.
+    var replyDraft = ""
+    var replyAttachments: [String] = []
+
     // MARK: UI expansion state (persists across visits)
     var expandedSteps: Set<String> = []
 

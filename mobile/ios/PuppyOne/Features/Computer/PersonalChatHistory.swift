@@ -26,7 +26,7 @@ struct PersonalChatHistory: View {
                               folders: folders, refresh: refreshID, attempt: attempt)
         VStack(alignment: .leading, spacing: 0) {
             if loading {
-                Ring().frame(maxWidth: .infinity, minHeight: 44).accessibilityLabel("Loading chats")
+                if empty { Ring().frame(maxWidth: .infinity, minHeight: 44).accessibilityLabel("Loading chats") }
             } else if let failure {
                 Button { attempt &+= 1 } label: {
                     Label("\(failure) Retry", systemImage: "arrow.clockwise").frame(minHeight: 44)

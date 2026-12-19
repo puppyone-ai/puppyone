@@ -25,7 +25,7 @@ struct CoreFileView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(PO.canvas)
         .safeAreaInset(edge: .bottom) {
-            if canAsk { AskAboutBar(name: path.last ?? "", ask: askAbout) }
+            if state == .ready, content != nil { EditWithAI(cid: cid, path: path) }
         }
         .task(id: state) {
             switch state {
@@ -39,7 +39,6 @@ struct CoreFileView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    if canAsk { Button(action: askAbout) { Label("Ask About This File", systemImage: "bubble.left") } }
                     if case .text(let text, _, _) = content {
                         ShareLink(item: text) { Label("Share", systemImage: "square.and.arrow.up") }
                     }
@@ -62,13 +61,13 @@ struct CoreFileView: View {
                         .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 24)
                 }
             case "html":
-                WebPage(html: text).ignoresSafeArea(edges: .bottom)
+                WebPage(html: text)
             default:
                 CodeLines(text: text)
             }
         case .bytes(let bytes, _, let kind):
             if kind == "pdf" {
-                PDFPage(data: bytes).ignoresSafeArea(edges: .bottom)
+                PDFPage(data: bytes)
             } else if let image = UIImage(data: bytes) {
                 ScrollView([.vertical, .horizontal]) { Image(uiImage: image).resizable().scaledToFit().containerRelativeFrame(.horizontal) }
             } else {
@@ -91,17 +90,6 @@ struct CoreFileView: View {
         } catch {
             self.error = (error as? MobileError).map(\.text) ?? error.localizedDescription
         }
-    }
-
-    private var canAsk: Bool {
-        guard let c = store.directory.computer(cid) else { return false }
-        return c.isCloud || (c.isPersonalHost && c.canSend(in: path.first))
-    }
-
-    private func askAbout() {
-        guard let c = store.directory.computer(cid), canAsk else { return }
-        let relative = c.isPersonalHost ? path.dropFirst().joined(separator: "/") : path.joined(separator: "/")
-        store.navigator.startNewChat(cid, folder: c.chatRoot(Array(path.dropLast())), text: "看一下 \(relative)：")
     }
 }
 

@@ -9,6 +9,9 @@ final class Navigator {
             if path != oldValue {
                 navigationRevision &+= 1
                 tookOver.removeAll()
+                if let previous = Self.computer(in: oldValue), previous != currentComputer {
+                    stopAgentPicker(on: previous)
+                }
             }
         }
     }
@@ -88,6 +91,30 @@ final class Navigator {
         }
     }
 
+    func stopAgentPicker(on cid: String, clear: Bool = false) {
+        drafts[cid]?.picker.stop(clear: clear)
+    }
+
+    func selectChatFolder(_ folder: String?, on computer: Computer) {
+        let cid = computer.id
+        draft(for: cid).switchFolder(from: computer.validFolder(chatFolder[cid]), to: folder)
+        chatFolder[cid] = folder
+    }
+
+    func selectTab(_ tab: ComputerTab, on cid: String) {
+        if tab != .screen { tookOver.remove(cid) }
+        islandExpanded = false
+        if !path.contains(.computer(cid)) {
+            // A direct chat/file link can enter this computer without a parent page.
+            while let route = path.last {
+                if case .chat = route { path.removeLast() }
+                else if route.computerId == cid { path.removeLast() }
+                else { break }
+            }
+        }
+        openComputer(cid, tab: tab)
+    }
+
     func showFolder(_ folder: [String], on cid: String) {
         guard filesPath[cid] != folder else { return }
         filesPath[cid] = folder
@@ -116,8 +143,9 @@ final class Navigator {
     func revokeFolders(on computer: Computer, paths: Set<String>, agents: Set<String>) {
         let cid = computer.id
         if let folder = filesPath[cid]?.first, paths.contains(folder) { showFolder([], on: cid) }
-        if let selected = computer.validFolder(chatFolder[cid]), agents.contains(selected) {
-            drafts[cid]?.chat = ""
+        let current = computer.validFolder(chatFolder[cid])
+        drafts[cid]?.revoke(agents.union(paths), current: current)
+        if let selected = current, agents.contains(selected) {
             // Retain the invalid selection until the person explicitly picks a new grant.
             chatFolder[cid] = selected
         }
@@ -148,7 +176,9 @@ final class Navigator {
     }
 
     /// The computer the person is in: the last computer page in the stack (nil on Home).
-    var currentComputer: String? {
+    var currentComputer: String? { Self.computer(in: path) }
+
+    private static func computer(in path: [Route]) -> String? {
         for route in path.reversed() {
             if case .computer(let cid) = route { return cid }
         }

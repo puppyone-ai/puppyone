@@ -187,6 +187,46 @@ final class ComputerPageNavigationUITests: XCTestCase {
         XCTAssertEqual(rows.matching(identifier: "chat-device:pc:one:same-id").count, 1)
     }
 
+    func testFilePreviewKeepsTheDockAndEditsInTheSameComputersDraft() {
+        openComputer("todo", named: "To-Do-List")
+        let input = app.descendants(matching: .any)["starter-composer"]
+        input.tap()
+        input.typeText("Keep this text")
+        let files = app.buttons["tab-Files"]
+        XCTAssertTrue(files.isHittable, "Typing covered the computer dock")
+        files.tap()
+        let row = app.buttons["file-README.md"]
+        XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        row.tap()
+        let edit = app.buttons["file-edit-ai"]
+        XCTAssertTrue(edit.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertFalse(app.buttons["Ask About This File"].exists)
+        XCTAssertTrue(files.isSelected)
+        for tab in ["Chats", "Files", "Screen"] { XCTAssertTrue(app.buttons["tab-\(tab)"].isHittable) }
+        XCTAssertGreaterThan(edit.frame.midX, app.frame.midX)
+        XCTAssertLessThan(edit.frame.maxY, files.frame.minY)
+        attach("File with dock")
+        edit.tap()
+        let chip = app.buttons["workspace-file-workspace/README.md"]
+        XCTAssertTrue(chip.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(app.buttons["tab-Chats"].isSelected)
+        XCTAssertTrue(app.buttons["chat-c1"].exists)
+        XCTAssertFalse(app.navigationBars["Where it works"].exists)
+        XCTAssertEqual(input.value as? String, "Keep this text")
+        attach("File in Chats draft")
+        files.tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 4))
+        row.tap()
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        app.buttons["tab-Screen"].tap()
+        XCTAssertTrue(app.buttons["screen-input"].waitForExistence(timeout: 5))
+        app.buttons["tab-Chats"].tap()
+        XCTAssertTrue(chip.waitForExistence(timeout: 5))
+        chip.tap()
+        XCTAssertTrue(waitGone(chip, timeout: 3))
+        XCTAssertEqual(input.value as? String, "Keep this text")
+    }
+
     func testFilesScrollVerticallyInsideAFolderWithoutGoingBack() {
         openComputer("todo", named: "To-Do-List")
         app.buttons["tab-Files"].tap()
@@ -259,6 +299,9 @@ final class ComputerPageNavigationUITests: XCTestCase {
         XCTAssertTrue(history.waitForExistence(timeout: 5))
         history.tap()
         XCTAssertTrue(app.navigationBars["History"].waitForExistence(timeout: 5), "History did not open")
+        XCTAssertTrue(app.buttons["tab-Files"].isSelected)
+        app.buttons["tab-Chats"].tap()
+        XCTAssertTrue(app.buttons["chat-c1"].waitForExistence(timeout: 5))
     }
 
     /// Home's New: one CTA on Home (no second "use your own" tile beside it). It opens the new-computer page,

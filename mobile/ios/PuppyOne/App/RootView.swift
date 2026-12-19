@@ -37,7 +37,7 @@ struct RootView: View {
         )
     }
 
-    private var mainStack: some View {
+    private var pages: some View {
         @Bindable var navigator = store.navigator
         return NavigationStack(path: $navigator.path) {
             HomeView()
@@ -68,6 +68,15 @@ struct RootView: View {
                     case .terminal(let cid, let folder): TerminalView(cid: cid, folder: folder)
                     }
                 }
+        }
+    }
+
+    private var mainStack: some View {
+        @Bindable var navigator = store.navigator
+        // Give the stack its own bounds. A pushed page can ignore safe areas, not the dock.
+        return VStack(spacing: 0) {
+            pages
+            ComputerDock()
         }
         .onChange(of: navigator.path) { store.rememberPlace() }
         #if DEBUG

@@ -58,6 +58,7 @@ struct PuppyOneApp: App {
         .onChange(of: store.preferences.notifyFinish) { Task { await store.registerPush() } }
         .onChange(of: phase) { _, p in
             if p != .active { store.navigator.tookOver.removeAll() }
+            if p == .background, let cid = store.navigator.currentComputer { store.navigator.stopAgentPicker(on: cid) }
             if p == .active {
                 LiveActivities.sync(store)
                 store.reload()

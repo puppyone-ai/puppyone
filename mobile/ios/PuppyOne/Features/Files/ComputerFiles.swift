@@ -179,10 +179,10 @@ struct FolderPage: View {
                     Button { store.navigator.path.append(.terminal(cid, path.joined(separator: "/"))) } label: { Image(systemName: "apple.terminal") }
                 }
             }
-            ToolbarItem(placement: .bottomBar) {
+            ToolbarItem(placement: .topBarTrailing) {
                 if let c = store.directory.computer(cid), c.canChatHere(path) {
                     Button { store.navigator.startNewChat(cid, folder: c.chatRoot(path)) } label: {
-                        Label("New Chat Here", systemImage: "square.and.pencil").labelStyle(.titleAndIcon)
+                        Label("New Chat Here", systemImage: "square.and.pencil")
                     }
                 }
             }
@@ -225,6 +225,7 @@ private struct FolderContents: View {
                             } else {
                                 NavigationLink(value: Route.file(cid, path + [item.name])) { FileItemRow(item: item) }
                                     .buttonStyle(FlatRowStyle())
+                                    .accessibilityIdentifier("file-\(item.name)")
                             }
                         }
                     }
@@ -347,35 +348,6 @@ struct Notice: View {
     }
 }
 
-/// Under a file: a composer that asks an Agent about it (opens a new chat with the file named).
-struct AskAboutBar: View {
-    var name: String
-    var ask: () -> Void
-
-    var body: some View {
-        Button(action: ask) {
-            HStack(spacing: 10) {
-                AgentMark(kind: .puppy, size: 20)
-                    .frame(width: 36, height: 36)
-                    .background(Circle().fill(PO.control))
-                Text("Ask about \(name)…").font(PO.text).foregroundStyle(PO.subtle).lineLimit(1)
-                Spacer(minLength: 4)
-                Image(systemName: "arrow.up").font(.system(size: 16, weight: .semibold)).foregroundStyle(PO.muted)
-                    .frame(width: 36, height: 36)
-                    .background(Circle().fill(PO.control))
-            }
-            .padding(.horizontal, 8)
-            .frame(height: 52)
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .capsule)
-        .padding(.horizontal, 12)
-        .padding(.bottom, 4)
-        .accessibilityLabel("Ask About This File")
-    }
-}
-
 /// A file the phone can't show: its tile and name, and the way on.
 struct NoPreview: View {
     var name: String
@@ -387,7 +359,7 @@ struct NoPreview: View {
             FileTile(kind: kind, size: 64).padding(.bottom, 14)
             Text(name).font(PO.title).foregroundStyle(PO.ink).lineLimit(2)
             if let detail { Text(detail).foregroundStyle(PO.subtle) }
-            Text("No preview on the phone. Ask an Agent about it.").foregroundStyle(PO.subtle)
+            Text("No preview on the phone.").foregroundStyle(PO.subtle)
         }
         .font(PO.text)
         .multilineTextAlignment(.center)
