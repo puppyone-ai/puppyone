@@ -335,6 +335,7 @@ impl Skin {
             code_background: fill(Slot::CodeBlock),
             table_text: ink(Slot::Table),
             table_background: fill(Slot::Table),
+            drawer: None,
         }
     }
 

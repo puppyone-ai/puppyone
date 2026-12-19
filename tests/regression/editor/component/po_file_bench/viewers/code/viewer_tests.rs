@@ -884,3 +884,76 @@ fn chromatic_editor_highlighting_covers_treesitter_escapes_and_rust_go_cpp_files
         });
     }
 }
+
+#[gpui::test]
+fn drawer_balanced_reading_formats_code_compactly_and_txt_as_prose(cx: &mut TestAppContext) {
+    use crate::file_bench::engines::view::{
+        decoration::Block, extension::config_transaction, style::Edges,
+    };
+    use crate::file_bench::registry::ReadingStyle;
+
+    let drawer = ReadingStyle {
+        drawer: Some(po_theme::visuals::default_drawer_type()),
+        ..Default::default()
+    };
+
+    // Python code file: monospace 13/21, compact 42px left gutter, 12px line numbers.
+    let (py_view, _, vcx) = setup(
+        cx,
+        "pressure.py",
+        "def ratio(d1, d2):\n    return (d1 / d2) ** 4\n",
+    );
+    py_view.update(vcx, |v, cx| {
+        v.editor
+            .update(cx, |e, cx| e.dispatch(config_transaction(drawer), cx));
+    });
+    vcx.run_until_parked();
+    py_view.read_with(vcx, |v, cx| {
+        let decos = v.editor.read(cx).decorations();
+        assert_eq!(decos.surface.content, Edges::new(14., 12., 48., 0.));
+        let Block::Line { style, .. } = &decos.blocks[0] else {
+            panic!("expected code line");
+        };
+        assert!(style.text.mono);
+        assert_eq!(style.text.size, 13.);
+        assert_eq!(style.text.line_height_px(), 21.);
+        assert_eq!(style.padding.left, 42.);
+        assert!(!style.overlays.is_empty());
+    });
+    py_view.update(vcx, |v, cx| {
+        v.editor.update(cx, |e, cx| {
+            e.dispatch(config_transaction(ReadingStyle::default()), cx)
+        });
+    });
+    vcx.run_until_parked();
+    py_view.read_with(vcx, |v, cx| {
+        let decos = v.editor.read(cx).decorations();
+        let Block::Line { style, .. } = &decos.blocks[0] else {
+            panic!("expected code line");
+        };
+        assert_eq!(style.text.line_height_px(), 20.);
+        assert_eq!(style.padding.left, 60.);
+    });
+
+    // Plain .txt file: proportional sans-serif 14/24, soft-wrapped, 20px edges, no gutter.
+    let (txt_view, _, vcx) = setup(cx, "notes.txt", "窗边的位置空出来了。\n");
+    txt_view.update(vcx, |v, cx| {
+        v.editor
+            .update(cx, |e, cx| e.dispatch(config_transaction(drawer), cx));
+    });
+    vcx.run_until_parked();
+    txt_view.read_with(vcx, |v, cx| {
+        let decos = v.editor.read(cx).decorations();
+        assert_eq!(decos.surface.content, Edges::new(18., 20., 48., 20.));
+        assert_eq!(decos.surface.max_text_width, Some(724.));
+        let Block::Line { style, .. } = &decos.blocks[0] else {
+            panic!("expected prose line");
+        };
+        assert!(!style.text.mono);
+        assert_eq!(style.text.size, 14.);
+        assert_eq!(style.text.line_height_px(), 24.);
+        assert!(!style.nowrap);
+        assert_eq!(style.padding.left, 0.);
+        assert!(style.overlays.is_empty());
+    });
+}

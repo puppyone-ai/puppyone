@@ -26,6 +26,7 @@ impl ContextDrawer {
     ) -> Vec<AnyElement> {
         let t = cx.palette();
         let ty = theme::ty().left;
+        let drawer_ty = visuals::drawer();
         let computer = self.resolve_computer(cx);
         let (location, hint) = self.computer_location(&computer, cx);
         let hosted = computer.hosted;
@@ -212,10 +213,16 @@ impl ContextDrawer {
                     .flex_shrink(1.)
                     .max_w(px(140.))
                     .truncate()
-                    .text_size(px(ty.content))
-                    .line_height(px(ty.line_height))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(t.text)
+                    .text_size(px(drawer_ty.map_or(ty.content, |d| d.title)))
+                    .line_height(px(drawer_ty.map_or(ty.line_height, |d| d.title_line_height)))
+                    .font_weight(
+                        drawer_ty.map_or(FontWeight::MEDIUM, |d| FontWeight(d.title_weight)),
+                    )
+                    .text_color(if drawer_ty.is_some() {
+                        t.sidebar_text
+                    } else {
+                        t.text
+                    })
                     .child(computer.label.clone()),
             )
             .when(computer.running, |d| {
@@ -537,6 +544,7 @@ impl ContextDrawer {
         let header = h_flex()
             .id("inspector-drawer-header")
             .debug_selector(|| "inspector-drawer-header".into())
+            .relative()
             .w_full()
             .h(px(INSPECTOR_HEADER_HEIGHT))
             .flex_shrink_0()
@@ -578,12 +586,30 @@ impl ContextDrawer {
             .child(files_tab);
         let mut header = Some(header);
         parts::children(root, |n| match n.slot {
-            Slot::DrawerHeader => Some(
-                n.paint
+            Slot::DrawerHeader => {
+                let mut bar = n
+                    .paint
                     .apply(header.take()?, false)
-                    .gap(px(n.gap_px().into()))
-                    .into_any_element(),
-            ),
+                    .gap(px(n.gap_px().into()));
+                if !n.paint.has_border_bottom() {
+                    if drawer_ty.is_some() {
+                        let inset = visuals::components().sidebar.divider;
+                        bar = bar.child(
+                            div()
+                                .debug_selector(|| "inspector-drawer-header-divider".into())
+                                .absolute()
+                                .bottom_0()
+                                .left(px(inset))
+                                .right(px(inset))
+                                .h(px(visuals::spacing().stroke))
+                                .bg(t.sidebar_divider),
+                        );
+                    } else {
+                        bar = bar.border_b_1();
+                    }
+                }
+                Some(bar.into_any_element())
+            }
             Slot::ActiveSurface => Some(parts::viewport(n, body.take()?)),
             _ => None,
         })

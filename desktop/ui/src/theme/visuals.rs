@@ -30,6 +30,10 @@ pub fn conversation() -> Option<ConversationType> {
     ACTIVE.with_borrow(|v| v.conversation.map(|tiers| tiers[super::scale().index()]))
 }
 #[inline]
+pub fn drawer() -> Option<DrawerType> {
+    ACTIVE.with_borrow(|v| v.drawer.map(|tiers| tiers[super::scale().index()]))
+}
+#[inline]
 pub fn spacing() -> Spacing {
     ACTIVE.with_borrow(|v| v.spacing)
 }

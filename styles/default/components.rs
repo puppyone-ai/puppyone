@@ -4,7 +4,7 @@ use po_ui_templates::visuals::*;
 pub fn components(v: &Visuals, _dark: bool) -> ComponentStyles {
     ComponentStyles {
         pane_header: PaneHeader {
-            height: 52.,
+            height: 40.,
             leading: v.spacing.panel,
             trailing: v.spacing.group,
             mark: 16.,

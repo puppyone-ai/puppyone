@@ -1028,16 +1028,21 @@ impl FilesBrowser {
                                                         .into_any_element()
                                                     }),
                                             )
-                                            .child(
+                                            .child({
+                                                let drawer_ty = visuals::drawer();
                                                 div()
                                                     .flex_1()
                                                     .min_w_0()
                                                     .truncate()
-                                                    .text_size(px(ty.left.content))
-                                                    .line_height(px(ty.left.line_height))
+                                                    .text_size(px(drawer_ty
+                                                        .map_or(ty.left.content, |d| d.list_name)))
+                                                    .line_height(px(drawer_ty
+                                                        .map_or(ty.left.line_height, |d| {
+                                                            d.list_line_height
+                                                        })))
                                                     .text_color(t.text)
-                                                    .child(name),
-                                            ),
+                                                    .child(name)
+                                            }),
                                     )
                                     .child(
                                         div()
@@ -1214,16 +1219,21 @@ impl FilesBrowser {
                                                         .into_any_element()
                                                     }),
                                             )
-                                            .child(
+                                            .child({
+                                                let drawer_ty = visuals::drawer();
                                                 div()
                                                     .flex_1()
                                                     .min_w_0()
                                                     .truncate()
-                                                    .text_size(px(ty.left.content))
-                                                    .line_height(px(ty.left.line_height))
+                                                    .text_size(px(drawer_ty
+                                                        .map_or(ty.left.content, |d| d.list_name)))
+                                                    .line_height(px(drawer_ty
+                                                        .map_or(ty.left.line_height, |d| {
+                                                            d.list_line_height
+                                                        })))
                                                     .text_color(t.text)
-                                                    .child(name),
-                                            ),
+                                                    .child(name)
+                                            }),
                                     )
                                     .child(
                                         div()
@@ -1452,13 +1462,16 @@ fn grid_tile_visuals(
         .child(art)
         .into_any_element();
     let ty = theme::ty();
+    let drawer_ty = visuals::drawer();
     let label = div()
         .w_full()
         .px(px(visuals::spacing().micro))
         .truncate()
         .text_center()
-        .text_size(px(ty.left.meta))
-        .line_height(px(ty.right.caption_line_height))
+        .text_size(px(drawer_ty.map_or(ty.left.meta, |d| d.tile_name)))
+        .line_height(px(
+            drawer_ty.map_or(ty.right.caption_line_height, |d| d.tile_line_height)
+        ))
         .text_color(text_color)
         .opacity(label_opacity)
         .child(name)

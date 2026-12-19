@@ -29,6 +29,62 @@ pub fn default_conversation_type() -> &'static [ConversationType; 3] {
     defaults::typography::CONVERSATION
 }
 
+/// Opt-in right-drawer typography and reading rhythm for Default ADE.
+/// Applies only to the Agent right sidebar and its embedded file viewers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DrawerType {
+    /// Header computer name (`13 / 14 / 16`), aligned with Chat Header.
+    pub title: f32,
+    pub title_line_height: f32,
+    pub title_weight: f32,
+    /// Icon grid filename (`12 / 13 / 15`).
+    pub tile_name: f32,
+    pub tile_line_height: f32,
+    /// List, search, and tree filename (`13 / 14 / 16`).
+    pub list_name: f32,
+    pub list_line_height: f32,
+    /// Markdown and plain-text reading body (`13 / 14 / 16`, line height `22 / 24 / 27`).
+    pub body: f32,
+    pub body_line_height: f32,
+    /// Markdown H1–H6 sizes for narrow-drawer reading.
+    pub headings: [f32; 6],
+    /// Narrow-drawer prose insets.
+    pub edge: f32,
+    pub top: f32,
+    pub bottom: f32,
+    /// Markdown block spacing and insets in the narrow drawer.
+    pub heading_gap_before: f32,
+    pub heading_gap_after: f32,
+    pub quote_padding: f32,
+    pub code_padding_y: f32,
+    pub code_padding_x: f32,
+    pub code_gap_before: f32,
+    pub code_gap_after: f32,
+    /// Code, JSON, and source-mode monospace typography (`12 / 13 / 14`).
+    pub code: f32,
+    pub code_line_height: f32,
+    pub code_top: f32,
+    pub code_indent: f32,
+    pub code_num_width: f32,
+    pub code_fold_width: f32,
+    /// Markdown table and CSV grid typography (`12 / 13 / 14`).
+    pub table: f32,
+    pub table_row: f32,
+    pub table_cell_x: f32,
+    pub table_cell_y: f32,
+    pub table_header_weight: f32,
+    pub table_wrap_bottom: f32,
+    pub csv_inset: f32,
+    /// Line numbers, record indices, and viewer readout metadata (`11 / 12 / 13`).
+    pub meta: f32,
+    /// Viewer control labels such as zoom buttons (`12 / 13 / 14`).
+    pub control: f32,
+}
+
+pub fn default_drawer_type() -> &'static [DrawerType; 3] {
+    defaults::typography::DRAWER
+}
+
 // Each scalar field has exactly one definition and is checked on both modes.
 macro_rules! measurements {
     ($(#[$attr:meta])* $name:ident, $bounds:expr, $($field:ident),+ $(,)?) => {
@@ -372,6 +428,7 @@ pub struct ResolvedVisuals {
     pub components: ComponentStyles,
     /// Applied after style selection, never inherited by a sparse style.
     pub conversation: Option<&'static [ConversationType; 3]>,
+    pub drawer: Option<&'static [DrawerType; 3]>,
 }
 
 impl ResolvedVisuals {
@@ -380,6 +437,7 @@ impl ResolvedVisuals {
             values: values.into(),
             components,
             conversation: None,
+            drawer: None,
         }
     }
     pub fn for_mode(dark: bool) -> Self {

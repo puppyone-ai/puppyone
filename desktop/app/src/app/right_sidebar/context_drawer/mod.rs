@@ -181,6 +181,7 @@ impl ContextDrawer {
             .workbench_template;
         let skin = self.templates.read(cx).skin(choice.as_deref());
         if std::sync::Arc::ptr_eq(&self.files_browser.read(cx).skin, &skin) {
+            self.sync_borrowed_views(cx);
             return;
         }
         if cx.has_active_drag() {
@@ -262,7 +263,14 @@ impl ContextDrawer {
         bind!(host_tools, HostTools, changed(HostTools));
         bind!(cloud_screen, Screen, changed(Screen) || changed(Drawer));
         let reading_style = if active == Some(Surface::Preview) {
-            skin.reading_style()
+            let mut style = skin.reading_style();
+            if crate::features::ui_templates::default_drawer_active(
+                &self.preferences.read(cx).state,
+                cx,
+            ) {
+                style.drawer = Some(po_theme::visuals::default_drawer_type());
+            }
+            style
         } else {
             Default::default()
         };

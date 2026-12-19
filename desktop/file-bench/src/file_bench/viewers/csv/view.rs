@@ -109,6 +109,7 @@ pub struct CsvEditor {
     frame: FrameTheme,
     /// The Sub Theme the styles were resolved under (`tokens::theme_key`).
     theme_key: u64,
+    reading_style: crate::file_bench::registry::ReadingStyle,
     /// The first record is presented as a sticky header
     /// (`readCsvFirstRecordAsHeaderPreference`, default: the model's guess).
     pub header: bool,
@@ -211,6 +212,7 @@ impl CsvEditor {
             frame: FrameTheme::resolve(dark, scale, theme.surface),
             theme,
             theme_key: crate::file_bench::tokens::theme_key(),
+            reading_style: Default::default(),
             header,
             row_numbers: stored.show_row_numbers.unwrap_or(true),
             read_only: false,
@@ -506,8 +508,32 @@ impl CsvEditor {
         self.cancel_transient_gestures();
         self.theme_key = theme_key;
         self.theme = CsvTheme::resolve(dark, scale);
+        self.theme.apply_reading_style(self.reading_style);
         self.frame = FrameTheme::resolve(dark, scale, self.theme.surface);
         // Editors carry resolved styles: rebuild them in the new appearance.
+        self.flush_cell(cx);
+        self.cell = None;
+        if let Some((source, _)) = self.source.take() {
+            source.update(cx, |s, cx| s.commit_composition(cx));
+            let text = source.read(cx).text().to_owned();
+            self.source = Some(self.source_editor(&text, cx));
+        }
+        self.clamp_scroll();
+        cx.notify();
+    }
+
+    pub fn set_reading_style(
+        &mut self,
+        style: crate::file_bench::registry::ReadingStyle,
+        cx: &mut Context<Self>,
+    ) {
+        if self.reading_style == style {
+            return;
+        }
+        self.cancel_transient_gestures();
+        self.reading_style = style;
+        self.theme = CsvTheme::resolve(self.theme.dark, self.theme.scale);
+        self.theme.apply_reading_style(self.reading_style);
         self.flush_cell(cx);
         self.cell = None;
         if let Some((source, _)) = self.source.take() {
@@ -1055,6 +1081,19 @@ impl CsvEditor {
 
     /// `.plain-text-editor__surface`: the content face at the reading weight.
     fn source_style(&self) -> TextStyle {
+        if let Some(tiers) = self.reading_style.drawer {
+            let d = tiers[self.theme.scale.index()];
+            return TextStyle {
+                size: d.code,
+                weight: crate::file_bench::engines::view::style::READING_WEIGHT,
+                italic: false,
+                mono: true,
+                color: self.theme.text_muted,
+                tabular: false,
+                line_height: LineHeight::Px(d.code_line_height),
+                face: Default::default(),
+            };
+        }
         let t = Tokens::csv(self.theme.dark, self.theme.scale);
         TextStyle {
             size: t.text_size_content,

@@ -75,6 +75,9 @@ pub struct SetCodeLanguage(pub Language);
 pub struct SetCodeLexicalLanguage(pub Option<LexLang>);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SetProseFile(pub bool);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SetSoftWrap(pub bool);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -135,10 +138,12 @@ struct DerivedCache {
 pub struct CodeExtension {
     pub language: Language,
     pub lexical_language: Option<LexLang>,
+    pub prose_file: bool,
     pub soft_wrap: bool,
     pub dark: bool,
     pub scale: Scale,
     pub read_only: bool,
+    pub(super) reading_style: crate::file_bench::registry::ReadingStyle,
     pub visual_highlight: Option<Range<usize>>,
     folds: FoldState,
     fold_epoch: u64,
@@ -151,10 +156,12 @@ impl CodeExtension {
         Self {
             language,
             lexical_language: None,
+            prose_file: false,
             soft_wrap,
             dark,
             scale,
             read_only: false,
+            reading_style: Default::default(),
             visual_highlight: None,
             folds: FoldState::default(),
             fold_epoch: 0,
@@ -166,6 +173,46 @@ impl CodeExtension {
     pub fn with_lexical_language(mut self, lexical_language: Option<LexLang>) -> Self {
         self.lexical_language = lexical_language;
         self
+    }
+
+    pub fn with_prose_file(mut self, prose_file: bool) -> Self {
+        self.prose_file = prose_file;
+        self
+    }
+
+    fn drawer(&self) -> Option<po_theme::visuals::DrawerType> {
+        self.reading_style
+            .drawer
+            .map(|tiers| tiers[self.scale.index()])
+    }
+
+    fn is_drawer_prose(&self) -> bool {
+        self.prose_file
+            && self.reading_style.drawer.is_some()
+            && self.language.0 == "plaintext"
+            && self.lexical_language.is_none()
+    }
+
+    fn line_height(&self) -> f32 {
+        match self.drawer() {
+            Some(d) if self.is_drawer_prose() => d.body_line_height,
+            Some(d) => d.code_line_height,
+            None => CODE_LINE_HEIGHT,
+        }
+    }
+
+    fn gutter_metrics(&self, line_count: usize, ch: f32) -> (f32, f32, f32) {
+        if let Some(d) = self.drawer() {
+            let digits = line_count.max(1).ilog10() as usize + 1;
+            let extra = (digits.saturating_sub(3) as f32 * ch).ceil();
+            (
+                d.code_num_width + extra,
+                d.code_fold_width,
+                d.code_indent + extra,
+            )
+        } else {
+            (GUTTER_NUM_WIDTH, GUTTER_FOLD_WIDTH, TOTAL_LEFT_INSET)
+        }
     }
 
     fn has_syntax_highlighting(&self) -> bool {
@@ -183,6 +230,30 @@ impl CodeExtension {
 
     fn code_text_style(&self, dark: bool) -> TextStyle {
         let t = Tokens::get(dark, self.scale);
+        if let Some(d) = self.drawer() {
+            if self.is_drawer_prose() {
+                return TextStyle {
+                    size: d.body,
+                    weight: crate::file_bench::engines::view::style::READING_WEIGHT,
+                    italic: false,
+                    mono: false,
+                    color: t.md.content_color,
+                    tabular: false,
+                    line_height: LineHeight::Px(d.body_line_height),
+                    face: Default::default(),
+                };
+            }
+            return TextStyle {
+                size: d.code,
+                weight: 400.,
+                italic: false,
+                mono: true,
+                color: t.md.content_color,
+                tabular: false,
+                line_height: LineHeight::Px(d.code_line_height),
+                face: Default::default(),
+            };
+        }
         TextStyle {
             size: self.scale.metrics().editor.code,
             weight: 400.,
@@ -196,14 +267,18 @@ impl CodeExtension {
     }
 
     fn number_text_style(&self, color: Rgba, weight: f32) -> TextStyle {
+        let (size, line_h) = match self.drawer() {
+            Some(d) => (d.meta, d.code_line_height),
+            None => (self.scale.metrics().ui.hint, CODE_LINE_HEIGHT),
+        };
         TextStyle {
-            size: self.scale.metrics().ui.hint,
+            size,
             weight,
             italic: false,
             mono: true,
             color,
             tabular: true,
-            line_height: LineHeight::Px(CODE_LINE_HEIGHT),
+            line_height: LineHeight::Px(line_h),
             face: Default::default(),
         }
     }
@@ -211,9 +286,17 @@ impl CodeExtension {
     fn surface_style(&self, dark: bool) -> Surface {
         let p = Theme::new(dark);
         let t = Tokens::get(dark, self.scale);
+        let (content, max_text_width) = match self.drawer() {
+            Some(d) if self.is_drawer_prose() => (
+                Edges::new(d.top, d.edge, d.bottom, d.edge),
+                Some(t.text_width),
+            ),
+            Some(d) => (Edges::new(d.code_top, 12., d.bottom, 0.), None),
+            None => (Edges::new(8., 12., 24., 0.), None),
+        };
         Surface {
-            content: Edges::new(8., 12., 24., 0.),
-            max_text_width: None,
+            content,
+            max_text_width,
             background: t.style.surface_editor,
             selection: t.md.selection_bg,
             selection_inactive: theme::alpha(p.text, 0.08),
@@ -269,11 +352,36 @@ impl CodeExtension {
         let p = Theme::new(dark);
         let text = self.code_text_style(dark);
         let tab_size = self.language.tab_size();
+        if self.is_drawer_prose() {
+            return LineStyle {
+                text,
+                padding: Edges::default(),
+                border: Edges::default(),
+                border_color: None,
+                background: None,
+                background_radii: [0.; 4],
+                inset_bottom: None,
+                strike: false,
+                nowrap: false,
+                tab_size: Some(tab_size),
+                overlays: Vec::new(),
+                hotspots: Vec::new(),
+                trailing: None,
+                embed: None,
+            };
+        }
         let ch = text.ch();
+        let line_h = self.line_height();
+        let (num_width, fold_width, left_inset) = self.gutter_metrics(doc.line_count(), ch);
+        let (num_pad_left, num_pad_right) = if self.drawer().is_some() {
+            (2., 2.)
+        } else {
+            (GUTTER_NUM_PAD_LEFT, GUTTER_NUM_PAD_RIGHT)
+        };
         let mut overlays = Vec::new();
         let mut hotspots = Vec::new();
 
-        // Line number in `.cm-lineNumbers` (`36px` box, right-aligned).
+        // Line number in `.cm-lineNumbers` (right-aligned).
         let num_color = if active {
             p.text
         } else {
@@ -282,19 +390,19 @@ impl CodeExtension {
         let num_weight = if active { 500. } else { 400. };
         overlays.push(Paint::Label {
             rect: Rect::new(
-                GUTTER_NUM_PAD_LEFT,
+                num_pad_left,
                 0.,
-                GUTTER_NUM_WIDTH - GUTTER_NUM_PAD_LEFT - GUTTER_NUM_PAD_RIGHT,
-                CODE_LINE_HEIGHT,
+                (num_width - num_pad_left - num_pad_right).max(1.),
+                line_h,
             ),
             text: format!("{}", line + 1).into(),
             style: self.number_text_style(num_color, num_weight),
             align: Align::End,
         });
 
-        // Fold chevron in `.cm-foldGutter` (`16px` box).
+        // Fold chevron in `.cm-foldGutter`.
         if let Some(folded) = foldable {
-            let fold_rect = Rect::new(GUTTER_NUM_WIDTH, 0., GUTTER_FOLD_WIDTH, CODE_LINE_HEIGHT);
+            let fold_rect = Rect::new(num_width, 0., fold_width, line_h);
             overlays.push(Paint::Label {
                 rect: fold_rect,
                 text: (if folded { "▸" } else { "▾" }).into(),
@@ -312,17 +420,14 @@ impl CodeExtension {
             let line_str = doc.line_cow(line);
             let guide_color = theme::alpha(p.text, 0.10);
             for (_, col) in indent_guides_for_line(&line_str, tab_size, tab_size) {
-                let x = TOTAL_LEFT_INSET + (col as f32) * ch;
-                overlays.push(Paint::fill(
-                    Rect::new(x, 0., 1., CODE_LINE_HEIGHT),
-                    guide_color,
-                ));
+                let x = left_inset + (col as f32) * ch;
+                overlays.push(Paint::fill(Rect::new(x, 0., 1., line_h), guide_color));
             }
         }
 
         LineStyle {
             text,
-            padding: Edges::new(0., 12., 0., TOTAL_LEFT_INSET),
+            padding: Edges::new(0., 12., 0., left_inset),
             border: Edges::default(),
             border_color: None,
             background: active.then(|| theme::alpha(p.text, 0.04)),
@@ -560,6 +665,20 @@ impl EditorExtension for CodeExtension {
                 && self.soft_wrap != sw.0
             {
                 self.soft_wrap = sw.0;
+                self.config_epoch = self.config_epoch.wrapping_add(1);
+                changed = true;
+            }
+            if let Some(prose) = eff.downcast_ref::<SetProseFile>()
+                && self.prose_file != prose.0
+            {
+                self.prose_file = prose.0;
+                self.config_epoch = self.config_epoch.wrapping_add(1);
+                changed = true;
+            }
+            if let Some(style) = eff.downcast_ref::<crate::file_bench::registry::ReadingStyle>()
+                && self.reading_style != *style
+            {
+                self.reading_style = *style;
                 self.config_epoch = self.config_epoch.wrapping_add(1);
                 changed = true;
             }
@@ -854,10 +973,17 @@ impl EditorExtension for CodeExtension {
         let mut atomic = Vec::new();
 
         if line_count > MAX_GUTTER_OVERLAY_LINES {
+            let text = self.code_text_style(dark);
+            let padding = if self.is_drawer_prose() {
+                Edges::default()
+            } else {
+                let (_, _, left_inset) = self.gutter_metrics(line_count, text.ch());
+                Edges::new(0., 12., 0., left_inset)
+            };
             let shared = Rc::new(LineStyle {
-                text: self.code_text_style(dark),
-                padding: Edges::new(0., 12., 0., TOTAL_LEFT_INSET),
-                nowrap: !self.soft_wrap,
+                text,
+                padding,
+                nowrap: !self.soft_wrap && !self.is_drawer_prose(),
                 tab_size: Some(self.language.tab_size()),
                 ..LineStyle::default()
             });

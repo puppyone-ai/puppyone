@@ -7917,7 +7917,7 @@ fn native_pane_header_preserves_drag_context_split_and_close(cx: &mut TestAppCon
     assert!(cx.debug_bounds(key("location")).is_some());
     let bar = cx.debug_bounds(key("bar")).unwrap();
     let grip = cx.debug_bounds(key("grip")).unwrap();
-    assert_eq!(bar.size.height, px(52.));
+    assert_eq!(bar.size.height, px(40.));
     assert_eq!(grip.size.width, px(22.));
     assert!(cx.debug_bounds(key("name")).unwrap().left() < grip.left());
     let split = cx.debug_bounds(key("split-right")).unwrap();
@@ -7946,9 +7946,21 @@ fn native_pane_header_preserves_drag_context_split_and_close(cx: &mut TestAppCon
     assert!(cx.debug_bounds("native-caption").is_none());
     assert!(cx.debug_bounds("native-chat-card").is_none());
     assert!(cx.debug_bounds(key("location")).is_none());
+    let chat_bar = cx.debug_bounds(key("bar")).unwrap();
+    assert_eq!(chat_bar.size.height, px(40.));
     assert!(
         cx.debug_bounds(key("grip")).unwrap().left() < cx.debug_bounds(key("name")).unwrap().left()
     );
+    if cx.debug_bounds("inspector-drawer-header").is_none() {
+        command(&view, cx, Command::ToggleRightSidebar);
+        draw(cx);
+    }
+    let drawer_header = cx.debug_bounds("inspector-drawer-header").unwrap();
+    assert_eq!(drawer_header.size.height, px(40.));
+    assert_eq!(chat_bar.center().y, drawer_header.center().y);
+    let divider = cx.debug_bounds("inspector-drawer-header-divider").unwrap();
+    assert_eq!(divider.left() - drawer_header.left(), px(14.));
+    assert_eq!(drawer_header.right() - divider.right(), px(14.));
 }
 
 #[gpui::test]

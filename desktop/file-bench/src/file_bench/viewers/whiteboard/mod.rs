@@ -728,6 +728,9 @@ impl ViewerSurface for WhiteboardSurface {
             _ => {}
         }
     }
+    fn set_reading_style(&self, style: crate::file_bench::registry::ReadingStyle, cx: &mut App) {
+        self.source.set_reading_style(style, cx);
+    }
     fn focus_handle(&self, cx: &App) -> Option<FocusHandle> {
         (self.mode.get() == Mode::Source)
             .then(|| self.source.focus_handle(cx))

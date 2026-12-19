@@ -41,6 +41,8 @@ pub struct ReadingStyle {
     pub code_background: Option<gpui::Rgba>,
     pub table_text: Option<gpui::Rgba>,
     pub table_background: Option<gpui::Rgba>,
+    /// Default ADE right-drawer typography across Small/Medium/Large scales.
+    pub drawer: Option<&'static [po_theme::visuals::DrawerType; 3]>,
 }
 
 /// A companion source view delegates undo/redo to its document's one history.

@@ -253,6 +253,33 @@ fn default_reading_type_is_local_to_agent_and_keeps_compact_controls(
                     assert_eq!(theme::reply_weight(), gpui::FontWeight::MEDIUM);
                     assert_eq!(theme::visuals::conversation().unwrap().unread, compact);
                     assert_eq!(theme::ty().left.content, compact, "composer and table");
+                    assert_eq!(theme::visuals::components().pane_header.height, 40.);
+                    let drawer = theme::visuals::drawer().expect("Default ADE drawer roles");
+                    assert_eq!(drawer.title, body);
+                    assert_eq!(drawer.title_weight, 430.);
+                    assert_eq!(drawer.tile_name, compact);
+                    assert_eq!(drawer.list_name, body);
+                    assert_eq!(drawer.body, body);
+                    if scale == Scale::Medium {
+                        assert_eq!(drawer.body_line_height, 24.);
+                        assert_eq!(drawer.headings, [20., 17., 15., 14., 14., 14.]);
+                        assert_eq!((drawer.edge, drawer.top), (20., 18.));
+                        assert_eq!(
+                            (drawer.code, drawer.code_line_height, drawer.code_indent),
+                            (13., 21., 42.)
+                        );
+                        assert_eq!(
+                            (
+                                drawer.table,
+                                drawer.table_row,
+                                drawer.table_cell_x,
+                                drawer.table_header_weight,
+                            ),
+                            (13., 32., 9., 600.)
+                        );
+                        assert_eq!((drawer.meta, drawer.control), (12., 13.));
+                    }
+                    assert!(ui_templates::default_drawer_active(&prefs, cx));
                 }
             }
             for id in definitions().iter().map(|s| s.id).chain(["custom"]) {
@@ -260,6 +287,8 @@ fn default_reading_type_is_local_to_agent_and_keeps_compact_controls(
                     prefs.experimental.workbench_template = Some(id.to_owned());
                     let v = ui_templates::selected_visuals(&prefs, dark, cx);
                     assert!(v.conversation.is_none(), "{id}");
+                    assert!(v.drawer.is_none(), "{id}");
+                    assert!(!ui_templates::default_drawer_active(&prefs, cx), "{id}");
                     Appearance::new(dark, theme::DEFAULT_PACK, Scale::Medium, false)
                         .with_visuals(v)
                         .with_agent_stage(true)
@@ -267,6 +296,7 @@ fn default_reading_type_is_local_to_agent_and_keeps_compact_controls(
                     assert_eq!(theme::conversation_size(), theme::ty().left.content, "{id}");
                     assert_eq!(theme::conversation_weight(), gpui::FontWeight::NORMAL);
                     assert_eq!(theme::reply_weight(), gpui::FontWeight::NORMAL);
+                    assert!(theme::visuals::drawer().is_none(), "{id}");
                 }
             }
         }
@@ -274,6 +304,8 @@ fn default_reading_type_is_local_to_agent_and_keeps_compact_controls(
         prefs.workspace_view = WorkspaceView::Files;
         let files = ui_templates::selected_visuals(&prefs, false, cx);
         assert!(files.conversation.is_none());
+        assert!(files.drawer.is_none());
+        assert!(!ui_templates::default_drawer_active(&prefs, cx));
         Appearance::default().apply(None, cx);
     });
 }

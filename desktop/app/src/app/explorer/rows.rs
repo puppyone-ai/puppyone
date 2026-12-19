@@ -297,7 +297,11 @@ impl Explorer {
                 .w(px(1.))
                 .bg(t.guide)
         }));
-        row.child(
+        row.when_some(theme::visuals::drawer(), |row, ty| {
+            row.text_size(px(ty.list_name))
+                .line_height(px(ty.list_line_height))
+        })
+        .child(
             div()
                 .debug_selector(|| format!("tree-row-name:{}", item.path.display()))
                 .flex()

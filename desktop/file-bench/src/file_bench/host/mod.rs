@@ -239,6 +239,15 @@ impl DocumentEditor {
     }
 
     #[cfg(feature = "test-support")]
+    pub fn editor_insets_for_test(
+        &self,
+        cx: &App,
+    ) -> Option<crate::file_bench::engines::view::style::Edges> {
+        let editor = self.surface.as_ref()?.as_test_probe()?.editor_view()?;
+        Some(editor.read(cx).surface().content)
+    }
+
+    #[cfg(feature = "test-support")]
     pub fn csv_editor(&self) -> Option<Entity<crate::file_bench::viewers::csv::CsvEditor>> {
         self.surface.as_ref()?.as_test_probe()?.csv_editor()
     }
