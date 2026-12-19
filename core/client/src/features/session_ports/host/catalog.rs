@@ -12,19 +12,23 @@ pub enum CatalogStart {
 impl CatalogStart {
     /// No polling. A closed subscription terminates the stream instead of
     /// opening a different computer or silently reusing an old snapshot.
-    pub async fn next(
-        self,
-        mode: AgentCatalogMode,
-    ) -> Option<Result<HostCatalog, SessionPortError>> {
-        let (client, refresh) = match self {
-            Self::Load(client, refresh) => (client, refresh),
+    pub async fn next_target(self) -> Option<(HostClient, bool)> {
+        match self {
+            Self::Load(client, refresh) => Some((client, refresh)),
             Self::Follow(mut updates) => {
                 if !updates.changed().await {
                     return None;
                 }
-                (updates.client(), false)
+                Some((updates.client(), false))
             }
-        };
+        }
+    }
+
+    pub async fn next(
+        self,
+        mode: AgentCatalogMode,
+    ) -> Option<Result<HostCatalog, SessionPortError>> {
+        let (client, refresh) = self.next_target().await?;
         Some(
             runtime()
                 .spawn_blocking(move || client.agent_catalog(mode, refresh))

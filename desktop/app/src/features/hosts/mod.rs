@@ -803,6 +803,7 @@ impl HostCatalog {
     pub fn install(&mut self, hosts: Arc<Hosts>, devices: Vec<Device>, cx: &mut Context<Self>) {
         let (_, binding) = crate::features::cloud::account::broker_and_binding(cx).unwrap();
         self.authority = Some(account_key(&binding));
+        self.visibility = Default::default();
         self.hosts = Some(hosts);
         self.registry.replace_devices(devices);
         self.loaded = true;
