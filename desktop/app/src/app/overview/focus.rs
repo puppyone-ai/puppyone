@@ -1,10 +1,9 @@
 //! Zoomed single-computer view inside Home (`All computers`).
 //!
 //! Only the computers surface zooms into the selected machine: the active Chat
-//! on the left (and `ActiveContext`) stays untouched. When focused on an online
-//! remote or Cloud computer whose screen is available, `Shell::render` mounts
-//! the real interactive `MachineScreen` directly inside [`STAGE_PAD_X`] /
-//! [`STAGE_PAD_Y`] bounds above the bottom thumbnail strip.
+//! on the left (and `ActiveContext`) stays untouched. One centered viewport
+//! contains both the glance and the inline interactive MachineScreen. Transport
+//! changes swap the content, not the monitor, action row or ribbon.
 use super::grid::{activate, glass_styled};
 use super::*;
 use crate::ui::components::{Button, ButtonVariant};
@@ -28,8 +27,7 @@ impl Scene<'_> {
     ) -> AnyElement {
         let computers = self.agent.sidebar.read(cx).computers(cx);
         let Some(index) = computers.iter().position(|c| c.machine == target) else {
-            self.agent.overview.focused = None;
-            self.agent.overview.cancel_cloud_lookup();
+            // The catalog observer owns invalidation and release, not paint.
             return self.overview_grid(panel, in_end_pane, frame, window, cx);
         };
         let t = cx.palette();
@@ -42,7 +40,8 @@ impl Scene<'_> {
         let focused = &computers[index];
         let count = computers.len();
         let active_machine = self.agent.sessions.read(cx).active_machine();
-        let is_chat_origin = self.agent.overview.chat_open && active_machine == focused.machine;
+        let is_chat_origin =
+            self.agent.overview.showing_chat() && active_machine == focused.machine;
         let is_current = active_machine == focused.machine;
 
         // Top breadcrumb bar: [All computers] › [ComputerMark] [Name]   [‹] [›]
@@ -154,12 +153,13 @@ impl Scene<'_> {
                 d.children(chrome::window_frame::window_controls::render(window, cx))
             });
 
-        // Stage: live MachineScreen overlays this exact area when bound & shown.
-        let screen = self.cloud.read(cx).screen.read(cx);
+        let monitor = &self.cloud.read(cx).screen;
+        let screen = monitor.read(cx);
         let bound_here = screen.bound_machine().as_ref() == Some(&focused.machine);
-        let live_screen_mounted = self.agent.overview.owns_screen()
-            && bound_here
-            && screen.is_shown(cx)
+        let live_screen_mounted = bound_here
+            && screen.home_monitor_ready(cx)
+            && !self.agent.overview.lookup_failed
+            && self.agent.overview.lookup.is_none()
             && !focused.offline
             && !focused.creating;
 
@@ -211,46 +211,63 @@ impl Scene<'_> {
             }
         });
 
-        let stage_body = if live_screen_mounted {
-            div().size_full().into_any_element()
+        let action = if self.agent.overview.lookup_failed
+            && let Machine::Cloud(id) = &target
+        {
+            let project = id.clone();
+            Some(
+                Button::new("ade-home-retry-screen")
+                    .label(tr("ade.newMachine.retry"))
+                    .on_click(activate(cx, move |s, _, _, cx| {
+                        s.agent
+                            .overview
+                            .lookup_screen(project.clone(), false, &s.prefs.store, cx)
+                    }))
+                    .into_any_element(),
+            )
+        } else {
+            cloud_install_cta
+        };
+        let picture = if live_screen_mounted {
+            monitor.clone().into_any_element()
         } else {
             let view = self.glass_view(focused, visuals::corners().dialog, cx);
-            let glass_box = div()
-                .w(px(fit_w))
-                .h(px(fit_h))
-                .flex_none()
-                .relative()
-                .child(glass_styled(view, false, focused.machine.is_local()))
-                .when_some(cloud_install_cta, |d, cta| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .right_0()
-                            .bottom(px(spacing.panel))
-                            .flex()
-                            .justify_center()
-                            .child(cta),
-                    )
-                });
-            div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(glass_box)
-                .into_any_element()
+            glass_styled(view, false, focused.machine.is_local()).into_any_element()
         };
-
         let stage = div()
             .id("ade-overview-focus-stage")
             .debug_selector(|| "ade-overview-focus-stage".into())
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .px(px(STAGE_PAD_X))
-            .py(px(STAGE_PAD_Y))
-            .child(stage_body);
+            .w(px(fit_w))
+            .h(px(fit_h))
+            .flex_none()
+            .relative()
+            .rounded(px(visuals::corners().dialog))
+            .overflow_hidden()
+            .bg(theme::screen_sleep_glass())
+            .child(picture)
+            .when_some(action, |d, cta| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom(px(spacing.panel))
+                        .flex()
+                        .justify_center()
+                        .child(cta),
+                )
+            });
+        let stage = if cx.reduce_motion() {
+            stage.into_any_element()
+        } else {
+            stage
+                .with_animation(
+                    SharedString::from(format!("home-monitor-{}", focused.key)),
+                    Animation::new(std::time::Duration::from_millis(140)),
+                    |el, p| el.opacity(0.65 + 0.35 * p),
+                )
+                .into_any_element()
+        };
 
         // Status subline with quick "Open chat" action (stays inside Home).
         let open_chat_target = focused
@@ -273,22 +290,27 @@ impl Scene<'_> {
             Some(tr("puppytwo.sidebar.statusWaiting").into())
         } else if is_chat_origin {
             Some(tr("ade.overview.activeChat").into())
+        } else if live_screen_mounted {
+            Some(screen.status_line(cx))
         } else if is_current {
             Some(tr("ade.overview.current").into())
         } else {
             focused.last_active.clone().map(Into::into)
         };
         let focused_machine_for_chat = focused.machine.clone();
+        let compact_actions = fit_w < 370.;
         let subline = h_flex()
+            .debug_selector(|| "ade-home-screen-actions".into())
             .h(px(SUBLINE_HEIGHT))
             .flex_none()
-            .w_full()
-            .px(px(STAGE_PAD_X))
+            .w(px(fit_w))
             .items_center()
             .gap(px(spacing.inline))
             .when_some(status_text, |d, label| {
                 d.child(
                     div()
+                        .min_w_0()
+                        .truncate()
                         .text_size(px(visuals::labels().small))
                         .text_color(if focused.waiting {
                             theme::sidebar_status_waiting(t.dark)
@@ -301,6 +323,9 @@ impl Scene<'_> {
                 )
             })
             .child(div().flex_1())
+            .when(live_screen_mounted && !screen.is_expanded(), |d| {
+                d.child(screen.home_controls(monitor, cx))
+            })
             .when_some(
                 open_chat_target.filter(|_| !focused.offline && !focused.creating),
                 |d, card_id| {
@@ -327,7 +352,10 @@ impl Scene<'_> {
                                     .stroke(visuals::sidebar().detail_stroke)
                                     .color(t.muted),
                             )
-                            .child(tr("ade.overview.openChat")),
+                            .when(compact_actions, |d| {
+                                d.tooltip(tooltip(tr("ade.overview.openChat")))
+                            })
+                            .when(!compact_actions, |d| d.child(tr("ade.overview.openChat"))),
                     )
                 },
             );
@@ -442,9 +470,17 @@ impl Scene<'_> {
             .bg(if in_end_pane { t.auxiliary() } else { t.canvas })
             .when(in_end_pane, |d| d.pl(px(left_inset)))
             .child(header)
-            .child(stage)
-            .child(subline)
-            .child(ribbon)
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .items_center()
+                    .justify_center()
+                    .child(stage)
+                    .child(subline)
+                    .child(ribbon),
+            )
             .into_any_element()
     }
 

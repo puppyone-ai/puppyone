@@ -350,7 +350,9 @@ impl Shell {
                         self.agent.overview.focused_machine().cloned()
                     && self.hosted_project(cx).as_deref() != Some(project_id.as_str())
                 {
-                    self.wake_overview_cloud_computer(project_id, cx);
+                    self.agent
+                        .overview
+                        .lookup_screen(project_id, true, &self.prefs.store, cx);
                 } else {
                     self.retry_workspace_surface(cx);
                 }
@@ -1085,6 +1087,7 @@ impl Shell {
             } => self.active_context(cx).matches_remote(device_id, folder_id),
         };
         if !selected {
+            self.sidebar.update(cx, |s, cx| s.close_home_detail(cx));
             self.browse_workspace(target.clone(), cx);
         }
         self.session
@@ -1448,18 +1451,25 @@ impl Shell {
             }
             SessionsEvent::Activated { generation } => {
                 let in_overview = self.agent.overview.open();
-                if in_overview && self.active_context(cx).is_current(*generation) {
+                if !self.active_context(cx).is_current(*generation) {
+                    return;
+                }
+                if in_overview {
+                    let current = self.agent.sessions.read(cx).shown();
+                    let previous = self.agent.overview.chat().map(|(_, id)| id.as_str());
+                    if previous != current {
+                        self.sidebar.update(cx, |s, cx| s.close_home_detail(cx));
+                        self.cloud.update(cx, |c, cx| c.release_screen_control(cx));
+                    }
                     self.open_overview_chat(cx);
                 }
                 let active = self.active_context(cx);
-                if !active.is_current(*generation) {
-                    return;
-                }
                 let target = active.workspace().cloned();
                 let is_draft = matches!(
                     active.intent(),
                     super::super::active_context::ContextIntent::NewDraft
-                );
+                ) && self.agent.overview.restoring_generation.take()
+                    != Some(*generation);
                 self.set_popover(None, cx);
                 if !in_overview {
                     self.cloud.update(cx, |c, cx| c.close_screen(cx));
@@ -1537,8 +1547,16 @@ impl Shell {
             window,
             cx,
         );
-        cx.observe(&self.agent.sidebar, |s, _, cx| {
-            if s.agent.overview.open() {
+        // A screen can belong to a different computer than the chat, so the
+        // workspace's authority guard alone cannot retire a removed monitor.
+        cx.observe(&self.agent.sidebar, |s, sidebar, cx| {
+            let Some(target) = s.agent.overview.focused_machine() else {
+                return;
+            };
+            if !target.is_local() && !sidebar.read(cx).overview_available(target, cx) {
+                let screen = s.cloud.read(cx).screen.clone();
+                screen.update(cx, |screen, cx| screen.retire_home_monitor(target, cx));
+                s.agent.overview.back_to_grid();
                 cx.notify();
             }
         })
@@ -2034,6 +2052,11 @@ impl Shell {
                 self.open_settings(Page::ModelConnections, window, cx)
             }
             AgentBenchEvent::OpenAccount => self.open_credit_sheet(window, cx),
+            AgentBenchEvent::OpenAgentFile { .. } | AgentBenchEvent::OpenAgentUrl(_)
+                if self.agent.overview.open() && !self.agent.overview.showing_chat() =>
+            {
+                return;
+            }
             AgentBenchEvent::OpenAgentFile { root, path } => {
                 let clean = crate::features::chat_session::strip_file_line_anchor(path);
                 if self.is_agent_view(cx) {
@@ -2156,7 +2179,9 @@ impl Shell {
                 cx.notify();
             }
             AgentBenchEvent::ClosedLastTab => {
-                if self.is_agent_view(cx) {
+                if self.agent.overview.open() && !self.agent.sessions.read(cx).has_pending_card() {
+                    self.close_overview_chat(window, cx);
+                } else if self.is_agent_view(cx) {
                     // Never spawn a ghost blank composer while a clicked
                     // historical Cloud Card is awaiting its Machine connection.
                     if !self.agent.sessions.read(cx).has_pending_card() {
@@ -2360,6 +2385,7 @@ impl Shell {
                 return self.open_screen_billing(window, cx);
             }
             SidebarEvent::OpenSettings(page) => return self.open_settings(*page, window, cx),
+            SidebarEvent::FocusChatScreen => self.focus_overview_active_computer(window, cx),
             SidebarEvent::Closed => self.frame.focus.focus(window, cx),
             SidebarEvent::GitFailure => return self.git_failure(cx),
             SidebarEvent::DeleteCloudComputer { project_id, name } => {
@@ -2372,6 +2398,7 @@ impl Shell {
             }
             SidebarEvent::ComputeSurfaceOpened => {
                 if self.is_agent_view(cx)
+                    && self.sidebar.read(cx).needs_cloud_compute(cx)
                     && let Some(project_id) =
                         self.active_context(cx).hosted_project().map(str::to_owned)
                 {
@@ -2721,6 +2748,21 @@ impl Shell {
     pub(in crate::app) fn account_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.refresh_cloud_catalog(false, cx);
         self.guard_cloud_authority(window, cx);
+        if self
+            .agent
+            .overview
+            .sync_authority(cloud_authority::account_key(cx))
+        {
+            let home = self.agent.overview.open();
+            self.cloud
+                .read(cx)
+                .screen
+                .clone()
+                .update(cx, |s, cx| s.forget_home_account(cx));
+            if home {
+                self.sync_home_visibility(cx);
+            }
+        }
         if self.agent.sessions.update(cx, |s, cx| s.sync_authority(cx)) {
             self.agent.live.clear_toggles();
             self.explorer

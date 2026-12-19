@@ -26,24 +26,33 @@ impl Shell {
         if !self.agent.overview.open() {
             return;
         }
-        self.agent.overview.clear();
-        self.agent
-            .sidebar
-            .update(cx, |s, cx| s.set_overview(false, false, cx));
-        self.sidebar
-            .update(cx, |s, cx| s.set_overview_open(false, cx));
+        self.agent.overview.leave();
+        self.sync_home_visibility(cx);
         self.sync_session_view(cx);
         cx.notify();
     }
 
-    pub(in crate::app) fn open_overview_chat(&mut self, cx: &mut Context<Self>) {
-        if !self.agent.overview.open() {
-            return;
-        }
-        self.agent.overview.chat_open = true;
+    /// Project one presentation into the borrowed views, never the other way around.
+    pub(in crate::app) fn sync_home_visibility(&mut self, cx: &mut Context<Self>) {
+        let home = self.agent.overview.open();
+        let chat = self.agent.overview.showing_chat();
         self.agent
             .sidebar
-            .update(cx, |s, cx| s.set_overview(true, true, cx));
+            .update(cx, |s, cx| s.set_overview(home, chat, cx));
+        self.sidebar
+            .update(cx, |s, cx| s.set_overview(home, chat, cx));
+        self.agent
+            .sessions
+            .update(cx, |s, cx| s.set_chat_hidden(home && !chat, cx));
+    }
+
+    pub(in crate::app) fn open_overview_chat(&mut self, cx: &mut Context<Self>) {
+        let sessions = self.agent.sessions.read(cx);
+        let Some(id) = sessions.shown() else { return };
+        self.agent
+            .overview
+            .set_chat(Some((sessions.active_machine(), id.to_owned())));
+        self.sync_home_visibility(cx);
         cx.notify();
     }
 
@@ -55,11 +64,8 @@ impl Shell {
         if !self.agent.overview.showing_chat() {
             return;
         }
-        self.agent.overview.chat_open = false;
-        self.agent.overview.end_split_drag();
-        self.agent
-            .sidebar
-            .update(cx, |s, cx| s.set_overview(true, false, cx));
+        self.agent.overview.set_chat(None);
+        self.sync_home_visibility(cx);
         self.frame.focus.focus(window, cx);
         cx.notify();
     }
@@ -89,7 +95,7 @@ impl Shell {
         self.agent
             .sidebar
             .update(cx, |side, cx| side.show_card(card, None, window, cx));
-        self.open_overview_chat(cx);
+        // Only a successful Sessions activation may expose the selected chat.
     }
 
     /// Zooms only Home's computers surface into `machine` without changing
@@ -121,116 +127,25 @@ impl Shell {
         if m.offline {
             return;
         }
-        self.agent.overview.selected = Some(machine.clone());
-        self.agent.overview.focused = Some(machine.clone());
-        self.agent.overview.cancel_flight();
-        self.agent.overview.cancel_cloud_lookup();
-        self.cloud.update(cx, |cloud, cx| {
-            cloud.release_screen_control(cx);
-            cloud.set_screen_expanded(false, cx);
-        });
-        match machine {
-            sessions::Machine::Local => {
-                // Physical computer: never captures or binds a screen stream.
-                let screen = self.cloud.read(cx).screen.clone();
-                screen.update(cx, |s, cx| {
-                    if s.is_shown(cx) {
-                        s.close(cx);
-                    }
-                });
-            }
-            sessions::Machine::Remote(device_id) => {
-                let device_id = device_id.clone();
-                let screen = self.cloud.read(cx).screen.clone();
-                screen.update(cx, |s, cx| {
-                    s.bind_personal(Some(device_id), cx);
-                    s.show(cx);
-                });
-            }
-            sessions::Machine::Cloud(project_id) => {
-                let project_id = project_id.clone();
-                let cloud_screen_enabled =
-                    crate::features::flags::cloud_screen_enabled(&self.prefs.store, cx);
-                let screen = self.cloud.read(cx).screen.clone();
-                screen.update(cx, |s, cx| s.bind_personal(None, cx));
-                if !cloud_screen_enabled {
-                    screen.update(cx, |s, cx| {
-                        if s.is_shown(cx) {
-                            s.close(cx);
-                        }
-                    });
-                    cx.notify();
-                    return;
-                }
-                let already_bound = screen.read(cx).bound_machine()
-                    == Some(sessions::Machine::Cloud(project_id.clone()))
-                    && screen.read(cx).has_target();
-                if already_bound {
-                    screen.update(cx, |s, cx| {
-                        if s.entry_available(cx) {
-                            s.show(cx);
-                        }
-                    });
-                } else if let Some(target) = self
-                    .files(cx)
-                    .workspace
-                    .as_ref()
-                    .and_then(|ws| ws.sandbox_target())
-                    .filter(|t| t.project_id() == project_id)
-                {
-                    screen.update(cx, |s, cx| {
-                        s.set_target(Some(target), cx);
-                        if s.entry_available(cx) {
-                            s.show(cx);
-                        }
-                    });
-                } else if let Some((broker, binding)) =
-                    crate::features::cloud::account::broker_and_binding(cx)
-                {
-                    screen.update(cx, |s, cx| {
-                        if s.is_shown(cx) {
-                            s.close(cx);
-                        }
-                        s.set_target(None, cx);
-                    });
-                    self.agent.overview.cloud_connecting = Some(project_id.clone());
-                    let lookup_id = project_id.clone();
-                    let task = cx.spawn(async move |this, cx| {
-                        let cancel = crate::cloud::auth::Cancellation::default();
-                        let pid = lookup_id.clone();
-                        let fetched = cx
-                            .background_executor()
-                            .spawn(async move {
-                                crate::workspace::cloud::sandbox::SandboxTarget::fetch(
-                                    broker, binding, pid, &cancel,
-                                )
-                            })
-                            .await;
-                        let _ = this.update(cx, |s, cx| {
-                            if s.agent.overview.focused.as_ref()
-                                != Some(&sessions::Machine::Cloud(lookup_id.clone()))
-                            {
-                                return;
-                            }
-                            s.agent.overview.cloud_connecting = None;
-                            s.agent.overview.cloud_lookup = None;
-                            if let Ok(target) = fetched {
-                                let screen = s.cloud.read(cx).screen.clone();
-                                screen.update(cx, |sc, cx| {
-                                    sc.set_target(Some(target), cx);
-                                    if sc.entry_available(cx) {
-                                        sc.show(cx);
-                                    }
-                                });
-                            }
-                            cx.notify();
-                        });
-                    });
-                    self.agent.overview.cloud_lookup = Some((project_id, task));
-                }
-            }
+        if self.agent.overview.focused_machine() == Some(machine) {
+            return;
         }
+        self.agent.overview.focus_screen(machine.clone());
+        self.bind_home_monitor(cx);
+        self.frame.focus.focus(window, cx);
         cx.notify();
+    }
+
+    fn bind_home_monitor(&mut self, cx: &mut Context<Self>) {
+        let workspace = self
+            .files(cx)
+            .workspace
+            .as_ref()
+            .and_then(|ws| ws.sandbox_target());
+        let screen = self.cloud.read(cx).screen.clone();
+        self.agent
+            .overview
+            .bind_monitor(&screen, &self.prefs.store, workspace, cx);
     }
 
     pub(in crate::app) fn clear_overview_focus(
@@ -238,17 +153,15 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.agent.overview.focused.take().is_none() {
+        if self.agent.overview.focused_machine().is_none() {
             return;
         }
-        self.agent.overview.cancel_cloud_lookup();
+        self.agent.overview.back_to_grid();
         self.cloud.update(cx, |cloud, cx| {
             cloud.release_screen_control(cx);
             cloud.set_screen_expanded(false, cx);
         });
-        if !self.agent.overview.chat_open {
-            self.frame.focus.focus(window, cx);
-        }
+        self.frame.focus.focus(window, cx);
         cx.notify();
     }
 
@@ -258,7 +171,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(current) = self.agent.overview.focused.clone() else {
+        let Some(current) = self.agent.overview.focused_machine().cloned() else {
             return;
         };
         let computers: Vec<_> = self
@@ -290,72 +203,12 @@ impl Shell {
         if !self.agent.overview.open() {
             return;
         }
+        self.sidebar.update(cx, |s, cx| s.close_home_detail(cx));
         let machine = self.agent.sessions.read(cx).active_machine();
         self.focus_overview_computer(&machine, window, cx);
     }
 
-    /// Wakes a sleeping Cloud Computer that is currently zoomed inside Home
-    /// without switching `ActiveContext` or the active Chat on the left.
-    pub(in crate::app) fn wake_overview_cloud_computer(
-        &mut self,
-        project_id: String,
-        cx: &mut Context<Self>,
-    ) {
-        let Some((broker, binding)) = crate::features::cloud::account::broker_and_binding(cx)
-        else {
-            return;
-        };
-        self.agent.overview.cancel_cloud_lookup();
-        self.agent.overview.cloud_connecting = Some(project_id.clone());
-        let lookup_id = project_id.clone();
-        let task = cx.spawn(async move |this, cx| {
-            let cancel = crate::cloud::auth::Cancellation::default();
-            let pid = lookup_id.clone();
-            let woke = cx
-                .background_executor()
-                .spawn(async move {
-                    let target = crate::workspace::cloud::Target::ProjectRoot {
-                        project_id: pid.clone(),
-                    };
-                    let _ = crate::workspace::cloud::opening::prepare(
-                        broker.clone(),
-                        binding.clone(),
-                        target,
-                        &cancel,
-                        false,
-                        |_| {},
-                    );
-                    crate::workspace::cloud::sandbox::SandboxTarget::fetch(
-                        broker, binding, pid, &cancel,
-                    )
-                })
-                .await;
-            let _ = this.update(cx, |s, cx| {
-                if s.agent.overview.focused.as_ref()
-                    != Some(&sessions::Machine::Cloud(lookup_id.clone()))
-                {
-                    return;
-                }
-                s.agent.overview.cloud_connecting = None;
-                s.agent.overview.cloud_lookup = None;
-                if let Ok(target) = woke {
-                    let screen = s.cloud.read(cx).screen.clone();
-                    screen.update(cx, |sc, cx| {
-                        sc.set_target(Some(target), cx);
-                        if sc.entry_available(cx) {
-                            sc.show(cx);
-                        }
-                    });
-                }
-                cx.notify();
-            });
-        });
-        self.agent.overview.cloud_lookup = Some((project_id, task));
-        cx.notify();
-    }
-
-    /// Resolves the live `MachineScreen` stage rectangle for this frame across
-    /// IDE View, ADE single-computer drawer, and ADE Home's zoomed computer panel.
+    /// Home mounts its own measured inline viewport. Only fullscreen is an overlay.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::app) fn active_screen_stage(
         &self,
@@ -370,22 +223,11 @@ impl Shell {
     ) -> Option<Rect> {
         let screen_expanded = self.cloud.read(cx).screen_expanded(cx);
         if self.agent.overview.open() {
-            if !self.agent.overview.owns_screen() {
-                return None;
-            }
             let screen = self.cloud.read(cx).screen.read(cx);
-            if screen.bound_machine().as_ref() != self.agent.overview.focused_machine()
-                || !screen.is_shown(cx)
-            {
-                return None;
-            }
-            if screen_expanded {
-                return Some(Rect::new(0., 0., w, h));
-            }
-            return self
-                .agent
-                .overview
-                .live_screen_stage(&self.frame.layout, headerless, window, cx);
+            return (screen_expanded
+                && self.agent.overview.owns_screen()
+                && screen.bound_machine().as_ref() == self.agent.overview.focused_machine())
+            .then(|| Rect::new(0., 0., w, h));
         }
         if screen_expanded {
             return Some(Rect::new(0., 0., w, h));
@@ -402,21 +244,24 @@ impl Shell {
         )
     }
 
-    pub(in crate::app) fn unwind_overview(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.agent.overview.focused.is_some() {
+    pub(in crate::app) fn unwind_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.cloud.read(cx).screen_interactive(cx) {
+            self.cloud.update(cx, |c, cx| c.release_screen_control(cx));
+        } else if self.cloud.read(cx).screen_expanded(cx) {
+            self.cloud
+                .update(cx, |c, cx| c.set_screen_expanded(false, cx));
+        } else if self.sidebar.read(cx).home_detail() {
+            self.sidebar.update(cx, |s, cx| s.close_home_detail(cx));
+            self.frame.focus.focus(window, cx);
+            cx.notify();
+        } else if self.agent.overview.focused_machine().is_some() {
             self.clear_overview_focus(window, cx);
-        } else if self.agent.overview.chat_open {
+        } else if self.agent.overview.showing_chat() {
             self.close_overview_chat(window, cx);
-        } else {
-            self.toggle_overview(window, cx);
         }
     }
 
-    pub(in crate::app) fn toggle_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::app) fn show_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.is_agent_view(cx)
             || self.file_mode()
             || self.modal(cx)
@@ -425,28 +270,13 @@ impl Shell {
             return;
         }
         if self.agent.overview.open() {
-            if self.agent.overview.focused.is_some() {
-                self.clear_overview_focus(window, cx);
-                return;
-            }
-            if self.agent.overview.chat_open {
-                self.close_overview_chat(window, cx);
-                return;
-            }
-            let focus = self.agent.overview.return_focus.take();
-            self.dismiss_overview(cx);
-            if let Some(focus) = focus {
-                focus.focus(window, cx);
-            }
             return;
         }
         let current = self.agent.sessions.read(cx).active_machine();
-        self.agent.overview.return_focus = window.focused(cx);
+        self.agent
+            .overview
+            .sync_authority(cloud_authority::account_key(cx));
         self.set_popover(None, cx);
-        self.cloud.update(cx, |cloud, cx| {
-            cloud.release_screen_control(cx);
-            cloud.set_screen_expanded(false, cx);
-        });
         let returning = (!cx.reduce_motion() && self.right_shows(Surface::Screen, cx))
             .then(|| {
                 self.agent
@@ -457,12 +287,12 @@ impl Shell {
                     .find(|m| m.machine == current)
             })
             .flatten();
-        self.sidebar
-            .update(cx, |s, cx| s.set_overview_open(true, cx));
         self.agent.overview.show(current, returning);
-        self.agent
-            .sidebar
-            .update(cx, |s, cx| s.set_overview(true, false, cx));
+        self.agent.restore_home_selection(window, cx);
+        self.sync_home_visibility(cx);
+        if self.agent.overview.focused_machine().is_some() {
+            self.bind_home_monitor(cx);
+        }
         self.frame.focus.focus(window, cx);
         cx.notify();
     }
@@ -549,17 +379,20 @@ impl Shell {
         }
         if cycle {
             if !self.agent.overview.open() {
-                self.toggle_overview(window, cx);
-            } else {
-                self.clear_overview_focus(window, cx);
+                self.show_overview(window, cx);
             }
+            self.sidebar.update(cx, |s, cx| s.close_home_detail(cx));
+            self.clear_overview_focus(window, cx);
             self.agent.overview.cycling = true;
-        } else if !self.frame.focus.is_focused(window) {
+        } else if !self.frame.focus.is_focused(window) || mods.alt {
             return;
         }
-        if !cycle && self.agent.overview.focused.is_some() {
+        if !cycle && self.sidebar.read(cx).home_detail() && k.key != "escape" {
+            return;
+        }
+        if !cycle && self.agent.overview.focused_machine().is_some() {
             match k.key.as_str() {
-                "escape" => self.clear_overview_focus(window, cx),
+                "escape" => self.unwind_overview(window, cx),
                 "left" => self.step_overview_focus(-1, window, cx),
                 "right" => self.step_overview_focus(1, window, cx),
                 _ => return,
@@ -578,13 +411,13 @@ impl Shell {
             }
             "enter" => {
                 if let Some(m) = self.agent.overview.selected.clone() {
-                    self.enter_computer(&m, window, cx);
+                    self.focus_overview_computer(&m, window, cx);
                 }
             }
             digit if matches!(digit.as_bytes(), [b'1'..=b'9']) => {
                 let index = usize::from(k.key.as_bytes()[0] - b'1');
                 if let Some(m) = self.agent.sidebar.read(cx).computers(cx).get(index) {
-                    self.enter_computer(&m.machine, window, cx);
+                    self.focus_overview_computer(&m.machine, window, cx);
                 }
             }
             _ => return,
@@ -661,7 +494,22 @@ impl Shell {
                     | Command::CloudHistory
             )
         {
-            self.dismiss_overview(cx);
+            // A resource is a temporary look inside the *chat's* workspace.
+            // Never expose a hidden drawer or navigate to the preview computer.
+            if !self.agent.overview.showing_chat() {
+                return;
+            }
+            if command == Command::ToggleRightSidebar {
+                self.sidebar.update(cx, |s, cx| {
+                    if s.home_detail() {
+                        s.close_home_detail(cx)
+                    } else {
+                        s.open_files(cx)
+                    }
+                });
+                cx.notify();
+                return;
+            }
         }
         match command {
             Command::Minimize => {
@@ -842,11 +690,9 @@ impl Shell {
             Command::CloseProjectFailure => {
                 self.close_modal(|m| matches!(m, Modal::ProjectFailure { .. }), cx);
             }
-            Command::ToggleOverview => self.toggle_overview(window, cx),
+            Command::ToggleOverview => self.show_overview(window, cx),
             Command::CloseOverviewChat => self.close_overview_chat(window, cx),
-            Command::FocusOverviewActiveComputer => {
-                self.focus_overview_active_computer(window, cx)
-            }
+            Command::FocusOverviewActiveComputer => self.focus_overview_active_computer(window, cx),
             Command::ToggleExplorer => {
                 self.panes.update(cx, |p, cx| p.toggle_explorer(cx));
             }
@@ -901,9 +747,9 @@ impl Shell {
                 }
                 if !self.is_agent_view(cx) {
                     let next = crate::features::settings::WorkspaceView::Agent;
-                    self.prefs
-                        .store
-                        .update(cx, |store, cx| store.change(|p| p.workspace_view = next, cx));
+                    self.prefs.store.update(cx, |store, cx| {
+                        store.change(|p| p.workspace_view = next, cx)
+                    });
                     self.apply_workspace_view(next, window, cx);
                 }
                 if !self.agent.overview.open() {
@@ -931,9 +777,9 @@ impl Shell {
             }
             Command::SetWorkspaceView(next) => {
                 self.set_popover(None, cx);
-                self.prefs
-                    .store
-                    .update(cx, |store, cx| store.change(|p| p.workspace_view = next, cx));
+                self.prefs.store.update(cx, |store, cx| {
+                    store.change(|p| p.workspace_view = next, cx)
+                });
                 self.apply_workspace_view(next, window, cx);
             }
             Command::ToggleWorkspaceView => {
@@ -946,9 +792,9 @@ impl Shell {
                     }
                 };
                 self.set_popover(None, cx);
-                self.prefs
-                    .store
-                    .update(cx, |store, cx| store.change(|p| p.workspace_view = next, cx));
+                self.prefs.store.update(cx, |store, cx| {
+                    store.change(|p| p.workspace_view = next, cx)
+                });
                 self.apply_workspace_view(next, window, cx);
             }
             Command::Settings => self.show_settings(None, None, false, window, cx),
@@ -995,9 +841,12 @@ impl Shell {
                     p.home = true;
                 });
             }
-            // With no dialog open, Escape unwinds Home step-by-step (focused screen -> chat split -> exit),
-            // or closes a menu, external drop prompt, or Cloud conflict comparison.
-            Command::Escape if self.agent.overview.open() => self.unwind_overview(window, cx),
+            // Menus and dialogs take precedence over the Home pane underneath.
+            Command::Escape
+                if self.agent.overview.open() && !self.sidebar.read(cx).home_detail() =>
+            {
+                self.unwind_overview(window, cx)
+            }
             Command::Escape if self.editor.read(cx).open_pane_menu(cx).is_some() => {
                 if let Some(editor) = self.editor.read(cx).open_pane_menu(cx) {
                     editor.update(cx, |e, cx| e.dismiss_pane_menu(window, cx));
@@ -1030,9 +879,12 @@ impl Shell {
                         .focus_handle()
                         .contains_focused(window, cx) =>
             {
-                self.context
-                    .cloud_history
-                    .update(cx, |h, cx| h.back(cx));
+                self.context.cloud_history.update(cx, |h, cx| h.back(cx));
+            }
+            Command::Escape if self.sidebar.read(cx).home_detail() => {
+                if !self.explorer.view.update(cx, |e, cx| e.dismiss_menu(cx)) {
+                    self.unwind_overview(window, cx);
+                }
             }
             Command::Escape => {
                 let closed_file = self
@@ -1137,12 +989,7 @@ impl Shell {
                     .sidebar
                     .update(cx, |s, cx| s.toggle_cloud_history(&project, cx));
                 if open {
-                    let history = self
-                        .context
-                        .cloud_history
-                        .read(cx)
-                        .focus_handle()
-                        .clone();
+                    let history = self.context.cloud_history.read(cx).focus_handle().clone();
                     history.focus(window, cx);
                 } else {
                     self.frame.focus.focus(window, cx);

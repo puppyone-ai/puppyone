@@ -145,6 +145,8 @@ pub(in crate::app) struct Sessions {
     /// Card mounted in the persistent workbench, including when its native
     /// slot is detached. UI and actions always use shown() instead.
     mounted_card: Option<String>,
+    /// A retained tab behind the Home wall is not being read.
+    chat_hidden: bool,
     /// Each card's focused session, to focus it again.
     focus: HashMap<String, String>,
     /// A sleeping Cloud Card clicked while its Cloud Machine was still Cold or
@@ -246,6 +248,7 @@ impl Sessions {
             unread: HashSet::new(),
             recent: Vec::new(),
             mounted_card: None,
+            chat_hidden: false,
             focus: HashMap::new(),
             pending_cloud_card: None,
             navigation: Default::default(),
@@ -1016,9 +1019,10 @@ impl Sessions {
                 focused = Some(id.clone());
             }
             let state = State::of(tab);
-            let seen = self
-                .shown()
-                .is_some_and(|c| self.library.card_of(&id).is_some_and(|card| card.id == c));
+            let seen = !self.chat_hidden
+                && self
+                    .shown()
+                    .is_some_and(|c| self.library.card_of(&id).is_some_and(|card| card.id == c));
             let live = self.live.get_mut(&id).expect("listed above");
             let activity_changed = live.state.busy() != state.busy();
             if live.state.busy() && !state.busy() {
@@ -1448,6 +1452,57 @@ impl Sessions {
         }
     }
 
+    /// A Home bookmark is only a hint. Never synthesize a missing card or draft.
+    pub(in crate::app) fn restore_card(
+        &mut self,
+        machine: &Machine,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(card) = self.library.card(id) else {
+            return false;
+        };
+        if card.machine != *machine
+            || (!self.listed(card) && !card.sessions.iter().any(|s| self.live.contains_key(&s.id)))
+        {
+            return false;
+        }
+        if self.shown() != Some(id) {
+            self.show_card(id, None, window, cx);
+        }
+        self.shown() == Some(id) && self.chat_visible(cx)
+    }
+
+    pub(in crate::app) fn set_chat_hidden(&mut self, hidden: bool, cx: &mut Context<Self>) {
+        if self.chat_hidden == hidden {
+            return;
+        }
+        self.chat_hidden = hidden;
+        if !hidden && let Some(card) = self.shown().and_then(|id| self.library.card(id)) {
+            for session in &card.sessions {
+                self.unread.remove(&session.id);
+            }
+        }
+        self.sync_active_reader(cx);
+        cx.notify();
+    }
+
+    fn sync_active_reader(&self, cx: &mut App) {
+        let active = self
+            .shown()
+            .filter(|_| !self.chat_hidden)
+            .and_then(|id| self.library.card(id))
+            .and_then(|card| self.focused(card).or(card.sessions.first()))
+            .and_then(|s| Some((s.remote_device.clone()?, s.thread_id()?.to_owned())));
+        crate::features::hosts::host_status_feed(cx).update(cx, |feed, cx| {
+            if let Some((dev, thread)) = &active {
+                feed.mark_seen(dev, thread, cx);
+            }
+            feed.set_active_session(active, cx);
+        });
+    }
+
     // ------------------------------------------------------------ commands
 
     /// Shows card `id` on the right, its sleeping sessions reopened (a
@@ -1619,18 +1674,6 @@ impl Sessions {
                 .update(cx, |w, cx| w.focus_active(window, cx));
         }
         let focused_session = self.focused(&card).or(card.sessions.first());
-        let active_remote = focused_session.and_then(|s| {
-            let dev = s.remote_device.clone()?;
-            let tid = s.thread_id()?.to_owned();
-            Some((dev, tid))
-        });
-        let feed = crate::features::hosts::host_status_feed(cx);
-        feed.update(cx, |f, cx| {
-            if let Some((ref dev, ref tid)) = active_remote {
-                f.mark_seen(dev, tid, cx);
-            }
-            f.set_active_session(active_remote, cx);
-        });
         let target = match &card.machine {
             Machine::Remote(device_id) => {
                 let Some(folder_id) = focused_session.and_then(|s| s.remote_folder.clone()) else {
@@ -1647,6 +1690,7 @@ impl Sessions {
                 .map(WorkspaceTarget::Local),
         };
         self.activate(target, Some(card.id.clone()), card.is_draft(), cx);
+        self.sync_active_reader(cx);
         self.persist();
         cx.notify();
     }

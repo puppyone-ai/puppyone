@@ -180,7 +180,7 @@ impl Pose {
         Self::at_rect(place, on_stage_modal(window, aspect))
     }
 
-    fn at_rect(place: Place, open: Rect) -> Self {
+    pub(in crate::features::cloud::screen) fn at_rect(place: Place, open: Rect) -> Self {
         match place {
             Place::Stage => Self {
                 rect: open,

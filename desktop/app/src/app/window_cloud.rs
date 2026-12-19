@@ -552,7 +552,8 @@ impl WindowCloud {
         self.screen.read(cx).render_live(&self.screen, layout, cx)
     }
     pub fn screen_shown(&self, cx: &App) -> bool {
-        self.screen.read(cx).is_shown(cx)
+        let screen = self.screen.read(cx);
+        screen.is_shown(cx) && (!screen.in_home() || screen.is_expanded())
     }
     pub fn screen_expanded(&self, cx: &App) -> bool {
         self.screen.read(cx).is_expanded()
@@ -567,7 +568,10 @@ impl WindowCloud {
         self.screen.update(cx, |s, cx| s.release_control(cx));
     }
     pub fn close_screen(&mut self, cx: &mut Context<Self>) {
-        self.screen.update(cx, |s, cx| s.close(cx));
+        // Workspace file/URL actions do not own Home's inline monitor.
+        if !self.screen.read(cx).in_home() {
+            self.screen.update(cx, |s, cx| s.close(cx));
+        }
     }
     /// Computer Mode: the window's local workspace, whose computer (if it
     /// is one) the screen shows.

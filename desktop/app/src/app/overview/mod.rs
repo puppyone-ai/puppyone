@@ -4,6 +4,7 @@
 //! without changing `ActiveContext` or leaving Home. Only explicit machine
 //! selection (the left computer rail / computer heading, or ⌥S) enters a single
 //! computer's dedicated workspace.
+mod connection;
 mod focus;
 mod grid;
 mod motion;
@@ -107,24 +108,23 @@ pub(super) fn layers(
 
 #[derive(Default)]
 pub(super) struct Overview {
+    /// A keyboard cursor is not a page, a chat route, or a screen binding.
     pub selected: Option<Machine>,
-    /// True while Home displays the active Chat beside the computers wall.
-    pub chat_open: bool,
-    /// When `Some`, the Home computers surface zooms into this single computer's
-    /// screen independently of the active Chat.
-    pub focused: Option<Machine>,
+    visible: bool,
+    /// Window-local bookmarks only. Sessions owns tabs, drafts and the execution context.
+    chat: Option<(Machine, String)>,
+    focused: Option<Machine>,
+    authority: Option<String>,
+    pub restoring_generation: Option<u64>,
     pub layout_mode: GridLayout,
-    /// Right-pane share `[0.25, 0.75]` while `chat_open` is true (independent of
+    /// Right-pane share `[0.24, 0.72]` while showing a chat (independent of
     /// single-computer `PaneLayout.right`).
     split_ratio: Option<f32>,
     dragging_split: bool,
     split_focus: Option<FocusHandle>,
-    /// Background sandbox descriptor lookup when zooming a Cloud Computer whose
-    /// workspace is not currently loaded in this window.
-    pub cloud_lookup: Option<(String, Task<()>)>,
-    pub cloud_connecting: Option<String>,
+    lookup: Option<connection::Lookup>,
+    lookup_failed: bool,
     pub cycling: bool,
-    pub return_focus: Option<FocusHandle>,
     scroll: ScrollHandle,
     reveal: bool,
     columns: usize,
@@ -134,11 +134,52 @@ pub(super) struct Overview {
 
 impl Overview {
     pub fn open(&self) -> bool {
-        self.selected.is_some()
+        self.visible
     }
 
     pub fn showing_chat(&self) -> bool {
-        self.open() && self.chat_open
+        self.open() && self.chat.is_some()
+    }
+
+    pub fn chat(&self) -> Option<&(Machine, String)> {
+        self.chat.as_ref()
+    }
+
+    pub fn set_chat(&mut self, card: Option<(Machine, String)>) {
+        if card.is_none() {
+            self.end_split_drag();
+        }
+        self.chat = card;
+    }
+
+    pub fn focus_screen(&mut self, machine: Machine) {
+        self.cancel_flight();
+        self.cancel_cloud_lookup();
+        self.selected = Some(machine.clone());
+        self.focused = Some(machine);
+    }
+
+    pub fn back_to_grid(&mut self) {
+        self.cancel_cloud_lookup();
+        self.focused = None;
+        self.reveal = true;
+    }
+
+    pub fn sync_authority(&mut self, authority: Option<String>) -> bool {
+        if self.authority == authority {
+            return false;
+        }
+        self.authority = authority;
+        if self.chat.as_ref().is_some_and(|(m, _)| !m.is_local()) {
+            self.set_chat(None);
+        }
+        if self.focused.as_ref().is_some_and(|m| !m.is_local()) {
+            self.back_to_grid();
+        }
+        self.selected = None;
+        self.restoring_generation = None;
+        self.cancel_flight();
+        true
     }
 
     pub fn focused_machine(&self) -> Option<&Machine> {
@@ -162,34 +203,34 @@ impl Overview {
     }
 
     pub fn cancel_cloud_lookup(&mut self) {
-        self.cloud_lookup = None;
-        self.cloud_connecting = None;
+        self.lookup = None;
+        self.lookup_failed = false;
     }
 
     pub fn show(&mut self, current: Machine, returning: Option<Computer>) {
         self.tiles.borrow_mut().clear();
         self.cancel_cloud_lookup();
         self.dragging_split = false;
-        self.chat_open = false;
-        self.focused = None;
-        self.flight = returning.map(|m| motion::Flight::new(m, true));
-        self.selected = Some(current);
+        self.visible = true;
+        self.flight = returning
+            .filter(|_| self.chat.is_none() && self.focused.is_none())
+            .map(|m| motion::Flight::new(m, true));
+        self.selected = Some(self.focused.clone().unwrap_or(current));
         self.reveal = true;
     }
 
     pub fn fly_in(&mut self, m: Computer) {
-        if self.tiles.borrow().contains_key(&m.machine) {
+        if self.focused.is_none() && self.tiles.borrow().contains_key(&m.machine) {
             self.flight = Some(motion::Flight::new(m, false));
         }
     }
 
-    pub fn clear(&mut self) {
+    pub fn leave(&mut self) {
+        self.visible = false;
         self.selected = None;
-        self.chat_open = false;
-        self.focused = None;
         self.dragging_split = false;
         self.cycling = false;
-        self.return_focus = None;
+        self.restoring_generation = None;
         self.cancel_cloud_lookup();
         self.cancel_flight();
     }
@@ -250,7 +291,7 @@ impl Overview {
         }
         let x0 = panes.layout.editor.x;
         let avail = (width - x0).max(0.);
-        if !self.chat_open {
+        if !self.showing_chat() {
             panes.end = None;
             panes.end_hidden = true;
             panes.end_phase = panes::PanePhase::Closed;
@@ -277,38 +318,6 @@ impl Overview {
         // dedicated Home split sash instead.
         panes.end_hidden = true;
         panes.end_phase = panes::PanePhase::Open;
-    }
-
-    /// Deterministic viewport rectangle for the live `MachineScreen` inside
-    /// Home's zoomed computer panel (matches `focus.rs` chrome heights exactly).
-    pub fn live_screen_stage(
-        &self,
-        layout: &panes::Layout,
-        headerless: bool,
-        window: &Window,
-        cx: &App,
-    ) -> Option<Rect> {
-        if !self.owns_screen() {
-            return None;
-        }
-        let panel = if self.chat_open {
-            layout.auxiliary
-        } else {
-            layout.editor
-        };
-        let left_inset = if self.chat_open {
-            theme::metric::PEER_DIVIDER_WIDTH
-        } else {
-            0.
-        };
-        let _ = (headerless, window, cx);
-        let top_inset = theme::HEADER;
-        let bottom_inset = focus::SUBLINE_HEIGHT + focus::RIBBON_HEIGHT;
-        let x = panel.x + left_inset;
-        let y = panel.y + top_inset;
-        let w = (panel.w - left_inset).max(0.);
-        let h = (panel.h - top_inset - bottom_inset).max(0.);
-        (w > 40. && h > 40.).then(|| Rect::new(x, y, w, h))
     }
 
     pub fn move_highlight(&mut self, key: &str, computers: &[Computer]) {
@@ -349,7 +358,10 @@ impl Scene<'_> {
         if !self.agent.overview.open() {
             return (None, None);
         }
-        let in_end = self.agent.overview.chat_open;
+        let in_end = self.agent.overview.showing_chat();
+        if in_end && self.sidebar.read(cx).home_detail() {
+            return (None, Some(self.sidebar.clone().into_any_element()));
+        }
         let panel = if in_end {
             frame.layout.auxiliary
         } else {
@@ -373,7 +385,7 @@ impl Scene<'_> {
         window: &Window,
         cx: &Context<Shell>,
     ) -> Vec<AnyElement> {
-        if !self.agent.overview.showing_chat() {
+        if !self.agent.overview.showing_chat() || self.cloud.read(cx).screen_expanded(cx) {
             return Vec::new();
         }
         let editor = frame.layout.editor;

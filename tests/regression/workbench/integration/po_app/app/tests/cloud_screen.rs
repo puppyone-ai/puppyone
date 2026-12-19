@@ -1123,11 +1123,28 @@ fn check_agent_screen(cx: &mut TestAppContext, custom: bool) {
             count,
             "overview focus reuses the stream"
         );
-        // Unwinding Home (Esc -> grid -> exit) returns to project-a's drawer without reconnecting.
+        let viewport = cx.debug_bounds("ade-overview-focus-stage").unwrap();
+        let live = cx.debug_bounds("cloud-screen-live").unwrap();
+        let actions = cx.debug_bounds("ade-home-screen-actions").unwrap();
+        let controls = cx.debug_bounds("ade-home-monitor-controls").unwrap();
+        assert_eq!(
+            live, viewport,
+            "one measured rectangle for preview and stream"
+        );
+        assert!(controls.top() >= viewport.bottom());
+        assert!((f32::from(actions.center().y - controls.center().y)).abs() < 1.1);
+        view.read_with(cx, |s, cx| {
+            let screen = s.cloud.read(cx).screen.read(cx);
+            assert!(screen.pointer_at(live.center()).is_some());
+            assert!(screen.pointer_at(controls.center()).is_none());
+        });
+        // Escape returns to the wall; only a computer navigation opens the drawer.
         cx.simulate_keystrokes("escape");
         draw(cx);
         assert!(cx.debug_bounds("ade-overview-grid").is_some());
-        cx.simulate_keystrokes("escape");
+        view.update_in(cx, |s, w, cx| {
+            s.enter_computer(&Machine::cloud("project-a"), w, cx)
+        });
         draw(cx);
         assert!(cx.debug_bounds("cloud-screen-live").is_some());
         assert_eq!(

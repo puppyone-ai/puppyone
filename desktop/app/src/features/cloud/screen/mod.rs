@@ -94,7 +94,15 @@ impl ScreenLayout {
 
 /// Existing templates and shell integrations refer to this component by its original name.
 pub type CloudScreen = MachineScreen;
+/// Only a mounted monitor owns input. Thumbnails are always read-only `Glance`s.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Presentation {
+    Workspace,
+    Home,
+}
+
 pub struct MachineScreen {
+    presentation: Presentation,
     pub(crate) drawer_skin: Option<std::sync::Arc<crate::features::ui_templates::Skin>>,
     preferences: Entity<PreferencesStore>,
     focus: FocusHandle,
@@ -224,6 +232,7 @@ impl MachineScreen {
             .detach();
 
         Self {
+            presentation: Presentation::Workspace,
             drawer_skin: None,
             preferences,
             focus,
@@ -1003,18 +1012,78 @@ impl MachineScreen {
         }
     }
 
-    fn render_in_drawer(&self, entity: &Entity<Self>, stage: Rect, cx: &App) -> Option<AnyElement> {
+    /// Home borrows the same input handlers, transport and decoder as the drawer.
+    /// It supplies its own measured viewport, irrespective of the drawer template.
+    pub(crate) fn present_in_home(&mut self, home: bool, cx: &mut Context<Self>) {
+        self.presentation = if home {
+            Presentation::Home
+        } else {
+            Presentation::Workspace
+        };
+        self.release_control(cx);
+        self.set_expanded(false, cx);
+        self.resolution_menu_open = false;
+        self.live_display_rect.set(None);
+        self.viewport_bounds = None;
+        self.motion.borrow_mut().forget();
+        cx.notify();
+    }
+
+    pub(crate) fn retire_home_monitor(
+        &mut self,
+        target: &crate::workspace::machine::ConnectionTarget,
+        cx: &mut Context<Self>,
+    ) {
+        if self.in_home() && self.bound_machine().as_ref() == Some(target) {
+            self.close(cx);
+            self.bind_personal(None, cx);
+            self.set_pending_cloud_project(None, cx);
+            self.set_target(None, cx);
+        }
+        self.forget(target, cx);
+    }
+
+    pub(crate) fn forget_home_account(&mut self, cx: &mut Context<Self>) {
+        if let Some(target) = self.bound_machine() {
+            self.retire_home_monitor(&target, cx);
+        }
+        for (_, seen) in self.seen.drain() {
+            if let Seen::Frame { surface, .. } = seen {
+                surface.drop_gpu_resources(cx);
+            }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn in_home(&self) -> bool {
+        self.presentation == Presentation::Home
+    }
+
+    fn inline(&self) -> bool {
+        self.in_home() || self.drawer_skin.is_some()
+    }
+
+    pub(crate) fn home_monitor_ready(&self, cx: &App) -> bool {
+        self.presentation == Presentation::Home && self.is_shown(cx) && self.surface_ready(cx)
+    }
+
+    fn render_inline(&self, entity: &Entity<Self>, stage: Rect, cx: &App) -> Option<AnyElement> {
         if !self.shown || stage.w <= 2. * motion::STAGE_BEZEL || stage.h <= 2. * motion::STAGE_BEZEL
         {
             return None;
         }
-        let aspect = motion::aspect(self.frame_dims().or(self.last_frame_dims));
-        let split = self
-            .drawer_skin
-            .as_ref()?
-            .custom(po_ui_templates::surface::Region::Screen)
-            .is_some();
-        let pose = Pose::in_drawer(stage, aspect, split);
+        let pose = if self.presentation == Presentation::Home {
+            // Picture and pointer mapping both contain the frame inside this rect.
+            Pose::at_rect(Place::Stage, stage)
+        } else {
+            let aspect = motion::aspect(self.frame_dims().or(self.last_frame_dims));
+            let split = self
+                .drawer_skin
+                .as_ref()?
+                .custom(po_ui_templates::surface::Region::Screen)
+                .is_some();
+            Pose::in_drawer(stage, aspect, split)
+        };
         let layout = ScreenLayout {
             stage,
             shown: Some(Shown {
@@ -1158,7 +1227,7 @@ impl MachineScreen {
         let ready = self.surface_ready(cx);
         // A templated viewport is measured and painted in the same GPUI
         // frame as its siblings. Only the lightbox remains a window overlay.
-        let shown = if ready && (self.drawer_skin.is_none() || self.expanded) {
+        let shown = if ready && (!self.inline() || self.expanded) {
             let place = if self.shown {
                 Place::Stage
             } else {
@@ -1341,7 +1410,7 @@ impl MachineScreen {
         if let Some(rect) = self.live_display_rect.get() {
             return Some(rect);
         }
-        if self.drawer_skin.is_some() && !self.expanded {
+        if self.inline() && !self.expanded {
             // No painted picture yet. Never map input to the previous layout.
             return None;
         }
@@ -1616,7 +1685,7 @@ impl Render for MachineScreen {
         }
 
         let entity = cx.entity();
-        if self.expanded && self.drawer_skin.is_some() {
+        if self.expanded && self.inline() {
             // The modal owns focus and the only live toolbar while enlarged.
             return div().size_full().into_any_element();
         }
@@ -1627,7 +1696,7 @@ impl Render for MachineScreen {
             .relative()
             .size_full()
             .overflow_hidden()
-            .when(self.drawer_skin.is_none(), |d| d.bg(t.auxiliary()))
+            .when(!self.inline(), |d| d.bg(t.auxiliary()))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::on_mouse_down))
@@ -1639,7 +1708,7 @@ impl Render for MachineScreen {
             .on_key_down(cx.listener(Self::on_key_down))
             .on_key_up(cx.listener(Self::on_key_up))
             .on_modifiers_changed(cx.listener(Self::on_modifiers));
-        if self.drawer_skin.is_some() {
+        if self.inline() {
             let view = entity.clone();
             let picture =
                 crate::ui::layout::with_bounds("screen-stage-measure", move |bounds, _, cx| {
@@ -1652,11 +1721,16 @@ impl Render for MachineScreen {
                         f32::from(bounds.size.height),
                     );
                     screen
-                        .render_in_drawer(&view, stage, cx)
+                        .render_inline(&view, stage, cx)
                         .unwrap_or_else(|| div().into_any_element())
                 })
                 .size_full();
-            return self.drawer_page(&entity, input.child(picture).into_any_element(), cx);
+            let input = input.child(picture).into_any_element();
+            return if self.presentation == Presentation::Home {
+                input
+            } else {
+                self.drawer_page(&entity, input, cx)
+            };
         }
         input
             .child(
