@@ -3,6 +3,7 @@ import SwiftUI
 /// History is computer-wide. Choosing a folder for a new chat is a separate action.
 struct PersonalChatHistory: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.scenePhase) private var phase
     let computer: Computer
     let refreshID: Int
     let empty: Bool
@@ -18,12 +19,13 @@ struct PersonalChatHistory: View {
         let folders: [String]
         let refresh: Int
         let attempt: Int
+        let active: Bool
     }
 
     var body: some View {
         let folders = Array(Set(computer.folders)).sorted()
         let request = Request(id: computer.id, registration: computer.registration,
-                              folders: folders, refresh: refreshID, attempt: attempt)
+                              folders: folders, refresh: refreshID, attempt: attempt, active: phase == .active)
         VStack(alignment: .leading, spacing: 0) {
             if loading {
                 if empty { Ring().frame(maxWidth: .infinity, minHeight: 44).accessibilityLabel("Loading chats") }
@@ -39,6 +41,7 @@ struct PersonalChatHistory: View {
             }
         }
         .task(id: request) {
+            guard request.active else { return }
             loading = true
             failure = nil
             // Bound the number of simultaneous SSH requests. Publish each grant as it arrives.
@@ -51,6 +54,11 @@ struct PersonalChatHistory: View {
                 }
             }
             if !Task.isCancelled { loading = false }
+            // Reconcile an open page after a desktop edit. SwiftUI cancels
+            // this wait on navigation, suspension, registration or grant changes.
+            guard !request.folders.isEmpty else { return }
+            do { try await Task.sleep(for: .seconds(30)) } catch { return }
+            if !Task.isCancelled { attempt &+= 1 }
         }
     }
 }

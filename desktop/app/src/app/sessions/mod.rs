@@ -21,8 +21,9 @@ pub(in crate::app) enum ChatNotice {
     Offline { platform: String, name: String },
 }
 mod library;
-mod remote_history;
+mod local_directory;
 mod persistence;
+mod remote_history;
 mod state;
 
 pub(in crate::app) use arrangement::Arrangement;
@@ -126,6 +127,7 @@ pub(in crate::app) struct Sessions {
     workbench: Entity<AgentBench>,
     launcher: Entity<AgentBenchLauncher>,
     library: Library,
+    directory: local_directory::LocalDirectory,
     remote_history: Option<(u64, Task<()>)>,
     /// The saved library has been read (nothing is saved before).
     loaded: bool,
@@ -237,6 +239,7 @@ impl Sessions {
             workbench,
             launcher,
             library: Library::default(),
+            directory: Default::default(),
             remote_history: None,
             loaded: false,
             waiting_for_launch: false,
@@ -378,7 +381,14 @@ impl Sessions {
         let sessions = crate::features::hosts::local_remote_sessions(cx)
             .read(cx)
             .sessions()
-            .to_vec();
+            .iter()
+            .filter(|info| {
+                !self
+                    .directory
+                    .dismissed(&info.workspace_root, &info.session_id)
+            })
+            .cloned()
+            .collect::<Vec<_>>();
         if self
             .library
             .reconcile_local_remote_initiated_sessions(&sessions)
@@ -425,6 +435,7 @@ impl Sessions {
                     if !catalog_entries.is_empty() {
                         self.sync_cloud_appearances(&catalog_entries, cx);
                     }
+                    self.start_directory(cx);
                     self.upgrade_remote_addresses(cx);
                     self.refresh(cx);
                     self.ensure_started(window, cx);
@@ -514,6 +525,7 @@ impl Sessions {
         if !self.loaded || cfg!(test) {
             return;
         }
+        self.directory.capture(&self.library);
         let Some(value) = persistence::to_saved(&self.library) else {
             return;
         };

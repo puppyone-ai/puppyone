@@ -136,6 +136,7 @@ fn a_legacy_host_must_confirm_the_exact_entry_and_a_failed_restore_can_retry() {
     replies.send(legacy()).unwrap();
     replies
         .send(AgentSessionResponse::Sessions {
+            directory: None,
             sessions: vec![saved("other", "codex")],
         })
         .unwrap();
@@ -152,6 +153,7 @@ fn a_legacy_host_must_confirm_the_exact_entry_and_a_failed_restore_can_retry() {
     replies.send(legacy()).unwrap();
     replies
         .send(AgentSessionResponse::Sessions {
+            directory: None,
             sessions: vec![saved("other", "codex"), saved("s", "antigravity")],
         })
         .unwrap();
@@ -778,4 +780,38 @@ fn legacy_capabilities_do_not_opt_in_to_new_push_frames() {
     let (client, host) = client_of(false);
     client.discover(false).unwrap();
     assert_eq!(host.revision.receiver_count(), 0);
+}
+
+#[test]
+fn chat_directory_requires_a_consistent_snapshot_and_falls_back_for_legacy_hosts() {
+    let (client, replies, host) = saved_chat();
+    let first = || AgentSessionResponse::Sessions {
+        sessions: (0..100).map(|i| saved(&format!("s{i}"), "codex")).collect(),
+        directory: Some((100, "a".into())),
+    };
+    let last = |snapshot: &str| AgentSessionResponse::Sessions {
+        sessions: vec![SessionSummary {
+            history_only: true,
+            ..saved("hidden", "codex")
+        }],
+        directory: Some((0, snapshot.into())),
+    };
+    replies.send(first()).unwrap();
+    replies.send(last("a")).unwrap();
+    let (rows, complete) = client.chat_directory().unwrap();
+    assert!(complete);
+    assert_eq!(rows.len(), 101);
+    assert!(rows[100].history_only);
+    assert!(matches!(&host.requests.lock().unwrap()[1],
+        AgentSessionRequest::ListSessions {directory: Some((100,v)), ..} if v=="a"));
+    replies.send(first()).unwrap();
+    replies.send(last("b")).unwrap();
+    assert!(client.chat_directory().is_err());
+    replies
+        .send(AgentSessionResponse::Sessions {
+            sessions: (0..100).map(|i| saved(&format!("s{i}"), "codex")).collect(),
+            directory: None,
+        })
+        .unwrap();
+    assert!(!client.chat_directory().unwrap().1);
 }

@@ -43,6 +43,26 @@ final class ChatDirectory {
         chatOrder.compactMap { chatsById[$0] }.filter { $0.c == cid }
     }
 
+    struct Group: Identifiable {
+        let id: String
+        let chats: [ChatModel]
+    }
+
+    /// Folder IDs, never display names or the composer's selection, define the scope.
+    func groups(on computer: Computer, history: Bool) -> [Group] {
+        let chats = chats(on: computer.id)
+        guard computer.isPersonalHost else { return [Group(id: computer.id, chats: chats)] }
+        let grouped = Dictionary(grouping: chats.filter {
+            $0.sessionId?.isEmpty == false && (history || !$0.historyOnly)
+        }, by: \.f)
+        var seen = Set<String>()
+        return computer.folders.compactMap { folder in
+            guard seen.insert(folder).inserted, let rows = grouped[folder] else { return nil }
+            var sessions = Set<String>()
+            return Group(id: folder, chats: rows.filter { sessions.insert($0.sessionId ?? "").inserted })
+        }
+    }
+
     func isBusy(_ cid: String) -> Bool {
         presence[cid]?.hasWorking == true
     }

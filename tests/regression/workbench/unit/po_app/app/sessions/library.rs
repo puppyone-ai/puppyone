@@ -968,3 +968,23 @@ fn upgrade_keeps_the_chat_and_path_and_never_redirects_another_device() {
     assert_eq!(library.dismissed_remote[0].0, "stable");
     assert_eq!(library.dismissed_remote[1].0, "other");
 }
+
+#[test]
+fn directory_dismissals_do_not_cross_folder_boundaries_or_resurrect_on_refresh() {
+    use crate::agent::contract::session_port::SessionSummary;
+    let mut library = Library::default();
+    let mut row = SessionSummary {
+        id: "saved".into(),
+        provider_id: Some("codex".into()),
+        ..Default::default()
+    };
+    assert!(library.merge_remote_history("studio", "one", &[row.clone()]));
+    row.history_only = true;
+    assert!(!library.merge_remote_history("studio", "two", &[row.clone()]));
+    assert_eq!(library.cards.len(), 1);
+    assert!(library.merge_remote_history("studio", "one", &[row.clone()]));
+    assert!(library.cards.is_empty());
+    assert!(!library.merge_remote_history("studio", "one", &[row.clone()]));
+    row.history_only = false;
+    assert!(library.merge_remote_history("studio", "one", &[row]));
+}

@@ -5,7 +5,6 @@ use std::sync::{Arc, Weak};
 use po_client::features::machine_directory::DirectoryFailure;
 use po_client::features::session_ports::HostClient;
 use po_client::features::session_ports::remote_host::LazyRemoteAgentSessionPort;
-use po_contracts::agent::contract::session_port::AgentSessionPort;
 use po_workspace::cloud::auth::model::Binding;
 use po_workspace::workspace::Workspace;
 use po_workspace::workspace::hosts::{device, protocol::Capability, remote::Hosts};
@@ -30,6 +29,7 @@ pub struct PersonalComputerInfo {
 
 #[derive(uniffi::Record)]
 pub struct PersonalHistoryPage {
+    pub history_only: Vec<SessionInfo>,
     pub rows: Vec<SessionInfo>,
     pub complete: bool,
 }
@@ -312,23 +312,13 @@ impl SharedFolder {
 
     pub async fn sessions(self: Arc<Self>) -> Result<PersonalHistoryPage, MobileError> {
         blocking(move || {
-            const LIMIT: usize = 100;
-            let rows = self
-                .port()?
-                .list_sessions(LIMIT)
+            let (rows, complete) = self
+                .host_client()?
+                .chat_directory()
                 .map_err(|e| MobileError::Failed { reason: e.message })?;
             self.current(Capability::Agent)?;
             let cid = format!("device:{}", self.device);
-            let visible: Vec<_> = rows.iter().filter(|s| !s.archived).collect();
-            let entries: Vec<_> = visible
-                .iter()
-                .filter_map(|s| places::session_info(&cid, s, s.provider_id.clone()?))
-                .collect();
-            // An incomplete or legacy page cannot prove an older chat was removed.
-            Ok(PersonalHistoryPage {
-                complete: rows.len() < LIMIT && entries.len() == visible.len(),
-                rows: entries,
-            })
+            Ok(directory_page(&cid, &rows, complete))
         })
         .await
     }
@@ -351,3 +341,35 @@ impl SharedFolder {
         .await
     }
 }
+
+fn directory_page(
+    cid: &str,
+    rows: &[po_contracts::agent::contract::session_port::SessionSummary],
+    complete: bool,
+) -> PersonalHistoryPage {
+    let mut page = PersonalHistoryPage {
+        rows: Vec::new(),
+        history_only: Vec::new(),
+        complete,
+    };
+    for chat in rows.iter().filter(|s| !s.archived) {
+        let Some(row) = chat
+            .provider_id
+            .clone()
+            .and_then(|agent| places::session_info(cid, chat, agent))
+        else {
+            page.complete = false;
+            continue;
+        };
+        if chat.history_only {
+            page.history_only.push(row);
+        } else {
+            page.rows.push(row);
+        }
+    }
+    page
+}
+
+#[cfg(test)]
+#[path = "../../../tests/regression/workbench/unit/po_mobile/personal.rs"]
+mod unit_tests;

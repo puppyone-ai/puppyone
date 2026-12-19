@@ -180,7 +180,7 @@ struct AsksBadge: View {
 }
 
 /// A computer's chats, opening with the thin strip (how many chats, and which folder a new chat lands in),
-/// then flat rows (two lines each, no dividers). None yet: the computer on the Hall of Fame stage.
+/// then rows grouped by the authorized workspace on personal Hosts.
 struct ComputerChatList: View {
     @Environment(AppStore.self) private var store
     var c: Computer
@@ -189,10 +189,22 @@ struct ComputerChatList: View {
     var pickFolder: (String) -> Void
     var suggest: (String) -> Void
 
+    @State private var history = false
+
     var body: some View {
-        let chats = store.directory.chats(on: c.id)
+        let groups = store.directory.groups(on: c, history: history)
+        let chats = groups.flatMap(\.chats)
         ChatsStrip(c: c, chats: chats, folder: folder, pickFolder: pickFolder)
             .task(id: c.id) { store.loadMissingCloudHistory(on: c) }
+        if c.isPersonalHost && (history || store.directory.chats(on: c.id).contains(where: { $0.historyOnly })) {
+            Picker("Chat list", selection: $history) {
+                Text("Chats").tag(false)
+                Text("History").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 22)
+            .accessibilityIdentifier("personal-chat-list")
+        }
         if c.isPersonalHost && c.canStartChat {
             PersonalChatHistory(computer: c, refreshID: refreshID, empty: chats.isEmpty,
                                 canStart: c.canSend(in: folder), suggest: suggest)
@@ -207,15 +219,29 @@ struct ComputerChatList: View {
         if !chats.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
                 LazyVStack(spacing: 0) {
-                    ForEach(chats, id: \.id) { ch in
-                        NavigationLink(value: Route.chat(ch.id)) {
-                            ComputerChatRow(chat: ch, dim: c.status == .offline)
+                    ForEach(groups) { group in
+                        if c.isPersonalHost {
+                            HStack {
+                                Label(c.label(for: group.id), systemImage: "folder")
+                                Spacer()
+                                Text(group.chats.count, format: .number).monospacedDigit()
+                            }
+                            .font(PO.note).foregroundStyle(PO.muted)
+                            .padding(.horizontal, 22).padding(.top, 14).padding(.bottom, 4)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityAddTraits(.isHeader)
+                            .accessibilityIdentifier("chat-folder-\(group.id)")
                         }
-                        .buttonStyle(FlatRowStyle())
-                        .accessibilityIdentifier("chat-\(ch.id)")
-                        .contextMenu {
-                            if store.capabilities.chatEdits {
-                                Button(role: .destructive) { store.deleteChat(ch.id) } label: { Label("Delete", systemImage: "trash") }
+                        ForEach(group.chats, id: \.id) { ch in
+                            NavigationLink(value: Route.chat(ch.id)) {
+                                ComputerChatRow(chat: ch, dim: c.status == .offline)
+                            }
+                            .buttonStyle(FlatRowStyle())
+                            .accessibilityIdentifier("chat-\(ch.id)")
+                            .contextMenu {
+                                if store.capabilities.chatEdits {
+                                    Button(role: .destructive) { store.deleteChat(ch.id) } label: { Label("Delete", systemImage: "trash") }
+                                }
                             }
                         }
                     }
