@@ -365,12 +365,11 @@ fn overview_all_in_one_workbench_splits_chat_and_zooms_screens_independently(
     let local_card = view.update(cx, |s, cx| {
         let local_root = std::env::temp_dir().join("po-home-all-in-one-local");
         let _ = std::fs::create_dir_all(&local_root);
-        let card = s.agent.sessions.update(cx, |sessions, cx| {
+        s.agent.sessions.update(cx, |sessions, cx| {
             let id = sessions.add_saved_session_for_test("Weekly summary", Some(local_root));
             cx.notify();
             id
-        });
-        card
+        })
     });
     cx.run_until_parked();
     draw(cx);

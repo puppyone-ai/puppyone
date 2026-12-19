@@ -67,3 +67,63 @@ fn overview_grid_converges_to_full_canvas_metrics_and_respects_stack_mode() {
     assert_eq!(stacked.cols, 1);
     assert!(stacked.card_width > v.sidebar.overview_max_width);
 }
+
+#[test]
+fn custom_grid_bounds_validate_before_rendering_and_narrow_cards_are_safe() {
+    for dark in [false, true] {
+        let mut v = Visuals::for_mode(dark);
+        for (min, max) in [(0., 368.), (240., 120.), (1., 0.), (f32::NAN, 240.)] {
+            v.sidebar.overview_min_width = min;
+            v.sidebar.overview_max_width = max;
+            assert!(v.validate().is_err(), "accepted {min}..{max}");
+        }
+        for min in [1., 144., 159., 160., 240., 1024.] {
+            v.sidebar.overview_min_width = min;
+            v.sidebar.overview_max_width = min;
+            v.validate().unwrap();
+            for stack in [false, true] {
+                for width in [0., 1., 144., 460., 543., 544., 960., 1920.] {
+                    let grid =
+                        OverviewGridMetrics::resolve(width, 4, true, stack, v.sidebar, v.spacing);
+                    assert!((1..=4).contains(&grid.cols));
+                    assert!(grid.card_width.is_finite() && grid.card_width >= 1.);
+                    if stack {
+                        assert_eq!(grid.cols, 1);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn custom_grid_spacing_cannot_reverse_a_growing_window() {
+    let mut v = Visuals::for_mode(false);
+    for (min, gap, inset) in [
+        (240., 50., 220.),
+        (144., 400., 250.),
+        (1., 1024., 1024.),
+        (159., 0., 0.),
+    ] {
+        v.sidebar.overview_min_width = min;
+        v.sidebar.overview_gap = gap;
+        v.sidebar.overview_inset = inset;
+        v.validate().unwrap();
+        for (count, stack) in [(0, false), (6, false), (42, false), (6, true)] {
+            let grid =
+                |w| OverviewGridMetrics::resolve(w, count, false, stack, v.sidebar, v.spacing);
+            let mut last = grid(100.);
+            for width in 101..=5000 {
+                let next = grid(width as f32);
+                assert!(next.cols >= last.cols, "{width}: {last:?} -> {next:?}");
+                if next.cols == last.cols {
+                    assert!(
+                        next.card_width + 1e-3 >= last.card_width,
+                        "{width}: {last:?} -> {next:?}"
+                    );
+                }
+                last = next;
+            }
+        }
+    }
+}

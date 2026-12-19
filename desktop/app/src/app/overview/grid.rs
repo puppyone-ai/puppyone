@@ -158,9 +158,9 @@ fn glass_styled(view: GlassView, mini: bool) -> Div {
     }
 }
 
-/// Continuous, strictly monotonic column geometry for the All Computers grid.
+/// Continuous, monotonic column geometry for the All Computers grid.
 /// Smoothly eases insets, gaps and minimum card width from compact narrow panes
-/// (`<= 460px`) to full-canvas metrics (`>= 960px`) so widening the window or
+/// to full-canvas metrics (normally 460–960px) so widening the window or
 /// split sash never drops column count or shrinks cards mid-band.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct OverviewGridMetrics {
@@ -189,23 +189,36 @@ impl OverviewGridMetrics {
         } else {
             0.
         };
-        let t = ((panel_w - Self::COMPACT_WIDTH) / Self::EXPAND_SPAN).clamp(0., 1.);
         let compact_inset = spacing.outer.min(metrics.overview_inset);
         let compact_gap = spacing.panel.min(metrics.overview_gap);
         let compact_row_gap = spacing.panel.min(spacing.outer);
+        // A style can request a smaller card than the normal compact target.
         let compact_min_w = (metrics.overview_min_width * 0.82)
             .round()
-            .clamp(160., metrics.overview_min_width);
-        let inset = compact_inset + (metrics.overview_inset - compact_inset) * t;
-        let gap = compact_gap + (metrics.overview_gap - compact_gap) * t;
+            .max(160.)
+            .min(metrics.overview_min_width);
+        let inset_delta = metrics.overview_inset - compact_inset;
+        let gap_delta = metrics.overview_gap - compact_gap;
+        let width_delta = metrics.overview_min_width - compact_min_w;
+        // During interpolation both available width and column pitch are linear.
+        // Budget at least the extra space needed by the initial columns, so a
+        // growing inset or gap can never squeeze one out. Extend only for
+        // unusually large custom values. The extra pixel avoids a rounding tie.
+        let max_cols = if stack { 1 } else { count.max(1) };
+        let initial_room = (Self::COMPACT_WIDTH - left_inset - compact_inset * 2.).max(1.);
+        let initial_cols = ((initial_room + compact_gap) / (compact_min_w + compact_gap).max(1.))
+            .ceil()
+            .clamp(1., max_cols as f32);
+        let budget =
+            2. * inset_delta + (initial_cols - 1.) * gap_delta + initial_cols * width_delta;
+        let span = Self::EXPAND_SPAN.max(budget + 1.);
+        let t = ((panel_w - Self::COMPACT_WIDTH) / span).clamp(0., 1.);
+        let inset = compact_inset + inset_delta * t;
+        let gap = compact_gap + gap_delta * t;
         let row_gap = compact_row_gap + (spacing.outer - compact_row_gap) * t;
-        let min_width = compact_min_w + (metrics.overview_min_width - compact_min_w) * t;
+        let min_width = compact_min_w + width_delta * t;
         let room = (panel_w - left_inset - inset * 2.).max(1.);
-        let cols = if stack {
-            1
-        } else {
-            (((room + gap) / (min_width + gap).max(1.)).floor() as usize).clamp(1, count.max(1))
-        };
+        let cols = (((room + gap) / (min_width + gap).max(1.)).floor() as usize).clamp(1, max_cols);
         let max_width = if stack {
             room.min(metrics.overview_max_width * 1.55)
         } else {
@@ -618,14 +631,8 @@ impl Scene<'_> {
         let metrics = visuals::sidebar();
         let count = computers.len();
         let stack = self.agent.overview.layout_mode == GridLayout::Stack;
-        let layout = OverviewGridMetrics::resolve(
-            panel.w,
-            count,
-            in_end_pane,
-            stack,
-            metrics,
-            spacing,
-        );
+        let layout =
+            OverviewGridMetrics::resolve(panel.w, count, in_end_pane, stack, metrics, spacing);
         let cols = layout.cols;
         let gap = layout.gap;
         let left_inset = layout.left_inset;

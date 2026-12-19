@@ -17,7 +17,7 @@ mod context_drawer;
 mod files_browser;
 mod files_shell;
 
-pub(in crate::app) use context_drawer::{ActiveComputerBadge, INSPECTOR_HEADER_HEIGHT};
+pub(in crate::app) use context_drawer::{ActiveComputerBadge, inspector_header_height};
 
 use super::{context::ContextHandles, panes::PaneLayout};
 use crate::features::{

@@ -395,3 +395,38 @@ fn preview_belongs_to_one_editor_style_and_workspace(cx: &mut gpui::TestAppConte
         assert!(store.read(cx).creative.preview.is_none());
     });
 }
+
+#[gpui::test]
+fn saving_only_an_accent_preserves_the_entire_base_layout(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        let store = super::super::global(cx);
+        let mut prefs = Preferences::default();
+        store.update(cx, |store, _| {
+            store.catalog = super::super::native::catalog().unwrap();
+            for base in ["default", "soda"] {
+                let mut colors = Swatches::default();
+                colors.0[0][3] = Some(0x00aa55ff);
+                colors.0[1][3] = Some(0x55ff00ff);
+                store.keep_creative(Saved {
+                    id: format!("creative-{base}"),
+                    base: base.into(),
+                    name: "Green".into(),
+                    colors,
+                    native: false,
+                });
+            }
+        });
+        for base in ["default", "soda"] {
+            for dark in [false, true] {
+                prefs.experimental.workbench_template = Some(base.into());
+                let original = super::super::selected_visuals(&prefs, dark, cx);
+                prefs.experimental.workbench_template = Some(format!("creative-{base}"));
+                assert_eq!(
+                    super::super::selected_theme(&prefs, cx),
+                    Some(format!("style:creative-{base}"))
+                );
+                assert_eq!(super::super::selected_visuals(&prefs, dark, cx), original);
+            }
+        }
+    });
+}
