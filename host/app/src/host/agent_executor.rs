@@ -792,6 +792,15 @@ impl HostAgentExecutor for RuntimeHostAgentExecutor {
     }
 }
 
+/// Both owner endpoints keep their own event sinks and session provenance.
+/// A guest never participates in that pair, even though it uses the same
+/// virtual window number on a guest deployment.
+enum ChannelPrincipal {
+    Local,
+    RemoteOwner,
+    RemoteGuest,
+}
+
 /// Production [`HostRuntimeDriver`] lazily starting `po-agent`'s real
 /// [`AgentHostHandle`] inside `--puppyone-host` and streaming incremental
 /// `SessionFrame::Delta` patches directly into [`HostRunSink`] with zero
@@ -844,18 +853,16 @@ impl AgentHostRuntimeDriver {
         handle: AgentHostHandle,
         model_connections: Option<Arc<ModelConnectionService>>,
     ) -> Self {
-        Self::with_window_and_models(handle, model_connections, HOST_VIRTUAL_WINDOW_ID, true)
+        Self::with_window_and_models(handle, model_connections, ChannelPrincipal::RemoteGuest)
     }
 
-    /// An owner-only Channel 1 driver. The computer is its owner's
-    /// alone and only the owner reaches it (through the Cloud), so the
-    /// folder the Channel 1 server resolved opens as the owner's: no guest
-    /// sandbox, the computer itself is the boundary.
+    /// A verified personal or cloud owner can use the native Agent in
+    /// the exact workspace resolved by Channel 1, without a guest sandbox.
     pub fn with_owner_handle_and_models(
         handle: AgentHostHandle,
         model_connections: Option<Arc<ModelConnectionService>>,
     ) -> Self {
-        Self::with_window_and_models(handle, model_connections, HOST_VIRTUAL_WINDOW_ID, false)
+        Self::with_window_and_models(handle, model_connections, ChannelPrincipal::RemoteOwner)
     }
 
     /// Local-computer Channel 1 driver running under [`LOCAL_HOST_PRINCIPAL_WINDOW`]
@@ -864,22 +871,21 @@ impl AgentHostRuntimeDriver {
         handle: AgentHostHandle,
         model_connections: Option<Arc<ModelConnectionService>>,
     ) -> Self {
-        Self::with_window_and_models(
-            handle,
-            model_connections,
-            LOCAL_HOST_PRINCIPAL_WINDOW,
-            false,
-        )
+        Self::with_window_and_models(handle, model_connections, ChannelPrincipal::Local)
     }
 
     fn with_window_and_models(
         handle: AgentHostHandle,
         model_connections: Option<Arc<ModelConnectionService>>,
-        window_id: u64,
-        managed_guest_roots: bool,
+        principal: ChannelPrincipal,
     ) -> Self {
+        let (window_id, owner_peer) = match principal {
+            ChannelPrincipal::Local => (LOCAL_HOST_PRINCIPAL_WINDOW, Some(HOST_VIRTUAL_WINDOW_ID)),
+            ChannelPrincipal::RemoteOwner => (HOST_VIRTUAL_WINDOW_ID, Some(LOCAL_HOST_PRINCIPAL_WINDOW)),
+            ChannelPrincipal::RemoteGuest => (HOST_VIRTUAL_WINDOW_ID, None),
+        };
         let dispatcher = Arc::new(SessionFrameDispatcher::new());
-        Self::attach_virtual_window(&handle, window_id, &dispatcher);
+        Self::attach_virtual_window(&handle, window_id, owner_peer, &dispatcher);
         let cell = OnceLock::new();
         let _ = cell.set(Ok(handle));
         Self {
@@ -888,7 +894,7 @@ impl AgentHostRuntimeDriver {
             window_id,
             handle: cell,
             model_connections,
-            managed_guest_roots,
+            managed_guest_roots: matches!(principal, ChannelPrincipal::RemoteGuest),
             authorized_roots: Mutex::default(),
             sessions: Mutex::default(),
             staged_references: Mutex::default(),
@@ -901,6 +907,7 @@ impl AgentHostRuntimeDriver {
     fn attach_virtual_window(
         handle: &AgentHostHandle,
         window_id: u64,
+        owner_peer: Option<u64>,
         dispatcher: &Arc<SessionFrameDispatcher>,
     ) {
         let (tx, rx) = mpsc::channel::<SessionFrame>();
@@ -916,8 +923,9 @@ impl AgentHostRuntimeDriver {
                     dispatcher.handle_frame(frame, &control);
                 }
             });
-        handle.open_window(
+        handle.open_channel_window(
             window_id,
+            owner_peer,
             Box::new(move |event: AgentEvent| {
                 let AgentEvent::SessionFrame(frame) = event;
                 let _ = tx.send(frame);
@@ -936,7 +944,7 @@ impl AgentHostRuntimeDriver {
                 ..AgentHostOptions::default()
             };
             let handle = start_production_host(options).map_err(|e| e.to_string())?;
-            Self::attach_virtual_window(&handle, self.window_id, &self.dispatcher);
+            Self::attach_virtual_window(&handle, self.window_id, None, &self.dispatcher);
             Ok(handle)
         });
         match result {
@@ -991,13 +999,17 @@ impl AgentHostRuntimeDriver {
         let handle = self.handle()?;
         let mut set = self.authorized_roots.lock().unwrap();
         if set.insert(root_str.clone()) {
-            if self.managed_guest_roots {
-                handle.configure_remote_guest(self.window_id, set.iter().cloned());
-            } else {
-                handle.authorize_roots(self.window_id, set.iter().cloned());
-            }
+            self.sync_roots(&handle, &set);
         }
         Ok(root_str)
+    }
+
+    fn sync_roots(&self, handle: &AgentHostHandle, roots: &HashSet<String>) {
+        if self.managed_guest_roots {
+            handle.configure_remote_guest(self.window_id, roots.iter().cloned());
+        } else {
+            handle.authorize_roots(self.window_id, roots.iter().cloned());
+        }
     }
 
     fn snapshot_runtime(snapshot: &SessionSnapshot) -> Result<&str, SessionPortError> {
@@ -1263,12 +1275,11 @@ impl AgentHostRuntimeDriver {
 
 impl HostRuntimeDriver for AgentHostRuntimeDriver {
     fn release_guest_root(&self, root: &Path) {
-        if self.managed_guest_roots
-            && let Ok(handle) = self.handle()
-        {
+        // Revocation applies to a remote owner as well as to a sandboxed guest.
+        if let Some(Ok(handle)) = self.handle.get() {
             let mut set = self.authorized_roots.lock().unwrap();
             if set.remove(root.to_string_lossy().as_ref()) {
-                handle.configure_remote_guest(self.window_id, set.iter().cloned());
+                self.sync_roots(handle, &set);
             }
         }
     }

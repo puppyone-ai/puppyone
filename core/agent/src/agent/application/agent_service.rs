@@ -405,10 +405,10 @@ impl AgentService {
             .and_then(|id| self.store.get(id));
         if let Some(session) = closing.as_ref()
             && session.owner_id != sender.id()
-            && self.store.can_access(sender.id(), session)
+            && self.store.can_access(sender, session)
         {
-            // A Guest closing its own tab detaches its subscriptions without
-            // tearing down the Owner's live session.
+            // Closing a guest or peer tab only detaches its subscriptions;
+            // it must not tear down the original live session.
             if let Some(expected_root) = root
                 && session.workspace_root() != expected_root
             {

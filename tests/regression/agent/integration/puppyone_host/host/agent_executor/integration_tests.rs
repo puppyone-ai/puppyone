@@ -1663,7 +1663,7 @@ fn local_port(
 /// Sends `text` to Codex in `session` (a new one when `None`) and follows
 /// the run until it ends.
 fn send_turn(
-    port: &po_client::features::session_ports::RemoteAgentSessionPort,
+    port: &(impl AgentSessionPort + RunSource),
     id: &str,
     session: Option<String>,
     text: &str,
@@ -1684,6 +1684,84 @@ fn send_turn(
         }
     }
     run
+}
+
+/// List and then open the very same conversation, with both Channel 1
+/// connections and the original Agent instance still alive (no restart).
+#[test]
+fn personal_owner_and_local_channel_can_reopen_each_others_live_chats() {
+    use crate::agent::contract::session_port::MachineKind;
+    use crate::host::channel1::HostAgentSessionService;
+    use po_client::features::session_ports::HostClient;
+
+    for remote_first in [false, true] {
+        let (_temp, root, db) = restartable_host_dirs();
+        let answers = Sandboxes::default();
+        let host = start_observed_host(db, false, answers.clone());
+        let local_root = root.clone();
+        let local = HostClient::duplex_service(
+            Arc::new(HostAgentSessionService::new_local(
+                build_local_host_agent_executor_with_models(host.clone(), None),
+            )),
+            root.to_string_lossy().into_owned(),
+            Arc::new(move |_| Some(local_root.clone())),
+            MachineKind::Local,
+            Some(root.to_string_lossy().into_owned()),
+        );
+        let executor = build_remote_host_agent_executor_with_models(
+            host.clone(),
+            None,
+            RemoteTurns::PersonalOwner,
+        );
+        let hosts = Hosts::new(fake_with_agent_executor(root.clone(), executor.clone()));
+        let remote = HostClient::remote_ssh(hosts, FOLDER.into(), "PC".into());
+        let (id, writer, reader) = if remote_first {
+            ("phone", &remote, &local)
+        } else {
+            ("desktop", &local, &remote)
+        };
+        let first = send_turn(writer, id, None, id);
+        assert_eq!(first.state, DurableRunState::Succeeded);
+        let sid = first.session_id;
+        assert!(reader.list_sessions(10).unwrap().iter().any(|s| s.id == sid));
+        reader
+            .open_saved_session(&sid, Some("codex"))
+            .expect("open a listed, still-live chat");
+        let runs = reader.get_runs(&sid).unwrap();
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].assistant_text, format!("Answer to {id}"));
+        // Access is not a transfer of ownership, even for the same person.
+        let denied = reader.archive_session(sid.clone(), true, false).unwrap_err();
+        assert!(denied.message.contains("owned by another window"), "{denied:?}");
+        let reply = send_turn(reader, &format!("{id}-reply"), Some(sid.clone()), "Reply");
+        assert_eq!(reply.state, DurableRunState::Succeeded, "{reply:?}");
+        assert_eq!(reply.session_id, sid);
+        let updated = writer.get_runs(&sid).expect("the original window stays attached");
+        assert_eq!(updated.len(), 2);
+        assert_eq!(updated[1].assistant_text, "Answer to Reply");
+        assert_eq!(*answers.lock().unwrap(), vec![None; 2]);
+
+        // The channel pair cannot substitute for a current root grant.
+        executor.release_guest_root(&root);
+        let attach = |dir: &Path| {
+            runtime().block_on(host.request(
+                HOST_VIRTUAL_WINDOW_ID,
+                AgentRequest::AttachSession(SessionTarget {
+                    root_path: dir.to_string_lossy().into_owned(),
+                    session_id: sid.clone(),
+                    instance_id: None,
+                }),
+            ))
+        };
+        let revoked = attach(&root).unwrap_err();
+        assert!(revoked.message.contains("open project"), "{revoked:?}");
+        let other = tempfile::tempdir().unwrap();
+        host.authorize_roots(HOST_VIRTUAL_WINDOW_ID, [other.path().to_string_lossy().into_owned()]);
+        let wrong = attach(other.path()).unwrap_err();
+        assert!(wrong.message.contains("workspace"), "{wrong:?}");
+        assert_eq!(local.get_runs(&sid).unwrap().len(), 2);
+        runtime().block_on(host.shutdown());
+    }
 }
 
 /// The app opens a conversation after this computer's Host restarted, which
