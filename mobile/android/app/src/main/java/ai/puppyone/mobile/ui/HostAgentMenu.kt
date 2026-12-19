@@ -1,6 +1,8 @@
 package ai.puppyone.mobile.ui
 
+import ai.puppyone.mobile.model.Agent
 import ai.puppyone.mobile.model.Store
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
@@ -8,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -19,6 +22,8 @@ import uniffi.po_mobile.HostAgentChoice
 
 internal class HostPicker {
     var rows by mutableStateOf(emptyList<HostAgent>())
+    var needsAuth by mutableStateOf(emptyList<String>())
+    var showStatus by mutableStateOf(false)
     var refresh by mutableStateOf(0)
     var message by mutableStateOf<String?>("Checking Agents…")
     private var allowDefault = true
@@ -35,11 +40,14 @@ internal class HostPicker {
     fun setMode(mode: String?) { choice = choice?.copy(mode = mode) }
 
     fun apply(catalog: HostAgentCatalog) {
-        rows = catalog.rows()
+        val all = catalog.rows()
+        rows = all.filter { it.state == HostAgentState.READY }
+        needsAuth = all.filter { it.state == HostAgentState.SIGN_IN_REQUIRED }.map { it.label }
+        showStatus = false
         if (choice != null) allowDefault = false
         choice = catalog.selection(choice, allowDefault)
         message = when {
-            rows.isEmpty() -> "No Agents reported by this computer."
+            rows.isEmpty() -> "No Agents available here."
             choice == null && !allowDefault -> "Choose an available Agent again."
             else -> null
         }
@@ -52,6 +60,8 @@ internal fun ObserveHostAgents(store: Store, place: Pair<String, String?>?, pick
     val folder = place.second
     val enabled = store.computer(cid)?.canSend(folder) == true
     LaunchedEffect(picker, enabled, picker.refresh) {
+        picker.needsAuth = emptyList()
+        picker.showStatus = false
         if (!enabled || folder == null) {
             picker.rows = emptyList()
             picker.message = "Choose an authorized folder."
@@ -77,23 +87,25 @@ internal fun ObserveHostAgents(store: Store, place: Pair<String, String?>?, pick
 
 @Composable
 internal fun HostAgentItems(picker: HostPicker, dismiss: () -> Unit) {
+    var expanded by remember(picker, picker.rows) { mutableStateOf<String?>(null) }
     picker.message?.let { DropdownMenuItem({ Text(it) }, {}, enabled = false) }
     picker.rows.forEach { agent ->
-        if (agent.state != HostAgentState.READY) {
-            val status = when (agent.state) {
-                HostAgentState.SIGN_IN_REQUIRED -> "Sign in on computer"
-                HostAgentState.NOT_INSTALLED -> "Not installed"
-                HostAgentState.DETECTED -> "Not verified"
-                else -> "Unavailable"
-            }
-            DropdownMenuItem({ Text("${agent.label} · $status") }, {}, enabled = false)
-        } else if (agent.models.isEmpty()) {
-            DropdownMenuItem({ Text(agent.label) }, { picker.choose(agent, null, null); dismiss() })
-        } else agent.models.forEach { model ->
+        val mark = Agent.mark(agent.id, agent.iconKey)
+        val open = expanded == agent.id
+        DropdownMenuItem({ Text(agent.label) }, {
+            if (agent.models.isEmpty()) {
+                picker.choose(agent, null, null)
+                dismiss()
+            } else expanded = if (open) null else agent.id
+        }, leadingIcon = { AgentMark(mark, 20.dp) }, trailingIcon = {
+            if (agent.models.isNotEmpty()) Text(if (open) "−" else "+")
+        })
+        if (open) agent.models.forEach { model ->
             val levels: List<String?> = model.efforts.ifEmpty { listOf(null) }
             levels.forEach { level ->
-                DropdownMenuItem({ Text(listOfNotNull(agent.label, model.label, level).joinToString(" · ")) }, {
-                    picker.choose(agent, model.id, level); dismiss()
+                DropdownMenuItem({ Text(listOfNotNull(model.label, level).joinToString(" · ")) }, {
+                    picker.choose(agent, model.id, level)
+                    dismiss()
                 })
             }
         }
@@ -106,5 +118,11 @@ internal fun HostAgentItems(picker: HostPicker, dismiss: () -> Unit) {
         }
     }
     HorizontalDivider()
+    if (picker.needsAuth.isNotEmpty()) {
+        DropdownMenuItem({ Text("Agent status") }, { picker.showStatus = !picker.showStatus })
+        if (picker.showStatus) {
+            DropdownMenuItem({ Text("The computer reports that these CLIs need sign-in: ${picker.needsAuth.joinToString()}") }, {}, enabled = false)
+        }
+    }
     DropdownMenuItem({ Text("Refresh Agents") }, { picker.refresh++; dismiss() })
 }

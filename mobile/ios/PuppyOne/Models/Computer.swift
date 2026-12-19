@@ -1,7 +1,7 @@
 import Foundation
 import SwiftUI
 
-/// The four bundled marks are presentation hints, not a list of permitted providers.
+/// Bundled marks are presentation hints, not a list of permitted providers.
 struct AgentKind: RawRepresentable, CaseIterable, Identifiable, Hashable, Sendable {
     let rawValue: String
     init?(rawValue: String) {
@@ -34,6 +34,13 @@ struct AgentKind: RawRepresentable, CaseIterable, Identifiable, Hashable, Sendab
             case "puppyone-agent", "cloud_pi": "Puppyone Agent"
             case "github-copilot": "GitHub Copilot"
             case "claude-code": "Claude Code"
+            case "antigravity", "google-antigravity": "Antigravity"
+            case "gemini", "gemini-cli": "Gemini"
+            case "opencode", "opencode-native": "OpenCode"
+            case "cursor": "Cursor"
+            case "hermes": "Hermes"
+            case "pi": "Pi"
+            case "workbuddy", "workbuddy-china", "workbuddy-international": "WorkBuddy"
             default: rawValue
             }
         }
@@ -48,10 +55,22 @@ struct AgentKind: RawRepresentable, CaseIterable, Identifiable, Hashable, Sendab
         switch rawValue {
         case "puppyone-agent", "cloud_pi": "agent-puppy"
         case "claude-code": "agent-claude"
+        case "copilot": "agent-github-copilot"
+        case "google-antigravity": "agent-antigravity"
+        case "gemini-cli": "agent-gemini"
+        case "opencode-native": "agent-opencode"
+        case "workbuddy-china", "workbuddy-international": "agent-workbuddy"
         default: "agent-\(rawValue)"
         }
     }
-    var hasAsset: Bool { ["agent-puppy", "agent-claude", "agent-codex"].contains(asset) }
+    var hasAsset: Bool {
+        guard !rawValue.isEmpty, rawValue.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }) else { return false }
+        return UIImage(named: asset) != nil
+    }
+    func mark(iconKey: String?) -> AgentKind {
+        guard let iconKey, let hint = AgentKind(rawValue: iconKey), hint.hasAsset else { return self }
+        return hint
+    }
 }
 
 struct ShapeInfo: Decodable, Equatable {
@@ -101,7 +120,7 @@ struct Computer: Decodable, Identifiable, Hashable {
     var isPersonalHost: Bool { !isCloud && id.hasPrefix("device:") }
     var hasScreenRoute: Bool { isCloud || isPersonalHost }
     var noPaths: Bool { isPersonalHost && folderLabels.isEmpty }
-    var canStartChat: Bool { !isPersonalHost || (status.isUp && !folders.isEmpty) }
+    var canStartChat: Bool { !isPersonalHost || (!paused && status.isUp && !folders.isEmpty) }
     func label(for folder: String) -> String { folderLabels[folder] ?? folder }
     func validFolder(_ id: String?) -> String? {
         if let id { return folders.contains(id) ? id : nil }
@@ -112,7 +131,7 @@ struct Computer: Decodable, Identifiable, Hashable {
         return [label(for: first)] + path.dropFirst()
     }
     func canSend(in folder: String?) -> Bool {
-        !isPersonalHost || (status.isUp && folder.map(folders.contains) == true)
+        !isPersonalHost || (canStartChat && folder.map(folders.contains) == true)
     }
     func canChatHere(_ path: [String]) -> Bool {
         if isPersonalHost { return path.count == 1 && canSend(in: path.first) }

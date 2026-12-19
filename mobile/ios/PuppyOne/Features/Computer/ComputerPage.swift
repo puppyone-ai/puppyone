@@ -10,7 +10,7 @@ struct ComputerPage: View {
     /// The other computers, showing above the page.
     @State private var others = false
     @Environment(\.layoutDirection) private var direction
-    @State private var filesTop: CGFloat = .infinity
+    @State private var fileRegion = FileSwipeRegion()
     @State private var refreshID = 0
     @State private var typing = false
     /// A suggestion tapped on an empty computer, for the box.
@@ -37,7 +37,7 @@ struct ComputerPage: View {
                             prefill = $0
                         }
                     case .files:
-                        ComputerFiles(c: c, query: draft.files, refreshID: refreshID, filesTop: $filesTop)
+                        ComputerFiles(c: c, query: draft.files, refreshID: refreshID, region: fileRegion)
                     case .screen: ComputerScreen(c: c, draft: draft) {
                         openKeyboard = false
                         fullScreen = true
@@ -53,7 +53,9 @@ struct ComputerPage: View {
             .scrollDismissesKeyboard(.interactively)
             .refreshable { await refresh(tab) }
             .navigationBarBackButtonHidden(!folder.isEmpty)
-            .highPriorityGesture(folderSwipe(from: folder), isEnabled: !folder.isEmpty)
+            .gesture(FolderBackSwipe(enabled: !folder.isEmpty, region: fileRegion, direction: direction) {
+                up(from: folder)
+            })
             .background(PO.canvas)
             .safeAreaInset(edge: .bottom) { bottom(c, tabs: tabs, tab: tab) }
             .sensoryFeedback(.selection, trigger: tab)
@@ -88,7 +90,8 @@ struct ComputerPage: View {
         case .chats:
             let folder = chatFolder(for: c)
             if c.canSend(in: folder) {
-                ChatStarter(place: Place(cid: c.id, folder: folder), showPlace: false, editing: $typing, prefill: $prefill, saved: $draft.chat) { id in
+                ChatStarter(place: Place(cid: c.id, folder: folder), showPlace: false, agentRefreshID: refreshID,
+                            editing: $typing, prefill: $prefill, saved: $draft.chat) { id in
                     store.navigator.path.append(.chat(id))
                 }
                 .id(folder)
@@ -190,17 +193,6 @@ struct ComputerPage: View {
         withAnimation(.snappy) { store.navigator.upOneFolder(on: cid, from: folder) }
     }
 
-    // iOS 26 pops even from the middle of a page. Keep the system gesture only at
-    // the root, and leave horizontal scrolling in the switcher and breadcrumbs alone.
-    private func folderSwipe(from folder: [String]) -> some Gesture {
-        DragGesture(minimumDistance: 24, coordinateSpace: .global).onEnded { value in
-            let delta = value.translation
-            let back = direction == .rightToLeft ? -delta.width : delta.width
-            guard value.startLocation.y >= filesTop, back >= 56, back > abs(delta.height) * 1.6 else { return }
-            up(from: folder)
-        }
-    }
-
     private func refresh(_ tab: ComputerTab) async {
         guard !Task.isCancelled, store.signedIn, !store.signingOut,
               store.navigator.path.last == .computer(cid) else { return }
@@ -214,6 +206,65 @@ struct ComputerPage: View {
             case .failed, .off, .unavailable, .noDesktop: feed.retry(wake: false)
             default: break
             }
+        }
+    }
+}
+
+/// Read by the recognizer only. Scrolling must not rebuild the entire page on every frame.
+@MainActor final class FileSwipeRegion {
+    var top: CGFloat = .infinity
+}
+
+/// Reject vertical flicks *before* acquiring the drag. Deciding in `onEnded` is too late:
+/// the scroll view has already lost its pan, particularly on a fast first movement.
+private struct FolderBackSwipe: UIGestureRecognizerRepresentable {
+    let enabled: Bool
+    let region: FileSwipeRegion
+    let direction: LayoutDirection
+    let back: @MainActor () -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator(self) }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = context.coordinator
+        pan.isEnabled = enabled
+        return pan
+    }
+
+    func updateUIGestureRecognizer(_ pan: UIPanGestureRecognizer, context: Context) {
+        context.coordinator.swipe = self
+        if pan.isEnabled != enabled { pan.isEnabled = enabled }
+    }
+
+    func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
+        guard pan.state == .ended else { return }
+        let delta = pan.translation(in: nil)
+        if horizontal(delta) && abs(delta.x) >= 56 { context.coordinator.action?() }
+    }
+
+    private func horizontal(_ delta: CGPoint) -> Bool {
+        (direction == .rightToLeft ? -delta.x : delta.x) > abs(delta.y) * 1.6
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var swipe: FolderBackSwipe
+        var action: (@MainActor () -> Void)?
+        init(_ swipe: FolderBackSwipe) { self.swipe = swipe }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            guard let scroll = other.view as? UIScrollView else { return false }
+            return other === scroll.panGestureRecognizer
+        }
+
+        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = recognizer as? UIPanGestureRecognizer,
+                  swipe.enabled, swipe.horizontal(pan.velocity(in: nil)),
+                  pan.location(in: nil).y - pan.translation(in: nil).y >= swipe.region.top else { return false }
+            action = swipe.back
+            return true
         }
     }
 }

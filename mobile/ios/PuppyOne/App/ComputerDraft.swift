@@ -83,12 +83,22 @@ extension AppStore {
 
     func refreshPersonal() { (backend as? any PersonalHistory)?.refreshPersonal() }
 
-    /// Explicit user action only: unlike the cloud directory, this contacts a personal Host.
+    /// Retry an empty cloud directory on entry, without waking the computer or duplicating a pending read.
+    func loadMissingCloudHistory(on computer: Computer) {
+        guard computer.isCloud, syncsRemoteHistory, signedIn, !signingOut,
+              directory.chats(on: computer.id).isEmpty, !directory.loadingSessions.contains(computer.id) else { return }
+        backend.directory.loadSessions(computerId: computer.id)
+    }
+
+    /// Only the visible Chats page contacts this personal Host. Check the grant on both sides of the read.
     func loadPersonalChats(_ computer: Computer, folder: String) async throws {
-        guard let service = backend as? any PersonalHistory, computer.canSend(in: folder) else { throw ServiceUnavailable() }
+        try Task.checkCancellation()
+        guard let service = backend as? any PersonalHistory, signedIn, !signingOut, computer.isPersonalHost,
+              computer.canSend(in: folder), let live = directory.computer(computer.id),
+              live.registration == computer.registration, live.canSend(in: folder) else { throw ServiceUnavailable() }
         let draft = navigator.draft(for: computer.id)
         let page = try await service.personalHistory(computer: computer.id, folder: folder)
-        guard !Task.isCancelled, signedIn, let current = directory.computer(computer.id),
+        guard !Task.isCancelled, signedIn, !signingOut, let current = directory.computer(computer.id),
               current.registration == computer.registration, current.canSend(in: folder),
               navigator.draft(for: computer.id) === draft else { return }
         let existing = directory.allChats

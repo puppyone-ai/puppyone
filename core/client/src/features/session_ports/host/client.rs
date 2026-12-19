@@ -489,9 +489,32 @@ impl HostClient {
         mode: AgentCatalogMode,
         refresh: bool,
     ) -> Result<HostCatalog, SessionPortError> {
+        self.read_catalog(mode, refresh, false)
+    }
+
+    pub(super) fn read_catalog(
+        &self,
+        mode: AgentCatalogMode,
+        refresh: bool,
+        opening: bool,
+    ) -> Result<HostCatalog, SessionPortError> {
         let (mut caps, changes) = self.with_client(move |client| async move {
             let changes = client.catalog_changes();
-            let caps = client.query_capabilities(None, refresh, Some(mode)).await?;
+            let mut caps = client.query_capabilities(None, refresh, Some(mode)).await?;
+            // A CLI login outside PuppyOne need not invalidate a cached negative.
+            // Recheck it once on picker entry, before publishing a default. A
+            // refresh itself invalidates the catalog, so never do this on push.
+            if opening
+                && !refresh
+                && mode == AgentCatalogMode::Detailed
+                && caps
+                    .agent_list
+                    .iter()
+                    .flatten()
+                    .any(|row| row.availability == AgentAvailability::SignInRequired)
+            {
+                caps = client.query_capabilities(None, true, Some(mode)).await?;
+            }
             Ok((caps, changes))
         })?;
         normalize_catalog(&mut caps);

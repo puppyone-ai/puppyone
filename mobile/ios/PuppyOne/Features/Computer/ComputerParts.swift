@@ -192,15 +192,19 @@ struct ComputerChatList: View {
     var body: some View {
         let chats = store.directory.chats(on: c.id)
         ChatsStrip(c: c, chats: chats, folder: folder, pickFolder: pickFolder)
-        if c.isPersonalHost, let folder, c.canSend(in: folder) {
-            PersonalChatsButton(computer: c, folder: folder, refreshID: refreshID).id(folder)
-        }
-        if chats.isEmpty {
-            if c.isPersonalHost && !c.canStartChat {
+            .task(id: c.id) { store.loadMissingCloudHistory(on: c) }
+        if c.isPersonalHost && c.canStartChat {
+            PersonalChatHistory(computer: c, refreshID: refreshID, empty: chats.isEmpty,
+                                canStart: c.canSend(in: folder), suggest: suggest)
+        } else if chats.isEmpty {
+            if c.isPersonalHost {
                 Notice(title: c.paused ? "Access paused" : c.status == .offline ? "Computer offline" : "No Agent access",
                        text: c.status.isUp ? "Allow Agents in a shared folder on \(c.name). Screen sharing is separate." : nil)
+            } else if store.directory.loadingSessions.contains(c.id) {
+                Ring().frame(maxWidth: .infinity, minHeight: 44).accessibilityLabel("Loading chats")
             } else if c.canSend(in: folder) { ComputerGreeting(c: c, suggest: suggest) }
-        } else {
+        }
+        if !chats.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
                 LazyVStack(spacing: 0) {
                     ForEach(chats, id: \.id) { ch in

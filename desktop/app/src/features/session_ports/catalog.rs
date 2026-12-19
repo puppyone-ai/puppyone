@@ -16,13 +16,10 @@ pub(crate) fn follow_catalog<T: 'static>(
     cx.spawn(async move |this, cx| {
         let mut next = start;
         loop {
-            let Some((client, refresh)) = next.next_target().await else {
+            let Some(read) = next.next_read(mode).await else {
                 break;
             };
-            let response = cx
-                .background_executor()
-                .spawn(async move { client.agent_catalog(mode, refresh) })
-                .await;
+            let response = cx.background_executor().spawn(async move { read() }).await;
             let (result, updates) = match response {
                 Ok(snapshot) => (Ok(snapshot.capabilities), Some(snapshot.updates)),
                 Err(error) => (Err(error), None),

@@ -108,8 +108,8 @@ fun ComputerScreen(store: Store, cid: String) {
     var restart by remember { mutableStateOf(false) }
     var delete by remember { mutableStateOf(false) }
     val tabs = ComputerTab.entries.filter { (it != ComputerTab.SETTINGS || store.capabilities.computerAdmin) &&
-        (it != ComputerTab.HISTORY || !c.personal) }
-    val tab = store.computerTab[cid]?.takeIf { it in tabs } ?: ComputerTab.FILES
+        (it != ComputerTab.HISTORY || !c.personal) && (it != ComputerTab.CHATS || (c.personal && c.folders.isNotEmpty())) }
+    val tab = store.computerTab[cid]?.takeIf { it in tabs } ?: tabs.first()
     Scaffold(topBar = {
         BackBar(store, title = {
             Column {
@@ -147,12 +147,15 @@ fun ComputerScreen(store: Store, cid: String) {
                     Tab(tab == t, { store.computerTab[cid] = t }, text = { Text(if (t == ComputerTab.HISTORY && !c.isCloud) "Changes" else t.label) })
                 }
             }
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = pad.calculateBottomPadding() + 24.dp)) {
+            val padding = PaddingValues(bottom = pad.calculateBottomPadding() + 24.dp)
+            if (tab == ComputerTab.CHATS) {
+                HostChats(store, c, padding)
+                return@Column
+            }
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
                 when (tab) {
-                    ComputerTab.FILES -> if (store.isSample) filesTab(store, c) else {
-                        if (c.personal && c.status.isUp) item { HostChats(store, c) }
-                        item { CoreFilesTab(store, c) }
-                    }
+                    ComputerTab.CHATS -> Unit
+                    ComputerTab.FILES -> if (store.isSample) filesTab(store, c) else item { CoreFilesTab(store, c) }
                     ComputerTab.SCREEN -> item { ScreenTab(store, c) }
                     ComputerTab.HISTORY -> when {
                         !store.isSample -> item { CoreHistoryTab(store, c) }

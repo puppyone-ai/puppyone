@@ -426,7 +426,6 @@ private fun AgentSheet(store: Store, ch: Chat, dismiss: () -> Unit) {
                         if (pinned && a != ch.agent) return@forEach
                         ListItem(
                             headlineContent = { Text(cli.label) },
-                            supportingContent = if (!cli.loggedIn) ({ Text("Sign in required") }) else null,
                             leadingContent = { AgentMark(a, 24.dp) },
                             trailingContent = {
                                 RadioButton(ch.agent == a, { store.setAgent(ch.id, a, cli.selectedModel, cli.selectedEffort) })

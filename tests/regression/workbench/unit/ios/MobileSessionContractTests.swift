@@ -119,6 +119,31 @@ struct MobileSessionContractTests {
         #expect(AgentKind(agentId: "github-copilot").rawValue == "github-copilot")
     }
 
+    @Test func chatMarksResolveDesktopAssetsWithoutChangingTheBinding() {
+        for key in ["antigravity", "google-antigravity", "copilot", "github-copilot", "gemini", "cursor", "opencode-native", "workbuddy-china", "pi", "hermes"] {
+            let kind = AgentKind(agentId: key)
+            #expect(kind.hasAsset, "Missing mark: \(key)")
+            #expect(kind.rawValue == key)
+        }
+        let agy = AgentKind(agentId: "antigravity")
+        #expect(agy.name == "Antigravity")
+        #expect(agy.mark(iconKey: "unknown").asset == "agent-antigravity")
+        #expect(AgentKind(agentId: "custom").mark(iconKey: "antigravity") == agy)
+    }
+
+    @Test func personalPickerSeparatesExplicitCliAuthenticationFromAvailability() {
+        func row(_ id: String, _ state: HostAgentState) -> HostAgent {
+            HostAgent(id: id, label: id, iconKey: nil, state: state, models: [], modes: [])
+        }
+        let rows = HostMenuRows([row("missing", .notInstalled), row("signed-out", .signInRequired),
+                                 row("antigravity", .ready), row("unknown", .detected), row("broken", .unavailable)])
+        #expect(rows.ready.map(\.id) == ["antigravity"])
+        #expect(rows.needsAuth == ["signed-out"])
+        let fresh = HostMenuRows([row("signed-out", .ready)])
+        #expect(fresh.needsAuth.isEmpty)
+        #expect(fresh.ready.map(\.id) == ["signed-out"])
+    }
+
     @Test func personalScreenWithoutFoldersIsVisibleButDoesNotGrantChatOrFiles() throws {
         let personal = PersonalDirectory()
         let device = PersonalComputerInfo(id: "device:1", registration: "reg", entryFolder: nil, name: "Work", online: true, paused: false,

@@ -14,14 +14,22 @@ data class Agent(val key: String, val label: String, val models: List<String>, v
         val PUPPY = Agent("puppy", "Puppyone Agent", listOf("Default"), R.drawable.agent_puppy)
         val CLAUDE = Agent("claude", "Claude Code", listOf("Opus 5.5", "Sonnet 5.5", "Haiku 4.5"), R.drawable.agent_claude)
         val CODEX = Agent("codex", "Codex", listOf("Default"), R.drawable.agent_codex)
-        val COPILOT = Agent("copilot", "GitHub Copilot", listOf("Default"), R.drawable.ms_terminal)
+        val COPILOT = Agent("copilot", "GitHub Copilot", listOf("Default"), R.drawable.agent_github_copilot)
         val entries = listOf(PUPPY, CLAUDE, CODEX, COPILOT)
         fun of(key: String): Agent = when (key) {
             "puppyone-agent", "cloud_pi" -> PUPPY.copy(key = key)
             "claude-code" -> CLAUDE.copy(key = key)
             "github-copilot" -> COPILOT.copy(key = key)
+            "antigravity", "google-antigravity" -> Agent(key, "Antigravity", emptyList(), R.drawable.agent_antigravity)
+            "cursor" -> Agent(key, "Cursor", emptyList(), R.drawable.agent_cursor)
+            "gemini", "gemini-cli" -> Agent(key, "Gemini", emptyList(), R.drawable.agent_gemini)
+            "opencode", "opencode-native" -> Agent(key, "OpenCode", emptyList(), R.drawable.agent_opencode)
+            "hermes" -> Agent(key, "Hermes", emptyList(), R.drawable.agent_hermes)
+            "pi" -> Agent(key, "Pi", emptyList(), R.drawable.agent_pi)
+            "workbuddy", "workbuddy-china", "workbuddy-international" -> Agent(key, "WorkBuddy", emptyList(), R.drawable.agent_workbuddy)
             else -> entries.firstOrNull { it.key == key } ?: Agent(key, key, emptyList(), R.drawable.ms_terminal)
         }
+        fun mark(id: String, iconKey: String?): Agent = iconKey?.let(::of)?.takeUnless { it.icon == R.drawable.ms_terminal } ?: of(id)
     }
 }
 
@@ -50,7 +58,7 @@ data class Computer(
     companion object
     val personal get() = id.startsWith("device:")
     fun defaultFolder() = if (personal) folders.singleOrNull() else folders.firstOrNull()
-    fun canSend(folder: String?) = !personal || (status.isUp && folder != null && folder in folders)
+    fun canSend(folder: String?) = !personal || (!paused && status.isUp && folder != null && folder in folders)
     val isCloud get() = kind == "cloud"
     val statusText get() = if (paused) "Access paused" else if (status == Status.OFFLINE) "Offline · last seen ${seen ?: "a while ago"}" else status.label
 }
