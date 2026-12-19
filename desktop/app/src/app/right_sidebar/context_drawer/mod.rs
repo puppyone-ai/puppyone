@@ -322,18 +322,11 @@ impl ContextDrawer {
         };
         Some(id)
     }
-    pub(super) fn local_computer(&self, cx: &App) -> bool {
-        self.host.read(cx).project.is_none()
-            && self
-                .sessions
-                .as_ref()
-                .and_then(WeakEntity::upgrade)
-                .is_some_and(|s| s.read(cx).active_machine().is_local())
-    }
 
+    /// The display in front of the user is not a remote resource. This gate
+    /// drives both the header (including custom templates) and navigation.
     pub(super) fn screen_tab_available(&self, cx: &App) -> bool {
-        self.local_computer(cx)
-            || self.remote_device(cx).is_some()
+        self.remote_device(cx).is_some()
             || (self.host.read(cx).project.is_some()
                 && crate::features::flags::cloud_screen_enabled(&self.preferences, cx))
     }

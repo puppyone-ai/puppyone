@@ -564,10 +564,21 @@ fn check(here: usize, discovery: bool, cx: &mut TestAppContext) {
         });
         update(cx, &ready);
         assert_eq!(check_history(cx, "reconnect"), saved);
+        // Neither machine has a hosted project. The open screen must still
+        // give way to local files, and be offered again on the other computer.
+        click(cx, "inspector-tab-screen");
+        view.read_with(cx, |s, cx| assert!(s.sidebar.read(cx).viewing_screen(cx)));
         click(cx, "agent-sidebar-grid-machine-local");
         assert!(cx.debug_bounds("agent-sidebar-row-0").is_none());
+        assert!(cx.debug_bounds("inspector-tab-screen").is_none());
+        assert!(cx.debug_bounds("inspector-tab-files").is_some());
+        view.read_with(cx, |s, cx| {
+            assert!(s.right_shows(Surface::Files, cx));
+            assert!(!s.cloud.read(cx).screen_shown(cx));
+        });
         click(cx, TILE[2]);
         verify(2, PROJECTS[2], cx);
+        assert!(cx.debug_bounds("inspector-tab-screen").is_some());
         assert_eq!(check_history(cx, "machine switch"), saved);
         return;
     }

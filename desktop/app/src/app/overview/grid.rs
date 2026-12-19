@@ -25,7 +25,8 @@ fn activate(
 
 /// One screen, as dark as a monitor that is off unless it has a picture.
 /// The words match the drawer's monitor. Identity lives in the caption.
-pub(in crate::app) enum GlassView {
+enum GlassView {
+    Here,
     Picture(AnyElement),
     Last(AnyElement, String),
     Says {
@@ -35,7 +36,7 @@ pub(in crate::app) enum GlassView {
     },
 }
 
-pub(in crate::app) fn glass(view: GlassView, cx: &App) -> Div {
+fn glass(view: GlassView) -> Div {
     let spacing = visuals::spacing();
     let frame = div()
         .relative()
@@ -44,6 +45,27 @@ pub(in crate::app) fn glass(view: GlassView, cx: &App) -> Div {
         .overflow_hidden()
         .bg(theme::screen_sleep_glass());
     match view {
+        // A location cue, not an off monitor. It stays here even when the
+        // active conversation (and the Current badge) moves to another machine.
+        GlassView::Here => frame
+            .debug_selector(|| "ade-overview-here".into())
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(spacing.inline))
+            .child(
+                Icon::new("mouse-pointer-2")
+                    .with_size(px(spacing.wide))
+                    .stroke(visuals::sidebar().detail_stroke)
+                    .color(theme::screen_overlay_muted()),
+            )
+            .child(
+                div()
+                    .text_size(px(visuals::labels().meta))
+                    .text_color(theme::screen_overlay_muted())
+                    .child(tr("ade.overview.glass.here")),
+            ),
         GlassView::Picture(picture) => frame.bg(theme::screen_surface()).child(picture),
         GlassView::Last(picture, stamp) => frame
             .bg(theme::screen_surface())
@@ -68,38 +90,35 @@ pub(in crate::app) fn glass(view: GlassView, cx: &App) -> Div {
                     .text_color(theme::screen_overlay_ink())
                     .child(stamp),
             ),
-        GlassView::Says { text, hint, lit } => {
-            let _ = cx;
-            frame
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(spacing.inline))
-                .px(px(spacing.content))
-                .when(lit, |d| {
-                    d.child(
-                        div()
-                            .size(px(visuals::sidebar().led_core))
-                            .rounded_full()
-                            .bg(theme::screen_led_sleep()),
-                    )
-                })
-                .child(
+        GlassView::Says { text, hint, lit } => frame
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(spacing.inline))
+            .px(px(spacing.content))
+            .when(lit, |d| {
+                d.child(
                     div()
-                        .text_size(px(visuals::labels().meta))
-                        .text_color(theme::screen_overlay_muted())
-                        .child(tr(text)),
+                        .size(px(visuals::sidebar().led_core))
+                        .rounded_full()
+                        .bg(theme::screen_led_sleep()),
                 )
-                .when_some(hint, |d, hint| {
-                    d.child(
-                        div()
-                            .text_size(px(visuals::labels().small))
-                            .text_color(theme::screen_hint())
-                            .child(tr(hint)),
-                    )
-                })
-        }
+            })
+            .child(
+                div()
+                    .text_size(px(visuals::labels().meta))
+                    .text_color(theme::screen_overlay_muted())
+                    .child(tr(text)),
+            )
+            .when_some(hint, |d, hint| {
+                d.child(
+                    div()
+                        .text_size(px(visuals::labels().small))
+                        .text_color(theme::screen_hint())
+                        .child(tr(hint)),
+                )
+            }),
     }
 }
 
@@ -116,11 +135,10 @@ impl Scene<'_> {
         }
         let screen = self.cloud.read(cx).screen.read(cx);
         let glance = screen.glance(&m.machine, visuals::corners().dialog, cx);
-        if m.connecting && !matches!(glance, Glance::Live(_)) {
-            return says("ade.overview.glass.connecting", None, false);
-        }
         match glance {
+            Glance::Here => GlassView::Here,
             Glance::Live(picture) => GlassView::Picture(picture),
+            _ if m.connecting => says("ade.overview.glass.connecting", None, false),
             Glance::Last(picture, at_ms) => GlassView::Last(
                 picture,
                 tf(
@@ -143,7 +161,7 @@ impl Scene<'_> {
     }
 
     pub(super) fn computer_glass(&self, m: &Computer, cx: &App) -> Div {
-        glass(self.glass_view(m, cx), cx)
+        glass(self.glass_view(m, cx))
     }
 
     fn open_card(
@@ -280,7 +298,7 @@ impl Scene<'_> {
                         d.hover(move |s| s.border_color(t.sidebar_divider))
                     }),
             )
-            .when(!hidden, |d| d.child(glass(view, cx)));
+            .when(!hidden, |d| d.child(glass(view)));
         // The machine is named once, below its screen. Waiting outranks everything.
         let waiting = m.waiting && !m.offline;
         let status = if m.offline {

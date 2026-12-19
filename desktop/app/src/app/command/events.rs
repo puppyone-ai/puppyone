@@ -1816,8 +1816,9 @@ impl Shell {
                             .unwrap_or_else(|| self.inspect_local_root(cx));
                         self.sync_local_workspace_silently(local_root, window, cx);
                         self.sidebar.update(cx, |s, cx| match surface {
-                            InspectComputerSurface::Files => s.open_files(cx),
-                            InspectComputerSurface::Screen => s.open_screen(cx),
+                            InspectComputerSurface::Files | InspectComputerSurface::Screen => {
+                                s.open_files(cx)
+                            }
                             InspectComputerSurface::Settings => s.open_computer_settings(cx),
                         });
                     }
