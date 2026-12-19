@@ -135,6 +135,8 @@ pub(super) struct RightSidebar {
     agent_surface: Surface,
     /// Whether the window is currently showing Homepage.
     home_visible: bool,
+    /// True while All computers (ADE Home) owns `MachineScreen` visibility.
+    overview_open: bool,
     /// Last computer badge projected for the collapsed top-right trigger so
     /// `sessions`/`cloud_catalog` observers only notify when the badge changes.
     last_badge: Option<ActiveComputerBadge>,
@@ -298,6 +300,7 @@ impl RightSidebar {
             agent_right_open: if is_agent { initial_open } else { false },
             agent_surface: Surface::Files,
             home_visible: false,
+            overview_open: false,
             last_badge: None,
             restored: false,
             file_mode: false,
@@ -513,10 +516,38 @@ impl RightSidebar {
         });
     }
 
+    /// Hands `MachineScreen` lifecycle ownership to All computers while it is
+    /// open and reconciles the active computer's screen as soon as it closes.
+    pub fn set_overview_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.overview_open == open {
+            return;
+        }
+        self.overview_open = open;
+        if open {
+            // While Home owns the live screen viewport, clear any ContextDrawer
+            // custom-template inline override so MachineScreen paints directly
+            // into Home's zoomed stage.
+            self.context.cloud_screen.update(cx, |s, cx| {
+                if s.drawer_skin.take().is_some() {
+                    cx.notify();
+                }
+            });
+        } else {
+            let fell_back = self.guard_screen_surface(cx);
+            self.context_drawer
+                .update(cx, |d, cx| d.refresh_borrowed_views(cx));
+            self.sync_shells(cx);
+            self.sync_screen_visibility(cx);
+            if fell_back {
+                cx.notify();
+            }
+        }
+    }
+
     /// Keeps the shared `CloudScreen` visibility aligned with the ADE View's
     /// `Screen` resource tab (no-op in IDE View where Header owns the screen).
     fn sync_screen_visibility(&self, cx: &mut App) {
-        if !self.is_agent_shell() {
+        if !self.is_agent_shell() || self.overview_open {
             return;
         }
         let remote = self.context_drawer.read(cx).remote_device(cx);

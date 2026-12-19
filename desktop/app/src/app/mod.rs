@@ -651,22 +651,18 @@ impl Render for Shell {
             && (!is_agent || !self.session.project.read(cx).silent_opening(cx));
         let editor_body = chrome::seam::editor_body(self.frame.layout.editor, headerless);
         let screen_expanded = self.cloud.read(cx).screen_expanded(cx);
-        let screen = (!home && !file && !opening && !self.agent.overview.open())
+        let screen = (!home && !file && !opening)
             .then(|| {
-                let stage = if screen_expanded {
-                    crate::geometry::Rect::new(0., 0., w, h)
-                } else {
-                    chrome::seam::screen_stage(
-                        is_agent,
-                        panes.end.is_some() && self.right_shows(Surface::Screen, cx),
-                        editor_body,
-                        self.frame.layout.auxiliary,
-                        headerless,
-                        right_sidebar::INSPECTOR_HEADER_HEIGHT,
-                        window,
-                        cx,
-                    )?
-                };
+                let stage = self.active_screen_stage(
+                    is_agent,
+                    &panes,
+                    editor_body,
+                    headerless,
+                    w,
+                    h,
+                    window,
+                    cx,
+                )?;
                 let animate = !cfg!(test) && !cx.reduce_motion();
                 Some(self.cloud.read(cx).screen_layout(stage, animate, cx))
             })
@@ -740,11 +736,12 @@ impl Render for Shell {
             let template = self
                 .agent
                 .template_frame(selected.as_deref(), &frame, window, cx);
-            let (overview, flight) = overview::layers(self, &frame, window, cx);
+            let overview = overview::layers(self, &frame, window, cx);
             let (mut layers, has_header) = views::render_ade_shell(
                 views::AdeShellHandles {
                     template,
-                    overview,
+                    overview_main: overview.main,
+                    overview_end: overview.end,
                     chrome: &self.chrome,
                     panes: &self.panes,
                     project: &self.session.project,
@@ -765,7 +762,8 @@ impl Render for Shell {
                 cx,
             );
             self.agent.bench_has_header = has_header;
-            layers.extend(flight);
+            layers.extend(overview.sash);
+            layers.extend(overview.flight);
             layers
         } else {
             let footer = self.footer(cx);

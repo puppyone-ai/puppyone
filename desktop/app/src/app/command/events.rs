@@ -322,9 +322,20 @@ impl Shell {
                     .update(cx, |spaces, cx| spaces.ensure(true, true, true, cx));
                 return self.open_space_settings(space.clone(), true, window, cx);
             }
-            CloudEvent::WakeWorkspace => self.retry_workspace_surface(cx),
+            CloudEvent::WakeWorkspace => {
+                if self.agent.overview.owns_screen()
+                    && let Some(sessions::Machine::Cloud(project_id)) =
+                        self.agent.overview.focused_machine().cloned()
+                    && self.hosted_project(cx).as_deref() != Some(project_id.as_str())
+                {
+                    self.wake_overview_cloud_computer(project_id, cx);
+                } else {
+                    self.retry_workspace_surface(cx);
+                }
+            }
             CloudEvent::ScreenVisibilityChanged => {
                 if self.is_agent_view(cx)
+                    && !self.agent.overview.open()
                     && self.cloud.read(cx).screen_shown(cx)
                     && !self.right_shows(Surface::Screen, cx)
                 {
@@ -1391,8 +1402,9 @@ impl Shell {
                     .update(cx, |sidebar, cx| sidebar.reveal_submission(session, cx));
             }
             SessionsEvent::Activated { generation } => {
-                if self.agent.overview.open() && self.active_context(cx).is_current(*generation) {
-                    self.dismiss_overview(cx);
+                let in_overview = self.agent.overview.open();
+                if in_overview && self.active_context(cx).is_current(*generation) {
+                    self.open_overview_chat(cx);
                 }
                 let active = self.active_context(cx);
                 if !active.is_current(*generation) {
@@ -1404,7 +1416,9 @@ impl Shell {
                     super::super::active_context::ContextIntent::NewDraft
                 );
                 self.set_popover(None, cx);
-                self.cloud.update(cx, |c, cx| c.close_screen(cx));
+                if !in_overview {
+                    self.cloud.update(cx, |c, cx| c.close_screen(cx));
+                }
                 match target {
                     Some(WorkspaceTarget::Local(folder)) => {
                         if self.files(cx).workspace.is_some()

@@ -786,8 +786,8 @@
       "method": "POST",
       "path": "/api/v1/projects/{param}/workbench/screen/session",
       "sources": [
-        "core/workspace/src/workspace/cloud/sandbox.rs:431",
-        "core/workspace/src/workspace/cloud/sandbox.rs:479"
+        "core/workspace/src/workspace/cloud/sandbox.rs:449",
+        "core/workspace/src/workspace/cloud/sandbox.rs:497"
       ]
     }
   ],

@@ -1090,11 +1090,25 @@ fn check_agent_screen(cx: &mut TestAppContext, custom: bool) {
         let tile = cx.debug_bounds("ade-overview-screen-project-a").unwrap();
         cx.simulate_click(tile.center(), Modifiers::none());
         draw(cx);
+        // Clicking the tile zooms project-a in place inside Home and reuses its live stream.
+        assert!(cx.debug_bounds("ade-overview-focus").is_some());
         assert!(cx.debug_bounds("cloud-screen-live").is_some());
         assert_eq!(
             connections.load(Ordering::Acquire),
             count,
-            "overview reuses the stream"
+            "overview focus reuses the stream"
+        );
+        // Unwinding Home (Esc -> grid -> exit) returns to project-a's drawer without reconnecting.
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        assert!(cx.debug_bounds("ade-overview-grid").is_some());
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        assert!(cx.debug_bounds("cloud-screen-live").is_some());
+        assert_eq!(
+            connections.load(Ordering::Acquire),
+            count,
+            "leaving overview reuses the stream"
         );
         // Leaving the machine keeps a dimmed still for the overview, nothing live.
         view.update(cx, |s, cx| {

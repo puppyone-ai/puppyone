@@ -74,12 +74,14 @@ pub(in crate::app) struct TopChromeState {
     pub leading: bool,
     pub captions: bool,
     pub right_phase: panes::PanePhaseKind,
+    pub home_chat: bool,
 }
 
 /// Shared handles needed to render the complete Agent-first **ADE Shell**
 /// (`WorkspaceView::Agent`).
 pub(super) struct AdeShellHandles<'a> {
-    pub overview: Option<AnyElement>,
+    pub overview_main: Option<AnyElement>,
+    pub overview_end: Option<AnyElement>,
     pub template: super::template_view::Frame,
     pub chrome: &'a Entity<chrome::WindowChrome>,
     pub panes: &'a Entity<panes::PaneLayout>,
@@ -279,6 +281,7 @@ pub(super) fn render_ade_shell(
         "ADE Shell never reserves IDE ProjectSwitcherRail width"
     );
     let mut layers = Vec::with_capacity(10);
+    let overview_end = handles.overview_end.is_some();
     let (body, bench_has_header) = render_agent_body(&mut handles, &frame, window, cx);
     layers.push(body);
     if let Some(live) = screens.live {
@@ -321,7 +324,7 @@ pub(super) fn render_ade_shell(
         layers.push(flying);
     }
     if !frame.opening {
-        if frame.panes.end.is_some() {
+        if frame.panes.end.is_some() && !overview_end {
             let drawer_body = chrome::seam::end_drawer_body(
                 frame.layout.auxiliary,
                 frame.headerless,
@@ -458,14 +461,16 @@ fn render_agent_body(
         }
         .into_any_element()
     });
-    let overview = handles.overview.is_some();
-    let notice = handles.overview.take().or(notice);
+    let overview_main = handles.overview_main.is_some();
+    let overview_end = handles.overview_end.is_some();
+    let notice = handles.overview_main.take().or(notice);
     // Both standard and custom layouts can delegate Row 1 to AgentBench.
     let next_top_state = TopChromeState {
         window_top: frame.headerless,
         leading: frame.plane.is_none(),
         captions: frame.panes.end.is_none(),
         right_phase: frame.panes.end_phase.kind(),
+        home_chat: overview_end,
     };
     let top_changed = handles.bench_top_state.replace(next_top_state) != next_top_state;
     let template = &handles.template;
@@ -475,16 +480,18 @@ fn render_agent_body(
             Some(notice.unwrap_or_else(|| handles.agent_bench.clone().into_any_element()));
         let mut sidebar =
             Some(AgentSidebarColumn::new(handles.agent_sidebar.clone()).into_any_element());
-        let mut end = frame.panes.end.map(|_| {
-            chrome::seam::end_column(
-                bar,
-                handles.sidebar,
-                frame.opening,
-                frame.headerless,
-                window,
-                cx,
-            )
-            .into_any_element()
+        let mut end = handles.overview_end.take().or_else(|| {
+            frame.panes.end.map(|_| {
+                chrome::seam::end_column(
+                    bar,
+                    handles.sidebar,
+                    frame.opening,
+                    frame.headerless,
+                    window,
+                    cx,
+                )
+                .into_any_element()
+            })
         });
         let meta = handles.agent_sidebar.read(cx).template_labels(
             window.window_handle().window_id().as_u64(),
@@ -565,7 +572,7 @@ fn render_agent_body(
         }
         return (
             root.into_any_element(),
-            !overview
+            !overview_main
                 && handles.chat_notice.is_none()
                 && handles.agent_bench.read(cx).has_top_header(),
         );
@@ -578,14 +585,16 @@ fn render_agent_body(
         stack = stack.start(plane, visible, column);
     }
     if let Some(visible) = frame.panes.end {
-        let end = chrome::seam::end_column(
-            bar,
-            handles.sidebar,
-            frame.opening,
-            frame.headerless,
-            window,
-            cx,
-        );
+        let end = handles.overview_end.take().unwrap_or_else(|| {
+            chrome::seam::end_column(
+                bar,
+                handles.sidebar,
+                frame.opening,
+                frame.headerless,
+                window,
+                cx,
+            )
+        });
         stack = stack.end(frame.layout.auxiliary, visible, end);
     }
     let agent_bench = handles.agent_bench.clone();
@@ -600,8 +609,9 @@ fn render_agent_body(
     let main = if let Some(b) = bar {
         b.agent_main_pane(
             frame.plane.is_none(),
+            overview_end,
             main,
-            overview || bench_has_header,
+            overview_main || bench_has_header,
             window,
             cx,
         )

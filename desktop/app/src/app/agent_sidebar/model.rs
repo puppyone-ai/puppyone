@@ -292,7 +292,7 @@ impl AgentSidebar {
             .and_then(crate::agent::contract::display_state::sanitize_session_title)
             .map_or_else(|| fallback_title.to_owned(), str::to_owned)
             .into();
-        let shown = s.shown() == Some(card.id.as_str());
+        let shown = (!self.overview || self.overview_chat_open) && s.shown() == Some(card.id.as_str());
         let mark = s.card_mark(card);
         let unread = !draft && mark == Some(Mark::Unread);
         let front = s.focused(card).or(card.sessions.first());
