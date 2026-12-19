@@ -209,7 +209,8 @@ impl OverviewGridMetrics {
         let initial_cols = ((initial_room + compact_gap) / (compact_min_w + compact_gap).max(1.))
             .ceil()
             .clamp(1., max_cols as f32);
-        let budget = 2. * inset_delta + (initial_cols - 1.) * gap_delta + initial_cols * width_delta;
+        let budget =
+            2. * inset_delta + (initial_cols - 1.) * gap_delta + initial_cols * width_delta;
         let span = Self::EXPAND_SPAN.max(budget + 1.);
         let t = ((panel_w - Self::COMPACT_WIDTH) / span).clamp(0., 1.);
         let inset = compact_inset + inset_delta * t;
@@ -630,14 +631,8 @@ impl Scene<'_> {
         let metrics = visuals::sidebar();
         let count = computers.len();
         let stack = self.agent.overview.layout_mode == GridLayout::Stack;
-        let layout = OverviewGridMetrics::resolve(
-            panel.w,
-            count,
-            in_end_pane,
-            stack,
-            metrics,
-            spacing,
-        );
+        let layout =
+            OverviewGridMetrics::resolve(panel.w, count, in_end_pane, stack, metrics, spacing);
         let cols = layout.cols;
         let gap = layout.gap;
         let left_inset = layout.left_inset;

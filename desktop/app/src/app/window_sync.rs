@@ -81,6 +81,8 @@ impl super::Shell {
         if let Err(err) = schedule_screenshot_capture(
             self.frame.layout,
             self.agent.live.displayed_module(),
+            #[cfg(feature = "dev-capture")]
+            self.agent.overview.open(),
             PathBuf::from(path),
             window,
             cx,
@@ -93,6 +95,7 @@ impl super::Shell {
 fn schedule_screenshot_capture(
     layout: Layout,
     displayed_module: Option<&str>,
+    #[cfg(feature = "dev-capture")] overview: bool,
     path: PathBuf,
     window: &mut Window,
     cx: &mut App,
@@ -109,6 +112,10 @@ fn schedule_screenshot_capture(
         footer: [f32; 4],
         editor: [f32; 4],
         auxiliary: [f32; 4],
+        #[cfg(feature = "dev-capture")]
+        overview: bool,
+        #[cfg(feature = "dev-capture")]
+        reading: [f32; 4],
         pixels_per_point: f32,
     }
     let rect = |r: Rect| [r.x, r.y, r.w, r.h];
@@ -122,6 +129,15 @@ fn schedule_screenshot_capture(
         footer: rect(layout.footer),
         editor: rect(layout.editor),
         auxiliary: rect(layout.auxiliary),
+        #[cfg(feature = "dev-capture")]
+        overview,
+        #[cfg(feature = "dev-capture")]
+        reading: [
+            theme::conversation_size(),
+            theme::conversation_weight().0,
+            theme::reply_weight().0,
+            theme::ty().left.content,
+        ],
         pixels_per_point: window.scale_factor(),
     };
     crate::capture::schedule(window, cx, path, &geometry).map_err(|e| e.to_string())

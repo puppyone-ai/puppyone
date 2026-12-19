@@ -181,6 +181,16 @@ jobs:
       - name: Run isolated verification section
         if: matrix.section != 'quick'
         run: python3 -B tools/ci_sections.py ${{ matrix.section }}
+      - name: Compare Default with a personal Rust copy in GPUI
+        if: matrix.section == 'native' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full))
+        env:
+          CARGO_NET_OFFLINE: "true"
+        run: |
+          python3 -m pip install --only-binary=:all: Pillow==12.2.0
+          cargo build --locked --offline -p po-app --bin puppy-one-rust --features dev-capture
+          python3 -B tools/release/native_ui.py target/debug --capture
+          python3 -B tools/capture-preset-views.py --verify-inheritance --output artifacts/style-inheritance
+          python3 -B tools/check-native-ui.py --binary target/debug/puppy-one-rust --verify-pixels --output artifacts/style-sdk
       - name: Print failed test names from verification artifacts
         if: failure()
         run: python3 -B tools/verify.py --summarize-failures

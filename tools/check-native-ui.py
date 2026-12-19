@@ -45,8 +45,8 @@ pub fn view(_: &mut Ui) -> impl IntoElement {
 """
 
 
-def check_card_and_tile(png, scale, edge, centre):
-    # The fixture always selects a conversation and the local computer.
+def check_card_and_tile(png, scale, edge, centre, *, overview=False):
+    # The chat fixture selects a conversation and the local computer.
     # Inspect actual paint, including the glyphs on an inherited native row.
     from PIL import Image
     with Image.open(png) as image:
@@ -58,10 +58,10 @@ def check_card_and_tile(png, scale, edge, centre):
                     yield x, y
 
     ink = [x for x, _ in pixels(sidebar, lambda r, g, b: r > 205 and g < 60 and b > 205)]
-    if len(ink) < 25 or max(ink) - min(ink) < 35 * scale:
+    if not overview and (len(ink) < 25 or max(ink) - min(ink) < 35 * scale):
         raise RuntimeError(f'{png.name}: selected title colour did not reach the native glyphs')
-    # Only the selected computer has this fill. The adjacent add button
-    # reuses the same tile frame and must stay unselected.
+    # Only the selected tile has this fill. Home, computer and add share
+    # the frame and exactly one of them must be selected.
     grid = sidebar.crop((0, 0, sidebar.width, round(105 * scale)))
     fill = list(pixels(grid, lambda r, g, b: r < 40 and g > 220 and b < 40))
     if not fill:
@@ -88,7 +88,7 @@ def check(binary, output, profile, verify_pixels):
     official.write_text(EXIT)
     output.mkdir(parents=True, exist_ok=True)
 
-    def capture(name, style=None, failure=None, mode='dark', drawer=False, expected_width=None):
+    def capture(name, style=None, failure=None, mode='dark', drawer=False, expected_width=None, overview=False):
         png = profile / f'{name}.png'
         env = {k: v for k, v in os.environ.items() if not k.startswith('PUPPYONE_')}
         env.update(PUPPYONE_RUST_DATA_DIR=str(profile), PUPPYONE_APPEARANCE_DIR=str(appearance),
@@ -105,6 +105,9 @@ def check(binary, output, profile, verify_pixels):
             env.update(HOME=str(home), USERPROFILE=str(home))
             env['PUPPYONE_CAPTURE_SCENARIO'] = ('view:agent;preset-fixture;chat-fixture;'
                 'location-fixture;move:-1,-1;wait:1150')
+        if overview:
+            env['PUPPYONE_CAPTURE_SCENARIO'] = ('view:agent;preset-fixture;chat-fixture;'
+                'overview-fixture;move:-1,-1;wait:1150')
         if drawer:
             env['PUPPYONE_CAPTURE_SCENARIO'] = ('view:agent;preset-fixture;chat-fixture;'
                 'show-context-drawer;wait:1150' + ';wait:0' * 12)
@@ -131,11 +134,13 @@ def check(binary, output, profile, verify_pixels):
                     low, high = left.convert('L').getextrema()
                     if high - low < 120:
                         raise RuntimeError(f'{name}: expected a visible sidebar')
+            if overview and not bounds['overview']:
+                raise RuntimeError(f'Home was not opened: {bounds}')
             if drawer and bounds['auxiliary'][2] <= 0:
                 raise RuntimeError(f'Drawer was not opened: {bounds}')
             for path in (png, meta):
                 shutil.copy2(path, output / path.name)
-        if name not in ('native-card', 'split-card'):
+        if name not in ('native-card', 'split-card', 'native-card-home', 'split-card-home'):
             print('PASS', name, flush=True)
         if not failure:
             return png, bounds['pixelsPerPoint']
@@ -225,8 +230,15 @@ pub fn view() -> Widget {
                             '.selected_bg(rgb(0x00ff00)).child(computer_icon())\n}')
             card.write_text(head + 'chat_card().selected_text_color(rgb(0xff00ff))' + body + '\n}')
             png, scale = capture(layout, 'my-style', mode=mode)
-            check_card_and_tile(png, scale, width, 42)
+            # Home owns the first grid slot. This fixture inherits the 4pt
+            # gap of default/agent_sidebar/computer_grid.rs. Check both
+            # centres so a tile size change cannot silently move the row.
+            check_card_and_tile(png, scale, width, 42 + width + 4)
             print('PASS', layout, flush=True)
+            home = layout + '-home'
+            png, scale = capture(home, 'my-style', mode=mode, overview=True)
+            check_card_and_tile(png, scale, width, 42, overview=True)
+            print('PASS', home, flush=True)
         for path in (card, tile, metrics):
             path.unlink()
     roles.write_text(roles.read_text().replace('60.', 'if dark { 60. } else { f32::NAN }'))
