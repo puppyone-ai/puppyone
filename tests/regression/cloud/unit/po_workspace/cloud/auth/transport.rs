@@ -131,6 +131,29 @@ fn project_limit_403_is_distinguished_from_permission_denied() {
         response_error(403, &quota),
         Error::Response(403, Some(PROJECT_LIMIT_EXCEEDED), Default::default())
     );
+    for limit in [
+        "storage.max_bytes",
+        "upload.max_single_file_bytes",
+        "unknown",
+    ] {
+        let mut other = quota.clone();
+        other["data"]["limit"] = serde_json::json!(limit);
+        assert_eq!(response_error(403, &other), Error::Http(403));
+    }
+    let needs_seat = serde_json::json!({"data":{"code":"seat_purchase_required"}});
+    assert!(matches!(
+        response_error(409, &needs_seat),
+        Error::Response(409, Some("seat_purchase_required"), _)
+    ));
+    assert_eq!(response_error(403, &needs_seat), Error::Http(403));
+    for status in [403, 409, 503] {
+        let error = crate::workspace::cloud::services::Error::from_auth(Error::Response(
+            status,
+            Some("seat_purchase_required"),
+            Default::default(),
+        ));
+        assert_eq!(error.seat_purchase_required(), status == 409);
+    }
     let forbidden = serde_json::json!({"message": "Not a member of this organization"});
     assert_eq!(response_error(403, &forbidden), Error::Http(403));
 }

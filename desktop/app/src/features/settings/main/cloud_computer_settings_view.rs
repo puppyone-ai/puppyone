@@ -93,6 +93,7 @@ impl SettingsWorkspaceSurface {
         let Some((broker, binding)) = account::broker_and_binding(cx) else {
             return;
         };
+        let submitted = binding.clone();
         self.computer_page.saving = Some(key);
         self.computer_page.error = None;
         cx.notify();
@@ -134,11 +135,41 @@ impl SettingsWorkspaceSurface {
                     }
                     Err(err) => {
                         s.computer_page.error = Some(err);
+                        if value
+                            && key == SavingKey::Stream
+                            && s.page == Page::CloudComputer
+                            && s.cloud_project.as_ref() == Some(&project)
+                            && account::broker_and_binding(cx).is_some_and(|(_, b)| b == submitted)
+                        {
+                            s.review_computer_billing(err, project, cx);
+                        }
                     }
                 }
                 cx.notify();
             });
         }));
+    }
+
+    fn review_computer_billing(
+        &mut self,
+        error: SandboxError,
+        project: String,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::features::settings::BillingIntent;
+        let intent = match error {
+            SandboxError::HoursExhausted => BillingIntent::Hours(project),
+            SandboxError::PlanRequired => BillingIntent::Screen {
+                target: crate::workspace::machine::ConnectionTarget::Cloud(project),
+                name: self
+                    .computer_page
+                    .label
+                    .clone()
+                    .unwrap_or_else(|| tr("cloud.home.location.cloud").to_owned()),
+            },
+            _ => return,
+        };
+        self.open_billing(intent, None, cx);
     }
 
     pub(super) fn cloud_computer(&self, t: Theme, cx: &mut Context<Self>) -> AnyElement {
@@ -268,20 +299,7 @@ impl SettingsWorkspaceSurface {
                     crate::ui::components::Button::new("computer-billing")
                         .label(tr("native.billing.reviewPlanAction"))
                         .on_click(cx.listener(move |s, _, _, cx| {
-                            use crate::features::settings::BillingIntent;
-                            let intent = if error == SandboxError::HoursExhausted {
-                                BillingIntent::Hours(project.clone())
-                            } else {
-                                BillingIntent::Screen {
-                                    target: crate::workspace::machine::ConnectionTarget::Cloud(
-                                        project.clone(),
-                                    ),
-                                    name: s.computer_page.label.clone().unwrap_or_else(|| {
-                                        tr("cloud.home.location.cloud").to_owned()
-                                    }),
-                                }
-                            };
-                            s.open_billing(intent, None, cx);
+                            s.review_computer_billing(error, project.clone(), cx);
                         })),
                 );
             }

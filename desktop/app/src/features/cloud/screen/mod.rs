@@ -115,8 +115,10 @@ pub struct MachineScreen {
     /// True while the ADE Screen tab is active on a Cloud Computer whose
     /// `SandboxTarget` has not finished connecting yet — keeps the physical
     /// monitor bezel + dark glass + toolbar mounted from Frame 0.
-    pending_cloud_project: bool,
+    pending_cloud_project: Option<String>,
     shown: bool,
+    // A single explicit request, never a hover preview or a restored tab.
+    billing_requested: bool,
     /// Full-window lightbox modal state (enlarged screen with top-right `×`).
     expanded: bool,
     interactive: bool,
@@ -234,8 +236,9 @@ impl MachineScreen {
             local_path: None,
             local: None,
             sandbox: CloudSandbox::default(),
-            pending_cloud_project: false,
+            pending_cloud_project: None,
             shown: false,
+            billing_requested: false,
             expanded: false,
             interactive: false,
             control_reveal: None,
@@ -289,15 +292,18 @@ impl MachineScreen {
     pub fn is_connecting_cloud(&self, cx: &App) -> bool {
         self.local.is_none()
             && self.target.is_none()
-            && self.pending_cloud_project
+            && self.pending_cloud_project.is_some()
             && flags::cloud_screen_enabled(&self.preferences, cx)
     }
 
-    pub fn set_pending_cloud_project(&mut self, pending: bool, cx: &mut Context<Self>) {
+    pub fn set_pending_cloud_project(&mut self, pending: Option<String>, cx: &mut Context<Self>) {
         if self.pending_cloud_project == pending {
             return;
         }
         let was_shown = self.is_shown(cx);
+        if self.target.is_none() {
+            self.billing_requested = false;
+        }
         self.pending_cloud_project = pending;
         self.settle_visibility(was_shown, cx);
         cx.notify();
@@ -465,6 +471,8 @@ impl MachineScreen {
         }
         self.teardown_session(cx);
         self.personal = next;
+        self.billing_requested = false;
+        self.last_error = None;
         self.operator = None;
         self.interactive = false;
         self.screenshot_feedback_task = None;
@@ -475,7 +483,7 @@ impl MachineScreen {
         self.failure = None;
         self.shown = false;
         self.expanded = false;
-        self.pending_cloud_project = false;
+        self.pending_cloud_project = None;
         self.display_sleeping = false;
         self.sleep_teardown_task = None;
         self.display_transition = None;
@@ -519,10 +527,15 @@ impl MachineScreen {
             _ => false,
         };
         let was_shown = self.is_shown(cx);
-        let handoff_from_connecting =
-            self.target.is_none() && target.is_some() && self.pending_cloud_project && self.shown;
+        let handoff_from_connecting = self.target.is_none()
+            && self.shown
+            && target
+                .as_ref()
+                .is_some_and(|t| self.pending_cloud_project.as_deref() == Some(t.project_id()));
         self.teardown_session(cx);
         self.saving = false;
+        self.billing_requested &= handoff_from_connecting;
+        self.failure = None;
         self.open_after_install = false;
         self.last_error = None;
         self.sandbox = target
@@ -547,6 +560,9 @@ impl MachineScreen {
         }
         self.note_sandbox(cx);
         self.settle_visibility(was_shown, cx);
+        if handoff_from_connecting {
+            self.check_requested_billing(cx);
+        }
         cx.notify();
     }
 
@@ -572,6 +588,32 @@ impl MachineScreen {
 
     pub fn open(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.show(cx);
+        self.request_screen_access(cx);
+    }
+
+    pub(crate) fn request_screen_access(&mut self, cx: &mut Context<Self>) {
+        self.billing_requested = self.local.is_none()
+            && !self.this_display_active()
+            && (self.has_target() || self.is_connecting_cloud(cx));
+        self.check_requested_billing(cx);
+    }
+
+    fn check_requested_billing(&mut self, cx: &mut Context<Self>) {
+        if !self.billing_requested || !self.has_target() {
+            return;
+        }
+        let blocked = self.screen_plan_required()
+            || self.needs_hours()
+            || self.last_error == Some(SandboxError::PlanRequired)
+            || self.failure == Some(crate::workspace::screen::ScreenFailure::PlanRequired);
+        if blocked {
+            self.billing_requested = false;
+            if flags::payments_enabled(&self.preferences, cx) {
+                cx.emit(CloudScreenEvent::Billing);
+            }
+        } else if !matches!(self.phase, StreamPhase::Connecting) {
+            self.billing_requested = false;
+        }
     }
 
     pub fn show(&mut self, cx: &mut Context<Self>) {
@@ -595,6 +637,7 @@ impl MachineScreen {
     }
 
     pub fn close(&mut self, cx: &mut Context<Self>) {
+        self.billing_requested = false;
         if !self.shown {
             return;
         }

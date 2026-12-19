@@ -134,6 +134,7 @@ pub(in crate::app) enum AgentSidebarEvent {
     SignIn,
     AddComputer,
     TopUp,
+    StorageFull(String),
     ManagePlan(String),
     /// Opens Settings from the sidebar footer or its account menu.
     OpenSettings(Page),

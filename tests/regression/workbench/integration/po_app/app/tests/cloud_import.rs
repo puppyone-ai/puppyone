@@ -15,6 +15,17 @@ fn emit(
 ) {
     let session = view.read_with(cx, |s, _| s.explorer.session.clone());
     session.update(cx, |_, cx| {
+        let cloud = cloud.then(|| {
+            let authority = crate::features::cloud::account::broker_and_binding(cx)
+                .map(|(_, b)| crate::documents::AuthorityKey::from_binding(&b))
+                .unwrap_or_else(|| crate::documents::AuthorityKey {
+                    environment: "fixture".into(),
+                    user: "test".into(),
+                    instance: uuid::Uuid::nil(),
+                    epoch: 1,
+                });
+            ("project-a".into(), authority)
+        });
         cx.emit(SessionEvent::FilesImported {
             imported,
             failed,
@@ -73,6 +84,88 @@ fn a_partial_drop_says_what_could_not_be_added(cx: &mut TestAppContext) {
     assert!(shows(cx, &format!("{} {}", added(2), failed(1))));
     emit(&view, cx, 0, 2, true);
     assert!(shows(cx, &failed(2)));
+}
+
+#[gpui::test]
+fn a_failed_cloud_import_offers_storage_only_on_a_fresh_owner_read_without_auto_checkout(
+    cx: &mut TestAppContext,
+) {
+    use crate::features::cloud::{account, owner_of};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let (view, cx) = setup(cx);
+    let reads = Arc::new(AtomicUsize::new(0));
+    let usage = reads.clone();
+    let base = cloud_project_responder();
+    let responder: crate::cloud::auth::Responder = Arc::new(move |request| {
+        let path = request.path.as_str();
+        if path.ends_with("/projects/") {
+            return Ok(serde_json::json!({"code":0,"data":[{
+                "id":"project-a", "org_id":"org-a", "name":"Cloud", "updated_at":"2026-10-01T00:00:00Z"
+            }]}));
+        }
+        if path.ends_with("/organizations/org-a/access") {
+            return Ok(
+                serde_json::json!({"org_id":"org-a","user_id":"alice","role":"owner","can_manage_billing":true}),
+            );
+        }
+        if path.ends_with("/billing/organizations/org-a/usage") {
+            let used = if usage.fetch_add(1, Ordering::SeqCst) == 0 {
+                99
+            } else {
+                100
+            };
+            return Ok(
+                serde_json::json!({"runtime":{"org_id":"org-a"},"storage":{"logical_bytes":used, "limit_bytes":100}}),
+            );
+        }
+        assert!(!path.contains("/checkout"));
+        base(request)
+    });
+    let (broker, browser, _live) = crate::cloud::auth::responding_live_account_fixture(responder);
+    view.update(cx, |s, cx| {
+        s.prefs
+            .store
+            .update(cx, |p, _| p.state.experimental.cloud_workspace = true)
+    });
+    cx.update(|_, cx| account::install_fixture(broker, browser, cx));
+    settle_cloud(&view, cx, "project catalog", &|_, cx| {
+        owner_of("project-a", cx).is_some()
+    });
+    view.update(cx, |s, cx| s.open_cloud("project-a".into(), cx));
+    settle_cloud(&view, cx, "hosted files", &|s, cx| {
+        s.cloud.read(cx).hosted().as_deref() == Some("project-a")
+    });
+    let label = crate::localization::t("native.billing.storageFull");
+    let selector: &'static str =
+        Box::leak(format!("floating-notice-action:{label}").into_boxed_str());
+    emit(&view, cx, 2, 1, true);
+    settle_cloud(&view, cx, "independent usage read", &|_, _| {
+        reads.load(Ordering::SeqCst) == 1
+    });
+    assert!(cx.debug_bounds(selector).is_none());
+    emit(&view, cx, 0, 1, true);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let button = loop {
+        cx.run_until_parked();
+        draw(cx);
+        if let Some(button) = cx.debug_bounds(selector) {
+            break button;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "storage reading never arrived"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert!(shows(cx, &failed(1)));
+    view.read_with(cx, |s, cx| assert!(!s.modal(cx)));
+    cx.simulate_click(button.center(), Modifiers::none());
+    settle_cloud(&view, cx, "explicit storage review", &|s, cx| {
+        s.top_dialog(cx).as_deref() == Some("Billing")
+    });
 }
 
 #[gpui::test]

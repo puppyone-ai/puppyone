@@ -11,7 +11,7 @@ fn catalog() -> Catalog {
     team["team.member_roles"] = json!(true);
     team["billing.consolidated"] = json!(true);
     serde_json::from_value(json!({
-            "schema_version": "1.1",
+            "schema_version": "1.2",
             "runtime": {"unit_seconds": 60, "charged_sources": ["agent", "automation"]},
             "plans": [
                 {"id": "free", "aliases": [], "name": "Free", "public": true, "purchasable": false,
@@ -19,39 +19,20 @@ fn catalog() -> Catalog {
                     "features": required, "runtime": {"fixed_units": 300, "units_per_seat": 0},
                     "per_seat_limits": {}, "fixed_limits": {"projects.max": 1,
                         "storage.max_bytes": GB, "history.retention_days": 30}},
-                {"id": "personal", "aliases": ["plus"], "name": "Personal", "public": true,
-                    "purchasable": true, "currency": "USD", "price_per_seat_cents": 2000,
-                    "seats": {"minimum": 1, "maximum": 1}, "features": required,
-                    "runtime": {"fixed_units": 2400, "units_per_seat": 0}, "per_seat_limits": {},
-                    "fixed_limits": {"projects.max": 20, "storage.max_bytes": 10 * GB,
-                        "history.retention_days": 30}},
-                {"id": "team", "aliases": ["business"], "name": "Team", "public": true,
-                    "purchasable": true, "currency": "USD", "price_per_seat_cents": 4000,
-                    "seats": {"minimum": 2, "maximum": null}, "features": team,
-                    "runtime": {"fixed_units": 0, "units_per_seat": 2400},
-                    "fixed_limits": {"history.retention_days": 365},
-                    "per_seat_limits": {"projects.max": 20, "storage.max_bytes": 20 * GB}},
-                {"id": "team_v2", "aliases": [], "name": "Team", "public": true, "purchasable": true,
-                    "currency": "USD", "price_per_seat_cents": 2000, "seats": {"minimum": 1, "maximum": null},
+                {"id": "team_v2", "aliases": [], "name": "Pro", "public": true, "purchasable": true,
+                    "currency": "USD", "price_per_seat_cents": 2000, "seats": {"minimum": 1, "maximum": 1},
                     "features": {"team.member_roles": true, "billing.consolidated": true},
                     "runtime": {"fixed_units": 0, "units_per_seat": 2400},
                     "fixed_limits": {"history.retention_days": 30},
                     "per_seat_limits": {"projects.max": 20, "storage.max_bytes": 10 * GB}},
-                {"id": "enterprise_v2", "aliases": [], "name": "Enterprise", "public": true,
+                {"id": "enterprise_v2", "aliases": [], "name": "Team", "public": true,
                     "purchasable": true, "currency": "USD", "price_per_seat_cents": 4000,
                     "seats": {"minimum": 1, "maximum": null}, "features": team,
-                    "runtime": {"fixed_units": 0, "units_per_seat": 2400},
+                    "runtime": {"fixed_units": 0, "units_per_seat": 6000},
                     "fixed_limits": {"history.retention_days": 365},
                     "per_seat_limits": {"projects.max": 20, "storage.max_bytes": 20 * GB}},
             ],
-            "add_ons": [
-                {"id": "agent_hours_100", "name": "Extra agent hours", "price_cents": 500,
-                    "currency": "USD", "available_on_plans": ["personal", "team"], "max_quantity": 20,
-                    "runtime_units": 6000, "limit_increments": {}},
-                {"id": "storage_10gb", "name": "Extra storage", "price_cents": 500, "currency": "USD",
-                    "available_on_plans": ["personal", "team"], "max_quantity": 50, "runtime_units": 0,
-                    "limit_increments": {"storage.max_bytes": 10 * GB}},
-            ],
+            "add_ons": []
         }))
         .unwrap()
 }
@@ -84,13 +65,13 @@ fn offers_three_plans_with_one_price_each_and_the_same_allowances() {
             .collect::<Vec<_>>(),
         [
             (PlanId::Free, 0, false),
-            (PlanId::Team, 2000, true),
-            (PlanId::Enterprise, 4000, true)
+            (PlanId::Pro, 2000, false),
+            (PlanId::Team, 4000, true)
         ]
     );
     assert_eq!(
         view.plans.iter().map(|p| p.agent_hours).collect::<Vec<_>>(),
-        [5., 40., 40.]
+        [5., 40., 100.]
     );
     assert_eq!(
         view.plans
@@ -104,11 +85,11 @@ fn offers_three_plans_with_one_price_each_and_the_same_allowances() {
 }
 
 #[test]
-fn reads_plans_and_add_ons_from_the_catalog_in_hours_and_bytes() {
+fn reads_v4_plans_from_the_catalog_in_hours_and_bytes() {
     let catalog = catalog();
     let view = resolve_catalog(Some(&catalog));
     assert!(view.authoritative);
-    let team = view.plan(PlanId::Team).unwrap();
+    let team = view.plan(PlanId::Pro).unwrap();
     assert_eq!(
         (
             team.per_person,
@@ -116,20 +97,18 @@ fn reads_plans_and_add_ons_from_the_catalog_in_hours_and_bytes() {
             team.agent_hours,
             team.storage_bytes
         ),
-        (true, 1, 40., Some(10 * GB))
+        (false, 1, 40., Some(10 * GB))
     );
-    assert!(team.team_features);
+    assert!(!team.team_features);
     assert_eq!(view.plan(PlanId::Free).unwrap().agent_hours, 5.);
-    assert_eq!(
-        view.add_ons
-            .iter()
-            .map(|a| (a.id.as_str(), a.kind, a.hours, a.storage_bytes))
-            .collect::<Vec<_>>(),
-        [
-            ("agent_hours_100", AddOnKind::Hours, 100., 0),
-            ("storage_10gb", AddOnKind::Storage, 0., 10 * GB)
-        ]
-    );
+    assert!(view.add_ons.is_empty());
+    assert_eq!(view.plan(PlanId::Team).unwrap().agent_hours, 100.);
+    let mut stale = catalog.clone();
+    stale.schema_version = "1.1".into();
+    assert!(!resolve_catalog(Some(&stale)).authoritative);
+    let mut stale = catalog.clone();
+    stale.plans[2].runtime.units_per_seat = 2400;
+    assert!(!resolve_catalog(Some(&stale)).authoritative);
 }
 
 #[test]
@@ -141,7 +120,7 @@ fn every_space_gets_the_same_ordered_tiers_from_published_or_indicative_catalogs
                 .iter()
                 .map(|p| p.id)
                 .collect::<Vec<_>>(),
-            [PlanId::Free, PlanId::Team, PlanId::Enterprise]
+            [PlanId::Free, PlanId::Pro, PlanId::Team]
         );
     }
 }
@@ -180,7 +159,7 @@ fn bills_a_team_per_person_and_names_a_legacy_plan_by_its_new_name() {
     );
     assert_eq!(
         (team.plan_id.as_str(), team.seats, team.monthly_cents),
-        ("enterprise", 5, Some(20000))
+        ("team", 5, None)
     );
     let held = resolve_holding(
         Some(&summary(json!({"add_ons": [
@@ -198,12 +177,12 @@ fn bills_a_team_per_person_and_names_a_legacy_plan_by_its_new_name() {
 }
 
 #[test]
-fn pools_a_teams_hours_and_storage_and_adds_the_packs_held() {
+fn pools_team_hours_and_storage_without_inventing_legacy_grants() {
     let catalog = catalog();
     let view = resolve_catalog(Some(&catalog));
     let holding = resolve_holding(
         Some(&summary(
-            json!({"plan_id": "team_v2", "seat_quantity": 3, "add_ons": [
+            json!({"plan_id": "enterprise_v2", "seat_quantity": 3, "add_ons": [
                 {"add_on_id": "agent_hours_100", "quantity": 1, "status": "active",
                     "cancel_at_period_end": false, "current_period_end": null}]}),
         )),
@@ -221,7 +200,7 @@ fn pools_a_teams_hours_and_storage_and_adds_the_packs_held() {
             reading.included_hours,
             reading.included_bytes
         ),
-        (None, 220., Some(30 * GB))
+        (None, 300., Some(60 * GB))
     );
 }
 
@@ -233,7 +212,7 @@ fn reads_used_hours_only_from_the_billing_service_never_invents_them() {
     let used_bytes = 3_200_000_000;
     let reading = resolve_allowance(
         Some(&usage(12 * 60, 40 * 60, used_bytes, Some(10 * GB))),
-        view.plan(PlanId::Team).unwrap(),
+        view.plan(PlanId::Pro).unwrap(),
         &holding,
         &view.add_ons,
     );
@@ -257,7 +236,7 @@ fn reads_a_scheduled_seat_decrease_and_a_scheduled_downgrade_from_the_summary() 
     assert_eq!(
         resolve_holding(Some(&summary(scheduled.clone())), Some(&catalog)).scheduled,
         Some(Scheduled {
-            plan_id: "team".into(),
+            plan_id: "pro".into(),
             seats: 2,
             effective_at: "2026-12-08T12:00:00Z".into()
         })
@@ -270,7 +249,7 @@ fn reads_a_scheduled_seat_decrease_and_a_scheduled_downgrade_from_the_summary() 
             .scheduled
             .unwrap()
             .plan_id,
-        "team"
+        "pro"
     );
     // A change still waiting on the payment service is not a schedule.
     let waiting = summary(json!({"status": "change_pending", "pending_plan_id": "team"}));

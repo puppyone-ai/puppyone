@@ -87,15 +87,15 @@ impl AgentSidebar {
             let rows = vec![
                 (
                     "native.plan.computerHours",
-                    "93 / 120 h".to_owned(),
+                    "93 / 300 h".to_owned(),
                     93.,
-                    120.,
+                    300.,
                 ),
                 (
                     "settings.plan.storageLabel",
-                    "8 / 30 GB".to_owned(),
+                    "8 / 60 GB".to_owned(),
                     8.,
-                    30.,
+                    60.,
                 ),
             ];
             return Some(self.billing_body(
@@ -143,7 +143,7 @@ impl AgentSidebar {
             let label = format!(
                 "{} · {}",
                 cloud::machine_name(machine),
-                tr(&format!("settings.plan.name.{}", holding.plan()?.key()))
+                tr(&format!("native.plan.name.{}", holding.plan()?.key()))
             );
             Some(SpaceBilling {
                 org,
@@ -186,6 +186,7 @@ impl AgentSidebar {
         if let Some(SpaceBilling { org, label, rows }) = space {
             body = body.child(fine(label, t).truncate());
             for (key, amount, used, total) in rows {
+                let storage = key == "settings.plan.storageLabel";
                 body = body.child(
                     v_flex()
                         .gap(px(spacing.tight))
@@ -197,6 +198,36 @@ impl AgentSidebar {
                         )
                         .child(meter(used, total, true, t)),
                 );
+                if storage && used >= total && total > 0. {
+                    let space = org.clone();
+                    body = body.child(
+                        action(
+                            "ade-storage-full",
+                            tr("native.billing.storageFull"),
+                            ButtonVariant::Secondary,
+                        )
+                        .w_full()
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            if s.billing_space(cx).as_ref() == Some(&space) {
+                                s.account_menu_open = false;
+                                cx.emit(AgentSidebarEvent::StorageFull(space.clone()));
+                                cx.notify();
+                            }
+                        })),
+                    );
+                } else if total > 0. && used >= total * 0.8 {
+                    let urgent = used >= total * 0.95;
+                    body = body.child(text(
+                        tr(match (storage, used >= total) {
+                            (true, _) => "native.billing.storageLow",
+                            (false, true) => "native.billing.out",
+                            _ => "native.billing.hoursLow",
+                        }),
+                        12.,
+                        18.,
+                        if urgent { t.danger } else { t.warning },
+                    ));
+                }
             }
             body = body.child(
                 action(

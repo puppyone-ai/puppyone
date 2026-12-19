@@ -392,7 +392,7 @@ impl Homepage {
         // quietly after the name rather than as badges.
         let plan = group.plan.as_deref().map(|plan| {
             let key = crate::workspace::cloud::machines::PlanKey::of(plan).key();
-            tr(&format!("onboarding.spaces.plan.{key}")).to_owned()
+            tr(&format!("native.plan.name.{key}")).to_owned()
         });
         let owner = group
             .owner

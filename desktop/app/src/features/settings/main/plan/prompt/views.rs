@@ -18,8 +18,8 @@ use gpui_kit::{
 
 fn plan_name(id: PlanId) -> &'static str {
     match id {
+        PlanId::Pro => "Pro",
         PlanId::Team => "Team",
-        PlanId::Enterprise => "Enterprise",
         PlanId::Free => "Free",
     }
 }
@@ -98,7 +98,9 @@ impl Surface {
         let (key, icon, ink) = match p.intent {
             Screen { .. } => ("native.billing.screen", "monitor", t.purple),
             Hours(_) => ("native.plan.computerHours", "clock", t.warning),
-            Seats { .. } => ("settings.plan.peopleLabel", "users", t.purple),
+            Projects(_) => ("settings.plan.spec.projects", "folder", t.warning),
+            Storage(_) => ("settings.plan.storageLabel", "hard-drive", t.warning),
+            Seats { .. } | SeatReview(_) => ("settings.plan.peopleLabel", "users", t.purple),
             Stop => ("settings.sidebar.seats", "calendar", t.muted),
             Credit | Unresolved => unreachable!(),
         };
@@ -171,7 +173,6 @@ impl Surface {
         }
         if (c.polling.is_some()
             || c.receipt.is_some()
-            || c.add_on.expected.is_some()
             || snapshot
                 .summary
                 .as_ref()
@@ -199,8 +200,10 @@ impl Surface {
                     "native.billing.openScreen",
                     &[("name", name.clone().into())],
                 ),
-                Hours(_) => tr("native.billing.hoursBody").to_owned(),
-                Seats { .. } => tr("native.billing.seatTitle").to_owned(),
+                Hours(_) => tr("native.plan.computerHours").to_owned(),
+                Projects(_) => tr("native.billing.projectsFull").to_owned(),
+                Storage(_) => tr("native.billing.storageFull").to_owned(),
+                Seats { .. } | SeatReview(_) => tr("native.billing.seatTitle").to_owned(),
                 _ => tr(key).to_owned(),
             };
             let mut d = d.child(heads(
@@ -212,7 +215,7 @@ impl Surface {
                 detail,
                 t,
             ));
-            if let Some(Receipt::Plan { quote: q, .. }) = &c.receipt {
+            if let Some(Receipt { quote: q, .. }) = &c.receipt {
                 let people = tf(
                     "settings.plan.peopleUnit",
                     &[(
@@ -239,7 +242,7 @@ impl Surface {
                 .child(status("native.plan.confirming", t))
                 .child(fine(tr("native.billing.noRepeat"), t))
                 .footer(self.cancel_prompt(cx));
-            if c.checkout_url.is_some() && (c.polling.is_some() || c.add_on.expected.is_some()) {
+            if c.checkout_url.is_some() && c.polling.is_some() {
                 d = d.footer(
                     secondary("billing-reopen", "native.plan.reopenPayment")
                         .trailing(more())
@@ -265,7 +268,28 @@ impl Surface {
             );
         }
         if snapshot.can_manage_billing == Some(false) && !snapshot.error {
-            let hours = matches!(p.intent, Hours(_));
+            if matches!(p.intent, SeatReview(_) | Seats { .. }) {
+                return shell(
+                    d.child(heads(
+                        tr("native.billing.seatTitle"),
+                        tr("native.billing.ownerOnly"),
+                        t,
+                    ))
+                    .footer(self.cancel_prompt(cx)),
+                );
+            }
+            let (title, request_key) = match &p.intent {
+                Hours(_) => ("native.billing.out", "native.billing.requestHours"),
+                Projects(_) => (
+                    "native.billing.projectsFull",
+                    "native.billing.requestProjects",
+                ),
+                Storage(_) => (
+                    "native.billing.storageFull",
+                    "native.billing.requestStorage",
+                ),
+                _ => ("native.billing.needSeat", "native.billing.requestScreen"),
+            };
             // Use only members already loaded for this session and space. Do not
             // fetch the whole directory just to identify the request recipient.
             let owner = self
@@ -306,53 +330,83 @@ impl Surface {
                 .child(fine(detail, t).max_w(px(150.)).truncate());
             let note = match &p.intent {
                 Hours(_) => "native.billing.hoursBody",
+                Projects(_) | Storage(_) => "native.billing.memberCapacity",
                 Screen {
                     target: ConnectionTarget::Cloud(_),
                     ..
                 } => "native.billing.cloudScreen",
                 _ => "native.billing.byod",
             };
-            let request = tf(
-                if hours {
-                    "native.billing.requestHours"
-                } else {
-                    "native.billing.requestScreen"
-                },
-                &[("space", name.clone().into())],
-            );
+            let request = tf(request_key, &[("space", name.clone().into())]);
             return shell(
-                d.child(heads(
-                    tr(if hours {
-                        "native.billing.out"
-                    } else {
-                        "native.billing.needSeat"
-                    }),
-                    tr("settings.plan.space.managedByOwner"),
+                d.child(heads(tr(title), tr("native.billing.ownerOnly"), t))
+                    .child(box_frame(t).child(recipient).child(text(
+                        request.clone(),
+                        13.,
+                        20.,
+                        t.text,
+                    )))
+                    .child(fine(tr(note), t))
+                    .footer(self.cancel_prompt(cx))
+                    .footer(
+                        action(
+                            "billing-copy",
+                            tr(if self.is_copied("billing-request") {
+                                "native.billing.copied"
+                            } else {
+                                "native.billing.copyRequest"
+                            }),
+                            V::Solid,
+                        )
+                        .icon(Icon::new("copy").small())
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.copy("billing-request".into(), request.clone(), cx)
+                        })),
+                    ),
+            );
+        }
+        if let Some(summary) = snapshot.summary.as_ref().filter(|s| {
+            s.status == "past_due" && !snapshot.error && snapshot.can_manage_billing == Some(true)
+        }) {
+            let mut d = d
+                .child(heads(
+                    tr("native.billing.renewalFailed"),
+                    tr("native.billing.pastDue"),
                     t,
                 ))
-                .child(
-                    box_frame(t)
-                        .child(recipient)
-                        .child(text(request.clone(), 13., 20., t.text)),
-                )
-                .child(fine(tr(note), t))
-                .footer(self.cancel_prompt(cx))
-                .footer(
+                .children(c.error.map(|key| fine(tr(key), t)))
+                .footer(self.cancel_prompt(cx));
+            if summary.portal_available {
+                d = d.footer(
                     action(
-                        "billing-copy",
-                        tr(if self.is_copied("billing-request") {
-                            "native.billing.copied"
-                        } else {
-                            "native.billing.copyRequest"
-                        }),
+                        "billing-payment-method",
+                        tr("native.billing.paymentMethod"),
                         V::Solid,
                     )
-                    .icon(Icon::new("copy").small())
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.copy("billing-request".into(), request.clone(), cx)
+                    .trailing(more())
+                    .disabled(c.acting)
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        if s.billing_prompt_current(cx)
+                            && s.plan_page.snapshot.can_manage_billing == Some(true)
+                            && !s.plan_page.snapshot.loading
+                            && !s.plan_page.snapshot.error
+                            && s.plan_page
+                                .snapshot
+                                .summary
+                                .as_ref()
+                                .is_some_and(|a| a.status == "past_due" && a.portal_available)
+                        {
+                            s.open_portal(cx);
+                        }
                     })),
-                ),
-            );
+                );
+            } else {
+                d = d.footer(
+                    secondary("billing-check", "native.billing.check")
+                        .on_click(cx.listener(|s, _, _, cx| s.refresh_plan(cx))),
+                );
+            }
+            return shell(d);
         }
         let unavailable = snapshot.catalog_unavailable || c.disabled;
         if snapshot.error
@@ -390,12 +444,54 @@ impl Surface {
             ));
         }
         let summary = snapshot.summary.as_ref().unwrap();
-        let d = if matches!(p.intent, Seats { .. }) {
+        if matches!(p.intent, Storage(_)) && !storage_full(snapshot) {
+            return shell(
+                d.child(tr("native.billing.reviewPlan"))
+                    .footer(self.cancel_prompt(cx))
+                    .footer(self.plan_link(cx)),
+            );
+        }
+        let free = matches!(summary.status.as_str(), "free" | "revoked");
+        let d = if matches!(p.intent, SeatReview(_)) {
+            d.child(heads(
+                tr("native.billing.seatTitle"),
+                tr(if summary.plan_id == "team_v2" {
+                    "native.billing.needTeam"
+                } else {
+                    "native.billing.reviewPlan"
+                }),
+                t,
+            ))
+            .footer(self.cancel_prompt(cx))
+            .footer(
+                action(
+                    "billing-review-activation",
+                    tr("native.billing.reviewPlanAction"),
+                    V::Solid,
+                )
+                .on_click(cx.listener(|s, _, _, cx| s.compare_plans(cx))),
+            )
+        } else if matches!(p.intent, Seats { .. }) {
             self.seat_sheet(d, t, cx)
-        } else if matches!(summary.status.as_str(), "free" | "revoked")
-            && matches!(c.target, Some(Target::Plan(_)))
+        } else if free
+            && !pricing::resolve_catalog(snapshot.catalog.as_ref())
+                .plans
+                .iter()
+                .any(|o| o.purchasable && o.price_cents > 0)
         {
+            d.child(tr("native.billing.unavailable"))
+                .footer(self.cancel_prompt(cx))
+        } else if free && matches!(c.target, Some(Target::Plan(_))) {
             self.upgrade_sheet(d, p, t, cx)
+        } else if matches!(p.intent, Projects(_) | Storage(_)) {
+            let d = self
+                .capacity_reading(d, &p.intent, t)
+                .footer(self.cancel_prompt(cx));
+            if matches!(summary.status.as_str(), "free" | "revoked") {
+                d.child(fine(tr("native.billing.unavailable"), t))
+            } else {
+                d.footer(self.plan_link(cx))
+            }
         } else if matches!(p.intent, Hours(_))
             && summary.status == "active"
             && !summary.cancel_at_period_end
@@ -410,11 +506,7 @@ impl Surface {
                 } else {
                     "native.billing.needSeat"
                 }),
-                tr(if summary.status == "past_due" {
-                    "native.billing.pastDue"
-                } else {
-                    "native.billing.reviewPlan"
-                }),
+                tr("native.billing.reviewPlan"),
                 t,
             ))
             .footer(self.cancel_prompt(cx))
@@ -422,11 +514,36 @@ impl Surface {
         };
         shell(d)
     }
+    fn capacity_reading(&self, d: Dialog, intent: &BillingIntent, t: Theme) -> Dialog {
+        if matches!(intent, Projects(_)) {
+            return d.child(heads(
+                tr("native.billing.projectsFull"),
+                tr("native.billing.projectsHelp"),
+                t,
+            ));
+        }
+        let mut d = d.child(heads(
+            tr("native.billing.storageFull"),
+            tr("native.billing.storageHelp"),
+            t,
+        ));
+        if let Some(usage) = self.plan_page.snapshot.usage.as_ref()
+            && let Some(limit) = usage.storage.limit_bytes.filter(|limit| *limit > 0)
+        {
+            let used = usage.storage.logical_bytes;
+            d = d
+                .child(row(
+                    tr("settings.plan.storageLabel"),
+                    fine(format!("{} / {}", f::storage(used), f::storage(limit)), t),
+                    t,
+                ))
+                .child(meter(used as f64, limit as f64, false, t));
+        }
+        d
+    }
     fn pay_actions(&self, d: Dialog, t: Theme, cx: &Context<Self>) -> Dialog {
         let c = &self.plan_page.controller;
-        let pack = c.target.is_none();
-        let retry = !pack
-            && !c.acting
+        let retry = !c.acting
             && c.quote
                 .as_ref()
                 .is_none_or(|q| !billing::quote_live(q, chrono::Utc::now()));
@@ -436,30 +553,19 @@ impl Surface {
             .is_some_and(|q| q.application_mode == "checkout");
         let key = if retry {
             "native.billing.review"
-        } else if pack {
-            "native.billing.buyPack"
         } else if checkout {
             "native.billing.pay"
         } else {
             "native.billing.confirmSeat"
         };
-        d.children(
-            c.error
-                .or_else(|| c.add_on.message.filter(|m| m.1).map(|m| m.0))
-                .map(|e| text(tr(e), 13., 20., t.danger)),
-        )
-        .footer(self.cancel_prompt(cx))
-        .footer(
-            action("billing-confirm", tr(key), V::Solid)
-                .when(checkout && !retry, |b| b.trailing(more()))
-                .disabled(
-                    c.acting
-                        || c.add_on.pending
-                        || c.add_on.expected.is_some()
-                        || c.polling.is_some(),
-                )
-                .on_click(cx.listener(|s, _, _, cx| s.submit_prompt(cx))),
-        )
+        d.children(c.error.map(|e| text(tr(e), 13., 20., t.danger)))
+            .footer(self.cancel_prompt(cx))
+            .footer(
+                action("billing-confirm", tr(key), V::Solid)
+                    .when(checkout && !retry, |b| b.trailing(more()))
+                    .disabled(c.acting || c.polling.is_some())
+                    .on_click(cx.listener(|s, _, _, cx| s.submit_prompt(cx))),
+            )
     }
     fn upgrade_sheet(&self, mut d: Dialog, p: &Prompt, t: Theme, cx: &Context<Self>) -> Dialog {
         let page = &self.plan_page;
@@ -477,7 +583,11 @@ impl Surface {
                 .footer(self.cancel_prompt(cx));
         };
         let gain = tf(
-            "native.plan.computerHoursPerPerson",
+            if offer.per_person {
+                "native.plan.computerHoursPerPerson"
+            } else {
+                "native.plan.proHours"
+            },
             &[("hours", f::hours(offer.agent_hours).into())],
         );
         if let Screen { name, target } = &p.intent {
@@ -502,19 +612,57 @@ impl Surface {
                         .children(offer.storage_bytes.zip(offer.projects).map(
                             |(storage, projects)| {
                                 value(
-                                    tf(
-                                        "native.billing.storageGain",
-                                        &[
-                                            ("storage", f::storage(storage).into()),
-                                            ("projects", projects.to_string().into()),
-                                        ],
-                                    ),
+                                    if offer.per_person {
+                                        tf(
+                                            "native.billing.storageGain",
+                                            &[
+                                                ("storage", f::storage(storage).into()),
+                                                ("projects", projects.to_string().into()),
+                                            ],
+                                        )
+                                    } else {
+                                        format!(
+                                            "{} · {}",
+                                            tf(
+                                                "native.plan.proStorage",
+                                                &[("storage", f::storage(storage).into())]
+                                            ),
+                                            tf(
+                                                "native.plan.proProjects",
+                                                &[("projects", projects.to_string().into())]
+                                            )
+                                        )
+                                    },
                                     false,
                                     t,
                                 )
                             },
                         )),
                 );
+        } else if matches!(p.intent, Projects(_) | Storage(_)) {
+            d = self.capacity_reading(d, &p.intent, t);
+            let benefit = if matches!(p.intent, Projects(_)) {
+                offer.projects.map(|n| {
+                    tf(
+                        "native.plan.proProjects",
+                        &[("projects", n.to_string().into())],
+                    )
+                })
+            } else {
+                offer.storage_bytes.map(|n| {
+                    tf(
+                        "native.plan.proStorage",
+                        &[("storage", f::storage(n).into())],
+                    )
+                })
+            };
+            if let Some(benefit) = benefit {
+                d = d.child(value(
+                    format!("{} · {}", plan_name(chosen), benefit),
+                    true,
+                    t,
+                ));
+            }
         } else {
             d = d
                 .child(heads(
@@ -557,7 +705,14 @@ impl Surface {
                                 )
                                 .font_weight(FontWeight::MEDIUM),
                             )
-                            .child(fine(tr("native.plan.perPersonUnit"), t)),
+                            .child(fine(
+                                tr(if plan.per_person {
+                                    "native.plan.perPersonUnit"
+                                } else {
+                                    "native.plan.perMonthUnit"
+                                }),
+                                t,
+                            )),
                     )
                     .on_click(cx.listener(move |s, _, _, cx| s.choose_plan(id, cx))),
             );
@@ -574,7 +729,7 @@ impl Surface {
                 .child(choices),
         );
         let mut rows = quote(t);
-        if matches!(p.intent, Screen { .. }) {
+        if offer.per_person && matches!(p.intent, Screen { .. }) {
             let max = offer
                 .catalog_plan
                 .as_ref()
@@ -649,64 +804,25 @@ impl Surface {
         )
     }
     fn hours_sheet(&self, d: Dialog, t: Theme, cx: &Context<Self>) -> Dialog {
-        let page = &self.plan_page;
-        let c = &page.controller;
-        let snapshot = &page.snapshot;
-        let summary = snapshot.summary.as_ref().unwrap();
-        let mut options = v_flex().w_full().flex_none().gap(px(8.));
-        let pack = hour_pack(snapshot);
-        let seat = seat_offer(snapshot);
+        let pro = self
+            .plan_page
+            .snapshot
+            .summary
+            .as_ref()
+            .is_some_and(|s| s.plan_id == "team_v2");
         let d = d
             .child(heads(
                 tr("native.billing.out"),
-                tr("native.billing.hoursBody"),
+                tr(if pro {
+                    "native.billing.proOut"
+                } else {
+                    "native.billing.hoursBody"
+                }),
                 t,
             ))
-            .children(self.hours_reading(t));
-        if pack.is_none() && seat.is_none() {
-            return d.footer(self.cancel_prompt(cx)).footer(self.plan_link(cx));
-        }
-        let may_charge_saved_method =
-            c.target == Some(Target::People) || pack.as_ref().is_some_and(|(_, held)| *held > 0);
-        if let Some((offer, _)) = pack {
-            options = options.child(
-                option(
-                    "billing-hours-pack",
-                    tr("native.plan.addOnComputerHours"),
-                    tr("native.billing.renews"),
-                    offer.hours,
-                    offer.price_cents,
-                    &offer.currency,
-                    c.target.is_none(),
-                    t,
-                )
-                .on_click(cx.listener(|s, _, _, cx| s.close_change(cx))),
-            );
-        }
-        if let Some(offer) = seat {
-            let seats = summary.seat_quantity.saturating_add(1);
-            options = options.child(
-                option(
-                    "billing-hours-seat",
-                    tr("native.billing.oneSeat"),
-                    tr("native.plan.gain.membersAndRoles"),
-                    offer.agent_hours,
-                    offer.price_cents,
-                    &offer.currency,
-                    c.target == Some(Target::People),
-                    t,
-                )
-                .on_click(cx.listener(move |s, _, _, cx| s.pick_seat(seats, cx))),
-            );
-        }
-        let d = d
-            .child(options)
-            .children(c.quote.as_ref().map(|q| self.seat_price(q, t)))
-            .when(may_charge_saved_method, |d| {
-                d.child(fine(tr("native.billing.seatFine"), t))
-            })
-            .child(fine(tr("native.billing.hoursFine"), t));
-        self.pay_actions(d, t, cx)
+            .children(self.hours_reading(t))
+            .footer(self.cancel_prompt(cx));
+        if pro { d.footer(self.plan_link(cx)) } else { d }
     }
     fn seat_price(&self, q: &Quote, t: Theme) -> Div {
         quote(t)
@@ -824,7 +940,6 @@ impl Surface {
                     .child(text(tr(k), 13., 20., t.muted).flex_1())
             }),
         ))
-        .child(fine(tr("native.billing.stopPacks"), t))
         .footer(
             action(
                 "billing-stop",
@@ -1055,45 +1170,4 @@ impl Surface {
 }
 fn meter_label(used: f64, total: f64) -> String {
     format!("{}/{} h", f::hours(used), f::hours(total))
-}
-#[allow(clippy::too_many_arguments)]
-fn option(
-    id: &'static str,
-    title: &str,
-    note: &'static str,
-    hours: f64,
-    cents: i64,
-    currency: &str,
-    on: bool,
-    t: Theme,
-) -> gpui_kit::base::Button {
-    let title = format!("{title} · {} h", f::hours(hours));
-    choice(id, title.clone(), on, t).w_full().flex_none().child(
-        h_flex()
-            .w_full()
-            .min_w_0()
-            .items_start()
-            .gap(px(10.))
-            .child(div().pt(px(2.)).child(radio(on, t)))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .child(text(title, 13., 20., t.text).font_weight(FontWeight::MEDIUM))
-                    .child(fine(note, t)),
-            )
-            .child(
-                text(
-                    format!(
-                        "{} {}",
-                        f::currency_amount(cents, currency),
-                        tr("native.plan.perMonthUnit")
-                    ),
-                    13.,
-                    20.,
-                    t.text,
-                )
-                .font_weight(FontWeight::MEDIUM),
-            ),
-    )
 }

@@ -103,7 +103,7 @@
       "method": "POST",
       "path": "/api/v1/auth/default-space",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:638"
+        "core/workspace/src/workspace/cloud/services.rs:642"
       ]
     },
     {
@@ -117,98 +117,98 @@
       "method": "POST",
       "path": "/api/v1/auth/personal-space",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:642"
+        "core/workspace/src/workspace/cloud/services.rs:646"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/billing/catalog",
       "sources": [
-        "core/workspace/src/workspace/cloud/billing.rs:580"
+        "core/workspace/src/workspace/cloud/billing.rs:590"
       ]
     },
     {
       "method": "PUT",
       "path": "/api/v1/billing/organizations/{param}/add-ons/{param}",
       "sources": [
-        "core/workspace/src/workspace/cloud/billing.rs:629"
+        "core/workspace/src/workspace/cloud/billing.rs:641"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/billing/organizations/{param}/checkout",
       "sources": [
-        "core/workspace/src/workspace/cloud/billing.rs:722"
+        "core/workspace/src/workspace/cloud/billing.rs:735"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/billing/organizations/{param}/operations",
       "sources": [
-        "core/workspace/src/workspace/cloud/billing.rs:657"
+        "core/workspace/src/workspace/cloud/billing.rs:670"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/billing/organizations/{param}/operations/{param}",
       "sources": [
-        "core/workspace/src/workspace/cloud/billing.rs:665"
+        "core/workspace/src/workspace/cloud/billing.rs:678"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/billing/organizations/{param}/plan/change",
       "sources": [
-        "core/workspace/src/workspace/cloud/billing.rs:752"
+        "core/workspace/src/workspace/cloud/billing.rs:765"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/billing/organizations/{param}/plan/quote",
       "sources": [
-        "core/workspace/src/workspace/cloud/billing.rs:673"
+        "core/workspace/src/workspace/cloud/billing.rs:686"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/billing/organizations/{param}/portal",
       "sources": [
-        "core/workspace/src/workspace/cloud/billing.rs:775"
+        "core/workspace/src/workspace/cloud/billing.rs:788"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/billing/organizations/{param}/seats/change",
       "sources": [
-        "core/workspace/src/workspace/cloud/billing.rs:752"
+        "core/workspace/src/workspace/cloud/billing.rs:765"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/billing/organizations/{param}/seats/quote",
       "sources": [
-        "core/workspace/src/workspace/cloud/billing.rs:697"
+        "core/workspace/src/workspace/cloud/billing.rs:710"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/billing/organizations/{param}/subscription/cancel",
       "sources": [
-        "core/workspace/src/workspace/cloud/billing.rs:762"
+        "core/workspace/src/workspace/cloud/billing.rs:775"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/billing/organizations/{param}/summary",
       "sources": [
-        "core/workspace/src/workspace/cloud/billing.rs:606"
+        "core/workspace/src/workspace/cloud/billing.rs:616"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/billing/organizations/{param}/usage",
       "sources": [
-        "core/workspace/src/workspace/cloud/billing.rs:615"
+        "core/workspace/src/workspace/cloud/billing.rs:625"
       ]
     },
     {
@@ -230,7 +230,7 @@
       "method": "GET",
       "path": "/api/v1/content/{param}/ls",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:616"
+        "core/workspace/src/workspace/cloud/services.rs:620"
       ]
     },
     {
@@ -451,65 +451,65 @@
       "path": "/api/v1/organizations/",
       "sources": [
         "core/workspace/src/cloud/publication/api.rs:323",
-        "core/workspace/src/workspace/cloud/billing.rs:649",
-        "core/workspace/src/workspace/cloud/services.rs:630"
+        "core/workspace/src/workspace/cloud/billing.rs:662",
+        "core/workspace/src/workspace/cloud/services.rs:634"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/organizations/",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:521"
+        "core/workspace/src/workspace/cloud/services.rs:525"
       ]
     },
     {
       "method": "PUT",
       "path": "/api/v1/organizations/{param}",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:537",
-        "core/workspace/src/workspace/cloud/services.rs:549"
+        "core/workspace/src/workspace/cloud/services.rs:541",
+        "core/workspace/src/workspace/cloud/services.rs:553"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/organizations/{param}/access",
       "sources": [
-        "core/workspace/src/workspace/cloud/billing.rs:594"
+        "core/workspace/src/workspace/cloud/billing.rs:604"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/organizations/{param}/invite",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:574"
+        "core/workspace/src/workspace/cloud/services.rs:578"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/organizations/{param}/members",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:563"
+        "core/workspace/src/workspace/cloud/services.rs:567"
       ]
     },
     {
       "method": "DELETE",
       "path": "/api/v1/organizations/{param}/members/{param}",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:599"
+        "core/workspace/src/workspace/cloud/services.rs:603"
       ]
     },
     {
       "method": "PUT",
       "path": "/api/v1/organizations/{param}/members/{param}/role",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:589"
+        "core/workspace/src/workspace/cloud/services.rs:593"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/organizations/{param}/ownership/transfer",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:604"
+        "core/workspace/src/workspace/cloud/services.rs:608"
       ]
     },
     {
@@ -524,29 +524,29 @@
       "path": "/api/v1/projects/",
       "sources": [
         "core/workspace/src/cloud/publication/api.rs:208",
-        "core/workspace/src/workspace/cloud/services.rs:451",
-        "core/workspace/src/workspace/cloud/services.rs:460"
+        "core/workspace/src/workspace/cloud/services.rs:455",
+        "core/workspace/src/workspace/cloud/services.rs:464"
       ]
     },
     {
       "method": "DELETE",
       "path": "/api/v1/projects/{param}",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:512"
+        "core/workspace/src/workspace/cloud/services.rs:516"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/projects/{param}",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:415"
+        "core/workspace/src/workspace/cloud/services.rs:420"
       ]
     },
     {
       "method": "PUT",
       "path": "/api/v1/projects/{param}",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:490"
+        "core/workspace/src/workspace/cloud/services.rs:494"
       ]
     },
     {
@@ -695,7 +695,7 @@
       "method": "POST",
       "path": "/api/v1/projects/{param}/members",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:500"
+        "core/workspace/src/workspace/cloud/services.rs:504"
       ]
     },
     {
@@ -779,7 +779,7 @@
       "path": "/api/v1/projects/{param}/workbench/sandbox",
       "sources": [
         "core/workspace/src/workspace/cloud/sandbox.rs:342",
-        "core/workspace/src/workspace/cloud/services.rs:482"
+        "core/workspace/src/workspace/cloud/services.rs:486"
       ]
     },
     {

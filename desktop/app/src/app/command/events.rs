@@ -243,6 +243,17 @@ impl Shell {
             }
         }
     }
+    pub(super) fn open_capacity_billing(
+        &mut self,
+        intent: crate::features::settings::BillingIntent,
+        cx: &mut Context<Self>,
+    ) {
+        self.dialogs
+            .read(cx)
+            .settings
+            .clone()
+            .update(cx, |s, cx| s.open_billing(intent, None, cx));
+    }
     fn open_screen_billing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use crate::{
             features::{
@@ -312,6 +323,17 @@ impl Shell {
                     )
                 });
             }
+            CloudEvent::StorageFull(org) => self.open_capacity_billing(
+                crate::features::settings::BillingIntent::Storage(org.clone()),
+                cx,
+            ),
+            CloudEvent::ReviewSpacePlan(org) => self.show_settings(
+                Some(crate::features::settings::Page::Plan),
+                Some(org.clone()),
+                false,
+                window,
+                cx,
+            ),
             CloudEvent::OpenSettings(page) => return self.open_settings(*page, window, cx),
             CloudEvent::Popover(popover) => return self.set_popover(*popover, cx),
             CloudEvent::Error(error) => self.show_error(error.clone(), cx),
@@ -339,7 +361,7 @@ impl Shell {
                     && self.cloud.read(cx).screen_shown(cx)
                     && !self.right_shows(Surface::Screen, cx)
                 {
-                    self.sidebar.update(cx, |s, cx| s.open_screen(cx));
+                    self.sidebar.update(cx, |s, cx| s.reveal_screen(cx));
                 }
                 self.push_explorer_host(window, cx);
                 self.gate_editors(window, cx);
@@ -435,6 +457,10 @@ impl Shell {
                 }
                 self.receive(window, cx);
             }
+            home::HomeEvent::ProjectLimit(org) => self.open_capacity_billing(
+                crate::features::settings::BillingIntent::Projects(org.clone()),
+                cx,
+            ),
             home::HomeEvent::OpenCloud(project) => {
                 if self.cloud.read(cx).catalog.read(cx).is_creating(project) {
                     self.show_creating_cloud_machine_status(window, cx);
@@ -1306,10 +1332,19 @@ impl Shell {
                 self.sync_cloud_workspace_silently(project_id, Some(reason), window, cx);
             }
             WakeDecision::PrewarmBackground => {
-                self.prewarm_cloud_machine(project_id, cx);
+                self.prewarm_cloud_machine(project_id.clone(), cx);
+                if reason == WakeReason::Submit {
+                    self.mark_cloud_action(&project_id, cx);
+                }
             }
             WakeDecision::DoNotWake => {}
         }
+    }
+    fn mark_cloud_action(&self, project: &str, cx: &mut App) {
+        let generation = self.active_context(cx).generation();
+        self.session
+            .docs
+            .update(cx, |d, _| d.mark_cloud_action(project, generation));
     }
     /// Syncs `ActiveContext`, Control Plane (`Hub` @ `0ms`), and right-drawer
     /// state for `project_id`, waking the Cloud Compute / Sandbox Plane ONLY
@@ -1362,7 +1397,14 @@ impl Shell {
         }
         let already_opening = self.files(cx).cloud_opening().is_some()
             && self.session.project.read(cx).record.cloud.as_deref() == Some(project_id.as_str());
+        let explicit = matches!(
+            wake_reason,
+            Some(WakeReason::ComputeSurfaceVisible | WakeReason::Submit | WakeReason::NewChat)
+        );
         if already_opening {
+            if explicit {
+                self.mark_cloud_action(&project_id, cx);
+            }
             return;
         }
         let snapshot = ComputePlaneSnapshot {
@@ -1380,7 +1422,10 @@ impl Shell {
                     .launcher
                     .update(cx, |l, cx| l.begin_cloud_switch(project_id.clone(), cx));
             }
-            self.open_cloud_silently(project_id, cx);
+            self.open_cloud_silently(project_id.clone(), cx);
+            if explicit {
+                self.mark_cloud_action(&project_id, cx);
+            }
         } else {
             self.open_cloud(project_id, cx);
         }
@@ -1570,6 +1615,14 @@ impl Shell {
     ) {
         use agent_bench::NewCloudMachineEvent;
         match event {
+            NewCloudMachineEvent::ProjectLimit(org) => self.open_capacity_billing(
+                crate::features::settings::BillingIntent::Projects(org.clone()),
+                cx,
+            ),
+            NewCloudMachineEvent::SeatReview(org) => self.open_capacity_billing(
+                crate::features::settings::BillingIntent::SeatReview(org.clone()),
+                cx,
+            ),
             NewCloudMachineEvent::Connect { project_id } => {
                 self.cloud.update(cx, |c, cx| c.close_screen(cx));
                 if self.is_agent_view(cx) {
@@ -1666,7 +1719,7 @@ impl Shell {
         self.sidebar.update(cx, |s, cx| match surface {
             agent_sidebar::InspectComputerSurface::Settings => s.open_computer_settings(cx),
             agent_sidebar::InspectComputerSurface::Screen => s.open_screen(cx),
-            _ if keep_screen => s.open_screen(cx),
+            _ if keep_screen => s.reveal_screen(cx),
             _ => s.open_files(cx),
         });
         self.sync_remote_sessions(device.to_owned(), cx);
@@ -1937,6 +1990,10 @@ impl Shell {
                     .update(cx, |c, cx| c.open_ade_sign_in(reason, window, cx));
             }
             AgentSidebarEvent::TopUp => self.open_credit_sheet(window, cx),
+            AgentSidebarEvent::StorageFull(org) => self.open_capacity_billing(
+                crate::features::settings::BillingIntent::Storage(org.clone()),
+                cx,
+            ),
             AgentSidebarEvent::ManagePlan(org) => self.show_settings(
                 Some(crate::features::settings::Page::Plan),
                 Some(org.clone()),
@@ -2509,7 +2566,7 @@ impl Shell {
         if let Err(error) = self
             .session
             .project
-            .update(cx, |p, cx| p.open_cloud(project, cx))
+            .update(cx, |p, cx| p.open_cloud(project.clone(), cx))
         {
             self.session.project.update(cx, |p, _| {
                 p.record.pending_agent_session = None;
@@ -2519,6 +2576,8 @@ impl Shell {
                 .launcher
                 .update(cx, |l, cx| l.clear_pending_cloud(cx));
             self.show_error(error, cx);
+        } else if !self.session.project.read(cx).record.restoring_open {
+            self.mark_cloud_action(&project, cx);
         }
         cx.notify();
     }
@@ -2832,6 +2891,16 @@ impl Shell {
         match event {
             project::ProjectEvent::Error(error) => self.show_error(error.clone(), cx),
             project::ProjectEvent::Retry => self.retry_workspace_surface(cx),
+            project::ProjectEvent::ReviewHours(id) => {
+                if self.session.project.read(cx).hours_target_current(id, cx)
+                    && (!self.is_agent_view(cx) || self.active_context(cx).matches_cloud(id))
+                {
+                    self.open_capacity_billing(
+                        crate::features::settings::BillingIntent::Hours(id.clone()),
+                        cx,
+                    );
+                }
+            }
             project::ProjectEvent::Picked => {}
         }
         self.receive(window, cx);
@@ -3028,11 +3097,10 @@ impl Shell {
             SessionEvent::FilesImported {
                 imported,
                 failed,
-                cloud: true,
+                cloud: Some(source),
             } => {
-                let (imported, failed) = (*imported, *failed);
                 self.cloud
-                    .update(cx, |c, cx| c.files_imported(imported, failed, window, cx));
+                    .update(cx, |c, cx| c.files_imported(*imported, *failed, source, cx));
             }
             SessionEvent::FilesImported { .. } => {}
             SessionEvent::Error(error) => self.show_error(error.clone(), cx),
@@ -3047,9 +3115,9 @@ impl Shell {
                     );
                 } else {
                     let error = error.to_string();
-                    self.session
-                        .project
-                        .update(cx, |p, _| p.record.notice = Some(error))
+                    self.session.project.update(cx, |p, _| {
+                        p.record.notice = Some(project::WorkspaceNotice::Message(error))
+                    })
                 }
             }
             SessionEvent::WatchRecovered => self

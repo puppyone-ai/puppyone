@@ -187,6 +187,13 @@ fn a_team_project_is_made_once_in_its_space_and_opens(cx: &mut TestAppContext) {
                     Default::default(),
                 ));
             }
+            if seen.len() == 2 {
+                return Err(crate::cloud::auth::Error::Response(
+                    403,
+                    Some(crate::cloud::auth::PROJECT_LIMIT_EXCEEDED),
+                    Default::default(),
+                ));
+            }
             return Ok(serde_json::json!({"code": 0, "data":
                 {"id": "p-new", "name": "Plans", "org_id": "team-1"}}));
         }
@@ -243,6 +250,10 @@ fn a_team_project_is_made_once_in_its_space_and_opens(cx: &mut TestAppContext) {
                 .destination
                 .name
                 .update(cx, |input, cx| input.set_text("Plans".to_owned(), cx));
+            h.choose_create_audience(Audience::Team, Some("removed-space".into()), cx);
+            h.submit_create_project(w, cx);
+            assert!(!h.create.as_ref().unwrap().submitting);
+            assert!(posts.lock().unwrap().is_empty());
             h.choose_create_audience(Audience::Team, Some("team-1".into()), cx);
         })
     });
@@ -261,14 +272,28 @@ fn a_team_project_is_made_once_in_its_space_and_opens(cx: &mut TestAppContext) {
             .is_some_and(|c| !c.submitting && c.error.is_some())
     });
     view.update_in(cx, |s, w, cx| {
+        assert_ne!(s.top_dialog(cx).as_deref(), Some("Billing"));
         s.home.update(cx, |h, cx| h.submit_create_project(w, cx))
+    });
+    settle_cloud(&view, cx, "project limit", &|s, cx| {
+        s.top_dialog(cx).as_deref() == Some("Billing")
+    });
+    view.update_in(cx, |s, w, cx| {
+        s.dialogs.update(cx, |d, cx| d.dismiss_top(w, cx));
+        s.home.update(cx, |h, cx| {
+            let create = h.create.as_ref().unwrap();
+            assert_eq!(create.team.as_deref(), Some("team-1"));
+            assert_eq!(create.destination.name.read(cx).text(), "Plans");
+            h.submit_create_project(w, cx);
+        });
     });
     settle_cloud(&view, cx, "the Cloud project", &|s, cx| {
         s.home.read(cx).create.is_none()
             && s.session.project.read(cx).record.cloud.as_deref() == Some("p-new")
     });
     let posts = posts.lock().unwrap();
-    assert_eq!(posts.len(), 2);
+    assert_eq!(posts.len(), 3);
+    assert_eq!(posts[1], posts[2]);
     assert_eq!(
         posts[0].0,
         serde_json::json!({"name": "Plans", "org_id": "team-1"})

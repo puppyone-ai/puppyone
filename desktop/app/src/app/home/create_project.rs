@@ -271,8 +271,8 @@ impl Homepage {
         };
         let (audience, team) = if let Some(team_id) = active_team {
             (Audience::Team, Some(team_id))
-        } else if computer && !self.creatable_teams(cx).is_empty() {
-            (Audience::Team, None)
+        } else if computer && let Some((id, _)) = self.creatable_teams(cx).into_iter().next() {
+            (Audience::Team, Some(id))
         } else {
             (Audience::Local, None)
         };
@@ -441,6 +441,16 @@ impl Homepage {
         team: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        let team = team.or_else(|| {
+            if audience == Audience::Team && self.create.as_ref()?.team.is_none() {
+                self.creatable_teams(cx)
+                    .into_iter()
+                    .next()
+                    .map(|(id, _)| id)
+            } else {
+                None
+            }
+        });
         if let Some(create) = self.create.as_mut().filter(|c| !c.submitting) {
             create.audience = audience;
             if team.is_some() {
@@ -474,12 +484,12 @@ impl Homepage {
     /// The team the dialog would create in, when it is one of the teams.
     fn create_team(&self, cx: &App) -> Option<(String, String)> {
         let create = self.create.as_ref()?;
-        let teams = self.creatable_teams(cx);
-        create
-            .team
-            .as_ref()
-            .and_then(|id| teams.iter().find(|(t, _)| t == id).cloned())
-            .or_else(|| teams.into_iter().next())
+        // A vanished selection must not silently charge a different space on retry.
+        let mut teams = self.creatable_teams(cx).into_iter();
+        match &create.team {
+            Some(id) => teams.find(|(t, _)| t == id),
+            None => teams.next(),
+        }
     }
     pub(in crate::app) fn submit_create_project(
         &mut self,
@@ -506,14 +516,20 @@ impl Homepage {
                 }
             };
             let Some((space, _)) = team else {
+                create.error = Some(tr("ade.newMachine.noSpaceAvailable").into());
+                cx.notify();
                 return;
             };
+            create.team = Some(space.clone());
             let Some(client) = crate::features::cloud::services_client(cx) else {
                 create.error = Some(tr("cloud.auth.signInRequired").into());
                 cx.notify();
                 return;
             };
             let id = operation(&mut create.cloud_operation, &space, &name);
+            let submitted = id.clone();
+            let scope = crate::features::cloud::account::broker_and_binding(cx).map(|(_, b)| b);
+            let selected = space.clone();
             let desktop = offered && create.cloud_desktop;
             create.submitting = true;
             create.error = None;
@@ -538,10 +554,27 @@ impl Homepage {
             cx.spawn_in(window, async move |this, cx| {
                 let result = task.await;
                 let _ = this.update_in(cx, |s, w, cx| {
+                    let still_selected = s.create_team(cx).is_some_and(|(id, _)| id == selected);
                     let Some(create) = s.create.as_mut() else {
                         return;
                     };
+                    if !create
+                        .cloud_operation
+                        .as_ref()
+                        .is_some_and(|(_, id)| id == &submitted)
+                    {
+                        return;
+                    }
                     create.submitting = false;
+                    if !still_selected
+                        || scope.is_none()
+                        || scope
+                            != crate::features::cloud::account::broker_and_binding(cx)
+                                .map(|(_, b)| b)
+                    {
+                        cx.notify();
+                        return;
+                    }
                     match result {
                         // An empty Cloud project, opened at once like any other.
                         Ok(project) => {
@@ -552,7 +585,13 @@ impl Homepage {
                             cx.emit(HomeEvent::OpenCloud(project.id));
                         }
                         Err(CloudCreateError::Project(error)) => {
-                            create.error = Some(create_error(&error))
+                            create.error = Some(create_error(&error));
+                            if matches!(
+                                error,
+                                crate::workspace::cloud::services::Error::ProjectLimitReached
+                            ) {
+                                cx.emit(HomeEvent::ProjectLimit(selected));
+                            }
                         }
                         Err(CloudCreateError::Computer) => {
                             create.error = Some(tr("cloud.settings.computer.failed").into());
@@ -791,7 +830,7 @@ impl Homepage {
                             d.border_1().border_color(t.border_strong).bg(t.input)
                         }
                     });
-                let selector = (option == Audience::Team && teams.len() > 1)
+                let selector = (option == Audience::Team && (teams.len() > 1 || team.is_none()))
                     .then(|| self.create_team_selector(teams.clone(), team.clone(), locked, cx));
                 h_flex()
                     .id(SharedString::from(format!(
@@ -831,7 +870,12 @@ impl Homepage {
     ) -> AnyElement {
         let t = cx.palette();
         let open = self.menu == Some(HomeMenu::CreateTeam) && !locked;
-        let (chosen, name) = chosen.unwrap_or_default();
+        let (chosen, name) = chosen.unwrap_or_else(|| {
+            (
+                String::new(),
+                tr("onboarding.sharing.selectTeam").to_owned(),
+            )
+        });
         let host = self.weak.clone();
         let trigger = Button::new("create-team-selector")
             .variant(ButtonVariant::Ghost)
@@ -1254,7 +1298,7 @@ impl Homepage {
                 }),
                 cx,
             ));
-        let team = (in_cloud && teams.len() > 1).then(|| {
+        let team = (in_cloud && (teams.len() > 1 || self.create_team(cx).is_none())).then(|| {
             v_flex()
                 .gap(px(8.))
                 .child(self.field_label("onboarding.sharing.selectTeam", cx))

@@ -231,6 +231,16 @@ pub struct Usage {
     #[serde(default)]
     pub computers: Vec<ComputerUsage>,
 }
+impl Usage {
+    pub fn storage_full_for(&self, org: &str) -> bool {
+        !org.is_empty()
+            && self.runtime.org_id == org
+            && self
+                .storage
+                .limit_bytes
+                .is_some_and(|limit| limit > 0 && self.storage.logical_bytes >= limit)
+    }
+}
 /// `catalogPersonalOffer`: one plan is sold, the cheapest public paid one. A
 /// purchase cannot start without it: an amount charged comes from the
 /// billing authority, never from a number the client rendered.
@@ -616,8 +626,7 @@ impl Client {
         check_usage(&usage)?;
         Ok(usage)
     }
-    /// `changeCloudBillingAddOn`: hold `quantity` packs of one add-on; zero
-    /// cancels at the period end. A checkout outcome must carry a safe URL.
+    /// Legacy subscriptions are cancellation-only. Never open a checkout.
     pub fn change_add_on(
         &self,
         org: &str,
@@ -625,6 +634,9 @@ impl Client {
         quantity: u64,
         key: String,
     ) -> Result<AddOnChange> {
+        if quantity != 0 {
+            return Err(Error::Invalid(MISMATCH));
+        }
         let path = Self::path(org, &format!("add-ons/{}", segment(add_on)?))?;
         let change: AddOnChange = decode(self.send(
             Method::PUT,
@@ -636,11 +648,12 @@ impl Client {
             change.org_id == org
                 && change.add_on_id == add_on
                 && filled(&change.currency)
-                && ["checkout", "pending_provider_confirmation", "unchanged"]
+                && ["pending_provider_confirmation", "unchanged"]
                     .contains(&change.outcome.as_str())
-                && (change.effective == "now" || change.effective == "next_period")
-                && (change.outcome != "checkout"
-                    || change.checkout_url.as_deref().and_then(safe_url).is_some()),
+                && change.target_quantity == 0
+                && change.monthly_amount_cents == 0
+                && change.checkout_url.is_none()
+                && (change.effective == "now" || change.effective == "next_period"),
         )?;
         Ok(change)
     }

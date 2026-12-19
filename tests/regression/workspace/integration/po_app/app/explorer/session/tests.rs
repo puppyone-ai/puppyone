@@ -323,7 +323,7 @@ fn a_finished_import_emits_one_typed_event_with_its_counts(cx: &mut TestAppConte
         vec![SessionEvent::FilesImported {
             imported: 2,
             failed: 1,
-            cloud: false
+            cloud: None
         }]
     );
 }

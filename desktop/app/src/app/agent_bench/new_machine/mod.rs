@@ -34,9 +34,13 @@ use std::{
 
 /// Events `NewCloudMachine` asks the window shell to execute.
 pub(in crate::app) enum NewCloudMachineEvent {
+    ProjectLimit(String),
+    SeatReview(String),
     /// Machine record created & workspace configured: provision Compute Plane
     /// in the background while keeping the machine marked "Creating…".
-    Connect { project_id: String },
+    Connect {
+        project_id: String,
+    },
     /// Machine reached `Live`: flash its heading in `AgentSidebar`, and switch
     /// the composer tray to it when `switch_on_ready` is true (user stayed on
     /// the boot dialog rather than dismissing via "Keep working").
@@ -217,6 +221,17 @@ impl NewCloudMachine {
             next_attempt: 0,
             last_roll: None,
         }
+    }
+
+    pub(in crate::app) fn foreground_boot(&self, project: &str, cx: &App) -> bool {
+        self.dialogs
+            .upgrade()
+            .is_some_and(|d| d.read(cx).top_key() == Some(DialogKey::NewCloudMachine))
+            && matches!(self.sheet.as_ref(), Some(NewMachineSheet {
+                minimized: false,
+                phase: Phase::Booting { project_id: Some(id), connect_started: true, error: None, .. },
+                ..
+            }) if id == project)
     }
 
     /// Brings the live provisioning status sheet for the currently creating
@@ -839,11 +854,7 @@ impl NewCloudMachine {
         let is_team = matches!(&sheet.owner, OwnerChoice::Team(_));
         let target_space = match &sheet.owner {
             OwnerChoice::Personal => personal.map(|s| s.id),
-            OwnerChoice::Team(id) => teams
-                .iter()
-                .find(|t| &t.id == id)
-                .or_else(|| teams.first())
-                .map(|t| t.id.clone()),
+            OwnerChoice::Team(id) => teams.iter().find(|t| &t.id == id).map(|t| t.id.clone()),
         };
         let Some(space_id) = target_space else {
             sheet.error = Some(tr("ade.newMachine.noSpaceAvailable").into());
@@ -900,7 +911,8 @@ impl NewCloudMachine {
             shape,
             color,
         };
-        self.catalog.update(cx, |c, cx| c.set_creating(creating, cx));
+        self.catalog
+            .update(cx, |c, cx| c.set_creating(creating, cx));
         cx.notify();
         self.start_boot_ticker(attempt, window, cx);
 
@@ -915,6 +927,11 @@ impl NewCloudMachine {
         let client_create = client.clone();
         let create_name = name.clone();
         let create_space = space_id.clone();
+        let scope = crate::features::cloud::account::broker_and_binding(cx).map(|(_, b)| b);
+        let same_account = move |cx: &App| {
+            scope.is_some()
+                && scope == crate::features::cloud::account::broker_and_binding(cx).map(|(_, b)| b)
+        };
         let create_task = cx.background_executor().spawn(async move {
             client_create.create_project_with_appearance(
                 &create_name,
@@ -939,6 +956,10 @@ impl NewCloudMachine {
                             if sheet.minimized {
                                 sheet.minimized = false;
                                 s.present_on_dialog_layer(cx);
+                            } else if matches!(error, ServiceError::ProjectLimitReached)
+                                && same_account(cx)
+                            {
+                                cx.emit(NewCloudMachineEvent::ProjectLimit(space_id.clone()));
                             }
                             cx.notify();
                         }
@@ -960,6 +981,13 @@ impl NewCloudMachine {
             // on Step 1 (Getting a machine) until the cloud VM is actually provisioned.
             let still_active = this
                 .update(cx, |s, cx| {
+                    if !same_account(cx)
+                        || s.sheet
+                            .as_ref()
+                            .is_none_or(|sheet| sheet.attempt != attempt)
+                    {
+                        return false;
+                    }
                     s.sessions.update(cx, |sess, cx| {
                         sess.set_computer_identity_local(project_id.clone(), identity, cx);
                     });
@@ -993,14 +1021,17 @@ impl NewCloudMachine {
 
             // Team computers default to `visibility = "private"` and explicitly
             // invite only the selected collaborators.
+            let mut seat_required = false;
             if is_team {
                 let pid = project_id.clone();
                 let org_id = space_id.clone();
                 let user_ids = invited_user_ids.clone();
                 let emails = invited_emails.clone();
                 let client_share = client.clone();
-                cx.background_executor()
+                seat_required = cx
+                    .background_executor()
                     .spawn(async move {
+                        let mut blocked = false;
                         let _ = client_share.update_project(
                             &pid,
                             ProjectUpdate {
@@ -1009,11 +1040,16 @@ impl NewCloudMachine {
                             },
                         );
                         for uid in user_ids {
-                            let _ = client_share.add_project_member(&pid, &uid, "editor");
+                            blocked |= client_share
+                                .add_project_member(&pid, &uid, "editor")
+                                .is_err_and(|e| e.seat_purchase_required());
                         }
                         for email in emails {
-                            let _ = client_share.invite(&org_id, &email, MemberRole::Member);
+                            blocked |= client_share
+                                .invite(&org_id, &email, MemberRole::Member)
+                                .is_err_and(|e| e.seat_purchase_required());
                         }
+                        blocked
                     })
                     .await;
             }
@@ -1021,18 +1057,43 @@ impl NewCloudMachine {
             // Refresh catalog & start Compute Plane provisioning; steps now track
             // real server `operation.phase` transitions via `observe_boot_connection`.
             let _ = this.update(cx, |s, cx| {
-                s.catalog.update(cx, |c, cx| c.ensure(true, true, cx));
-                if let Some(sheet) = s.sheet.as_mut()
-                    && sheet.attempt == attempt
-                    && let Phase::Booting {
-                        detail,
-                        connect_started,
-                        ..
-                    } = &mut sheet.phase
-                {
-                    *detail = BootDetail::Queueing;
-                    *connect_started = true;
+                let Some(sheet) = s
+                    .sheet
+                    .as_mut()
+                    .filter(|v| v.attempt == attempt && same_account(cx))
+                else {
+                    return;
+                };
+                let Phase::Booting {
+                    detail,
+                    connect_started,
+                    project_id: Some(id),
+                    error,
+                    shared_count,
+                    ..
+                } = &mut sheet.phase
+                else {
+                    return;
+                };
+                if *id != project_id {
+                    return;
                 }
+                s.catalog.update(cx, |c, cx| c.ensure(true, true, cx));
+                if seat_required {
+                    // The project already exists. Retry only connects it; never replay invites.
+                    *shared_count = None;
+                    *error = Some(tr("native.billing.seatTitle").to_owned());
+                    if sheet.minimized {
+                        s.sheet = None;
+                        s.catalog.update(cx, |c, cx| c.clear_creating(attempt, cx));
+                    } else {
+                        cx.emit(NewCloudMachineEvent::SeatReview(space_id.clone()));
+                    }
+                    cx.notify();
+                    return;
+                }
+                *detail = BootDetail::Queueing;
+                *connect_started = true;
                 cx.emit(NewCloudMachineEvent::Connect {
                     project_id: project_id.clone(),
                 });
@@ -1046,9 +1107,7 @@ impl NewCloudMachine {
     fn start_boot_ticker(&self, attempt: u64, window: &mut Window, cx: &mut Context<Self>) {
         cx.spawn_in(window, async move |this, cx| {
             for _ in 0..600 {
-                cx.background_executor()
-                    .timer(Duration::from_secs(1))
-                    .await;
+                cx.background_executor().timer(Duration::from_secs(1)).await;
                 let keep_going = this
                     .update(cx, |s, cx| {
                         let active = s.sheet.as_ref().is_some_and(|sheet| {
@@ -1184,7 +1243,9 @@ fn random_u64(salt: u64) -> u64 {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos() as u64)
             .unwrap_or(0);
-        nanos.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(salt)
+        nanos
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(salt)
     })
 }
 
@@ -1268,7 +1329,6 @@ fn create_error(error: &ServiceError) -> String {
         _ => tr("cloud.catalog.createFailed").into(),
     }
 }
-
 
 #[cfg(test)]
 #[path = "../../../../../../tests/regression/workbench/unit/po_app/app/agent_bench/new_machine/mod.rs"]
