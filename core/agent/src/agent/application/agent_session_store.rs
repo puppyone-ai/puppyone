@@ -346,7 +346,7 @@ impl AgentSessionStore {
         self.state.borrow().remote_guests.contains_key(&window_id)
     }
 
-    /// Owner + Guest access policy (Phase 1):
+    /// Session access, in addition to per-request workspace authorization:
     /// 1. Owner always has access.
     /// 2. Registered remote proxy guest window has guest access ONLY to
     ///    sessions whose `workspace_root` lies inside its shared folder roots
@@ -354,8 +354,11 @@ impl AgentSessionStore {
     /// 3. Ordinary local UI windows have symmetric guest access to sessions
     ///    owned by a registered remote proxy window (e.g. a session created or
     ///    resumed from another computer).
-    /// 4. Two ordinary UI windows remain strictly isolated from each other.
-    pub fn can_access(&self, sender_id: u64, session: &SessionRef) -> bool {
+    /// 4. The Host's paired owner channels may attach to each other's live
+    ///    sessions, but ownership and destructive commands stay with the creator.
+    ///    Ordinary UI windows remain isolated from each other.
+    pub fn can_access(&self, sender: &Sender, session: &SessionRef) -> bool {
+        let sender_id = sender.id();
         if session.owner_id == sender_id {
             return true;
         }
@@ -368,7 +371,7 @@ impl AgentSessionStore {
                 .iter()
                 .any(|allowed| session_root == *allowed || session_root.starts_with(allowed));
         }
-        state.remote_guests.contains_key(&session.owner_id)
+        state.remote_guests.contains_key(&session.owner_id) || sender.is_owner_peer(&session.sender)
     }
 
     /// `store.requireOwned(sender, id)`: strict owner-only check (used for
@@ -408,7 +411,8 @@ impl AgentSessionStore {
                 false,
             ));
         };
-        if !self.can_access(require_sender_id(sender)?, &session) {
+        require_sender_id(sender)?;
+        if !self.can_access(sender, &session) {
             return Err(project_session_error(
                 "SESSION_UNAUTHORIZED",
                 "Agent session is owned by another window.",
