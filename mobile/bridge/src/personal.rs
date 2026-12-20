@@ -53,6 +53,7 @@ pub struct SharedFolder {
     name: String,
     host: String,
     agent: bool,
+    writable: bool,
 }
 
 fn unavailable() -> MobileError {
@@ -198,6 +199,7 @@ fn computer(
                 name: f.name.clone(),
                 host: device.name.clone(),
                 agent: f.agent(),
+                writable: f.writable(),
             }),
         });
     }
@@ -264,7 +266,18 @@ impl SharedFolder {
         ))
     }
 
+    pub(crate) fn write_granted(&self) -> bool {
+        self.writable
+    }
+
     fn workspace(&self) -> Result<Arc<Workspace>, MobileError> {
+        self.file_workspace(false)
+    }
+
+    pub(crate) fn file_workspace(&self, writable: bool) -> Result<Arc<Workspace>, MobileError> {
+        if writable {
+            self.current(Capability::Write)?;
+        }
         self.current(Capability::Read)?;
         let opened = device::Opened {
             api: self.account.environment.api().to_owned(),
@@ -273,7 +286,7 @@ impl SharedFolder {
             folder: self.folder.clone(),
             name: self.name.clone(),
             host: self.host.clone(),
-            writable: false,
+            writable,
         };
         device::workspace(self.hosts.clone(), opened).map_err(|e| MobileError::Failed {
             reason: e.to_string(),

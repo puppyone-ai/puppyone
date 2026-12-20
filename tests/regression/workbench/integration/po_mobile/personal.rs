@@ -239,3 +239,43 @@ fn personal_chat_reaches_the_granted_host_and_is_listed_by_that_folder() {
     assert!(live.send("old login".into()).is_err());
     live.leave();
 }
+
+#[test]
+fn phone_edits_the_granted_host_file_and_rechecks_write_independently_of_agent() {
+    use po_workspace::workspace::hosts::{
+        protocol::Capability,
+        remote::{Cloud, parse_catalog},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("note.md");
+    std::fs::write(&path, "# Title\r\n- [ ] test\r\n").unwrap();
+    let host = fake(po_platform::platform::paths::canonical_user_path(dir.path()).unwrap());
+    let mobile = phone(host.clone());
+    let rt = runtime::get();
+    let computers = rt.block_on(mobile.personal_computers()).unwrap();
+    let grant = &computers[0].folders[0];
+    assert!(!grant.agent);
+    assert!(grant.handle.file_write_granted());
+    let edit = || rt.block_on(grant.handle.clone().edit_file("note.md".into()));
+    let a = edit().unwrap();
+    let b = edit().unwrap();
+    let next = "# Title\n- [x] test\n";
+    let saved = rt.block_on(a.handle.save(a.text, next.into())).unwrap();
+    assert!(matches!(saved, FileSaveResult::Saved { text } if text == next));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "# Title\r\n- [x] test\r\n");
+    let stale = rt.block_on(b.handle.save(b.text, "old".into())).unwrap();
+    assert!(matches!(stale, FileSaveResult::Conflict { current } if current == next));
+    let open = edit().unwrap();
+    let mut devices = parse_catalog(&host.catalog().unwrap()).unwrap();
+    devices[0].folders[0].capabilities.retain(|c| *c != Capability::Write);
+    {
+        let mut places = mobile.shared.places.lock().unwrap();
+        let run = places.peers.begin().unwrap();
+        places.peers.finish(run, Ok(devices)).unwrap();
+    }
+    assert!(edit().is_err());
+    let preview = rt.block_on(grant.handle.clone().file_preview("note.md".into())).unwrap();
+    assert!(preview.read_only_reason.is_some());
+    assert!(rt.block_on(open.handle.save(open.text, "wrong".into())).is_err());
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "# Title\r\n- [x] test\r\n");
+}
