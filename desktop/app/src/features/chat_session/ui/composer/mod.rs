@@ -373,7 +373,6 @@ impl ComposerView {
                 cx,
             )
         });
-        // The floating card needs one step more contrast over moving text.
         input.update(cx, |input, cx| {
             super::pickers::session_menu::configure_prompt(input, cx);
             input.placeholder_color = Some(|t| t.ink_tertiary());
@@ -621,12 +620,11 @@ impl ComposerView {
             .when(
                 !view.composer_disabled && self.skin.floating_composer(),
                 |card| {
-                    // Diffuse only the history below the card. The editor, placeholder,
-                    // caret and toolbar are drawn afterwards at their original contrast.
-                    let ink = if a.dark { 0.10 } else { 0.12 };
-                    card.relative()
-                        .block_mouse_except_scroll()
-                        .bg(theme::alpha(a.composer_surface, 0.98))
+                    card.block_mouse_except_scroll()
+                        .bg(Rgba {
+                            a: 1.,
+                            ..a.composer_surface
+                        })
                         .shadow(vec![BoxShadow {
                             color: theme::alpha(t_.shadow, if a.dark { 0.2 } else { 0.07 }).into(),
                             offset: point(px(0.), px(2.)),
@@ -634,16 +632,6 @@ impl ComposerView {
                             spread_radius: px(0.),
                             inset: false,
                         }])
-                        .child(
-                            canvas(
-                                |_, _, _| {},
-                                move |bounds, _, window, _| {
-                                    window.paint_text_backdrop(bounds, px(1.5), ink)
-                                },
-                            )
-                            .absolute()
-                            .inset(px(3.)),
-                        )
                 },
             );
         let drop_border = a.accent;
