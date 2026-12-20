@@ -5,22 +5,28 @@ use crate::agent::contract::session_port::{SessionPortError, SessionPortErrorCod
 use crate::app::cloud_authority::account_key;
 use crate::features::session_ports::HostClient;
 use crate::workspace::hosts::remote::Hosts;
-use po_contracts::agent::contract::chat_directory::{ProjectDirectory, ProjectEdit};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::watch;
 
 pub(super) struct RemoteHistory {
-    pub device: String,
-    folder: String,
+    target: Arc<Target>,
     loading: bool,
+    issue: Option<SessionPortError>,
     _task: Task<()>,
+}
+
+impl RemoteHistory {
+    pub(super) fn device(&self) -> &str {
+        &self.target.device
+    }
 }
 
 struct Target {
     device: String,
+    registration: String,
     folder: String,
     authority: String,
+    is_home: bool,
     hosts: Arc<Hosts>,
 }
 
@@ -34,39 +40,47 @@ impl Target {
                     .is_some_and(|h| Arc::ptr_eq(&h, &self.hosts))
                     && catalog
                         .remote_agent_for(&self.device, Some(&self.folder))
-                        .is_some_and(|(host, _)| catalog.reachable(host, cx))
+                        .is_some_and(|(host, grant)| {
+                            host.registration() == self.registration
+                                && grant.is_home == self.is_home
+                                && catalog.reachable(host, cx)
+                        })
             })
     }
 }
 
-fn refresh(
-    client: HostClient,
-    edits: Vec<ProjectEdit>,
-) -> Result<(ProjectDirectory, Option<watch::Receiver<()>>), SessionPortError> {
-    let read_only = edits.is_empty();
-    match client.projects(edits) {
-        Ok((index, changes)) => Ok((index, Some(changes))),
-        // Never silently acknowledge a write, or downgrade an authorization failure.
-        Err(e) if e.code == SessionPortErrorCode::Unsupported && read_only => {
-            let (sessions, _) = client.chat_directory()?;
-            Ok((
-                ProjectDirectory {
-                    sessions,
-                    ..Default::default()
-                },
-                None,
-            ))
-        }
-        Err(e) => Err(e),
-    }
-}
-
 impl Sessions {
+    pub(in crate::app) fn directory_issue(&self, machine: &Machine) -> Option<&str> {
+        if machine.is_local() {
+            return self.directory.issue.as_deref();
+        }
+        let history = self.remote_history.as_ref()?;
+        if machine.remote_id()? != history.device()
+            || !self
+                .context()
+                .matches_remote(history.device(), &history.target.folder)
+        {
+            return None;
+        }
+        history.issue.as_ref().map(|e| e.message.as_str())
+    }
+
+    pub(super) fn directory_denied(&self, card: &Card) -> bool {
+        // A timeout or a tab switch after a denial is not a new authorization.
+        self.denied_directories
+            .get(&card.machine)
+            .is_some_and(|denied| {
+                card.sessions
+                    .iter()
+                    .filter_map(|s| s.remote_folder.as_ref())
+                    .any(|id| denied.contains(id))
+            })
+    }
+
     pub(in crate::app) fn loading_remote_card(&self, card: &Card) -> bool {
-        self.remote_history
-            .as_ref()
-            .is_some_and(|h| h.loading && self.context().matches_remote(&h.device, &h.folder))
-            && self.matches_scope(card)
+        self.remote_history.as_ref().is_some_and(|h| {
+            h.loading && self.context().matches_remote(h.device(), &h.target.folder)
+        }) && self.matches_scope(card)
             && card.is_remote_placeholder()
     }
 
@@ -74,9 +88,9 @@ impl Sessions {
         if self
             .remote_history
             .as_ref()
-            .is_some_and(|h| !self.context().matches_remote(&h.device, &h.folder))
+            .is_some_and(|h| !self.context().matches_remote(h.device(), &h.target.folder))
             && let Some(old) = self.remote_history.take()
-            && let Some(view) = self.projects.get_mut(&Machine::remote(old.device))
+            && let Some(view) = self.projects.get_mut(&Machine::remote(old.device()))
         {
             view.wake = None;
         }
@@ -89,7 +103,21 @@ impl Sessions {
         cx: &mut Context<Self>,
     ) {
         self.detach_directory_if_needed();
-        if !self.context().matches_remote(device, folder) || self.remote_history.is_some() {
+        if !self.context().matches_remote(device, folder) {
+            return;
+        }
+        let Some((host, grant)) = crate::features::hosts::current(cx)
+            .and_then(|c| c.remote_agent_for(device, Some(folder)))
+        else {
+            return;
+        };
+        let is_home = grant.is_home;
+        let registration = host.registration().to_owned();
+        if self
+            .remote_history
+            .as_ref()
+            .is_some_and(|history| history.target.current(self, cx))
+        {
             return;
         }
         let Some(authority) = account_key(cx) else {
@@ -102,17 +130,20 @@ impl Sessions {
         let port = HostClient::remote_ssh(hosts.clone(), folder.to_owned(), name);
         let (wake, rx) = async_channel::bounded(1);
         let view = self.projects.entry(machine.clone()).or_default();
-        if view.folder.as_deref() != Some(folder) {
+        if view.folder.as_deref() != Some(folder) || self.remote_history.is_some() {
             *view = Default::default();
         }
         view.folder = Some(folder.to_owned());
         view.wake = Some(wake);
-        let target = Target {
+        let reader = Arc::new(Target {
             device: device.to_owned(),
+            registration,
             folder: folder.to_owned(),
             authority,
+            is_home,
             hosts,
-        };
+        });
+        let target = reader.clone();
         let task = cx.spawn(async move |this, cx| {
             let mut delay = 1;
             loop {
@@ -131,7 +162,7 @@ impl Sessions {
                 let client = port.clone();
                 let result = cx
                     .background_executor()
-                    .spawn(async move { refresh(client, edits) })
+                    .spawn(async move { client.projects_for_grant(is_home, edits) })
                     .await;
                 let Ok(keep) = this.update(cx, |s, cx| {
                     cx.notify();
@@ -141,30 +172,50 @@ impl Sessions {
                     }
                     if let Some(history) = &mut s.remote_history {
                         history.loading = false;
+                        history.issue = result.as_ref().err().cloned();
                     }
                     match result {
                         Ok((index, changes)) => {
+                            let single = index.is_single_folder();
+                            if let Some(denied) = s.denied_directories.get_mut(&machine) {
+                                denied.remove(&target.folder);
+                            }
                             s.library.merge_remote_history(
                                 &target.device,
                                 &target.folder,
                                 &index.sessions,
                             );
                             if let Some(view) = s.projects.get_mut(&machine) {
-                                if changes.is_some() {
-                                    view.install(&machine, &mut s.library, index);
+                                if single {
+                                    // The existing grant heading owns these rows. No
+                                    // computer-wide spaces or edit privileges here.
+                                    view.clear_snapshot();
                                 } else {
-                                    *view = Default::default();
+                                    view.install(&machine, &mut s.library, index);
                                 }
                             }
                             s.persist();
-                            changes.map(Ok)
-                        }
-                        Err(e) if e.code == SessionPortErrorCode::PermissionDenied => {
-                            s.projects.remove(&machine);
-                            s.remote_history = None;
-                            None
+                            Some(Ok((changes, single)))
                         }
                         Err(e) => {
+                            if matches!(
+                                e.code,
+                                SessionPortErrorCode::PermissionDenied
+                                    | SessionPortErrorCode::Unauthorized
+                            ) {
+                                s.denied_directories
+                                    .entry(machine.clone())
+                                    .or_default()
+                                    .insert(target.folder.clone());
+                                if let Some(view) = s.projects.get_mut(&machine) {
+                                    view.clear_snapshot();
+                                    if is_home {
+                                        // Remove cached Host space labels from all layouts.
+                                        view.install(&machine, &mut s.library, Default::default());
+                                        s.persist();
+                                    }
+                                }
+                            }
                             po_platform::diagnosticln!(
                                 "Remote chat directory unavailable: {:?}",
                                 e.code
@@ -177,13 +228,23 @@ impl Sessions {
                 };
                 match keep {
                     None => break,
-                    Some(Ok(mut changes)) => {
+                    Some(Ok((mut changes, single))) => {
                         delay = 1;
-                        let _ = futures_util::future::select(
-                            Box::pin(rx.recv()),
-                            Box::pin(changes.changed()),
-                        )
-                        .await;
+                        // Exact grants never subscribe to another workspace's clock.
+                        // Recheck only the selected folder; disconnects wake both modes.
+                        if single {
+                            let _ = futures_util::future::select(
+                                Box::pin(cx.background_executor().timer(Duration::from_secs(30))),
+                                Box::pin(changes.changed()),
+                            )
+                            .await;
+                        } else {
+                            let _ = futures_util::future::select(
+                                Box::pin(rx.recv()),
+                                Box::pin(changes.changed()),
+                            )
+                            .await;
+                        }
                     }
                     Some(Err(())) => {
                         cx.background_executor()
@@ -195,9 +256,9 @@ impl Sessions {
             }
         });
         self.remote_history = Some(RemoteHistory {
-            device: device.to_owned(),
-            folder: folder.to_owned(),
+            target: reader,
             loading: true,
+            issue: None,
             _task: task,
         });
         cx.notify();

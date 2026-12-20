@@ -197,6 +197,7 @@ pub(super) enum SidebarRowKind {
     },
     PathHeading(super::path_groups::PathHeading),
     MachineStatus(String),
+    DirectoryIssue(String),
     ChatsHeading {
         machine: Machine,
         key: String,

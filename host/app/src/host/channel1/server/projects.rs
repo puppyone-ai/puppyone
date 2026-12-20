@@ -10,6 +10,12 @@ use crate::platform::paths::{canonical_user_path, home_dir};
 use crate::workspace::hosts::remote::runtime;
 use std::path::Path;
 
+pub(super) enum DirectoryAccess {
+    Disabled,
+    Folder,
+    Personal(PersonalDirectory),
+}
+
 pub(super) struct PersonalDirectory {
     pub(super) store: ChatRecordStore,
     home: PathBuf,
@@ -44,7 +50,7 @@ impl HostAgentSessionService {
             && let Some(store) = store
             && let Ok(home) = canonical_user_path(&home_dir())
         {
-            self.directory = Some(PersonalDirectory { store, home });
+            self.directory = DirectoryAccess::Personal(PersonalDirectory { store, home });
         }
         self
     }
@@ -52,7 +58,7 @@ impl HostAgentSessionService {
     #[cfg(test)]
     pub(crate) fn with_fixture_directory(mut self, store: ChatRecordStore, home: PathBuf) -> Self {
         assert!(self.paired);
-        self.directory = Some(PersonalDirectory { store, home });
+        self.directory = DirectoryAccess::Personal(PersonalDirectory { store, home });
         self
     }
 
@@ -60,16 +66,17 @@ impl HostAgentSessionService {
         &self,
         grant: Option<&Path>,
     ) -> Result<&PersonalDirectory, SessionPortError> {
-        let directory = self
-            .directory
-            .as_ref()
-            .ok_or_else(|| SessionPortError::unsupported("No personal project directory."))?;
+        let DirectoryAccess::Personal(directory) = &self.directory else {
+            return Err(if self.paired {
+                unavailable()
+            } else {
+                SessionPortError::unsupported("No personal project directory.")
+            });
+        };
         // Only the authenticated personal home represents the computer. An
         // explicit folder grant keeps its existing exact-root list and controls.
         if self.machine_kind == MachineKind::RemoteHost && grant != Some(directory.home.as_path()) {
-            return Err(SessionPortError::unsupported(
-                "This grant only lists one folder.",
-            ));
+            return Err(denied());
         }
         Ok(directory)
     }
@@ -170,17 +177,105 @@ impl HostAgentSessionService {
         Ok(AgentSessionResponse::LocalDirectory { changes })
     }
 
+    /// Exact-root history is also the source for a single-folder directory.
+    /// v1 archive/identity queries keep their own limit and archived filter.
+    pub(super) fn workspace_sessions(
+        &self,
+        scope: &str,
+        root: Option<&Path>,
+        limit: usize,
+        include_archived: bool,
+    ) -> Result<Vec<SessionSummary>, SessionPortError> {
+        let mut merged = self
+            .folders
+            .lock()
+            .unwrap()
+            .get(scope)
+            .map(|store| store.sessions.clone())
+            .unwrap_or_default();
+        if let Some(sessions) =
+            self.executor
+                .list_sessions_with_options(scope, root, limit, include_archived)?
+        {
+            for session in sessions {
+                merged
+                    .entry(session.id.clone())
+                    .and_modify(|existing| {
+                        existing.history_only = session.history_only;
+                        // A newer receipt can supply the title/time, not the identity.
+                        if session.provider_id.is_some() {
+                            existing.provider_id = session.provider_id.clone();
+                        }
+                        if session.updated_at >= existing.updated_at {
+                            if session.title.as_deref().is_some_and(|t| !t.is_empty()) {
+                                existing.title = session.title.clone();
+                            }
+                            existing.archived = session.archived;
+                            existing.updated_at = session.updated_at.clone();
+                        } else if existing.title.as_deref().is_none_or(|t| t.is_empty())
+                            && session.title.is_some()
+                        {
+                            existing.title = session.title.clone();
+                        }
+                    })
+                    .or_insert(session);
+            }
+        }
+        let mut sessions: Vec<_> = merged
+            .into_values()
+            .filter(|s| include_archived || !s.archived)
+            .collect();
+        sessions.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then(b.id.cmp(&a.id)));
+        if limit > 0 {
+            sessions.truncate(limit);
+        }
+        Ok(sessions)
+    }
+
     pub(super) fn project_page(
         &self,
+        channel_folder: &str,
         grant: Option<&Path>,
         edits: Vec<ProjectEdit>,
         offset: usize,
         revision: String,
     ) -> Result<AgentSessionResponse, SessionPortError> {
-        let dir = self.project_store(grant)?;
         if edits.len() > 256 || (!edits.is_empty() && offset != 0) {
             return Err(stale());
         }
+        // Only the Host can select the scope. An exact grant never reads the
+        // computer's projects, their names, clocks, or any sibling's catalog.
+        if self.machine_kind == MachineKind::RemoteHost {
+            let root = grant.ok_or_else(denied)?;
+            let scope = match &self.directory {
+                DirectoryAccess::Folder => {
+                    if crate::workspace::hosts::agent_session::is_home_directory(root) {
+                        return Err(denied());
+                    }
+                    // Same principal as the guest's history, not an owner scope.
+                    Some(channel_folder.to_owned())
+                }
+                DirectoryAccess::Personal(dir) if root != dir.home => {
+                    Some(Self::owner_scope(Some(root))?)
+                }
+                _ => None,
+            };
+            if let Some(scope) = scope {
+                if !edits.is_empty()
+                    || !root.is_dir()
+                    || !canonical_user_path(root).is_ok_and(|p| p == root)
+                {
+                    return Err(denied());
+                }
+                let mut sessions = self.workspace_sessions(&scope, Some(root), 0, false)?;
+                for session in &mut sessions {
+                    session.owner_name = None;
+                    session.owner_user_id = None;
+                }
+                return paginate(ProjectDirectory::single_folder(sessions), offset, revision);
+            }
+        }
+        let dir = self.project_store(grant)?;
         let remote = self.machine_kind == MachineKind::RemoteHost;
         let read = |expected, batch| {
             let data = runtime()
@@ -196,24 +291,32 @@ impl HostAgentSessionService {
             authorize(&page, &edits)?;
             page = project(read(Some(clock), edits)?, &dir.home, remote);
         }
-        // The identity covers ordering and project labels on every page.
-        page.revision = blake3::hash(&serde_json::to_vec(&page).map_err(|_| unavailable())?)
-            .to_hex()
-            .to_string();
-        if offset > page.sessions.len() || (offset != 0 && page.revision != revision) {
-            return Err(stale());
-        }
-        let end = (offset + 100).min(page.sessions.len());
-        let next = if end == page.sessions.len() { 0 } else { end };
-        page.sessions = page.sessions.drain(offset..end).collect();
-        if offset != 0 {
-            page.projects.clear();
-        }
-        Ok(AgentSessionResponse::Projects {
-            directory: page,
-            next,
-        })
+        paginate(page, offset, revision)
     }
+}
+
+fn paginate(
+    mut page: ProjectDirectory,
+    offset: usize,
+    revision: String,
+) -> Result<AgentSessionResponse, SessionPortError> {
+    // The identity covers ordering and project labels on every page.
+    page.revision = blake3::hash(&serde_json::to_vec(&page).map_err(|_| unavailable())?)
+        .to_hex()
+        .to_string();
+    if offset != 0 && (offset >= page.sessions.len() || page.revision != revision) {
+        return Err(stale());
+    }
+    let end = (offset + 100).min(page.sessions.len());
+    let next = if end == page.sessions.len() { 0 } else { end };
+    page.sessions = page.sessions.drain(offset..end).collect();
+    if offset != 0 {
+        page.projects.clear();
+    }
+    Ok(AgentSessionResponse::Projects {
+        directory: page,
+        next,
+    })
 }
 
 fn authorize(page: &ProjectDirectory, edits: &[ProjectEdit]) -> Result<(), SessionPortError> {

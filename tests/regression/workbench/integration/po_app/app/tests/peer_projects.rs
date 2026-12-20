@@ -43,6 +43,10 @@ struct Computer {
     turns: std::sync::Mutex<Vec<SubmitTurn>>,
     history: std::sync::Mutex<Vec<SessionSummary>>,
     no_agents: std::sync::atomic::AtomicBool,
+    unsupported: std::sync::atomic::AtomicBool,
+    denied: std::sync::atomic::AtomicBool,
+    project_changes: tokio::sync::watch::Sender<i64>,
+    flat_reads: std::sync::atomic::AtomicUsize,
     changes: tokio::sync::watch::Sender<u64>,
     catalog_reads: std::sync::atomic::AtomicUsize,
 }
@@ -65,6 +69,10 @@ impl Folders for Computer {
 }
 
 impl Channel1Handler for Computer {
+    fn project_changes(&self, _: Option<&std::path::Path>) -> Option<tokio::sync::watch::Receiver<i64>> {
+        Some(self.project_changes.subscribe())
+    }
+
     fn catalog_changes(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
         Some(self.changes.subscribe())
     }
@@ -105,6 +113,12 @@ impl Channel1Handler for Computer {
                     ),
                 ]),
             },
+            Request::ProjectDirectory { .. } if self.denied.load(std::sync::atomic::Ordering::SeqCst) => {
+                return Err(SessionPortError::permission_denied("revoked"));
+            }
+            Request::ProjectDirectory { .. } if self.unsupported.load(std::sync::atomic::Ordering::SeqCst) => {
+                return Err(SessionPortError::unsupported("unknown operation"));
+            }
             Request::ProjectDirectory { offset: 0, .. }
                 if self.index == 0 && !self.history.lock().unwrap().is_empty() =>
             {
@@ -137,15 +151,25 @@ impl Channel1Handler for Computer {
                     next: 0,
                 }
             }
+            Request::ProjectDirectory { offset: 0, .. } => {
+                use po_contracts::agent::contract::chat_directory::{ChatProject, ProjectDirectory, ProjectKind};
+                assert_eq!(folder, PROJECTS[self.index], "never list a files-only folder");
+                let mut sessions = self.history.lock().unwrap().clone();
+                let mut directory = if self.index == 2 && !sessions.is_empty() {
+                    for s in &mut sessions { s.project_id = Some("home".into()); }
+                    ProjectDirectory {
+                        projects: vec![ChatProject { id: "home".into(), name: String::new(), kind: ProjectKind::Chats }],
+                        sessions, ..Default::default()
+                    }
+                } else {
+                    ProjectDirectory::single_folder(sessions)
+                };
+                directory.revision = "one".into();
+                Response::Projects { directory, next: 0 }
+            }
             Request::ListSessions { .. } => {
-                assert_eq!(
-                    folder, PROJECTS[self.index],
-                    "never list a files-only folder"
-                );
-                Response::Sessions {
-                    directory: None,
-                    sessions: self.history.lock().unwrap().clone(),
-                }
+                self.flat_reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Response::Sessions { sessions: self.history.lock().unwrap().clone() }
             }
             Request::GetRuns { session_id } if session_id == "same-session" => {
                 let agent = format!("on-{}", self.index);
@@ -228,6 +252,10 @@ fn account(root: &std::path::Path) -> Arc<Account> {
             turns: Default::default(),
             history: Default::default(),
             no_agents: Default::default(),
+            unsupported: Default::default(),
+            denied: Default::default(),
+            project_changes: tokio::sync::watch::channel(0).0,
+            flat_reads: Default::default(),
             changes: tokio::sync::watch::channel(0).0,
             catalog_reads: Default::default(),
         });
@@ -416,9 +444,21 @@ fn check(here: usize, discovery: bool, cx: &mut TestAppContext) {
                         ..Default::default()
                     }
                 }));
+            use std::sync::atomic::Ordering::SeqCst;
+            let peer = &fleet.endpoints[0];
+            peer.unsupported.store(true, SeqCst);
             update(cx, &ready);
             click(cx, TILE[0]);
             verify(0, PROJECTS[0], cx);
+            settle_cloud(&view, cx, "explicit project directory error", &|s, cx| {
+                let sessions = s.agent.sessions.read(cx);
+                sessions.directory_issue(&sessions.active_machine()).is_some()
+            });
+            draw(cx);
+            assert!(cx.debug_bounds("agent-sidebar-directory-issue").is_some());
+            assert_eq!(peer.flat_reads.load(SeqCst), 0, "no silent fallback");
+            peer.unsupported.store(false, SeqCst);
+            cx.executor().advance_clock(std::time::Duration::from_secs(31));
             settle_cloud(&view, cx, "Mac project directory", &|s, cx| {
                 s.agent.sessions.read(cx).library().cards.iter().any(|c| {
                     c.sessions
@@ -431,6 +471,8 @@ fn check(here: usize, discovery: bool, cx: &mut TestAppContext) {
                 view.read_with(cx, |s, cx| s.agent.sidebar.read(cx).grouped_rows_for_test())
             };
             let all = rows(cx);
+            assert!(cx.debug_bounds("agent-sidebar-directory-issue").is_none());
+            assert_eq!(peer.flat_reads.load(SeqCst), 0);
             assert_eq!(all.len(), 9);
             const CODE: &str =
                 "agent-sidebar-path-remote-aaaa0000-0000-4111-8111-000000000001-code";
@@ -449,6 +491,23 @@ fn check(here: usize, discovery: bool, cx: &mut TestAppContext) {
                     assert!(pane.folder.is_none());
                 }
             });
+            // A notification after recovery must still reach the selected reader.
+            peer.denied.store(true, SeqCst);
+            peer.project_changes.send_replace(1);
+            settle_cloud(&view, cx, "scope denied", &|s, cx| {
+                let sessions = s.agent.sessions.read(cx);
+                sessions.directory_issue(&sessions.active_machine()).is_some()
+                    && all.iter().all(|id| !sessions.listed(sessions.library().card(id).unwrap()))
+            });
+            assert!(cx.debug_bounds(CODE).is_none());
+            peer.denied.store(false, SeqCst);
+            cx.executor().advance_clock(std::time::Duration::from_secs(31));
+            settle_cloud(&view, cx, "reauthorized directory", &|s, cx| {
+                let sessions = s.agent.sessions.read(cx);
+                sessions.directory_issue(&sessions.active_machine()).is_none()
+                    && s.agent.sidebar.read(cx).grouped_rows_for_test() == all
+            });
+            assert_eq!(peer.flat_reads.load(SeqCst), 0);
             assert!(fleet.endpoints[0].turns.lock().unwrap().is_empty());
             return;
         }

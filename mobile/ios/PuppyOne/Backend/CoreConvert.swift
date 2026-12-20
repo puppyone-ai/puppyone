@@ -188,7 +188,7 @@ extension MobileError {
         switch self {
         case .Configuration: String(localized: "This build has no account service.")
         case .SecureStorage: String(localized: "No secure storage for the sign-in on this device.")
-        case .Failed(let reason): reason
+        case .Failed(let reason), .DirectoryDenied(let reason): reason
         }
     }
 }

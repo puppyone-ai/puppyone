@@ -33,7 +33,8 @@ pub const AGENT_SESSION_V1_OPS: &[&str] = &[
 ];
 
 /// Common Channel 1 v2 catalog (including Cloud). Personal directory operations
-/// are opt-in extensions, not operations on cloud computers or Guest channels.
+/// are opt-in extensions. An exact guest grant gets only a read-only folder
+/// projection, never local_directory or the owner's computer-wide directory.
 pub const PERSONAL_DIRECTORY_OPS: &[&str] = &["project_directory", "local_directory"];
 
 /// Common Channel 1 v2 operation catalog advertised in
@@ -77,7 +78,8 @@ fn default_true() -> bool {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum AgentSessionRequest {
-    /// Personal owner extension. Older Hosts return Unsupported, never acknowledge an edit.
+    /// The sole personal directory API. The authenticated grant selects a
+    /// whole computer or one read-only workspace. No client-supplied root.
     ProjectDirectory {
         edits: Vec<ProjectEdit>,
         offset: usize,
@@ -103,9 +105,8 @@ pub enum AgentSessionRequest {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         refresh: bool,
     },
+    /// Exact workspace history (including archives), not a sidebar snapshot.
     ListSessions {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        directory: Option<(usize, String)>,
         #[serde(default)]
         limit: usize,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -307,9 +308,6 @@ pub enum AgentSessionResponse {
     },
     Sessions {
         sessions: Vec<SessionSummary>,
-        /// Next offset (zero at end) and snapshot identity. Absent on legacy Hosts.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        directory: Option<(usize, String)>,
     },
     Runs {
         /// Authoritative session identity, even when no turns are present.
@@ -417,6 +415,27 @@ pub(crate) struct RawWireRequest {
     #[serde(default)]
     pub workspace_session: Option<String>,
     pub request: serde_json::Value,
+}
+
+impl AgentSessionRequest {
+    pub(crate) fn decode(value: serde_json::Value) -> Result<Self, SessionPortError> {
+        // Serde normally ignores unknown fields. A retired directory cursor must
+        // not turn into a successful (potentially truncated) history response.
+        if value.get("op").and_then(|op| op.as_str()) == Some("list_sessions")
+            && value
+                .get("directory")
+                .is_some_and(|cursor| !cursor.is_null())
+        {
+            return Err(SessionPortError::unsupported(
+                "Use project_directory for chat groups.",
+            ));
+        }
+        serde_json::from_value(value).map_err(|err| {
+            SessionPortError::unsupported(format!(
+                "Unsupported or invalid Channel 1 request: {err}"
+            ))
+        })
+    }
 }
 
 /// Numbered wire envelope returned by the host (either an RPC reply with

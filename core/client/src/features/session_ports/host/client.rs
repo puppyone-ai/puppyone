@@ -585,16 +585,58 @@ impl HostClient {
         self.with_client(|c| async move { c.read_account(runtime_id, refresh).await })
     }
 
+    // Never expose a peer's raw protocol error in a sidebar. Keep typed codes
+    // intact for authorization, retry and diagnostics on both desktop and mobile.
+    fn directory_error(mut error: SessionPortError, editing: bool) -> SessionPortError {
+        let key = match error.code {
+            SessionPortErrorCode::Unsupported => "hosts.groups.unsupported",
+            SessionPortErrorCode::PermissionDenied | SessionPortErrorCode::Unauthorized => {
+                "hosts.groups.denied"
+            }
+            _ if editing => "hosts.groups.editFailed",
+            SessionPortErrorCode::AppNotRunning => return error,
+            _ => "hosts.groups.failed",
+        };
+        error.message = crate::localization::t(key).to_owned();
+        error
+    }
+
     /// Register the invalidation listener before requesting page one, including on reconnect.
+    /// An unsupported directory is an error, never an invitation to query list_sessions.
     pub fn projects(
         &self,
         edits: Vec<ProjectEdit>,
     ) -> Result<(ProjectDirectory, tokio::sync::watch::Receiver<()>), SessionPortError> {
+        let editing = !edits.is_empty();
         self.with_client(|client| async move {
             let changes = client.project_changes();
             let directory = client.project_directory(edits).await?;
             Ok((directory, changes))
         })
+        .map_err(|e| Self::directory_error(e, editing))
+    }
+
+    /// The catalog is an expectation, not authority. Only the Host selects
+    /// the actual scope. Never paint a wrong-scope reply as an empty computer.
+    pub fn projects_for_grant(
+        &self,
+        is_home: bool,
+        edits: Vec<ProjectEdit>,
+    ) -> Result<(ProjectDirectory, tokio::sync::watch::Receiver<()>), SessionPortError> {
+        if !is_home && !edits.is_empty() {
+            return Err(Self::directory_error(
+                SessionPortError::permission_denied("Folder projects are read-only."),
+                true,
+            ));
+        }
+        let result = self.projects(edits)?;
+        if result.0.is_single_folder() == is_home {
+            return Err(Self::directory_error(
+                SessionPortError::permission_denied("Directory scope changed."),
+                false,
+            ));
+        }
+        Ok(result)
     }
 
     pub fn sync_local_directory(
@@ -605,6 +647,7 @@ impl HostClient {
         if self.shared.connector.machine_kind() != MachineKind::Local {
             return Err(SessionPortError::permission_denied("Local IPC required."));
         }
+        let editing = !edits.is_empty();
         self.with_client(|client| async move {
             match client
                 .request(AgentSessionRequest::LocalDirectory { edits, after })
@@ -616,10 +659,7 @@ impl HostClient {
                 )),
             }
         })
-    }
-
-    pub fn chat_directory(&self) -> Result<(Vec<SessionSummary>, bool), SessionPortError> {
-        self.with_client(|c| async move { c.chat_directory().await })
+        .map_err(|e| Self::directory_error(e, editing))
     }
 
     pub fn list_sessions_with_options(

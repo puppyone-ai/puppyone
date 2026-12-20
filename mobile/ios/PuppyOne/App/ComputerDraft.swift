@@ -108,6 +108,18 @@ extension AppStore {
         recomputePresence()
     }
 
+    /// The Host can deny one grant before the account catalog catches up.
+    /// Invalidate only saved views from that grant, not drafts or other folders.
+    func forgetDirectoryChats(on cid: String, folder: String) {
+        let ids = Set(directory.chats(on: cid).filter { $0.f == folder && $0.sessionId != nil }.map(\.id))
+        for id in ids {
+            workspaces[cid]?.chats.invalidate(id)
+            navigator.removeChatRoutes(id)
+        }
+        directory.removeChats { ids.contains($0.id) }
+        recomputePresence()
+    }
+
     func refreshPersonal() { (backend as? any PersonalHistory)?.refreshPersonal() }
 
     /// Retry an empty cloud directory on entry, without waking the computer or duplicating a pending read.
@@ -124,11 +136,22 @@ extension AppStore {
               computer.canSend(in: folder), let live = directory.computer(computer.id),
               live.registration == computer.registration, live.canSend(in: folder) else { throw ServiceUnavailable() }
         let chats = workspace(computer.id).chats
-        let page = try await service.personalHistory(computer: computer.id, folder: folder)
-        guard !Task.isCancelled, signedIn, !signingOut, let current = directory.computer(computer.id),
-              current.registration == computer.registration, current.canSend(in: folder),
-              workspaces[computer.id]?.chats === chats else { return }
-        chats.mergeHistory(page, on: current, folder: folder)
+        func currentGrant() -> Computer? {
+            guard !Task.isCancelled, signedIn, !signingOut, let current = directory.computer(computer.id),
+                  current.registration == computer.registration, current.canSend(in: folder),
+                  workspaces[computer.id]?.chats === chats else { return nil }
+            return current
+        }
+        do {
+            let page = try await service.personalHistory(computer: computer.id, folder: folder)
+            guard let current = currentGrant() else { return }
+            chats.mergeHistory(page, on: current, folder: folder)
+        } catch let error as MobileError {
+            if case .DirectoryDenied = error, currentGrant() != nil {
+                forgetDirectoryChats(on: computer.id, folder: folder)
+            }
+            throw error
+        }
         recomputePresence()
     }
 }

@@ -87,13 +87,15 @@ pub enum MobileError {
     SecureStorage,
     /// (`reason`, as Kotlin exceptions own `message`.)
     Failed { reason: String },
+    /// Do not keep cached project names visible for this grant.
+    DirectoryDenied { reason: String },
 }
 impl std::fmt::Display for MobileError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Configuration => f.write_str("cloud configuration is missing or invalid"),
             Self::SecureStorage => f.write_str("no secure storage for the sign-in"),
-            Self::Failed { reason } => f.write_str(reason),
+            Self::Failed { reason } | Self::DirectoryDenied { reason } => f.write_str(reason),
         }
     }
 }
