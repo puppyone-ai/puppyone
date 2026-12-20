@@ -566,3 +566,7 @@ const READ_ATTEMPTS: usize = 8;
 #[cfg(test)]
 #[path = "../../../../../tests/regression/cloud/unit/po_workspace/cloud/client.rs"]
 mod unit_tests;
+
+#[cfg(test)]
+#[path = "../../../../../tests/regression/cloud/integration/po_workspace/cloud/client.rs"]
+mod integration_tests;
