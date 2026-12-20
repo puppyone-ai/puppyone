@@ -106,14 +106,9 @@ impl SettingsWorkspaceSurface {
             Page::Typography => Page::Appearance,
             other => other,
         };
-        // Account is Personal's: asked for from a team space, Settings
-        // turns to Personal.
-        if page == Page::Account
-            && let Some(personal) = self.personal_space(cx)
-            && self.settings_machine(cx).is_some_and(|s| s.id != personal)
-        {
-            self.requested_space = Some(personal);
-            self.follow_space(cx);
+        // Account is global. Opening it never changes the selected organization.
+        if page != Page::Space {
+            self.space_page.focus_invite = None;
         }
         self.page = page;
         if matches!(page, Page::Git | Page::Host) {
@@ -125,7 +120,7 @@ impl SettingsWorkspaceSurface {
         if page == Page::Plan {
             self.load_plan(false, cx);
         }
-        if matches!(page, Page::Space | Page::SpaceSettings) {
+        if matches!(page, Page::Space | Page::SpaceSettings) && self.settings_machine(cx).is_some() {
             self.load_space(cx);
         }
         if page == Page::OtherComputers
@@ -172,6 +167,7 @@ impl SettingsWorkspaceSurface {
         space: String,
         cx: &mut Context<Self>,
     ) {
+        self.space_page.focus_invite = None;
         self.requested_space = Some(space);
         self.follow_space(cx);
         let visibility = self.visibility(cx);
@@ -202,6 +198,9 @@ impl SettingsWorkspaceSurface {
     ) {
         let project_changed = self.cloud_project != cloud_project;
         self.cloud_project = cloud_project;
+        if self.requested_space != requested {
+            self.space_page.reset(cx);
+        }
         self.requested_space = requested;
         self.space_page.focus_invite = invite;
         if project_changed && self.page == Page::CloudComputer {
@@ -220,6 +219,11 @@ impl SettingsWorkspaceSurface {
                 space.id,
             ))
         });
+        // A newly created organization may arrive after the dialog first
+        // renders. Resume its invitation only once that exact membership loads.
+        if self.space_page.focus_invite.is_some() && expected_space.is_some() {
+            self.page = Page::Space;
+        }
         if expected_space.is_none() && self.space_page.org().is_some() {
             self.space_page.reset(cx);
         } else if matches!(self.page, Page::Space | Page::SpaceSettings)
