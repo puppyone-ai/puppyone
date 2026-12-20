@@ -46,7 +46,7 @@ struct FileView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(PO.canvas)
-        .safeAreaInset(edge: .bottom) { EditWithAI(cid: cid, path: path) }
+        .overlay(alignment: .bottomTrailing) { EditWithAI(cid: cid, path: path) }
         .navigationTitle(path.last ?? "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

@@ -56,6 +56,11 @@ struct ComputerPage: View {
                 up(from: folder)
             })
             .background(PO.canvas)
+            .overlay(alignment: .bottomTrailing) {
+                if tab == .files, store.filesReady(cid), !folder.isEmpty, !boxFocus, draft.files.isEmpty {
+                    EditWithAI(cid: cid, path: folder, folder: true)
+                }
+            }
             .safeAreaInset(edge: .bottom) { box(c, tab).padding(.bottom, 6).computerBarBackground() }
             .onChange(of: tab) { boxFocus = false }
             .sensoryFeedback(.selection, trigger: tab)

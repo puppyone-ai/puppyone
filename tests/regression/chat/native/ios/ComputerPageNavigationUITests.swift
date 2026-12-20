@@ -194,6 +194,7 @@ final class ComputerPageNavigationUITests: XCTestCase {
         input.typeText("Keep this text")
         let files = app.buttons["tab-Files"]
         XCTAssertTrue(files.isHittable, "Typing covered the computer dock")
+        XCTAssertLessThan(input.frame.maxY, files.frame.minY, "The dock covered the draft while typing")
         files.tap()
         let row = app.buttons["file-README.md"]
         XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 5))
@@ -225,6 +226,29 @@ final class ComputerPageNavigationUITests: XCTestCase {
         chip.tap()
         XCTAssertTrue(waitGone(chip, timeout: 3))
         XCTAssertEqual(input.value as? String, "Keep this text")
+    }
+
+    func testFolderActionFloatsAboveSearchAndKeepsTheFolder() {
+        openComputer("todo", named: "To-Do-List")
+        app.buttons["tab-Files"].tap()
+        let edit = app.buttons["folder-edit-ai"]
+        let search = app.descendants(matching: .any)["files-search"]
+        XCTAssertTrue(edit.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertGreaterThan(edit.frame.minX, app.frame.midX)
+        XCTAssertLessThan(edit.frame.maxY, search.frame.minY)
+        attach("Folder with floating action")
+        app.buttons["Archived"].tap()
+        XCTAssertTrue(app.staticTexts["Archived"].waitForExistence(timeout: 4))
+        edit.tap()
+        let chip = app.buttons["workspace-file-workspace/Archived"]
+        XCTAssertTrue(chip.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["tab-Chats"].isSelected)
+        app.buttons["tab-Files"].tap()
+        XCTAssertTrue(app.staticTexts["Archived"].waitForExistence(timeout: 4))
+        search.tap()
+        search.typeText("x")
+        XCTAssertTrue(waitGone(edit, timeout: 3))
+        XCTAssertLessThan(search.frame.maxY, app.buttons["tab-Files"].frame.minY)
     }
 
     func testFilesScrollVerticallyInsideAFolderWithoutGoingBack() {

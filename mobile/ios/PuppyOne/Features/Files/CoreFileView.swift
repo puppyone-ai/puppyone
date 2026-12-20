@@ -24,7 +24,7 @@ struct CoreFileView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(PO.canvas)
-        .safeAreaInset(edge: .bottom) {
+        .overlay(alignment: .bottomTrailing) {
             if state == .ready, content != nil { EditWithAI(cid: cid, path: path) }
         }
         .task(id: state) {

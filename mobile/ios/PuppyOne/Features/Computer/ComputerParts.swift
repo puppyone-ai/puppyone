@@ -138,36 +138,6 @@ struct ComputerSwitcher: View {
     }
 }
 
-/// The computer's views as tabs at the bottom (v7): PuppyOne's minimal custom glyphs, outline at rest and
-/// filled in a small pill when chosen; no bar around them.
-struct ComputerTabBar: View {
-    var tabs: [ComputerTab]
-    var selection: ComputerTab
-    var select: (ComputerTab) -> Void
-
-    var body: some View {
-        HStack(spacing: 24) {
-            ForEach(tabs, id: \.self) { t in
-                let on = t == selection
-                Button { select(t) } label: {
-                    TabGlyph(kind: t.glyph, selected: on, size: 22)
-                        .frame(width: 64, height: 32)
-                        .background(Capsule().fill(on ? PO.selected : .clear))
-                        .frame(height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(t.title)
-                .accessibilityIdentifier("tab-\(t.rawValue)")
-                .accessibilityAddTraits(on ? .isSelected : [])
-                .accessibilityShowsLargeContentViewer { Label(t.title, systemImage: t.symbol) }
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 4)
-    }
-}
-
 /// Beside Back: how many chats wait for you on the other computers (Back to Home shows them all).
 struct AsksBadge: View {
     var count: Int
