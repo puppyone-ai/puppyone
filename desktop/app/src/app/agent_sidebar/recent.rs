@@ -1,12 +1,9 @@
-//! A projection of the local library, not a second collection of sessions.
-//! Only the selected-computer, grouped layout opts into the recent list.
+//! A projection of the library, not a second collection of sessions.
+//! The virtual list, not a per-project cap, limits the number of mounted rows.
 use super::layout::{BOTTOM_PAD, CardRowStyle, LayoutBuilder, SidebarLayout, SidebarRowKind};
 use super::path_groups::PathHeading;
 use super::*;
 use std::path::PathBuf;
-
-const PROJECT_LIMIT: usize = 2;
-const PREVIEW_LIMIT: usize = 3;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Group {
@@ -71,23 +68,15 @@ impl<'a> Bucket<'a> {
     }
 }
 
-/// Reserve one row per open group before allocating a second or third row.
-/// A very short window gets one scrolling list, never nested scroll regions.
-fn previews(sizes: &[usize], mut budget: usize) -> Vec<usize> {
-    let mut slots = vec![0; sizes.len()];
-    budget = budget.max(sizes.iter().filter(|&&n| n != 0).count());
-    for round in 0..PREVIEW_LIMIT {
-        for (size, slots) in sizes.iter().zip(&mut slots) {
-            if *size > round && budget != 0 {
-                *slots += 1;
-                budget -= 1;
-            }
-        }
-    }
-    slots
-}
-
 impl AgentSidebar {
+    #[cfg(test)]
+    pub(in crate::app) fn grouped_rows_for_test(&self) -> Vec<String> {
+        self.layout.rows.iter().filter_map(|row| match &row.kind {
+            SidebarRowKind::Card { card_id, .. } => Some(card_id.clone()),
+            _ => None,
+        }).collect()
+    }
+
     pub(in crate::app) fn reveal_submission(&mut self, session: &str, cx: &mut Context<Self>) {
         let sessions = self.sessions.read(cx);
         if !self.view.groups_by_path() || self.overview || !sessions.active_machine().is_local() {
@@ -211,7 +200,7 @@ impl AgentSidebar {
         style: CardRowStyle,
         stride: f32,
     ) -> SidebarLayout {
-        let mut buckets = self.local_buckets(s, query);
+        let buckets = self.local_buckets(s, query);
         let mut leaves = HashMap::new();
         for b in &buckets {
             if matches!(b.key, Group::Folder(_)) {
@@ -219,62 +208,15 @@ impl AgentSidebar {
             }
         }
         let browsing = self.search_open;
-        if !browsing {
-            // Keep a newly created Space reachable while its inline editor is open.
-            let editing = self.renaming.as_ref().and_then(|(n, _)| match n {
-                Naming::Space(id) => Some(Group::Space(id.clone())),
-                Naming::Card(id) => buckets
-                    .iter()
-                    .find(|b| b.cards.iter().any(|c| c.id == *id))
-                    .map(|b| b.key.clone()),
-            });
-            let mut left =
-                PROJECT_LIMIT
-                    - usize::from(editing.as_ref().is_some_and(|g| {
-                        *g != Group::Chats && buckets.iter().any(|b| b.key == *g)
-                    }));
-            buckets.retain(|b| {
-                if b.key == Group::Chats || Some(&b.key) == editing.as_ref() {
-                    return true;
-                }
-                if left == 0 {
-                    return false;
-                }
-                left -= 1;
-                true
-            });
-        }
         let height = builder.group_heading_height();
-        let placeholders = buckets
-            .iter()
-            .filter(|b| !b.folded && b.cards.is_empty() && matches!(b.key, Group::Space(_)))
-            .count();
-        let available = self.group_viewport
-            - height * buckets.len() as f32
-            - BOTTOM_PAD
-            - placeholders as f32 * SPACE_EMPTY_HEIGHT;
-        let sizes: Vec<_> = buckets
-            .iter()
-            .map(|b| {
-                if b.folded && !browsing {
-                    0
-                } else {
-                    b.cards.len()
-                }
-            })
-            .collect();
-        let slots = if browsing {
-            sizes
-        } else {
-            previews(&sizes, (available / stride.max(1.)) as usize)
-        };
         let mut sections = HashMap::new();
         let mut display_index = 0;
         let home = crate::platform::paths::home_dir();
         let mut rendered = HashSet::new();
         let mut headings = HashSet::new();
-        for (b, limit) in buckets.into_iter().zip(slots) {
+        for b in buckets {
             let folded = b.folded && !browsing;
+            let limit = if folded { 0 } else { b.cards.len() };
             let mut place = Place::loose(Machine::Local);
             let mut parent = None;
             let mut heading_id = String::new();

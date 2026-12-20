@@ -246,7 +246,6 @@ pub(super) struct AgentSidebar {
     /// density, or disclosure motion changes — never while scrolling.
     layout: layout::SidebarLayout,
     layout_dirty: bool,
-    group_viewport: f32,
     folded_groups: HashSet<recent::Group>,
     history: Option<group_history::History>,
     /// The search over the list (⌘K; hidden until invoked).
@@ -336,7 +335,6 @@ impl AgentSidebar {
             list_state: ListState::new(0, ListAlignment::Top, px(200.)),
             layout: layout::SidebarLayout::default(),
             layout_dirty: true,
-            group_viewport: f32::INFINITY,
             folded_groups: HashSet::new(),
             history: None,
             search: Self::search_input(window, cx),
@@ -1922,29 +1920,6 @@ impl Render for AgentSidebar {
                 s.handle_pane_drop(drag, window, cx);
             }))
             .child(list_el)
-            .when(!self.layout.sections.is_empty(), |d| {
-                // Measure the actual list slot, including custom templates and resized grids.
-                let weak = cx.weak_entity();
-                let previous = self.group_viewport;
-                d.child(
-                    canvas(
-                        move |bounds, _, cx| {
-                            let height = f32::from(bounds.size.height);
-                            if height > 0. && (height - previous).abs() >= 0.5 {
-                                cx.defer(move |cx| {
-                                    let _ = weak.update(cx, |sidebar, cx| {
-                                        sidebar.group_viewport = height;
-                                        sidebar.mark_dirty(cx);
-                                    });
-                                });
-                            }
-                        },
-                        |_, _, _, _| {},
-                    )
-                    .absolute()
-                    .inset_0(),
-                )
-            })
             .children(pinned)
             .child(crate::ui::scrollbar::vertical(
                 "agent-sidebar-scrollbar",

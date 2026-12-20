@@ -1,5 +1,4 @@
-//! Full, searchable history without expanding the sidebar preview. Only the
-//! visible results mount rows, even for a large project.
+//! Optional search within a group, independent of its disclosure state.
 use super::recent::Group;
 use super::*;
 use gpui_kit::base::input::{Escape, MoveDown, MoveUp};
