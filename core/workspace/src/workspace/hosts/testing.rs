@@ -119,6 +119,19 @@ pub struct Fake {
     pub tunnels: Mutex<Vec<String>>,
     pub revoked: Mutex<Vec<String>>,
 }
+#[cfg(test)]
+impl Fake {
+    /// Exercise the production SSH byte bridge on both ends of a routed socket.
+    pub(crate) fn ssh_stream(
+        &self,
+        client: Box<dyn Socket>,
+        server: Box<dyn Socket>,
+    ) -> tokio::io::DuplexStream {
+        let host = self.host.clone();
+        tokio::spawn(async move { host.serve(bytes(server), FOLDER.into()).await });
+        bytes(client)
+    }
+}
 impl Cloud for Fake {
     fn catalog(&self) -> Result<Value, HostError> {
         let mut capabilities = vec![

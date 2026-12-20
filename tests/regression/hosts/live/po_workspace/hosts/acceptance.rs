@@ -271,36 +271,26 @@ impl Cloud for Access {
         url::Url::parse(&api.origin().ascii_serialization()).unwrap()
     }
     fn tunnel(&self, url: &url::Url) -> Result<Box<dyn Socket>, HostError> {
-        use tokio_tungstenite::tungstenite::{client::IntoClientRequest, http::HeaderValue};
-        let mut request = url.as_str().into_client_request().unwrap();
-        request.headers_mut().insert(
-            "Sec-WebSocket-Protocol",
-            HeaderValue::from_str(&format!(
-                "version.v1, version.bearer.{}",
-                self.account.token
-            ))
-            .unwrap(),
-        );
+        let routes = crate::cloud::auth::Routes::new().unwrap();
+        let bearer = format!("version.bearer.{}", self.account.token);
         let folder = url
             .path()
             .strip_prefix("/api/v1/hosts/folders/")
             .and_then(|suffix| suffix.strip_suffix("/tunnel"))
             .expect("tunnel folder");
-        for (name, value) in self.headers("tunnel", folder) {
-            let name =
-                tokio_tungstenite::tungstenite::http::HeaderName::from_bytes(name.as_bytes())
-                    .unwrap();
-            request
-                .headers_mut()
-                .insert(name, HeaderValue::from_str(&value).unwrap());
-        }
-        let connect = tokio_tungstenite::connect_async(request);
+        let proof = self.headers("tunnel", folder);
+        let connect = routes.websocket(
+            url,
+            Some(("version.v1", &bearer)),
+            &proof,
+            Duration::from_secs(20),
+        );
         let connected = match tokio::runtime::Handle::try_current() {
             Ok(handle) => tokio::task::block_in_place(|| handle.block_on(connect)),
             Err(_) => runtime().block_on(connect),
         };
         connected
-            .map(|(socket, _)| Box::new(socket) as Box<dyn Socket>)
+            .map(|socket| Box::new(socket) as Box<dyn Socket>)
             .map_err(|e| {
                 eprintln!("tunnel refused: {e}");
                 HostError::new("tunnel_unavailable")

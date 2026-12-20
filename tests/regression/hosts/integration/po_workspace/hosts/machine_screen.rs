@@ -1,5 +1,18 @@
 use super::*;
 
+async fn socket(addr: std::net::SocketAddr) -> HostTunnel {
+    crate::cloud::auth::Routes::new()
+        .unwrap()
+        .websocket(
+            &format!("ws://{addr}").parse().unwrap(),
+            None,
+            &[],
+            Duration::from_secs(3),
+        )
+        .await
+        .unwrap()
+}
+
 #[tokio::test]
 async fn machine_screen_requires_paid_seat_before_display_selection() {
     for (code, expected) in [
@@ -16,9 +29,7 @@ async fn machine_screen_requires_paid_seat_before_display_selection() {
                 .await
                 .unwrap();
         });
-        let (socket, _) = tokio_tungstenite::connect_async(format!("ws://{addr}"))
-            .await
-            .unwrap();
+        let socket = socket(addr).await;
         let result = admit(socket, None, Cancellation::default()).await;
         assert_eq!(result.err(), Some(expected));
         server.await.unwrap();
@@ -63,9 +74,7 @@ async fn machine_screen_socket_admits_one_display_and_cancels_signaling() {
             Some(Ok(Message::Close(_))) | None
         ));
     });
-    let (socket, _) = tokio_tungstenite::connect_async(format!("ws://{addr}"))
-        .await
-        .unwrap();
+    let socket = socket(addr).await;
     let cancel = Cancellation::default();
     let session = admit(socket, Some("B"), cancel.clone()).await.unwrap();
     let ConnectedScreen::WebRtc { signal, .. } = session.transport else {

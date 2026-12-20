@@ -883,6 +883,55 @@ fn a_host_tunnel_offers_the_token_as_a_subprotocol_and_carries_bytes() {
     ));
 }
 
+#[test]
+fn cancelling_or_changing_account_interrupts_an_in_progress_websocket_handshake() {
+    for sign_out in [false, true] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let control = Control::new();
+        let cancel = crate::cloud::auth::Cancellation::default();
+        let mut fence = control.fence();
+        fence.cancel = Some(cancel.clone());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let url = format!("ws://{addr}/signal").parse().unwrap();
+            let result = Http::new().unwrap().screen_stream(
+                &url,
+                (
+                    "puppyone.screen.signal.v1",
+                    "puppyone.screen.ticket.synthetic",
+                ),
+                &fence,
+            );
+            tx.send(result.err()).unwrap();
+        });
+        listener.set_nonblocking(true).unwrap();
+        let mut opened = None;
+        wait(|| {
+            opened = listener.accept().ok();
+            opened.is_some()
+        });
+        let (mut connection, _) = opened.unwrap();
+        connection.set_nonblocking(false).unwrap();
+        connection
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        connection.read_exact(&mut [0; 4]).unwrap();
+        let expected = if sign_out {
+            control.advance();
+            Error::SessionChanged
+        } else {
+            cancel.cancel();
+            Error::Cancelled
+        };
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(3)).unwrap(),
+            Some(expected)
+        );
+        worker.join().unwrap();
+    }
+}
+
 fn api_session(env: &Environment) -> Session {
     Session::from_reply(
         env.clone(),

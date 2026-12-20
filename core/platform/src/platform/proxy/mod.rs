@@ -107,8 +107,19 @@ pub(super) fn env_proxy_for(url: &reqwest::Url) -> Option<Answer> {
     Some(proxy.and_then(|proxy| parse_proxy_list(&proxy, scheme)))
 }
 
-pub(super) fn is_loopback(url: &reqwest::Url) -> bool {
-    matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
+/// Local development endpoints must not send credentials to a configured proxy.
+pub fn is_loopback(url: &reqwest::Url) -> bool {
+    match url.host() {
+        Some(url::Host::Domain(name)) => name
+            .strip_suffix('.')
+            .unwrap_or(name)
+            .eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => {
+            ip.is_loopback() || ip.to_ipv4_mapped().is_some_and(|v| v.is_loopback())
+        }
+        None => false,
+    }
 }
 
 fn cached(url: &reqwest::Url, resolve: impl FnOnce() -> Answer) -> Answer {

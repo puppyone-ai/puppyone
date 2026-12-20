@@ -37,7 +37,7 @@
       "method": "POST",
       "path": "/api/v1/ai/chat/completions",
       "sources": [
-        "core/workspace/src/cloud/auth/http.rs:685"
+        "core/workspace/src/cloud/auth/http.rs:646"
       ]
     },
     {
@@ -96,7 +96,7 @@
       "method": "GET",
       "path": "/api/v1/auth/config",
       "sources": [
-        "core/workspace/src/cloud/auth/http.rs:269"
+        "core/workspace/src/cloud/auth/http.rs:303"
       ]
     },
     {
@@ -110,7 +110,7 @@
       "method": "POST",
       "path": "/api/v1/auth/initialize",
       "sources": [
-        "core/workspace/src/cloud/auth/http.rs:464"
+        "core/workspace/src/cloud/auth/http.rs:498"
       ]
     },
     {
@@ -224,7 +224,7 @@
       "path": "/api/v1/content/{param}/commits",
       "sources": [
         "core/workspace/src/workspace/cloud/history.rs:131",
-        "desktop/app/src/features/cloud/catalog.rs:477"
+        "desktop/app/src/features/cloud/catalog.rs:538"
       ]
     },
     {
@@ -366,7 +366,7 @@
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/device-challenge",
       "sources": [
-        "core/workspace/src/workspace/hosts/connector.rs:772"
+        "core/workspace/src/workspace/hosts/connector.rs:776"
       ]
     },
     {
@@ -430,7 +430,7 @@
       "method": "GET",
       "path": "/api/v1/hosts/ssh-authority",
       "sources": [
-        "core/workspace/src/workspace/hosts/connector.rs:798"
+        "core/workspace/src/workspace/hosts/connector.rs:806"
       ]
     },
     {
@@ -820,8 +820,8 @@
     {
       "path": "/api/v1/hosts/devices/{param}/connect",
       "sources": [
-        "core/workspace/src/workspace/hosts/connector.rs:118",
-        "core/workspace/src/workspace/hosts/connector.rs:128"
+        "core/workspace/src/workspace/hosts/connector.rs:119",
+        "core/workspace/src/workspace/hosts/connector.rs:129"
       ]
     },
     {
