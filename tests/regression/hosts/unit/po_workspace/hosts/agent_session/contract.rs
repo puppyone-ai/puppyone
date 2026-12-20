@@ -1130,6 +1130,25 @@ mod unit_tests {
     }
 
     #[test]
+    fn retired_directory_cursor_is_not_silently_treated_as_a_history_limit() {
+        let history =
+            serde_json::json!({"op":"list_sessions", "limit":20, "include_archived":true});
+        assert!(matches!(
+            AgentSessionRequest::decode(history.clone()),
+            Ok(AgentSessionRequest::ListSessions {
+                limit: 20,
+                include_archived: true
+            })
+        ));
+        let mut old = history;
+        old["directory"] = serde_json::json!([100, "next"]);
+        assert_eq!(
+            AgentSessionRequest::decode(old).unwrap_err().code,
+            SessionPortErrorCode::Unsupported
+        );
+    }
+
+    #[test]
     fn personal_extensions_round_trip_without_changing_the_cloud_contract() {
         use crate::agent::contract::chat_directory::ProjectEdit;
         use crate::workspace::hosts::agent_session::protocol::PERSONAL_DIRECTORY_OPS;

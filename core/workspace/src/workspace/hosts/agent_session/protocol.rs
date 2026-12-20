@@ -33,7 +33,8 @@ pub const AGENT_SESSION_V1_OPS: &[&str] = &[
 ];
 
 /// Common Channel 1 v2 catalog (including Cloud). Personal directory operations
-/// are opt-in extensions, not operations on cloud computers or Guest channels.
+/// are opt-in extensions. An exact guest grant gets only a read-only folder
+/// projection, never local_directory or the owner's computer-wide directory.
 pub const PERSONAL_DIRECTORY_OPS: &[&str] = &["project_directory", "local_directory"];
 
 /// Common Channel 1 v2 operation catalog advertised in
@@ -414,6 +415,27 @@ pub(crate) struct RawWireRequest {
     #[serde(default)]
     pub workspace_session: Option<String>,
     pub request: serde_json::Value,
+}
+
+impl AgentSessionRequest {
+    pub(crate) fn decode(value: serde_json::Value) -> Result<Self, SessionPortError> {
+        // Serde normally ignores unknown fields. A retired directory cursor must
+        // not turn into a successful (potentially truncated) history response.
+        if value.get("op").and_then(|op| op.as_str()) == Some("list_sessions")
+            && value
+                .get("directory")
+                .is_some_and(|cursor| !cursor.is_null())
+        {
+            return Err(SessionPortError::unsupported(
+                "Use project_directory for chat groups.",
+            ));
+        }
+        serde_json::from_value(value).map_err(|err| {
+            SessionPortError::unsupported(format!(
+                "Unsupported or invalid Channel 1 request: {err}"
+            ))
+        })
+    }
 }
 
 /// Numbered wire envelope returned by the host (either an RPC reply with

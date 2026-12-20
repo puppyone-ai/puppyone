@@ -1203,7 +1203,7 @@ pub struct HostAgentSessionService {
     next_sub_id: Arc<AtomicU64>,
     paired: bool,
     remote_roots: Mutex<HashMap<String, HashSet<PathBuf>>>,
-    directory: Option<projects::PersonalDirectory>,
+    directory: projects::DirectoryAccess,
 }
 
 impl HostAgentSessionService {
@@ -1231,7 +1231,15 @@ impl HostAgentSessionService {
             next_sub_id: Arc::new(AtomicU64::new(1)),
             paired: false,
             remote_roots: Mutex::default(),
-            directory: None,
+            directory: projects::DirectoryAccess::Disabled,
+        }
+    }
+
+    /// A headless guest retains its exact-grant history, never the owner's store.
+    pub(crate) fn new_guest(executor: Arc<dyn HostAgentExecutor>) -> Self {
+        Self {
+            directory: projects::DirectoryAccess::Folder,
+            ..Self::new(executor)
         }
     }
 
@@ -1313,7 +1321,7 @@ impl HostAgentSessionService {
             .iter()
             .map(|op| (*op).to_owned())
             .collect();
-        if self.directory.is_some() {
+        if !matches!(self.directory, projects::DirectoryAccess::Disabled) {
             caps.supported_ops.push("project_directory".into());
             if self.machine_kind == MachineKind::Local {
                 caps.supported_ops.push("local_directory".into());
@@ -1613,7 +1621,7 @@ impl HostAgentSessionService {
                 edits,
                 offset,
                 revision,
-            } => self.project_page(folder_root.as_deref(), edits, offset, revision),
+            } => self.project_page(channel_folder, folder_root.as_deref(), edits, offset, revision),
             AgentSessionRequest::LocalDirectory { edits, after } => {
                 self.local_directory(edits, after)
             }
@@ -2904,7 +2912,8 @@ impl crate::workspace::hosts::agent_session::Channel1Handler for HostAgentSessio
     }
 
     fn uses_saved_workspaces(&self) -> bool {
-        self.machine_kind == MachineKind::RemoteHost && self.directory.is_some()
+        self.machine_kind == MachineKind::RemoteHost
+            && matches!(self.directory, projects::DirectoryAccess::Personal(_))
     }
 
     fn session_root(

@@ -2342,13 +2342,14 @@ pub(super) fn channel_services(
     revision: CatalogRevision,
 ) -> (HostAgentSessionService, HostAgentSessionService) {
     if turns != RemoteTurns::PersonalOwner {
+        let remote = remote_executor(handle.clone(), models.clone(), turns, revision.clone());
         return (
-            HostAgentSessionService::new_local(local_executor(
-                handle.clone(),
-                models.clone(),
-                revision.clone(),
-            )),
-            HostAgentSessionService::new(remote_executor(handle, models, turns, revision)),
+            HostAgentSessionService::new_local(local_executor(handle, models, revision)),
+            if turns == RemoteTurns::Guest {
+                HostAgentSessionService::new_guest(remote)
+            } else {
+                HostAgentSessionService::new(remote)
+            },
         );
     }
     let dispatcher = Arc::new(SessionFrameDispatcher::new());

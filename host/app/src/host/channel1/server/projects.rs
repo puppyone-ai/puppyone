@@ -10,6 +10,12 @@ use crate::platform::paths::{canonical_user_path, home_dir};
 use crate::workspace::hosts::remote::runtime;
 use std::path::Path;
 
+pub(super) enum DirectoryAccess {
+    Disabled,
+    Folder,
+    Personal(PersonalDirectory),
+}
+
 pub(super) struct PersonalDirectory {
     pub(super) store: ChatRecordStore,
     home: PathBuf,
@@ -44,7 +50,7 @@ impl HostAgentSessionService {
             && let Some(store) = store
             && let Ok(home) = canonical_user_path(&home_dir())
         {
-            self.directory = Some(PersonalDirectory { store, home });
+            self.directory = DirectoryAccess::Personal(PersonalDirectory { store, home });
         }
         self
     }
@@ -52,7 +58,7 @@ impl HostAgentSessionService {
     #[cfg(test)]
     pub(crate) fn with_fixture_directory(mut self, store: ChatRecordStore, home: PathBuf) -> Self {
         assert!(self.paired);
-        self.directory = Some(PersonalDirectory { store, home });
+        self.directory = DirectoryAccess::Personal(PersonalDirectory { store, home });
         self
     }
 
@@ -60,13 +66,13 @@ impl HostAgentSessionService {
         &self,
         grant: Option<&Path>,
     ) -> Result<&PersonalDirectory, SessionPortError> {
-        let directory = self.directory.as_ref().ok_or_else(|| {
-            if self.paired {
+        let DirectoryAccess::Personal(directory) = &self.directory else {
+            return Err(if self.paired {
                 unavailable()
             } else {
                 SessionPortError::unsupported("No personal project directory.")
-            }
-        })?;
+            });
+        };
         // Only the authenticated personal home represents the computer. An
         // explicit folder grant keeps its existing exact-root list and controls.
         if self.machine_kind == MachineKind::RemoteHost && grant != Some(directory.home.as_path()) {
@@ -228,6 +234,7 @@ impl HostAgentSessionService {
 
     pub(super) fn project_page(
         &self,
+        channel_folder: &str,
         grant: Option<&Path>,
         edits: Vec<ProjectEdit>,
         offset: usize,
@@ -240,13 +247,26 @@ impl HostAgentSessionService {
         // computer's projects, their names, clocks, or any sibling's catalog.
         if self.machine_kind == MachineKind::RemoteHost {
             let root = grant.ok_or_else(denied)?;
-            if let Some(dir) = &self.directory
-                && root != dir.home
-            {
-                if !edits.is_empty() || !canonical_user_path(root).is_ok_and(|p| p == root) {
+            let scope = match &self.directory {
+                DirectoryAccess::Folder => {
+                    if crate::workspace::hosts::agent_session::is_home_directory(root) {
+                        return Err(denied());
+                    }
+                    // Same principal as the guest's history, not an owner scope.
+                    Some(channel_folder.to_owned())
+                }
+                DirectoryAccess::Personal(dir) if root != dir.home => {
+                    Some(Self::owner_scope(Some(root))?)
+                }
+                _ => None,
+            };
+            if let Some(scope) = scope {
+                if !edits.is_empty()
+                    || !root.is_dir()
+                    || !canonical_user_path(root).is_ok_and(|p| p == root)
+                {
                     return Err(denied());
                 }
-                let scope = Self::owner_scope(Some(root))?;
                 let mut sessions = self.workspace_sessions(&scope, Some(root), 0, false)?;
                 for session in &mut sessions {
                     session.owner_name = None;

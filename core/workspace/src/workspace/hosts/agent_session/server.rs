@@ -224,15 +224,10 @@ pub(crate) async fn serve_until<S>(
             }
             continue;
         }
-        let request = match serde_json::from_value::<AgentSessionRequest>(raw_frame.request) {
+        let request = match AgentSessionRequest::decode(raw_frame.request) {
             Ok(req) => req,
             Err(err) => {
-                let reply = WireResponse::err(
-                    id,
-                    SessionPortError::unsupported(format!(
-                        "Unsupported or invalid Channel 1 request: {err}"
-                    )),
-                );
+                let reply = WireResponse::err(id, err);
                 if let Ok(text) = serde_json::to_string(&reply) {
                     let _ = send.send(text);
                 }

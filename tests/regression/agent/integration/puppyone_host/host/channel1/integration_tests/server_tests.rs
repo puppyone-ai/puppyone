@@ -1584,6 +1584,107 @@ fn personal_projects_page_legacy_catalog_chats_but_never_trust_a_layout_alone() 
 }
 
 #[test]
+fn guest_project_directory_preserves_exact_history_without_owner_access() {
+    use super::protocol::{AgentSessionRequest as Request, AgentSessionResponse as Response};
+    use crate::agent::contract::chat_directory::ProjectEdit;
+    use crate::agent::contract::session_port::SessionSummary;
+    struct Guest(PathBuf);
+    impl HostAgentExecutor for Guest {
+        fn providers(&self) -> Vec<ProviderCapability> {
+            vec![]
+        }
+        fn execute(
+            &self,
+            _: HostExecutionContext,
+        ) -> Result<HostExecutionOutput, SessionPortError> {
+            panic!("reading a folder cannot start an Agent")
+        }
+        fn list_sessions(
+            &self,
+            id: &str,
+            root: Option<&std::path::Path>,
+            limit: usize,
+        ) -> Result<Option<Vec<SessionSummary>>, SessionPortError> {
+            assert_eq!(id, "grant");
+            assert_eq!(root, Some(self.0.as_path()));
+            assert_eq!(limit, 0);
+            Ok(Some(vec![SessionSummary {
+                id: "saved".into(),
+                owner_user_id: Some("private".into()),
+                owner_name: Some("private".into()),
+                provider_id: Some("codex".into()),
+                ..Default::default()
+            }]))
+        }
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
+    let executor = Arc::new(Guest(root.clone()));
+    let guest = HostAgentSessionService::new_guest(executor.clone());
+    let read = |edits| Request::ProjectDirectory {
+        edits,
+        offset: 0,
+        revision: String::new(),
+    };
+    let folder = Some(root.clone());
+    let Response::Projects { directory, next: 0 } = guest
+        .handle_with_root("grant", folder.clone(), read(vec![]))
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert!(directory.is_single_folder() && directory.has_valid_membership());
+    assert_eq!(directory.sessions[0].id, "saved");
+    assert!(
+        !serde_json::to_string(&directory)
+            .unwrap()
+            .contains("private")
+    );
+    assert!(!guest.uses_saved_workspaces());
+    assert!(guest.project_changes(Some(&root)).is_none());
+    assert!(guest.handle_with_root("grant", None, read(vec![])).is_err());
+    assert!(
+        guest
+            .handle_with_root(
+                "grant",
+                Some(crate::platform::paths::home_dir()),
+                read(vec![])
+            )
+            .is_err()
+    );
+    assert!(
+        guest
+            .handle_with_root(
+                "grant",
+                folder.clone(),
+                read(vec![ProjectEdit::Remove { id: "group".into() }])
+            )
+            .is_err()
+    );
+    assert!(
+        guest
+            .handle_with_root(
+                "grant",
+                folder.clone(),
+                Request::LocalDirectory {
+                    edits: vec![],
+                    after: 0
+                }
+            )
+            .is_err()
+    );
+    // An unconfigured or cloud endpoint does not gain a directory by default.
+    let disabled = HostAgentSessionService::new(executor);
+    assert_eq!(
+        disabled
+            .handle_with_root("grant", folder, read(vec![]))
+            .unwrap_err()
+            .code,
+        SessionPortErrorCode::Unsupported
+    );
+}
+
+#[test]
 fn folder_project_directory_paginates_after_filtering_and_rejects_mixed_snapshots() {
     use super::protocol::{AgentSessionRequest, AgentSessionResponse};
     use crate::agent::contract::session_port::SessionSummary;
