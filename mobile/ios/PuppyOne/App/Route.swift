@@ -20,6 +20,15 @@ enum Route: Hashable {
     case settings
     case terminal(String, String?)
 
+    /// Only content belongs to a tab's history. Settings, terminals and sheets are transient.
+    var detailTab: ComputerTab? {
+        switch self {
+        case .chat: .chats
+        case .folder, .file, .history, .commit, .diff: .files
+        default: nil
+        }
+    }
+
     var computerId: String? {
         switch self {
         case .computer(let c), .computerSettings(let c), .history(let c),

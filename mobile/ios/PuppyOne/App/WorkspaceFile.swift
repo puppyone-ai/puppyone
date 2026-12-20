@@ -37,6 +37,7 @@ extension AppStore {
             else { draft.folderReferences.remove(relativePath) }
         }
         navigator.showFolder(folder ? path : Array(path.dropLast()), on: cid)
-        navigator.selectTab(.chats, on: cid)
+        // This action targets the starter draft, never the reply box of a parked conversation.
+        navigator.selectTab(.chats, on: cid, atRoot: true)
     }
 }

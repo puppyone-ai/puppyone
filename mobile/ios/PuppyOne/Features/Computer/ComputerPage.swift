@@ -12,6 +12,8 @@ struct ComputerPage: View {
     @Environment(\.layoutDirection) private var direction
     @State private var fileRegion = FileSwipeRegion()
     @State private var refreshID = 0
+    @State private var listOffsets: [ComputerTab: CGPoint] = [:]
+    @State private var showHistory = false
     /// A suggestion tapped on an empty computer, for the box.
     @State private var prefill: String?
     @State private var fullScreen = false
@@ -32,7 +34,8 @@ struct ComputerPage: View {
                     }
                     switch tab {
                     case .chats:
-                        ComputerChatList(c: c, folder: chatFolder(for: c), refreshID: refreshID, pickFolder: { store.navigator.selectChatFolder($0, on: c) }) {
+                        ComputerChatList(c: c, folder: chatFolder(for: c), refreshID: refreshID, history: $showHistory,
+                                         pickFolder: { store.navigator.selectChatFolder($0, on: c) }) {
                             prefill = $0
                         }
                     case .files:
@@ -45,8 +48,10 @@ struct ComputerPage: View {
                 }
                 .padding(.bottom, 24)
             }
-            // Each tab scrolls on its own.
+            .rememberingScroll(listOffsets[tab]) { listOffsets[tab] = $0 }
             .id(tab)
+            .onChange(of: store.navigator.filesPath[cid]) { listOffsets[.files] = nil }
+            .onChange(of: showHistory) { listOffsets[.chats] = nil }
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.always, axes: .vertical)
             .scrollDismissesKeyboard(.interactively)
