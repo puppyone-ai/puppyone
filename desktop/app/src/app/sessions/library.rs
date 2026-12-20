@@ -146,6 +146,38 @@ impl Session {
             _ => None,
         }
     }
+    /// The directory owns a bound chat's title. A tab can supply a first
+    /// prompt while the record is unnamed, but cannot rename the record.
+    pub(super) fn chat_title(&self) -> Option<&str> {
+        let RetainedItem::Chat {
+            runtime,
+            runtime_id,
+            ..
+        } = self.saved.as_ref()?
+        else {
+            return None;
+        };
+        let provider = runtime_id.as_deref().unwrap_or_else(|| runtime.as_str());
+        chat_record_title(&self.title, provider)
+    }
+
+    /// Keep the older retained layout in sync without changing placement,
+    /// activity time, provider identity, or a user-supplied card name.
+    pub(super) fn set_record_title(&mut self, title: &str) -> bool {
+        let mut changed = false;
+        if self.title != title {
+            title.clone_into(&mut self.title);
+            changed = true;
+        }
+        if let Some(RetainedItem::Chat { title: saved, .. }) = &mut self.saved
+            && saved != title
+        {
+            title.clone_into(saved);
+            changed = true;
+        }
+        changed
+    }
+
     fn status_only(&self) -> bool {
         matches!(
             &self.saved,
@@ -159,6 +191,19 @@ impl Session {
     pub fn is_terminal(&self) -> bool {
         matches!(self.saved, Some(RetainedItem::Terminal { .. }))
     }
+}
+
+pub(super) fn chat_record_title<'a>(raw: &'a str, provider: &str) -> Option<&'a str> {
+    use crate::agent::contract::{display_state, provider_catalog};
+    let title = display_state::sanitize_session_title(raw)?;
+    if title.ends_with(" session") {
+        let label = provider_catalog::canonical_display_name(provider);
+        if display_state::is_placeholder_session_title(title, label.as_deref().unwrap_or(provider))
+        {
+            return None;
+        }
+    }
+    Some(title)
 }
 
 /// One row: a workspace showing its sessions split as the user arranged them.
@@ -739,17 +784,8 @@ impl Library {
                     existing.updated_at_ms = remote_updated;
                     changed = true;
                 }
-                if let Some(title) = remote_title
-                    && existing.title != title
-                {
-                    existing.title = title.clone();
-                    if let Some(RetainedItem::Chat {
-                        title: saved_title, ..
-                    }) = &mut existing.saved
-                    {
-                        *saved_title = title;
-                    }
-                    changed = true;
+                if let Some(title) = remote_title {
+                    changed |= existing.set_record_title(&title);
                 }
                 continue;
             }
@@ -927,17 +963,8 @@ impl Library {
                     existing.updated_at_ms = updated_ms;
                     changed = true;
                 }
-                if let Some(title) = remote_title
-                    && existing.title != title
-                {
-                    existing.title = title.clone();
-                    if let Some(RetainedItem::Chat {
-                        title: saved_title, ..
-                    }) = &mut existing.saved
-                    {
-                        *saved_title = title;
-                    }
-                    changed = true;
+                if let Some(title) = remote_title {
+                    changed |= existing.set_record_title(&title);
                 }
                 continue;
             }
@@ -1118,16 +1145,13 @@ impl Library {
                     existing.updated_at_ms = Some(ms);
                     changed = true;
                 }
-                if !title.is_empty() && existing.title != title {
-                    existing.title = title.to_owned();
+                if !title.is_empty() && existing.set_record_title(title) {
                     if let Some(RetainedItem::Chat {
-                        title: saved_title,
                         runtime: saved_runtime,
                         runtime_id: saved_runtime_id,
                         ..
                     }) = &mut existing.saved
                     {
-                        *saved_title = title.to_owned();
                         *saved_runtime = runtime.clone();
                         *saved_runtime_id = Some(agent.clone());
                     }

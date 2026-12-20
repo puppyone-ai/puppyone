@@ -2530,6 +2530,76 @@ fn pane_header_actions_stay_steady_on_typing_and_react_to_narrow_width_immediate
     );
 }
 
+#[gpui::test]
+fn chat_title_follows_the_directory_while_open_and_after_reopening(cx: &mut TestAppContext) {
+    use po_contracts::agent::contract::chat_directory::{DirectoryChanges, DirectoryEntry};
+    let (view, cx) = setup_agent_view(cx);
+    let sessions = view.read_with(cx, |s, _| s.agent.sessions.clone());
+    let bench = view.read_with(cx, |s, _| s.agent.bench.clone());
+    let card = sessions.update(cx, |s, _| {
+        s.add_saved_session_for_test("First question", None)
+    });
+    let open = |cx: &mut VisualTestContext| {
+        sessions.update_in(cx, |s, w, cx| s.show_for_test(&card, w, cx));
+        cx.run_until_parked();
+        draw(cx);
+    };
+    let check = |cx: &mut VisualTestContext, expected: &str, saved: &str| {
+        cx.run_until_parked();
+        draw(cx);
+        let tab = sessions.read_with(cx, |s, _| {
+            let row = s.library().card(&card).unwrap();
+            assert_eq!(row.title(), Some(expected));
+            assert_eq!(row.sessions[0].saved.as_ref().unwrap().title(), saved);
+            s.tabs_for_test(&card)[0]
+        });
+        assert_eq!(
+            bench
+                .read_with(cx, |b, cx| b.pane_title_for_test(tab, cx))
+                .as_ref(),
+            expected
+        );
+        tab
+    };
+    let publish = |cx: &mut VisualTestContext, title: &str| {
+        let key = (
+            crate::platform::paths::home_dir()
+                .to_string_lossy()
+                .into_owned(),
+            "thread-First question".into(),
+        );
+        sessions.update(cx, |s, cx| {
+            s.apply_directory(
+                DirectoryChanges {
+                    revision: 1,
+                    entries: vec![DirectoryEntry {
+                        key,
+                        listed: true,
+                        record: Some(("codex".into(), title.into(), String::new())),
+                    }],
+                },
+                cx,
+            )
+        });
+    };
+    open(cx);
+    check(cx, "First question", "First question");
+    publish(cx, "Summary");
+    check(cx, "Summary", "Summary");
+    publish(cx, "Codex session");
+    publish(cx, " ");
+    let tab = check(cx, "Summary", "Summary");
+    bench.update(cx, |b, cx| b.close_tab(tab, cx));
+    cx.run_until_parked();
+    open(cx);
+    check(cx, "Summary", "Summary");
+    sessions.update(cx, |s, cx| s.rename_card(&card, "My name", cx));
+    publish(cx, "Updated summary");
+    check(cx, "My name", "Updated summary");
+    sessions.update(cx, |s, cx| s.rename_card(&card, "", cx));
+    check(cx, "Updated summary", "Updated summary");
+}
+
 /// When a tab goes, its session's kind says what that means: a chat that
 /// ran sleeps (still listed, reopened when its card shows again), while a
 /// terminal goes with its tab.

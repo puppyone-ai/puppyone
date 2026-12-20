@@ -158,7 +158,11 @@ impl Sessions {
         .detach();
     }
 
-    fn apply_directory(&mut self, changes: DirectoryChanges, cx: &mut Context<Self>) {
+    pub(in crate::app) fn apply_directory(
+        &mut self,
+        changes: DirectoryChanges,
+        cx: &mut Context<Self>,
+    ) {
         let home = crate::platform::paths::home_dir();
         let mut changed = false;
         let mut existing: HashMap<_, _> = self
@@ -170,8 +174,11 @@ impl Sessions {
             .filter_map(|s| Some((key(s, &home)?, s.id.clone())))
             .collect();
         for entry in changes.entries {
-            // A user action while this read was in flight wins the next write.
-            if self.directory.pending.contains_key(&entry.key) {
+            // Pending edits govern membership, not metadata. The cursor
+            // advances past this batch even when a local edit is pending.
+            if let Some(listed) = self.directory.pending.get(&entry.key)
+                && (!listed || !entry.listed)
+            {
                 continue;
             }
             if !entry.listed {
@@ -187,20 +194,16 @@ impl Sessions {
             let Some((provider, title, updated)) = entry.record else {
                 continue;
             };
+            let title = library::chat_record_title(&title, &provider);
             if let Some(id) = existing.get(&entry.key) {
-                if !self.live.contains_key(id)
-                    && let Some(session) = self.library.session_mut(id)
-                    && !title.is_empty()
-                    && session.title != title
+                if let Some(session) = self.library.session_mut(id)
+                    && let Some(title) = title
                 {
-                    session.title = title.clone();
-                    if let Some(RetainedItem::Chat { title: saved, .. }) = &mut session.saved {
-                        *saved = title;
-                    }
-                    changed = true;
+                    changed |= session.set_record_title(title);
                 }
                 continue;
             }
+            let title = title.unwrap_or_default().to_owned();
             let (root, thread) = entry.key;
             let root = PathBuf::from(root);
             let mut session = Session::draft((root != home).then_some(root));

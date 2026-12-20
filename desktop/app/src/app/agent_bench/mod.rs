@@ -3244,6 +3244,10 @@ impl AgentBenchHost for Entity<AgentBenchLauncher> {
         let slot = LauncherSlot::of(group, tab);
         self.update(cx, |l, cx| l.focus_page(slot, group, tab, window, cx));
     }
+    fn chat_title(&self, tab: Id, cx: &App) -> Option<String> {
+        let sessions = self.read(cx).sessions.as_ref()?.upgrade()?;
+        sessions.read(cx).chat_title_for_tab(tab).map(str::to_owned)
+    }
     fn launcher_title(&self, tab: Id, cx: &App) -> Option<String> {
         self.read(cx)
             .history
