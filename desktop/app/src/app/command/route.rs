@@ -264,7 +264,8 @@ impl Shell {
     }
 
     pub(in crate::app) fn show_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.is_agent_view(cx)
+        if !crate::features::flags::ade_overview_enabled(cx)
+            || !self.is_agent_view(cx)
             || self.file_mode()
             || self.modal(cx)
             || self.agent.bench.read(cx).dialog_open()
@@ -394,11 +395,16 @@ impl Shell {
             return;
         }
         if cycle {
-            if !self.agent.overview.open() {
-                self.show_overview(window, cx);
+            if crate::features::flags::ade_overview_enabled(cx) {
+                if !self.agent.overview.open() {
+                    self.show_overview(window, cx);
+                }
+                self.sidebar.update(cx, |s, cx| s.close_home_detail(cx));
+                self.clear_overview_focus(window, cx);
+            } else if !self.agent.overview.cycling {
+                // Option-S can still cycle machines without opening Home.
+                self.agent.overview.selected = Some(self.agent.sessions.read(cx).active_machine());
             }
-            self.sidebar.update(cx, |s, cx| s.close_home_detail(cx));
-            self.clear_overview_focus(window, cx);
             self.agent.overview.cycling = true;
         } else if !self.frame.focus.is_focused(window) || mods.alt {
             return;
@@ -452,7 +458,26 @@ impl Shell {
             && std::mem::take(&mut self.agent.overview.cycling)
             && let Some(m) = self.agent.overview.selected.clone()
         {
-            self.enter_computer(&m, window, cx);
+            if self.agent.overview.open() {
+                self.enter_computer(&m, window, cx);
+            } else {
+                self.agent.overview.selected = None;
+                if !self.modal(cx)
+                    && self.is_agent_view(cx)
+                    && !self.file_mode()
+                    && self.agent.sessions.read(cx).active_machine() != m
+                    && self.agent.sidebar.read(cx).overview_available(&m, cx)
+                {
+                    self.agent_sidebar_event(
+                        &agent_sidebar::AgentSidebarEvent::InspectComputer {
+                            machine: m,
+                            surface: agent_sidebar::InspectComputerSurface::Screen,
+                        },
+                        window,
+                        cx,
+                    );
+                }
+            }
         }
     }
 

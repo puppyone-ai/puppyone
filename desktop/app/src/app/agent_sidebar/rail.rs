@@ -215,7 +215,7 @@ impl AgentSidebar {
             .py(px(visuals::spacing().inline))
             .gap(px(visuals::spacing().tight))
             .items_center()
-            .child(self.overview_tile(tile.edge, t, cx))
+            .children(self.overview_tile(tile.edge, t, cx))
             .children(local_tiles)
             .children(divider)
             .child(
@@ -264,8 +264,11 @@ impl AgentSidebar {
             )
     }
 
-    fn overview_tile(&self, edge: f32, t: &Theme, cx: &Context<Self>) -> Stateful<Div> {
-        self.tile_frame(
+    fn overview_tile(&self, edge: f32, t: &Theme, cx: &Context<Self>) -> Option<Stateful<Div>> {
+        if !crate::features::flags::ade_overview_enabled(cx) {
+            return None;
+        }
+        let tile = self.tile_frame(
             "agent-sidebar-overview".into(),
             "agent-sidebar-overview".into(),
             edge,
@@ -282,7 +285,8 @@ impl AgentSidebar {
                 } else {
                     t.ink_secondary()
                 }),
-        )
+        );
+        Some(tile)
     }
 
     fn tile_content(
@@ -638,7 +642,7 @@ impl AgentSidebar {
                 .focusable()
                 .tab_stop(true)
                 .on_key_down(cx.listener(Self::on_dock_key))
-                .child(self.overview_tile(tile.edge, t, cx))
+                .children(self.overview_tile(tile.edge, t, cx))
                 .child(strip)
                 .child(add_tile)
                 .into_any_element();
@@ -669,7 +673,7 @@ impl AgentSidebar {
                             .min_w_0()
                             .flex_wrap()
                             .gap(gap)
-                            .child(self.overview_tile(tile.edge, t, cx))
+                            .children(self.overview_tile(tile.edge, t, cx))
                             .children(tiles)
                             .child(add_tile),
                     ),

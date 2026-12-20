@@ -103,19 +103,20 @@ impl AgentSidebar {
             cx.listener(|_, _, _, cx| cx.emit(AgentSidebarEvent::NewThread)),
             t,
         );
-        // Layouts without a computer grid or rail still reach All computers.
-        let overview = (!self.layout.mode.rail && !self.view.layout.contains(Kind::ComputerGrid))
-            .then(|| {
-                self.nav_row(
-                    "agent-sidebar-overview",
-                    Icon::product(ProductIcon::Computers),
-                    tr("ade.overview.title"),
-                    format!("{}S", conventions.alt_modifier_symbol),
-                    self.overview,
-                    cx.listener(|_, _, _, cx| cx.emit(AgentSidebarEvent::ToggleOverview)),
-                    t,
-                )
-            });
+        let overview = (crate::features::flags::ade_overview_enabled(cx)
+            && !self.layout.mode.rail
+            && !self.view.layout.contains(Kind::ComputerGrid))
+        .then(|| {
+            self.nav_row(
+                "agent-sidebar-overview",
+                Icon::product(ProductIcon::Computers),
+                tr("ade.overview.title"),
+                format!("{}S", conventions.alt_modifier_symbol),
+                self.overview,
+                cx.listener(|_, _, _, cx| cx.emit(AgentSidebarEvent::ToggleOverview)),
+                t,
+            )
+        });
         v_flex()
             .flex_shrink_0()
             .w_full()
