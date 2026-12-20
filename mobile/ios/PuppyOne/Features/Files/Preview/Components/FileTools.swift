@@ -1,52 +1,45 @@
 import SwiftUI
 
-struct FileTools: View {
+struct FileTools<Actions: View>: View {
     let session: FileSession
+    @ViewBuilder var actions: () -> Actions
     @State private var link = ""
     @State private var linking = false
     @State private var selection = NSRange(location: 0, length: 0)
 
     var body: some View {
-        HStack(spacing: 0) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 0) {
-                    tool("Undo", "arrow.uturn.backward") { session.undo() }
-                        .disabled(!session.canUndo).keyboardShortcut("z", modifiers: .command)
-                    tool("Redo", "arrow.uturn.forward") { session.undo(true) }
-                        .disabled(!session.canRedo).keyboardShortcut("z", modifiers: [.command, .shift])
+        Menu {
+            if session.editing && session.conflict == nil {
+                Section {
+                    if session.canUndo || session.canRedo {
+                        tool("Undo", "arrow.uturn.backward") { session.undo() }
+                            .disabled(!session.canUndo).keyboardShortcut("z", modifiers: .command)
+                        tool("Redo", "arrow.uturn.forward") { session.undo(true) }
+                            .disabled(!session.canRedo).keyboardShortcut("z", modifiers: [.command, .shift])
+                    }
                     if session.markdown != nil {
-                        tool("Heading", "textformat.size") { format(.heading) }
-                        tool("Bold", "bold") { format(.strong) }.keyboardShortcut("b", modifiers: .command)
-                        tool("Italic", "italic") { format(.emphasis) }.keyboardShortcut("i", modifiers: .command)
-                        tool("Checklist", "checklist") { format(.task) }
-                        tool("List", "list.bullet") { format(.bullet) }
-                        tool("Numbered list", "list.number") { format(.number) }
-                        tool("Quote", "text.quote") { format(.quote) }
-                        tool("Link", "link") {
-                            selection = session.selection
-                            guard selection.length > 0 else {
-                                session.message = "Select the text for your link first."
-                                return
-                            }
-                            link = session.markdown?.spans.first { $0.mark.kind == .link && $0.visible == selection }?.mark.value ?? "https://"
-                            linking = true
+                        Menu("Format", systemImage: "textformat") {
+                            tool("Heading", "textformat.size") { format(.heading) }
+                            tool("Bold", "bold") { format(.strong) }.keyboardShortcut("b", modifiers: .command)
+                            tool("Italic", "italic") { format(.emphasis) }.keyboardShortcut("i", modifiers: .command)
+                            tool("Checklist", "checklist") { format(.task) }
+                            tool("List", "list.bullet") { format(.bullet) }
+                            tool("Numbered list", "list.number") { format(.number) }
+                            tool("Quote", "text.quote") { format(.quote) }
+                            tool("Link", "link") { editLink() }
                         }
                     } else if let table = session.table {
-                        Button { session.change(table.addingRow()) } label: { Label("Add row", systemImage: "plus") }
-                            .padding(.horizontal, 10)
-                        Button { session.change(table.addingColumn()) } label: { Label("Add column", systemImage: "plus") }
-                            .padding(.horizontal, 10)
+                        tool("Add row", "plus") { session.change(table.addingRow()) }
+                        tool("Add column", "plus") { session.change(table.addingColumn()) }
                     }
                 }
                 .disabled(session.composing)
             }
-            if session.table == nil {
-                tool("Hide keyboard", "keyboard.chevron.compact.down") { session.hideKeyboard += 1 }
-            }
+            actions()
+        } label: {
+            Label("More", systemImage: "ellipsis")
         }
-        .padding(.horizontal, 6)
-        .foregroundStyle(PO.ink)
-        .background(.bar)
+        .accessibilityIdentifier("file-more")
         .alert("Link", isPresented: $linking) {
             TextField("https://", text: $link).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
             Button("Apply") { format(.link, value: link) }.disabled(!MarkdownDocument.validLink(link))
@@ -58,10 +51,17 @@ struct FileTools: View {
     }
 
     private func tool(_ name: LocalizedStringKey, _ icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon).frame(width: 44, height: 44).contentShape(Rectangle())
+        Button(action: action) { Label { Text(name) } icon: { Image(systemName: icon) } }
+    }
+
+    private func editLink() {
+        selection = session.selection
+        guard selection.length > 0 else {
+            session.message = "Select the text for your link first."
+            return
         }
-        .accessibilityLabel(Text(name))
+        link = session.markdown?.spans.first { $0.mark.kind == .link && $0.visible == selection }?.mark.value ?? "https://"
+        linking = true
     }
 
     private func format(_ kind: MarkKind, value: String = "") {

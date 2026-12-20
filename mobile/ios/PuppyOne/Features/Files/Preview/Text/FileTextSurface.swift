@@ -25,6 +25,7 @@ struct FileTextSurface: UIViewRepresentable {
         view.isSelectable = true
         view.adjustsFontForContentSizeCategory = true
         view.keyboardDismissMode = .interactive
+        view.alwaysBounceVertical = true
         view.textContainerInset = UIEdgeInsets(top: 12, left: 17, bottom: 44, right: 17)
         view.smartQuotesType = .no
         view.smartDashesType = .no
@@ -93,6 +94,9 @@ struct FileTextSurface: UIViewRepresentable {
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
             if !updating { session.offset = scrollView.contentOffset }
         }
+
+        func textViewDidBeginEditing(_ view: UITextView) { session.textFocused = true }
+        func textViewDidEndEditing(_ view: UITextView) { session.textFocused = false }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { true }

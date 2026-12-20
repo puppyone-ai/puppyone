@@ -101,6 +101,55 @@ final class FileSessionTests: XCTestCase {
         FileWriter(base: base) { _, text in .saved(text: text) }
     }
 
+    func testInlineEditingAfterSaveUsesUpdatedDocumentAndReleasesCleanSession() async throws {
+        let (registry, drafts, id) = fixture()
+        let s = registry.session(id)
+        try await s.load { preview() }
+        XCTAssertTrue(s.needsWriter)
+        var saved = ["original"]
+        await s.start {
+            FileWriter(base: "original") { base, text in
+                XCTAssertEqual(saved.last, base)
+                saved.append(text)
+                return .saved(text: text)
+            }
+        }
+        XCTAssertFalse(s.needsDecision)
+        XCTAssertFalse(s.needsWriter)
+        XCTAssertEqual(saved, ["original"])
+        for value in ["first", "second"] {
+            s.change(value)
+            XCTAssertTrue(s.needsDecision)
+            await s.save()
+            XCTAssertTrue(s.editing)
+            XCTAssertFalse(s.needsDecision)
+            XCTAssertFalse(s.canSave)
+            XCTAssertNil(try drafts.read(id))
+        }
+        XCTAssertEqual(saved, ["original", "first", "second"])
+        s.offset = CGPoint(x: 0, y: 154)
+        registry.leave(s)
+        let next = registry.session(id)
+        XCTAssertFalse(next === s)
+        XCTAssertEqual(next.offset.y, 154)
+    }
+
+    func testInlineWriterDenialKeepsPreviewAndCanRetry() async throws {
+        let (registry, _, id) = fixture()
+        let s = registry.session(id)
+        try await s.load { preview() }
+        await s.start { throw MobileError.Failed(reason: "Read only") }
+        XCTAssertFalse(s.editing)
+        XCTAssertFalse(s.needsDecision)
+        XCTAssertEqual(s.message, "Read only")
+        s.change("blocked")
+        XCTAssertEqual(s.source, "original")
+        await s.start { writer("updated") }
+        XCTAssertTrue(s.editing)
+        XCTAssertFalse(s.needsWriter)
+        XCTAssertEqual(s.source, "updated")
+    }
+
     func testNoOpAndUndoRedoAndDiscard() async throws {
         let (registry, drafts, id) = fixture()
         let s = registry.session(id)
@@ -142,7 +191,8 @@ final class FileSessionTests: XCTestCase {
         XCTAssertEqual(try drafts.read(id)?.source, "second")
         XCTAssertTrue(s.canSave)
         await s.save()
-        XCTAssertFalse(s.editing)
+        XCTAssertTrue(s.editing)
+        XCTAssertFalse(s.needsDecision)
         XCTAssertNil(try drafts.read(id))
         XCTAssertEqual(writes, 2)
     }
@@ -174,7 +224,8 @@ final class FileSessionTests: XCTestCase {
             XCTAssertNotNil(try drafts.read(id)?.pending)
             await s.reconcile { writer(current) }
             XCTAssertEqual(s.canSave, current == "original")
-            XCTAssertEqual(s.editing, current != "phone")
+            XCTAssertTrue(s.editing)
+            XCTAssertEqual(s.needsDecision, current != "phone")
             XCTAssertEqual(s.conflict, current == "other" ? current : nil)
         }
     }
@@ -192,7 +243,13 @@ final class FileSessionTests: XCTestCase {
         let fresh = FileSession(id, drafts: drafts)
         try await fresh.load { preview("desktop") }
         XCTAssertTrue(fresh.recoverable)
-        await fresh.start { writer("desktop") }
+        await fresh.start {
+            XCTFail("Opening a file must not restore a draft silently")
+            return writer()
+        }
+        XCTAssertFalse(fresh.editing)
+        XCTAssertTrue(fresh.recoverable)
+        await fresh.start(recoverDraft: true) { writer("desktop") }
         XCTAssertEqual(fresh.conflict, "desktop")
         XCTAssertEqual(fresh.source, "phone")
         XCTAssertFalse(fresh.canSave)
@@ -270,7 +327,7 @@ final class FileSessionTests: XCTestCase {
         let reopened = FileSession(key, drafts: drafts)
         try await reopened.load { preview("submitted") }
         XCTAssertTrue(reopened.recoverable)
-        await reopened.start { writer("submitted") }
+        await reopened.start(recoverDraft: true) { writer("submitted") }
         XCTAssertNil(reopened.conflict)
         XCTAssertEqual(reopened.source, "still typing")
         XCTAssertTrue(reopened.canSave)

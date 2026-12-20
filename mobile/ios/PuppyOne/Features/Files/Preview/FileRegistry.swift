@@ -27,7 +27,8 @@ final class FileRegistry {
         guard sessions[session.id] === session else { return }
         session.flush()
         positions[session.id] = session.offset
-        if !session.editing && !session.busy { sessions[session.id] = nil }
+        // An untouched file also has an editor. Only retain actual work.
+        if !session.needsDecision && !session.composing { sessions[session.id] = nil }
     }
 
     func reconcile(account: String, personal: Bool, readable: Set<String>, writable: Set<String>) {

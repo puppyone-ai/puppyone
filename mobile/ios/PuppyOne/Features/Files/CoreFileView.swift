@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct CoreFileView: View {
+    @Environment(\.dismiss) private var dismiss
     @Environment(AppStore.self) private var store
     @Environment(\.scenePhase) private var phase
     var cid: String
@@ -18,8 +19,15 @@ struct CoreFileView: View {
             if let session, !session.revoked, state == .ready || session.editing {
                 VStack(spacing: 0) {
                     status(session)
-                    PreviewRouter(session: session, path: path)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if session.needsWriter && session.message == nil {
+                        Ring().frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        PreviewRouter(session: session, path: path)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+                .task(id: session.needsWriter) {
+                    if session.needsWriter { await prepare(session) }
                 }
             } else if state != .ready {
                 ScrollView { FilesWaiting(cid: cid, name: store.directory.computer(cid)?.name ?? "") }
@@ -31,13 +39,6 @@ struct CoreFileView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(PO.canvas)
-        .safeAreaInset(edge: .bottom) {
-            if let session, !session.revoked {
-                if session.editing {
-                    if session.conflict == nil { FileTools(session: session) }
-                } else if state == .ready { EditWithAI(cid: cid, path: path) }
-            }
-        }
         .task(id: LoadKey(state: state, cid: cid, path: path)) {
             switch state {
             case .ready: await load()
@@ -53,12 +54,15 @@ struct CoreFileView: View {
         }
         .navigationTitle(path.last ?? "")
         .navigationBarTitleDisplayMode(.inline)
-        .navigationBarBackButtonHidden(session?.editing == true)
+        .navigationBarBackButtonHidden(session?.needsDecision == true)
         .toolbar { navigation }
         .confirmationDialog("Save your changes?", isPresented: $confirming) {
             if let session {
-                if session.canSave { Button("Save") { save(session) } }
-                Button("Discard changes", role: .destructive) { session.discard() }
+                if session.canSave { Button("Save") { save(session, leave: true) } }
+                Button("Discard changes", role: .destructive) {
+                    session.discard()
+                    dismiss()
+                }
                 Button("Keep editing", role: .cancel) {}
             }
         }
@@ -72,38 +76,45 @@ struct CoreFileView: View {
 
     @ToolbarContentBuilder private var navigation: some ToolbarContent {
         if let session, !session.revoked {
-            if session.editing {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
-                        if session.dirty || session.uncertain || session.conflict != nil { confirming = true }
-                        else { session.discard() }
-                    }
-                    .disabled(session.busy || session.saving || session.composing)
+            if session.needsDecision {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { confirming = true } label: { Label("Back", systemImage: "chevron.backward") }
+                        .disabled(session.busy || session.saving || session.composing)
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    if session.saving || session.busy { ProgressView() }
-                    else if session.conflict != nil { Button("Compare") { comparing = true } }
-                    else if session.uncertain { Button("Check file") { check(session) } }
-                    else {
-                        Button("Save") { save(session) }.disabled(!session.canSave)
-                            .accessibilityIdentifier("file-save")
+            }
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if session.saving || session.busy {
+                    ProgressView()
+                } else if session.conflict != nil {
+                    Button("Compare") { comparing = true }
+                } else if session.uncertain {
+                    Button("Check file") { check(session) }
+                } else if session.dirty {
+                    Button("Save") { save(session) }.disabled(!session.canSave)
+                        .accessibilityIdentifier("file-save")
+                } else if session.textFocused {
+                    Button { session.hideKeyboard += 1 } label: {
+                        Label("Hide keyboard", systemImage: "keyboard.chevron.compact.down")
                     }
                 }
-            } else {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    if session.busy { ProgressView() }
-                    else if session.canEdit && !session.recoverable {
-                        Button { begin(session) } label: { Label("Edit", systemImage: "pencil") }
-                            .accessibilityIdentifier("file-edit")
-                    }
-                    Menu {
-                        if case .text(let text, _, _) = session.content {
-                            ShareLink(item: text) { Label("Share", systemImage: "square.and.arrow.up") }
+                if session.conflict == nil {
+                    FileTools(session: session) {
+                        if session.textFocused && session.needsDecision {
+                            Button("Hide keyboard", systemImage: "keyboard.chevron.compact.down") { session.hideKeyboard += 1 }
                         }
-                        Button { store.navigator.path.append(.folder(cid, Array(path.dropLast()))) } label: {
-                            Label("Show in Folder", systemImage: "folder")
-                        }.disabled(path.count < 2)
-                    } label: { Image(systemName: "ellipsis") }
+                        if !session.needsDecision {
+                            if let computer = store.directory.computer(cid), computer.chatFile(path) != nil {
+                                Button("Edit with AI", systemImage: "sparkles") { store.editWithAI(on: computer, path: path) }
+                                    .accessibilityIdentifier("file-edit-ai")
+                            }
+                            if case .text(let text, _, _) = session.content {
+                                ShareLink(item: text) { Label("Share", systemImage: "square.and.arrow.up") }
+                            }
+                            Button { store.navigator.path.append(.folder(cid, Array(path.dropLast()))) } label: {
+                                Label("Show in Folder", systemImage: "folder")
+                            }.disabled(path.count < 2)
+                        }
+                    }
                 }
             }
         }
@@ -116,7 +127,7 @@ struct CoreFileView: View {
                     Label("Unsaved draft", systemImage: "doc.badge.clock")
                     Spacer()
                     Button("Discard") { discardDraft = true }
-                    Button("Recover") { begin(session) }.bold()
+                    Button("Recover") { Task { await prepare(session, recoverDraft: true) } }.bold()
                 }.disabled(session.busy)
             }
             if session.conflict != nil {
@@ -128,17 +139,21 @@ struct CoreFileView: View {
                 }
             } else if let reason = session.readOnly {
                 Label(reason, systemImage: "lock")
-            } else if session.editing && session.hasLocks {
-                Label("Some blocks are read-only.", systemImage: "lock")
             }
             if session.draftError {
                 Label("Couldn’t update your local draft.", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
             }
             if let message = session.message {
                 HStack {
-                    Text(message)
-                    Spacer()
-                    Button { session.message = nil } label: { Label("Dismiss", systemImage: "xmark").labelStyle(.iconOnly) }
+                    if session.needsWriter {
+                        Label(message, systemImage: "lock")
+                        Spacer()
+                        Button("Retry") { Task { await prepare(session) } }.disabled(session.busy)
+                    } else {
+                        Text(message)
+                        Spacer()
+                        Button { session.message = nil } label: { Label("Dismiss", systemImage: "xmark").labelStyle(.iconOnly) }
+                    }
                 }
             }
         }
@@ -159,8 +174,10 @@ struct CoreFileView: View {
         }
     }
 
-    private func begin(_ session: FileSession) {
-        Task { await session.start { try await store.fileWriter(cid, path: path, for: session) } }
+    private func prepare(_ session: FileSession, recoverDraft: Bool = false) async {
+        await session.start(recoverDraft: recoverDraft) {
+            try await store.fileWriter(cid, path: path, for: session)
+        }
     }
 
     private func check(_ session: FileSession) {
@@ -170,10 +187,13 @@ struct CoreFileView: View {
         }
     }
 
-    private func save(_ session: FileSession) {
+    private func save(_ session: FileSession, leave: Bool = false) {
         Task {
             await session.save()
             if session.conflict != nil { comparing = true }
+            else if leave, !session.needsDecision, !session.revoked, store.navigator.path.last == .file(cid, path) {
+                dismiss()
+            }
         }
     }
 }

@@ -3,7 +3,7 @@ import CoreGraphics
 import Observation
 
 /// No view owns a network handle. The app supplies a freshly authorized writer
-/// when the user enters edit mode or reconciles an uncertain receipt.
+/// when a permitted file opens or the user checks an uncertain receipt.
 struct FileWriter {
     let base: String
     let submit: @MainActor (String, String) async throws -> FileSaveResult
@@ -38,6 +38,7 @@ final class FileSession {
     var selection = NSRange(location: 0, length: 0)
     @ObservationIgnored var offset = CGPoint.zero
     var composing = false
+    var textFocused = false
     var hideKeyboard = 0
     private var undoFrames = [Frame]()
     private var redoFrames = [Frame]()
@@ -58,7 +59,8 @@ final class FileSession {
     var canSave: Bool { editing && dirty && !busy && !saving && !composing && conflict == nil && !uncertain }
     var canEdit: Bool { content != nil && kind != .preview && readOnly == nil && !revoked }
     var format: String { String(describing: kind) }
-    var hasLocks: Bool { markdown?.spans.contains(where: { $0.mark.locked }) == true }
+    var needsDecision: Bool { dirty || saving || uncertain || conflict != nil }
+    var needsWriter: Bool { canEdit && !editing && !recoverable }
 
     func load(_ read: () async throws -> MobileFilePreview) async throws {
         guard !revoked, !editing, !busy else { return }
@@ -125,15 +127,15 @@ final class FileSession {
         return true
     }
 
-    func start(_ open: () async throws -> FileWriter) async {
-        guard canEdit, !busy, !editing else { return }
+    func start(recoverDraft: Bool = false, _ open: () async throws -> FileWriter) async {
+        guard canEdit, !busy, !editing, !recoverable || recoverDraft else { return }
         busy = true
         defer { busy = false }
         do {
             let next = try await open()
             guard !revoked, !Task.isCancelled else { return }
             let changed = !base.utf8.elementsEqual(next.base.utf8)
-            resetBase(next.base)
+            if changed { resetBase(next.base) }
             guard canEdit else { return }
             writer = next
             editing = true
@@ -155,7 +157,10 @@ final class FileSession {
                 serial = max(serial, draft.serial + 1)
                 flush()
             }
-        } catch { message = Self.errorText(error) }
+        } catch {
+            guard !Task.isCancelled, !revoked else { return }
+            message = Self.errorText(error)
+        }
     }
 
     func change(_ next: String, selection after: NSRange? = nil) {
@@ -256,8 +261,10 @@ final class FileSession {
 
     private func acknowledge(_ saved: String) {
         if source.utf8.elementsEqual(saved.utf8) {
+            // Successful writes advance the same document handle. Keep the caret
+            // and keyboard in place so the next keystroke edits the new revision.
             resetBase(saved)
-            finish()
+            message = nil
         } else {
             base = saved
             fingerprint = FileIdentity.digest(saved)
