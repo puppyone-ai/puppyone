@@ -195,7 +195,7 @@ fn history_restore_respects_the_chat_limit_before_preparing_a_native_session(
     let root = tempfile::tempdir().unwrap();
     launcher.update(cx, |l, cx| l.show_local(root.path().to_path_buf(), cx));
     workbench.update(cx, |w, cx| {
-        for n in 0..8 {
+        for _ in 0..8 {
             w.lab_retained(
                 RetainedItem::Chat {
                     runtime:
@@ -204,7 +204,6 @@ fn history_restore_respects_the_chat_limit_before_preparing_a_native_session(
                         )
                         .to_provider_id(),
                     thread: None,
-                    title: format!("chat {n}"),
                     runtime_id: Some("codex".into()),
                 },
                 cx,
@@ -311,7 +310,7 @@ fn hosted_history_obeys_the_chat_limit_before_allocating_receipts(cx: &mut TestA
         l.open_cloud_project_for_test("project-a");
     });
     let tab = workbench.update(cx, |w, cx| {
-        for n in 0..8 {
+        for _ in 0..8 {
             w.lab_retained(
                 RetainedItem::Chat {
                     runtime:
@@ -320,7 +319,6 @@ fn hosted_history_obeys_the_chat_limit_before_allocating_receipts(cx: &mut TestA
                         )
                         .to_provider_id(),
                     thread: None,
-                    title: format!("chat {n}"),
                     runtime_id: Some("codex".into()),
                 },
                 cx,
@@ -3017,7 +3015,6 @@ fn reopening_a_cloud_computer_cli_card_shows_it_at_once_and_wakes_nothing(cx: &m
     let retained_in = RetainedItem::Chat {
         runtime: Runtime::from_static("codex").to_provider_id(),
         thread: Some("byo-session-e2e".into()),
-        title: "你能操纵电脑吗?".into(),
         runtime_id: Some("codex".into()),
     };
     let opened = workbench.update_in(cx, |w, window, cx| {

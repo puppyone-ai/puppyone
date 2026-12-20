@@ -672,6 +672,19 @@ impl HostClient {
         )
     }
 
+    pub fn rename_session(
+        &self,
+        session_id: String,
+        title: String,
+    ) -> Result<String, SessionPortError> {
+        let id = session_id.clone();
+        let saved = self.with_client(|c| async move { c.rename_session(id, title).await })?;
+        self.shared
+            .sessions
+            .install_title(&session_id, Some(saved.clone()));
+        Ok(saved)
+    }
+
     /// Archives or unarchives a session over Channel 1 v2.
     pub fn archive_session(
         &self,
@@ -1019,7 +1032,7 @@ impl HostClient {
             runtime_id: selected_runtime_id.clone(),
             provider: selected_runtime_id.clone().unwrap_or_default(),
             workspace_root: self.shared.connector.workspace_root().unwrap_or_default(),
-            title: status.title_hint.clone().unwrap_or_default(),
+            title: status.record_title.clone().unwrap_or_default(),
             ..SessionMetadata::default()
         });
         let control = Some(SessionControl {
@@ -1619,7 +1632,11 @@ impl AgentSessionPort for HostClient {
 impl RunSource for HostClient {
     fn get_runs(&self, session_id: &str) -> Result<Vec<DurableRun>, SessionPortError> {
         let sid = session_id.to_owned();
-        self.with_client(|c| async move { c.get_runs(sid).await })
+        let (header, runs) = self.with_client(|c| async move { c.session_runs(sid).await })?;
+        self.shared
+            .sessions
+            .install_title(session_id, header.and_then(|s| s.title));
+        Ok(runs)
     }
 
     fn poll_events(&self, run_id: &str, after_seq: u64) -> Result<Vec<RunEvent>, SessionPortError> {

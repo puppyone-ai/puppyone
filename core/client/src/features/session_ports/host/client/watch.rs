@@ -55,7 +55,7 @@ async fn watch_chat(
                         };
                         let (header, runs) = client.session_runs(session.clone()).await?;
                         let mut ids = std::collections::HashSet::new();
-                        if header.and_then(|s| s.provider_id).as_deref() != Some(&provider)
+                        if header.as_ref().and_then(|s| s.provider_id.as_deref()) != Some(&provider)
                             || runs.iter().any(|r| {
                                 r.id.is_empty()
                                     || !ids.insert(&r.id)
@@ -71,6 +71,9 @@ async fn watch_chat(
                                 return Ok(());
                             };
                             let tab = HostClient { shared };
+                            tab.shared
+                                .sessions
+                                .install_title(&session, header.and_then(|s| s.title));
                             let active: Vec<_> = runs
                                 .iter()
                                 .filter(|r| r.state.is_active())

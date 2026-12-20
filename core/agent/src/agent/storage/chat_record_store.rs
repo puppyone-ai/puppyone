@@ -739,8 +739,10 @@ fn db_create_session(conn: &mut Connection, session: &ChatSessionRecord) -> Resu
         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
         ON CONFLICT(id) DO UPDATE SET
             provider_session_id = COALESCE(excluded.provider_session_id, sessions.provider_session_id),
-            title = CASE WHEN excluded.title <> '' THEN excluded.title ELSE sessions.title END,
-            title_source = excluded.title_source,
+            title = CASE WHEN sessions.title_source = 'custom' OR excluded.title = ''
+                         THEN sessions.title ELSE excluded.title END,
+            title_source = CASE WHEN sessions.title_source = 'custom' OR excluded.title = ''
+                                THEN sessions.title_source ELSE excluded.title_source END,
             model = COALESCE(excluded.model, sessions.model),
             selection = excluded.selection,
             sandboxed = MAX(sessions.sandboxed, excluded.sandboxed),
@@ -792,16 +794,13 @@ fn apply_session_patch_in_tx(
             params![provider_session_id, session_id],
         )?;
     }
-    if let Some(title) = &patch.title {
+    // A queued metadata/event flush may predate a manual rename. Commit
+    // provenance and text together, even when another Host owns the turn.
+    if let Some(title) = patch.title.as_deref().filter(|t| !t.trim().is_empty()) {
         tx.execute(
-            "UPDATE sessions SET title = ?1 WHERE id = ?2",
-            params![title, session_id],
-        )?;
-    }
-    if let Some(title_source) = &patch.title_source {
-        tx.execute(
-            "UPDATE sessions SET title_source = ?1 WHERE id = ?2",
-            params![title_source, session_id],
+            "UPDATE sessions SET title = ?1, title_source = COALESCE(?2, title_source)
+             WHERE id = ?3 AND (title_source <> 'custom' OR ?2 = 'custom')",
+            params![title, patch.title_source, session_id],
         )?;
     }
     if let Some(model) = &patch.model {

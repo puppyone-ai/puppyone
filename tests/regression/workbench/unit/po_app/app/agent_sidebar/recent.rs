@@ -12,7 +12,6 @@ fn directory_counts_threads_in_their_own_project_and_excludes_terminals_and_draf
         pane.saved = Some(RetainedItem::Chat {
             runtime: Default::default(),
             thread: Some(id.into()),
-            title: id.into(),
             runtime_id: None,
         });
         pane

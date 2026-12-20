@@ -73,6 +73,11 @@ impl Sessions {
     }
 
     pub(in crate::app) fn directory_issue(&self, machine: &Machine) -> Option<&str> {
+        if let Some((target, message)) = &self.rename_issue
+            && target == machine
+        {
+            return Some(message);
+        }
         if machine.is_local() {
             return self.directory.issue.as_deref();
         }
@@ -164,6 +169,7 @@ impl Sessions {
         let Ok((hosts, name, _)) = AgentBenchLauncher::remote_host(device, folder, cx) else {
             return;
         };
+        self.import_titles(&Machine::remote(device), cx);
         let machine = Machine::remote(device);
         let port = HostClient::remote_ssh(hosts.clone(), folder.to_owned(), name);
         let (wake, rx) = async_channel::bounded(1);

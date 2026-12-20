@@ -1152,6 +1152,81 @@ fn the_recorded_title_follows_the_live_title_and_survives_a_restart() {
     });
 }
 
+#[test]
+fn chat_title_custom_survives_late_provider_events_replayed_rows_and_stale_flushes() {
+    use crate::agent::application::ports::ChatSessionPatch;
+    run(async {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Rc::new(ChatRecordStore::open(dir.path().join("chats.sqlite")));
+        let host = create_service_harness(HarnessOptions {
+            chat_records: Some(store.clone()),
+            answer_turns: true,
+            ..Default::default()
+        });
+        let (owner, _) = create_sender(61);
+        let created = host
+            .service
+            .create_session(&owner, &json!({"runtimeId":"codex"}), "/workspace")
+            .await
+            .unwrap();
+        let id = created["session"]["id"].as_str().unwrap().to_owned();
+        host.service
+            .start_turn(
+                &owner,
+                &json!({"sessionId":id, "prompt":"Original prompt"}),
+                None,
+            )
+            .await
+            .unwrap();
+        settle().await;
+        let rename = json!({"sessionId":id, "title":"My chat"});
+        assert!(
+            host.service
+                .rename_session(&owner, &rename, "/another")
+                .await
+                .is_err()
+        );
+        host.service
+            .rename_session(&owner, &rename, "/workspace")
+            .await
+            .unwrap();
+        let mut stale = store.get_session(id.clone(), None).await.unwrap().unwrap();
+        assert_eq!(stale.title, "My chat");
+        stale.title = "Queued summary".into();
+        stale.title_source = "auto".into();
+        store.create_session(stale).await.unwrap();
+        store
+            .update_session(
+                id.clone(),
+                ChatSessionPatch {
+                    title: Some("Stale".into()),
+                    title_source: Some("provisional".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        host.adapter(0).emit(json!({"type":"session.updated", "providerSessionId":"thread-1", "payload":{"title":"Late title"}}));
+        settle().await;
+        let snapshot = host
+            .service
+            .open_session(
+                &owner,
+                &json!({"sessionId":id,"runtimeId":"codex"}),
+                "/workspace",
+            )
+            .await
+            .unwrap();
+        assert_eq!(snapshot["snapshot"]["session"]["title"], "My chat");
+        let record = store.get_session(id, None).await.unwrap().unwrap();
+        assert_eq!(
+            (record.title.as_str(), record.title_source.as_str()),
+            ("My chat", "custom")
+        );
+        host.service.close_all().await.unwrap();
+    });
+}
+
 /// A tab that never gets a prompt leaves nothing in `chats.sqlite`.
 #[test]
 fn a_tab_that_never_gets_a_prompt_writes_no_row() {

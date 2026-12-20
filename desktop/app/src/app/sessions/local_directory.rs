@@ -194,7 +194,9 @@ impl Sessions {
             let Some((provider, title, updated)) = entry.record else {
                 continue;
             };
-            let title = library::chat_record_title(&title, &provider);
+            // The Host already chose the title. A saved name that resembles
+            // a provider default is still the name of this record.
+            let title = crate::agent::contract::display_state::sanitize_session_title(&title);
             if let Some(id) = existing.get(&entry.key) {
                 if let Some(session) = self.library.session_mut(id)
                     && let Some(title) = title
@@ -208,11 +210,10 @@ impl Sessions {
             let root = PathBuf::from(root);
             let mut session = Session::draft((root != home).then_some(root));
             session.updated_at_ms = crate::clock::date_parse(&updated);
-            session.title = title.clone();
+            session.title = title;
             session.saved = Some(RetainedItem::Chat {
                 runtime: Default::default(),
                 thread: Some(thread),
-                title,
                 runtime_id: Some(provider),
             });
             self.library

@@ -14,7 +14,7 @@ use crate::agent::contract::session_port::{
 pub struct UnifiedSessionState {
     pub capabilities: MachineCapabilities,
     pub session_id: Option<String>,
-    pub title_hint: Option<String>,
+    pub record_title: Option<String>,
     pub selected_provider_id: Option<String>,
     pub runtime_label_override: Option<String>,
     pub runtime_icon_override: Option<String>,

@@ -8,7 +8,6 @@ fn session(title: &str) -> Session {
     c.saved = Some(RetainedItem::Chat {
         runtime: Runtime::from_static("codex").to_provider_id(),
         thread: Some(format!("thread-{title}")),
-        title: title.into(),
         runtime_id: Some("codex".into()),
     });
     c
@@ -25,6 +24,38 @@ fn titles(library: &Library, place: &Place) -> Vec<String> {
         .filter(|c| c.place() == *place)
         .filter_map(|c| c.title().map(str::to_owned))
         .collect()
+}
+
+#[test]
+fn chat_title_upgrades_an_old_manual_label_without_serializing_a_second_title() {
+    let mut original = Library::default();
+    let mut row = card("Host summary");
+    row.name = Some("My name".into());
+    original.insert_first(row);
+    let mut old = to_saved(&original).unwrap();
+    old["cards"][0]["chats"][0]["saved"]["Chat"]["title"] = "Stale prompt".into();
+    let mut library = read_library(old).unwrap();
+    let chat = library.cards[0].sessions[0].clone();
+    assert_eq!(chat.title, "My name");
+    assert!(chat.import_name);
+    assert!(library.cards[0].name.is_none());
+    assert!(!library.cards[0].sessions[0].set_record_title("Old summary"));
+    // Offline before the acknowledgement. Retry the same write on restart.
+    let pending = to_saved(&library).unwrap();
+    assert!(
+        pending["cards"][0]["chats"][0]["saved"]["Chat"]
+            .get("title")
+            .is_none()
+    );
+    let mut restored = read_library(pending).unwrap();
+    assert!(restored.accept_chat_title(&chat, "My name".into()));
+    let saved = to_saved(&restored).unwrap();
+    assert_eq!(saved.to_string().matches("My name").count(), 1);
+    assert!(!saved.to_string().contains("import_name"));
+    assert_eq!(
+        read_library(saved).unwrap().cards[0].title(),
+        Some("My name")
+    );
 }
 
 #[test]
