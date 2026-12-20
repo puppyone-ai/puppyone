@@ -94,7 +94,7 @@ final class ChatModel: Identifiable {
             state: st,
             agent: AgentKind(rawValue: a) ?? .puppy,
             owner: owner,
-            lastTurn: turns.last,
+            lastTurn: Self.activityTurn(in: turns, state: st),
             computerName: computerName
         )
     }
@@ -158,9 +158,11 @@ final class ChatModel: Identifiable {
     }
 
     /// Later queued messages cannot own a pending approval or live tools.
-    var activityTurn: Turn? {
-        if st == .approval { return turns.last(where: { $0.ask != nil }) }
-        if st == .working {
+    var activityTurn: Turn? { Self.activityTurn(in: turns, state: st) }
+
+    private static func activityTurn(in turns: [Turn], state: ChatState) -> Turn? {
+        if state == .approval { return turns.last(where: { $0.ask != nil }) }
+        if state == .working {
             return turns.last(where: { $0.live != nil && !$0.queued }) ?? turns.last(where: { !$0.queued })
         }
         return turns.last
@@ -193,6 +195,7 @@ final class ChatModel: Identifiable {
         case .approval:
             if let cmd = t?.ask?.cmd { return String(localized: "Wants to run \(cmd)") }
         case .queued:
+            if t?.status == "queued" { return String(localized: "Waiting") }
             return String(localized: "Waiting for \(computerName ?? "the computer")")
         default: break
         }

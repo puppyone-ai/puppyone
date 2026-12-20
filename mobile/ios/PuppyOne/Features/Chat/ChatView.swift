@@ -156,7 +156,7 @@ struct ChatView: View {
                 Button("Delete Chat", role: .destructive) { store.deleteChat(id) }
             } message: { Text("The chat goes away on every device. Files the Agent changed stay as they are.") }
             .onAppear {
-                if ch.st == .working || ch.st == .approval { filling = ch.turns.last?.id }
+                if ch.st == .working || ch.st == .approval { filling = ch.activityTurn?.id }
                 store.openChat(id)
                 if store.shouldAutoFocusEmptyChat(ch) { typing = true }
             }

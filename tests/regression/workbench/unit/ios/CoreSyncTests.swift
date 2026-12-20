@@ -152,6 +152,13 @@ final class CoreSyncTests: XCTestCase {
         XCTAssertNil(queued.last?.ask)
         XCTAssertEqual(queued.last?.queued, true)
         XCTAssertNil(queued.last?.live)
+        let model = ChatModel(id: "c", c: "pc", a: "codex", t: "Test", tm: "", st: .approval, turns: queued)
+        XCTAssertTrue(model.previewText.contains("git push"))
+        XCTAssertEqual(model.activityDigest.approvalCmd, "git push")
+        model.st = .queued
+        model.recomputePreview(computerName: "Host")
+        XCTAssertEqual(model.previewText, String(localized: "Waiting"))
+        XCTAssertNil(model.activityDigest.approvalCmd)
 
         let cleared = cache.merge(turns: [t0], pendingPrompt: nil, approval: nil)
         XCTAssertNil(cleared.last?.ask)
