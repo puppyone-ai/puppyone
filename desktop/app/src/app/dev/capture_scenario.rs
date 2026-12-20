@@ -284,7 +284,7 @@ fn parse(text: &str) -> VecDeque<Step> {
                     let (package, view) = arg.trim().split_once('/')?;
                     Step::SidebarTemplate(package.to_owned(), view.to_owned())
                 }
-                // `sidebar-layout:<default|computer_rail|computer_grid|machine_sections|two_line>`.
+                // `sidebar-layout:<default|arc|computer_rail|computer_grid|machine_sections|two_line>`.
                 "sidebar-layout" => Step::SidebarLayout(
                     serde_json::from_value(serde_json::Value::String(arg.trim().to_owned()))
                         .ok()?,
