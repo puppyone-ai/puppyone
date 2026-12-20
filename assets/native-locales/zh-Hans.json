@@ -853,6 +853,8 @@
   "native.plan.proStorage": "{storage} 存储空间",
   "native.plan.quoting": "正在获取价格…",
   "native.plan.reopenPayment": "重新打开付款页",
+  "native.plan.resumeFailed": "未能确认恢复续费，请检查当前方案后重试。",
+  "native.plan.resumeRenewal": "恢复续费",
   "native.plan.singleSeat": "限 1 人",
   "native.plan.stopFailed": "未能确认停止续费，请检查当前方案后重试。",
   "native.plan.stopRenewal": "停止续费",

@@ -853,6 +853,8 @@
   "native.plan.proStorage": "저장 공간 {storage}",
   "native.plan.quoting": "가격을 가져오는 중…",
   "native.plan.reopenPayment": "결제 페이지 다시 열기",
+  "native.plan.resumeFailed": "자동 갱신을 다시 시작할 수 없습니다. 요금제를 확인하고 다시 시도하세요.",
+  "native.plan.resumeRenewal": "자동 갱신 재개",
   "native.plan.singleSeat": "1인용",
   "native.plan.stopFailed": "해지를 확인할 수 없습니다. 요금제를 확인하고 다시 시도하세요.",
   "native.plan.stopRenewal": "자동 갱신 중지",

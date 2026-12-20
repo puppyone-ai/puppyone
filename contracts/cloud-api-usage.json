@@ -173,7 +173,7 @@
       "method": "POST",
       "path": "/api/v1/billing/organizations/{param}/portal",
       "sources": [
-        "core/workspace/src/workspace/cloud/billing.rs:788"
+        "core/workspace/src/workspace/cloud/billing.rs:801"
       ]
     },
     {
@@ -194,7 +194,8 @@
       "method": "POST",
       "path": "/api/v1/billing/organizations/{param}/subscription/cancel",
       "sources": [
-        "core/workspace/src/workspace/cloud/billing.rs:775"
+        "core/workspace/src/workspace/cloud/billing.rs:775",
+        "core/workspace/src/workspace/cloud/billing.rs:788"
       ]
     },
     {

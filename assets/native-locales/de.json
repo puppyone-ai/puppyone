@@ -853,6 +853,8 @@
   "native.plan.proStorage": "{storage} Speicher",
   "native.plan.quoting": "Preis wird abgerufen…",
   "native.plan.reopenPayment": "Zahlungsseite erneut öffnen",
+  "native.plan.resumeFailed": "Verlängerung konnte nicht wieder aktiviert werden. Prüfe deinen Tarif und versuche es erneut.",
+  "native.plan.resumeRenewal": "Verlängerung fortsetzen",
   "native.plan.singleSeat": "1 Person",
   "native.plan.stopFailed": "Kündigung nicht bestätigt. Prüfe deinen Tarif und versuche es erneut.",
   "native.plan.stopRenewal": "Verlängerung stoppen",

@@ -59,6 +59,7 @@ struct Controller {
     portal_opened: bool,
     confirming_stop: bool,
     stop_requested: bool,
+    resume_requested: bool,
     confirming_legacy: Option<&'static str>,
 }
 /// Where a change is confirmed: in the row of the plan it moves to, in the
@@ -323,6 +324,14 @@ impl SettingsWorkspaceSurface {
                 {
                     s.plan_page.controller.confirming_stop = false;
                     s.plan_page.controller.stop_requested = false;
+                }
+                if s.plan_page
+                    .snapshot
+                    .summary
+                    .as_ref()
+                    .is_some_and(|summary| !summary.cancel_at_period_end || !summary.held())
+                {
+                    s.plan_page.controller.resume_requested = false;
                 }
                 s.seed_seats();
                 if s.space_prompt_open()
@@ -849,6 +858,65 @@ impl SettingsWorkspaceSurface {
                     s.load_plan(true, cx);
                 } else {
                     s.plan_page.controller.error = Some("native.plan.stopFailed");
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+    /// Resume renewal on an ending paid subscription without leaving the app.
+    /// Delinquent, disputed, or paused-sales spaces fail closed.
+    fn resume_renewal(&mut self, cx: &mut Context<Self>) {
+        let (Some(client), Some((namespace, org))) = (
+            crate::features::cloud::billing_client(cx),
+            self.plan_page.context.clone(),
+        ) else {
+            return;
+        };
+        let page = &mut self.plan_page;
+        let controller = &mut page.controller;
+        let view = pricing::resolve_catalog(page.snapshot.catalog.as_ref());
+        let sellable = !page.snapshot.catalog_unavailable
+            && !page.snapshot.error
+            && view.authoritative
+            && view.plans.iter().any(|p| p.purchasable)
+            && !controller.disabled;
+        let resumable = page.snapshot.summary.as_ref().is_some_and(|s| {
+            s.held()
+                && s.cancel_at_period_end
+                && !matches!(s.status.as_str(), "past_due" | "disputed")
+        });
+        if controller.acting
+            || controller.polling.is_some()
+            || controller.resume_requested
+            || page.snapshot.error
+            || page.snapshot.loading
+            || page.snapshot.can_manage_billing != Some(true)
+            || !sellable
+            || !resumable
+        {
+            return;
+        }
+        controller.acting = true;
+        controller.error = None;
+        let intent = format!("resume-renewal:{org}");
+        let key = controller.keys.key(&intent, "resume-renewal");
+        let scope_epoch = page.scope_epoch;
+        let task = cx.background_spawn(async move { client.resume_renewal(&org, key) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |s, cx| {
+                if !s.plan_scope_current(scope_epoch, &namespace, cx) {
+                    return;
+                }
+                s.plan_page.controller.acting = false;
+                if result.is_ok() {
+                    s.plan_page.controller.keys.forget(&intent);
+                    s.plan_page.controller.resume_requested = true;
+                    s.load_plan(true, cx);
+                } else {
+                    s.plan_page.controller.error = Some("native.plan.resumeFailed");
                 }
                 cx.notify();
             })

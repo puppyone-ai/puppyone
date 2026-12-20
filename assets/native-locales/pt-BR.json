@@ -853,6 +853,8 @@
   "native.plan.proStorage": "{storage} de armazenamento",
   "native.plan.quoting": "Obtendo o preço…",
   "native.plan.reopenPayment": "Reabrir página de pagamento",
+  "native.plan.resumeFailed": "Não foi possível retomar a renovação. Confira seu plano e tente novamente.",
+  "native.plan.resumeRenewal": "Retomar renovação",
   "native.plan.singleSeat": "1 pessoa",
   "native.plan.stopFailed": "Não foi possível confirmar o cancelamento. Confira seu plano e tente novamente.",
   "native.plan.stopRenewal": "Parar renovação",

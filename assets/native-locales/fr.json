@@ -853,6 +853,8 @@
   "native.plan.proStorage": "{storage} de stockage",
   "native.plan.quoting": "Obtention du prix…",
   "native.plan.reopenPayment": "Rouvrir la page de paiement",
+  "native.plan.resumeFailed": "Impossible de reprendre le renouvellement. Vérifiez votre forfait et réessayez.",
+  "native.plan.resumeRenewal": "Reprendre le renouvellement",
   "native.plan.singleSeat": "1 personne",
   "native.plan.stopFailed": "Résiliation non confirmée. Vérifiez votre forfait et réessayez.",
   "native.plan.stopRenewal": "Arrêter le renouvellement",
