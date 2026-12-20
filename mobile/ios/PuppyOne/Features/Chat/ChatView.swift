@@ -37,7 +37,7 @@ struct ChatView: View {
         if let ch = store.directory.chat(id), let c = store.directory.computer(ch.c) {
             @Bindable var ch = ch
             let expanded = store.navigator.islandExpanded && c.isCloud
-            let asks = ch.st == .approval && ch.turns.last?.ask != nil && store.canDecide(ch.id)
+            let asks = ch.st == .approval && ch.activityTurn?.ask != nil && store.canDecide(ch.id)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if ch.turns.isEmpty, let error = ch.error {
@@ -163,13 +163,13 @@ struct ChatView: View {
     }
 
     private func turnView(_ ch: ChatModel, _ c: Computer, _ ti: Int, _ turn: Turn, last: Bool) -> some View {
-        let live = last && ch.st == .working
+        let live = ch.st == .working && !turn.queued && (turn.live != nil || last && ch.activityTurn?.id == turn.id)
         return TurnView(
             turn: turn,
             index: ti,
             live: live,
             last: last,
-            waiting: last && ch.st == .approval && turn.ask != nil,
+            waiting: ch.st == .approval && turn.ask != nil,
             reaching: live ? ch.reaching ?? ((c.status == .asleep || c.status == .waking) ? .waking : nil) : nil,
             agent: ch.agent,
             computerId: c.id,

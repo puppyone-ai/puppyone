@@ -54,7 +54,7 @@ final class CoreSyncTests: XCTestCase {
 
     // MARK: - TurnCache
 
-    private func makeTurnInfo(id: String, prompt: String, answer: String, running: Bool = false) -> TurnInfo {
+    private func makeTurnInfo(id: String, prompt: String, answer: String, running: Bool = false, queued: Bool = false) -> TurnInfo {
         TurnInfo(
             id: id,
             prompt: prompt,
@@ -63,7 +63,7 @@ final class CoreSyncTests: XCTestCase {
             answer: answer,
             answerBlocks: [],
             running: running,
-            status: running ? "running" : "completed",
+            status: queued ? "queued" : (running ? "running" : "completed"),
             startedAtMs: 1_700_000_000_000,
             durationMs: running ? nil : 1_200
         )
@@ -144,6 +144,14 @@ final class CoreSyncTests: XCTestCase {
 
         let withApproval = cache.merge(turns: [t0], pendingPrompt: nil, approval: approval)
         XCTAssertEqual(withApproval.last?.ask?.cmd, "git push")
+
+        let waiting = makeTurnInfo(id: "t1", prompt: "Next", answer: "", queued: true)
+        let queued = cache.merge(turns: [t0, waiting], pendingPrompt: "Next", approval: approval)
+        XCTAssertEqual(queued.count, 2)
+        XCTAssertEqual(queued.first?.ask?.cmd, "git push")
+        XCTAssertNil(queued.last?.ask)
+        XCTAssertEqual(queued.last?.queued, true)
+        XCTAssertNil(queued.last?.live)
 
         let cleared = cache.merge(turns: [t0], pendingPrompt: nil, approval: nil)
         XCTAssertNil(cleared.last?.ask)
