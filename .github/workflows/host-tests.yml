@@ -2,6 +2,10 @@ name: Linux Host verification
 
 on:
   workflow_call:
+    inputs:
+      snapshot:
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -26,6 +30,8 @@ jobs:
             runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.snapshot || github.sha }}
       - name: Use the container home for the shared Cargo download cache
         run: echo "CARGO_HOME=$HOME/.cargo" >> "$GITHUB_ENV"
       - uses: ./.github/actions/rust-cache

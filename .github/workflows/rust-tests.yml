@@ -18,6 +18,9 @@ on:
 permissions:
   contents: read
 
+env:
+  NSIS_PARITY: ${{ vars.DESKTOP_NSIS_PARITY }}
+
 concurrency:
   group: rust-tests-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -32,12 +35,43 @@ jobs:
     timeout-minutes: 20
     outputs:
       plan: ${{ steps.plan.outputs.plan }}
+      snapshot: ${{ steps.pin.outputs.sha }}
+      tree: ${{ steps.tree.outputs.tree }}
       prior_run: ${{ steps.prior.outputs.run }}
       prior_commit: ${{ steps.prior.outputs.commit }}
     steps:
+      - name: Freeze qubits once, not the default branch at schedule time
+        if: github.event_name == 'schedule' && github.run_attempt == 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/qubits" --jq '.object.sha' > "$RUNNER_TEMP/nightly.sha"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: github.event_name == 'schedule' && github.run_attempt == 1
+        with:
+          name: nightly-pin
+          path: ${{ runner.temp }}/nightly.sha
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: github.event_name == 'schedule' && github.run_attempt != 1
+        with:
+          name: nightly-pin
+          path: ${{ runner.temp }}
+      - id: pin
+        run: |
+          sha="$GITHUB_SHA"
+          if [[ $GITHUB_EVENT_NAME == schedule ]]; then sha=$(<"$RUNNER_TEMP/nightly.sha"); fi
+          [[ $sha =~ ^[a-f0-9]{40}$ ]]
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
+          ref: ${{ steps.pin.outputs.sha }}
+          persist-credentials: false
+      - id: tree
+        run: |
+          test "$(git rev-parse HEAD)" = "${{ steps.pin.outputs.sha }}"
+          echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
       - name: Validate candidate evidence for the exact promotion tree
         id: prior
         if: >-
@@ -94,10 +128,19 @@ jobs:
           node scripts/check-macos-release-config.mjs
           node --test tests/regression/release/node/*.test.mjs
 
+  diagnostics:
+    needs: fast-gate
+    if: fromJSON(needs.fast-gate.outputs.plan).diagnostics
+    uses: ./.github/workflows/rust-editor-gates.yml
+    with:
+      snapshot: ${{ needs.fast-gate.outputs.snapshot }}
+
   host:
     needs: fast-gate
     if: fromJSON(needs.fast-gate.outputs.plan).host
     uses: ./.github/workflows/host-tests.yml
+    with:
+      snapshot: ${{ needs.fast-gate.outputs.snapshot }}
 
   mobile:
     needs: fast-gate
@@ -105,17 +148,21 @@ jobs:
     uses: ./.github/workflows/mobile-tests.yml
     with:
       selected_plan: ${{ needs.fast-gate.outputs.plan }}
+      snapshot: ${{ needs.fast-gate.outputs.snapshot }}
 
   cross-platform:
     needs: fast-gate
     if: fromJSON(needs.fast-gate.outputs.plan).cross
     uses: ./.github/workflows/rust-cross-platform.yml
     with:
+      snapshot: ${{ needs.fast-gate.outputs.snapshot }}
       quick: ${{ fromJSON(needs.fast-gate.outputs.plan).quick }}
+      quick_scope: ${{ fromJSON(needs.fast-gate.outputs.plan).quick_scope }}
       pr_packages: ${{ toJSON(fromJSON(needs.fast-gate.outputs.plan).pr_packages) }}
       windows: ${{ fromJSON(needs.fast-gate.outputs.plan).windows }}
       linux: ${{ fromJSON(needs.fast-gate.outputs.plan).linux }}
       packages: ${{ fromJSON(needs.fast-gate.outputs.plan).packages }}
+      installer: ${{ fromJSON(needs.fast-gate.outputs.plan).installer }}
       linux_packages: ${{ fromJSON(needs.fast-gate.outputs.plan).linux_packages }}
 
   macos:
@@ -130,8 +177,11 @@ jobs:
         section: ${{ fromJSON(needs.fast-gate.outputs.plan).sections }}
     env:
       CARGO_INCREMENTAL: "0"
+      NIGHTLY_SHA: ${{ needs.fast-gate.outputs.snapshot }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ needs.fast-gate.outputs.snapshot }}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22.22.3
@@ -156,6 +206,7 @@ jobs:
       - name: Run impacted PR tests
         if: matrix.section == 'quick'
         env:
+          QUICK_SCOPE: ${{ fromJSON(needs.fast-gate.outputs.plan).quick_scope }}
           PR_PACKAGES: ${{ toJSON(fromJSON(needs.fast-gate.outputs.plan).pr_packages) }}
         run: python3 -B tools/ci_quick.py
       - name: Check macOS compilation without capture and with test features
@@ -205,9 +256,12 @@ jobs:
 
   receipt:
     name: Assemble desktop verification receipt
-    needs: [fast-gate, macos, cross-platform]
+    needs: [fast-gate, macos, cross-platform, mobile, host, diagnostics]
     if: >-
       always() && needs.fast-gate.result == 'success' &&
+      needs.host.result == (fromJSON(needs.fast-gate.outputs.plan).host && 'success' || 'skipped') &&
+      needs.mobile.result == (fromJSON(needs.fast-gate.outputs.plan).mobile && 'success' || 'skipped') &&
+      needs.diagnostics.result == (fromJSON(needs.fast-gate.outputs.plan).diagnostics && 'success' || 'skipped') &&
       fromJSON(needs.fast-gate.outputs.plan).receipt &&
       ((fromJSON(needs.fast-gate.outputs.plan).mac && needs.macos.result == 'success') ||
        (fromJSON(needs.fast-gate.outputs.plan).reuse == 'full' && needs.macos.result == 'skipped')) &&
@@ -215,8 +269,12 @@ jobs:
        (!fromJSON(needs.fast-gate.outputs.plan).cross && needs.cross-platform.result == 'skipped'))
     runs-on: ubuntu-24.04
     timeout-minutes: 12
+    env:
+      NIGHTLY_SHA: ${{ needs.fast-gate.outputs.snapshot }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ needs.fast-gate.outputs.snapshot }}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           pattern: rust-section-*
@@ -224,11 +282,12 @@ jobs:
           path: artifacts
       - name: Validate every section against a fresh checkout and the macOS dependency snapshot
         env:
-          FULL: ${{ fromJSON(needs.fast-gate.outputs.plan).full }}
+          FULL: ${{ fromJSON(needs.fast-gate.outputs.plan).full || github.event_name == 'schedule' }}
           PRIOR_MODE: ${{ fromJSON(needs.fast-gate.outputs.plan).reuse }}
           PRIOR_RUN: ${{ needs.fast-gate.outputs.prior_run }}
           PRIOR_COMMIT: ${{ needs.fast-gate.outputs.prior_commit }}
           RELEASE_BASE: ${{ fromJSON(needs.fast-gate.outputs.plan).release_base }}
+          RELEASE_PLAN: ${{ needs.fast-gate.outputs.plan }}
         run: |
           python3 -B tools/fetch-pdfium.py --target mac-arm64
           if [[ "$FULL" == true ]]; then
@@ -239,7 +298,7 @@ jobs:
       - name: Retain native verification evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: rust-macos-acceptance
+          name: ${{ github.event_name == 'schedule' && 'nightly-verification' || 'rust-macos-acceptance' }}
           path: artifacts/
           if-no-files-found: error
           retention-days: 14
@@ -259,6 +318,8 @@ jobs:
       CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ needs.fast-gate.outputs.snapshot }}
       - name: Check quarantine registry
         id: quarantine
         run: |
@@ -300,12 +361,41 @@ jobs:
 
   build:
     name: Build
-    needs: [fast-gate, macos, cross-platform, mobile, host, receipt]
+    needs: [fast-gate, macos, cross-platform, mobile, host, diagnostics, receipt]
     if: always()
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ needs.fast-gate.outputs.snapshot || github.sha }}
       - name: Require every selected job and reject unexpected skips
         env:
           JOB_RESULTS: ${{ toJSON(needs) }}
         run: python3 -B tools/ci_plan.py --gate
+
+  audit:
+    name: Frozen qubits morning report
+    if: always() && github.event_name == 'schedule'
+    needs: [fast-gate, macos, cross-platform, mobile, host, diagnostics, receipt, flaky-quarantine, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      # Report using the trusted scheduler, never scripts from the artifact.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Report failures, skipped gates, attempts and wall-clock times
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JOB_RESULTS: ${{ toJSON(needs) }}
+        run: python3 -B tools/ci_audit.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: qubits-audit-${{ github.run_attempt }}
+          path: artifacts/audit/
+          retention-days: 30
+          if-no-files-found: error
