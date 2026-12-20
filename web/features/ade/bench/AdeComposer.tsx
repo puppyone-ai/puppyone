@@ -6,7 +6,7 @@ import { AdeSpinner } from '../loading/AdeLoadingMark';
 import type { ImageAttachmentMime, SessionVisibility } from '@/features/agent/runtime/types';
 import type { StagedImageAttachment } from '../types';
 import { useAdeI18n, adeT } from '../i18n';
-import type { CliAgentId } from '../byo/api';
+import type { CliProviderId } from '../byo/api';
 import { listProjectAgentConfigs, type ProjectAgentConfig } from './hostedAgents';
 import { ByoStatusStrip, ComposerSessionMenu } from './AdeAgentPicker';
 import { deleteMention, extractFileMentions, insertMention, removeMention } from './fileMentions';
@@ -239,7 +239,7 @@ export interface AdeComposerProps {
   focusKey?: string | null;
   selectedAgentId?: string | null;
   providerKind?: 'hosted' | 'byo';
-  selectedPersonalAgentId?: CliAgentId | null;
+  selectedPersonalAgentId?: CliProviderId | null;
   selectedModel?: string | null;
   reasoningEffort?: string | null;
   /** The cloud computer's name, for the CLI status strip. */
@@ -248,7 +248,7 @@ export interface AdeComposerProps {
   byoQueued?: boolean;
   onDismissByoQueued?: () => void;
   onSelectHostedAgent?: (agentId: string | null) => void;
-  onSelectByoAgent?: (agentId: CliAgentId) => void;
+  onSelectByoAgent?: (agentId: CliProviderId) => void;
   onSelectModel?: (model: string | null) => void;
   onSelectReasoningEffort?: (effort: string) => void;
   onNoticeChange?: (notice: string | null) => void;
@@ -324,7 +324,7 @@ function ComposerToolbarRow({
   hostedAgents: readonly ProjectAgentConfig[];
   providerKind: 'hosted' | 'byo';
   selectedAgentId: string | null;
-  selectedPersonalAgentId: CliAgentId | null;
+  selectedPersonalAgentId: CliProviderId | null;
   selectedModel: string | null;
   reasoningEffort: string | null;
   isRunning: boolean;
@@ -336,7 +336,7 @@ function ComposerToolbarRow({
   onToggleMenu: () => void;
   onCloseMenu: () => void;
   onSelectHosted: (agentId: string | null) => void;
-  onSelectByo: (cli: CliAgentId) => void;
+  onSelectByo: (cli: CliProviderId) => void;
   onSelectModel: (model: string | null) => void;
   onSelectReasoningEffort: (effort: string) => void;
   onSubmit: () => void;

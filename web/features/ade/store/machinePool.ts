@@ -47,7 +47,7 @@ import {
 } from './machinePoolHelpers';
 import { createWorkbenchReader, fetchProjectSessionBundle, projectPresence, type PresencePayload, runSseObservationLoop, runWorkbenchWakeFlow, workspaceFromPayload } from './machinePoolNetwork';
 import { controlFeedback, decisionKey, LiveApprovalQueue, questionKey, readSessionRuns, sendRunControl } from './machinePoolRun';
-import { parseCliAgentId, vmIsRunning, type CliAgentId } from '../byo/api';
+import { parseCliAgentId, vmIsRunning, type CliProviderId } from '../byo/api';
 import { startFailure } from '../byo/byoTurn';
 import { AgentAdmission, recoverReceipt } from './agentAdmission';
 
@@ -264,7 +264,7 @@ export class AdeMachinePool {
   setSessionProvider(
     localSessionId: string,
     providerKind: 'hosted' | 'byo',
-    personalAgentId: CliAgentId | null = null,
+    personalAgentId: CliProviderId | null = null,
   ) {
     const tr = this.getTranscript(localSessionId);
     if (tr.sessionId || tr.submitting || tr.binding) return;

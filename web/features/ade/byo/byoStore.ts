@@ -6,7 +6,7 @@
  * web ADE reflects Host capability status and refreshes on demand.
  */
 import { createContext, useContext, useEffect, useSyncExternalStore } from 'react';
-import { cloudCliCatalog, discoverAgents, type CliAgentId, type DiscoveredCli } from './api';
+import { cloudCliCatalog, discoverAgents, type CliProviderId, type DiscoveredCli } from './api';
 import { EMPTY_BYO_PROJECT, type ByoProjectState } from './readiness';
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -47,7 +47,7 @@ export class ByoStore {
           discoverAgents(projectId, opts.wake, opts.force), cloudCliCatalog(projectId),
         ]);
         const catalog = listed ? allowed.filter(id => found.some(cli => cli.id === id)) : allowed;
-        const clis: Partial<Record<CliAgentId, DiscoveredCli>> = {};
+        const clis: Partial<Record<CliProviderId, DiscoveredCli>> = {};
         for (const cli of found) if (catalog.includes(cli.id)) clis[cli.id] = cli;
         this.patch(projectId, { catalog, clis, hostedModels, discovered: true });
       } catch (error) {

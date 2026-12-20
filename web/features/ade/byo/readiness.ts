@@ -4,7 +4,7 @@
  * installing and probing are our work and collapse into `preparing`;
  * signing in is the only step the person takes.
  */
-import { cliIsSignedIn, type CliAgentId, type DiscoveredCli } from './api';
+import { cliIsSignedIn, type CliProviderId, type DiscoveredCli } from './api';
 
 export type CliReadiness =
   | { kind: 'ready' }
@@ -18,7 +18,7 @@ export type CliReadiness =
   | { kind: 'not_offered' };
 
 export interface AuthInFlight {
-  cli: CliAgentId;
+  cli: CliProviderId;
   sessionId: string;
   mode: string;
   userCode: string | null;
@@ -30,12 +30,12 @@ export interface ByoProjectState {
   discovered: boolean;
   /** Waking, discovering or inspecting right now. */
   loading: boolean;
-  clis: Partial<Record<CliAgentId, DiscoveredCli>>;
-  installing: CliAgentId | null;
+  clis: Partial<Record<CliProviderId, DiscoveredCli>>;
+  installing: CliProviderId | null;
   authInFlight: AuthInFlight | null;
-  loggingOut: CliAgentId | null;
+  loggingOut: CliProviderId | null;
   lastError: string | null;
-  catalog: CliAgentId[];
+  catalog: CliProviderId[];
   hostedModels?: DiscoveredCli['models'];
 }
 
@@ -55,7 +55,7 @@ function signedInReadiness(project: ByoProjectState, discovered: DiscoveredCli):
   return project.loading ? { kind: 'preparing' } : { kind: 'no_models' };
 }
 
-export function cliReadiness(project: ByoProjectState, cli: CliAgentId): CliReadiness {
+export function cliReadiness(project: ByoProjectState, cli: CliProviderId): CliReadiness {
   const discovered = project.clis[cli];
   if (project.loggingOut === cli) return { kind: 'signing_out' };
   if (discovered && cliIsSignedIn(discovered)) return signedInReadiness(project, discovered);

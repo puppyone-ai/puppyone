@@ -13,7 +13,7 @@ import { slackMessage } from '../chatApps/api';
 import type { AdeCard, AdeSessionRef } from '../types';
 import { useAdeI18n } from '../i18n';
 import { isComposingKey } from '../keys';
-import { parseCliAgentId, type CliAgentId } from '../byo/api';
+import { parseCliAgentId, type CliProviderId } from '../byo/api';
 import { useByoStore, useByoProject } from '../byo/byoStore';
 import { cliReadiness } from '../byo/readiness';
 import { AgentMonoMark } from '../agentMarks';
@@ -439,7 +439,7 @@ function buildPaneComposerProps(opts: {
       onSelectAgentOverride(agentId);
       pool.setSessionProvider(session.id, 'hosted', null);
     },
-    onSelectByoAgent: (cli: CliAgentId) => {
+    onSelectByoAgent: (cli: CliProviderId) => {
       if (session.remoteSessionId) return pool.explainBinding(session.id);
       pool.setSessionProvider(session.id, 'byo', cli);
     },

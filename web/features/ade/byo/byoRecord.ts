@@ -5,7 +5,7 @@
 import { projectChatHistoryToRuns } from '@/features/agent/runtime/chatHistory';
 import { WebAgentClient } from '@/features/agent/runtime/client';
 import type { AgentRun } from '@/features/agent/runtime/types';
-import { parseCliAgentId, type CliAgentId } from './api';
+import { parseCliAgentId, type CliProviderId } from './api';
 
 export const BYO_SESSION_PREFIX = 'byo-session-';
 
@@ -13,9 +13,9 @@ export function isByoSessionId(id: string | null | undefined): boolean {
   return Boolean(id && id.startsWith(BYO_SESSION_PREFIX));
 }
 
-export interface ByoSessionSummary {
+export interface HostChatSummary {
   sessionId: string;
-  cli: CliAgentId;
+  cli: CliProviderId;
   title: string;
   createdAt: string;
   updatedAt: string;
@@ -26,7 +26,7 @@ export interface ByoSessionSummary {
 export interface ByoSessionRecord {
   sessionId: string;
   projectId: string;
-  cli: CliAgentId;
+  cli: CliProviderId;
   model: string | null;
   reasoningEffort: string | null;
   title: string;
@@ -34,7 +34,7 @@ export interface ByoSessionRecord {
   updatedAt: string;
   updatedAtMs: number;
   nextSeq: number;
-  providerSessions: Partial<Record<CliAgentId, string>>;
+  providerSessions: Partial<Record<CliProviderId, string>>;
   runs: AgentRun[];
 }
 
@@ -54,11 +54,11 @@ export function terminalStateOf(runs: readonly AgentRun[]): string {
 }
 
 /** Lists this member's cloud-CLI sessions from the cloud computer's Host. */
-export async function listByoSessions(projectId: string): Promise<ByoSessionSummary[]> {
+export async function listByoSessions(projectId: string): Promise<HostChatSummary[]> {
   try {
     const client = new WebAgentClient(projectId);
     const sessions = await client.projectSessions();
-    const out: ByoSessionSummary[] = [];
+    const out: HostChatSummary[] = [];
     for (const row of sessions) {
       const cli = parseCliAgentId(row.provider_id ?? row.agent_id);
       if (!cli) continue;
@@ -90,7 +90,7 @@ export async function getByoSession(projectId: string, sessionId: string): Promi
     const cli = parseCliAgentId(history.session.provider_id ?? first?.provider_id ?? first?.agent_id) ?? 'codex';
     const createdAt = history.session.created_at || first?.created_at || new Date().toISOString();
     const updatedAt = history.session.updated_at || last?.updated_at || createdAt;
-    const providerSessions: Partial<Record<CliAgentId, string>> = {};
+    const providerSessions: Partial<Record<CliProviderId, string>> = {};
     if (history.session.provider_session_id) {
       providerSessions[cli] = history.session.provider_session_id;
     }

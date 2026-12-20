@@ -2,7 +2,7 @@ import type { LiveryFamily, LiveryStarMember } from './livery/liveryEngine';
 import type { AgentRun, AgentSession, CloudImageAttachment, SessionVisibility } from '@/features/agent/runtime/types';
 import type { AdeFilesViewMode } from '@/lib/workspacePreferences';
 import type { ProjectInfo } from '@/lib/projectsApi';
-import type { CliAgentId } from './byo/api';
+import type { CliProviderId } from './byo/api';
 
 export type ComputerShape =
   | 'macbook'
@@ -195,7 +195,7 @@ export interface TranscriptSessionState {
   /** Hosted: `none|low|medium|high|max`; BYO: whatever the CLI model lists. */
   reasoningEffort?: string | null;
   providerKind?: 'hosted' | 'byo';
-  personalAgentId?: CliAgentId | null;
+  personalAgentId?: CliProviderId | null;
   /** The message on its way while the computer wakes, before the run receipt exists. */
   pending?: { prompt: string; draft: string; at: number } | null;
 }

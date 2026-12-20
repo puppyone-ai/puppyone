@@ -10,7 +10,7 @@ import { apiRawRequest } from '@/lib/apiClient';
 import { WebAgentClient, type HostCapabilitiesResponse } from '@/features/agent/runtime/client';
 
 /** The three cloud CLIs offered on cloud computers. */
-export type CliAgentId = 'claude' | 'codex' | 'copilot';
+export type CliProviderId = 'claude' | 'codex' | 'copilot';
 
 export type CliReasoningEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
@@ -25,7 +25,7 @@ export const CLI_REASONING_EFFORTS: readonly CliReasoningEffort[] = [
 ];
 
 export interface CliCatalogEntry {
-  id: CliAgentId;
+  id: CliProviderId;
   /** Product name: "Claude Code". */
   label: string;
   /** The account the person signs in to: "ChatGPT" for Codex. */
@@ -48,11 +48,11 @@ export const CLI_CATALOG: readonly CliCatalogEntry[] = [
   },
 ];
 
-export function cliEntry(id: CliAgentId): CliCatalogEntry {
+export function cliEntry(id: CliProviderId): CliCatalogEntry {
   return CLI_CATALOG.find(entry => entry.id === id) ?? CLI_CATALOG[0];
 }
 
-export function parseCliAgentId(raw: unknown): CliAgentId | null {
+export function parseCliAgentId(raw: unknown): CliProviderId | null {
   if (typeof raw !== 'string') return null;
   const value = raw.trim().toLowerCase().replace(/^cloud-byo-/, '').replace(/^byo:/, '');
   if (value === 'github-copilot') return 'copilot';
@@ -128,7 +128,7 @@ export type CliAuthState = 'logged_in' | 'needs_auth' | 'expired' | 'not_install
 
 /** Installed / sign-in status of one CLI reported by the cloud computer's Host. */
 export interface DiscoveredCli {
-  id: CliAgentId;
+  id: CliProviderId;
   installed: boolean;
   installable: boolean;
   version: string | null;
@@ -328,7 +328,7 @@ export async function discoverClis(projectId: string): Promise<DiscoveredCli[]> 
   return (await discoverAgents(projectId)).found;
 }
 
-export async function inspectCli(projectId: string, cli: CliAgentId): Promise<DiscoveredCli | null> {
+export async function inspectCli(projectId: string, cli: CliProviderId): Promise<DiscoveredCli | null> {
   const runtime = cli === 'copilot' ? 'github-copilot' : cli;
   const raw = await new WebAgentClient(projectId).capabilities(false, undefined, undefined, true, runtime);
   if (!raw.online || !raw.capabilities) throw new Error('host_unreachable');
@@ -340,13 +340,13 @@ export async function inspectCli(projectId: string, cli: CliAgentId): Promise<Di
 
 /** The install manifest lists supported CLIs, including those awaiting sign-in.
  * A missing catalog must never grant readiness or hide a runnable provider. */
-export async function cloudCliCatalog(projectId: string): Promise<CliAgentId[]> {
+export async function cloudCliCatalog(projectId: string): Promise<CliProviderId[]> {
   try {
     const raw = unwrap<{ agents?: { id?: string }[] }>(
       await apiRawRequest(`${agentComputeEndpoint(projectId)}/catalog`, { timeoutMs: 5_000 }),
     );
     if (Array.isArray(raw?.agents)) {
-      return raw.agents.map(agent => parseCliAgentId(agent?.id)).filter((id): id is CliAgentId => id !== null);
+      return raw.agents.map(agent => parseCliAgentId(agent?.id)).filter((id): id is CliProviderId => id !== null);
     }
   } catch {
     // Older servers may only have the Host proxy. Keep the setup instructions available.

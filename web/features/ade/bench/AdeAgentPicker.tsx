@@ -13,7 +13,7 @@ import React from 'react';
 import { Check, ChevronDown, RefreshCw, X } from 'lucide-react';
 import { AdeSpinner } from '../loading/AdeLoadingMark';
 import { useAdeI18n } from '../i18n';
-import { CLI_CATALOG, cliEntry, type CliAgentId, type CloudCliModel, type DiscoveredCli } from '../byo/api';
+import { CLI_CATALOG, cliEntry, type CliProviderId, type CloudCliModel, type DiscoveredCli } from '../byo/api';
 import { useByoStore, useByoProject } from '../byo/byoStore';
 import { byoErrorText } from '../byo/errors';
 import { cliReadiness, type ByoProjectState, type CliReadiness } from '../byo/readiness';
@@ -47,7 +47,7 @@ function pillText(readiness: CliReadiness, t: Translate): string {
   }
 }
 
-function cliSubtitle(cli: CliAgentId, project: ByoProjectState, t: Translate): string {
+function cliSubtitle(cli: CliProviderId, project: ByoProjectState, t: Translate): string {
   const found = project.clis[cli];
   const account = found?.account;
   if (account?.plan) return t('picker.usesPlan', { plan: account.plan });
@@ -64,8 +64,8 @@ function MenuCliRows({
 }: {
   project: ByoProjectState;
   dark: boolean;
-  activeCli: CliAgentId | null;
-  onSelect: (cli: CliAgentId) => void;
+  activeCli: CliProviderId | null;
+  onSelect: (cli: CliProviderId) => void;
   onRefresh: () => void;
 }) {
   const { t } = useAdeI18n();
@@ -267,7 +267,7 @@ export function pickerChoices(opts: {
 function sessionMenuView(opts: {
   project: ByoProjectState;
   hostedAgents: readonly ProjectAgentConfig[];
-  byo: CliAgentId | null;
+  byo: CliProviderId | null;
   selectedAgentId: string | null;
   selectedModel: string | null;
   reasoningEffort: string | null;
@@ -327,13 +327,13 @@ export function ComposerSessionMenu({
   hostedAgents: readonly ProjectAgentConfig[];
   providerKind: 'hosted' | 'byo';
   selectedAgentId: string | null;
-  selectedCli: CliAgentId | null;
+  selectedCli: CliProviderId | null;
   selectedModel: string | null;
   reasoningEffort: string | null;
   onToggle: () => void;
   onClose: () => void;
   onSelectHosted: (agentId: string | null) => void;
-  onSelectCli: (cli: CliAgentId) => void;
+  onSelectCli: (cli: CliProviderId) => void;
   onSelectModel: (model: string | null) => void;
   onSelectReasoningEffort: (effort: string) => void;
 }) {
@@ -420,7 +420,7 @@ function StripLine({ busy, children }: { busy?: boolean; children: React.ReactNo
 
 interface StripContext {
   projectId: string;
-  cli: CliAgentId;
+  cli: CliProviderId;
   params: { agent: string; account: string; computer: string };
   queued: boolean;
   error: string | null;
@@ -512,7 +512,7 @@ export function ByoStatusStrip({
   onDismissQueued,
 }: {
   projectId: string;
-  cli: CliAgentId;
+  cli: CliProviderId;
   computerName: string | null;
   queued: boolean;
   onDismissQueued?: () => void;
