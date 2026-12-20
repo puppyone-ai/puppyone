@@ -99,6 +99,9 @@ impl agent_peer::Agent for Echo {
                     is_default: true,
                     reasoning_efforts: vec!["low".into(), "high".into()],
                     ..Default::default()
+                }, ProviderModelInfo {
+                    id: "model-c".into(),
+                    ..Default::default()
                 }],
                 modes: vec!["plan".into(), "act".into()],
                 ..Default::default()
@@ -114,6 +117,8 @@ impl agent_peer::Agent for Echo {
             assert_eq!(turn.workspace_mentions(), ["notes/a plan.md"]);
         } else {
             assert!(turn.workspace_mentions().is_empty());
+            assert_eq!(turn.model_id.as_deref(), Some("model-c"));
+            assert_eq!(turn.effort, None);
         }
         Ok(turn.prompt_text())
     }
@@ -137,6 +142,9 @@ fn personal_chat_reaches_the_granted_host_and_is_listed_by_that_folder() {
         .unwrap();
     let agents = catalog.rows();
     assert!(catalog.selection(None, true).is_none());
+    let default = catalog.draft_default().unwrap();
+    assert_eq!(default.provider, "antigravity");
+    assert_eq!(default.model.as_deref(), Some("model-b"));
     let selected = HostAgentChoice {
         provider: agents[1].id.clone(),
         model: Some("model-b".into()),
@@ -205,6 +213,16 @@ fn personal_chat_reaches_the_granted_host_and_is_listed_by_that_folder() {
     assert_eq!(rows[0].id, info.session_id.unwrap());
     assert_eq!(rows[0].title, "bound to notes @notes/a plan.md");
     assert_eq!(rows[0].agent_id, "antigravity");
+    while (live.info().running || live.info().submitting) && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(live.choose(Some("antigravity".into()), Some("model-c".into()), None));
+    live.send("change model in place".into()).unwrap();
+    while (live.info().running || live.info().submitting) && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(live.info().error.is_none());
+    assert_eq!(live.info().session_id.as_ref(), Some(&rows[0].id));
     live.leave();
     let live = grant
         .handle
@@ -219,6 +237,8 @@ fn personal_chat_reaches_the_granted_host_and_is_listed_by_that_folder() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     assert!(live.info().error.is_none());
+    assert!(!live.choose(Some("codex".into()), Some("model-c".into()), None));
+    assert!(live.choose(Some("antigravity".into()), Some("model-c".into()), None));
     live.send("continue on phone".into()).unwrap();
     while live.info().submitting && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(10));

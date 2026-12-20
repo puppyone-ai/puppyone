@@ -25,6 +25,7 @@ fn only_a_fresh_unambiguous_host_draft_takes_a_default() {
         }).collect());
     let summary = HostAgentCatalog { capabilities: caps.clone(), checking_logins: false };
     assert!(summary.selection(None, true).is_none());
+    assert!(summary.draft_default().is_none());
     assert_eq!(summary.rows().iter().map(|r| r.state).collect::<Vec<_>>(), [
         HostAgentState::Detected, HostAgentState::SignInRequired,
         HostAgentState::NotInstalled, HostAgentState::Unavailable,
@@ -38,6 +39,7 @@ fn only_a_fresh_unambiguous_host_draft_takes_a_default() {
     assert_eq!(preview.rows().len(), 1);
     assert_eq!(preview.rows()[0].id, "hermes");
     assert!(preview.selection(None, true).is_none());
+    assert!(preview.draft_default().is_none());
     let live = HostAgentCatalog { capabilities: caps, checking_logins: false };
     let mut pick = live.selection(None, true).unwrap();
     assert!(preview.selection(Some(pick.clone()), false).is_some());

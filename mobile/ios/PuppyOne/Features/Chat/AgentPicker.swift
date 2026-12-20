@@ -49,9 +49,6 @@ struct AgentPicker: View {
     // MARK: what there is to pick
 
     private func agentChoices(_ ch: ChatModel?, _ cid: String?, _ info: ComputerAgentsInfo?) -> [AgentChoice] {
-        if let ch, store.directory.computer(ch.c)?.isPersonalHost == true {
-            return [AgentChoice(id: ch.a, kind: ch.agent, name: ch.agent.name, note: nil, chosen: true) {}]
-        }
         if !store.capabilities.personalAgents {
             return store.agents(on: cid).map { k in
                 AgentChoice(id: k.rawValue, kind: k, name: k.name, note: nil, chosen: ch?.agent == k) {
@@ -103,7 +100,7 @@ struct AgentPicker: View {
 }
 
 /// The small label over a group in a sheet.
-private struct SheetLabel: View {
+struct SheetLabel: View {
     var text: LocalizedStringKey
     init(_ text: LocalizedStringKey) { self.text = text }
     var body: some View {
@@ -112,7 +109,7 @@ private struct SheetLabel: View {
     }
 }
 
-private struct AgentChoice {
+struct AgentChoice {
     var id: String
     var kind: AgentKind
     var name: String
@@ -122,12 +119,12 @@ private struct AgentChoice {
 }
 
 /// One Agent: its mark, its name, and a check on the chosen one (which sits on the control fill).
-private struct AgentRow: View {
+struct AgentRow: View {
     var choice: AgentChoice
     var body: some View {
         Button(action: choice.pick) {
             HStack(spacing: 14) {
-                AgentMark(kind: choice.kind, size: 28)
+                ChatAgentMark(kind: choice.kind)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(choice.name).font(PO.text).foregroundStyle(PO.ink)
                     if let note = choice.note { Text(note).font(.system(size: 13)).foregroundStyle(PO.subtle) }
