@@ -19,6 +19,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+const RUNTIMES: [&str; 3] = ["codex", "claude", "cursor"];
+
 #[derive(Default)]
 struct Host(Mutex<Vec<SubmitTurn>>);
 
@@ -31,20 +33,23 @@ impl Channel1Handler for Host {
     ) -> Result<Response, SessionPortError> {
         match request {
             Request::Capabilities { runtime_id, .. } => {
-                let id = runtime_id.unwrap();
-                let models = if id == "claude" {
-                    vec!["Sonnet".into(), "Opus".into()]
-                } else {
-                    vec![]
-                };
-                let provider = ProviderCapability {
-                    display_name: id.clone(),
-                    id,
-                    models,
-                    ..Default::default()
-                };
+                // Before a draft picks an agent, the client asks for the whole catalog.
+                let providers = RUNTIMES
+                    .into_iter()
+                    .filter(|id| runtime_id.as_deref().is_none_or(|wanted| wanted == *id))
+                    .map(|id| ProviderCapability {
+                        id: id.into(),
+                        display_name: id.into(),
+                        models: if id == "claude" {
+                            vec!["Sonnet".into(), "Opus".into()]
+                        } else {
+                            vec![]
+                        },
+                        ..Default::default()
+                    })
+                    .collect();
                 Ok(Response::Capabilities {
-                    capabilities: MachineCapabilities::local(vec![provider], true, true),
+                    capabilities: MachineCapabilities::local(providers, true, true),
                 })
             }
             Request::ResolveWorkspaceReferences { .. } => Ok(Response::References {
@@ -82,6 +87,25 @@ impl Channel1Handler for Host {
             _ => Err(SessionPortError::unsupported("unexpected request")),
         }
     }
+}
+
+#[test]
+fn creative_host_lists_agents_before_a_runtime_is_selected() {
+    let request = Request::Capabilities {
+        runtime_id: None,
+        refresh: false,
+        catalog: None,
+    };
+    let response = Host::default().handle_with_root("", None, request).unwrap();
+    let Response::Capabilities { capabilities } = response else {
+        panic!("expected a provider catalog");
+    };
+    let ids: Vec<_> = capabilities
+        .providers
+        .iter()
+        .map(|p| p.id.as_str())
+        .collect();
+    assert_eq!(ids, RUNTIMES);
 }
 
 #[track_caller]
@@ -175,7 +199,7 @@ fn creative_switches_agents_and_sends_the_model_chosen_in_the_menu(cx: &mut Test
         });
         editor.update(cx, |s, cx| {
             s.chats = AgentChats::with_test_host(host.clone());
-            s.installations = ["codex", "claude", "cursor"]
+            s.installations = RUNTIMES
                 .into_iter()
                 .map(|id| Installation {
                     runtime: Runtime::from_static(id),
