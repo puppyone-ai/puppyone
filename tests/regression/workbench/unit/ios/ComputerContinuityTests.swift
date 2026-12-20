@@ -111,6 +111,39 @@ struct ComputerContinuityTests {
         #expect(draft.references == ["sub/a plan.md"])
     }
 
+    @Test func folderActionsStayInTheVisibleGrantAndPreserveItsDraft() {
+        let store = AppStore.sample()
+        let c = computer()
+        store.directory.computers = [c]
+        let nav = store.navigator
+        let draft = nav.draft(for: c.id)
+        nav.openComputer(c.id, tab: .files)
+        nav.selectChatFolder("a", on: c)
+        draft.chat = "Keep this"
+        let path = ["a", "notes"]
+        nav.showFolder(path, on: c.id)
+        store.editWithAI(on: c, path: ["b"], folder: true)
+        #expect(nav.computerTab[c.id] == .files)
+        store.editWithAI(on: c, path: path, folder: true)
+        #expect(nav.computerTab[c.id] == .chats)
+        #expect(nav.chatFolder[c.id] == "a" && nav.filesPath[c.id] == path)
+        #expect(draft.references == ["notes"] && draft.folderReferences == ["notes"])
+        nav.path.append(.folder(c.id, path))
+        store.editWithAI(on: c, path: path, folder: true)
+        #expect(draft.references == ["notes"] && draft.chat == "Keep this")
+        nav.selectTab(.files, on: c.id)
+        nav.showFolder(["b"], on: c.id)
+        store.editWithAI(on: c, path: ["b"], folder: true)
+        #expect(nav.chatFolder[c.id] == "b" && draft.references.isEmpty && draft.folderReferences.isEmpty)
+        #expect(c.chatFile(["view"], folder: true) == nil)
+        #expect(c.chatFile(["a"]) == nil)
+        #expect(!nav.showNewChat && store.directory.chats(on: c.id).isEmpty)
+        nav.selectChatFolder("a", on: c)
+        #expect(draft.chat == "Keep this" && draft.folderReferences == ["notes"])
+        draft.references = []
+        #expect(draft.folderReferences.isEmpty)
+    }
+
     @Test func changedRegistrationAndLateFileActionsCannotRedirectNavigation() {
         let store = AppStore.sample()
         let c = computer()
