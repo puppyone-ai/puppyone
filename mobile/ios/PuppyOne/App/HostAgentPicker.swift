@@ -120,7 +120,7 @@ extension AppStore {
               let agent = picker.agents.ready.first(where: { $0.id == chat.a }),
               let current = agent.models.first(where: { $0.id == model.id }),
               effort.map(current.efforts.contains) ?? true,
-              let selection = open[chat.id] as? any ChatSelection,
+              let selection = workspaces[chat.c]?.chats.open[chat.id] as? any ChatSelection,
               selection.choose(cliId: chat.a, model: current.id, effort: effort) else { return false }
         chat.model = current.id
         chat.replyModelLabel = current.label

@@ -65,7 +65,7 @@ struct RootView: View {
         case .folder(let cid, let path): FolderPage(cid: cid, path: path)
         case .file(let cid, let path):
             if store.capabilities.remoteFiles {
-                CoreFileView(cid: cid, path: path)
+                CoreFileView(cid: cid, path: path).id(ObjectIdentifier(store.workspace(cid).files.cache))
             } else {
                 FileView(cid: cid, path: path)
             }

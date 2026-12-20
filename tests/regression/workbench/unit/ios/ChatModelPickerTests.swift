@@ -121,13 +121,13 @@ final class ChatModelPickerTests: XCTestCase {
         let store = AppStore.sample()
         store.signedIn = true
         store.directory.computers = [computer]
-        let picker = store.navigator.draft(for: computer.id).picker
+        let picker = store.workspace(computer.id).chats.draft.picker
         await load(picker, ModelFeed())
         let chat = ChatModel(id: "existing", c: computer.id, f: "home", a: "antigravity",
                              t: "Open Steam Store", tm: "", st: .done, sessionId: "saved")
         chat.replyDraft = "Keep me"
         let handle = ModelHandle()
-        store.open[chat.id] = handle
+        store.workspace(chat.c).chats.open[chat.id] = handle
         store.directory.setChats([chat])
         let agent = try XCTUnwrap(picker.agents.ready.first { $0.id == chat.a })
         let model = try XCTUnwrap(agent.models.first)

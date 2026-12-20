@@ -115,13 +115,14 @@ extension AppStore {
     }
 
     func inputEnabled(_ id: String) -> Bool {
-        canEnableInput(id) && navigator.tookOver.contains(id)
+        canEnableInput(id) && screenFeed(id)?.inputEnabled == true
     }
 
     func toggleInput(_ id: String) {
-        let enable = !navigator.tookOver.contains(id)
-        guard !enable || canEnableInput(id) else { return }
-        if enable && capabilities.liveScreen && screenFeed(id)?.control(true) != true { return }
-        navigator.toggleTakeOver(id)
+        if let feed = screenFeed(id), feed.inputEnabled {
+            feed.releaseInput()
+        } else if canEnableInput(id) {
+            ensureScreen(id).enableInput(remote: capabilities.liveScreen)
+        }
     }
 }

@@ -215,8 +215,7 @@ final class ComputerPageNavigationUITests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 9))
         let before = incoming.count
         app.buttons["tab-Chats"].tap()
-        // Change the sample computer while Files is hidden. The next read takes five seconds.
-        drag(from: CGVector(dx: 0.5, dy: 0.32), to: CGVector(dx: 0.5, dy: 0.8), slow: true)
+        // The next listing has a new item and takes five seconds. No global refresh is needed.
         files.tap()
         XCTAssertTrue(row.waitForExistence(timeout: 1))
         XCTAssertEqual(incoming.count, before)

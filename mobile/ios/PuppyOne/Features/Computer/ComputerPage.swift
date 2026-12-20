@@ -11,14 +11,14 @@ struct ComputerPage: View {
     @State private var others = false
     @Environment(\.layoutDirection) private var direction
     @State private var fileRegion = FileSwipeRegion()
-    @State private var refreshID = 0
     @State private var listOffsets: [ComputerTab: CGPoint] = [:]
     @State private var showHistory = false
     /// A suggestion tapped on an empty computer, for the box.
     @State private var prefill: String?
     @State private var fullScreen = false
     @State private var openKeyboard = false
-    private var draft: ComputerDraft { store.navigator.draft(for: cid) }
+    private var space: ComputerWorkspace { store.workspace(cid) }
+    private var draft: ComputerDraft { space.chats.draft }
     @FocusState private var boxFocus: Bool
 
     var body: some View {
@@ -34,12 +34,12 @@ struct ComputerPage: View {
                     }
                     switch tab {
                     case .chats:
-                        ComputerChatList(c: c, folder: chatFolder(for: c), refreshID: refreshID, history: $showHistory,
-                                         pickFolder: { store.navigator.selectChatFolder($0, on: c) }) {
+                        ComputerChatList(c: c, folder: chatFolder(for: c), refreshID: space.chats.refreshID, history: $showHistory,
+                                         pickFolder: { draft.selectFolder($0, on: c) }) {
                             prefill = $0
                         }
                     case .files:
-                        ComputerFiles(c: c, query: draft.files, refreshID: refreshID, region: fileRegion)
+                        ComputerFiles(c: c, query: space.files.query, refreshID: space.files.refreshID, region: fileRegion)
                     case .screen: ComputerScreen(c: c, draft: draft) {
                         openKeyboard = false
                         fullScreen = true
@@ -55,14 +55,14 @@ struct ComputerPage: View {
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.always, axes: .vertical)
             .scrollDismissesKeyboard(.interactively)
-            .refreshable { await refresh(tab) }
+            .refreshable { store.refresh(tab, on: cid) }
             .navigationBarBackButtonHidden(!folder.isEmpty)
             .gesture(FolderBackSwipe(enabled: !folder.isEmpty, region: fileRegion, direction: direction) {
                 up(from: folder)
             })
             .background(PO.canvas)
             .overlay(alignment: .bottomTrailing) {
-                if tab == .files, store.filesReady(cid), !folder.isEmpty, !boxFocus, draft.files.isEmpty {
+                if tab == .files, store.filesReady(cid), !folder.isEmpty, !boxFocus, space.files.query.isEmpty {
                     EditWithAI(cid: cid, path: folder, folder: true)
                 }
             }
@@ -82,7 +82,7 @@ struct ComputerPage: View {
     /// What the box does on each tab.
     @ViewBuilder
     private func box(_ c: Computer, _ tab: ComputerTab) -> some View {
-        @Bindable var draft = draft
+        @Bindable var files = space.files
         switch tab {
         case .chats:
             let folder = chatFolder(for: c)
@@ -98,7 +98,7 @@ struct ComputerPage: View {
             }
         case .files:
             let folder = c.displayPath(store.navigator.filesPath[c.id] ?? []).last ?? c.name
-            ComposerBar(text: $draft.files, placeholder: String(localized: "Search \(folder)"),
+            ComposerBar(text: $files.query, placeholder: String(localized: "Search \(folder)"),
                         typing: $boxFocus, identifier: "files-search", leading: icon("magnifyingglass", label: "Search"),
                         canSend: false, send: {}, sends: false) { EmptyView() }
         case .screen:
@@ -117,7 +117,7 @@ struct ComputerPage: View {
     }
 
     private func chatFolder(for c: Computer) -> String? {
-        c.validFolder(store.navigator.chatFolder[c.id])
+        c.validFolder(draft.folder)
     }
 
     /// The box's plain leading icon; it only puts the cursor in the box.
@@ -182,25 +182,6 @@ struct ComputerPage: View {
     private func up(from folder: [String]) {
         boxFocus = false
         withAnimation(.snappy) { store.navigator.upOneFolder(on: cid, from: folder) }
-    }
-
-    private func refresh(_ tab: ComputerTab) async {
-        guard !Task.isCancelled, store.signedIn, !store.signingOut,
-              store.navigator.path.last == .computer(cid) else { return }
-        store.reload()
-        refreshID &+= 1
-        if tab == .chats, let c = store.directory.computer(cid), c.isPersonalHost, let folder = chatFolder(for: c) {
-            store.followAgents(draft.picker, at: Place(cid: cid, folder: folder), refresh: true)
-        }
-        if tab == .files, case .failed = store.filesState[cid] {
-            store.openFiles(cid, again: true)
-        }
-        if tab == .screen, let feed = store.screenFeed(cid) {
-            switch feed.state {
-            case .failed, .off, .unavailable, .noDesktop: feed.retry(wake: false)
-            default: break
-            }
-        }
     }
 }
 
