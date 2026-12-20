@@ -44,6 +44,7 @@ pub(crate) mod right_sidebar;
 mod session;
 mod sessions;
 mod sidebar;
+mod space_swipe;
 mod template_view;
 mod user_account;
 mod views;

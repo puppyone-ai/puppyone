@@ -186,6 +186,8 @@ pub enum LeftSidebarLayout {
     #[default]
     #[serde(alias = "default")]
     ComputerGrid,
+    /// The default machine and chat list with a swipeable computer dock at the bottom.
+    Arc,
     /// The computer tree with vertical indent guides and Spaces.
     Tree,
     /// Scheme H: vertical computer rail on the left + flat chat list on the right.

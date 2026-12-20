@@ -51,6 +51,7 @@ use gpui_kit::{
 use std::collections::{HashMap, HashSet};
 
 mod account_billing;
+mod arc_dock;
 mod card_mark;
 mod card_row;
 mod customize;
@@ -210,6 +211,7 @@ enum Naming {
 }
 
 pub(super) struct AgentSidebar {
+    dock: Option<arc_dock::Dock>,
     overview: bool,
     overview_chat_open: bool,
     sessions: Entity<Sessions>,
@@ -314,6 +316,7 @@ impl AgentSidebar {
         cx.observe(&templates, |s, _, cx| s.mark_dirty(cx)).detach();
         let view = templates.read(cx).resolve(&preferences.read(cx).state);
         let sidebar = Self {
+            dock: None,
             overview: false,
             overview_chat_open: false,
             sessions,
@@ -1861,6 +1864,11 @@ impl Render for AgentSidebar {
                     != skin.layout(po_ui_templates::surface::Region::ChatCard);
                 self.card_skin = skin;
             }
+            if next.arc_dock(&self.preferences.read(cx).state) {
+                self.dock.get_or_insert_with(Default::default);
+            } else {
+                self.dock = None;
+            }
             if !std::sync::Arc::ptr_eq(&self.view, &next) {
                 if let Some(old) = &self.view.artwork
                     && !next
@@ -1951,13 +1959,24 @@ impl Render for AgentSidebar {
                 &self.list_state,
             ));
 
-        let mut list_slot = Some(scroll_frame.into_any_element());
+        let mut list_slot = Some(if let Some(dock) = &mut self.dock {
+            let active = self.sessions.read(cx).active_machine();
+            let offset = dock.offset(&self.layout.rail_machines, &active, window, cx);
+            v_flex()
+                .flex_1()
+                .min_h_0()
+                .overflow_hidden()
+                .child(scroll_frame.left(px(offset)))
+                .into_any_element()
+        } else {
+            scroll_frame.into_any_element()
+        });
         let body = if let Some(render) = self.card_skin.regions.sidebar {
             use po_ui_templates::sidebar::Kind;
             let rail = self.layout.mode.rail;
             let computers = if rail {
                 Some(self.render_computer_rail(&t, cx))
-            } else if self.view.layout.contains(Kind::ComputerGrid) {
+            } else if self.dock.is_none() && self.view.layout.contains(Kind::ComputerGrid) {
                 Some(self.render_computer_grid(&t, px(self.view.layout.gap_px as f32), cx))
             } else {
                 None
@@ -2005,6 +2024,10 @@ impl Render for AgentSidebar {
             .text_color(t.sidebar_text)
             .children(self.render_wallpaper())
             .children(body)
+            .when(self.dock.is_some(), |d| {
+                d.child(self.render_computer_grid(&t, px(0.), cx))
+                    .on_scroll_wheel(cx.listener(Self::on_dock_swipe))
+            })
             .children(menu)
             .children(history)
             .children(customize_sheet)

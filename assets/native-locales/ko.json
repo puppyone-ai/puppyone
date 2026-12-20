@@ -1269,6 +1269,7 @@
   "settings.experimental.leftSidebarComputerLogo.hide": "숨기기",
   "settings.experimental.leftSidebarComputerLogo.show": "표시",
   "settings.experimental.leftSidebarComputerLogo.title": "컴퓨터 아이콘",
+  "settings.experimental.leftSidebarLayout.arc": "Arc",
   "settings.experimental.leftSidebarLayout.computerGrid": "그리드",
   "settings.experimental.leftSidebarLayout.computerRail": "레일",
   "settings.experimental.leftSidebarLayout.machineSections": "섹션",

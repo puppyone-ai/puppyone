@@ -68,6 +68,8 @@ impl AgentSidebar {
                         .into_any_element(),
                 )
             }
+            // Arc renders this same picker below the account footer.
+            Kind::ComputerGrid if self.dock.is_some() => None,
             Kind::ComputerGrid => Some(self.render_computer_grid(t, gap, cx)),
             Kind::ComputerRail => Some(self.render_computer_rail(t, cx)),
             Kind::MachineHeader => self

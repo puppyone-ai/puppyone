@@ -1269,6 +1269,7 @@
   "settings.experimental.leftSidebarComputerLogo.hide": "非表示",
   "settings.experimental.leftSidebarComputerLogo.show": "表示",
   "settings.experimental.leftSidebarComputerLogo.title": "コンピューターアイコン",
+  "settings.experimental.leftSidebarLayout.arc": "Arc",
   "settings.experimental.leftSidebarLayout.computerGrid": "グリッド",
   "settings.experimental.leftSidebarLayout.computerRail": "レール",
   "settings.experimental.leftSidebarLayout.machineSections": "セクション",
