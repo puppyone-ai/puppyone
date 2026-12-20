@@ -17,6 +17,8 @@ mod account;
 mod agents;
 mod chat;
 mod files;
+mod file_edit;
+mod file_markup;
 mod markdown;
 mod clients;
 mod personal;
@@ -39,6 +41,8 @@ pub use agents::{
 pub use chat::{
     ApprovalDecision, ApprovalInfo, ChatEvents, ChatInfo, ChatUpdate, LiveChat, StepInfo, StepLane, TurnInfo,
 };
+pub use file_edit::{FileEditorKind, FileSaveResult, MobileFileEdit, MobileFilePreview, MobileFileWatch, OpenFileEdit};
+pub use file_markup::{FileMark, MarkKind, file_markup};
 pub use files::{ChangeKind, ChangedFile, FileContent, FileEntry, FilesState, VersionInfo, VersionList};
 pub use markdown::{
     MdAlign, MdBlockInfo, MdCellInfo, MdFileKind, MdSpanInfo, MdSpanKind, MdTableRowInfo,

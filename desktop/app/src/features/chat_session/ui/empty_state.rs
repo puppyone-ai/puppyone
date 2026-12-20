@@ -77,20 +77,20 @@ impl Render for EmptyStateView {
                 .into_any_element(),
         };
         body.child(
-                div()
-                    .id("agent-panel-empty-logo")
-                    .debug_selector(move || selector)
-                    .cursor(theme::clickable_cursor())
-                    .tooltip(crate::ui::components::tooltip(tf(
-                        "agent.empty.spinLogo",
-                        &[("agent", Arg::Text(bidi_isolate(&label)))],
-                    )))
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        s.turns += 1;
-                        cx.notify();
-                    }))
-                    .child(mark),
-            )
-            .child(cue)
+            div()
+                .id("agent-panel-empty-logo")
+                .debug_selector(move || selector)
+                .cursor(theme::clickable_cursor())
+                .tooltip(crate::ui::components::tooltip(tf(
+                    "agent.empty.spinLogo",
+                    &[("agent", Arg::Text(bidi_isolate(&label)))],
+                )))
+                .on_click(cx.listener(|s, _, _, cx| {
+                    s.turns += 1;
+                    cx.notify();
+                }))
+                .child(mark),
+        )
+        .child(cue)
     }
 }

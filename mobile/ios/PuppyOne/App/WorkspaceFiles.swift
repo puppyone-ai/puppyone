@@ -61,6 +61,7 @@ final class WorkspaceFiles {
 
     func endVisit() {
         readingOffsets.removeAll()
+        cache.editorReads.cancel()
         cache.folderReads.cancel()
         cache.fileReads.cancel()
         cache = FileTabCache()

@@ -968,13 +968,13 @@ impl Sessions {
         if !workbench.is_global_tabs() {
             return;
         }
-        let tabs = workbench.global_tabs(cx);
+        let mut tabs = workbench.global_tabs(cx);
         let home = crate::platform::paths::home_dir();
         let mut changed = false;
         let mut adopted = false;
 
         let known: HashSet<Id> = self.live.values().map(|l| l.tab).collect();
-        for tab in tabs.iter().filter(|t| !known.contains(&t.tab)) {
+        for tab in tabs.iter_mut().filter(|t| !known.contains(&t.tab)) {
             let machine = Machine::from_tab_root(&tab.root);
             let mut session = match &machine {
                 Machine::Cloud(project_id) => Session::cloud_draft(project_id.clone()),
@@ -1024,11 +1024,11 @@ impl Sessions {
             .filter(|c| self.listed(c))
             .map(|c| c.id.clone())
             .collect();
-        let by_tab: HashMap<Id, &GlobalTab> = tabs.iter().map(|t| (t.tab, t)).collect();
+        let mut by_tab: HashMap<_, _> = tabs.into_iter().map(|t| (t.tab, t)).collect();
         let mut focused = None;
         let ids: Vec<String> = self.live.keys().cloned().collect();
         for id in ids {
-            let Some(tab) = self.live.get(&id).and_then(|l| by_tab.get(&l.tab)).copied() else {
+            let Some(mut tab) = self.live.get(&id).and_then(|l| by_tab.remove(&l.tab)) else {
                 continue;
             };
             let duplicate_thread = match tab.retained.as_ref() {
@@ -1042,12 +1042,12 @@ impl Sessions {
                 _ => false,
             };
             if let Some(session) = self.library.session_mut(&id) {
-                changed |= follow_tab(session, tab, &home, !duplicate_thread);
+                changed |= follow_tab(session, &mut tab, &home, !duplicate_thread);
             }
             if tab.active {
                 focused = Some(id.clone());
             }
-            let state = State::of(tab);
+            let state = State::of(&tab);
             let seen = !self.chat_hidden
                 && self
                     .shown()
@@ -1066,7 +1066,7 @@ impl Sessions {
                 }
             }
             live.state = state;
-            live.seen = Some(tab.clone());
+            live.seen = Some(tab);
             if activity_changed
                 && !state.is_draft()
                 && let Some(session) = self.library.session_mut(&id)
@@ -1375,6 +1375,19 @@ impl Sessions {
                 .get(&session.id)
                 .is_some_and(|live| live.tab == tab)
         })
+    }
+
+    /// A manual name belongs to the whole card. In a split, each pane
+    /// continues to identify its own chat.
+    pub(in crate::app) fn chat_title_for_tab(&self, tab: Id) -> Option<&str> {
+        let card = self.library.card(self.shown()?)?;
+        let session = self.visible_session_for_tab(tab)?;
+        if card.sessions.len() == 1
+            && let Some(name) = card.name.as_deref()
+        {
+            return Some(name);
+        }
+        session.chat_title()
     }
 
     fn session_of_tab(&self, tab: Id) -> Option<String> {
@@ -2773,7 +2786,7 @@ impl Sessions {
 /// title and what it reopens as. Returns whether the session changed.
 fn follow_tab(
     session: &mut Session,
-    tab: &GlobalTab,
+    tab: &mut GlobalTab,
     home: &Path,
     allow_save_retained: bool,
 ) -> bool {
@@ -2800,6 +2813,19 @@ fn follow_tab(
     if session.folder != folder {
         session.folder = folder;
         changed = true;
+    }
+    // Normalize both titles on the incoming snapshot before comparing it
+    // with the saved one. A status refresh must not trigger another save.
+    // A different machine, folder or thread starts a new binding.
+    if allow_save_retained
+        && !changed
+        && let Some(bound) = session.thread_id()
+        && let Some(RetainedItem::Chat { thread, title, .. }) = &mut tab.retained
+        && thread.as_deref().is_none_or(|id| id == bound)
+        && let Some(name) = session.chat_title()
+    {
+        name.clone_into(&mut tab.title);
+        name.clone_into(title);
     }
     if allow_save_retained
         && tab.own_title

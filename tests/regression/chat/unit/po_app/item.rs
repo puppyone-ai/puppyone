@@ -44,7 +44,12 @@ fn remote_restore_never_presents_a_new_chat_during_loading_or_failure() {
         routing: &AgentRouting::default(),
     };
     let read = |snapshot: &UnifiedSessionState| {
-        let view = chat_view(snapshot, &agent_state(snapshot, Default::default), &policy, true);
+        let view = chat_view(
+            snapshot,
+            &agent_state(snapshot, Default::default),
+            &policy,
+            true,
+        );
         let tab = present_agent_chat_workbench_item(&tab_presentation(snapshot, &view), "Agent");
         (view, tab)
     };
@@ -53,7 +58,11 @@ fn remote_restore_never_presents_a_new_chat_during_loading_or_failure() {
     assert_eq!(tab.status, ItemStatus::Starting);
     assert!(!tab.own_title && tab.icon_key.is_none());
     snapshot.loading = false;
-    snapshot.diagnostic = Some(SessionDiagnostic { blocking: true, retryable: true, ..Default::default() });
+    snapshot.diagnostic = Some(SessionDiagnostic {
+        blocking: true,
+        retryable: true,
+        ..Default::default()
+    });
     let (failed, tab) = read(&snapshot);
     assert!(!failed.startup_loading && failed.show_status && !failed.show_ready_empty_state);
     assert_eq!(tab.status, ItemStatus::Error);

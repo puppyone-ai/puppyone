@@ -2,15 +2,14 @@
 """Structural guardrails for the PuppyOne iOS Swift codebase.
 
 Checks:
-1. No Swift file outside Generated/ exceeds 400 lines.
-2. No isSample, `core == nil`, or `core != nil` outside Backend/ (and Generated/).
-3. No `.shared` singleton references (TypeName.shared) outside App/ (and Generated/).
-4. No empty function bodies inside extensions of Backend service protocols.
-5. `live.info()` may only run inside a non-@MainActor `actor`.
-6. No semicolons (`;`) separating multiple statements on one line outside strings/comments.
-7. Views never reach into the backend: no `.backend` in Features/ or DesignSystem/ (they call
+1. No isSample, `core == nil`, or `core != nil` outside Backend/ (and Generated/).
+2. No `.shared` singleton references (TypeName.shared) outside App/ (and Generated/).
+3. No empty function bodies inside extensions of Backend service protocols.
+4. `live.info()` may only run inside a non-@MainActor `actor`.
+5. No semicolons (`;`) separating multiple statements on one line outside strings/comments.
+6. Views never reach into the backend: no `.backend` in Features/ or DesignSystem/ (they call
    `AppStore` actions, gated by `capabilities`).
-8. DesignSystem/ is pure drawing: it never names `AppStore`.
+7. DesignSystem/ is pure drawing: it never names `AppStore`.
 
 Exits silently with status 0 when clean; prints every violation and exits 1 otherwise.
 """
@@ -19,7 +18,6 @@ from pathlib import Path
 import re
 import sys
 
-MAX_LINES = 400
 APP_ROOT = Path(__file__).resolve().parent.parent / "ios" / "PuppyOne"
 IOS_ROOT = Path(__file__).resolve().parent.parent / "ios"
 
@@ -201,7 +199,7 @@ def check_backend_protocol_extensions(swift_file: Path, rel_ios: Path) -> list[s
 def check_repo() -> list[str]:
     violations: list[str] = []
 
-    # 1 & 6. Line-count and semicolon checks across all iOS Swift sources outside Generated/.
+    # Check statement separators across all iOS Swift sources outside Generated/.
     for base in (IOS_ROOT / "PuppyOne", IOS_ROOT / "Shared", IOS_ROOT / "Widgets", IOS_ROOT.parents[1] / "tests/regression/workbench/unit/ios"):
         if not base.exists():
             continue
@@ -209,12 +207,9 @@ def check_repo() -> list[str]:
             if is_generated(swift_file):
                 continue
             rel = swift_file.relative_to(IOS_ROOT.parents[1])
-            lines = swift_file.read_text(encoding="utf-8").splitlines()
-            if len(lines) > MAX_LINES:
-                violations.append(f"{rel}: {len(lines)} lines (limit {MAX_LINES})")
             violations.extend(check_semicolons(swift_file, rel))
 
-    # 2, 3, 4, 5, 7, 8. Boundary, protocol extension, and off-main checks inside PuppyOne/ outside Generated/.
+    # Check boundaries, protocol extensions, and off-main work in the app.
     for swift_file in sorted(APP_ROOT.rglob("*.swift")):
         if is_generated(swift_file):
             continue

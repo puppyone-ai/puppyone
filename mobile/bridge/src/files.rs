@@ -248,7 +248,7 @@ fn workspace(shared: &Shared, id: &str) -> Result<Arc<Workspace>, MobileError> {
 
 /// A read failed: when the workspace itself is gone (moved, replaced,
 /// signed out) the computer's files close, so the app opens them again.
-fn failed(shared: &Shared, id: &str, ws: &Workspace, error: impl std::fmt::Display) -> MobileError {
+pub(crate) fn failed(shared: &Shared, id: &str, ws: &Workspace, error: impl std::fmt::Display) -> MobileError {
     if ws.lost() {
         let mut all = shared.files.lock().unwrap();
         if let Some(slot) = all.get_mut(id).filter(|slot| {
@@ -442,3 +442,11 @@ fn version_info(c: &history::Commit, labels: &HashMap<String, Vec<history::Label
 #[cfg(test)]
 #[path = "../../../tests/regression/workspace/unit/po_mobile/files.rs"]
 mod unit_tests;
+
+#[cfg(test)]
+pub(super) fn install_fixture(shared: &Shared, ws: Arc<Workspace>) {
+    shared.files.lock().unwrap().insert(
+        "project".into(),
+        Slot { state: FilesState::Ready, workspace: Some(ws), ..Default::default() },
+    );
+}

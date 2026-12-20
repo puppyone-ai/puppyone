@@ -293,7 +293,13 @@ impl AgentSidebar {
             .title()
             .and_then(crate::agent::contract::display_state::sanitize_session_title);
         let loading = title.is_none() && !draft && s.loading_remote_card(card);
-        let title = if loading { "" } else { title.unwrap_or(fallback_title) }.to_owned().into();
+        let title = if loading {
+            ""
+        } else {
+            title.unwrap_or(fallback_title)
+        }
+        .to_owned()
+        .into();
         let shown =
             (!self.overview || self.overview_chat_open) && s.shown() == Some(card.id.as_str());
         let mark = s.card_mark(card);

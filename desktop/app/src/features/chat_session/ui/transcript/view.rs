@@ -659,7 +659,9 @@ impl Render for TranscriptView {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(crate::ui::loading::LoadingMark::pane("agent-startup-loading")),
+                        .child(crate::ui::loading::LoadingMark::pane(
+                            "agent-startup-loading",
+                        )),
                 );
             }
         } else {

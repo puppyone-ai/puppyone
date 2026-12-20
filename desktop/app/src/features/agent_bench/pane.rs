@@ -151,22 +151,24 @@ fn pane_action(
 }
 
 impl AgentBench {
+    #[cfg(test)]
+    pub(crate) fn pane_title_for_test(&self, tab: Id, cx: &App) -> SharedString {
+        self.pane_identity(tab, cx).1
+    }
+
     /// A pane's mark and name: its item's, or for a new chat the Agent its
     /// prompt starts on.
     fn pane_identity(&self, tab: Id, cx: &App) -> (Option<String>, SharedString) {
         let new_chat = || SharedString::from(crate::localization::t("puppytwo.sidebar.newChat"));
         match self.project().and_then(|p| p.content.get(&tab)) {
-            Some(Content::Item { item, .. }) => {
+            Some(content @ Content::Item { item, .. }) => {
                 let snapshot = item.snapshot(cx);
                 // A saved chat is already a real pane (keep split / close),
                 // but it has no display identity until the Host answers.
-                if item.kind() == ItemKind::Chat
+                let pending_identity = item.kind() == ItemKind::Chat
                     && matches!(snapshot.status, ItemStatus::Starting | ItemStatus::Error)
                     && !snapshot.own_title
-                    && snapshot.icon_key.is_none()
-                {
-                    return (None, SharedString::default());
-                }
+                    && snapshot.icon_key.is_none();
                 let icon = snapshot.icon_key.or_else(|| match item.retained(cx) {
                     retained @ RetainedItem::Terminal { .. } => Some(
                         retained
@@ -175,9 +177,20 @@ impl AgentBench {
                     ),
                     _ => None,
                 });
-                (icon, snapshot.title.into())
+                (
+                    icon,
+                    self.chat_title(tab, content, cx)
+                        .unwrap_or_else(|| {
+                            if pending_identity {
+                                String::new()
+                            } else {
+                                snapshot.title
+                            }
+                        })
+                        .into(),
+                )
             }
-            Some(Content::Retained(item)) => {
+            Some(content @ Content::Retained(item)) => {
                 let icon = match item {
                     RetainedItem::Chat { .. } => item.provider_icon_key(),
                     RetainedItem::Terminal { .. } => Some(
@@ -186,7 +199,7 @@ impl AgentBench {
                     ),
                     RetainedItem::Launcher | RetainedItem::Panel { .. } => None,
                 };
-                (icon, item.title().into())
+                (icon, self.tab_title(tab, content, cx).into())
             }
             _ => (
                 self.host.as_ref().and_then(|h| h.draft_icon_key(tab, cx)),
@@ -309,7 +322,8 @@ impl AgentBench {
             let mut native_header = None;
             if started {
                 let (icon, title) = self.pane_identity(tab, cx);
-                let show_mark = icon.is_some() || content.and_then(Content::kind) != Some(ItemKind::Chat);
+                let show_mark =
+                    icon.is_some() || content.and_then(Content::kind) != Some(ItemKind::Chat);
                 let header_color = if let Some(ink) = ink {
                     ink
                 } else if active || panes <= 1 {
@@ -469,7 +483,11 @@ impl AgentBench {
                     title: name_text,
                     title_view: Some(name),
                     location,
-                    grip: if show_mark { Some(Box::new(grip)) } else { None },
+                    grip: if show_mark {
+                        Some(Box::new(grip))
+                    } else {
+                        None
+                    },
                     caption: Some(caption),
                     actions: None,
                 });

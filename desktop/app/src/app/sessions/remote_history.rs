@@ -91,9 +91,10 @@ impl Sessions {
                 tab.status == Some(crate::features::agent_bench::ItemStatus::Starting)
             })
         });
-        opening || self.remote_history.as_ref().is_some_and(|h| {
-            h.loading && self.context().matches_remote(h.device(), &h.target.folder)
-        })
+        opening
+            || self.remote_history.as_ref().is_some_and(|h| {
+                h.loading && self.context().matches_remote(h.device(), &h.target.folder)
+            })
     }
 
     pub(super) fn detach_directory_if_needed(&mut self) {

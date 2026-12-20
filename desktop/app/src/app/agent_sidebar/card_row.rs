@@ -164,20 +164,21 @@ impl AgentSidebar {
             .state
             .experimental
             .left_sidebar_card_mark;
-        let leading_mark = if info.remote && info.agent_icon_key.is_none() && card.sessions.len() == 1 {
-            info.provider_glyph(None, ROW_MARK, t)
-        } else {
-            card_mark::render_card_mark(
-                s,
-                card,
-                card_mark_style,
-                info.shown,
-                row_group,
-                ghost,
-                t,
-                cx,
-            )
-        };
+        let leading_mark =
+            if info.remote && info.agent_icon_key.is_none() && card.sessions.len() == 1 {
+                info.provider_glyph(None, ROW_MARK, t)
+            } else {
+                card_mark::render_card_mark(
+                    s,
+                    card,
+                    card_mark_style,
+                    info.shown,
+                    row_group,
+                    ghost,
+                    t,
+                    cx,
+                )
+            };
         let align_to_machine = self.layout.mode.aligns_with_machine();
         let leading_selector = format!("agent-sidebar-card-mark-{id}");
         use po_ui_templates::surface::Region;

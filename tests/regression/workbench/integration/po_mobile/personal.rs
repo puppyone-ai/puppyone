@@ -298,3 +298,85 @@ fn personal_chat_reaches_the_granted_host_and_is_listed_by_that_folder() {
     assert!(live.send("old login".into()).is_err());
     live.leave();
 }
+
+#[test]
+fn phone_edits_the_granted_host_file_and_rechecks_write_independently_of_agent() {
+    use po_workspace::workspace::hosts::{
+        protocol::Capability,
+        remote::{Cloud, parse_catalog},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("note.md");
+    std::fs::write(&path, "# Title\r\n- [ ] test\r\n").unwrap();
+    let host = fake(po_platform::platform::paths::canonical_user_path(dir.path()).unwrap());
+    let mobile = phone(host.clone());
+    let rt = runtime::get();
+    let computers = rt.block_on(mobile.personal_computers()).unwrap();
+    let grant = &computers[0].folders[0];
+    assert!(!grant.agent);
+    assert!(grant.handle.file_write_granted());
+    let edit = || rt.block_on(grant.handle.clone().edit_file("note.md".into()));
+    let a = edit().unwrap();
+    let b = edit().unwrap();
+    let next = "# Title\n- [x] test\n";
+    let saved = rt.block_on(a.handle.save(a.text, next.into())).unwrap();
+    assert!(matches!(saved, FileSaveResult::Saved { text } if text == next));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "# Title\r\n- [x] test\r\n");
+    let stale = rt.block_on(b.handle.save(b.text, "old".into())).unwrap();
+    assert!(matches!(stale, FileSaveResult::Conflict { current } if current == next));
+    let open = edit().unwrap();
+    let mut devices = parse_catalog(&host.catalog().unwrap()).unwrap();
+    devices[0].folders[0].capabilities.retain(|c| *c != Capability::Write);
+    {
+        let mut places = mobile.shared.places.lock().unwrap();
+        let run = places.peers.begin().unwrap();
+        places.peers.finish(run, Ok(devices)).unwrap();
+    }
+    assert!(edit().is_err());
+    let preview = rt.block_on(grant.handle.clone().file_preview("note.md".into())).unwrap();
+    assert!(preview.read_only_reason.is_some());
+    assert!(rt.block_on(open.handle.save(open.text, "wrong".into())).is_err());
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "# Title\r\n- [x] test\r\n");
+}
+
+#[test]
+fn open_phone_file_observes_desktop_replacement_then_writes_the_new_revision() {
+    use std::time::Duration;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = po_platform::platform::paths::canonical_user_path(dir.path()).unwrap();
+    let path = root.join("note.md");
+    std::fs::write(&path, "original").unwrap();
+    let mobile = phone(fake(root.clone()));
+    let rt = runtime::get();
+    let computers = rt.block_on(mobile.personal_computers()).unwrap();
+    let folder = &computers[0].folders[0].handle;
+    let edit = || rt.block_on(folder.clone().edit_file("note.md".into())).unwrap();
+    let stale = edit();
+    let watch = rt.block_on(folder.clone().watch_file("note.md".into())).unwrap();
+    let next = || rt.block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), watch.next_change(8)).await.unwrap().unwrap()
+    });
+    assert!(next()); // local subscription registered
+    // Host may have coalesced its own baseline with the first event.
+    rt.block_on(async {
+        let _ = tokio::time::timeout(Duration::from_secs(2), watch.next_change(8)).await;
+    });
+    std::fs::write(root.join("unrelated.md"), "ignore").unwrap();
+    assert!(rt.block_on(async {
+        tokio::time::timeout(Duration::from_millis(450), watch.next_change(8)).await.is_err()
+    }));
+    let replacement = root.join("staged.tmp");
+    std::fs::write(&replacement, "desktop").unwrap();
+    std::fs::rename(replacement, &path).unwrap();
+    assert!(next());
+    let current = edit();
+    assert_eq!(current.text, "desktop");
+    let conflict = rt.block_on(stale.handle.save(stale.text, "late".into())).unwrap();
+    assert!(matches!(conflict, FileSaveResult::Conflict { current } if current == "desktop"));
+    let saved = rt.block_on(current.handle.save(current.text, "desktop + phone".into())).unwrap();
+    assert!(matches!(saved, FileSaveResult::Saved { .. }));
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "desktop + phone");
+    watch.stop();
+    assert!(!next());
+}
