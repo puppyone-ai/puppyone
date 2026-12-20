@@ -71,8 +71,9 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
             files["todo"]?[index].kids = (1...40).map { FileNode(n: "Folder \($0)", d: "Now", kids: []) }
         }
         if environment["PUPPYONE_SAMPLE_HOST_CHATS"] == "1" {
+            let grants = environment["PUPPYONE_SAMPLE_PROJECTS"] == "1" ? ["one"] : ["one", "two"]
             machines.insert(Computer(id: "device:pc", name: "Office PC", shape: "thinkpad", color: "#667780",
-                                     kind: "local", status: .online, folders: ["one", "two"],
+                                     kind: "local", status: .online, folders: grants,
                                      folderLabels: ["one": "One", "two": "Two", "read-only": "Files"],
                                      registration: "preview"), at: 0)
         }
@@ -383,6 +384,7 @@ extension SampleBackend: PersonalHistory {
         guard computer == "device:pc", self.computer(computer)?.canSend(in: folder) == true else {
             throw AppStore.ServiceUnavailable()
         }
+        if ProcessInfo.processInfo.environment["PUPPYONE_SAMPLE_PROJECTS"] == "1" { return sampleProjects(computer) }
         if folder == "two" && failHistoryOnce {
             failHistoryOnce = false
             throw MobileError.Failed(reason: "Couldn’t read chats.")

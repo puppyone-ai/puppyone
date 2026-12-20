@@ -47,6 +47,7 @@ final class ChatDirectory {
         let id: String
         let chats: [ChatModel]
         var projectName: String?
+        var isChatsProject = false
     }
 
     /// Folder IDs, never display names or the composer's selection, define the scope.
@@ -68,7 +69,8 @@ final class ChatDirectory {
                 guard let project = items.first?.hostProject else { return Group(id: folder, chats: items) }
                 let ordered = items.sorted { ($0.hostProject?.position ?? .max) < ($1.hostProject?.position ?? .max) }
                 return Group(id: "\(folder):\(project.id)", chats: ordered,
-                             projectName: project.name.isEmpty ? String(localized: "Chats") : project.name)
+                             projectName: project.name.isEmpty ? computer.label(for: folder) : project.name,
+                             isChatsProject: project.id == "home")
             }
         }
     }
