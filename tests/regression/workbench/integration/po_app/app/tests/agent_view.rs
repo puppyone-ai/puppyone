@@ -3134,7 +3134,8 @@ fn cloud_catalog_grid_retry_restores_computers_without_switching_accounts(cx: &m
             .is_some()
     );
     down.store(false, Ordering::SeqCst);
-    click(cx, "agent-sidebar-cloud-retry");
+    let retry = cx.debug_bounds("agent-sidebar-cloud-retry").unwrap();
+    cx.simulate_click(retry.center(), Modifiers::none());
     settle_cloud(&view, cx, "cloud computer recovered", &|s, cx| {
         !s.cloud.read(cx).catalog.read(cx).projects().is_empty()
     });
