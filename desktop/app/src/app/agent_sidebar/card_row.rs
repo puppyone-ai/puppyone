@@ -16,22 +16,10 @@ use super::layout::{CardRowStyle, two_line_row_height};
 use super::model::{CardPresentation, format_compact_time};
 use super::*;
 use crate::theme::visuals;
-use crate::ui::loading::{self, model::Shape};
-
-fn skeleton(id: &'static str, width: f32, height: f32) -> AnyElement {
-    let shape = Shape {
-        x: 0.,
-        y: 0.,
-        width: width.into(),
-        height: height.into(),
-        radius: 4.,
-    };
-    loading::placeholder(id, width, height, vec![shape]).into_any_element()
-}
 
 impl CardPresentation {
     // Replace only the unknown fields, keeping row height, actions and status intact.
-    fn title_element(&self, index: usize) -> Div {
+    pub(super) fn title_element(&self, index: usize, t: &Theme) -> Div {
         let title = div().flex_1().min_w_0();
         if !self.loading {
             return title.truncate().child(self.title.clone());
@@ -43,10 +31,17 @@ impl CardPresentation {
             .items_center()
             .h(px(theme::ty().left.line_height))
             .overflow_hidden()
-            .child(skeleton("remote-chat-title", width, 10.))
+            .child(
+                div()
+                    .debug_selector(|| "remote-chat-title".into())
+                    .w(px(width))
+                    .h(px(10.))
+                    .rounded(px(4.))
+                    .bg(t.skeleton),
+            )
     }
 
-    fn provider_glyph(&self, key: Option<&str>, edge: f32, t: &Theme) -> AnyElement {
+    pub(super) fn provider_glyph(&self, key: Option<&str>, edge: f32, t: &Theme) -> AnyElement {
         if self.remote && key.is_none() {
             div().size(px(edge)).flex_shrink_0().into_any_element()
         } else {
@@ -258,7 +253,7 @@ impl AgentSidebar {
                     t,
                 ))
             }
-            None if info.loading => row.child(info.title_element(index)),
+            None if info.loading => row.child(info.title_element(index, t)),
             None => row.label(info.title.clone()),
         };
 
@@ -369,7 +364,7 @@ impl AgentSidebar {
                 Self::locked_title_element(info.title.clone(), lock_selector, ghost, t)
                     .into_any_element()
             }
-            None => info.title_element(index).into_any_element(),
+            None => info.title_element(index, t).into_any_element(),
         };
 
         let mut row = if let Some(render) = self.card_skin.regions.chat_card {

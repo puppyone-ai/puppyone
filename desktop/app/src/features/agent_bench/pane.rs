@@ -341,8 +341,11 @@ impl AgentBench {
                 let drag_title = title.clone();
                 let mark_key = icon.clone();
                 let grip = move |header_color| {
-                    let mark =
-                        agent_mark(mark_key.as_deref(), header_color, &t, metrics.header_mark);
+                    // Reserve the grip while waiting so the title stays put
+                    // and a pane can still be dragged by its hover handle.
+                    let mark = show_mark.then(|| {
+                        agent_mark(mark_key.as_deref(), header_color, &t, metrics.header_mark)
+                    });
                     let drag = PaneDrag {
                         tab,
                         title: drag_title,
@@ -369,7 +372,7 @@ impl AgentBench {
                         .child(
                             div()
                                 .group_hover(grip_hover.clone(), |s| s.invisible())
-                                .child(mark),
+                                .children(mark),
                         )
                         .child(
                             div()
@@ -483,11 +486,7 @@ impl AgentBench {
                     title: name_text,
                     title_view: Some(name),
                     location,
-                    grip: if show_mark {
-                        Some(Box::new(grip))
-                    } else {
-                        None
-                    },
+                    grip: Some(Box::new(grip)),
                     caption: Some(caption),
                     actions: None,
                 });
