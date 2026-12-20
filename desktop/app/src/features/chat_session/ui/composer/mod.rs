@@ -18,7 +18,9 @@ mod toolbar;
 
 use super::elements::mention_chip;
 use super::pickers::SessionPickers;
-use super::pickers::session_menu::{composer_frame, composer_prompt, composer_toolbar};
+use super::pickers::session_menu::{
+    SessionTriggerStyle, composer_frame, composer_prompt, composer_toolbar,
+};
 use super::theme::AgentTheme;
 use crate::agent::contract::dto::{
     DraftReference, PromptMention, ReferenceKind, ReferenceStatus, SlashCommand,
@@ -157,7 +159,7 @@ pub enum ComposerEvent {
 impl EventEmitter<ComposerEvent> for ComposerView {}
 
 /// Optional custom trailing session picker renderer for the composer toolbar.
-pub type CustomSessionPicker = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+pub type CustomSessionPicker = Rc<dyn Fn(SessionTriggerStyle, &mut Window, &mut App) -> AnyElement>;
 
 pub struct ComposerView {
     skin: std::sync::Arc<crate::features::ui_templates::Skin>,
@@ -322,7 +324,7 @@ fn byte_offset(text: &str, units: usize) -> usize {
 pub use crate::features::chat_session::domain::seeded::mime_for;
 
 impl ComposerView {
-    fn inline_reply(&self) -> bool {
+    pub(in crate::features::chat_session) fn inline_reply(&self) -> bool {
         self.data.is_reply && self.skin.default_composer()
     }
 
@@ -337,6 +339,7 @@ impl ComposerView {
         self.skin = skin;
         if reconfigure {
             self.configure_editor(cx);
+            self.sync_placeholder(cx);
         }
         cx.notify();
     }
@@ -350,7 +353,10 @@ impl ComposerView {
             PROMPT_ROWS.0
         };
         self.input.update(cx, |input, cx| {
-            if let Some(font) = style.and_then(|s| s.font) {
+            if let Some(font) = style
+                .and_then(|s| s.font)
+                .or_else(|| self.inline_reply().then(|| theme::ty().ui.body))
+            {
                 let size = font.clamp(10., 32.);
                 let line = style
                     .and_then(|s| s.line)
@@ -362,7 +368,11 @@ impl ComposerView {
             } else {
                 configure_prompt_rows(input, min_rows, cx);
             }
-            input.placeholder_color = Some(|t| t.ink_tertiary());
+            input.placeholder_color = if self.inline_reply() {
+                Some(|t| t.muted)
+            } else {
+                Some(|t| t.ink_tertiary())
+            };
             cx.notify();
         });
     }
@@ -445,8 +455,16 @@ impl ComposerView {
         if changed_layout {
             self.configure_editor(cx);
         }
+        self.sync_placeholder(cx);
+        self.sync(window, cx);
+        cx.notify();
+    }
+
+    fn sync_placeholder(&self, cx: &mut Context<Self>) {
         let placeholder = if self.data.hide_placeholder {
             String::new()
+        } else if self.inline_reply() && !self.data.running {
+            crate::localization::t("agent.composer.placeholder.reply").to_string()
         } else if crate::text::trim(&self.data.placeholder).is_empty() {
             crate::localization::t("agent.composer.placeholder.default").to_string()
         } else {
@@ -454,8 +472,6 @@ impl ComposerView {
         };
         self.input
             .update(cx, |input, cx| input.set_placeholder(placeholder, cx));
-        self.sync(window, cx);
-        cx.notify();
     }
     /// Whether the editor is composing (IME) text.
     pub fn composing(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -630,6 +646,9 @@ impl ComposerView {
         let fill = self.skin.fill_composer();
         let frame = composer_frame(&a, focused)
             .debug_selector(|| "agent-composer-card".into())
+            .when(inline_reply && !focused, |d| {
+                d.border_color(a.border_subtle)
+            })
             .bg(Rgba {
                 a: 1.,
                 ..a.composer_surface
