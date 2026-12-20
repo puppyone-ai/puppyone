@@ -212,6 +212,7 @@ impl Channel1Handler for Computer {
 }
 
 struct Account {
+    tunnel_down: std::sync::atomic::AtomicBool,
     catalog: Value,
     computers: Vec<Arc<Fake>>,
     endpoints: Vec<Arc<Computer>>,
@@ -231,6 +232,9 @@ impl Cloud for Account {
         self.computers[0].origin()
     }
     fn tunnel(&self, url: &url::Url) -> Result<Box<dyn Socket>, HostError> {
+        if self.tunnel_down.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(HostError::new("tunnel_unavailable"));
+        }
         let folder = url.path_segments().unwrap().nth(4).unwrap();
         let i = if folder == NOTES {
             2
@@ -289,6 +293,7 @@ fn account(root: &std::path::Path) -> Arc<Account> {
         ));
     }
     Arc::new(Account {
+        tunnel_down: Default::default(),
         catalog: json!({"devices":devices}),
         computers,
         endpoints,
@@ -321,6 +326,15 @@ fn windows_shows_mac_projects_from_one_home_grant_and_folds_them_locally(cx: &mu
 }
 
 fn check(here: usize, discovery: bool, cx: &mut TestAppContext) {
+    check_access(here, discovery, false, cx)
+}
+
+#[gpui::test]
+fn an_online_peer_with_a_broken_tunnel_has_one_retry_for_both_channels(cx: &mut TestAppContext) {
+    check_access(0, false, true, cx)
+}
+
+fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     let fleet = account(&root);
@@ -410,6 +424,48 @@ fn check(here: usize, discovery: bool, cx: &mut TestAppContext) {
     };
     const NOTES_ROW: &str = "agent-sidebar-path-aaaa0000-0000-4111-8111-000000000003-eeee0000-0000-4111-8111-000000000003";
     const PRODUCT_ROW: &str = "agent-sidebar-path-aaaa0000-0000-4111-8111-000000000003-bbbb0000-0000-4111-8111-000000000003";
+    if outage {
+        use crate::app::sessions::{RemoteAccess, SessionsEvent};
+        use std::sync::atomic::Ordering::SeqCst;
+        fleet.tunnel_down.store(true, SeqCst);
+        click(cx, TILE[1]);
+        settle_cloud(&view, cx, "shared remote outage", &|s, cx| {
+            s.agent.sessions.read(cx).remote_access(cx) == Some(RemoteAccess::Failed)
+        });
+        draw(cx);
+        assert!(cx.debug_bounds("ade-remote-retry").is_some());
+        assert!(cx.debug_bounds("ade-files-switching-error").is_none());
+        assert!(cx.debug_bounds("launcher-composer-input").is_none());
+        let generation = view.read_with(cx, |s, cx| s.active_context(cx).generation());
+        view.update_in(cx, |s, w, cx| {
+            s.sessions_event(
+                &SessionsEvent::RetryRemote {
+                    generation: generation.wrapping_sub(1),
+                },
+                w,
+                cx,
+            );
+            assert_eq!(
+                s.agent.sessions.read(cx).remote_access(cx),
+                Some(RemoteAccess::Failed)
+            );
+        });
+        fleet.tunnel_down.store(false, SeqCst);
+        click(cx, "ade-remote-retry");
+        verify(1, PROJECTS[1], cx);
+        settle_cloud(&view, cx, "directory recovered", &|s, cx| {
+            let sessions = s.agent.sessions.read(cx);
+            sessions.remote_access(cx) == Some(RemoteAccess::Ready)
+                && sessions
+                    .directory_issue(&sessions.active_machine())
+                    .is_none()
+        });
+        draw(cx);
+        assert!(cx.debug_bounds("ade-remote-retry").is_none());
+        assert!(cx.debug_bounds("launcher-composer-input").is_some());
+        assert!(fleet.endpoints[1].turns.lock().unwrap().is_empty());
+        return;
+    }
     if discovery {
         let update = |cx: &mut VisualTestContext, data: &Value| {
             cx.update(|_, cx| {

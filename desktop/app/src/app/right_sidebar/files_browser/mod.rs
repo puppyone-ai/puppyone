@@ -609,7 +609,18 @@ impl Render for FilesBrowser {
 
         let body: AnyElement = if let Some((_, err)) = switching_error {
             self.grid_reflow.reset();
-            self.render_switching_error(err, cx)
+            let shared = self
+                .sessions
+                .as_ref()
+                .and_then(WeakEntity::upgrade)
+                .is_some_and(|s| {
+                    s.read(cx).remote_access(cx) == Some(crate::app::sessions::RemoteAccess::Failed)
+                });
+            if shared {
+                div().size_full().into_any_element()
+            } else {
+                self.render_switching_error(err, cx)
+            }
         } else if switching_target.is_some() {
             self.grid_reflow.reset();
             self.render_switching_skeleton(view_mode, cx)

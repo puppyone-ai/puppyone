@@ -1463,6 +1463,15 @@ impl Shell {
         use super::super::active_context::WorkspaceTarget;
         use sessions::SessionsEvent;
         match event {
+            SessionsEvent::RetryRemote { generation } => {
+                if let Some((device, folder)) = self
+                    .agent
+                    .sessions
+                    .update(cx, |s, cx| s.retry_remote(*generation, cx))
+                {
+                    self.sync_remote_workspace_silently(device, Some(folder), window, cx);
+                }
+            }
             SessionsEvent::LocalSubmitted { session } => {
                 self.agent
                     .sidebar

@@ -16,6 +16,17 @@ pub(super) struct RemoteHistory {
 }
 
 impl RemoteHistory {
+    pub(super) fn unavailable(&self) -> bool {
+        self.issue
+            .as_ref()
+            .is_some_and(|error| error.code == SessionPortErrorCode::Unavailable && error.retryable)
+    }
+
+    pub(super) fn matches(&self, device: &str, folder: &str) -> bool {
+        self.device().eq_ignore_ascii_case(device)
+            && self.target.folder.eq_ignore_ascii_case(folder)
+    }
+
     pub(super) fn device(&self) -> &str {
         &self.target.device
     }
@@ -50,6 +61,17 @@ impl Target {
 }
 
 impl Sessions {
+    /// Wake the existing reader, retaining its snapshot and any queued edits.
+    pub(super) fn wake_remote_history(&self) {
+        if let Some(wake) = self
+            .projects
+            .get(self.context().machine())
+            .and_then(|v| v.wake.as_ref())
+        {
+            let _ = wake.try_send(());
+        }
+    }
+
     pub(in crate::app) fn directory_issue(&self, machine: &Machine) -> Option<&str> {
         if machine.is_local() {
             return self.directory.issue.as_deref();
@@ -263,9 +285,11 @@ impl Sessions {
                         }
                     }
                     Some(Err(())) => {
-                        cx.background_executor()
-                            .timer(Duration::from_secs(delay))
-                            .await;
+                        let _ = futures_util::future::select(
+                            Box::pin(cx.background_executor().timer(Duration::from_secs(delay))),
+                            Box::pin(rx.recv()),
+                        )
+                        .await;
                         delay = (delay * 2).min(30);
                     }
                 }

@@ -15,10 +15,21 @@
 mod appearance_sync;
 mod arrangement;
 mod context;
+mod remote_access;
+pub(in crate::app) use remote_access::RemoteAccess;
 
 pub(in crate::app) enum ChatNotice {
     Status(&'static str),
-    Offline { platform: String, name: String },
+    Offline {
+        platform: String,
+        name: String,
+    },
+    Connection {
+        platform: String,
+        name: String,
+        reason: String,
+        generation: u64,
+    },
 }
 mod library;
 mod local_directory;
@@ -89,6 +100,9 @@ fn remote_key(session: &Session) -> Option<RemoteSessionKey> {
 
 /// What the store tells the window.
 pub(in crate::app) enum SessionsEvent {
+    RetryRemote {
+        generation: u64,
+    },
     /// A card came to the front; the window's files/ContextDrawer follow the
     /// Machine (and local folder) of the focused session.
     Activated { generation: u64 },
@@ -132,6 +146,7 @@ pub(in crate::app) struct Sessions {
     directory: local_directory::LocalDirectory,
     projects: HashMap<Machine, projects::ProjectView>,
     remote_history: Option<remote_history::RemoteHistory>,
+    remote_open: Option<remote_access::RemoteOpen>,
     denied_directories: HashMap<Machine, HashSet<String>>,
     /// The saved library has been read (nothing is saved before).
     loaded: bool,
@@ -246,6 +261,7 @@ impl Sessions {
             directory: Default::default(),
             projects: HashMap::new(),
             remote_history: None,
+            remote_open: None,
             denied_directories: HashMap::new(),
             loaded: false,
             waiting_for_launch: false,

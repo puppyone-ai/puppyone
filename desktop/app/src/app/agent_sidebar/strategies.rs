@@ -133,8 +133,24 @@ impl AgentSidebar {
         }
     }
 
-    fn append_directory_issue(builder: &mut LayoutBuilder, s: &Sessions, desc: &MachineDescriptor) {
+    fn append_directory_issue(
+        builder: &mut LayoutBuilder,
+        s: &Sessions,
+        desc: &MachineDescriptor,
+        cx: &App,
+    ) {
         if let Some(message) = s.directory_issue(&desc.machine) {
+            if desc.machine.is_remote()
+                && matches!(
+                    s.remote_access(cx),
+                    Some(
+                        crate::app::sessions::RemoteAccess::Failed
+                            | crate::app::sessions::RemoteAccess::Reconnecting
+                    )
+                )
+            {
+                return;
+            }
             builder.push_row(
                 format!("directory-issue:{}", desc.key),
                 64.,
@@ -206,7 +222,7 @@ impl AgentSidebar {
                 },
             );
             if expanded {
-                Self::append_directory_issue(&mut builder, s, desc);
+                Self::append_directory_issue(&mut builder, s, desc, cx);
             }
             let open = if desc.creating {
                 false
@@ -286,7 +302,7 @@ impl AgentSidebar {
         let mut display_index = 0usize;
 
         if let Some(desc) = machines.iter().find(|d| d.machine == target_machine) {
-            Self::append_directory_issue(&mut builder, s, desc);
+            Self::append_directory_issue(&mut builder, s, desc, cx);
             if mode.group_heading.is_some()
                 && (desc.is_local() || self.has_remote_projects(s, desc, cx))
             {
@@ -452,7 +468,7 @@ impl AgentSidebar {
                 },
             );
             if expanded && !self.overview {
-                Self::append_directory_issue(&mut builder, s, desc);
+                Self::append_directory_issue(&mut builder, s, desc, cx);
             }
             let open = if let Some(cards) = overview_cards {
                 for card in cards {
