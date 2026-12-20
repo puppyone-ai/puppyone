@@ -3,7 +3,7 @@ import CoreGraphics
 import Observation
 
 /// No view owns a network handle. The app supplies a freshly authorized writer
-/// when a permitted file opens or the user checks an uncertain receipt.
+/// when a permitted file opens or an uncertain receipt needs checking.
 struct FileWriter {
     let base: String
     let submit: @MainActor (String, String) async throws -> FileSaveResult
@@ -37,7 +37,12 @@ final class FileSession {
     var message: String?
     var selection = NSRange(location: 0, length: 0)
     @ObservationIgnored var offset = CGPoint.zero
-    var composing = false
+    var composing = false {
+        didSet {
+            if oldValue && !composing { autosave.changed(self) }
+        }
+    }
+    @ObservationIgnored let autosave = FileAutosave()
     var textFocused = false
     var hideKeyboard = 0
     private var undoFrames = [Frame]()
@@ -59,7 +64,7 @@ final class FileSession {
     var canSave: Bool { editing && dirty && !busy && !saving && !composing && conflict == nil && !uncertain }
     var canEdit: Bool { content != nil && kind != .preview && readOnly == nil && !revoked }
     var format: String { String(describing: kind) }
-    var needsDecision: Bool { dirty || saving || uncertain || conflict != nil }
+    var hasPendingChanges: Bool { dirty || saving || uncertain || conflict != nil }
     var needsWriter: Bool { canEdit && !editing && !recoverable }
 
     func load(_ read: () async throws -> MobileFilePreview) async throws {
@@ -86,7 +91,7 @@ final class FileSession {
                     try drafts.remove(id)
                 } else {
                     recovery = draft
-                    recoverable = true
+                    recoverable = draft.autosave != true
                 }
             }
         } catch {
@@ -130,7 +135,10 @@ final class FileSession {
     func start(recoverDraft: Bool = false, _ open: () async throws -> FileWriter) async {
         guard canEdit, !busy, !editing, !recoverable || recoverDraft else { return }
         busy = true
-        defer { busy = false }
+        defer {
+            busy = false
+            if editing { autosave.resume(self) }
+        }
         do {
             let next = try await open()
             guard !revoked, !Task.isCancelled else { return }
@@ -193,11 +201,18 @@ final class FileSession {
     private func changed() {
         dirty = !source.utf8.elementsEqual(base.utf8)
         if !uncertain { message = nil }
+        autosave.changed(self)
         delayed?.cancel()
         delayed = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(360)) } catch { return }
             self?.flush()
         }
+    }
+
+    /// Save the draft synchronously before a navigation or lifecycle transition.
+    func checkpoint() {
+        flush()
+        autosave.expedite(self)
     }
 
     func flush() {
@@ -207,7 +222,7 @@ final class FileSession {
         do {
             if dirty || pending != nil || conflict != nil {
                 let draft = FileDraft(version: 1, identity: id, base: fingerprint, pending: pending, source: source,
-                                      format: format, serial: serial, date: Date(), cursor: selection.location)
+                                      format: format, serial: serial, date: Date(), cursor: selection.location, autosave: true)
                 try drafts.write(draft)
             } else { try drafts.remove(id) }
             draftError = false
@@ -220,7 +235,10 @@ final class FileSession {
         saving = true
         pending = FileIdentity.digest(submitted)
         flush()
-        defer { saving = false }
+        defer {
+            saving = false
+            autosave.resume(self)
+        }
         do {
             let result = try await writer.submit(base, submitted)
             guard !revoked else { return }
@@ -242,7 +260,10 @@ final class FileSession {
     func reconcile(_ open: () async throws -> FileWriter) async {
         guard uncertain, !busy, !revoked, !saving else { return }
         busy = true
-        defer { busy = false }
+        defer {
+            busy = false
+            autosave.resume(self)
+        }
         do {
             let fresh = try await open()
             guard !revoked else { return }
@@ -254,23 +275,23 @@ final class FileSession {
             message = nil
             if confirmed { acknowledge(fresh.base) }
             else if digest != fingerprint { conflict = fresh.base }
-            else { message = "Your changes weren’t saved. Tap Save to try again." }
+            else { dirty = !source.utf8.elementsEqual(base.utf8) }
             flush()
-        } catch { message = Self.errorText(error) }
+        } catch {
+            if !revoked { message = Self.errorText(error) }
+        }
     }
 
     private func acknowledge(_ saved: String) {
-        if source.utf8.elementsEqual(saved.utf8) {
-            // Successful writes advance the same document handle. Keep the caret
-            // and keyboard in place so the next keystroke edits the new revision.
-            resetBase(saved)
-            message = nil
-        } else {
-            base = saved
-            fingerprint = FileIdentity.digest(saved)
-            dirty = true
-            message = "Earlier changes saved. Your latest edits are still on this phone."
+        // Acknowledgement advances only the document revision. Re-projecting
+        // would replace marked text, move the caret and clear undo on every pause.
+        base = saved
+        fingerprint = FileIdentity.digest(saved)
+        if case .text(_, let type, let language) = content {
+            content = .text(text: saved, kind: type, language: language)
         }
+        dirty = !source.utf8.elementsEqual(saved.utf8)
+        message = nil
     }
 
     func discard() {
@@ -280,6 +301,7 @@ final class FileSession {
     }
 
     private func finish() {
+        autosave.cancel()
         delayed?.cancel()
         writer = nil
         conflict = nil

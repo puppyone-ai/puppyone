@@ -10,6 +10,20 @@ final class FileInlineTests: XCTestCase {
         var dockHeight: CGFloat?
     }
 
+    /// A paired device may launch the runner behind the lock screen. Do not
+    /// start the view checks until UIKit can actually present a window.
+    static func activeScene() async throws -> UIWindowScene {
+        func foreground() -> UIWindowScene? {
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+                .first { $0.activationState == .foregroundActive }
+        }
+        for _ in 0..<200 {
+            if let scene = foreground() { return scene }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        return try XCTUnwrap(foreground(), "Unlock the phone and keep the test app in the foreground.")
+    }
+
     private func waitFor(_ condition: () -> Bool) async throws {
         for _ in 0..<100 {
             if condition() { return }
@@ -41,7 +55,7 @@ final class FileInlineTests: XCTestCase {
         let path = ["周报.md"]
         store.filesState[cid] = .ready
         store.navigator.path = [.file(cid, path)]
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let scene = try await Self.activeScene()
         let previous = scene.keyWindow
         let window = UIWindow(windowScene: scene)
         defer {
@@ -73,13 +87,16 @@ final class FileInlineTests: XCTestCase {
         text.insertText("明天")
         XCTAssertTrue(session.canSave)
         XCTAssertEqual(backend.writes, 0)
-        await session.save()
+        try await waitFor { backend.writes == 1 && !session.hasPendingChanges }
         XCTAssertEqual(backend.writes, 1)
         XCTAssertTrue(backend.text.contains("**明天完成**"))
         XCTAssertTrue(text.isEditable)
-        XCTAssertFalse(session.needsDecision)
+        XCTAssertFalse(session.hasPendingChanges)
+        text.selectedRange = (text.text as NSString).range(of: "明天")
+        text.insertText("周五")
         XCTAssertTrue(text.resignFirstResponder())
-        try await waitFor { (layout.dockHeight ?? 0) > 0 }
+        try await waitFor { (layout.dockHeight ?? 0) > 0 && backend.writes == 2 }
+        XCTAssertTrue(backend.text.contains("**周五完成**"))
     }
 }
 

@@ -32,6 +32,8 @@ struct FileDraft: Codable {
     let serial: Int
     let date: Date
     let cursor: Int
+    // Earlier manual-save drafts require explicit recovery before they can sync.
+    var autosave: Bool? = nil
 }
 
 /// Small, bounded snapshots. Serialized on the same actor as discard, sign-out and

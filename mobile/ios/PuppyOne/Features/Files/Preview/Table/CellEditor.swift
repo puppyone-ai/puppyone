@@ -42,6 +42,8 @@ struct CellEditor: UIViewRepresentable {
             self.index = index
         }
 
+        func textViewDidEndEditing(_ view: UITextView) { session.checkpoint() }
+
         func textViewDidChange(_ view: UITextView) {
             session.composing = view.markedTextRange != nil
             guard !session.composing, let table = session.table else { return }

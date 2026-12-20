@@ -16,7 +16,10 @@ final class FileRegistry {
     }
 
     func session(_ key: FileIdentity) -> FileSession {
-        if let active = sessions[key] { return active }
+        if let active = sessions[key] {
+            active.autosave.onSettled = nil
+            return active
+        }
         let next = FileSession(key, drafts: drafts)
         next.offset = positions[key] ?? .zero
         sessions[key] = next
@@ -25,10 +28,13 @@ final class FileRegistry {
 
     func leave(_ session: FileSession) {
         guard sessions[session.id] === session else { return }
-        session.flush()
         positions[session.id] = session.offset
-        // An untouched file also has an editor. Only retain actual work.
-        if !session.needsDecision && !session.composing { sessions[session.id] = nil }
+        session.autosave.onSettled = { [weak self] finished in
+            guard let self, sessions[finished.id] === finished else { return }
+            sessions[finished.id] = nil
+        }
+        session.checkpoint()
+        if !session.hasPendingChanges && !session.composing { sessions[session.id] = nil }
     }
 
     func reconcile(account: String, personal: Bool, readable: Set<String>, writable: Set<String>) {

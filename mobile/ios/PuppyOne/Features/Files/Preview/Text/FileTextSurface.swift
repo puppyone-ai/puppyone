@@ -96,7 +96,10 @@ struct FileTextSurface: UIViewRepresentable {
         }
 
         func textViewDidBeginEditing(_ view: UITextView) { session.textFocused = true }
-        func textViewDidEndEditing(_ view: UITextView) { session.textFocused = false }
+        func textViewDidEndEditing(_ view: UITextView) {
+            session.textFocused = false
+            session.checkpoint()
+        }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { true }

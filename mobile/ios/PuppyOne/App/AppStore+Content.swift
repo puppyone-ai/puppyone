@@ -60,6 +60,16 @@ extension AppStore {
         guard let files = backend.files else { throw ServiceUnavailable() }
         let key = try fileIdentity(cid, path: path)
         let session = fileRegistry.session(key)
+        session.autosave.reopen = { [weak self, weak session] in
+            guard let self, let session, !session.revoked, try self.fileIdentity(cid, path: path) == key
+            else { throw ServiceUnavailable() }
+            switch self.filesState[cid] ?? .closed {
+            case .closed, .failed: self.openFiles(cid, again: true)
+            case .opening, .ready: break
+            }
+            guard self.filesState[cid] == .ready else { throw ServiceUnavailable() }
+            return try await self.fileWriter(cid, path: path, for: session)
+        }
         try await session.load {
             let preview = try await files.preview(computerId: cid, path: path)
             guard try fileIdentity(cid, path: path) == key else { throw ServiceUnavailable() }

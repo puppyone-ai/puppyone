@@ -1,14 +1,12 @@
 import SwiftUI
 
 struct CoreFileView: View {
-    @Environment(\.dismiss) private var dismiss
     @Environment(AppStore.self) private var store
     @Environment(\.scenePhase) private var phase
     var cid: String
     var path: [String]
     @State private var session: FileSession?
     @State private var error: String?
-    @State private var confirming = false
     @State private var comparing = false
     @State private var discardDraft = false
     private struct LoadKey: Hashable { let state: FilesState, cid: String, path: [String] }
@@ -50,22 +48,12 @@ struct CoreFileView: View {
             if let session { store.fileRegistry.leave(session) }
         }
         .onChange(of: phase) { _, next in
-            if next != .active { session?.flush() }
+            if next != .active { session?.checkpoint() }
+            else if let session, session.uncertain { session.autosave.expedite(session) }
         }
         .navigationTitle(path.last ?? "")
         .navigationBarTitleDisplayMode(.inline)
-        .navigationBarBackButtonHidden(session?.needsDecision == true)
         .toolbar { navigation }
-        .confirmationDialog("Save your changes?", isPresented: $confirming) {
-            if let session {
-                if session.canSave { Button("Save") { save(session, leave: true) } }
-                Button("Discard changes", role: .destructive) {
-                    session.discard()
-                    dismiss()
-                }
-                Button("Keep editing", role: .cancel) {}
-            }
-        }
         .confirmationDialog("Discard the draft on this phone?", isPresented: $discardDraft) {
             Button("Discard draft", role: .destructive) { session?.discard() }
         }
@@ -76,22 +64,9 @@ struct CoreFileView: View {
 
     @ToolbarContentBuilder private var navigation: some ToolbarContent {
         if let session, !session.revoked {
-            if session.needsDecision {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button { confirming = true } label: { Label("Back", systemImage: "chevron.backward") }
-                        .disabled(session.busy || session.saving || session.composing)
-                }
-            }
             ToolbarItemGroup(placement: .topBarTrailing) {
-                if session.saving || session.busy {
-                    ProgressView()
-                } else if session.conflict != nil {
+                if session.conflict != nil {
                     Button("Compare") { comparing = true }
-                } else if session.uncertain {
-                    Button("Check file") { check(session) }
-                } else if session.dirty {
-                    Button("Save") { save(session) }.disabled(!session.canSave)
-                        .accessibilityIdentifier("file-save")
                 } else if session.textFocused {
                     Button { session.hideKeyboard += 1 } label: {
                         Label("Hide keyboard", systemImage: "keyboard.chevron.compact.down")
@@ -99,10 +74,7 @@ struct CoreFileView: View {
                 }
                 if session.conflict == nil {
                     FileTools(session: session) {
-                        if session.textFocused && session.needsDecision {
-                            Button("Hide keyboard", systemImage: "keyboard.chevron.compact.down") { session.hideKeyboard += 1 }
-                        }
-                        if !session.needsDecision {
+                        if !session.hasPendingChanges {
                             if let computer = store.directory.computer(cid), computer.chatFile(path) != nil {
                                 Button("Edit with AI", systemImage: "sparkles") { store.editWithAI(on: computer, path: path) }
                                     .accessibilityIdentifier("file-edit-ai")
@@ -133,9 +105,10 @@ struct CoreFileView: View {
             if session.conflict != nil {
                 Label("The file changed on your computer. Compare both versions before discarding.", systemImage: "exclamationmark.triangle")
             } else if session.uncertain {
-                Label("Save unconfirmed. Check the file after reconnecting.", systemImage: "wifi.exclamationmark")
-                if case .failed = store.filesState[cid] {
-                    Button("Reconnect") { store.openFiles(cid, again: true) }
+                HStack {
+                    Label("Waiting to sync changes.", systemImage: "wifi.exclamationmark")
+                    Spacer()
+                    Button("Retry") { session.autosave.expedite(session) }.disabled(session.busy)
                 }
             } else if let reason = session.readOnly {
                 Label(reason, systemImage: "lock")
@@ -143,7 +116,7 @@ struct CoreFileView: View {
             if session.draftError {
                 Label("Couldn’t update your local draft.", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
             }
-            if let message = session.message {
+            if let message = session.message, !session.uncertain {
                 HStack {
                     if session.needsWriter {
                         Label(message, systemImage: "lock")
@@ -168,6 +141,7 @@ struct CoreFileView: View {
             let next = try await store.previewSession(cid, path: path)
             guard !Task.isCancelled else { return }
             session = next
+            if next.uncertain { next.autosave.expedite(next) }
             error = nil
         } catch {
             if !Task.isCancelled { self.error = FileSession.errorText(error) }
@@ -177,23 +151,6 @@ struct CoreFileView: View {
     private func prepare(_ session: FileSession, recoverDraft: Bool = false) async {
         await session.start(recoverDraft: recoverDraft) {
             try await store.fileWriter(cid, path: path, for: session)
-        }
-    }
-
-    private func check(_ session: FileSession) {
-        Task {
-            await session.reconcile { try await store.fileWriter(cid, path: path, for: session) }
-            if session.conflict != nil { comparing = true }
-        }
-    }
-
-    private func save(_ session: FileSession, leave: Bool = false) {
-        Task {
-            await session.save()
-            if session.conflict != nil { comparing = true }
-            else if leave, !session.needsDecision, !session.revoked, store.navigator.path.last == .file(cid, path) {
-                dismiss()
-            }
         }
     }
 }

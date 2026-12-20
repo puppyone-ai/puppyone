@@ -114,15 +114,15 @@ final class FileSessionTests: XCTestCase {
                 return .saved(text: text)
             }
         }
-        XCTAssertFalse(s.needsDecision)
+        XCTAssertFalse(s.hasPendingChanges)
         XCTAssertFalse(s.needsWriter)
         XCTAssertEqual(saved, ["original"])
         for value in ["first", "second"] {
             s.change(value)
-            XCTAssertTrue(s.needsDecision)
+            XCTAssertTrue(s.hasPendingChanges)
             await s.save()
             XCTAssertTrue(s.editing)
-            XCTAssertFalse(s.needsDecision)
+            XCTAssertFalse(s.hasPendingChanges)
             XCTAssertFalse(s.canSave)
             XCTAssertNil(try drafts.read(id))
         }
@@ -140,7 +140,7 @@ final class FileSessionTests: XCTestCase {
         try await s.load { preview() }
         await s.start { throw MobileError.Failed(reason: "Read only") }
         XCTAssertFalse(s.editing)
-        XCTAssertFalse(s.needsDecision)
+        XCTAssertFalse(s.hasPendingChanges)
         XCTAssertEqual(s.message, "Read only")
         s.change("blocked")
         XCTAssertEqual(s.source, "original")
@@ -192,7 +192,7 @@ final class FileSessionTests: XCTestCase {
         XCTAssertTrue(s.canSave)
         await s.save()
         XCTAssertTrue(s.editing)
-        XCTAssertFalse(s.needsDecision)
+        XCTAssertFalse(s.hasPendingChanges)
         XCTAssertNil(try drafts.read(id))
         XCTAssertEqual(writes, 2)
     }
@@ -225,7 +225,7 @@ final class FileSessionTests: XCTestCase {
             await s.reconcile { writer(current) }
             XCTAssertEqual(s.canSave, current == "original")
             XCTAssertTrue(s.editing)
-            XCTAssertEqual(s.needsDecision, current != "phone")
+            XCTAssertEqual(s.hasPendingChanges, current != "phone")
             XCTAssertEqual(s.conflict, current == "other" ? current : nil)
         }
     }
@@ -242,14 +242,8 @@ final class FileSessionTests: XCTestCase {
         XCTAssertNil(try drafts.read(other))
         let fresh = FileSession(id, drafts: drafts)
         try await fresh.load { preview("desktop") }
-        XCTAssertTrue(fresh.recoverable)
-        await fresh.start {
-            XCTFail("Opening a file must not restore a draft silently")
-            return writer()
-        }
-        XCTAssertFalse(fresh.editing)
-        XCTAssertTrue(fresh.recoverable)
-        await fresh.start(recoverDraft: true) { writer("desktop") }
+        XCTAssertFalse(fresh.recoverable)
+        await fresh.start { writer("desktop") }
         XCTAssertEqual(fresh.conflict, "desktop")
         XCTAssertEqual(fresh.source, "phone")
         XCTAssertFalse(fresh.canSave)
@@ -326,8 +320,8 @@ final class FileSessionTests: XCTestCase {
         await old.save()
         let reopened = FileSession(key, drafts: drafts)
         try await reopened.load { preview("submitted") }
-        XCTAssertTrue(reopened.recoverable)
-        await reopened.start(recoverDraft: true) { writer("submitted") }
+        XCTAssertFalse(reopened.recoverable)
+        await reopened.start { writer("submitted") }
         XCTAssertNil(reopened.conflict)
         XCTAssertEqual(reopened.source, "still typing")
         XCTAssertTrue(reopened.canSave)
