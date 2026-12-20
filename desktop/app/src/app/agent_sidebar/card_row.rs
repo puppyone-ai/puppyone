@@ -36,7 +36,7 @@ impl CardPresentation {
                     .debug_selector(|| "remote-chat-title".into())
                     .w(px(width))
                     .h(px(10.))
-                    .rounded(px(4.))
+                    .rounded(px(visuals::corners().chip))
                     .bg(t.skeleton),
             )
     }
