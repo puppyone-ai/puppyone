@@ -1610,8 +1610,8 @@ fn guest_project_directory_preserves_exact_history_without_owner_access() {
             assert_eq!(limit, 0);
             Ok(Some(vec![SessionSummary {
                 id: "saved".into(),
-                owner_user_id: Some("private".into()),
-                owner_name: Some("private".into()),
+                owner_user_id: Some("private-owner-id".into()),
+                owner_name: Some("private-owner-name".into()),
                 provider_id: Some("codex".into()),
                 ..Default::default()
             }]))
@@ -1635,10 +1635,12 @@ fn guest_project_directory_preserves_exact_history_without_owner_access() {
     };
     assert!(directory.is_single_folder() && directory.has_valid_membership());
     assert_eq!(directory.sessions[0].id, "saved");
+    assert!(directory.sessions[0].owner_user_id.is_none());
+    assert!(directory.sessions[0].owner_name.is_none());
     assert!(
         !serde_json::to_string(&directory)
             .unwrap()
-            .contains("private")
+            .contains("private-owner-")
     );
     assert!(!guest.uses_saved_workspaces());
     assert!(guest.project_changes(Some(&root)).is_none());
