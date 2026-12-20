@@ -49,8 +49,10 @@ pub struct PlanOffer {
     pub per_person: bool,
     /// Fewest people the plan can be bought for.
     pub minimum_seats: u64,
-    /// Cloud projects included; `None` means no cap.
+    /// Cloud computers in the user’s list (one per Cloud project); `None` means no cap.
     pub projects: Option<u64>,
+    /// Maximum single upload in bytes, independent of the pooled storage limit.
+    pub upload_bytes: u64,
     /// Storage included, in bytes.
     pub storage_bytes: Option<u64>,
     /// Cloud computer hours a month.
@@ -88,7 +90,7 @@ pub struct AddOnOffer {
 fn local_plan(id: PlanId) -> PlanOffer {
     let (price_cents, per_person, projects, gb, agent_hours, history_days, team) = match id {
         PlanId::Free => (0, false, 1, 1, 5., 30, false),
-        PlanId::Pro => (2000, false, 20, 10, 40., 30, false),
+        PlanId::Pro => (2000, false, 5, 10, 40., 30, false),
         PlanId::Team => (4000, true, 20, 20, 100., 365, true),
     };
     PlanOffer {
@@ -98,6 +100,11 @@ fn local_plan(id: PlanId) -> PlanOffer {
         per_person,
         minimum_seats: 1,
         projects: Some(projects),
+        upload_bytes: if id == PlanId::Free {
+            100_000_000
+        } else {
+            BYTES_PER_GB
+        },
         storage_bytes: Some(gb * BYTES_PER_GB),
         agent_hours,
         history_days: Some(history_days),
@@ -161,6 +168,9 @@ pub fn resolve_catalog(catalog: Option<&Catalog>) -> CatalogView {
         p.currency != expected.currency
             || p.price_cents != expected.price_cents
             || p.agent_hours != expected.agent_hours
+            || p.storage_bytes != expected.storage_bytes
+            || p.projects != expected.projects
+            || p.upload_bytes != expected.upload_bytes
             || raw.seats.minimum != 1
             || raw.seats.maximum != (p.id != PlanId::Team).then_some(1)
     }) {
@@ -187,6 +197,11 @@ fn plan_from_catalog(id: PlanId, plan: &Plan, unit_seconds: u64) -> PlanOffer {
         per_person,
         minimum_seats: plan.seats.minimum.max(1),
         projects: limit_of(plan, "projects.max"),
+        upload_bytes: plan
+            .fixed_limits
+            .get("upload.max_single_file_bytes")
+            .and_then(Value::as_u64)
+            .unwrap_or_default(),
         storage_bytes: limit_of(plan, "storage.max_bytes"),
         agent_hours: units_to_hours(units as f64, unit_seconds),
         history_days: limit_of(plan, "history.retention_days"),
@@ -334,17 +349,22 @@ pub fn resolve_computer_hours(usage: Option<&Usage>) -> Option<ComputerHours> {
         .allowance
         .as_ref()
         .map_or(DEFAULT_UNIT_SECONDS, |a| a.unit_seconds);
-    let mut hours = ComputerHours::default();
+    // Sum metered units before rounding for display, even across short runs.
+    let (mut personal, mut project) = (0_u64, 0_u64);
+    let mut exhausted = false;
     for computer in &usage.computers {
-        let spent = units_to_hours(computer.units as f64, seconds);
         if computer.kind == "computer.personal" {
-            hours.personal += spent;
+            personal = personal.saturating_add(computer.units);
         } else {
-            hours.project += spent;
+            project = project.saturating_add(computer.units);
         }
-        hours.exhausted |= computer.running && computer.state.as_deref() == Some("exhausted");
+        exhausted |= computer.running && computer.state.as_deref() == Some("exhausted");
     }
-    Some(hours)
+    Some(ComputerHours {
+        personal: units_to_hours(personal as f64, seconds),
+        project: units_to_hours(project as f64, seconds),
+        exhausted,
+    })
 }
 
 pub fn resolve_agent_hours(usage: Option<&Usage>) -> AgentHours {
@@ -367,9 +387,13 @@ pub fn resolve_agent_hours(usage: Option<&Usage>) -> AgentHours {
             hours(runtime.reserved_units as f64),
         ),
     };
-    let remaining = match (allowance, total, used) {
-        (Some(_), Some(total), Some(used)) => Some((total - used - reserved.unwrap_or(0.)).max(0.)),
-        _ => hours(runtime.available_units as f64),
+    let remaining = match allowance {
+        Some(a) => hours(
+            a.granted_units
+                .saturating_sub(a.consumed_units)
+                .saturating_sub(a.reserved_units) as f64,
+        ),
+        None => hours(runtime.available_units as f64),
     };
     AgentHours {
         used,

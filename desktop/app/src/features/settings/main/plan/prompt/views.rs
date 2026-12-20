@@ -98,7 +98,7 @@ impl Surface {
         let (key, icon, ink) = match p.intent {
             Screen { .. } => ("native.billing.screen", "monitor", t.purple),
             Hours(_) => ("native.plan.computerHours", "clock", t.warning),
-            Projects(_) => ("settings.plan.spec.projects", "folder", t.warning),
+            Projects(_) => ("native.plan.computers", "monitor", t.warning),
             Storage(_) => ("settings.plan.storageLabel", "hard-drive", t.warning),
             Seats { .. } | SeatReview(_) => ("settings.plan.peopleLabel", "users", t.purple),
             Stop => ("settings.sidebar.seats", "calendar", t.muted),

@@ -1328,6 +1328,10 @@ fn gain_list(plan: &PlanOffer) -> Vec<String> {
                     Arg::Number(plan.projects.map_or(0, |n| n as i64)),
                 )],
             ),
+            tf(
+                "native.plan.gain.fileSize",
+                &[("size", f::storage(plan.upload_bytes).into())],
+            ),
             tr("native.plan.singleSeat").to_owned(),
         ],
         PlanId::Team => vec![
@@ -1341,6 +1345,13 @@ fn gain_list(plan: &PlanOffer) -> Vec<String> {
                 &[("plan", plan_name(PlanId::Pro).into())],
             ),
             storage,
+            tf(
+                "native.plan.gain.projectsEach",
+                &[(
+                    "projects",
+                    Arg::Number(plan.projects.unwrap_or_default() as i64),
+                )],
+            ),
             tf(
                 "native.plan.gain.history",
                 &[("history", f::history(plan.history_days).into())],

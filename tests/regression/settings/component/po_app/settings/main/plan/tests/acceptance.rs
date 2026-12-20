@@ -326,10 +326,12 @@ fn signed_out_plan_renders_comparable_prices_and_routes_every_offer_to_account()
             "$20",
             "$40",
             "per person / month",
-            "5 h a month, 1 GB, 1 project online",
+            "5 h a month, 1 GB, 1 cloud computer",
             "40 computer hours a month",
             "10 GB of storage",
-            "20 cloud projects",
+            "5 cloud computers",
+            "1 GB per file",
+            "20 cloud computers each",
             "100 computer hours per person a month",
             "Members and roles",
             "Everything in Pro",
@@ -534,7 +536,7 @@ fn computer_time_shows_by_kind_and_warns_when_a_running_computer_is_out_of_hours
         false,
         false,
     );
-    f.contains("Personal computer 1.5 h · Project computers 0.5 h");
+    f.contains("Personal computer 1.5 h · Shared computers 0.5 h");
     f.excludes("Out of computer hours");
 
     reading.computers[0].state = Some("exhausted".into());

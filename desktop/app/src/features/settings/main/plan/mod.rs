@@ -187,8 +187,8 @@ impl SettingsWorkspaceSurface {
                 "seats": {"minimum": 1, "maximum": (cents == 2000).then_some(1)},
                 "features": {"team.member_roles": true, "billing.consolidated": true},
                 "runtime": {"fixed_units": 0, "units_per_seat": if cents == 2000 {2400} else {6000}},
-                "fixed_limits": {"history.retention_days": history},
-                "per_seat_limits": {"projects.max": 20, "storage.max_bytes": gb * GB}})
+                "fixed_limits": {"history.retention_days": history, "upload.max_single_file_bytes": GB},
+                "per_seat_limits": {"projects.max": if cents == 2000 {5} else {20}, "storage.max_bytes": gb * GB}})
         };
         let catalog = json!({"schema_version": "1.2", "runtime": {"unit_seconds": 60},
             "plans": [
@@ -196,7 +196,7 @@ impl SettingsWorkspaceSurface {
                     "currency": "USD", "price_per_seat_cents": 0,
                     "seats": {"minimum": 1, "maximum": 1},
                     "runtime": {"fixed_units": 300, "units_per_seat": 0}, "per_seat_limits": {},
-                    "fixed_limits": {"projects.max": 1, "storage.max_bytes": GB,
+                    "fixed_limits": {"projects.max": 1, "storage.max_bytes": GB, "upload.max_single_file_bytes": 100_000_000,
                         "history.retention_days": 30}},
                 plan("team_v2", "Pro", 2000, 30, 10),
                 plan("enterprise_v2", "Team", 4000, 365, 20)],

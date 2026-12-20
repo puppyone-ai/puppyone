@@ -22,10 +22,10 @@ fn each_plan_says_what_it_adds_and_team_includes_100_hours() {
     crate::localization::set_current("en");
     let view = pricing::resolve_catalog(None);
     let said = |id| gains(view.plan(id).unwrap());
-    assert_eq!(said(PlanId::Free), "5 h a month, 1 GB, 1 project online");
+    assert_eq!(said(PlanId::Free), "5 h a month, 1 GB, 1 cloud computer");
     assert_eq!(
         said(PlanId::Pro),
-        "40 h, 10 GB and 20 projects for one person"
+        "40 h, 10 GB and 5 cloud computers for one person"
     );
     assert_eq!(
         said(PlanId::Team),
