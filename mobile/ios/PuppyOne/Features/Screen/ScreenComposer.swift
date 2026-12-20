@@ -39,7 +39,7 @@ struct ScreenComposer: View {
             }
             if c.canStartChat {
                 Button("New Chat") {
-                    store.navigator.startNewChat(c.id, folder: c.validFolder(store.navigator.chatFolder[c.id]), text: draft.instruction)
+                    store.navigator.startNewChat(c.id, folder: c.validFolder(draft.folder), text: draft.instruction)
                 }
             }
         } label: {

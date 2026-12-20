@@ -18,7 +18,7 @@ struct Composer: View {
         ComposerBar(text: $draft, placeholder: placeholder(working), typing: typing, identifier: "composer",
                     leading: computer.isPersonalHost || store.capabilities.attachments ? leadingControls : nil,
                     canSend: !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, send: send,
-                    stop: working && draft.isEmpty ? { store.stop(chat.id) } : nil) {
+                    stop: working && draft.isEmpty ? { store.chats(for: chat.id)?.stop(chat.id) } : nil) {
             if !attachments.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack {

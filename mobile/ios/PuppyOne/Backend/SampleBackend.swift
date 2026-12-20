@@ -155,14 +155,6 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
     // MARK: ComputerDirectory
 
     func refresh() {
-        #if DEBUG
-        // An external change lets UI tests distinguish a real re-list from a bouncing scroll view.
-        if ProcessInfo.processInfo.environment["PUPPYONE_SAMPLE_FILE_UPDATES"] == "1",
-           let root = fs["todo"]?.firstIndex(where: { $0.n == "workspace" }) {
-            let incoming = FileNode(n: nextId("Incoming-"), d: "Now", kids: [])
-            fs["todo"]?[root].kids?.insert(incoming, at: 0)
-        }
-        #endif
         publishComputers()
     }
     func loadSessions(computerId: String) { _ = computerId }
@@ -187,6 +179,10 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
 
     func rootFolders(computerId: String) -> [FileNode] { fs[computerId] ?? [] }
 
+    #if DEBUG
+    @ObservationIgnored private var workspaceReads = 0
+    #endif
+
     func fileNode(computerId: String, path: [String]) -> FileNode? {
         var kids = fs[computerId] ?? []
         var found: FileNode?
@@ -195,6 +191,15 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
             found = n
             kids = n.kids ?? []
         }
+        #if DEBUG
+        // Each re-list observes one new external item, independently of Home or Chat refreshes.
+        if computerId == "todo", path == ["workspace"],
+           ProcessInfo.processInfo.environment["PUPPYONE_SAMPLE_FILE_UPDATES"] == "1" {
+            let changes = (0..<workspaceReads).map { FileNode(n: "Incoming-\($0)", d: "Now", kids: []) }
+            found?.kids?.insert(contentsOf: changes, at: 0)
+            workspaceReads += 1
+        }
+        #endif
         return found
     }
 

@@ -67,12 +67,14 @@ struct ComputerFiles: View {
     let region: FileSwipeRegion
     @State private var rootError: String?
 
+    private var files: WorkspaceFiles { store.workspace(c.id).files }
+
     var body: some View {
         let path = store.navigator.filesPath[c.id]
         VStack(alignment: .leading, spacing: 0) {
             TabStrip(tab: .files) {
                 HStack(spacing: 12) {
-                    if let path, store.filesReady(c.id) {
+                    if let path, files.ready {
                         FolderLocation(parts: c.displayPath(path)) { depth in go(Array(path.prefix(depth))) }
                     }
                     if c.status != .creating && !c.isPersonalHost {
@@ -100,10 +102,11 @@ struct ComputerFiles: View {
                 Notice(title: "\(c.name) is offline", text: "Files show again when it’s back. Last seen \(c.seen ?? "a while ago").")
             } else if c.status == .creating {
                 Notice(title: "Setting up \(c.name)…", text: nil, busy: true)
-            } else if !store.filesReady(c.id) {
+            } else if !files.ready {
                 FilesWaiting(cid: c.id, name: c.name)
             } else if let path {
                 FolderContents(cid: c.id, path: path, query: query, refreshID: refreshID) { name in go(path + [name]) }
+                    .id(ObjectIdentifier(files.cache))
                     .id(c.isPersonalHost ? [c.id] + c.folderLabels.keys.sorted() + path : path)
                     .transition(.opacity)
             } else if let rootError {
@@ -112,10 +115,10 @@ struct ComputerFiles: View {
                 Ring().frame(maxWidth: .infinity).padding(.top, 120)
             }
         }
-        .task(id: OpenRequest(state: store.filesState[c.id], refreshID: refreshID, online: c.status.isUp)) {
-            if store.capabilities.remoteFiles && (store.filesState[c.id] ?? .closed) == .closed {
-                store.openFiles(c.id)
-            } else if store.filesReady(c.id) && store.navigator.filesPath[c.id] == nil {
+        .task(id: OpenRequest(state: files.state, refreshID: refreshID, online: c.status.isUp)) {
+            if store.capabilities.remoteFiles && (files.state ?? .closed) == .closed {
+                files.open()
+            } else if files.ready && store.navigator.filesPath[c.id] == nil {
                 await start()
             }
         }
@@ -139,7 +142,7 @@ struct ComputerFiles: View {
             return
         }
         do {
-            let root = try await store.folderItems(c.id, [])
+            let root = try await files.rows([])
             guard !Task.isCancelled, store.directory.computer(c.id) != nil, store.navigator.filesPath[c.id] == nil else { return }
             rootError = nil
             store.navigator.filesPath[c.id] = root.first(where: \.folder).map { [$0.name] } ?? []
@@ -155,26 +158,29 @@ struct FolderPage: View {
     var cid: String
     var path: [String]
 
+    private var files: WorkspaceFiles { store.workspace(cid).files }
+
     var body: some View {
         let name = store.directory.computer(cid)?.name ?? ""
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                if !store.filesReady(cid) {
+                if !files.ready {
                     FilesWaiting(cid: cid, name: name)
                 } else {
                     PathRow(parts: [name] + (store.directory.computer(cid)?.displayPath(path) ?? path), back: nil).padding(.bottom, 10)
                     FolderContents(cid: cid, path: path) { sub in store.navigator.path.append(.folder(cid, path + [sub])) }
+                        .id(ObjectIdentifier(files.cache))
                 }
             }
             .padding(.top, 6)
         }
-        .rememberingScroll(for: .folder(cid, path), in: store.navigator)
+        .rememberingScroll(for: .folder(cid, path), in: files, navigator: store.navigator)
         .background(PO.canvas)
         .overlay(alignment: .bottomTrailing) {
-            if store.filesReady(cid) { EditWithAI(cid: cid, path: path, folder: true) }
+            if files.ready { EditWithAI(cid: cid, path: path, folder: true) }
         }
-        .task(id: store.filesState[cid]) {
-            if store.capabilities.remoteFiles && (store.filesState[cid] ?? .closed) == .closed { store.openFiles(cid) }
+        .task(id: files.state) {
+            if store.capabilities.remoteFiles && (files.state ?? .closed) == .closed { files.open() }
         }
         .navigationTitle(store.directory.computer(cid)?.displayPath(path).last ?? name)
         .navigationBarTitleDisplayMode(.inline)
@@ -205,14 +211,12 @@ private struct FolderContents: View {
     var enter: (String) -> Void
     @State private var items: [FileItem]?
     @State private var error: String?
-    private struct Request: Equatable {
-        let refresh: Int
-        let visit: ObjectIdentifier
-    }
+
+    private var files: WorkspaceFiles { store.workspace(cid).files }
 
     var body: some View {
         Group {
-            if let all = items ?? store.navigator.fileCache.rows(cid, path) {
+            if let all = items ?? files.cache.rows(cid, path) {
                 if let error { CachedReadWarning(error: error) { await load() } }
                 let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
                 let items = q.isEmpty ? all : all.filter { $0.name.localizedCaseInsensitiveContains(q) }
@@ -246,19 +250,18 @@ private struct FolderContents: View {
                 Ring().frame(maxWidth: .infinity).padding(.top, 120)
             }
         }
-        .task(id: Request(refresh: refreshID, visit: ObjectIdentifier(store.navigator.fileCache))) { await load() }
+        .task(id: refreshID) { await load() }
     }
 
     private func load() async {
-        let cache = store.navigator.fileCache
+        let cache = files.cache
         do {
-            let rows = try await store.folderItems(cid, path)
-            guard !Task.isCancelled, cache === store.navigator.fileCache else { return }
-            cache.remember(rows, on: cid, path: path)
+            let rows = try await files.rows(path)
+            guard !Task.isCancelled, cache === files.cache else { return }
             items = rows
             error = nil
         } catch {
-            guard !Task.isCancelled, cache === store.navigator.fileCache else { return }
+            guard !Task.isCancelled, cache === files.cache else { return }
             self.error = (error as? MobileError).map(\.text) ?? error.localizedDescription
         }
     }
@@ -337,10 +340,12 @@ struct FilesWaiting: View {
     var cid: String
     var name: String
 
+    private var files: WorkspaceFiles { store.workspace(cid).files }
+
     var body: some View {
-        switch store.filesState[cid] ?? .closed {
+        switch files.state ?? .closed {
         case .failed(let message):
-            Notice(title: "Couldn’t open files", text: message, retry: { store.openFiles(cid, again: true) })
+            Notice(title: "Couldn’t open files", text: message, retry: { files.open(again: true) })
         case .opening(let stage):
             Notice(title: nil, text: stage.isEmpty ? String(localized: "Opening \(name)…") : stage, busy: true)
         default:

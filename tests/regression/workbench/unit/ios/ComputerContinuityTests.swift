@@ -30,10 +30,13 @@ struct ComputerContinuityTests {
     }
 
     @Test func filesHaveASynchronousFirstFrameAndLateReadsCannotRepopulateAfterRevocation() {
-        let nav = Navigator()
-        let c = computer()
+        let store = AppStore.sample()
+        let nav = store.navigator
+        var c = computer()
+        store.directory.computers = [c]
+        let files = store.workspace(c.id).files
         nav.openComputer(c.id, tab: .files)
-        let cache = nav.fileCache
+        let cache = files.cache
         let path = ["a", "notes.md"]
         let before = FileContent.text(text: "one", kind: "markdown", language: nil)
         let after = FileContent.text(text: "two", kind: "markdown", language: nil)
@@ -45,22 +48,70 @@ struct ComputerContinuityTests {
         nav.selectTab(.screen, on: c.id)
         nav.selectTab(.chats, on: c.id)
         nav.selectTab(.files, on: c.id)
-        #expect(nav.fileCache.rows(c.id, ["a"]) == [row])
-        #expect(nav.fileCache.file(c.id, path) == before)
-        #expect(nav.fileCache.file(c.id, ["b", "notes.md"]) == nil)
-        #expect(nav.fileCache.file("other", path) == nil)
+        #expect(files.cache.rows(c.id, ["a"]) == [row])
+        #expect(files.cache.file(c.id, path) == before)
+        #expect(files.cache.file(c.id, ["b", "notes.md"]) == nil)
+        #expect(files.cache.file("other", path) == nil)
         cache.remember(after, on: c.id, path: path)
-        #expect(nav.fileCache.file(c.id, path) == after)
-        nav.revokeFolders(on: c, paths: ["a"], agents: [])
+        #expect(files.cache.file(c.id, path) == after)
+        c.folderLabels["a"] = nil
+        store.reconcilePlaces([c])
         cache.remember(before, on: c.id, path: path)
-        #expect(nav.fileCache.file(c.id, path) == nil)
-        #expect(nav.fileCache.rows(c.id, ["a"]) == nil)
-        nav.fileCache.remember(after, on: c.id, path: path)
+        #expect(files.cache.file(c.id, path) == nil)
+        #expect(files.cache.rows(c.id, ["a"]) == nil)
+        files.cache.remember(after, on: c.id, path: path)
         nav.switchComputer(from: c.id, to: "other")
-        #expect(nav.fileCache.file(c.id, path) == nil)
-        nav.fileCache.remember(after, on: "other", path: path)
+        #expect(files.cache.file(c.id, path) == nil)
+        let other = store.workspace("other").files
+        other.cache.remember(after, on: "other", path: path)
         nav.reset()
-        #expect(nav.fileCache.file("other", path) == nil)
+        #expect(other.cache.file("other", path) == nil)
+    }
+
+    @Test func returningBeforeTheFirstReadCompletesSharesThePendingRead() async throws {
+        let reads = FileReads<String>()
+        let path = ["notes.md"]
+        var fetches = 0
+        let gate = AsyncStream<Void>.makeStream()
+        let first = Task {
+            try await reads.read(path) {
+                fetches += 1
+                for await _ in gate.stream { break }
+                return "body"
+            }
+        }
+        while fetches == 0 { await Task.yield() }
+        first.cancel()
+        let release = Task { @MainActor in gate.continuation.finish() }
+        let result = try await reads.read(path) {
+            fetches += 1
+            return "duplicate"
+        }
+        await release.value
+        _ = try await first.value
+        #expect(result == "body" && fetches == 1)
+    }
+
+    @Test func leavingTheComputerInvalidatesAnUncooperativeRead() async throws {
+        let store = AppStore.sample()
+        store.navigator.openComputer("todo", tab: .files)
+        let files = store.workspace("todo").files
+        let old = files.cache
+        var entered = false
+        let gate = AsyncStream<Void>.makeStream()
+        let pending = Task {
+            try await old.folderReads.read(["docs"]) {
+                entered = true
+                for await _ in gate.stream { break }
+                return []
+            }
+        }
+        while !entered { await Task.yield() }
+        store.navigator.switchComputer(from: "todo", to: "mac")
+        gate.continuation.finish()
+        await #expect(throws: CancellationError.self) { try await pending.value }
+        #expect(files.cache !== old)
+        #expect(files.cache.rows("todo", ["docs"]) == nil)
     }
 
     @Test func filesKeepOnlyBoundedRecentSnapshots() {
@@ -82,30 +133,33 @@ struct ComputerContinuityTests {
     }
 
     @Test func eachTabOwnsItsBackStackAndAnExplicitPopSticks() {
-        let nav = Navigator()
-        let chat = Route.chat("one")
-        let file = Route.file("a", ["root", "notes.md"])
-        let folder = Route.folder("a", ["root"])
-        nav.openComputer("a")
+        let store = AppStore.sample()
+        let nav = store.navigator
+        let model = store.directory.chat("c1")!
+        let chat = Route.chat(model.id)
+        let file = Route.file("todo", ["root", "notes.md"])
+        let folder = Route.folder("todo", ["root"])
+        nav.openComputer("todo")
         nav.path.append(chat)
-        nav.readingOffsets[chat] = CGPoint(x: 0, y: 420)
-        nav.selectTab(.files, on: "a")
+        model.readingOffset = CGPoint(x: 0, y: 420)
+        nav.selectTab(.files, on: "todo")
         nav.path.append(contentsOf: [folder, file])
-        nav.selectTab(.screen, on: "a")
-        nav.tookOver.insert("a")
-        nav.selectTab(.files, on: "a")
-        #expect(nav.tookOver.isEmpty)
-        #expect(nav.path == [.computer("a"), folder, file])
+        nav.selectTab(.screen, on: "todo")
+        store.toggleInput("todo")
+        #expect(store.inputEnabled("todo"))
+        nav.selectTab(.files, on: "todo")
+        #expect(!store.inputEnabled("todo"))
+        #expect(nav.path == [.computer("todo"), folder, file])
         nav.path.removeLast()
-        nav.selectTab(.chats, on: "a")
-        #expect(nav.path == [.computer("a"), chat])
-        #expect(nav.readingOffsets[chat]?.y == 420)
+        nav.selectTab(.chats, on: "todo")
+        #expect(nav.path == [.computer("todo"), chat])
+        #expect(model.readingOffset?.y == 420)
         nav.path.removeLast()
-        #expect(nav.readingOffsets[chat] == nil)
-        nav.selectTab(.files, on: "a")
-        #expect(nav.path == [.computer("a"), folder])
-        nav.selectTab(.chats, on: "a")
-        #expect(nav.path == [.computer("a")])
+        #expect(model.readingOffset == nil)
+        nav.selectTab(.files, on: "todo")
+        #expect(nav.path == [.computer("todo"), folder])
+        nav.selectTab(.chats, on: "todo")
+        #expect(nav.path == [.computer("todo")])
     }
 
     @Test func directLinksAndChangesOpenedFromChatHaveIndependentDestinations() {
@@ -159,10 +213,11 @@ struct ComputerContinuityTests {
     }
 
     @Test func tabsAndPushedDetailsShareEvenAnInFlightReadWhileRefreshIsOneShot() async throws {
-        let nav = Navigator()
+        let store = AppStore.sample()
+        let nav = store.navigator
         let place = Place(cid: "device:1", folder: "a")
         nav.openComputer(place.cid)
-        let picker = nav.draft(for: place.cid).picker
+        let picker = store.workspace(place.cid).chats.draft.picker
         var opened: [PickerFeed] = []
         func show(refresh: Bool = false, registration: String = "r1") {
             picker.follow(at: place, registration: registration, refresh: refresh) {
@@ -212,22 +267,22 @@ struct ComputerContinuityTests {
         store.directory.computers = [c]
         let nav = store.navigator
         nav.openComputer(c.id, tab: .files)
-        let draft = nav.draft(for: c.id)
-        nav.selectChatFolder("a", on: c)
+        let draft = store.workspace(c.id).chats.draft
+        draft.selectFolder("a", on: c)
         draft.chat = "keep draft A"
         for root in ["a", "a", "b"] {
             let path = [root, "sub", "a plan.md"]
             nav.path.append(.file(c.id, path))
             store.editWithAI(on: c, path: path)
             #expect(nav.path == [.computer(c.id)] && nav.computerTab[c.id] == .chats)
-            #expect(nav.chatFolder[c.id] == root)
+            #expect(draft.folder == root)
             #expect(nav.filesPath[c.id] == [root, "sub"])
             #expect(draft.references == ["sub/a plan.md"])
             #expect(!nav.showNewChat && store.directory.chats(on: c.id).isEmpty)
         }
         #expect(draft.chat.isEmpty)
         draft.chat = "draft B"
-        nav.selectChatFolder("a", on: c)
+        draft.selectFolder("a", on: c)
         #expect(draft.chat == "keep draft A")
         #expect(draft.references == ["sub/a plan.md"])
         #expect(c.chatFile(["view", "a.md"]) == nil)
@@ -235,7 +290,7 @@ struct ComputerContinuityTests {
         c.folders = ["b"]
         store.reconcilePlaces([c])
         #expect(draft.chat.isEmpty && draft.references.isEmpty)
-        nav.selectChatFolder("b", on: c)
+        draft.selectFolder("b", on: c)
         #expect(draft.chat == "draft B")
         #expect(draft.references == ["sub/a plan.md"])
     }
@@ -245,9 +300,9 @@ struct ComputerContinuityTests {
         let c = computer()
         store.directory.computers = [c]
         let nav = store.navigator
-        let draft = nav.draft(for: c.id)
+        let draft = store.workspace(c.id).chats.draft
         nav.openComputer(c.id, tab: .files)
-        nav.selectChatFolder("a", on: c)
+        draft.selectFolder("a", on: c)
         draft.chat = "Keep this"
         let path = ["a", "notes"]
         nav.showFolder(path, on: c.id)
@@ -255,7 +310,7 @@ struct ComputerContinuityTests {
         #expect(nav.computerTab[c.id] == .files)
         store.editWithAI(on: c, path: path, folder: true)
         #expect(nav.computerTab[c.id] == .chats)
-        #expect(nav.chatFolder[c.id] == "a" && nav.filesPath[c.id] == path)
+        #expect(draft.folder == "a" && nav.filesPath[c.id] == path)
         #expect(draft.references == ["notes"] && draft.folderReferences == ["notes"])
         nav.path.append(.folder(c.id, path))
         store.editWithAI(on: c, path: path, folder: true)
@@ -265,11 +320,11 @@ struct ComputerContinuityTests {
         nav.path.removeLast()
         nav.showFolder(["b"], on: c.id)
         store.editWithAI(on: c, path: ["b"], folder: true)
-        #expect(nav.chatFolder[c.id] == "b" && draft.references.isEmpty && draft.folderReferences.isEmpty)
+        #expect(draft.folder == "b" && draft.references.isEmpty && draft.folderReferences.isEmpty)
         #expect(c.chatFile(["view"], folder: true) == nil)
         #expect(c.chatFile(["a"]) == nil)
         #expect(!nav.showNewChat && store.directory.chats(on: c.id).isEmpty)
-        nav.selectChatFolder("a", on: c)
+        draft.selectFolder("a", on: c)
         #expect(draft.chat == "Keep this" && draft.folderReferences == ["notes"])
         draft.references = []
         #expect(draft.folderReferences.isEmpty)
@@ -288,7 +343,7 @@ struct ComputerContinuityTests {
         nav.selectTab(.screen, on: c.id)
         store.editWithAI(on: store.directory.computers[0], path: path)
         #expect(nav.computerTab[c.id] == .screen)
-        #expect(nav.draft(for: c.id).references.isEmpty)
+        #expect(store.workspace(c.id).chats.draft.references.isEmpty)
     }
 }
 

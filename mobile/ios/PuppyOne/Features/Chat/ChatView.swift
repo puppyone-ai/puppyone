@@ -44,7 +44,7 @@ struct ChatView: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if ch.turns.isEmpty, let error = ch.error {
                         // Nothing to hang the error on: it stands where the chat would be.
-                        StoppedLine(text: error, action: "Try Again") { store.reopenChat(ch.id) }
+                        StoppedLine(text: error, action: "Try Again") { store.chats(for: ch.id)?.reopenChat(ch.id) }
                             .padding(.horizontal, 20).padding(.top, 150)
                     } else if ch.turns.isEmpty && store.syncsRemoteHistory && !ch.id.hasPrefix("new-")
                                 && !ch.historyLoaded {
@@ -91,17 +91,17 @@ struct ChatView: View {
                 if phase == .tracking || phase == .interacting { layout.target = nil }
                 guard previous != .idle, phase == .idle, store.navigator.path.last == .chat(id) else { return }
                 let geometry = context.geometry
-                store.navigator.readingOffsets[.chat(id)] = PageMetrics(geometry).atBottom ? nil : geometry.readingPoint
+                ch.readingOffset = PageMetrics(geometry).atBottom ? nil : geometry.readingPoint
                 let y = geometry.readingPoint.y
                 let row = layout.frames.first { $0.value.minY <= y && y < $0.value.maxY }
                 ch.readingTurn = row.map { ($0.key, y - $0.value.minY) }
             }
-            .defaultScrollAnchor(store.navigator.readingOffsets[.chat(id)] == nil ? .bottom : .top, for: .initialOffset)
+            .defaultScrollAnchor(ch.readingOffset == nil ? .bottom : .top, for: .initialOffset)
             // Typing keeps the end above the keyboard; otherwise a growing answer never moves the page.
             .defaultScrollAnchor(typing ? .bottom : .top, for: .sizeChanges)
             .scrollDismissesKeyboard(.interactively)
             .onScrollGeometryChange(for: PageMetrics.self, of: PageMetrics.init) { old, new in
-                if visible == 0, new.visible > 0, let point = store.navigator.readingOffsets[.chat(id)] {
+                if visible == 0, new.visible > 0, let point = ch.readingOffset {
                     restore(ch, fallback: point)
                 }
                 if visible != new.visible { visible = new.visible }
@@ -115,7 +115,7 @@ struct ChatView: View {
             .onChange(of: ch.turns.count) { old, new in
                 guard new > old else { return }
                 if old == 0 {
-                    if let point = store.navigator.readingOffsets[.chat(id)] {
+                    if let point = ch.readingOffset {
                         restore(ch, fallback: point)
                         return
                     }
@@ -192,11 +192,9 @@ struct ChatView: View {
             } message: { Text("The chat goes away on every device. Files the Agent changed stay as they are.") }
             .onAppear {
                 if ch.st == .working || ch.st == .approval { filling = ch.activityTurn?.id }
-                store.openChat(id)
                 if store.shouldAutoFocusEmptyChat(ch) { typing = true }
             }
             .onDisappear {
-                store.closeChat(id)
                 if store.islandChat == nil { store.navigator.islandExpanded = false }
             }
         }

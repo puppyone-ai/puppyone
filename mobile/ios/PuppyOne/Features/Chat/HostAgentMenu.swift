@@ -74,7 +74,7 @@ struct HostReplyPicker: View {
 
     var body: some View {
         let place = Place(cid: chat.c, folder: chat.f)
-        let draft = store.navigator.draft(for: chat.c).picker
+        let draft = store.workspace(chat.c).chats.draft.picker
         let picker = draft.matches(place, registration: registration) ? draft : local
         HostModelSheet(place: place, picker: picker, chat: chat)
             .onAppear { store.followAgents(picker, at: place) }
