@@ -66,13 +66,18 @@ fn the_ade_view_opens_on_the_computer_grid(cx: &mut TestAppContext) {
         );
     });
     assert!(cx.debug_bounds("agent-sidebar-computer-grid").is_some());
+    assert!(cx.debug_bounds("agent-sidebar-grid-machine-local").is_some());
+    assert!(cx.debug_bounds("agent-sidebar-overview").is_none());
     assert!(cx.debug_bounds("agent-sidebar-guide-local").is_none());
+    command(&view, cx, Command::ToggleOverview);
+    assert!(!view.read_with(cx, |s, _| s.agent.overview.open()));
 }
 
 #[gpui::test]
 fn overview_round_trip_keeps_the_draft_and_drawer_and_never_captures_on_entry(
     cx: &mut TestAppContext,
 ) {
+    cx.update(crate::features::flags::enable_overview_fixture);
     let (view, cx) = setup_agent_view(cx);
     view.update(cx, |s, cx| {
         s.prefs.store.update(cx, |p, cx| {
@@ -243,6 +248,7 @@ fn this_mac_opens_files_even_for_screen_requests_and_edge_reopen(cx: &mut TestAp
 #[gpui::test]
 fn overview_moves_one_screen_between_the_grid_and_the_drawer(cx: &mut TestAppContext) {
     use crate::features::cloud::{CatalogState, account};
+    cx.update(crate::features::flags::enable_overview_fixture);
     let (view, cx) = setup_agent_view(cx);
     let (broker, browser, _live) = crate::cloud::auth::responding_live_account_fixture(
         with_catalog(cloud_project_responder()),
@@ -324,6 +330,7 @@ fn overview_all_in_one_workbench_splits_chat_and_zooms_screens_independently(
 ) {
     use crate::app::sessions::Machine;
     use crate::features::cloud::{CatalogState, account};
+    cx.update(crate::features::flags::enable_overview_fixture);
     let (view, cx) = setup_agent_view(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     cx.simulate_resize(size(px(1400.), px(820.)));
@@ -5605,6 +5612,7 @@ fn left_sidebar_layout_routes_between_grid_tree_rail_sections_and_two_line_via_e
         command(view, cx, Command::Escape);
         cx.run_until_parked();
         draw(cx);
+        assert!(cx.debug_bounds("agent-sidebar-overview").is_none());
     };
 
     // 1. Tree: the computer tree with vertical guide line.
@@ -5861,12 +5869,9 @@ fn left_sidebar_layout_routes_between_grid_tree_rail_sections_and_two_line_via_e
         "ComputerGrid tile must be a 32×32 icon-only square: tile={grid_local:?}"
     );
     assert_eq!(grid_header.size.height, px(32.));
-    let overview = cx.debug_bounds("agent-sidebar-overview").unwrap();
-    assert_eq!(overview.size, grid_local.size);
-    assert!(overview.right() <= grid_local.left());
     assert!(
-        (overview.center().x - grid_card_mark.center().x).abs() < px(0.5),
-        "The overview leads the computer row on the same axis as chat icons"
+        (grid_local.center().x - grid_card_mark.center().x).abs() < px(0.5),
+        "The local computer leads the row on the same axis as chat icons"
     );
     assert!(
         grid_local.top() - grid_bounds.top() <= px(8.),
@@ -5897,7 +5902,6 @@ fn left_sidebar_layout_routes_between_grid_tree_rail_sections_and_two_line_via_e
     let dock = cx.debug_bounds("agent-sidebar-arc-dock").unwrap();
     let footer = cx.debug_bounds("agent-sidebar-account-footer").unwrap();
     let local = cx.debug_bounds("agent-sidebar-grid-machine-local").unwrap();
-    let overview = cx.debug_bounds("agent-sidebar-overview").unwrap();
     let add = cx.debug_bounds("agent-sidebar-grid-add").unwrap();
     let header = cx.debug_bounds("agent-sidebar-rail-header-local").unwrap();
     assert!(cx.debug_bounds("agent-sidebar-computer-grid").is_none());
@@ -5905,8 +5909,8 @@ fn left_sidebar_layout_routes_between_grid_tree_rail_sections_and_two_line_via_e
     assert_eq!(header.size, grid_header.size);
     assert!(footer.bottom() <= dock.top());
     assert!(local.top() >= dock.top() && local.bottom() <= dock.bottom());
-    assert!(overview.right() < local.left() && local.right() < add.left());
-    assert_eq!(overview.center().y, add.center().y);
+    assert!(local.right() <= add.left());
+    assert_eq!(local.center().y, add.center().y);
     assert!(
         cx.debug_bounds(leak(format!("agent-sidebar-two-line-row-{}", cards[3])))
             .is_some()
@@ -6396,9 +6400,9 @@ fn arc_dock_swipes_the_visible_machines_and_preserves_the_draft(cx: &mut TestApp
     draw(cx);
     assert_eq!(machine(cx), Machine::cloud("project-a"));
 
-    // Give the dock focus in the gap beside the overview button.
-    let overview = cx.debug_bounds("agent-sidebar-overview").unwrap();
-    let gap = point(overview.right() + px(4.), overview.center().y);
+    // Give the dock focus in the padding before the first computer.
+    let dock = cx.debug_bounds("agent-sidebar-arc-dock").unwrap();
+    let gap = point(dock.left() + px(3.), dock.center().y);
     cx.simulate_click(gap, Modifiers::none());
     cx.simulate_keystrokes("left");
     draw(cx);
@@ -6547,6 +6551,7 @@ fn computer_grid_tile_click_switches_chat_and_right_computer_atomically(
     cx.simulate_keystrokes("alt-s");
     draw(cx);
     view.read_with(cx, |s, cx| {
+        assert!(!s.agent.overview.open(), "cycling must not open Home");
         assert_eq!(s.agent.overview.selected, Some(Machine::cloud("project-a")));
         assert_eq!(s.agent.sessions.read(cx).active_machine(), Machine::Local);
         assert!(!s.panes.read(cx).right().open);

@@ -1163,6 +1163,7 @@ fn check_agent_screen(cx: &mut TestAppContext, custom: bool) {
         draw(cx);
         assert_eq!(cx.debug_bounds("cloud-screen-live").unwrap(), live);
         assert_eq!(connections.load(Ordering::Acquire), count);
+        cx.update(|_, cx| crate::features::flags::enable_overview_fixture(cx));
         command(&view, cx, Command::ToggleOverview);
         draw(cx);
         assert!(cx.debug_bounds("cloud-screen-stage").is_none());
