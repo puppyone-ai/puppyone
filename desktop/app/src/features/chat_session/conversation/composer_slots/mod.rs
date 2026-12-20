@@ -11,7 +11,7 @@ use crate::features::chat_session::session_menu::{
     COMPOSER_ACTION, REPLY_PICKER_HEIGHT, composer_action_well,
 };
 use crate::theme::{self, metric};
-use crate::ui::agent_brand_mark::{LauncherIdentity, launcher_icon};
+use crate::ui::agent_brand_mark::{LauncherIdentity, launcher_icon_at};
 use crate::ui::appearance::ActiveAppearance;
 use crate::ui::components::Icon;
 use gpui::{prelude::*, *};
@@ -84,8 +84,8 @@ pub fn composer_primary_button(
             .into_any_element()
     } else {
         Icon::new("arrow-up")
-            .with_size(px(if idle_reply { 18. } else { 14. }))
-            .stroke(if idle_reply { 1.75 } else { 2. })
+            .with_size(px(14.))
+            .stroke(2.)
             .color(glyph_color)
             .into_any_element()
     };
@@ -152,12 +152,13 @@ pub fn composer_runtime_badge(
         .when(reply, |row| {
             row.h(px(REPLY_PICKER_HEIGHT)).text_size(px(m.left.meta))
         })
-        .when_some(icon_key.filter(|_| !reply), |row, key| {
-            row.child(launcher_icon(
+        .when_some(icon_key, |row, key| {
+            row.child(launcher_icon_at(
                 LauncherIdentity::brand(key),
-                true,
+                if reply { m.left.meta } else { 14. },
                 t.dark,
                 ink,
+                false,
             ))
         })
         .child(div().min_w_0().truncate().child(label.to_owned()))

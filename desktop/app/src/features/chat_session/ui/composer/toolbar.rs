@@ -35,9 +35,7 @@ impl ComposerView {
             items[0] = Some(
                 IconButton::new(
                     "agent-panel-attach",
-                    Icon::new("plus")
-                        .with_size(px(if self.inline_reply() { 18. } else { 16. }))
-                        .stroke(1.75),
+                    Icon::new("plus").with_size(px(16.)).stroke(1.75),
                 )
                 .debug_selector(|| "agent-template-attach".into())
                 .label(t("agent.reference.addFromComputer"))
