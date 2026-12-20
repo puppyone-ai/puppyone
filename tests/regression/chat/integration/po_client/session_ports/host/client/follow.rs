@@ -4,6 +4,104 @@ use crate::workspace::hosts::agent_session::protocol::{
 };
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream};
 
+/// No provider discovery or submit is allowed on this history-only link.
+struct Reconnect(tokio::sync::mpsc::UnboundedSender<DuplexStream>);
+impl Channel1Connector for Reconnect {
+    fn machine_kind(&self) -> MachineKind {
+        MachineKind::RemoteHost
+    }
+    fn connect(&self) -> BoxFuture<'static, Result<AgentSessionClient, SessionPortError>> {
+        let (client, server) = tokio::io::duplex(8192);
+        self.0.send(server).unwrap();
+        Box::pin(async move { Ok(AgentSessionClient::new(client)) })
+    }
+}
+
+#[tokio::test]
+async fn idle_session_reconnects_before_snapshot_without_discovery_or_resubmit() {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let port = HostClient::from_connector(Arc::new(Reconnect(tx)));
+    *port.shared.binding_mode.lock().unwrap() = SessionBindingMode::BoundSaved {
+        session_id: "s".into(),
+        runtime_id: "codex".into(),
+    };
+    let (wake, mut changes) = tokio::sync::mpsc::unbounded_channel();
+    let detach = port
+        .subscribe_wake(Arc::new(move || {
+            let _ = wake.send(());
+        }))
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        for n in 1..=2 {
+            let mut server = BufReader::new(rx.recv().await.unwrap());
+            let watch = read(&mut server).await;
+            assert!(matches!(watch.request, AgentSessionRequest::SubscribeEvents {
+                session_id: Some(ref sid), run_id: None, admissions_only: true, ..
+            } if sid == "s"));
+            send(&mut server, WireResponse::ok(watch.id, AgentSessionResponse::Subscribed { subscription_id:"watch".into() })).await;
+            let history = read(&mut server).await;
+            assert!(matches!(history.request, AgentSessionRequest::GetRuns {session_id} if session_id == "s"));
+            let runs = (1..=n).map(|id| DurableRun {
+                id: format!("r{id}"), session_id: "s".into(), request_id: format!("q{id}"),
+                provider_id: Some("codex".into()), state: DurableRunState::Succeeded,
+                prompt: format!("question {id}"), assistant_text: format!("answer {id}"), ..Default::default()
+            }).collect();
+            send(&mut server, WireResponse::ok(history.id, AgentSessionResponse::Runs {
+                session: Some(SessionSummary { id: "s".into(), provider_id: Some("codex".into()), ..Default::default() }), runs,
+            })).await;
+            changes.recv().await.unwrap();
+            assert_eq!(port.shared.sessions.runs("s").len(), n);
+            // Dropping the server here closes the actual multiplexed connection.
+            if n == 2 {
+                let unwanted = DurableRun {id:"foreign".into(), session_id:"other".into(), provider_id:Some("codex".into()), request_id:"wrong".into(), state:DurableRunState::Running, ..Default::default()};
+                send(&mut server, WireResponse::push(WirePush::RunEvents {subscription_id:"watch".into(), events:vec![RunEvent{run_id:unwanted.id.clone(),seq:0,kind:RunEventKind::Reset{run:Box::new(unwanted)}}]})).await;
+                // A valid admission immediately behind the foreign one acts as
+                // a barrier. Its run follow must also skip catalog discovery.
+                let next = DurableRun {id:"r3".into(), session_id:"s".into(), provider_id:Some("codex".into()), request_id:"q3".into(), state:DurableRunState::Running, ..Default::default()};
+                send(&mut server, WireResponse::push(WirePush::RunEvents {subscription_id:"watch".into(), events:vec![RunEvent{run_id:next.id.clone(),seq:0,kind:RunEventKind::Reset{run:Box::new(next)}}]})).await;
+                let run = read(&mut server).await;
+                assert!(matches!(run.request, AgentSessionRequest::SubscribeEvents {run_id:Some(id), admissions_only:false, ..} if id == "r3"));
+                assert!(port.shared.sessions.runs("other").is_empty());
+            }
+        }
+    }).await.expect("second connection catches up without a local submission");
+    detach();
+    assert!(port.shared.sessions.runs("other").is_empty());
+    assert_eq!(port.shared.sessions.runs("s").len(), 3);
+    port.close_session();
+}
+
+#[test]
+fn host_admission_order_wins_over_late_pushes_and_a_restarted_host_replaces_transient_ids() {
+    let sessions = RunSessions::new(None);
+    let run = |id: &str| DurableRun {
+        id: id.into(),
+        request_id: id.into(),
+        session_id: "s".into(),
+        state: DurableRunState::Running,
+        ..Default::default()
+    };
+    sessions.track(&run("old"));
+    let before = sessions.known_run_ids("s");
+    // A local receipt outruns both the snapshot and a remote admission.
+    sessions.track(&DurableRun {
+        sequence: 9,
+        state: DurableRunState::Succeeded,
+        ..run("c")
+    });
+    let mut confirmed = sessions.install_watch_snapshot("s", &before, vec![run("history-a")]);
+    for id in ["history-a", "b", "c", "c"] {
+        sessions.track_admission(&run(id), &mut confirmed);
+    }
+    let rows = sessions.runs("s");
+    assert_eq!(
+        rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+        ["history-a", "b", "c"]
+    );
+    assert_eq!(rows[2].state, DurableRunState::Succeeded);
+    assert_eq!(rows[2].sequence, 9);
+}
+
 struct ExistingConnection;
 impl Channel1Connector for ExistingConnection {
     fn machine_kind(&self) -> MachineKind {

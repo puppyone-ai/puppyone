@@ -30,6 +30,7 @@ use tokio::task::JoinHandle;
 
 mod follow;
 mod restore;
+mod watch;
 
 type WakeListener = Arc<dyn Fn() + Send + Sync>;
 
@@ -302,6 +303,7 @@ struct Shared {
     listeners: Mutex<Vec<(u64, WakeListener)>>,
     next_listener: AtomicU64,
     subscriptions: Mutex<HashMap<String, JoinHandle<()>>>,
+    watch: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     listing_sessions: Mutex<std::collections::HashSet<String>>,
 }
 
@@ -399,6 +401,7 @@ impl HostClient {
                 listeners: Mutex::default(),
                 next_listener: AtomicU64::new(1),
                 subscriptions: Mutex::default(),
+                watch: Mutex::default(),
                 listing_sessions: Mutex::default(),
             }),
         }
@@ -1122,27 +1125,8 @@ impl AgentSessionPort for HostClient {
         {
             turn.session_id = Some(bound);
         }
-        // When the session already has an active running turn and the user
-        // submits a prompt (UI composer steer), route it through Channel 1
-        // `SessionControlAction::Steer` so `UnifiedSessionController::submit_draft`
-        // steers live turns identically to the legacy local controller.
-        if self.shared.connector.machine_kind() == MachineKind::Local
-            && let Some(sid) = turn.session_id.as_deref()
-        {
-            let active_run = self.shared.sessions.runs(sid).into_iter().rev().find(|r| {
-                r.state == DurableRunState::Running
-                    && !r.stop_requested
-                    && !r.awaiting_confirmation()
-                    && r.questions.is_empty()
-            });
-            let prompt_text = turn.prompt_text();
-            if let Some(active) = active_run
-                && active.request_id != turn.request_id
-                && !prompt_text.trim().is_empty()
-            {
-                return self.control(&active.id, SessionControlAction::Steer { text: prompt_text });
-            }
-        }
+        // Submit always means a new request. Only an explicit Steer control
+        // may change the active turn, even if this client is on the Host.
         let staged: Vec<DraftReference> = {
             let mut guard = self.shared.draft.references.lock().unwrap();
             std::mem::take(&mut *guard)
@@ -1211,6 +1195,7 @@ impl AgentSessionPort for HostClient {
                 if run.state.is_active() {
                     self.ensure_push_subscription(&run);
                 }
+                self.watch_bound_chat();
                 self.notify_listeners();
                 Ok(run)
             }
@@ -1415,14 +1400,15 @@ impl AgentSessionPort for HostClient {
     fn subscribe_wake(&self, wake: Arc<dyn Fn() + Send + Sync>) -> Option<Box<dyn FnOnce() + Send>> {
         let id = self.shared.next_listener.fetch_add(1, Ordering::SeqCst);
         self.shared.listeners.lock().unwrap().push((id, wake));
+        self.watch_bound_chat();
         let weak = Arc::downgrade(&self.shared);
         Some(Box::new(move || {
             if let Some(shared) = weak.upgrade() {
-                shared
-                    .listeners
-                    .lock()
-                    .unwrap()
-                    .retain(|(lid, _)| *lid != id);
+                let mut listeners = shared.listeners.lock().unwrap();
+                listeners.retain(|(lid, _)| *lid != id);
+                if listeners.is_empty() {
+                    shared.watch.lock().unwrap().take();
+                }
             }
         }))
     }
@@ -1520,6 +1506,7 @@ impl AgentSessionPort for HostClient {
     }
 
     fn close_session(&self) {
+        self.shared.watch.lock().unwrap().take();
         let mut subs = self.shared.subscriptions.lock().unwrap();
         for (_, task) in subs.drain() {
             task.abort();

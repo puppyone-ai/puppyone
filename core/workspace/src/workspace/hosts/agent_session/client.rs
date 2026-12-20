@@ -93,6 +93,7 @@ pub struct RemoteAgentSessionClient {
     pending: PendingReplies,
     pending_subscriptions: PendingSubscriptions,
     subscriptions: ActiveSubscriptions,
+    push_confirmed: Arc<AtomicBool>,
     negotiated: Arc<Mutex<Option<MachineCapabilities>>>,
     negotiated_protocol: NegotiatedProtocol,
     catalog_changes: watch::Receiver<()>,
@@ -113,6 +114,7 @@ impl RemoteAgentSessionClient {
             pending: Arc::default(),
             pending_subscriptions: Arc::default(),
             subscriptions: Arc::default(),
+            push_confirmed: Arc::default(),
             negotiated: Arc::default(),
             negotiated_protocol: Arc::default(),
             next_id: Arc::new(AtomicU64::new(1)),
@@ -743,8 +745,34 @@ impl RemoteAgentSessionClient {
         session_id: Option<String>,
         after_seq: u64,
     ) -> Result<EventSubscription, SessionPortError> {
-        self.ensure_op_supported("subscribe_events", AGENT_SESSION_PROTOCOL_VERSION)
-            .await?;
+        self.subscribe(run_id, session_id, after_seq, false).await
+    }
+
+    /// Register before reading the history snapshot. Older v2 Hosts ignore
+    /// the extra field; don't ask them to replay every retained token.
+    pub async fn watch_session(
+        &self,
+        session_id: String,
+    ) -> Result<EventSubscription, SessionPortError> {
+        self.subscribe(None, Some(session_id), u64::MAX, true).await
+    }
+
+    async fn subscribe(
+        &self,
+        run_id: Option<String>,
+        session_id: Option<String>,
+        after_seq: u64,
+        admissions_only: bool,
+    ) -> Result<EventSubscription, SessionPortError> {
+        // A read-only watch must not discover every installed CLI on an
+        // unnegotiated SSH connection. The subscription itself is a safe
+        // capability probe; older endpoints can explicitly reject it.
+        if self.negotiated_protocol_version().is_some()
+            || (!admissions_only && !self.push_confirmed.load(Ordering::Relaxed))
+        {
+            self.ensure_op_supported("subscribe_events", AGENT_SESSION_PROTOCOL_VERSION)
+                .await?;
+        }
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (event_tx, event_rx) = mpsc::unbounded_channel();
         self.pending_subscriptions
@@ -758,15 +786,19 @@ impl RemoteAgentSessionClient {
                     run_id,
                     session_id,
                     after_seq,
+                    admissions_only,
                 },
             )
             .await;
         match reply {
-            Ok(AgentSessionResponse::Subscribed { subscription_id }) => Ok(EventSubscription {
-                subscription_id,
-                events: event_rx,
-                is_push: true,
-            }),
+            Ok(AgentSessionResponse::Subscribed { subscription_id }) => {
+                self.push_confirmed.store(true, Ordering::Relaxed);
+                Ok(EventSubscription {
+                    subscription_id,
+                    events: event_rx,
+                    is_push: true,
+                })
+            }
             Ok(_) => {
                 self.pending_subscriptions.lock().unwrap().remove(&id);
                 Err(SessionPortError::unavailable(
@@ -786,14 +818,22 @@ impl RemoteAgentSessionClient {
         &self,
         subscription_id: String,
     ) -> Result<bool, SessionPortError> {
-        self.subscriptions.lock().unwrap().remove(&subscription_id);
+        let registered = self
+            .subscriptions
+            .lock()
+            .unwrap()
+            .remove(&subscription_id)
+            .is_some();
         if subscription_id.starts_with("poll-fallback-") {
             return Ok(true);
         }
-        match self
-            .request_negotiated(AgentSessionRequest::UnsubscribeEvents { subscription_id })
-            .await?
-        {
+        let request = AgentSessionRequest::UnsubscribeEvents { subscription_id };
+        let reply = if registered || self.push_confirmed.load(Ordering::Relaxed) {
+            self.request(request).await?
+        } else {
+            self.request_negotiated(request).await?
+        };
+        match reply {
             AgentSessionResponse::Unsubscribed { removed, .. } => Ok(removed),
             _ => Err(SessionPortError::unavailable(
                 "Unexpected unsubscribe_events reply.",

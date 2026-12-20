@@ -15,9 +15,8 @@
 //! One engine per computer: a second Host for the same data directory
 //! finds the socket answered and leaves without starting anything.
 use super::agent_executor::{
-    CatalogRevision, HOST_VIRTUAL_WINDOW_ID, RemoteTurns, local_executor, remote_executor,
+    CatalogRevision, HOST_VIRTUAL_WINDOW_ID, RemoteTurns, channel_services,
 };
-use super::channel1::HostAgentSessionService;
 use super::config::{HostConfig, KeyStorage, Records};
 use super::file_keys::{FileKeys, key_dir};
 use super::model_access::{HostSlot, host_access};
@@ -148,8 +147,12 @@ fn serve(config: &HostConfig, seams: Seams, stop_on_signals: bool) -> i32 {
         }
     };
     let revision = CatalogRevision::default();
-    let local_executor = local_executor(handle.clone(), Some(models.clone()), revision.clone());
-    let local_service = Arc::new(HostAgentSessionService::new_local(local_executor));
+    let (local_service, remote_service) = channel_services(
+        handle.clone(),
+        Some(models.clone()),
+        remote_turns(agent_authority),
+        revision.clone(),
+    );
     let local_root_resolver = Arc::new(|folder_id: &str| {
         let candidate = PathBuf::from(folder_id);
         if !candidate.is_absolute() {
@@ -162,7 +165,7 @@ fn serve(config: &HostConfig, seams: Seams, stop_on_signals: bool) -> i32 {
         config.data_dir.clone(),
         config.version.clone(),
         machine_id,
-        local_service,
+        Arc::new(local_service),
         local_root_resolver,
         Arc::new(|_| true),
     )) {
@@ -199,12 +202,7 @@ fn serve(config: &HostConfig, seams: Seams, stop_on_signals: bool) -> i32 {
         &config.version,
         HostProcessOptions {
             keys,
-            channel1: Some(Arc::new(HostAgentSessionService::new(remote_executor(
-                handle.clone(),
-                Some(models.clone()),
-                remote_turns(agent_authority),
-                revision.clone(),
-            )))),
+            channel1: Some(Arc::new(remote_service)),
             deployment: config.deployment.clone(),
             gateways: seams.gateways,
             gated: config.gated,

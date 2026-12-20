@@ -39,12 +39,22 @@ pub trait Channel1Handler: Send + Sync {
         request: AgentSessionRequest,
     ) -> Result<AgentSessionResponse, SessionPortError>;
 
+    /// The Host, never the wire client, resolves aliases for event delivery.
+    fn event_scope(
+        &self,
+        folder: &str,
+        _resolve: &RootResolver,
+    ) -> Result<String, SessionPortError> {
+        Ok(folder.to_owned())
+    }
+
     fn subscribe_events(
         &self,
         _folder: &str,
         _run: Option<String>,
         _session: Option<String>,
         _after: u64,
+        _admissions_only: bool,
     ) -> Result<(String, Vec<RunEvent>, mpsc::UnboundedReceiver<RunEvent>), SessionPortError> {
         Err(SessionPortError::unsupported(
             "This endpoint does not support push events.",
@@ -219,8 +229,20 @@ pub(crate) async fn serve_until<S>(
                 run_id,
                 session_id,
                 after_seq,
+                admissions_only,
             } => {
-                match service.subscribe_events(&folder, run_id, session_id, after_seq) {
+                let subscription = service
+                    .event_scope(&folder, &resolve_root)
+                    .and_then(|scope| {
+                        service.subscribe_events(
+                            &scope,
+                            run_id,
+                            session_id,
+                            after_seq,
+                            admissions_only,
+                        )
+                    });
+                match subscription {
                     Ok((sub_id, catch_up, mut rx)) => {
                         let ack = WireResponse::ok(
                             id,
@@ -244,6 +266,18 @@ pub(crate) async fn serve_until<S>(
                         let pump_cancelled = cancelled.clone();
                         tokio::spawn(async move {
                             let mut last_seq_by_run: HashMap<String, u64> = HashMap::new();
+                            if !pump_allow(Capability::Agent) {
+                                let closed = WireResponse::push(WirePush::SubscriptionClosed {
+                                    subscription_id: sub_id.clone(),
+                                    reason: Some("capability_revoked".into()),
+                                });
+                                if let Ok(text) = serde_json::to_string(&closed) {
+                                    let _ = pump_send.send(text);
+                                }
+                                pump_service.unsubscribe_events(&sub_id);
+                                pump_subs.lock().unwrap().remove(&sub_id);
+                                return;
+                            }
                             if !catch_up.is_empty() {
                                 let mut initial = Vec::with_capacity(catch_up.len());
                                 for ev in catch_up {
@@ -296,6 +330,12 @@ pub(crate) async fn serve_until<S>(
                                         let push_dedup = |ev: RunEvent,
                                                           last_seq_by_run: &mut HashMap<String, u64>,
                                                           batch: &mut Vec<RunEvent>| {
+                                            if admissions_only {
+                                                // One admission per run; no per-token cursor or
+                                                // ever-growing run map for a long-lived chat.
+                                                batch.push(ev);
+                                                return;
+                                            }
                                             let entry = last_seq_by_run
                                                 .entry(ev.run_id.clone())
                                                 .or_insert(0);
@@ -356,10 +396,12 @@ pub(crate) async fn serve_until<S>(
                 continue;
             }
             AgentSessionRequest::UnsubscribeEvents { subscription_id } => {
-                let mut removed = service.unsubscribe_events(&subscription_id);
-                if let Some(stop_tx) = active_subs.lock().unwrap().remove(&subscription_id) {
+                // An ID learned on another connection confers no cancellation rights.
+                let stop = active_subs.lock().unwrap().remove(&subscription_id);
+                let removed = stop.is_some();
+                if let Some(stop_tx) = stop {
+                    service.unsubscribe_events(&subscription_id);
                     let _ = stop_tx.send(true);
-                    removed = true;
                 }
                 let reply = WireResponse::ok(
                     id,
@@ -405,7 +447,7 @@ pub(crate) async fn serve_until<S>(
                         match other {
                             AgentSessionRequest::PollEvents { run_id, after_seq } => service
                                 .poll_events_wait(
-                                    &folder,
+                                    &service.event_scope(&folder, &resolve_root)?,
                                     &run_id,
                                     after_seq,
                                     &allow,

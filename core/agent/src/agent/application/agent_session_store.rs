@@ -515,6 +515,34 @@ impl AgentSessionStore {
         .next()
     }
 
+    /// Reading a guest's history is not authority to replace its runtime.
+    /// Only an explicit ID may cross the two authenticated owner channels.
+    pub(super) fn require_resume_owner(
+        &self,
+        sender: &Sender,
+        session: &SessionRef,
+    ) -> AgentResult<()> {
+        if sender.is_destroyed() || session.sender.is_destroyed() || session.closing() {
+            return Err(project_session_error(
+                "SESSION_STALE",
+                "This conversation has closed.",
+                false,
+            ));
+        }
+        if sender.id() == session.owner_id
+            || (!self.is_remote_guest(sender.id())
+                && !self.is_remote_guest(session.owner_id)
+                && sender.is_owner_peer(&session.sender))
+        {
+            return Ok(());
+        }
+        Err(project_session_error(
+            "SESSION_UNAUTHORIZED",
+            "Agent session is owned by another window.",
+            false,
+        ))
+    }
+
     /// `store.takeRetired(ownerId, workspaceRoot, requestedSessionId, runtimeId, leaseOwner)`.
     pub fn take_retired(
         &self,
@@ -535,8 +563,7 @@ impl AgentSessionStore {
                         && requested.is_none_or(|id| s.id() == id)
                         && runtime_id.is_none_or(|rt| s.runtime_id() == rt)
                         && (requested.is_some()
-                            || lease_owner
-                                .is_none_or(|lo| s.lease_owner().as_deref() == Some(lo)))
+                            || lease_owner.is_none_or(|lo| s.lease_owner().as_deref() == Some(lo)))
                 })
                 .collect(),
         )

@@ -416,6 +416,12 @@ impl AgentService {
                     "Agent session workspace does not match the authorized workspace.",
                 ));
             }
+            if request["instanceId"]
+                .as_str()
+                .is_some_and(|id| !id.is_empty())
+            {
+                self.store.assert_instance(sender, request, root, false)?;
+            }
             self.feed
                 .detach_sender_for_session(sender.id(), &session.id());
             return Ok(serde_json::json!({
