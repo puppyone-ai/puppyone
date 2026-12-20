@@ -1753,7 +1753,7 @@ fn personal_owner_and_local_channel_can_reopen_each_others_live_chats() {
 
         // The channel pair cannot substitute for a current root grant.
         executor.release_guest_root(&root);
-        let attach = |dir: &Path| {
+        let attach_error = |dir: &Path| {
             runtime().block_on(host.request(
                 HOST_VIRTUAL_WINDOW_ID,
                 AgentRequest::AttachSession(SessionTarget {
@@ -1761,13 +1761,13 @@ fn personal_owner_and_local_channel_can_reopen_each_others_live_chats() {
                     session_id: sid.clone(),
                     instance_id: None,
                 }),
-            ))
+            )).unwrap_err()
         };
-        let revoked = attach(&root).unwrap_err();
+        let revoked = attach_error(&root);
         assert!(revoked.message.contains("open project"), "{revoked:?}");
         let other = tempfile::tempdir().unwrap();
         host.authorize_roots(HOST_VIRTUAL_WINDOW_ID, [other.path().to_string_lossy().into_owned()]);
-        let wrong = attach(other.path()).unwrap_err();
+        let wrong = attach_error(other.path());
         assert!(wrong.message.contains("workspace"), "{wrong:?}");
         assert_eq!(local.get_runs(&sid).unwrap().len(), 2);
         runtime().block_on(host.shutdown());

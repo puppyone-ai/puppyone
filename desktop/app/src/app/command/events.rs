@@ -2073,10 +2073,7 @@ impl Shell {
             }
             AgentBenchEvent::OpenAccount => self.open_credit_sheet(window, cx),
             AgentBenchEvent::OpenAgentFile { .. } | AgentBenchEvent::OpenAgentUrl(_)
-                if self.agent.overview.open() && !self.agent.overview.showing_chat() =>
-            {
-                return;
-            }
+                if self.agent.overview.open() && !self.agent.overview.showing_chat() => {}
             AgentBenchEvent::OpenAgentFile { root, path } => {
                 let clean = crate::features::chat_session::strip_file_line_anchor(path);
                 if self.is_agent_view(cx) {
