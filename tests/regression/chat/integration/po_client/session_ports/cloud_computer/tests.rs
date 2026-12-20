@@ -294,6 +294,52 @@ fn the_chat_runs_the_agent_it_was_opened_with() {
     assert_eq!(turns[0].effort.as_deref(), Some("high"));
 }
 
+#[test]
+fn a_cloud_follow_up_is_verified_against_the_woken_host_before_sending() {
+    let cloud = Cloud::new(Some(0));
+    let host = Arc::new(CloudHost::default());
+    let temp = tempfile::tempdir().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
+    let hosts = Hosts::new(fake_with_agent(root, host.clone()));
+    let reach_host: Reach = {
+        let client = Client::new(cloud);
+        let hosts = hosts.clone();
+        Arc::new(move || reach(&client, &hosts, "proj-1", Pace::FAST))
+    };
+    let reopen = |agent: &str| {
+        CloudComputerSessionPort::new(
+            hosts.clone(),
+            reach_host.clone(),
+            AgentChoice {
+                agent: agent.into(),
+                ..Default::default()
+            },
+        )
+    };
+    let run = reopen("codex").submit(say("original")).unwrap();
+    let next = || SubmitTurn {
+        session_id: Some(run.session_id.clone()),
+        ..say("next")
+    };
+    let wrong = reopen("claude");
+    assert_eq!(
+        wrong.submit(next()).unwrap_err().code,
+        SessionPortErrorCode::Conflict
+    );
+    let state = wrong.status(Some(&run.session_id));
+    assert!(state.diagnostic.is_some_and(|d| d.blocking && d.retryable));
+    assert_eq!(
+        wrong.retry().unwrap_err().code,
+        SessionPortErrorCode::Conflict
+    );
+    assert_eq!(host.turns.lock().unwrap().len(), 1);
+    let original = reopen("codex");
+    let receipt = original.submit(next()).unwrap();
+    assert_eq!(receipt.session_id, run.session_id);
+    assert_eq!(receipt.provider_id.as_deref(), Some("codex"));
+    assert_eq!(host.turns.lock().unwrap().len(), 2);
+}
+
 /// A cloud computer set up before Agents ran on it has no Host: the turn
 /// says so (a new cloud computer is the way), instead of waiting forever.
 #[test]
@@ -1023,6 +1069,45 @@ fn sleeping_cloud_computer_lists_sessions_and_reads_history_without_waking() {
     assert_eq!(*cloud.opened.lock().unwrap(), 0, "403 must not fall back to waking");
 }
 
+#[test]
+fn message_completion_without_text_survives_cloud_replay_and_late_status() {
+    use crate::workspace::cloud::agent_compute_api::{
+        HostChatEventRecord, HostChatEventsPage, HostChatSessionRecord,
+    };
+    let mut history = history::CloudHistoryFold::default();
+    let mut apply = |seq, kind: &str, item: &str, payload: Value| {
+        history.apply_page(&HostChatEventsPage {
+            session: HostChatSessionRecord {
+                id: "thread".into(),
+                ..Default::default()
+            },
+            events: vec![HostChatEventRecord {
+                sequence: seq,
+                kind: kind.into(),
+                turn_id: Some("turn".into()),
+                item_id: Some(item.into()),
+                envelope: json!({ "payload": payload }),
+                ..Default::default()
+            }],
+            last_sequence: seq,
+        });
+        history.runs().remove(0)
+    };
+    let first = apply(1, "assistant.delta", "a", json!({"delta":"first"}));
+    assert!(first.reply_streaming());
+    let sealed = apply(2, "assistant.completed", "a", json!({}));
+    assert!(sealed.state.is_active() && !sealed.reply_streaming());
+    assert_eq!(sealed.assistant_text, "first");
+    assert!(apply(3, "assistant.delta", "b", json!({"delta":"next"})).reply_streaming());
+    assert!(apply(4, "assistant.completed", "a", json!({})).reply_streaming());
+    let done = apply(5, "turn.completed", "b", json!({}));
+    assert!(!done.reply_streaming());
+    assert_eq!(
+        apply(6, "approval.requested", "late", json!({})).state,
+        DurableRunState::Succeeded
+    );
+}
+
 /// A cloud computer's recorded turn that failed keeps why, in the words its
 /// events carry: the end's own words, else the last error the Agent
 /// reported in it. A turn that recovered from an error and ended well
@@ -1121,6 +1206,20 @@ fn reached_catalog_is_scoped_by_machine_and_path_and_keeps_an_unavailable_choice
             .sign_in
             .is_none()
     );
+    assert!(agents.project("p").unwrap().cloud_cli_ids().is_empty());
+    for state in [
+        AgentAvailability::Detected,
+        AgentAvailability::NotInstalled,
+        AgentAvailability::Ready, // Missing the matching runnable provider.
+        AgentAvailability::Unavailable,
+    ] {
+        caps.agent_list.as_mut().unwrap()[0].availability = state;
+        assert!(agents.update_catalog("p", &host, Ok(caps.clone())));
+        assert!(
+            agents.project("p").unwrap().cloud_cli_ids().is_empty(),
+            "{state:?}"
+        );
+    }
     caps.agent_list = Some(vec![]);
     assert!(agents.update_catalog("p", &host, Ok(caps.clone())));
     assert!(matches!(

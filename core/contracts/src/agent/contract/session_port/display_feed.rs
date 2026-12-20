@@ -268,6 +268,20 @@ impl RunSessions {
             .unwrap_or_default()
     }
 
+    /// Cursor to resume a specific live run without cloning its transcript or
+    /// accidentally following a new turn in the same session.
+    pub fn active_cursor(&self, session_id: &str, run_id: &str) -> Option<u64> {
+        self.sessions
+            .lock()
+            .unwrap()
+            .get(session_id)?
+            .runs
+            .iter()
+            .rev()
+            .find(|run| run.id == run_id && run.state.is_active())
+            .map(|run| run.sequence)
+    }
+
     /// Applies one pushed Channel 1 [`RunEvent`] into `session_id` and updates
     /// its display feed immediately (used by push-driven Channel 1 v2 clients).
     pub fn apply_pushed_event(&self, session_id: &str, event: &RunEvent) -> bool {
@@ -312,16 +326,21 @@ impl RunSessions {
             .get(session_id)
             .is_some_and(|s| s.listed);
         if !listed {
-            let runs = port.get_runs(session_id)?;
-            let mut sessions = self.sessions.lock().unwrap();
-            let session = sessions.entry(session_id.to_owned()).or_default();
-            session.listed = true;
-            for run in &runs {
-                session.upsert(run);
-            }
-            self.publish(session);
+            self.install_listing(session_id, &port.get_runs(session_id)?);
         }
         Ok(self.runs(session_id))
+    }
+
+    /// A complete history reply (including an empty chat), unlike an
+    /// incremental cloud history page. Do not issue another GetRuns.
+    pub fn install_listing(&self, session_id: &str, runs: &[DurableRun]) {
+        let mut sessions = self.sessions.lock().unwrap();
+        let session = sessions.entry(session_id.to_owned()).or_default();
+        session.listed = true;
+        for run in runs {
+            session.upsert(run);
+        }
+        self.publish(session);
     }
 
     /// Reads the already-published display feed for `session_id` without
@@ -374,14 +393,7 @@ impl RunSessions {
             .get(session_id)
             .is_some_and(|s| s.listed);
         if !listed {
-            let runs = port.get_runs(session_id)?;
-            let mut sessions = self.sessions.lock().unwrap();
-            let session = sessions.entry(session_id.to_owned()).or_default();
-            session.listed = true;
-            for run in &runs {
-                session.upsert(run);
-            }
-            self.publish(session);
+            self.install_listing(session_id, &port.get_runs(session_id)?);
         }
         // What the reader has not seen yet goes out at once; only a reader
         // that is up to date waits for the running turn's next events.
@@ -422,15 +434,18 @@ impl RunSessions {
             };
         };
         let sessions = self.sessions.lock().unwrap();
-        let runs = sessions
-            .get(session_id)
-            .map(|s| s.runs.as_slice())
-            .unwrap_or_default();
+        let session = sessions.get(session_id);
+        let runs = session.map(|s| s.runs.as_slice()).unwrap_or_default();
         let last = current_run(runs);
         let first = runs.first();
         let active = last.is_some_and(|r| r.state.is_active());
         SessionStatus {
             session_id: Some(session_id.to_owned()),
+            observed_run: session.zip(last).map(|(session, run)| super::ObservedRun {
+                id: run.id.clone(),
+                state: run.state,
+                display_revision: session.feed.revision(),
+            }),
             // A session is named by its first prompt (with any chat-app
             // `[Slack · #channel · Name]` attribution header stripped).
             title_hint: first.and_then(|r| {

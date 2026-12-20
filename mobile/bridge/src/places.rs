@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use po_platform::platform;
 use po_client::features::cloud::machines_store::{CloudMachinesCore, Status as MachinesStatus};
-use po_client::features::session_ports::cloud_computer::{built_in_agent, cloud_computer_agent};
+use po_client::features::session_ports::cloud_computer::cloud_computer_agent;
 use po_workspace::cloud::auth::model::Binding;
 use po_workspace::workspace::cloud::{catalog, machines, services};
 use po_workspace::workspace::computer_identity::{ComputerIdentity, ComputerShape, resolve_cloud_entries};
@@ -116,6 +116,7 @@ struct SessionDirectory {
 }
 
 pub(crate) struct State {
+    pub peers: po_client::features::machine_directory::MachineDirectory,
     sessions: std::collections::HashMap<String, SessionDirectory>,
     pub load: LoadState,
     pub spaces: Vec<SpaceInfo>,
@@ -128,6 +129,7 @@ pub(crate) struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            peers: Default::default(),
             sessions: Default::default(),
             load: LoadState::default(),
             spaces: Vec::new(),
@@ -159,6 +161,7 @@ pub(crate) fn clear(shared: &Shared) {
     let generation = p.generation + 1;
     p.load = LoadState::Idle;
     p.sessions.clear();
+    p.peers = Default::default();
     p.spaces.clear();
     p.computers.clear();
     p.generation = generation;
@@ -216,6 +219,7 @@ pub(crate) fn refresh(shared: &Arc<Shared>) {
                 }
                 p.spaces = spaces;
                 p.sessions.retain(|id, _| computers.iter().any(|c| &c.id == id));
+                p.peers.retain_projects(|id| computers.iter().any(|c| c.id == id));
                 p.computers = computers;
                 p.load = LoadState::Ready;
             }
@@ -369,6 +373,7 @@ fn create_error(error: &services::Error) -> &'static str {
 /// Directory reconciliation never probes CLIs or opens a Host. A burst of
 /// refreshes during a read requires exactly one subsequent read.
 pub(crate) fn load_sessions(shared: &Arc<Shared>, computer_id: String) {
+    if computer_id.starts_with("device:") { return; }
     let Some(account) = binding(shared) else { return };
     let Some(access) = shared.agents.current_access() else { return };
     {
@@ -381,6 +386,7 @@ pub(crate) fn load_sessions(shared: &Arc<Shared>, computer_id: String) {
         }
         slot.loading = true;
     }
+    shared.events.changed(Change::SessionLoading { computer_id: computer_id.clone() });
     let s = shared.clone();
     crate::runtime::get().spawn_blocking(move || loop {
         let status = access.client.status(&computer_id);
@@ -391,6 +397,7 @@ pub(crate) fn load_sessions(shared: &Arc<Shared>, computer_id: String) {
             Ok(_) => ComputeStatus::Asleep,
             Err(_) => ComputeStatus::Unknown,
         };
+        let host = status.as_ref().ok().map(|wb| wb.as_ref().and_then(|w| w.host_device_id.clone()));
         let result = status.and_then(|wb| {
             match wb.and_then(|wb| wb.host_device_id) {
                 Some(device) => read_directory(&access.client, &computer_id, &device),
@@ -405,14 +412,22 @@ pub(crate) fn load_sessions(shared: &Arc<Shared>, computer_id: String) {
         if let Ok(rows) = result { slot.rows = rows; }
         let again = std::mem::take(&mut slot.again);
         slot.loading = again;
+        let routes_changed = host.is_some_and(|id| p.peers.link(&computer_id, id));
         let changed = p.computers.iter_mut().find(|c| c.id == computer_id).is_some_and(|c| {
             std::mem::replace(&mut c.compute, compute) != compute
         });
         drop(p);
-        if changed { s.events.changed(Change::Computers); }
+        if changed || routes_changed { s.events.changed(Change::Computers); }
         if publish { s.events.changed(Change::Sessions { computer_id: computer_id.clone() }); }
-        if !again { break; }
+        if !again {
+            s.events.changed(Change::SessionLoading { computer_id });
+            break;
+        }
     });
+}
+
+pub(crate) fn sessions_loading(shared: &Shared, computer_id: &str) -> bool {
+    shared.places.lock().unwrap().sessions.get(computer_id).is_some_and(|slot| slot.loading)
 }
 
 fn read_directory(
@@ -455,10 +470,19 @@ pub(crate) fn host_session_info(
     computer_id: &str,
     chat: &po_contracts::agent::contract::session_port::SessionSummary,
 ) -> Option<SessionInfo> {
-    let agent = match chat.provider_id.as_deref() {
-        Some(id) => cloud_computer_agent(id)?,
-        None => built_in_agent(),
-    };
+    let agent = cloud_computer_agent(chat.provider_id.as_deref()?)?;
+    session_info(computer_id, chat, agent)
+}
+
+/// Personal computers may run products outside the cloud CLI catalog.
+pub(crate) fn session_info(
+    computer_id: &str,
+    chat: &po_contracts::agent::contract::session_port::SessionSummary,
+    agent: String,
+) -> Option<SessionInfo> {
+    if agent.trim().is_empty() || chat.id.trim().is_empty() {
+        return None;
+    }
     let title = chat.title.clone().filter(|t| !t.trim().is_empty());
     Some(SessionInfo {
         shared: false,

@@ -33,6 +33,89 @@ fn sessions(library: &Library, card: &str) -> Vec<String> {
 }
 
 #[test]
+fn history_confirms_a_status_card_without_moving_it_or_overwriting_another_path() {
+    use crate::agent::contract::session_port::SessionSummary;
+    use crate::workspace::hosts::status_client::{RemoteSessionEntry, RemoteSessionState};
+    let mut library = Library::default();
+    let status = RemoteSessionEntry {
+        device_id: "studio".into(),
+        folder_id: "notes".into(),
+        session_id: "one".into(),
+        state: RemoteSessionState::Running,
+        generation: 1,
+        revision: 1,
+        occurred_at: String::new(),
+        title: None,
+    };
+    library.reconcile_remote_host_sessions("studio", &[status], |_| false);
+    let id = library.cards[0].id.clone();
+    let history = [SessionSummary {
+        id: "one".into(),
+        title: Some("From Windows".into()),
+        provider_id: Some("on-windows".into()),
+        ..Default::default()
+    }];
+    assert!(!library.merge_remote_history("studio", "other", &history));
+    assert!(library.merge_remote_history("studio", "notes", &history));
+    assert!(!library.merge_remote_history("studio", "notes", &history));
+    assert!(!library.merge_remote_history("studio", "notes", &[]));
+    assert!(
+        !library
+            .reconcile_remote_host_sessions("studio", &[], |_| false)
+            .0
+    );
+    assert_eq!(library.cards.len(), 1);
+    let card = library.card(&id).unwrap();
+    assert_eq!(card.title(), Some("From Windows"));
+    assert!(matches!(
+        &card.sessions[0].saved,
+        Some(RetainedItem::Chat {runtime_id: Some(id), ..}) if id == "on-windows"
+    ));
+    assert!(library.merge_remote_history("second", "notes", &history));
+    assert_eq!(library.cards.len(), 2);
+    assert_eq!(library.cards[1].machine, Machine::remote("second"));
+    assert!(library.remove_card(&id));
+    let mut restored: Library =
+        serde_json::from_slice(&serde_json::to_vec(&library).unwrap()).unwrap();
+    assert!(!restored.merge_remote_history("studio", "notes", &history));
+    assert_eq!(restored.cards.len(), 1);
+    assert_eq!(restored.cards[0].machine, Machine::remote("second"));
+}
+
+#[test]
+fn history_ignores_invalid_and_archived_entries_and_leaves_drafts_alone() {
+    use crate::agent::contract::session_port::SessionSummary;
+    let mut library = Library::default();
+    let draft = Card::of(
+        Machine::remote("pc"),
+        None,
+        Session::remote_draft("pc", "home"),
+    );
+    library.cards.push(draft.clone());
+    let history = [
+        SessionSummary::default(),
+        SessionSummary {
+            id: "archived".into(),
+            archived: true,
+            ..Default::default()
+        },
+        SessionSummary {
+            id: "new".into(),
+            ..Default::default()
+        },
+    ];
+    assert!(library.merge_remote_history("pc", "home", &history));
+    assert_eq!(library.cards.len(), 2);
+    assert_eq!(library.cards[0], draft);
+    assert_eq!(library.cards[1].sessions[0].thread_id(), Some("new"));
+    assert!(
+        !library
+            .reconcile_remote_host_sessions("pc", &[], |_| false)
+            .0
+    );
+}
+
+#[test]
 fn status_updates_cannot_retarget_an_existing_conversation() {
     use crate::workspace::hosts::status_client::{RemoteSessionEntry, RemoteSessionState};
     let mut library = Library::default();
@@ -48,15 +131,29 @@ fn status_updates_cannot_retarget_an_existing_conversation() {
     };
     assert!(
         library
-            .reconcile_remote_host_sessions("studio", &[entry.clone()])
+            .reconcile_remote_host_sessions("studio", &[entry.clone()], |_| false)
             .0
     );
     entry.folder_id = "other".into();
     entry.title = Some("Unrelated".into());
-    assert!(!library.reconcile_remote_host_sessions("studio", &[entry]).0);
+    assert!(
+        !library
+            .reconcile_remote_host_sessions("studio", &[entry], |_| false)
+            .0
+    );
     let session = &library.cards[0].sessions[0];
     assert_eq!(session.remote_folder.as_deref(), Some("notes"));
     assert_eq!(session.title, "Original");
+    let id = session.id.clone();
+    assert!(
+        !library
+            .reconcile_remote_host_sessions("studio", &[], |s| s == id)
+            .0
+    );
+    let (changed, removed) = library.reconcile_remote_host_sessions("studio", &[], |_| false);
+    assert!(changed);
+    assert_eq!(removed, vec![id]);
+    assert!(library.cards.is_empty());
 }
 
 #[test]
@@ -820,4 +917,74 @@ fn uncustomised_cloud_machines_never_share_a_color() {
     let after = lib.resolve_computer_identities(&id_refs[..3]);
     assert_eq!(before, after);
     assert!(COMPUTER_COLORS[1..].contains(&after[&ids[2]].color));
+}
+
+#[test]
+fn presence_refresh_does_not_delete_a_chat_started_on_this_client() {
+    let mut library = Library::default();
+    let mut chat = session("Work");
+    chat.remote_device = Some("cnm".into());
+    chat.remote_folder = Some("home".into());
+    let card = Card::of(Machine::remote("cnm"), None, chat);
+    let id = card.id.clone();
+    library.insert_first(card);
+    let (changed, removed) = library.reconcile_remote_host_sessions("cnm", &[], |_| false);
+    assert!(!changed && removed.is_empty());
+    assert_eq!(
+        library.card(&id).unwrap().sessions[0].thread_id(),
+        Some("thread-Work")
+    );
+    assert!(
+        library
+            .remove_remote_threads("other", |_, _| true)
+            .is_empty()
+    );
+    assert_eq!(library.remove_remote_threads("cnm", |_, _| true).len(), 1);
+    assert!(library.card(&id).is_none());
+}
+
+#[test]
+fn upgrade_keeps_the_chat_and_path_and_never_redirects_another_device() {
+    let mut library = Library::default();
+    let machine = Machine::remote("old");
+    let space = library.add_space(machine.clone(), "notes".into());
+    let draft = Session::remote_draft("old", "folder");
+    let original = draft.id.clone();
+    library.cards.push(Card::of(machine, Some(space), draft));
+    library
+        .dismissed_remote
+        .push(("old".into(), "closed".into()));
+    library
+        .dismissed_remote
+        .push(("other".into(), "closed".into()));
+    assert!(library.upgrade_remote_address("OLD", "stable"));
+    assert!(!library.upgrade_remote_address("old", "stable"));
+    assert_eq!(library.spaces[0].machine, Machine::remote("stable"));
+    let card = &library.cards[0];
+    assert_eq!(card.machine, Machine::remote("stable"));
+    assert_eq!(card.sessions[0].id, original);
+    assert_eq!(card.sessions[0].remote_device.as_deref(), Some("stable"));
+    assert_eq!(card.sessions[0].remote_folder.as_deref(), Some("folder"));
+    assert_eq!(library.dismissed_remote[0].0, "stable");
+    assert_eq!(library.dismissed_remote[1].0, "other");
+}
+
+#[test]
+fn directory_dismissals_do_not_cross_folder_boundaries_or_resurrect_on_refresh() {
+    use crate::agent::contract::session_port::SessionSummary;
+    let mut library = Library::default();
+    let mut row = SessionSummary {
+        id: "saved".into(),
+        provider_id: Some("codex".into()),
+        ..Default::default()
+    };
+    assert!(library.merge_remote_history("studio", "one", &[row.clone()]));
+    row.history_only = true;
+    assert!(!library.merge_remote_history("studio", "two", &[row.clone()]));
+    assert_eq!(library.cards.len(), 1);
+    assert!(library.merge_remote_history("studio", "one", &[row.clone()]));
+    assert!(library.cards.is_empty());
+    assert!(!library.merge_remote_history("studio", "one", &[row.clone()]));
+    row.history_only = false;
+    assert!(library.merge_remote_history("studio", "one", &[row]));
 }

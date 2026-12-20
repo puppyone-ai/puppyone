@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// A computer, opened from Home (v7: Codex's structure, PuppyOne's look). The bar: Back (Home) with the count
-/// of what waits elsewhere, this computer's name in the middle (tap, or pull the page down, to see the others),
+/// A computer, opened from Home (v7: Codex's structure, PuppyOne's look). The bar: Back with the count
+/// of what waits elsewhere, this computer's name in the middle (tap to see the others),
 /// its settings. Every tab opens with the same thin strip (what it shows, and one quiet action). At the bottom,
 /// one box doing what the tab is for (with the Agent's mark on Chats and Screen) above our minimal tab glyphs.
 struct ComputerPage: View {
@@ -9,9 +9,9 @@ struct ComputerPage: View {
     let cid: String
     /// The other computers, showing above the page.
     @State private var others = false
-    /// A pull that showed them must let the page settle before another can.
-    @State private var pullArmed = true
-    @State private var typing = false
+    @Environment(\.layoutDirection) private var direction
+    @State private var fileRegion = FileSwipeRegion()
+    @State private var refreshID = 0
     /// A suggestion tapped on an empty computer, for the box.
     @State private var prefill: String?
     @State private var fullScreen = false
@@ -19,16 +19,11 @@ struct ComputerPage: View {
     private var draft: ComputerDraft { store.navigator.draft(for: cid) }
     @FocusState private var boxFocus: Bool
 
-    /// Where the page is scrolled, kept to what the page reacts to so scrolling doesn't redraw it.
-    private struct Scroll: Equatable {
-        var pulled = false
-        var settled = true
-    }
-
     var body: some View {
         if let c = store.directory.computer(cid) {
             let tabs = ComputerTab.tabs(for: c)
             let tab = current(in: tabs)
+            let folder = tab == .files ? store.navigator.filesPath[cid] ?? [] : []
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     if others {
@@ -37,10 +32,11 @@ struct ComputerPage: View {
                     }
                     switch tab {
                     case .chats:
-                        ComputerChatList(c: c, folder: chatFolder(for: c), pickFolder: { store.navigator.chatFolder[c.id] = $0 }) {
+                        ComputerChatList(c: c, folder: chatFolder(for: c), refreshID: refreshID, pickFolder: { store.navigator.selectChatFolder($0, on: c) }) {
                             prefill = $0
                         }
-                    case .files: ComputerFiles(c: c, query: draft.files)
+                    case .files:
+                        ComputerFiles(c: c, query: draft.files, refreshID: refreshID, region: fileRegion)
                     case .screen: ComputerScreen(c: c, draft: draft) {
                         openKeyboard = false
                         fullScreen = true
@@ -54,34 +50,23 @@ struct ComputerPage: View {
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.always, axes: .vertical)
             .scrollDismissesKeyboard(.interactively)
-            .onScrollGeometryChange(for: Scroll.self) { g in
-                let y = g.contentOffset.y + g.contentInsets.top
-                return Scroll(pulled: y < -72, settled: y > -6)
-            } action: { _, s in scrolled(s) }
+            .refreshable { await refresh(tab) }
+            .navigationBarBackButtonHidden(!folder.isEmpty)
+            .gesture(FolderBackSwipe(enabled: !folder.isEmpty, region: fileRegion, direction: direction) {
+                up(from: folder)
+            })
             .background(PO.canvas)
-            .safeAreaInset(edge: .bottom) { bottom(c, tabs: tabs, tab: tab) }
+            .safeAreaInset(edge: .bottom) { box(c, tab).padding(.bottom, 6).computerBarBackground() }
+            .onChange(of: tab) { boxFocus = false }
             .sensoryFeedback(.selection, trigger: tab)
             .sensoryFeedback(.impact(weight: .light), trigger: others) { _, now in now }
             .navigationTitle(c.name)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { toolbar(c) }
+            .toolbar { toolbar(c, folder: folder) }
             .fullScreenCover(isPresented: $fullScreen) { FullScreenView(cid: cid, keyboard: openKeyboard) }
         } else {
             ContentUnavailableView("Computer removed", systemImage: "desktopcomputer")
         }
-    }
-
-    /// The box, and under it the tabs (out of the keyboard's way while typing).
-    private func bottom(_ c: Computer, tabs: [ComputerTab], tab: ComputerTab) -> some View {
-        let editing = typing || boxFocus
-        return VStack(spacing: 6) {
-            box(c, tab)
-            if !editing && tabs.count > 1 {
-                ComputerTabBar(tabs: tabs, selection: tab) { select($0) }
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-        }
-        .animation(.snappy, value: editing)
     }
 
     /// What the box does on each tab.
@@ -92,7 +77,8 @@ struct ComputerPage: View {
         case .chats:
             let folder = chatFolder(for: c)
             if c.canSend(in: folder) {
-                ChatStarter(place: Place(cid: c.id, folder: folder), showPlace: false, editing: $typing, prefill: $prefill, saved: $draft.chat) { id in
+                ChatStarter(place: Place(cid: c.id, folder: folder), showPlace: false,
+                            draft: draft, prefill: $prefill) { id in
                     store.navigator.path.append(.chat(id))
                 }
                 .id(folder)
@@ -106,9 +92,16 @@ struct ComputerPage: View {
                         typing: $boxFocus, identifier: "files-search", leading: icon("magnifyingglass", label: "Search"),
                         canSend: false, send: {}, sends: false) { EmptyView() }
         case .screen:
-            ScreenComposer(c: c, draft: draft, focus: $boxFocus) {
-                openKeyboard = true
-                fullScreen = true
+            if c.canStartChat {
+                ScreenComposer(c: c, draft: draft, focus: $boxFocus) {
+                    openKeyboard = true
+                    fullScreen = true
+                }
+            } else if store.inputEnabled(c.id) {
+                Button("Keyboard") {
+                    openKeyboard = true
+                    fullScreen = true
+                }.buttonStyle(QuietButtonStyle())
             }
         }
     }
@@ -126,9 +119,15 @@ struct ComputerPage: View {
     }
 
     @ToolbarContentBuilder
-    private func toolbar(_ c: Computer) -> some ToolbarContent {
+    private func toolbar(_ c: Computer, folder: [String]) -> some ToolbarContent {
         let waiting = store.asks(otherThan: cid)
-        // Beside the stack's own Back (which keeps the system swipe-back): what waits on the other computers.
+        if !folder.isEmpty {
+            ToolbarItem(placement: .topBarLeading) {
+                Button { up(from: folder) } label: { Image(systemName: "chevron.backward") }
+                    .accessibilityLabel("Parent folder")
+                    .accessibilityIdentifier("files-up")
+            }
+        }
         if waiting > 0 {
             ToolbarItem(placement: .topBarLeading) {
                 Button { store.navigator.path.removeAll() } label: { AsksBadge(count: waiting) }
@@ -161,13 +160,6 @@ struct ComputerPage: View {
         store.directory.computers.count > 1 || store.capabilities.createComputer
     }
 
-    private func select(_ t: ComputerTab) {
-        others = false
-        boxFocus = false
-        if t != .screen { store.navigator.tookOver.remove(cid) }
-        store.navigator.computerTab[cid] = t
-    }
-
     private func pick(_ id: String) {
         withAnimation(.snappy) { others = false }
         if id == ComputerSwitcher.newComputer {
@@ -177,12 +169,86 @@ struct ComputerPage: View {
         }
     }
 
-    /// Pulling down past the top shows the other computers.
-    private func scrolled(_ s: Scroll) {
-        if s.pulled && pullArmed && canSwitch && !others {
-            pullArmed = false
-            withAnimation(.snappy) { others = true }
+    private func up(from folder: [String]) {
+        boxFocus = false
+        withAnimation(.snappy) { store.navigator.upOneFolder(on: cid, from: folder) }
+    }
+
+    private func refresh(_ tab: ComputerTab) async {
+        guard !Task.isCancelled, store.signedIn, !store.signingOut,
+              store.navigator.path.last == .computer(cid) else { return }
+        store.reload()
+        refreshID &+= 1
+        if tab == .chats, let c = store.directory.computer(cid), c.isPersonalHost, let folder = chatFolder(for: c) {
+            store.followAgents(draft.picker, at: Place(cid: cid, folder: folder), refresh: true)
         }
-        if s.settled { pullArmed = true }
+        if tab == .files, case .failed = store.filesState[cid] {
+            store.openFiles(cid, again: true)
+        }
+        if tab == .screen, let feed = store.screenFeed(cid) {
+            switch feed.state {
+            case .failed, .off, .unavailable, .noDesktop: feed.retry(wake: false)
+            default: break
+            }
+        }
+    }
+}
+
+/// Read by the recognizer only. Scrolling must not rebuild the entire page on every frame.
+@MainActor final class FileSwipeRegion {
+    var top: CGFloat = .infinity
+}
+
+/// Reject vertical flicks *before* acquiring the drag. Deciding in `onEnded` is too late:
+/// the scroll view has already lost its pan, particularly on a fast first movement.
+private struct FolderBackSwipe: UIGestureRecognizerRepresentable {
+    let enabled: Bool
+    let region: FileSwipeRegion
+    let direction: LayoutDirection
+    let back: @MainActor () -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator(self) }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = context.coordinator
+        pan.isEnabled = enabled
+        return pan
+    }
+
+    func updateUIGestureRecognizer(_ pan: UIPanGestureRecognizer, context: Context) {
+        context.coordinator.swipe = self
+        if pan.isEnabled != enabled { pan.isEnabled = enabled }
+    }
+
+    func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
+        guard pan.state == .ended else { return }
+        let delta = pan.translation(in: nil)
+        if horizontal(delta) && abs(delta.x) >= 56 { context.coordinator.action?() }
+    }
+
+    private func horizontal(_ delta: CGPoint) -> Bool {
+        (direction == .rightToLeft ? -delta.x : delta.x) > abs(delta.y) * 1.6
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var swipe: FolderBackSwipe
+        var action: (@MainActor () -> Void)?
+        init(_ swipe: FolderBackSwipe) { self.swipe = swipe }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            guard let scroll = other.view as? UIScrollView else { return false }
+            return other === scroll.panGestureRecognizer
+        }
+
+        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = recognizer as? UIPanGestureRecognizer,
+                  swipe.enabled, swipe.horizontal(pan.velocity(in: nil)),
+                  pan.location(in: nil).y - pan.translation(in: nil).y >= swipe.region.top else { return false }
+            action = swipe.back
+            return true
+        }
     }
 }

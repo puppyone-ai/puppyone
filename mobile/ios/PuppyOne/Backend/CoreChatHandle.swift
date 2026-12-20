@@ -73,8 +73,9 @@ final class CoreChatHandle: ChatHandle, ChatSelection {
     }
 
     func send(text: String, attachments: [String]) throws {
-        guard attachments.isEmpty else { throw MobileError.Failed(reason: "Attachments are not supported.") }
-        try live.send(text: text)
+        // These are relative paths in this chat's Host workspace, not uploads from the phone.
+        if attachments.isEmpty { try live.send(text: text) }
+        else { try live.sendWorkspaceFiles(text: text, paths: attachments) }
     }
 
     func stop() { live.stop() }

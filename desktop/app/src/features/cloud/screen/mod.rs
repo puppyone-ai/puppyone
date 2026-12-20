@@ -17,7 +17,7 @@ mod ui;
 mod video;
 
 use crate::{
-    cloud::auth::Cancellation,
+    cloud::auth::{Cancellation, model::Binding},
     features::{
         computer_mode, flags,
         settings::{PreferencesChanged, PreferencesStore},
@@ -48,6 +48,7 @@ use video::ScreenSurface;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CloudScreenEvent {
+    Billing,
     /// User clicked `Wake it` on a sleeping Cloud Computer.
     WakeWorkspace,
     /// Screen visibility changed (`open` / `close` / experiment toggled).
@@ -93,11 +94,23 @@ impl ScreenLayout {
 
 /// Existing templates and shell integrations refer to this component by its original name.
 pub type CloudScreen = MachineScreen;
+/// Only a mounted monitor owns input. Thumbnails are always read-only `Glance`s.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Presentation {
+    Workspace,
+    Home,
+}
+
 pub struct MachineScreen {
+    presentation: Presentation,
     pub(crate) drawer_skin: Option<std::sync::Arc<crate::features::ui_templates::Skin>>,
     preferences: Entity<PreferencesStore>,
     focus: FocusHandle,
-    personal: Option<(String, crate::cloud::auth::model::Binding)>,
+    personal: Option<(String, Binding)>,
+    /// What this window last saw of other machines: a small still (never This
+    /// Mac's, never after the person switched it off) or that it has no screen.
+    /// Memory only; the overview never connects to refresh it.
+    seen: std::collections::HashMap<crate::workspace::machine::ConnectionTarget, Seen>,
     display_id: Option<String>,
     capabilities: Option<crate::workspace::screen::ScreenCapabilities>,
     failure: Option<crate::workspace::screen::ScreenFailure>,
@@ -110,8 +123,10 @@ pub struct MachineScreen {
     /// True while the ADE Screen tab is active on a Cloud Computer whose
     /// `SandboxTarget` has not finished connecting yet — keeps the physical
     /// monitor bezel + dark glass + toolbar mounted from Frame 0.
-    pending_cloud_project: bool,
+    pending_cloud_project: Option<String>,
     shown: bool,
+    // A single explicit request, never a hover preview or a restored tab.
+    billing_requested: bool,
     /// Full-window lightbox modal state (enlarged screen with top-right `×`).
     expanded: bool,
     interactive: bool,
@@ -137,15 +152,12 @@ pub struct MachineScreen {
     session_task: Option<Task<()>>,
     stream_cancel: Option<Cancellation>,
     command_tx: Option<async_channel::Sender<ScreenCommand>>,
+    /// Latest decoded frame of this stream. Frozen and display-only while reconnecting.
     surface: Option<ScreenSurface>,
     /// Remembers the remote desktop aspect while the display is asleep (stream paused).
     last_frame_dims: Option<(u32, u32)>,
     /// User-selected desktop resolution sent via XRandR / RFB `SetDesktopSize`.
     requested_resolution: (u16, u16),
-    /// True once the user explicitly picks a preset from `⋯`; otherwise fullscreen
-    /// modal automatically steps up to crisp `1440×900` and restores on close.
-    user_locked_resolution: bool,
-    pre_expand_resolution: Option<(u16, u16)>,
     /// Whether the low-frequency `⋯` display options menu below the screen is open.
     resolution_menu_open: bool,
     /// Local display power sleep: pauses VNC streaming while the cloud computer
@@ -166,6 +178,31 @@ pub struct MachineScreen {
 
 impl EventEmitter<CloudScreenEvent> for MachineScreen {}
 
+enum Seen {
+    Frame {
+        surface: ScreenSurface,
+        at_ms: i64,
+        binding: Binding,
+        display_id: Option<String>,
+    },
+    NoScreen,
+}
+
+/// The overview's view of one machine. Only `Live` is a stream.
+pub enum Glance {
+    /// The physical computer at the user's keyboard, never a stream or still.
+    Here,
+    Live(AnyElement),
+    /// A read-only frame held while reconnecting to this exact display.
+    Connecting(AnyElement),
+    /// A still this window saw, and when (Unix ms).
+    Last(AnyElement, i64),
+    Off,
+    Asleep,
+    Starting,
+    NoScreen,
+}
+
 impl MachineScreen {
     pub fn new(
         preferences: Entity<PreferencesStore>,
@@ -185,6 +222,11 @@ impl MachineScreen {
             if let Some(old) = s.surface.take() {
                 old.drop_gpu_resources(cx);
             }
+            for (_, seen) in s.seen.drain() {
+                if let Seen::Frame { surface, .. } = seen {
+                    surface.drop_gpu_resources(cx);
+                }
+            }
         })
         .detach();
         let computers = computer_mode::global(&preferences, cx);
@@ -192,10 +234,12 @@ impl MachineScreen {
             .detach();
 
         Self {
+            presentation: Presentation::Workspace,
             drawer_skin: None,
             preferences,
             focus,
             personal: None,
+            seen: Default::default(),
             display_id: None,
             capabilities: None,
             failure: None,
@@ -203,8 +247,9 @@ impl MachineScreen {
             local_path: None,
             local: None,
             sandbox: CloudSandbox::default(),
-            pending_cloud_project: false,
+            pending_cloud_project: None,
             shown: false,
+            billing_requested: false,
             expanded: false,
             interactive: false,
             transport: None,
@@ -228,8 +273,6 @@ impl MachineScreen {
             surface: None,
             last_frame_dims: None,
             requested_resolution: motion::DESKTOP,
-            user_locked_resolution: false,
-            pre_expand_resolution: None,
             resolution_menu_open: false,
             display_sleeping: false,
             display_transition: None,
@@ -248,7 +291,11 @@ impl MachineScreen {
     }
 
     pub fn is_interactive(&self, cx: &App) -> bool {
-        self.interactive && self.is_shown(cx)
+        self.interactive
+            && self.is_shown(cx)
+            && self.phase == StreamPhase::Connected
+            && self.authorized(cx)
+            && self.command_tx.as_ref().is_some_and(|tx| !tx.is_closed())
     }
 
     /// True while the ADE Screen tab is open for a Cloud Computer whose
@@ -257,15 +304,18 @@ impl MachineScreen {
     pub fn is_connecting_cloud(&self, cx: &App) -> bool {
         self.local.is_none()
             && self.target.is_none()
-            && self.pending_cloud_project
+            && self.pending_cloud_project.is_some()
             && flags::cloud_screen_enabled(&self.preferences, cx)
     }
 
-    pub fn set_pending_cloud_project(&mut self, pending: bool, cx: &mut Context<Self>) {
+    pub fn set_pending_cloud_project(&mut self, pending: Option<String>, cx: &mut Context<Self>) {
         if self.pending_cloud_project == pending {
             return;
         }
         let was_shown = self.is_shown(cx);
+        if self.target.is_none() {
+            self.billing_requested = false;
+        }
         self.pending_cloud_project = pending;
         self.settle_visibility(was_shown, cx);
         cx.notify();
@@ -290,8 +340,7 @@ impl MachineScreen {
         self.personal.is_some() || self.target.is_some()
     }
 
-    /// True when Screen is built into this Cloud Computer but locked behind a
-    /// paid plan or credit top-up.
+    /// A Cloud Computer screen needs a paid seat in its Space, independently of credit.
     pub fn screen_plan_required(&self) -> bool {
         self.personal.is_none()
             && self.local.is_none()
@@ -416,7 +465,7 @@ impl MachineScreen {
     }
 
     /// Only a machine change invalidates the display. Switching a path on
-    /// the same device leaves the decoder, input lease and video track alone.
+    /// the same device does not replace the decoder or video track.
     pub fn bind_personal(&mut self, device: Option<String>, cx: &mut Context<Self>) {
         let next = device.and_then(|id| {
             crate::features::cloud::account::broker_and_binding(cx)
@@ -424,27 +473,37 @@ impl MachineScreen {
         });
         self.bind_personal_account(next, cx);
     }
-    fn bind_personal_account(
-        &mut self,
-        next: Option<(String, crate::cloud::auth::model::Binding)>,
-        cx: &mut Context<Self>,
-    ) {
+    fn bind_personal_account(&mut self, next: Option<(String, Binding)>, cx: &mut Context<Self>) {
         if self.personal == next {
             return;
         }
         self.teardown_session(cx);
         self.personal = next;
+        self.billing_requested = false;
+        self.last_error = None;
         self.operator = None;
         self.interactive = false;
         self.screenshot_feedback_task = None;
         self.screenshot_copied = false;
         self.shutter_flash = None;
-        self.display_id = None;
+        // Reopen the monitor pictured on the wall, never another display
+        // selected by enumeration order. Admission still rechecks the id.
+        self.display_id = self.personal.as_ref().and_then(|(device, expected)| {
+            let key = crate::workspace::machine::ConnectionTarget::Remote(device.clone());
+            match self.seen.get(&key)? {
+                Seen::Frame {
+                    binding,
+                    display_id,
+                    ..
+                } if binding == expected => display_id.clone(),
+                _ => None,
+            }
+        });
         self.capabilities = None;
         self.failure = None;
         self.shown = false;
         self.expanded = false;
-        self.pending_cloud_project = false;
+        self.pending_cloud_project = None;
         self.display_sleeping = false;
         self.sleep_teardown_task = None;
         self.display_transition = None;
@@ -460,6 +519,7 @@ impl MachineScreen {
         }
         cx.notify();
     }
+
     fn can_control(&self) -> bool {
         self.personal.is_none() || self.capabilities.as_ref().is_some_and(|c| c.control)
     }
@@ -475,6 +535,7 @@ impl MachineScreen {
                 if self.sandbox != latest {
                     let was_shown = self.is_shown(cx);
                     self.sandbox = latest;
+                    self.note_sandbox(cx);
                     self.settle_visibility(was_shown, cx);
                     cx.notify();
                 }
@@ -483,14 +544,26 @@ impl MachineScreen {
             _ => {}
         }
         let same_project = match (&self.target, &target) {
-            (Some(prev), Some(next)) => prev.project_id() == next.project_id(),
+            (Some(prev), Some(next)) => {
+                prev.project_id() == next.project_id() && prev.binding() == next.binding()
+            }
             _ => false,
         };
         let was_shown = self.is_shown(cx);
-        let handoff_from_connecting =
-            self.target.is_none() && target.is_some() && self.pending_cloud_project && self.shown;
-        self.teardown_session(cx);
+        let handoff_from_connecting = self.target.is_none()
+            && self.shown
+            && target
+                .as_ref()
+                .is_some_and(|t| self.pending_cloud_project.as_deref() == Some(t.project_id()));
+        // Home's read-only descriptor and an opened workspace are separate
+        // handles to the same screen. Swapping descriptors is not a reconnect.
+        if !same_project || !matches!(self.phase, StreamPhase::Connecting | StreamPhase::Connected)
+        {
+            self.teardown_session(cx);
+        }
         self.saving = false;
+        self.billing_requested &= handoff_from_connecting;
+        self.failure = None;
         self.open_after_install = false;
         self.last_error = None;
         self.sandbox = target
@@ -499,6 +572,7 @@ impl MachineScreen {
             .unwrap_or_default();
         self.target = target;
         if !same_project {
+            self.live_display_rect.set(None);
             self.shown = handoff_from_connecting;
             self.expanded = false;
             self.interactive = false;
@@ -512,7 +586,11 @@ impl MachineScreen {
             self.screenshot_feedback_task = None;
             self.requested_resolution = motion::DESKTOP;
         }
+        self.note_sandbox(cx);
         self.settle_visibility(was_shown, cx);
+        if handoff_from_connecting {
+            self.check_requested_billing(cx);
+        }
         cx.notify();
     }
 
@@ -531,12 +609,38 @@ impl MachineScreen {
         target.set_cached(sandbox.clone());
         let was_shown = self.is_shown(cx);
         self.sandbox = sandbox;
+        self.note_sandbox(cx);
         self.settle_visibility(was_shown, cx);
         cx.notify();
     }
 
     pub fn open(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.show(cx);
+        self.request_screen_access(cx);
+    }
+
+    pub(crate) fn request_screen_access(&mut self, cx: &mut Context<Self>) {
+        self.billing_requested =
+            self.local.is_none() && (self.has_target() || self.is_connecting_cloud(cx));
+        self.check_requested_billing(cx);
+    }
+
+    fn check_requested_billing(&mut self, cx: &mut Context<Self>) {
+        if !self.billing_requested || !self.has_target() {
+            return;
+        }
+        let blocked = self.screen_plan_required()
+            || self.needs_hours()
+            || self.last_error == Some(SandboxError::PlanRequired)
+            || self.failure == Some(crate::workspace::screen::ScreenFailure::PlanRequired);
+        if blocked {
+            self.billing_requested = false;
+            if flags::payments_enabled(&self.preferences, cx) {
+                cx.emit(CloudScreenEvent::Billing);
+            }
+        } else if !matches!(self.phase, StreamPhase::Connecting) {
+            self.billing_requested = false;
+        }
     }
 
     pub fn show(&mut self, cx: &mut Context<Self>) {
@@ -560,11 +664,13 @@ impl MachineScreen {
     }
 
     pub fn close(&mut self, cx: &mut Context<Self>) {
+        self.billing_requested = false;
         if !self.shown {
             return;
         }
         self.shown = false;
         self.expanded = false;
+        self.live_display_rect.set(None);
         self.resolution_menu_open = false;
         self.screenshot_copied = false;
         self.shutter_flash = None;
@@ -585,28 +691,10 @@ impl MachineScreen {
             return;
         }
         self.expanded = next;
+        self.live_display_rect.set(None);
         self.resolution_menu_open = false;
-        // Fullscreen adaptive resolution: step up automatically to crisp 1440×900
-        // in fullscreen modal when the user hasn't locked a custom preset, and
-        // restore cleanly when returning to the narrow sidebar.
-        if !self.user_locked_resolution {
-            if next {
-                if self.requested_resolution == motion::DESKTOP {
-                    self.pre_expand_resolution = Some(self.requested_resolution);
-                    self.requested_resolution = (1440, 900);
-                    self.send_cmd(ScreenCommand::Resize {
-                        width: 1440,
-                        height: 900,
-                    });
-                }
-            } else if let Some((w, h)) = self.pre_expand_resolution.take() {
-                self.requested_resolution = (w, h);
-                self.send_cmd(ScreenCommand::Resize {
-                    width: w,
-                    height: h,
-                });
-            }
-        }
+        // Fullscreen changes presentation only. Resizing the remote desktop
+        // here would reset capture and reflow the other computer's windows.
         cx.notify();
     }
 
@@ -656,18 +744,23 @@ impl MachineScreen {
         parts.join(" · ")
     }
 
+    /// Input ownership changes independently of the decoded picture and connection.
     pub fn take_control(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_control()
+        if self.interactive
+            || !self.can_control()
             || !self.is_shown(cx)
-            || self.display_sleeping
-            || self.phase != StreamPhase::Connected
+            || !self.live(cx)
+            || self.command_tx.as_ref().is_none_or(|tx| tx.is_closed())
         {
             return;
         }
-        self.resolution_menu_open = false;
         if self.personal.is_some() {
             self.send_cmd(ScreenCommand::Control(true));
+            if self.command_tx.as_ref().is_none_or(|tx| tx.is_closed()) {
+                return;
+            }
         }
+        self.resolution_menu_open = false;
         self.interactive = true;
         self.focus.focus(window, cx);
         cx.notify();
@@ -679,8 +772,6 @@ impl MachineScreen {
         let width = (width & !1).clamp(320, 4096);
         let height = (height & !1).clamp(240, 4096);
         self.requested_resolution = (width, height);
-        self.user_locked_resolution = true;
-        self.pre_expand_resolution = None;
         self.resolution_menu_open = false;
         if self.display_sleeping {
             self.wake_display(cx);
@@ -694,6 +785,9 @@ impl MachineScreen {
     pub fn sleep_display(&mut self, cx: &mut Context<Self>) {
         if self.display_sleeping {
             return;
+        }
+        if let Some(key) = self.bound_machine() {
+            self.forget(&key, cx);
         }
         self.display_sleeping = true;
         self.resolution_menu_open = false;
@@ -831,9 +925,10 @@ impl MachineScreen {
     /// A picture of the screen to show: streaming, with a frame.
     pub(super) fn live(&self, cx: &App) -> bool {
         self.entry_available(cx)
+            && self.authorized(cx)
             && self.streams(cx)
             && !self.display_sleeping
-            && matches!(self.phase, StreamPhase::Connecting | StreamPhase::Connected)
+            && self.phase == StreamPhase::Connected
             && self.surface.is_some()
     }
 
@@ -901,18 +996,98 @@ impl MachineScreen {
         }
     }
 
-    fn render_in_drawer(&self, entity: &Entity<Self>, stage: Rect, cx: &App) -> Option<AnyElement> {
+    /// Home borrows the same input handlers, transport and decoder as the drawer.
+    /// It supplies its own measured viewport, irrespective of the drawer template.
+    pub(crate) fn present_in_home(&mut self, home: bool, cx: &mut Context<Self>) {
+        self.presentation = if home {
+            Presentation::Home
+        } else {
+            Presentation::Workspace
+        };
+        self.release_control(cx);
+        self.set_expanded(false, cx);
+        self.resolution_menu_open = false;
+        self.live_display_rect.set(None);
+        self.viewport_bounds = None;
+        self.motion.borrow_mut().forget();
+        cx.notify();
+    }
+
+    pub(crate) fn retire_home_monitor(
+        &mut self,
+        target: &crate::workspace::machine::ConnectionTarget,
+        cx: &mut Context<Self>,
+    ) {
+        if self.in_home() && self.bound_machine().as_ref() == Some(target) {
+            self.close(cx);
+            self.bind_personal(None, cx);
+            self.set_pending_cloud_project(None, cx);
+            self.set_target(None, cx);
+        }
+        self.forget(target, cx);
+    }
+
+    pub(crate) fn forget_home_account(&mut self, cx: &mut Context<Self>) {
+        if self.bound_machine().is_some() && !self.authorized(cx) {
+            self.close(cx);
+            self.bind_personal(None, cx);
+            self.set_pending_cloud_project(None, cx);
+            self.set_target(None, cx);
+        }
+        for (_, seen) in self.seen.drain() {
+            if let Seen::Frame { surface, .. } = seen {
+                surface.drop_gpu_resources(cx);
+            }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn in_home(&self) -> bool {
+        self.presentation == Presentation::Home
+    }
+
+    fn inline(&self) -> bool {
+        self.in_home() || self.drawer_skin.is_some()
+    }
+
+    pub(crate) fn home_monitor_ready(&self, cx: &App) -> bool {
+        self.in_home() && self.is_shown(cx) && self.surface_ready(cx)
+    }
+
+    fn template_controls(&self) -> bool {
+        // The official template also declares the individual button slots.
+        // Only an actual override should lay those slots out independently.
+        !self.in_home()
+            && self
+                .drawer_skin
+                .as_ref()
+                .is_some_and(|skin| skin.custom_screen_controls())
+    }
+
+    /// Space outside the rounded ADE monitor, distinct from its black bezel.
+    /// Home allocates it around the whole stage; the default drawer pads its viewport.
+    pub(crate) fn monitor_padding() -> f32 {
+        theme::visuals::spacing().panel
+    }
+
+    /// Reserve the same space before a stream attaches so the monitor stays put.
+    pub(crate) fn monitor_controls_height() -> f32 {
+        motion::toolbar_height()
+    }
+
+    /// The zoom ends on the actual picture, not twelve pixels outside it.
+    pub(crate) fn monitor_picture(&self, stage: Rect) -> Rect {
+        let aspect = motion::aspect(self.frame_dims().or(self.last_frame_dims));
+        Pose::in_drawer(stage, aspect, false).rect
+    }
+
+    fn render_inline(&self, entity: &Entity<Self>, stage: Rect, cx: &App) -> Option<AnyElement> {
         if !self.shown || stage.w <= 2. * motion::STAGE_BEZEL || stage.h <= 2. * motion::STAGE_BEZEL
         {
             return None;
         }
         let aspect = motion::aspect(self.frame_dims().or(self.last_frame_dims));
-        let split = self
-            .drawer_skin
-            .as_ref()?
-            .custom(po_ui_templates::surface::Region::Screen)
-            .is_some();
-        let pose = Pose::in_drawer(stage, aspect, split);
+        let pose = Pose::in_drawer(stage, aspect, self.template_controls());
         let layout = ScreenLayout {
             stage,
             shown: Some(Shown {
@@ -926,6 +1101,230 @@ impl MachineScreen {
         self.render_live(entity, &layout, cx)
     }
 
+    /// A template can move the viewport below the controls. Prefer its exact
+    /// painted bounds; use the standard fit until the first drawer prepaint.
+    pub(crate) fn drawer_display(&self, stage: Rect) -> Rect {
+        if self.shown
+            && !self.expanded
+            && self.drawer_skin.is_some()
+            && let Some(rect) = self.live_display_rect.get()
+        {
+            return rect;
+        }
+        // Match the drawer's padded viewport even before its first prepaint.
+        let separate = self.template_controls();
+        let pad = if separate {
+            0.
+        } else {
+            Self::monitor_padding()
+        };
+        let stage = Rect::new(
+            stage.x + pad,
+            stage.y + pad,
+            stage.w - 2. * pad,
+            stage.h - 2. * pad,
+        );
+        let aspect = motion::aspect(self.frame_dims().or(self.last_frame_dims));
+        Pose::in_drawer(stage, aspect, separate).rect
+    }
+
+    /// The machine this screen is bound to now, as the overview names it.
+    pub(crate) fn bound_machine(&self) -> Option<crate::workspace::machine::ConnectionTarget> {
+        use crate::workspace::machine::ConnectionTarget;
+        if let Some((device, _)) = &self.personal {
+            return Some(ConnectionTarget::Remote(device.clone()));
+        }
+        if self.local.is_some() {
+            return None;
+        }
+        self.target
+            .as_ref()
+            .map(|target| ConnectionTarget::Cloud(target.project_id().to_owned()))
+    }
+
+    fn screen_binding(&self) -> Option<&Binding> {
+        if let Some((_, binding)) = &self.personal {
+            return Some(binding);
+        }
+        self.target.as_ref().map(SandboxTarget::binding)
+    }
+
+    fn authorized(&self, cx: &App) -> bool {
+        self.screen_binding()
+            .is_none_or(|binding| crate::features::cloud::account::binding_is_current(cx, binding))
+    }
+
+    /// Only for painting. A retained frame is never a live stream, input target
+    /// or screenshot source. A new stream may borrow the wall's existing still
+    /// only for the same account generation, machine and selected display.
+    fn display_surface(&self, cx: &App) -> Option<&ScreenSurface> {
+        if !self.authorized(cx) {
+            return None;
+        }
+        if self.surface.is_some() || self.phase != StreamPhase::Connecting || self.display_sleeping
+        {
+            return self.surface.as_ref();
+        }
+        let key = self.bound_machine()?;
+        let Seen::Frame {
+            surface,
+            binding,
+            display_id,
+            ..
+        } = self.seen.get(&key)?
+        else {
+            return None;
+        };
+        (self.screen_binding() == Some(binding) && self.display_id == *display_id)
+            .then_some(surface)
+    }
+
+    fn forget_bound_frame(&mut self, cx: &mut App) {
+        if let Some(key) = self.bound_machine() {
+            self.forget(&key, cx);
+        }
+        self.last_frame_dims = None;
+        self.live_display_rect.set(None);
+    }
+
+    fn select_display(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.personal.is_none()
+            || self.display_id.as_deref() == Some(id)
+            || !self
+                .capabilities
+                .as_ref()
+                .is_some_and(|c| c.select(Some(id)).is_some())
+        {
+            return;
+        }
+        // Retire the old image before changing its identity. Never relabel it.
+        self.teardown_session(cx);
+        self.forget_bound_frame(cx);
+        self.display_id = Some(id.to_owned());
+        self.capabilities = None;
+        self.reconcile_stream(cx);
+        cx.notify();
+    }
+
+    /// A small still of the frame that is going away, unless the person
+    /// switched the display off. Only remote machines can be bound.
+    fn remember_frame(&mut self, surface: &ScreenSurface, cx: &mut App) {
+        let Some(key) = self.bound_machine() else {
+            return;
+        };
+        let Some(binding) = self.screen_binding().cloned() else {
+            return;
+        };
+        if self.display_sleeping
+            || !self.streams(cx)
+            || !self.authorized(cx)
+            || !self.entry_available(cx)
+        {
+            return;
+        }
+        if let Some(still) = surface.still(480) {
+            let at_ms = crate::clock::now_ms();
+            if let Some(Seen::Frame { surface, .. }) = self.seen.insert(
+                key,
+                Seen::Frame {
+                    surface: still,
+                    at_ms,
+                    binding,
+                    display_id: self.display_id.clone(),
+                },
+            ) {
+                surface.drop_gpu_resources(cx);
+            }
+        }
+    }
+
+    fn forget(&mut self, key: &crate::workspace::machine::ConnectionTarget, cx: &mut App) {
+        if let Some(Seen::Frame { surface, .. }) = self.seen.remove(key) {
+            surface.drop_gpu_resources(cx);
+        }
+    }
+
+    /// A Cloud Computer reports whether it has a desktop at all.
+    fn note_sandbox(&mut self, cx: &mut App) {
+        use crate::workspace::machine::ConnectionTarget;
+        let Some(target) = &self.target else {
+            return;
+        };
+        let key = ConnectionTarget::Cloud(target.project_id().to_owned());
+        let none = matches!(
+            self.sandbox.availability(),
+            ScreenAvailability::PlanRequired | ScreenAvailability::Install { pending: false }
+        );
+        if none {
+            self.forget(&key, cx);
+            self.seen.insert(key, Seen::NoScreen);
+        } else if !self.streams(cx) {
+            self.forget(&key, cx);
+        } else if matches!(self.seen.get(&key), Some(Seen::NoScreen)) {
+            self.seen.remove(&key);
+        }
+    }
+
+    /// What the overview may show for `target` without connecting to it: the
+    /// bound live picture, its state, or what this window last saw of it.
+    pub(crate) fn glance(
+        &self,
+        target: &crate::workspace::machine::ConnectionTarget,
+        radius: f32,
+        cx: &App,
+    ) -> Glance {
+        if target.is_local() {
+            return Glance::Here;
+        }
+        if self.bound_machine().as_ref() == Some(target) {
+            if self.live(cx)
+                && let Some(surface) = &self.surface
+            {
+                return Glance::Live(
+                    surface
+                        .paint_contained(radius)
+                        .size_full()
+                        .into_any_element(),
+                );
+            }
+            if self.display_sleeping {
+                return Glance::Off;
+            }
+            if self.phase == StreamPhase::Connecting {
+                return match self.display_surface(cx) {
+                    Some(surface) => Glance::Connecting(
+                        surface
+                            .paint_contained(radius)
+                            .size_full()
+                            .into_any_element(),
+                    ),
+                    None => Glance::Starting,
+                };
+            }
+            match self.state(cx) {
+                ScreenState::Asleep => return Glance::Asleep,
+                ScreenState::Provisioning => return Glance::Starting,
+                _ => {}
+            }
+        }
+        match self.seen.get(target) {
+            Some(Seen::Frame {
+                surface,
+                at_ms,
+                binding,
+                ..
+            }) if crate::features::cloud::account::binding_is_current(cx, binding) => Glance::Last(
+                surface
+                    .paint_contained(radius)
+                    .size_full()
+                    .into_any_element(),
+                *at_ms,
+            ),
+            Some(Seen::NoScreen) => Glance::NoScreen,
+            _ => Glance::Off,
+        }
+    }
+
     /// Where the screen is this frame over the main area at `stage`.
     /// Samples the motion, so the window calls it once per frame.
     pub fn layout(&self, stage: Rect, animate: bool, cx: &App) -> ScreenLayout {
@@ -934,7 +1333,7 @@ impl MachineScreen {
         let ready = self.surface_ready(cx);
         // A templated viewport is measured and painted in the same GPUI
         // frame as its siblings. Only the lightbox remains a window overlay.
-        let shown = if ready && (self.drawer_skin.is_none() || self.expanded) {
+        let shown = if ready && (!self.inline() || self.expanded) {
             let place = if self.shown {
                 Place::Stage
             } else {
@@ -1000,6 +1399,7 @@ impl MachineScreen {
 
     fn reconcile_stream(&mut self, cx: &mut Context<Self>) {
         let wants_stream = (self.personal.is_none() || self.shown)
+            && self.authorized(cx)
             && self.entry_available(cx)
             && self.streams(cx)
             && !self.display_sleeping;
@@ -1012,15 +1412,67 @@ impl MachineScreen {
         }
     }
 
+    pub(crate) fn needs_hours(&self) -> bool {
+        self.failure == Some(crate::workspace::screen::ScreenFailure::HoursExhausted)
+            || self.last_error == Some(SandboxError::HoursExhausted)
+    }
+    pub(crate) fn resume_paid_screen(
+        &mut self,
+        expected: &crate::workspace::machine::ConnectionTarget,
+        cx: &mut Context<Self>,
+    ) {
+        if self.bound_machine().as_ref() != Some(expected) {
+            return;
+        }
+        if self.personal.is_some() {
+            if self.shown {
+                self.retry(cx);
+            }
+            return;
+        }
+        // A paid receipt is not permission to stream. Re-read the original
+        // sandbox, and leave activation to the user if it needs installation.
+        let Some(target) = self.target.clone() else {
+            return;
+        };
+        let requested = target.clone();
+        let task = cx.background_spawn(async move {
+            requested.refresh(&crate::cloud::auth::Cancellation::default())
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |s, cx| {
+                if !s
+                    .target
+                    .as_ref()
+                    .is_some_and(|current| current.same_instance(&target))
+                    || s.personal.is_some()
+                    || s.local.is_some()
+                {
+                    return;
+                }
+                match result {
+                    Ok(next) => {
+                        s.last_error = None;
+                        s.sync_sandbox(target.project_id(), next, cx);
+                        s.show(cx);
+                    }
+                    Err(error) => {
+                        s.last_error = Some(error);
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
     pub(super) fn retry(&mut self, cx: &mut Context<Self>) {
         self.display_sleeping = false;
         self.sleep_teardown_task = None;
         self.display_transition = None;
         self.resolution_menu_open = false;
         self.teardown_session(cx);
-        if self.entry_available(cx) && self.streams(cx) {
-            self.start_stream(cx);
-        }
+        self.reconcile_stream(cx);
         cx.notify();
     }
 
@@ -1063,7 +1515,7 @@ impl MachineScreen {
         if let Some(rect) = self.live_display_rect.get() {
             return Some(rect);
         }
-        if self.drawer_skin.is_some() && !self.expanded {
+        if self.inline() && !self.expanded {
             // No painted picture yet. Never map input to the previous layout.
             return None;
         }
@@ -1084,6 +1536,9 @@ impl MachineScreen {
 
     /// The desktop pixel under `position`; none in the margin around it.
     pub(crate) fn pointer_at(&self, position: Point<Pixels>) -> Option<(u16, u16)> {
+        if self.phase != StreamPhase::Connected || self.display_sleeping {
+            return None;
+        }
         let screen = self.screen_bounds()?;
         let (x, y) = (f32::from(position.x), f32::from(position.y));
         if x < screen.x || y < screen.y || x >= screen.right() || y >= screen.bottom() {
@@ -1232,7 +1687,7 @@ impl MachineScreen {
 
     #[cfg(any(test, feature = "dev-capture"))]
     pub fn has_live_frame(&self) -> bool {
-        self.surface.is_some()
+        self.phase == StreamPhase::Connected && self.surface.is_some()
     }
 
     #[cfg(feature = "dev-capture")]
@@ -1331,7 +1786,7 @@ impl Render for MachineScreen {
         }
 
         let entity = cx.entity();
-        if self.expanded && self.drawer_skin.is_some() {
+        if self.expanded && self.inline() {
             // The modal owns focus and the only live toolbar while enlarged.
             return div().size_full().into_any_element();
         }
@@ -1342,7 +1797,7 @@ impl Render for MachineScreen {
             .relative()
             .size_full()
             .overflow_hidden()
-            .when(self.drawer_skin.is_none(), |d| d.bg(t.canvas))
+            .when(!self.inline(), |d| d.bg(t.auxiliary()))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::on_mouse_down))
@@ -1354,7 +1809,7 @@ impl Render for MachineScreen {
             .on_key_down(cx.listener(Self::on_key_down))
             .on_key_up(cx.listener(Self::on_key_up))
             .on_modifiers_changed(cx.listener(Self::on_modifiers));
-        if self.drawer_skin.is_some() {
+        if self.inline() {
             let view = entity.clone();
             let picture =
                 crate::ui::layout::with_bounds("screen-stage-measure", move |bounds, _, cx| {
@@ -1367,11 +1822,22 @@ impl Render for MachineScreen {
                         f32::from(bounds.size.height),
                     );
                     screen
-                        .render_in_drawer(&view, stage, cx)
+                        .render_inline(&view, stage, cx)
                         .unwrap_or_else(|| div().into_any_element())
                 })
                 .size_full();
-            return self.drawer_page(&entity, input.child(picture).into_any_element(), cx);
+            let separate = self.template_controls();
+            let input = input
+                .when(!self.in_home() && !separate, |d| {
+                    d.p(px(Self::monitor_padding()))
+                })
+                .child(picture)
+                .into_any_element();
+            return if separate {
+                self.drawer_page(&entity, input, cx)
+            } else {
+                input
+            };
         }
         input
             .child(

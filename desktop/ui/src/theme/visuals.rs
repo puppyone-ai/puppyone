@@ -26,6 +26,17 @@ pub(super) fn typography() -> &'static [Metrics; 3] {
     ACTIVE.with_borrow(|v| v.typography)
 }
 #[inline]
+pub fn conversation() -> Option<ConversationType> {
+    if !super::COMPACT_AGENT_TYPE.get() {
+        return None;
+    }
+    ACTIVE.with_borrow(|v| {
+        v.conversation
+            .as_ref()
+            .map(|tiers| tiers[super::scale().index()])
+    })
+}
+#[inline]
 pub fn spacing() -> Spacing {
     ACTIVE.with_borrow(|v| v.spacing)
 }
@@ -90,6 +101,10 @@ pub fn indicators() -> Indicators {
     ACTIVE.with_borrow(|v| v.indicators)
 }
 
+pub fn drawer() -> DrawerVisuals {
+    ACTIVE.with_borrow(|v| v.drawer)
+}
+#[inline]
 pub fn components() -> ComponentStyles {
     ACTIVE.with_borrow(|v| v.components)
 }

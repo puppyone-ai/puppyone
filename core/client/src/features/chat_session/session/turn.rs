@@ -8,8 +8,8 @@ use super::references::InlineReferences;
 use super::state::UnifiedSessionState;
 use crate::agent::contract::dto::AgentProjection;
 use crate::agent::contract::session_port::{
-    InputPart, QuestionAnswerEntry, SessionControlAction, SessionPortError, SessionPortErrorCode,
-    SessionVisibility, SubmitTurn,
+    InputPart, QuestionAnswerEntry, SessionBindingMode, SessionControlAction, SessionPortError,
+    SessionPortErrorCode, SessionVisibility, SubmitTurn,
 };
 use crate::features::chat_session::QuestionResolution;
 
@@ -27,7 +27,12 @@ impl ControlTarget {
     fn current(&self, snapshot: &UnifiedSessionState, display: &AgentProjection) -> bool {
         let running = |id: &String| {
             snapshot.running()
-                && display.running_turn().unwrap_or(id) == id
+                && snapshot
+                    .active_run_id
+                    .as_deref()
+                    .or_else(|| display.running_turn())
+                    .unwrap_or(id)
+                    == id
                 && !snapshot.is_teammate_readonly()
         };
         match self {
@@ -152,7 +157,14 @@ impl UnifiedSessionController {
             visibility,
             parts,
         };
-        if let Err(error) = turn.validate_for(&snap.capabilities) {
+        let validation = if matches!(snap.binding_mode, SessionBindingMode::Restoring { .. }) {
+            Err(SessionPortError::conflict(
+                "Wait for the Host to confirm the chat's Agent.",
+            ))
+        } else {
+            turn.validate_for(&snap.capabilities)
+        };
+        if let Err(error) = validation {
             if let Some(inline) = inline {
                 self.core
                     .references
@@ -228,16 +240,12 @@ impl UnifiedSessionController {
         Ok(request_id)
     }
 
-    /// The run a control is aimed at: the turn running (or the last one)
-    /// in the display, else the session.
-    fn control_target(&self, snap: &UnifiedSessionState) -> String {
-        let display = self.projection();
-        display
-            .running_turn()
-            .map(str::to_owned)
-            .or_else(|| display.turns.last().map(|turn| turn.id.clone()))
+    /// Bind a control to the same observation that enabled it. Legacy ports
+    /// without a turn id address controls by session, never by the last old turn.
+    fn control_target(snap: &UnifiedSessionState) -> Option<String> {
+        snap.active_run_id
+            .clone()
             .or_else(|| snap.session_id.clone())
-            .unwrap_or_default()
     }
 
     fn send_control(&self, target: String, action: SessionControlAction) {
@@ -289,8 +297,9 @@ impl UnifiedSessionController {
         if !snap.running() || snap.stopping || snap.is_teammate_readonly() {
             return;
         }
-        let target = self.control_target(&snap);
-        self.send_control(target, SessionControlAction::Stop);
+        if let Some(target) = Self::control_target(&snap) {
+            self.send_control(target, SessionControlAction::Stop);
+        }
     }
 
     /// Answers the pending approval. `decision` names it (`accept`,
@@ -303,20 +312,26 @@ impl UnifiedSessionController {
         allow: bool,
         decision: Option<String>,
     ) {
-        let snap = self.snapshot();
+        let (snap, display) = self.snapshot_with_display();
+        let Some(target) = Self::control_target(&snap) else {
+            return;
+        };
         if !snap.capabilities.supports_approvals
+            || !snap.waiting_approval()
             || snap.stopping
             || snap.resolving
             || snap.is_teammate_readonly()
-            || !self
-                .projection()
-                .approvals
-                .iter()
-                .any(|a| a.request_id == call_id)
+            || !display.approvals.iter().any(|a| {
+                a.request_id == call_id
+                    && (a.turn_id.is_empty()
+                        || snap
+                            .active_run_id
+                            .as_deref()
+                            .is_none_or(|id| a.turn_id == id))
+            })
         {
             return;
         }
-        let target = self.control_target(&snap);
         self.send_control(
             target,
             SessionControlAction::ResolveApproval {
@@ -335,20 +350,26 @@ impl UnifiedSessionController {
         answers: Vec<QuestionAnswerEntry>,
         rejected: bool,
     ) {
-        let snap = self.snapshot();
+        let (snap, display) = self.snapshot_with_display();
+        let Some(target) = Self::control_target(&snap) else {
+            return;
+        };
         if !snap.capabilities.supports_questions
+            || !snap.waiting_question()
             || snap.stopping
             || snap.resolving
             || snap.is_teammate_readonly()
-            || !self
-                .projection()
-                .questions
-                .iter()
-                .any(|q| q.request_id == request_id)
+            || !display.questions.iter().any(|q| {
+                q.request_id == request_id
+                    && (q.turn_id.is_empty()
+                        || snap
+                            .active_run_id
+                            .as_deref()
+                            .is_none_or(|id| q.turn_id == id))
+            })
         {
             return;
         }
-        let target = self.control_target(&snap);
         self.send_control(
             target,
             SessionControlAction::ResolveQuestion {

@@ -185,6 +185,11 @@ pub trait ModelConnectionsPort: Send + Sync + std::any::Any {
     fn remove(&self, id: &str, generation: &str) -> Result<Vec<ModelConnection>, String>;
     fn refresh_connection(self: Arc<Self>, id: String) -> BoxedResultFuture<Vec<CatalogModel>>;
     fn verify_model(self: Arc<Self>, id: String, model_id: String) -> BoxedResultFuture<()>;
+    /// Recheck an existing purchase and return the original validated URL.
+    /// No new checkout is created, even when the watch timed out.
+    fn resume_top_up(self: Arc<Self>, _session_key: &str) -> Option<String> {
+        None
+    }
     fn checkout(
         self: Arc<Self>,
         pack_id: String,

@@ -110,7 +110,7 @@ impl AgentBenchLauncher {
         instance: &str,
         cx: &mut App,
     ) -> Rc<dyn AgentBenchItem> {
-        let machine = MachineId::from_tab_root(root);
+        let machine = ConnectionTarget::from_tab_root(root);
         let new_chat = self.sessions.clone().map(|sessions| {
             Rc::new(move |window: &mut Window, cx: &mut App| {
                 let _ = sessions.update(cx, |s, cx| {

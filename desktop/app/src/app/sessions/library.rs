@@ -5,7 +5,7 @@
 //! facts; it never decides where the session sits.
 //!
 //! Boundary note (desktop-only): machine ownership classification
-//! (`MachineId::{from_session_target, classify, classify_session}`) and
+//! (`ConnectionTarget::{from_session_target, classify, classify_session}`) and
 //! computer-identity / appearance resolution (`workspace::computer_identity`)
 //! live in `po-workspace`. The remainder of this file stays in `desktop/app`
 //! because `Card`, `Space`, `Place`, `CardPlacement`, multi-pane `Arrangement`
@@ -24,14 +24,17 @@ use std::{
 /// The saved state's key in the UI state store.
 pub(super) const STORE_KEY: &str = "__puppytwo_sidebar_library__";
 pub(super) const VERSION: u8 = 3;
-/// Removed cloud session identifiers remembered so server polling never resurrects them.
-const DISMISSED_CLOUD_LIMIT: usize = 500;
+/// Bound removed conversation IDs per source so refreshes respect sidebar removals.
+const DISMISSED_LIMIT: usize = 500;
+/// Existing persisted marker for a row discovered only through the status feed.
+/// Opening and saving a real conversation replaces it with its provider.
+const STATUS_ONLY_RUNTIME: &str = "remote-host";
 /// Sessions one card shows side by side: as many as its panes.
 pub const CARD_SESSIONS: usize = MAX_PANES;
 
 /// The computer a session runs on (`This Mac`, `Personal Machine`,
 /// `<Team> Machine`, or `Other Machine`), shared directly with IDE View.
-pub type Machine = crate::workspace::machine::MachineId;
+pub type Machine = crate::workspace::machine::ConnectionTarget;
 
 /// A group of cards the user made and named inside a [`Machine`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -80,6 +83,9 @@ pub struct Session {
     /// session metadata, imported history, and live local turns.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_at_ms: Option<i64>,
+    /// Explicit user sends on this client only. Status, restore and title updates never advance it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent_order: Option<u64>,
     /// What it reopens as, once it has run. A new conversation has none and is
     /// never saved.
     #[serde(default)]
@@ -90,6 +96,7 @@ impl Session {
         Self {
             id: new_id(),
             folder,
+            sent_order: None,
             cloud_project: None,
             remote_device: None,
             remote_folder: None,
@@ -106,6 +113,7 @@ impl Session {
         Self {
             id: new_id(),
             folder: None,
+            sent_order: None,
             cloud_project: Some(project_id.into()),
             remote_device: None,
             remote_folder: None,
@@ -123,6 +131,7 @@ impl Session {
             id: new_id(),
             folder: None,
             cloud_project: None,
+            sent_order: None,
             remote_device: Some(device_id.into()),
             remote_folder: Some(folder_id.into()),
             remote_initiated: false,
@@ -142,6 +151,12 @@ impl Session {
             Some(RetainedItem::Chat { thread, .. }) => thread.as_deref(),
             _ => None,
         }
+    }
+    fn status_only(&self) -> bool {
+        matches!(
+            &self.saved,
+            Some(RetainedItem::Chat { runtime_id: Some(id), .. }) if id == STATUS_ONLY_RUNTIME
+        )
     }
     pub fn is_draft(&self) -> bool {
         self.saved.is_none()
@@ -344,6 +359,9 @@ pub struct Library {
     /// Removed cloud conversations suppressed from future server reconciliation.
     #[serde(default)]
     pub dismissed_cloud: Vec<DismissedCloudSession>,
+    /// Explicit removals only, keyed by (device, thread) like the status feed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) dismissed_remote: Vec<(String, String)>,
     /// Custom computer names, shapes, and colors keyed by `"local"` or Cloud project id.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub computer_identities: HashMap<String, ComputerIdentity>,
@@ -372,6 +390,68 @@ impl PartialEq for DefaultIdentities {
 /// `preferred` when no one uses it yet, else the next unused entry of
 /// `palette` after it; once every entry is used a new round starts.
 impl Library {
+    /// Sections use a local ordinal rather than the computer clock or imported
+    /// activity timestamps. Rows keep the library's one real order: sending
+    /// promotes within the same Place, and an explicit drag still works afterwards.
+    pub(super) fn record_send(&mut self, id: &str) -> bool {
+        let Some(index) = self.cards.iter().position(|card| {
+            card.machine.is_local() && card.sessions.iter().any(|session| session.id == id)
+        }) else {
+            return false;
+        };
+        let last = self
+            .cards
+            .iter()
+            .flat_map(|card| &card.sessions)
+            .filter_map(|s| s.sent_order)
+            .max()
+            .unwrap_or(0);
+        let mut card = self.cards.remove(index);
+        if let Some(session) = card.sessions.iter_mut().find(|s| s.id == id) {
+            session.sent_order = Some(last.saturating_add(1));
+        }
+        if let Some(space) = &card.space {
+            self.fold_space(space, false);
+        }
+        self.insert_first(card);
+        true
+    }
+
+    /// Upgrade legacy addresses only from the signed-in catalog. Keep the
+    /// original folder, thread, card, order and draft, including offline ones.
+    /// An absent or revoked registration has no mapping.
+    pub(super) fn upgrade_remote_address(&mut self, registration: &str, device: &str) -> bool {
+        if registration.eq_ignore_ascii_case(device) {
+            return false;
+        }
+        let mut changed = false;
+        let mut upgrade = |id: &mut String| {
+            if id.eq_ignore_ascii_case(registration) {
+                *id = device.to_owned();
+                changed = true;
+            }
+        };
+        for space in &mut self.spaces {
+            if let Machine::Remote(id) = &mut space.machine {
+                upgrade(id);
+            }
+        }
+        for card in &mut self.cards {
+            if let Machine::Remote(id) = &mut card.machine {
+                upgrade(id);
+            }
+            for session in &mut card.sessions {
+                if let Some(id) = &mut session.remote_device {
+                    upgrade(id);
+                }
+            }
+        }
+        for (id, _) in &mut self.dismissed_remote {
+            upgrade(id);
+        }
+        changed
+    }
+
     pub fn set_computer_identity(&mut self, key: String, identity: ComputerIdentity) {
         self.computer_identities
             .insert(key, computer_identity::normalize_identity(identity));
@@ -694,25 +774,116 @@ impl Library {
         changed
     }
 
+    fn remote_dismissed(&self, device: &str, thread: &str) -> bool {
+        self.dismissed_remote
+            .iter()
+            .any(|(d, t)| d.eq_ignore_ascii_case(device) && t == thread)
+    }
+
+    /// A bounded history page can confirm a status row or add missing cards.
+    /// It cannot remove older conversations, move a card, or replace a live draft.
+    pub(super) fn merge_remote_history(
+        &mut self,
+        device_id: &str,
+        folder_id: &str,
+        history: &[crate::agent::contract::session_port::SessionSummary],
+    ) -> bool {
+        use crate::workspace::hosts::status_client::is_safe_opaque_session_id;
+
+        let machine = Machine::remote(device_id);
+        let hidden: std::collections::HashSet<_> = history
+            .iter()
+            .filter(|item| item.history_only || item.archived)
+            .map(|item| item.id.as_str())
+            .collect();
+        let mut changed = !self
+            .remove_remote_threads(device_id, |s, thread| {
+                s.remote_folder.as_deref() == Some(folder_id) && hidden.contains(thread)
+            })
+            .is_empty();
+        for item in history {
+            if item.history_only
+                || item.archived
+                || !is_safe_opaque_session_id(&item.id)
+                || self.remote_dismissed(device_id, &item.id)
+            {
+                continue;
+            }
+            let existing = self
+                .cards
+                .iter_mut()
+                .flat_map(|c| &mut c.sessions)
+                .find(|s| {
+                    s.remote_device
+                        .as_deref()
+                        .is_some_and(|d| d.eq_ignore_ascii_case(device_id))
+                        && s.thread_id() == Some(&item.id)
+                });
+            let mut new_session = None;
+            let session = match existing {
+                Some(s)
+                    if s.status_only()
+                        && s.remote_folder
+                            .as_deref()
+                            .is_some_and(|id| id.eq_ignore_ascii_case(folder_id)) =>
+                {
+                    s
+                }
+                Some(_) => continue,
+                None => new_session.insert(Session::remote_draft(device_id, folder_id)),
+            };
+            let updated = (!item.updated_at.is_empty())
+                .then(|| crate::clock::date_parse(&item.updated_at))
+                .flatten();
+            if (session.title.is_empty() || updated >= session.updated_at_ms)
+                && let Some(title) = item
+                    .title
+                    .as_deref()
+                    .and_then(crate::agent::contract::display_state::sanitize_session_title)
+            {
+                session.title = title.to_owned();
+            }
+            session.updated_at_ms = session.updated_at_ms.max(updated);
+            let provider = item
+                .provider_id
+                .as_deref()
+                .filter(|id| !id.trim().is_empty() && *id != STATUS_ONLY_RUNTIME);
+            session.saved = Some(RetainedItem::Chat {
+                runtime: provider.map(Into::into).unwrap_or_default(),
+                thread: Some(item.id.clone()),
+                title: session.title.clone(),
+                runtime_id: provider.map(str::to_owned),
+            });
+            if let Some(session) = new_session {
+                self.cards.push(Card::of(machine.clone(), None, session));
+            }
+            changed = true;
+        }
+        changed
+    }
+
     /// Reconciles remote physical computer sessions from P3 (`HostStatusFeed`)
     /// into `Library` under `Machine::Remote(device_id)`.
     ///
     /// - Offline devices keep their entries in `sessions` as `Unknown`, so
     ///   they are NEVER deleted here.
-    /// - Only sessions removed from `RemoteStatusStore` (via `Closed` or a
-    ///   `complete: true` snapshot) are pruned.
+    /// - The feed owns only its sleeping placeholders. It does not own the
+    ///   user's retained threads, open panes or drafts.
     pub fn reconcile_remote_host_sessions(
         &mut self,
         device_id: &str,
         sessions: &[crate::workspace::hosts::status_client::RemoteSessionEntry],
+        keep_missing: impl Fn(&str) -> bool,
     ) -> (bool, Vec<String>) {
-        use crate::agent::contract::runtime::Runtime;
         let dev_lower = device_id.to_lowercase();
         let machine = Machine::remote(dev_lower.clone());
         let mut changed = false;
         let mut present = HashSet::new();
         for remote in sessions {
             if !remote.device_id.eq_ignore_ascii_case(device_id) || remote.folder_id.is_empty() {
+                continue;
+            }
+            if self.remote_dismissed(device_id, &remote.session_id) {
                 continue;
             }
             present.insert(remote.session_id.as_str());
@@ -769,42 +940,44 @@ impl Library {
             session.title = title.clone();
             session.updated_at_ms = updated_ms;
             session.saved = Some(RetainedItem::Chat {
-                runtime: Runtime::PUPPYONE.to_provider_id(),
+                runtime: Default::default(),
                 thread: Some(remote.session_id.clone()),
                 title,
-                runtime_id: Some("remote-host".into()),
+                runtime_id: Some(STATUS_ONLY_RUNTIME.into()),
             });
             self.cards.push(Card::of(machine.clone(), None, session));
             changed = true;
         }
 
-        // Remove sleeping remote sessions that the server confirmed closed/absent.
+        let removed_ids = self.remove_remote_threads(device_id, |s, thread| {
+            !present.contains(thread) && !keep_missing(&s.id) && s.status_only()
+        });
+        (changed || !removed_ids.is_empty(), removed_ids)
+    }
+
+    /// Removal of a machine/account is distinct from a missing status.
+    pub(super) fn remove_remote_threads(
+        &mut self,
+        device_id: &str,
+        remove: impl Fn(&Session, &str) -> bool,
+    ) -> Vec<String> {
         let mut removed_ids = Vec::new();
         for card in &mut self.cards {
-            if !matches!(&card.machine, Machine::Remote(d) if d.eq_ignore_ascii_case(&dev_lower)) {
+            if !matches!(&card.machine, Machine::Remote(d) if d.eq_ignore_ascii_case(device_id)) {
                 continue;
             }
-            let before = card.sessions.len();
             card.sessions.retain(|s| {
-                let keep = match s.thread_id() {
-                    Some(tid) => present.contains(tid),
-                    None => true, // keep brand-new unsent remote draft
-                };
-                if !keep {
+                if s.thread_id().is_some_and(|thread| remove(s, thread)) {
                     removed_ids.push(s.id.clone());
+                    return false;
                 }
-                keep
+                true
             });
-            if card.sessions.len() != before {
-                changed = true;
-            }
         }
-        let before_cards = self.cards.len();
-        self.cards.retain(|c| !c.sessions.is_empty());
-        if self.cards.len() != before_cards {
-            changed = true;
+        if !removed_ids.is_empty() {
+            self.cards.retain(|c| !c.sessions.is_empty());
         }
-        (changed, removed_ids)
+        removed_ids
     }
 
     /// Reconciles local sessions on `This Mac` that were initiated by another
@@ -813,7 +986,6 @@ impl Library {
         &mut self,
         sessions: &[crate::features::hosts::LocalRemoteSessionInfo],
     ) -> bool {
-        use crate::agent::contract::runtime::Runtime;
         let mut changed = false;
         for info in sessions {
             if info.state == crate::workspace::hosts::status_client::RemoteSessionState::Closed {
@@ -843,10 +1015,12 @@ impl Library {
             session.remote_initiated = true;
             session.updated_at_ms = updated_ms;
             session.saved = Some(RetainedItem::Chat {
-                runtime: Runtime::PUPPYONE.to_provider_id(),
+                // Status only tells us the workspace and ID. The local Host
+                // will identify the Agent when the card is opened.
+                runtime: Default::default(),
                 thread: Some(info.session_id.clone()),
                 title: String::new(),
-                runtime_id: Some("puppyone-agent".into()),
+                runtime_id: None,
             });
             self.cards.push(Card::of(Machine::Local, None, session));
             changed = true;
@@ -906,8 +1080,7 @@ impl Library {
             let Some(agent) = chat
                 .provider_id
                 .as_deref()
-                .map(crate::features::cloud::agent_compute::cloud_computer_agent)
-                .unwrap_or_else(|| Some(crate::features::cloud::agent_compute::built_in_agent()))
+                .and_then(crate::features::cloud::agent_compute::cloud_computer_agent)
             else {
                 continue;
             };
@@ -1275,13 +1448,13 @@ impl Library {
         }
     }
 
-    /// Removes card `id` from the sidebar; cloud conversations remember their
+    /// Removes card `id` from the sidebar. Remote conversations remember their
     /// thread id silently so server polling does not re-insert them.
     pub fn remove_card(&mut self, id: &str) -> bool {
         let Some(card) = self.remove(id) else {
             return false;
         };
-        self.dismiss_cloud_sessions(&card);
+        self.remember_removed_sessions(&card);
         true
     }
     /// Removes a deleted Cloud Computer's spaces, cards, custom appearance
@@ -1312,12 +1485,18 @@ impl Library {
             .partition(|c| c.space.as_deref() == Some(id));
         self.cards = kept;
         for card in &removed {
-            self.dismiss_cloud_sessions(card);
+            self.remember_removed_sessions(card);
         }
         true
     }
-    fn dismiss_cloud_sessions(&mut self, card: &Card) {
+    fn remember_removed_sessions(&mut self, card: &Card) {
         for session in &card.sessions {
+            if let (Some(device), Some(thread)) = (&session.remote_device, session.thread_id())
+                && !self.remote_dismissed(device, thread)
+            {
+                self.dismissed_remote
+                    .insert(0, (device.clone(), thread.to_owned()));
+            }
             if let (Some(project_id), Some(thread_id)) =
                 (session.cloud_project.as_deref(), session.thread_id())
                 && !self
@@ -1334,7 +1513,8 @@ impl Library {
                 );
             }
         }
-        self.dismissed_cloud.truncate(DISMISSED_CLOUD_LIMIT);
+        self.dismissed_cloud.truncate(DISMISSED_LIMIT);
+        self.dismissed_remote.truncate(DISMISSED_LIMIT);
     }
 }
 
@@ -1372,6 +1552,7 @@ pub(super) mod legacy {
                     owner_name: None,
                     title: self.title,
                     updated_at_ms: None,
+                    sent_order: None,
                     saved: self.chat,
                 },
             );

@@ -23,6 +23,37 @@ fn click_selector(cx: &mut VisualTestContext, selector: &'static str) {
     draw(cx);
 }
 
+/// Native ADE placements must keep the monitor and the complete toolbar
+/// together, centered within their measured pane rather than the whole window.
+fn assert_centered_ade_monitor(cx: &mut VisualTestContext) {
+    let stage = cx.debug_bounds("cloud-screen-stage").unwrap();
+    let bezel = cx.debug_bounds("cloud-screen-bezel").unwrap();
+    let bar = cx.debug_bounds("cloud-screen-toolbar").unwrap();
+    let above = f32::from(bezel.top() - stage.top());
+    let below = f32::from(stage.bottom() - bar.bottom());
+    assert!(
+        above >= -1. && below >= -1. && (above - below).abs() <= 1.1,
+        "center the whole monitor: {bezel:?} and {bar:?} in {stage:?}"
+    );
+    assert!(bar.top() >= bezel.bottom());
+    for id in [
+        "cloud-screen-toolbar-control",
+        "cloud-screen-screenshot",
+        "cloud-screen-expand",
+        "cloud-screen-more-trigger",
+        "cloud-screen-led",
+        "cloud-screen-power",
+    ] {
+        let action = cx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"));
+        assert!(
+            action.left() >= bar.left() && action.right() <= bar.right(),
+            "{id}: {action:?} in {bar:?}"
+        );
+    }
+}
+
 /// The open screen sits inside its flush pure-black sidebar padding bezel at
 /// the top of the stage, horizontally centred at the desktop's shape (the test
 /// desktop is 4×2: 2:1), with room underneath for the restrained toolbar.
@@ -33,9 +64,18 @@ fn assert_screen_on_stage(cx: &mut VisualTestContext) {
     let (w, h) = (f32::from(live.size.width), f32::from(live.size.height));
     assert!((w / h - 2.).abs() < 0.02, "{live:?}");
     // Pure-black bezel fills flush to the sidebar's left/top/right edges (0px outer gray gap).
-    assert!((f32::from(bezel.origin.x - stage.origin.x)).abs() <= 1., "{bezel:?} in {stage:?}");
-    assert!((f32::from(bezel.origin.y - stage.origin.y)).abs() <= 1., "{bezel:?} in {stage:?}");
-    assert!((f32::from(bezel.size.width - stage.size.width)).abs() <= 1., "{bezel:?} in {stage:?}");
+    assert!(
+        (f32::from(bezel.origin.x - stage.origin.x)).abs() <= 1.,
+        "{bezel:?} in {stage:?}"
+    );
+    assert!(
+        (f32::from(bezel.origin.y - stage.origin.y)).abs() <= 1.,
+        "{bezel:?} in {stage:?}"
+    );
+    assert!(
+        (f32::from(bezel.size.width - stage.size.width)).abs() <= 1.,
+        "{bezel:?} in {stage:?}"
+    );
     // Live screen sits cleanly inset by >= 12px pure-black padding on top/left/right/bottom.
     let left = f32::from(live.origin.x - bezel.origin.x);
     let right = f32::from(bezel.bottom_right().x - live.bottom_right().x);
@@ -45,10 +85,22 @@ fn assert_screen_on_stage(cx: &mut VisualTestContext) {
     for pad in [left, right, top, bottom_pad] {
         assert!(pad >= 11.5, "{live:?} inside {bezel:?}");
     }
-    assert!((top - 12.).abs() <= 1., "top black padding is 12px: {live:?} in {bezel:?}");
-    assert!((bottom_pad - 12.).abs() <= 1., "bottom black padding is 12px: {live:?} in {bezel:?}");
-    assert!(below_bezel >= 43.5, "room below bezel for toolbar: {bezel:?} in {stage:?}");
-    assert!((left - right).abs() <= 1., "horizontally centred: {live:?} in {bezel:?}");
+    assert!(
+        (top - 12.).abs() <= 1.,
+        "top black padding is 12px: {live:?} in {bezel:?}"
+    );
+    assert!(
+        (bottom_pad - 12.).abs() <= 1.,
+        "bottom black padding is 12px: {live:?} in {bezel:?}"
+    );
+    assert!(
+        below_bezel >= 43.5,
+        "room below bezel for toolbar: {bezel:?} in {stage:?}"
+    );
+    assert!(
+        (left - right).abs() <= 1.,
+        "horizontally centred: {live:?} in {bezel:?}"
+    );
 }
 
 fn repository_context_json() -> Value {
@@ -517,6 +569,7 @@ fn live_rfb_stream_auto_reconnects_three_times_recovers_on_retry_and_closes_on_f
     let protos_ws = seen_protocols.clone();
     let ws_calls = Arc::new(AtomicUsize::new(0));
     let ws_calls_ref = ws_calls.clone();
+    let (pause, paused) = async_channel::bounded(1);
 
     let screen_ws: ScreenResponder = Arc::new(move |_, protocols| {
         protos_ws
@@ -525,8 +578,11 @@ fn live_rfb_stream_auto_reconnects_three_times_recovers_on_retry_and_closes_on_f
             .push(vec![protocols.0.to_owned(), protocols.1.to_owned()]);
         let call = ws_calls_ref.fetch_add(1, Ordering::AcqRel) + 1;
         if !healthy_ws.load(Ordering::Acquire) {
-            // Immediate socket close before RFB handshake completes -> transient failure.
-            let (client_sock, _dropped_server) = ScreenSocket::pair();
+            // Hold the second handshake until the UI has observed the gap.
+            let (client_sock, server) = ScreenSocket::pair();
+            if call == 2 {
+                assert!(pause.try_send(server).is_ok());
+            }
             return Ok(client_sock);
         }
         let (client_sock, server_sock) = ScreenSocket::pair();
@@ -551,13 +607,29 @@ fn live_rfb_stream_auto_reconnects_three_times_recovers_on_retry_and_closes_on_f
 
     // Force disconnect and make subsequent attempts fail: CloudScreen must auto-reconnect
     // CLOUD_SCREEN_RECONNECTS (3) times with a fresh single-use ticket each time before Failed.
+    click_selector(cx, "cloud-screen-toolbar-control");
+    view.read_with(cx, |s, cx| assert!(s.cloud.read(cx).screen_interactive(cx)));
     healthy.store(false, Ordering::Release);
     hold_first.store(false, Ordering::Release);
+    settle_screen(
+        &view,
+        cx,
+        "old frame is display-only during retry",
+        &|s, cx| !paused.is_empty() && !s.cloud.read(cx).screen.read(cx).has_live_frame(),
+    );
+    assert!(cx.debug_bounds("cloud-screen-reconnecting").is_some());
+    assert!(cx.debug_bounds("cloud-screen-connecting").is_none());
+    assert!(cx.debug_bounds("cloud-screen-take-control").is_none());
+    view.read_with(cx, |s, cx| {
+        assert!(!s.cloud.read(cx).screen_interactive(cx))
+    });
+    drop(paused.try_recv().unwrap());
 
     settle_screen(&view, cx, "3x auto-reconnect exhaustion", &|s, cx| {
         s.cloud.read(cx).screen.read(cx).is_failed_for_test()
     });
     assert_eq!(tickets_minted.load(Ordering::Acquire), 4);
+    assert!(cx.debug_bounds("cloud-screen-reconnecting").is_none());
     {
         let protos = seen_protocols.lock().unwrap();
         assert_eq!(protos.len(), 4);
@@ -740,24 +812,34 @@ fn explicit_take_control_gates_rfb_input_and_releases_on_escape_or_button(cx: &m
     });
     draw(cx);
 
-    // 1. Default view-only mode: `Take control` shows, `interactive` is false,
-    //    and clicking on the live stage sends NO RFB pointer packet.
+    // The first click is local, even away from the caption. Only a new press
+    // after takeover may reach the remote desktop.
     view.read_with(cx, |s, cx| {
         assert!(!s.cloud.read(cx).screen_interactive(cx));
     });
-    assert!(cx.debug_bounds("cloud-screen-take-control").is_some());
+    let target = cx.debug_bounds("cloud-screen-take-control").unwrap();
     let live = cx.debug_bounds("cloud-screen-live").unwrap();
-    // Off the centre, where `Take control` sits.
+    let caption = cx.debug_bounds("cloud-screen-control-hint").unwrap();
+    assert!(caption.size.width < target.size.width);
     let probe_pt = point(live.origin.x + px(40.), live.origin.y + px(40.));
     let stage = cx.debug_bounds("cloud-screen-stage").unwrap();
     let margin_pt = point(stage.origin.x + px(8.), stage.center().y);
-    cx.simulate_click(probe_pt, Modifiers::none());
+    assert!(target.contains(&probe_pt) && !caption.contains(&probe_pt));
+    assert!(!target.contains(&margin_pt));
+    cx.simulate_click(margin_pt, Modifiers::none());
     draw(cx);
-    std::thread::sleep(Duration::from_millis(25));
+    view.read_with(cx, |s, cx| {
+        assert!(!s.cloud.read(cx).screen_interactive(cx))
+    });
+    cx.simulate_mouse_down(probe_pt, MouseButton::Left, Modifiers::none());
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        assert!(!s.cloud.read(cx).screen_interactive(cx))
+    });
+    cx.simulate_mouse_up(probe_pt, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
     assert_eq!(pointer_packets.load(Ordering::Acquire), 0);
-
-    // 2. Clicking `Take control` enables input forwarding and swaps to `Release control`.
-    click_selector(cx, "cloud-screen-take-control");
     view.read_with(cx, |s, cx| {
         assert!(s.cloud.read(cx).screen_interactive(cx));
     });
@@ -964,7 +1046,7 @@ fn settings_computer_page_loads_workbench_and_syncs_live_screen(cx: &mut TestApp
 
 #[gpui::test]
 fn ade_view_embeds_live_cloud_screen_in_right_drawer_beside_agent_bench(cx: &mut TestAppContext) {
-    check_agent_screen(cx,false);
+    check_agent_screen(cx, false);
 }
 
 #[gpui::test]
@@ -1025,9 +1107,10 @@ fn check_agent_screen(cx: &mut TestAppContext, custom: bool) {
     );
     command(&view, cx, Command::ToggleFiles);
     draw(cx);
-    assert!(cx.debug_bounds("inspector-tab-files").is_some());
-    assert!(cx.debug_bounds("inspector-tab-screen").is_some());
-    assert!(cx.debug_bounds("inspector-computer-more").is_some());
+    let files = cx.debug_bounds("inspector-tab-files").unwrap();
+    let screen = cx.debug_bounds("inspector-tab-screen").unwrap();
+    let more = cx.debug_bounds("inspector-computer-more").unwrap();
+    assert!(more.right() < screen.left() && screen.right() <= files.left());
     assert!(cx.debug_bounds("inspector-tab-changes").is_none());
 
     let screen_tab = cx.debug_bounds("inspector-tab-screen").unwrap().center();
@@ -1060,6 +1143,100 @@ fn check_agent_screen(cx: &mut TestAppContext, custom: bool) {
         layout.auxiliary
     );
 
+    if !custom {
+        use crate::app::sessions::Machine;
+        let count = connections.load(Ordering::Acquire);
+        click_selector(cx, "cloud-screen-toolbar-control");
+        view.update_in(cx, |s, window, cx| {
+            assert!(s.cloud.read(cx).screen_interactive(cx));
+            let generation = s.active_context(cx).generation();
+            s.sessions_event(
+                &crate::app::sessions::SessionsEvent::Activated { generation },
+                window,
+                cx,
+            );
+            // Check before the drawer observer can repair an accidental close.
+            assert!(s.cloud.read(cx).screen_shown(cx));
+            assert!(!s.cloud.read(cx).screen_interactive(cx));
+            assert!(s.cloud.read(cx).screen.read(cx).has_live_frame());
+        });
+        draw(cx);
+        assert_eq!(cx.debug_bounds("cloud-screen-live").unwrap(), live);
+        assert_eq!(connections.load(Ordering::Acquire), count);
+        command(&view, cx, Command::ToggleOverview);
+        draw(cx);
+        assert!(cx.debug_bounds("cloud-screen-stage").is_none());
+        view.read_with(cx, |s, cx| {
+            use crate::features::cloud::Glance;
+            let screen = s.cloud.read(cx).screen.read(cx);
+            let glance = |m: &Machine| screen.glance(m, 0., cx);
+            assert!(matches!(
+                glance(&Machine::cloud("project-a")),
+                Glance::Live(_)
+            ));
+            assert!(!matches!(
+                glance(&Machine::cloud("project-b")),
+                Glance::Live(_)
+            ));
+            assert!(matches!(glance(&Machine::Local), Glance::Here));
+        });
+        let tile = cx.debug_bounds("ade-overview-screen-project-a").unwrap();
+        cx.simulate_click(tile.center(), Modifiers::none());
+        draw(cx);
+        // Clicking the tile zooms project-a in place inside Home and reuses its live stream.
+        assert!(cx.debug_bounds("ade-overview-focus").is_some());
+        assert!(cx.debug_bounds("cloud-screen-live").is_some());
+        assert_eq!(
+            connections.load(Ordering::Acquire),
+            count,
+            "overview focus reuses the stream"
+        );
+        let viewport = cx.debug_bounds("ade-overview-focus-stage").unwrap();
+        let live = cx.debug_bounds("cloud-screen-live").unwrap();
+        let controls = cx.debug_bounds("cloud-screen-toolbar").unwrap();
+        assert_eq!(cx.debug_bounds("cloud-screen-stage").unwrap(), viewport);
+        let bezel = cx.debug_bounds("cloud-screen-bezel").unwrap();
+        assert_eq!(
+            bezel.size.width, viewport.size.width,
+            "Home already pads the stage"
+        );
+        assert_centered_ade_monitor(cx);
+        assert!(cx.debug_bounds("ade-overview-ribbon").unwrap().bottom() <= viewport.top());
+        assert!(cx.debug_bounds("ade-overview-mini-project-a").is_none());
+        view.read_with(cx, |s, cx| {
+            let screen = s.cloud.read(cx).screen.read(cx);
+            assert!(screen.pointer_at(live.center()).is_some());
+            assert!(screen.pointer_at(controls.center()).is_none());
+        });
+        // Escape returns to the wall; only a computer navigation opens the drawer.
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        assert!(cx.debug_bounds("ade-overview-grid").is_some());
+        view.update_in(cx, |s, w, cx| {
+            s.enter_computer(&Machine::cloud("project-a"), w, cx)
+        });
+        draw(cx);
+        assert!(cx.debug_bounds("cloud-screen-live").is_some());
+        assert_eq!(
+            connections.load(Ordering::Acquire),
+            count,
+            "leaving overview reuses the stream"
+        );
+        // Leaving the machine keeps a labeled still for the overview, nothing live.
+        view.update(cx, |s, cx| {
+            let screen = s.cloud.read(cx).screen.clone();
+            screen.update(cx, |screen, cx| screen.set_target(None, cx));
+        });
+        view.read_with(cx, |s, cx| {
+            use crate::features::cloud::Glance;
+            let screen = s.cloud.read(cx).screen.read(cx);
+            assert!(matches!(
+                screen.glance(&Machine::cloud("project-a"), 0., cx),
+                Glance::Last(..)
+            ));
+        });
+        assert_eq!(connections.load(Ordering::Acquire), count);
+    }
     if custom {
         let count = connections.load(Ordering::Acquire);
         use_afterglow(&view, cx, true);
@@ -1085,6 +1262,9 @@ fn check_agent_screen(cx: &mut TestAppContext, custom: bool) {
             view.read_with(cx, |s, cx| {
                 let screen = s.cloud.read(cx).screen.read(cx);
                 assert!(screen.has_live_frame());
+                let destination = screen.drawer_display(s.frame.layout.auxiliary);
+                assert_eq!(point(px(destination.x), px(destination.y)), display.origin);
+                assert_eq!(size(px(destination.w), px(destination.h)), display.size);
                 assert_eq!(screen.pointer_at(action.center()), None);
                 assert_eq!(
                     screen.pointer_at(display.origin + point(px(1.), px(1.))),
@@ -1118,6 +1298,15 @@ fn check_agent_screen(cx: &mut TestAppContext, custom: bool) {
         assert!(cx.read_from_clipboard().is_some());
         click_selector(cx, "cloud-screen-expand");
         assert!(cx.debug_bounds("cloud-screen-modal-backdrop").is_some());
+        let picture = cx.debug_bounds("cloud-screen-live").unwrap();
+        cx.simulate_click(
+            picture.bottom_right() - point(px(6.), px(6.)),
+            Modifiers::none(),
+        );
+        draw(cx);
+        assert!(cx.debug_bounds("cloud-screen-modal-backdrop").is_some());
+        view.read_with(cx, |s, cx| assert!(s.cloud.read(cx).screen_interactive(cx)));
+        click_selector(cx, "cloud-screen-release-control");
         click_selector(cx, "cloud-screen-expand");
         assert!(cx.debug_bounds("drawer-screen-page").is_some());
         assert!(cx.debug_bounds("cloud-screen-modal-backdrop").is_none());
@@ -1174,9 +1363,7 @@ fn check_agent_screen(cx: &mut TestAppContext, custom: bool) {
 }
 
 #[gpui::test]
-fn ade_drawer_one_click_install_screen_handles_paid_gate_and_live_upgrade(
-    cx: &mut TestAppContext,
-) {
+fn ade_drawer_one_click_install_screen_handles_paid_gate_and_live_upgrade(cx: &mut TestAppContext) {
     let paid = Arc::new(AtomicBool::new(false));
     let paid_api = paid.clone();
     let sandbox = Arc::new(Mutex::new(sandbox_json(false, false, false)));
@@ -1252,16 +1439,16 @@ fn ade_drawer_one_click_install_screen_handles_paid_gate_and_live_upgrade(
         .debug_bounds("inspector-tab-screen")
         .expect("Screen tab visible beside Files for Cloud Computer");
     assert!(
-        f32::from(screen_tab.origin.x) > f32::from(files_tab.origin.x),
-        "Screen tab must appear to the right of Files"
+        screen_tab.right() <= files_tab.left(),
+        "Screen is the first resource, followed by Files"
     );
     cx.simulate_click(screen_tab.center(), Modifiers::none());
     draw(cx);
     assert!(cx.debug_bounds("inspector-screen-activate").is_some());
     assert!(cx.debug_bounds("inspector-activate-screen").is_some());
 
-    // Unpaid account clicks Activate Screen -> receives 402 and switches CTA to
-    // Upgrade / Top up right inside the Screen tab.
+    // A failed explicit installation opens the billing sheet once. Closing it
+    // keeps the original tab and its manual retry action.
     click_selector(cx, "inspector-activate-screen");
     settle_screen(&view, cx, "unpaid 402 error surfaced", &|s, cx| {
         s.right_shows(Surface::Screen, cx)
@@ -1269,6 +1456,10 @@ fn ade_drawer_one_click_install_screen_handles_paid_gate_and_live_upgrade(
                 == Some(crate::workspace::cloud::sandbox::SandboxError::PlanRequired)
     });
     assert!(saw_apply_now.load(Ordering::Acquire));
+    draw(cx);
+    click_selector(cx, "billing-cancel");
+    draw(cx);
+    assert!(cx.debug_bounds("billing-cancel").is_none());
     assert!(cx.debug_bounds("inspector-upgrade-screen").is_some());
 
     // Once paid, activating upgrades live in place and transitions seamlessly
@@ -1363,8 +1554,8 @@ fn ade_unified_cloud_screen_gates_unpaid_and_streams_immediately_when_paid(
     command(&view, cx, Command::ToggleFiles);
     draw(cx);
 
-    // Unpaid user sees Screen tab next to Files; clicking it shows Unlock / Upgrade CTA
-    // without any "Install Screen" button.
+    // Files and background availability checks never open the billing sheet.
+    assert!(cx.debug_bounds("billing-cancel").is_none());
     let screen_tab = cx
         .debug_bounds("inspector-tab-screen")
         .expect("Screen tab visible beside Files");
@@ -1374,22 +1565,67 @@ fn ade_unified_cloud_screen_gates_unpaid_and_streams_immediately_when_paid(
     assert!(cx.debug_bounds("inspector-upgrade-screen").is_some());
     assert!(cx.debug_bounds("inspector-activate-screen").is_none());
 
-    // Once user upgrades / tops up, the exact same Screen tab streams immediately
+    click_selector(cx, "billing-cancel");
+    draw(cx);
+    assert!(cx.debug_bounds("billing-cancel").is_none());
+    // A cold tab can hand off its explicit request only to the same project.
+    // A passive rebind, closing the tab, or changing projects must drop it.
+    for (project, request, close, prompt) in [
+        ("project-a", false, false, false),
+        ("project-a", true, true, false),
+        ("project-b", true, false, false),
+        ("project-a", true, false, true),
+    ] {
+        view.update(cx, |s, cx| {
+            let target = s
+                .files(cx)
+                .workspace
+                .as_ref()
+                .unwrap()
+                .sandbox_target()
+                .unwrap();
+            let screen = s.cloud.read(cx).screen.clone();
+            screen.update(cx, |screen, cx| {
+                screen.set_target(None, cx);
+                screen.set_pending_cloud_project(Some(project.into()), cx);
+                screen.show(cx);
+                if request {
+                    screen.request_screen_access(cx);
+                }
+                if close {
+                    screen.close(cx);
+                }
+                screen.set_target(Some(target), cx);
+            });
+        });
+        draw(cx);
+        assert_eq!(cx.debug_bounds("billing-cancel").is_some(), prompt);
+        if prompt {
+            click_selector(cx, "billing-cancel");
+            draw(cx);
+        }
+    }
+    // Once a paid seat has been verified, the same Screen tab streams immediately
     // with zero install button and zero machine restart.
     *sandbox.lock().unwrap() = unified_paid.clone();
     sync_sandbox(&view, cx, &unified_paid);
-    settle_screen(&view, cx, "paid unified desktop streams immediately", &|s, cx| {
-        s.right_shows(Surface::Screen, cx)
-            && s.cloud.read(cx).screen_shown(cx)
-            && s.cloud.read(cx).screen.read(cx).has_live_frame()
-    });
+    settle_screen(
+        &view,
+        cx,
+        "paid unified desktop streams immediately",
+        &|s, cx| {
+            s.right_shows(Surface::Screen, cx)
+                && s.cloud.read(cx).screen_shown(cx)
+                && s.cloud.read(cx).screen.read(cx).has_live_frame()
+        },
+    );
     assert!(cx.debug_bounds("inspector-screen-activate").is_none());
     assert!(cx.debug_bounds("cloud-screen-live").is_some());
     hold_open.store(false, Ordering::Release);
 }
 
 #[gpui::test]
-fn screen_is_top_aligned_and_changes_resolution_only_when_user_picks_preset(
+fn ade_screen_centers_with_its_toolbar_and_only_resizes_on_explicit_preset(
     cx: &mut TestAppContext,
 ) {
     let resize_requests: Arc<Mutex<Vec<(u16, u16)>>> = Arc::new(Mutex::new(Vec::new()));
@@ -1498,37 +1734,43 @@ fn screen_is_top_aligned_and_changes_resolution_only_when_user_picks_preset(
     command(&view, cx, Command::ToggleFiles);
     draw(cx);
     click_selector(cx, "inspector-tab-screen");
-    settle_screen(&view, cx, "ADE screen live with initial 1024x768 default resize", &|s, cx| {
-        s.right_shows(Surface::Screen, cx)
-            && s.cloud.read(cx).screen_shown(cx)
-            && s.cloud.read(cx).screen.read(cx).has_live_frame()
-            && resize_requests.lock().unwrap().contains(&(1024, 768))
-    });
+    settle_screen(
+        &view,
+        cx,
+        "ADE screen live with initial 1024x768 default resize",
+        &|s, cx| {
+            s.right_shows(Surface::Screen, cx)
+                && s.cloud.read(cx).screen_shown(cx)
+                && s.cloud.read(cx).screen.read(cx).has_live_frame()
+                && resize_requests.lock().unwrap().contains(&(1024, 768))
+        },
+    );
     draw(cx);
 
-    // 1. Pure-black sidebar padding band sits flush with the right drawer's top,
-    //    left, and right edges (0px outer gray gap), insets the live desktop by 12px
-    //    of pure black padding, and puts the restrained toolbar cleanly below it.
+    // 1. Center the bezel and toolbar as a unit. Preserve the black side padding
+    //    and the actual desktop aspect ratio inside the display.
+    assert_centered_ade_monitor(cx);
     let stage = cx.debug_bounds("cloud-screen-stage").unwrap();
     let bezel = cx
         .debug_bounds("cloud-screen-bezel")
-        .expect("flush pure-black bezel band wraps the live screen");
+        .expect("rounded black bezel wraps the live screen");
     let live = cx.debug_bounds("cloud-screen-live").unwrap();
     let toolbar = cx
         .debug_bounds("cloud-screen-toolbar")
         .expect("restrained screen toolbar sits directly below the bezel");
     assert!(
-        (f32::from(bezel.origin.x - stage.origin.x)).abs() <= 1.
-            && (f32::from(bezel.origin.y - stage.origin.y)).abs() <= 1.
-            && (f32::from(bezel.size.width - stage.size.width)).abs() <= 1.,
-        "black padding band must sit flush with sidebar edges (0px gray margin): bezel={bezel:?} stage={stage:?}"
+        (f32::from(bezel.left() - stage.left()) - 16.).abs() <= 1.
+            && (f32::from(stage.right() - bezel.right()) - 16.).abs() <= 1.
+            && bezel.top() >= stage.top() + px(15.)
+            && toolbar.bottom() <= stage.bottom() - px(15.),
+        "rounded monitor and controls need outer padding: bezel={bezel:?} stage={stage:?}"
     );
     assert!(
         (f32::from(live.origin.x - bezel.origin.x) - 12.).abs() <= 1.
             && (f32::from(live.origin.y - bezel.origin.y) - 12.).abs() <= 1.
             && (f32::from(bezel.bottom_right().x - live.bottom_right().x) - 12.).abs() <= 1.
             && (f32::from(bezel.bottom_right().y - live.bottom_right().y) - 12.).abs() <= 1.,
-        "sidebar-to-screen padding must be 12px pure black on all sides: bezel={bezel:?} live={live:?}"
+        "the inner bezel must remain 12px on all sides: bezel={bezel:?} live={live:?}"
     );
     assert!(
         f32::from(toolbar.origin.y) >= f32::from(bezel.bottom()) + 4.
@@ -1539,21 +1781,27 @@ fn screen_is_top_aligned_and_changes_resolution_only_when_user_picks_preset(
 
     // 2. Resizing the window must NOT send any automatic SetDesktopSize request.
     let before_window_resize = resize_requests.lock().unwrap().len();
+    click_selector(cx, "cloud-screen-expand");
+    assert!(cx.debug_bounds("cloud-screen-modal-backdrop").is_some());
+    click_selector(cx, "cloud-screen-fullscreen-close");
     cx.simulate_resize(size(px(1080.), px(780.)));
     draw(cx);
     cx.run_until_parked();
     assert_eq!(
         resize_requests.lock().unwrap().len(),
         before_window_resize,
-        "window resize must never auto-resize desktop resolution"
+        "fullscreen and window resize must never auto-resize desktop resolution"
     );
 
     // 3. Low-frequency resolution presets live inside the `⋯` display menu; choosing 1920 × 1080 sends SetDesktopSize(1920, 1080).
     click_selector(cx, "cloud-screen-more-trigger");
     click_selector(cx, "cloud-screen-resolution-1920x1080");
-    settle_screen(&view, cx, "manual 1920x1080 SetDesktopSize sent", &|_, _| {
-        resize_requests.lock().unwrap().contains(&(1920, 1080))
-    });
+    settle_screen(
+        &view,
+        cx,
+        "manual 1920x1080 SetDesktopSize sent",
+        &|_, _| resize_requests.lock().unwrap().contains(&(1920, 1080)),
+    );
 
     // 4. High-frequency screenshot button copies a valid RGBA PNG (converted from BGRA) to clipboard.
     click_selector(cx, "cloud-screen-screenshot");
@@ -1598,10 +1846,15 @@ fn screen_is_top_aligned_and_changes_resolution_only_when_user_picks_preset(
     let before_reconnect = connect_count.load(Ordering::Acquire);
     click_selector(cx, "cloud-screen-more-trigger");
     click_selector(cx, "cloud-screen-reconnect");
-    settle_screen(&view, cx, "menu reconnect establishes fresh RFB stream", &|s, cx| {
-        connect_count.load(Ordering::Acquire) > before_reconnect
-            && s.cloud.read(cx).screen.read(cx).has_live_frame()
-    });
+    settle_screen(
+        &view,
+        cx,
+        "menu reconnect establishes fresh RFB stream",
+        &|s, cx| {
+            connect_count.load(Ordering::Acquire) > before_reconnect
+                && s.cloud.read(cx).screen.read(cx).has_live_frame()
+        },
+    );
 
     // 7. Hardware power switch sleeps the display (pausing VNC while keeping the monitor bezel
     //    mounted) and clicking the sleeping glass surface wakes the display and resumes VNC.
@@ -1610,7 +1863,10 @@ fn screen_is_top_aligned_and_changes_resolution_only_when_user_picks_preset(
     click_selector(cx, "cloud-screen-power");
     view.read_with(cx, |s, cx| {
         let sc = s.cloud.read(cx).screen.read(cx);
-        assert!(sc.is_display_sleeping(), "power button puts display to sleep");
+        assert!(
+            sc.is_display_sleeping(),
+            "power button puts display to sleep"
+        );
         assert!(!sc.has_live_frame(), "sleeping display pauses VNC stream");
     });
     assert!(
@@ -1629,7 +1885,10 @@ fn screen_is_top_aligned_and_changes_resolution_only_when_user_picks_preset(
     view.read_with(cx, |s, cx| {
         assert!(!s.cloud.read(cx).screen_interactive(cx));
     });
-    assert!(cx.debug_bounds("cloud-screen-resolution-1920x1080").is_none());
+    assert!(
+        cx.debug_bounds("cloud-screen-resolution-1920x1080")
+            .is_none()
+    );
     let bezel_while_asleep = cx.debug_bounds("cloud-screen-bezel").unwrap();
     assert!(
         (f32::from(bezel_while_asleep.size.height - bezel_before_sleep.size.height)).abs() <= 1.,
@@ -1638,20 +1897,23 @@ fn screen_is_top_aligned_and_changes_resolution_only_when_user_picks_preset(
 
     let connects_before_wake = connect_count.load(Ordering::Acquire);
     click_selector(cx, "cloud-screen-sleep-surface");
-    settle_screen(&view, cx, "clicking sleeping display wakes and resumes VNC", &|s, cx| {
-        let sc = s.cloud.read(cx).screen.read(cx);
-        !sc.is_display_sleeping()
-            && connect_count.load(Ordering::Acquire) > connects_before_wake
-            && sc.has_live_frame()
-    });
+    settle_screen(
+        &view,
+        cx,
+        "clicking sleeping display wakes and resumes VNC",
+        &|s, cx| {
+            let sc = s.cloud.read(cx).screen.read(cx);
+            !sc.is_display_sleeping()
+                && connect_count.load(Ordering::Acquire) > connects_before_wake
+                && sc.has_live_frame()
+        },
+    );
     assert!(cx.debug_bounds("cloud-screen-sleep-surface").is_none());
     hold_open.store(false, Ordering::Release);
 }
 
 #[gpui::test]
-fn ade_screen_tab_mounts_monitor_stage_immediately_while_cloud_connecting(
-    cx: &mut TestAppContext,
-) {
+fn ade_screen_tab_mounts_monitor_stage_immediately_while_cloud_connecting(cx: &mut TestAppContext) {
     let hold_open = Arc::new(AtomicBool::new(true));
     let hold_ws = hold_open.clone();
     let api: Responder = Arc::new(|req| {
@@ -1705,8 +1967,7 @@ fn ade_screen_tab_mounts_monitor_stage_immediately_while_cloud_connecting(
     cx.simulate_click(screen_tab.center(), Modifiers::none());
     draw(cx);
     view.update(cx, |s, cx| {
-        s.cloud
-            .update(cx, |c, cx| c.set_screen_target(None, cx));
+        s.cloud.update(cx, |c, cx| c.set_screen_target(None, cx));
     });
     draw(cx);
 

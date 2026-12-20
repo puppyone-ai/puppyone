@@ -31,25 +31,6 @@ pub enum RunStatus {
     Working,
 }
 
-/// The parts the transcript reads (`projection.parts`, or the original
-/// message/activity shape).
-fn typed_parts(projection: &AgentProjection) -> Vec<Arc<Part>> {
-    if !projection.parts.is_empty() {
-        return projection.parts.clone();
-    }
-    projection
-        .messages
-        .iter()
-        .map(|message| Arc::new(Part::of_message(message)))
-        .chain(
-            projection
-                .activities
-                .iter()
-                .map(|activity| Arc::new(Part::of_activity(activity))),
-        )
-        .collect()
-}
-
 fn updated(part: &Arc<Part>) -> i64 {
     part.updated_sequence.unwrap_or(part.sequence)
 }
@@ -57,47 +38,16 @@ fn updated(part: &Arc<Part>) -> i64 {
 /// `agentRunStatusCode(projection, working)`: presentation only; it never
 /// fabricates model content or Harness history.
 pub fn agent_run_status_code(projection: &AgentProjection, working: bool) -> Option<RunStatus> {
-    if !working || !projection.approvals.is_empty() || !projection.questions.is_empty() {
+    use crate::features::chat_session::domain::turn_feedback::{TurnFeedback, turn_feedback};
+    if !working {
         return None;
     }
-    let turn_id = projection.running_turn()?;
-    let mut visible: Vec<Arc<Part>> = typed_parts(projection)
-        .into_iter()
-        .filter(|part| {
-            part.turn_id.as_deref() == Some(turn_id)
-                // A durable run reserves an empty streaming reply before the
-                // first token (also after a tool). It is not visible output.
-                && !(part.kind == "assistant" && part.streaming && part.text.trim().is_empty())
-                && !["user", "usage", "permission", "question"].contains(&part.kind.as_str())
-        })
-        .collect();
-    visible.sort_by_key(updated);
-    let Some(latest) = visible.last() else {
-        return Some(RunStatus::Thinking);
-    };
-    match latest.kind.as_str() {
-        "assistant" => return (!latest.streaming).then_some(RunStatus::Working),
-        "error" | "warning" => return None,
-        _ => {}
+    match turn_feedback(projection) {
+        TurnFeedback::Thinking => Some(RunStatus::Thinking),
+        TurnFeedback::Working => Some(RunStatus::Working),
+        // While writing, the reserved reply footer owns the only pulse.
+        _ => None,
     }
-    if [
-        "running",
-        "pending",
-        "in-progress",
-        "waiting-for-user",
-        "blocked",
-    ]
-    .contains(&latest.status.as_str())
-    {
-        return Some(if latest.kind == "reasoning" {
-            RunStatus::Thinking
-        } else {
-            RunStatus::Working
-        });
-    }
-    // A completed tool/reasoning item while the turn is still active means
-    // the native harness has resumed work and needs a fresh pulse.
-    Some(RunStatus::Working)
 }
 
 /// `currentAgentReasoningSummary(projection)`.

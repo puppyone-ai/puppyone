@@ -4,6 +4,9 @@
 use super::*;
 use core::prelude::v1::test;
 
+#[path = "recent_groups.rs"]
+mod recent_groups;
+
 /// Starts a Shell window and switches it into Puppy Two's Agent outer shell so
 /// all Agent-view integration tests exercise the unified Agent shell directly.
 fn setup_agent_view(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
@@ -67,6 +70,471 @@ fn the_ade_view_opens_on_the_computer_grid(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn overview_round_trip_keeps_the_draft_and_drawer_and_never_captures_on_entry(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx) = setup_agent_view(cx);
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| {
+                    p.experimental.left_sidebar_layout =
+                        crate::features::settings::LeftSidebarLayout::ComputerGrid;
+                },
+                cx,
+            )
+        });
+    });
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_resize(size(px(1280.), px(800.)));
+    command(&view, cx, Command::ToggleFiles);
+    let initial = view.read_with(cx, |s, cx| {
+        assert!(s.right_shows(Surface::Files, cx));
+        (
+            s.agent.sessions.read(cx).shown().unwrap().to_owned(),
+            s.frame.layout.auxiliary.w,
+        )
+    });
+    let click = |cx: &mut VisualTestContext, id| {
+        let b = cx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"));
+        cx.simulate_click(b.center(), Modifiers::none());
+        cx.run_until_parked();
+        draw(cx);
+    };
+    let previous_focus =
+        view.read_with(cx, |s, cx| s.panes.read(cx).focus(panes::Side::End).clone());
+    cx.update(|w, cx| previous_focus.focus(w, cx));
+    command(&view, cx, Command::ToggleOverview);
+    assert!(cx.debug_bounds("ade-overview-grid").is_some());
+    assert!(cx.debug_bounds("ade-overview-add").is_some());
+    assert!(cx.debug_bounds("inspector-drawer-header").is_none());
+    assert!(
+        cx.debug_bounds("agent-sidebar-machine-empty-local")
+            .is_none()
+    );
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    cx.update(|w, _| assert!(!previous_focus.is_focused(w)));
+    view.read_with(cx, |s, cx| {
+        assert!(
+            s.agent.overview.open(),
+            "Escape at the wall is not navigation"
+        );
+        assert!(s.panes.read(cx).right().open, "saved drawer preference");
+        assert!(!s.right_shows(Surface::Files, cx));
+        assert!(!s.sidebar.read(cx).needs_cloud_compute(cx));
+        assert!(!s.agent.bench.read(cx).content_visible());
+    });
+    // The chat no longer carries an overview button; the sidebar owns it.
+    assert!(cx.debug_bounds("ade-overview-toggle").is_none());
+    click(cx, "agent-sidebar-overview");
+    // The physical computer is a location, not a monitor waiting for power.
+    assert_eq!(
+        cx.debug_bounds("ade-overview-here").unwrap(),
+        cx.debug_bounds("ade-overview-screen-local").unwrap()
+    );
+    // Clicking a screen tile in Home zooms only Home's screen surface without leaving Home.
+    click(cx, "ade-overview-screen-local");
+    assert!(cx.debug_bounds("ade-overview-focus").is_some());
+    assert!(cx.debug_bounds("ade-home-screen-actions").is_none());
+    assert!(cx.debug_bounds("ade-overview-focus-chat").is_none());
+    assert!(cx.debug_bounds("ade-home-screen-transition").is_none());
+    assert!(cx.debug_bounds("cloud-screen-toolbar").is_none());
+    assert!(cx.debug_bounds("ade-overview-here").is_some());
+    assert!(cx.debug_bounds("inspector-tab-files").is_none());
+    view.read_with(cx, |s, cx| {
+        assert!(s.agent.overview.open());
+        assert_eq!(
+            s.agent.overview.focused_machine(),
+            Some(&crate::app::sessions::Machine::Local)
+        );
+        let screen = s.cloud.read(cx).screen.read(cx);
+        assert!(screen.bound_machine().is_none() && !screen.has_live_frame());
+    });
+    // Back to grid stays in Home; clicking the computer icon in the left rail enters it.
+    click(cx, "ade-overview-back-grid");
+    assert!(cx.debug_bounds("ade-overview-grid").is_some());
+    click(cx, "agent-sidebar-grid-machine-local");
+    assert!(cx.debug_bounds("inspector-tab-files").is_some());
+    assert!(cx.debug_bounds("inspector-tab-screen").is_none());
+    assert!(cx.debug_bounds("ade-overview-flight").is_none());
+    view.read_with(cx, |s, cx| {
+        assert!(!s.agent.overview.open());
+        assert_eq!(s.agent.sessions.read(cx).shown(), Some(initial.0.as_str()));
+        assert_eq!(s.frame.layout.auxiliary.w, initial.1);
+        assert!(s.right_shows(Surface::Files, cx));
+        let screen = s.cloud.read(cx).screen.read(cx);
+        assert!(screen.bound_machine().is_none() && !screen.has_live_frame());
+    });
+    command(&view, cx, Command::ToggleOverview);
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert!(cx.debug_bounds("ade-overview-focus").is_some());
+    assert!(cx.debug_bounds("inspector-tab-files").is_none());
+    command(&view, cx, Command::ToggleOverview);
+    assert!(cx.debug_bounds("ade-overview-focus").is_some());
+    command(
+        &view,
+        cx,
+        Command::SetWorkspaceView(crate::features::settings::WorkspaceView::Files),
+    );
+    assert!(!view.read_with(cx, |s, _| s.agent.overview.open()));
+}
+
+#[gpui::test]
+fn overview_drawer_resize_is_independent_of_the_ide_agent_column(cx: &mut TestAppContext) {
+    use crate::features::settings::WorkspaceView;
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_resize(size(px(1500.), px(800.)));
+    command(&view, cx, Command::ToggleRightSidebar);
+    let width =
+        |cx: &mut VisualTestContext| view.read_with(cx, |s, cx| s.panes.read(cx).right().width);
+    assert_eq!(width(cx), theme::pane::DEFAULT_ADE_DRAWER_WIDTH);
+    view.update(cx, |s, cx| {
+        s.panes.update(cx, |p, cx| {
+            p.resize_by_keyboard(panes::Side::End, panes::ResizeIntent::Decrease, false, cx)
+        });
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let resized = width(cx);
+    assert!(resized > theme::pane::DEFAULT_ADE_DRAWER_WIDTH);
+    command(&view, cx, Command::SetWorkspaceView(WorkspaceView::Files));
+    assert_eq!(width(cx), theme::pane::DEFAULT_RIGHT_SIDEBAR_WIDTH);
+    command(&view, cx, Command::SetWorkspaceView(WorkspaceView::Agent));
+    assert_eq!(width(cx), resized);
+    assert!(cx.debug_bounds("inspector-tab-files").is_some());
+    assert!(cx.debug_bounds("inspector-tab-screen").is_none());
+}
+
+#[gpui::test]
+fn this_mac_opens_files_even_for_screen_requests_and_edge_reopen(cx: &mut TestAppContext) {
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    let check = |cx: &mut VisualTestContext| {
+        draw(cx);
+        assert!(cx.debug_bounds("inspector-tab-files").is_some());
+        for id in [
+            "inspector-tab-screen",
+            "cloud-screen-stage",
+            "cloud-screen-power",
+        ] {
+            assert!(cx.debug_bounds(id).is_none(), "unexpected {id}");
+        }
+        view.read_with(cx, |s, cx| {
+            assert!(s.right_shows(Surface::Files, cx));
+            let screen = s.cloud.read(cx).screen.read(cx);
+            assert!(!screen.entry_available(cx) && !screen.is_shown(cx));
+            assert!(screen.bound_machine().is_none() && !screen.has_live_frame());
+        });
+    };
+    view.update(cx, |s, cx| {
+        s.sidebar.update(cx, |sb, cx| sb.open_screen(cx))
+    });
+    check(cx);
+    command(&view, cx, Command::ToggleRightSidebar);
+    view.update(cx, |s, cx| s.sidebar.update(cx, |sb, cx| sb.pulled_out(cx)));
+    check(cx);
+}
+
+#[gpui::test]
+fn overview_moves_one_screen_between_the_grid_and_the_drawer(cx: &mut TestAppContext) {
+    use crate::features::cloud::{CatalogState, account};
+    let (view, cx) = setup_agent_view(cx);
+    let (broker, browser, _live) = crate::cloud::auth::responding_live_account_fixture(
+        with_catalog(cloud_project_responder()),
+    );
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| {
+                    p.experimental.left_sidebar_layout =
+                        crate::features::settings::LeftSidebarLayout::ComputerGrid;
+                    p.experimental.cloud_workspace = true;
+                    p.experimental.cloud_computer_screen = true;
+                },
+                cx,
+            )
+        });
+    });
+    cx.update(|_, cx| account::install_fixture(broker, browser, cx));
+    settle_cloud(
+        &view,
+        cx,
+        "overview computers",
+        &|s, cx| matches!(s.cloud.read(cx).catalog.read(cx).state, CatalogState::Ready(ref entries) if !entries.is_empty()),
+    );
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    command(&view, cx, Command::ToggleOverview);
+    let tile = cx.debug_bounds("ade-overview-screen-project-a").unwrap();
+    // Explicit machine selection in the left sidebar enters the computer and runs the shared flight.
+    let rail_tile = cx
+        .debug_bounds("agent-sidebar-grid-machine-project-a")
+        .unwrap();
+    cx.simulate_click(rail_tile.center(), Modifiers::none());
+    draw(cx);
+    view.read_with(cx, |s, cx| assert!(s.right_shows(Surface::Screen, cx)));
+    let flight = cx
+        .debug_bounds("ade-overview-flight")
+        .expect("forward flight");
+    let header = cx.debug_bounds("inspector-drawer-header").unwrap();
+    view.read_with(cx, |s, _| {
+        let layout = s.frame.layout;
+        assert_eq!(layout.editor.right(), layout.auxiliary.x);
+        assert!(header.left() >= px(layout.auxiliary.x));
+    });
+    // Opening the cloud workspace may run many frames. Only advance the
+    // animation clock after checking that the first one starts on its tile.
+    assert_eq!(flight, tile);
+    cx.executor().advance_clock(MOTION_EARLY);
+    draw(cx);
+    assert!(cx.debug_bounds("ade-overview-flight").unwrap().left() > tile.left());
+    command(&view, cx, Command::ToggleOverview);
+    draw(cx);
+    assert!(
+        cx.debug_bounds("ade-overview-flight").is_some(),
+        "reverse flight"
+    );
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    draw(cx);
+    assert!(cx.debug_bounds("ade-overview-flight").is_none());
+    // The physical location stays local while the selected computer is remote.
+    let here = cx.debug_bounds("ade-overview-here").unwrap();
+    assert_eq!(here, cx.debug_bounds("ade-overview-screen-local").unwrap());
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    let local_rail = cx.debug_bounds("agent-sidebar-grid-machine-local").unwrap();
+    cx.simulate_click(local_rail.center(), Modifiers::none());
+    draw(cx);
+    assert!(cx.debug_bounds("ade-overview-flight").is_none());
+    assert!(cx.debug_bounds("inspector-tab-screen").is_none());
+    assert!(cx.debug_bounds("inspector-tab-files").is_some());
+    view.read_with(cx, |s, cx| {
+        assert!(s.active_context(cx).machine().is_local());
+        assert!(s.right_shows(Surface::Files, cx));
+        assert!(!s.cloud.read(cx).screen_shown(cx));
+    });
+}
+
+#[gpui::test]
+fn overview_all_in_one_workbench_splits_chat_and_zooms_screens_independently(
+    cx: &mut TestAppContext,
+) {
+    use crate::app::sessions::Machine;
+    use crate::features::cloud::{CatalogState, account};
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_resize(size(px(1400.), px(820.)));
+    let base = cloud_project_responder();
+    let responder: crate::cloud::auth::Responder = std::sync::Arc::new(move |request| {
+        if request.path.contains("/projects/")
+            && !request.path.contains("/projects/project-a")
+            && !request.path.contains("/projects/project-b")
+        {
+            return Ok(serde_json::json!({"code": 0, "data": [
+                {"id": "project-a", "name": "Design Studio", "updated_at": "2026-10-02T00:00:00Z"},
+                {"id": "project-b", "name": "Build Box", "updated_at": "2026-10-01T00:00:00Z"}
+            ]}));
+        }
+        base(request)
+    });
+    let (broker, browser, _live) = crate::cloud::auth::responding_live_account_fixture(responder);
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| {
+                    p.experimental.left_sidebar_layout =
+                        crate::features::settings::LeftSidebarLayout::ComputerGrid;
+                    p.experimental.cloud_workspace = true;
+                    p.experimental.cloud_computer_screen = true;
+                },
+                cx,
+            )
+        });
+    });
+    cx.update(|_, cx| account::install_fixture(broker, browser, cx));
+    settle_cloud(
+        &view,
+        cx,
+        "all-in-one home computers",
+        &|s, cx| matches!(s.cloud.read(cx).catalog.read(cx).state, CatalogState::Ready(ref entries) if entries.len() >= 2),
+    );
+    // Record a saved local conversation so it appears in Home's left sidebar list.
+    let local_card = view.update(cx, |s, cx| {
+        let local_root = std::env::temp_dir().join("po-home-all-in-one-local");
+        let _ = std::fs::create_dir_all(&local_root);
+        s.agent.sessions.update(cx, |sessions, cx| {
+            let id = sessions.add_saved_session_for_test("Weekly summary", Some(local_root));
+            cx.notify();
+            id
+        })
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let saved_drawer_width = view.read_with(cx, |s, cx| s.panes.read(cx).right().width);
+    let click = |cx: &mut VisualTestContext, id: &'static str| {
+        let b = cx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"));
+        cx.simulate_click(b.center(), Modifiers::none());
+        cx.run_until_parked();
+        draw(cx);
+    };
+
+    // 1. Open Home: full-width grid, left overview button retains native grid tile geometry.
+    click(cx, "agent-sidebar-overview");
+    let overview_tile = cx.debug_bounds("agent-sidebar-overview").unwrap();
+    let local_tile = cx.debug_bounds("agent-sidebar-grid-machine-local").unwrap();
+    assert_eq!(overview_tile.size, local_tile.size);
+    assert!(cx.debug_bounds("ade-overview-grid").is_some());
+    view.read_with(cx, |s, _| {
+        assert!(s.agent.overview.open());
+        assert!(!s.agent.overview.showing_chat());
+        assert_eq!(s.agent.overview.focused_machine(), None);
+    });
+
+    // 2. Clicking a Chat in the left sidebar stays in Home, opens Chat on the left/center,
+    //    and pushes all computers into the right pane with an independent resize sash.
+    click(cx, "agent-sidebar-row-0");
+    view.read_with(cx, |s, cx| {
+        assert!(s.agent.overview.open(), "opening a chat must stay in Home");
+        assert!(s.agent.overview.showing_chat());
+        assert_eq!(s.agent.sessions.read(cx).shown(), Some(local_card.as_str()));
+        assert!(s.active_context(cx).machine().is_local());
+        assert!(s.frame.layout.editor.w >= theme::pane::MIN_MAIN_PANE_WIDTH);
+        assert!(s.frame.layout.auxiliary.w >= theme::pane::MIN_RIGHT_SIDEBAR_WIDTH);
+    });
+    let grid_right = cx.debug_bounds("ade-overview-grid").unwrap();
+    let sash = cx.debug_bounds("ade-overview-sash").unwrap();
+    view.read_with(cx, |s, _| {
+        assert!(grid_right.left() >= px(s.frame.layout.editor.right() - 1.));
+        assert!((f32::from(sash.center().x) - s.frame.layout.editor.right()).abs() < 2.);
+    });
+    assert!(cx.debug_bounds("ade-home-locate-screen").is_none());
+    assert!(cx.debug_bounds("ade-home-close-chat").is_some());
+    assert!(cx.debug_bounds("ade-overview-screen-local").is_some());
+    assert!(cx.debug_bounds("ade-overview-screen-project-a").is_some());
+    assert!(cx.debug_bounds("ade-overview-screen-project-b").is_some());
+
+    // Resizing Home's split sash updates Home's ratio without touching ContextDrawer's width.
+    view.update(cx, |s, cx| {
+        s.agent.overview.step_split(-48., 1000.);
+        cx.notify();
+    });
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        assert!(s.agent.overview.split_ratio().is_some());
+        assert_eq!(s.panes.read(cx).right().width, saved_drawer_width);
+    });
+
+    // 3. Clicking another computer's screen on the right zooms ONLY the right panel
+    //    into that computer while keeping the Local Chat & ActiveContext untouched.
+    let source = cx.debug_bounds("ade-overview-screen-project-a").unwrap();
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    click(cx, "ade-overview-screen-project-a");
+    assert_eq!(cx.debug_bounds("ade-home-zooming-screen"), Some(source));
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    draw(cx);
+    let focus_bounds = cx.debug_bounds("ade-overview-focus").unwrap();
+    let ribbon = cx.debug_bounds("ade-overview-ribbon").unwrap();
+    assert!(cx.debug_bounds("ade-overview-mini-project-a").is_none());
+    assert!(cx.debug_bounds("ade-overview-focus-chat").is_none());
+    assert!(ribbon.bottom() <= cx.debug_bounds("ade-overview-focus-stage").unwrap().top());
+    for id in ["ade-overview-mini-local", "ade-overview-mini-project-b"] {
+        let tile = cx.debug_bounds(id).unwrap();
+        assert!(
+            tile.top() > ribbon.top() && tile.bottom() < ribbon.bottom(),
+            "{id} must fit its picture and caption inside the scroll clip: {tile:?} in {ribbon:?}"
+        );
+    }
+    view.read_with(cx, |s, cx| {
+        assert!(s.agent.overview.open());
+        assert!(s.agent.overview.showing_chat());
+        assert_eq!(
+            s.agent.overview.focused_machine(),
+            Some(&Machine::cloud("project-a"))
+        );
+        assert!(s.active_context(cx).machine().is_local());
+        assert_eq!(s.agent.sessions.read(cx).shown(), Some(local_card.as_str()));
+        assert!(focus_bounds.left() >= px(s.frame.layout.editor.right() - 1.));
+    });
+
+    // 4. A click swaps the large screen with a thumbnail above it, never the chat.
+    click(cx, "ade-overview-mini-project-b");
+    assert!(cx.debug_bounds("ade-overview-mini-project-b").is_none());
+    assert!(cx.debug_bounds("ade-overview-mini-project-a").is_some());
+    view.read_with(cx, |s, cx| {
+        assert_eq!(
+            s.agent.overview.focused_machine(),
+            Some(&Machine::cloud("project-b"))
+        );
+        assert!(s.active_context(cx).machine().is_local());
+    });
+
+    // A chat resource temporarily occupies the end pane. Neither route changes.
+    let saved_ratio = view.read_with(cx, |s, _| s.agent.overview.split_ratio());
+    command(&view, cx, Command::ToggleFiles);
+    assert!(cx.debug_bounds("inspector-tab-files").is_some());
+    assert!(cx.debug_bounds("ade-overview-focus").is_none());
+    command(&view, cx, Command::Escape);
+    assert!(cx.debug_bounds("ade-overview-focus").is_some());
+    click(cx, "agent-sidebar-overview");
+    assert!(cx.debug_bounds("ade-overview-focus").is_some());
+    // Visit a different workspace. Home must restore the local chat, not the
+    // computer we just visited, and independently restore project-b's screen.
+    click(cx, "agent-sidebar-grid-machine-project-a");
+    assert!(!view.read_with(cx, |s, _| s.agent.overview.open()));
+    click(cx, "agent-sidebar-overview");
+    view.read_with(cx, |s, cx| {
+        assert!(s.agent.overview.showing_chat());
+        assert_eq!(s.agent.sessions.read(cx).shown(), Some(local_card.as_str()));
+        assert!(s.active_context(cx).machine().is_local());
+        assert_eq!(
+            s.agent.overview.focused_machine(),
+            Some(&Machine::cloud("project-b"))
+        );
+        assert_eq!(s.agent.overview.split_ratio(), saved_ratio);
+        assert!(!s.sidebar.read(cx).needs_cloud_compute(cx));
+    });
+
+    // 5. The reverse motion starts where the monitor was. Screen selection stays on the right.
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    click(cx, "ade-overview-back-grid");
+    assert!(cx.debug_bounds("ade-home-zooming-screen").is_some());
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    draw(cx);
+    assert!(cx.debug_bounds("ade-overview-grid").is_some());
+    view.read_with(cx, |s, _| {
+        assert!(s.agent.overview.showing_chat());
+        assert_eq!(s.agent.overview.focused_machine(), None);
+    });
+    click(cx, "ade-overview-screen-local");
+    view.read_with(cx, |s, _| {
+        assert_eq!(s.agent.overview.focused_machine(), Some(&Machine::Local));
+    });
+
+    // 6. Clicking Hide chat expands Home back to full-width while staying in Home.
+    click(cx, "ade-home-close-chat");
+    view.read_with(cx, |s, _| {
+        assert!(s.agent.overview.open());
+        assert!(!s.agent.overview.showing_chat());
+        assert_eq!(s.agent.overview.focused_machine(), Some(&Machine::Local));
+    });
+    click(cx, "ade-overview-back-grid");
+    assert!(cx.debug_bounds("ade-overview-grid").is_some());
+
+    // 7. Only clicking a concrete computer icon in the left sidebar exits Home.
+    click(cx, "agent-sidebar-grid-machine-project-a");
+    view.read_with(cx, |s, cx| {
+        assert!(!s.agent.overview.open());
+        assert_eq!(s.active_context(cx).machine(), &Machine::cloud("project-a"));
+        assert_eq!(s.panes.read(cx).right().width, saved_drawer_width);
+    });
+}
+
+#[gpui::test]
 fn default_cloud_access_goes_from_sign_in_to_the_personal_machine_sheet(cx: &mut TestAppContext) {
     use crate::features::cloud::account;
     use crate::features::settings::{LeftSidebarLayout, Page};
@@ -120,6 +588,11 @@ fn default_cloud_access_goes_from_sign_in_to_the_personal_machine_sheet(cx: &mut
     cx.update(|_, cx| account::install_fixture(broker, browser, cx));
     settle_cloud(&view, cx, "signed in", &|_, cx| account::has_account(cx));
     add(cx);
+    assert!(cx.debug_bounds("agent-sidebar-add-personal").is_some());
+    let cloud = cx.debug_bounds("agent-sidebar-add-cloud").unwrap();
+    cx.simulate_click(cloud.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
     assert!(cx.debug_bounds("ade-new-cloud-machine").is_some());
     settle_cloud(
         &view,
@@ -199,6 +672,7 @@ fn computer_add_stays_visible_and_follows_account_and_cloud_setup(cx: &mut TestA
     assert!(add.left() >= local.right());
     assert_eq!(add.size, local.size);
     click_add("agent-sidebar-grid-add", cx);
+    click_add("agent-sidebar-add-cloud", cx);
     view.read_with(cx, |s, cx| {
         assert!(s.has_dialog("Task(Settings)", cx));
         let settings = s.dialogs.read(cx).settings.read(cx);
@@ -215,6 +689,7 @@ fn computer_add_stays_visible_and_follows_account_and_cloud_setup(cx: &mut TestA
     });
     command(&view, cx, Command::Escape);
     click_add("agent-sidebar-grid-add", cx);
+    click_add("agent-sidebar-add-cloud", cx);
     assert!(cx.debug_bounds("ade-new-cloud-machine").is_some());
 }
 
@@ -316,9 +791,7 @@ fn inspector_drawer_toggles_files_preview_changes_and_auto_opens_on_file_open(
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
 
-    // Toggle Files drawer open and verify Row 1 places Computer first, then
-    // Local computers show only Files in Row 1 (no Screen tab), with
-    // History/Changes and Settings tucked under `...`.
+    // This Mac has only Files in the resource switcher.
     command(&view, cx, Command::ToggleFiles);
     draw(cx);
     view.update(cx, |s, cx| {
@@ -330,20 +803,16 @@ fn inspector_drawer_toggles_files_preview_changes_and_auto_opens_on_file_open(
     let computer_bounds = cx
         .debug_bounds("inspector-computer-identity")
         .expect("v3 Design B leading computer identity");
-    let files_bounds = cx
-        .debug_bounds("inspector-tab-files")
-        .expect("Files tab");
-    assert!(
-        cx.debug_bounds("inspector-tab-screen").is_none(),
-        "local computers never display a Screen tab in the Right Sidebar"
-    );
+    let files_bounds = cx.debug_bounds("inspector-tab-files").expect("Files tab");
+    assert!(cx.debug_bounds("inspector-tab-screen").is_none());
     let more_bounds = cx
         .debug_bounds("inspector-computer-more")
         .expect("Computer actions overflow button");
     assert!(
-        files_bounds.origin.x > computer_bounds.origin.x
-            && more_bounds.origin.x > files_bounds.origin.x,
-        "Row 1 places Computer first, then Files, then overflow `...` on the right"
+        computer_bounds.right() <= more_bounds.left()
+            && more_bounds.right() < files_bounds.left()
+            && header_bounds.right() - files_bounds.right() <= px(12.),
+        "identity and menu on the left; Files at the trailing edge"
     );
     assert!(
         more_bounds.right() <= header_bounds.right(),
@@ -364,6 +833,7 @@ fn inspector_drawer_toggles_files_preview_changes_and_auto_opens_on_file_open(
         cx.debug_bounds("inspector-menu-history").is_some(),
         "History/Changes item appears inside `...` menu"
     );
+    assert!(cx.debug_bounds("inspector-menu-show-hidden").is_some());
     let settings_item = cx
         .debug_bounds("inspector-menu-settings")
         .expect("Settings item appears inside `...` menu");
@@ -391,18 +861,20 @@ fn inspector_drawer_toggles_files_preview_changes_and_auto_opens_on_file_open(
         assert!(s.right_shows(Surface::Git, cx));
     });
 
-    // Attempting to open Screen on a local folder falls back cleanly to Files
-    // on canvas ground while keeping AgentBench on the main canvas.
-    view.update(cx, |s, cx| {
-        s.sidebar.update(cx, |sb, cx| sb.open_screen(cx));
-    });
-    draw(cx);
+    // Changes has no file-layout actions or local screen activation.
     view.read_with(cx, |s, cx| {
         use crate::ui::appearance::ActiveAppearance as _;
-        assert!(s.right_shows(Surface::Files, cx));
-        assert_eq!(s.sidebar.read(cx).surface_bg(cx), cx.palette().canvas);
+        assert_eq!(s.sidebar.read(cx).surface_bg(cx), cx.palette().sidebar);
     });
     assert!(cx.debug_bounds("inspector-tab-screen").is_none());
+    cx.simulate_click(more_bounds.center(), Modifiers::none());
+    draw(cx);
+    assert!(cx.debug_bounds("inspector-menu-settings").is_some());
+    assert!(cx.debug_bounds("inspector-menu-view-grid").is_none());
+    assert!(cx.debug_bounds("inspector-menu-show-hidden").is_none());
+    assert!(cx.debug_bounds("inspector-menu-activate-screen").is_none());
+    cx.simulate_keystrokes("escape");
+    draw(cx);
 
     // Return to Files via the Files resource tab, then close.
     let files_tab = cx.debug_bounds("inspector-tab-files").unwrap().center();
@@ -858,10 +1330,7 @@ fn right_sidebar_toggle_button_expands_and_collapses_from_same_top_right_spot(
     let files_tab_bounds = cx
         .debug_bounds("inspector-tab-files")
         .expect("Files tab renders inside open inspector header");
-    assert!(
-        cx.debug_bounds("inspector-tab-screen").is_none(),
-        "local computer header omits Screen tab"
-    );
+    assert!(cx.debug_bounds("inspector-tab-screen").is_none());
     let more_btn_bounds = cx
         .debug_bounds("inspector-computer-more")
         .expect("Overflow menu button renders inside open inspector header");
@@ -1071,7 +1540,7 @@ fn right_sidebar_toggle_button_expands_and_collapses_from_same_top_right_spot(
         });
     });
 
-    // Opening Changes in ADE View, collapsing, and expanding defaults back to Files.
+    // Reopening after Changes uses the primary computer surface.
     command(&view, cx, Command::Changes);
     draw(cx);
     view.read_with(cx, |s, cx| {
@@ -1085,7 +1554,7 @@ fn right_sidebar_toggle_button_expands_and_collapses_from_same_top_right_spot(
     view.read_with(cx, |s, cx| {
         assert!(
             s.right_shows(Surface::Files, cx),
-            "expanding the ADE View right sidebar defaults to Files, not Changes"
+            "reopening This Mac defaults to Files, not Changes or Screen"
         );
     });
 }
@@ -1120,16 +1589,16 @@ fn right_sidebar_header_ground_matches_active_surface_and_skips_double_inset(
         assert_eq!(s.editor.read(cx).chrome_inset(cx), 0.);
     });
 
-    // Files surface shares the editor canvas ground in ADE View.
+    // Files and the embedded tree match the left sidebar.
     command(&view, cx, Command::ToggleFiles);
     draw(cx);
     view.read_with(cx, |s, cx| {
         let t = cx.palette();
         assert!(s.right_shows(Surface::Files, cx));
-        assert_eq!(t.auxiliary(), t.canvas);
+        assert_eq!(t.auxiliary(), t.sidebar);
         assert_ne!(t.sidebar, t.canvas);
-        assert_eq!(s.sidebar.read(cx).surface_bg(cx), t.canvas);
-        assert_eq!(s.explorer.view.read(cx).painted_ground(cx), t.canvas);
+        assert_eq!(s.sidebar.read(cx).surface_bg(cx), t.sidebar);
+        assert_eq!(s.explorer.view.read(cx).painted_ground(cx), t.sidebar);
     });
 
     // ADE View keeps the left sidebar's 0.5px hairline divider while widening
@@ -1149,7 +1618,7 @@ fn right_sidebar_header_ground_matches_active_surface_and_skips_double_inset(
         crate::theme::metric::PEER_DIVIDER_WIDTH
     );
 
-    // Preview surface also uses canvas ground.
+    // Preview keeps the sidebar ground around the document.
     view.update_in(cx, |s, w, cx| {
         s.explorer_event(&ExplorerEvent::Open(note.clone()), w, cx);
     });
@@ -1158,16 +1627,16 @@ fn right_sidebar_header_ground_matches_active_surface_and_skips_double_inset(
     view.read_with(cx, |s, cx| {
         let t = cx.palette();
         assert!(s.right_shows(Surface::Preview, cx));
-        assert_eq!(s.sidebar.read(cx).surface_bg(cx), t.canvas);
+        assert_eq!(s.sidebar.read(cx).surface_bg(cx), t.sidebar);
     });
 
-    // Changes surface shares the editor canvas ground matching SourceControl.
+    // Changes shares the same drawer material.
     command(&view, cx, Command::Changes);
     draw(cx);
     view.read_with(cx, |s, cx| {
         let t = cx.palette();
         assert!(s.right_shows(Surface::Git, cx));
-        assert_eq!(s.sidebar.read(cx).surface_bg(cx), t.canvas);
+        assert_eq!(s.sidebar.read(cx).surface_bg(cx), t.sidebar);
     });
 
     // Switching back to IDE View restores the shaded right auxiliary sidebar
@@ -3947,6 +4416,17 @@ fn left_sidebar_multi_session_card_marks_follow_experimental_feature_flag(
 fn ade_new_cloud_machine_dialog_picks_identity_livery_screen_and_boots_without_ide_create_project(
     cx: &mut TestAppContext,
 ) {
+    new_machine_creation(cx, false);
+}
+
+#[gpui::test]
+fn ade_new_cloud_machine_keeps_the_form_on_project_limit_and_does_not_replay_blocked_invites(
+    cx: &mut TestAppContext,
+) {
+    new_machine_creation(cx, true);
+}
+
+fn new_machine_creation(cx: &mut TestAppContext, denials: bool) {
     use crate::features::cloud::{CatalogState, account};
     use crate::ui::components::ComputerShape;
     use std::sync::{Arc, Mutex};
@@ -3959,6 +4439,8 @@ fn ade_new_cloud_machine_dialog_picks_identity_livery_screen_and_boots_without_i
     let sandbox_req_r = sandbox_req.clone();
     let visibility_req_r = visibility_req.clone();
     let added_members_r = added_members.clone();
+    let creation_keys = Arc::new(Mutex::new(Vec::new()));
+    let keys = creation_keys.clone();
 
     let responder: crate::cloud::auth::Responder = Arc::new(move |request| {
         let path = request.path.as_str();
@@ -3999,6 +4481,15 @@ fn ade_new_cloud_machine_dialog_picks_identity_livery_screen_and_boots_without_i
             let body = request.body.clone().unwrap_or_default();
             let name = body["name"].as_str().unwrap_or("Lamp").to_owned();
             let org = body["org_id"].as_str().unwrap_or("").to_owned();
+            let mut keys = keys.lock().unwrap();
+            keys.push(request.idempotency_key.clone().expect("creation key"));
+            if denials && keys.len() == 1 {
+                return Err(crate::cloud::auth::Error::Response(
+                    403,
+                    Some(crate::cloud::auth::PROJECT_LIMIT_EXCEEDED),
+                    Default::default(),
+                ));
+            }
             *created_req_r.lock().unwrap() = Some((name.clone(), org));
             return Ok(serde_json::json!({
                 "code": 0,
@@ -4022,6 +4513,13 @@ fn ade_new_cloud_machine_dialog_picks_identity_livery_screen_and_boots_without_i
                     .lock()
                     .unwrap()
                     .push((uid.to_owned(), role.to_owned()));
+            }
+            if denials {
+                return Err(crate::cloud::auth::Error::Response(
+                    409,
+                    Some("seat_purchase_required"),
+                    Default::default(),
+                ));
             }
             return Ok(serde_json::json!({"code": 0, "data": null}));
         }
@@ -4229,6 +4727,27 @@ fn ade_new_cloud_machine_dialog_picks_identity_livery_screen_and_boots_without_i
         .debug_bounds("ade-new-machine-submit")
         .expect("Turn on button");
     cx.simulate_click(submit.center(), Modifiers::none());
+    if denials {
+        for selector in ["ade-new-machine-submit", "ade-new-machine-retry"] {
+            settle_cloud(&view, cx, selector, &|s, cx| {
+                s.top_dialog(cx).as_deref() == Some("Billing")
+            });
+            view.read_with(cx, |s, cx| {
+                assert!(s.has_dialog("NewCloudMachine", cx));
+                assert!(!s.agent.launcher.read(cx).is_cloud_live("project-lamp"));
+            });
+            view.update_in(cx, |s, w, cx| {
+                s.dialogs.update(cx, |d, cx| d.dismiss_top(w, cx))
+            });
+            cx.run_until_parked();
+            draw(cx);
+            let retry = cx.debug_bounds(selector).expect("original task stays open");
+            cx.simulate_click(retry.center(), Modifiers::none());
+        }
+        let keys = creation_keys.lock().unwrap();
+        assert_eq!(keys.len(), 2);
+        assert_eq!(keys[0], keys[1]);
+    }
     settle_cloud(&view, cx, "new cloud machine created and connected live", &|s, cx| {
         s.agent.launcher.read(cx).is_cloud_live("project-lamp")
             && s.top_dialog(cx).is_none()
@@ -4981,7 +5500,19 @@ fn every_row_names_its_provider_and_no_computer_has_a_default(cx: &mut TestAppCo
         if !layout.is_empty() {
             switch_layout(&view, cx, layout);
         }
-        for card in [&cards[0], &cards[5]] {
+        // The grouped grid previews three cards. Its complete search results
+        // must still render every original provider, including the oldest.
+        if !layout.is_empty() {
+            assert!(cx.debug_bounds("agent-sidebar-group-count-home").is_some());
+            assert!(cx.debug_bounds(leak(format!("agent-sidebar-card-mark-{}", cards[0]))).is_none());
+            for card in &cards[3..] {
+                assert!(cx.debug_bounds(leak(format!("agent-sidebar-card-mark-{card}"))).is_some());
+            }
+            command(&view, cx, Command::SearchSessions);
+            cx.run_until_parked();
+            draw(cx);
+        }
+        for card in &cards {
             assert!(
                 cx.debug_bounds(leak(format!("agent-sidebar-card-mark-{card}")))
                     .is_some(),
@@ -4993,6 +5524,11 @@ fn every_row_names_its_provider_and_no_computer_has_a_default(cx: &mut TestAppCo
                 .is_none()
         );
     }
+
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("agent-sidebar-search").is_none());
 
     // Two-line: every row's second line carries its provider; the hidden
     // rows sit behind three dots, not a "N more" label.
@@ -5321,9 +5857,12 @@ fn left_sidebar_layout_routes_between_grid_tree_rail_sections_and_two_line_via_e
         "ComputerGrid tile must be a 32×32 icon-only square: tile={grid_local:?}"
     );
     assert_eq!(grid_header.size.height, px(32.));
+    let overview = cx.debug_bounds("agent-sidebar-overview").unwrap();
+    assert_eq!(overview.size, grid_local.size);
+    assert!(overview.right() <= grid_local.left());
     assert!(
-        (grid_local.center().x - grid_card_mark.center().x).abs() < px(0.5),
-        "First ComputerGrid square and chat Provider logo align on the shared x=30 icon axis: tile={grid_local:?}, card={grid_card_mark:?}"
+        (overview.center().x - grid_card_mark.center().x).abs() < px(0.5),
+        "The overview leads the computer row on the same axis as chat icons"
     );
     assert!(
         grid_local.top() - grid_bounds.top() <= px(8.),
@@ -5586,8 +6125,9 @@ fn selected_computer_keeps_home_chats_and_flat_path_and_saved_groups(cx: &mut Te
     assert!(mark(&path).bottom() < group.top());
     assert!(group.bottom() <= mark(&saved).top());
     assert_eq!(mark(&saved).left(), mark(&path).left());
-    assert_eq!(mark(&path).left() - mark(&home).left(), px(12.));
-    assert!(cx.debug_bounds("agent-sidebar-heading-rail-chats-local").is_none());
+    assert_eq!(mark(&path).left(), mark(&home).left());
+    let first = mark(&home);
+    assert!(cx.debug_bounds("agent-sidebar-heading-rail-chats-local").unwrap().bottom() <= first.top());
     assert!(cx.debug_bounds("agent-sidebar-machine-scope").is_none());
 
     // A missing or sparse style inherits the same Default grid in both
@@ -5624,11 +6164,11 @@ fn selected_computer_keeps_home_chats_and_flat_path_and_saved_groups(cx: &mut Te
     switch(cx, Some("custom"));
     default_grid(cx);
     assert!(cx.debug_bounds(path_key).is_some());
-    assert!(cx.debug_bounds("agent-sidebar-heading-rail-chats-local").is_none());
+    assert!(cx.debug_bounds("agent-sidebar-heading-rail-chats-local").is_some());
     switch(cx, None);
     default_grid(cx);
     assert!(cx.debug_bounds(path_key).is_some());
-    assert!(cx.debug_bounds("agent-sidebar-heading-rail-chats-local").is_none());
+    assert!(cx.debug_bounds("agent-sidebar-heading-rail-chats-local").is_some());
 }
 
 #[gpui::test]
@@ -5855,6 +6395,28 @@ fn computer_grid_tile_click_switches_chat_and_right_computer_atomically(
         cx.debug_bounds("toggle-right-sidebar-local").is_some(),
         "top-right Computer badge switches back to Local emblem"
     );
+
+    // Highlight does not activate a workspace. Release, not the key press,
+    // commits the switch and opens its drawer instead of changing the draft.
+    cx.simulate_modifiers_change(Modifiers::alt());
+    cx.simulate_keystrokes("alt-s");
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        assert_eq!(s.agent.overview.selected, Some(Machine::cloud("project-a")));
+        assert_eq!(s.agent.sessions.read(cx).active_machine(), Machine::Local);
+        assert!(!s.panes.read(cx).right().open);
+    });
+    cx.simulate_modifiers_change(Modifiers::none());
+    draw(cx);
+    view.read_with(cx, |s, cx| {
+        assert!(!s.agent.overview.open());
+        assert_eq!(
+            s.agent.sessions.read(cx).active_machine(),
+            Machine::cloud("project-a")
+        );
+        assert_eq!(s.sidebar.read(cx).hosted_project(cx), Some("project-a"));
+        assert!(s.panes.read(cx).right().open);
+    });
 }
 
 #[gpui::test]
@@ -7406,9 +7968,10 @@ fn native_pane_header_preserves_drag_context_split_and_close(cx: &mut TestAppCon
     };
     let key = keys_for(cx, tab);
     assert!(cx.debug_bounds("native-chat-card").is_some());
+    assert!(cx.debug_bounds(key("location")).is_some());
     let bar = cx.debug_bounds(key("bar")).unwrap();
     let grip = cx.debug_bounds(key("grip")).unwrap();
-    assert_eq!(bar.size.height, px(52.));
+    assert_eq!(bar.size.height, px(40.));
     assert_eq!(grip.size.width, px(22.));
     assert!(cx.debug_bounds(key("name")).unwrap().left() < grip.left());
     let split = cx.debug_bounds(key("split-right")).unwrap();
@@ -7436,9 +7999,63 @@ fn native_pane_header_preserves_drag_context_split_and_close(cx: &mut TestAppCon
     let key = keys_for(cx, tab);
     assert!(cx.debug_bounds("native-caption").is_none());
     assert!(cx.debug_bounds("native-chat-card").is_none());
+    assert!(cx.debug_bounds(key("location")).is_none());
+    let chat_bar = cx.debug_bounds(key("bar")).unwrap();
+    assert_eq!(chat_bar.size.height, px(40.));
     assert!(
         cx.debug_bounds(key("grip")).unwrap().left() < cx.debug_bounds(key("name")).unwrap().left()
     );
+    if cx.debug_bounds("inspector-drawer-header").is_none() {
+        command(&view, cx, Command::ToggleRightSidebar);
+        draw(cx);
+    }
+    let drawer_header = cx.debug_bounds("inspector-drawer-header").unwrap();
+    assert_eq!(drawer_header.size.height, px(40.));
+    assert_eq!(chat_bar.center().y, drawer_header.center().y);
+    let divider = cx.debug_bounds("inspector-drawer-header-divider").unwrap();
+    assert_eq!(divider.left() - drawer_header.left(), px(14.));
+    assert_eq!(drawer_header.right() - divider.right(), px(14.));
+
+    // Styles can declare DrawerDivider::None or custom inset via components.rs.
+    let mut no_divider =
+        po_ui_templates::native::GroupedStyle::with_component_type("drawer-none", |_| Ok(()));
+    no_divider.components = Some(|v, dark| {
+        let mut c = po_ui_templates::visuals::ComponentStyles::for_mode(v, dark);
+        c.drawer.divider = po_ui_templates::visuals::DrawerDivider::None;
+        c
+    });
+    let mut wide_divider =
+        po_ui_templates::native::GroupedStyle::with_component_type("drawer-inset", |_| Ok(()));
+    wide_divider.components = Some(|v, dark| {
+        let mut c = po_ui_templates::visuals::ComponentStyles::for_mode(v, dark);
+        c.drawer.divider = po_ui_templates::visuals::DrawerDivider::Inset(22.);
+        c
+    });
+    cx.update(|_, cx| {
+        crate::features::ui_templates::install_native_for_test(cx, &no_divider);
+        crate::features::ui_templates::install_native_for_test(cx, &wide_divider);
+    });
+    for (id, expected_inset) in [("drawer-none", None), ("drawer-inset", Some(px(22.)))] {
+        view.update(cx, |s, cx| {
+            s.prefs.store.update(cx, |p, cx| {
+                p.change(
+                    |p| p.experimental.workbench_template = Some(id.to_string()),
+                    cx,
+                )
+            })
+        });
+        cx.run_until_parked();
+        draw(cx);
+        let header = cx.debug_bounds("inspector-drawer-header").unwrap();
+        match expected_inset {
+            None => assert!(cx.debug_bounds("inspector-drawer-header-divider").is_none()),
+            Some(inset) => {
+                let d = cx.debug_bounds("inspector-drawer-header-divider").unwrap();
+                assert_eq!(d.left() - header.left(), inset);
+                assert_eq!(header.right() - d.right(), inset);
+            }
+        }
+    }
 }
 
 #[gpui::test]

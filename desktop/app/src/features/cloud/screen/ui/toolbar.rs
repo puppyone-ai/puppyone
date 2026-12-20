@@ -53,7 +53,7 @@ impl CloudScreen {
         else {
             return stage;
         };
-        let controls = self.controls(entity, Instant::now(), cx);
+        let controls = self.controls(entity, Instant::now(), false, cx);
         let reconnect = entity.clone();
         let retry = IconButton::new(
             "cloud-screen-retry-button",
@@ -105,6 +105,9 @@ impl CloudScreen {
         now: Instant,
         cx: &App,
     ) -> AnyElement {
+        // Width, not navigation, selects the compact labels. The two groups,
+        // status LED and every action stay mounted in both ADE presentations.
+        let compact = self.inline() && !self.expanded && bezel.w < 480.;
         let Controls {
             control_btn,
             screenshot_btn,
@@ -114,16 +117,19 @@ impl CloudScreen {
             power_btn,
             divider_color,
             ..
-        } = self.controls(entity, now, cx);
+        } = self.controls(entity, now, compact, cx);
         let in_modal = self.expanded;
         h_flex()
             .id("cloud-screen-toolbar")
             .debug_selector(|| "cloud-screen-toolbar".into())
             .absolute()
             .left(px(bezel.x - clip.x))
-            .top(px(
-                (bezel.bottom() - clip.y) + if in_modal { 10. } else { 8. }
-            ))
+            .top(px((bezel.bottom() - clip.y)
+                + if in_modal {
+                    visuals::spacing().content
+                } else {
+                    visuals::spacing().normal
+                }))
             .w(px(bezel.w))
             .h(px(if in_modal {
                 visuals::controls().screen_modal
@@ -171,7 +177,8 @@ impl CloudScreen {
             )
             .into_any_element()
     }
-    fn controls(&self, entity: &Entity<Self>, now: Instant, cx: &App) -> Controls {
+
+    fn controls(&self, entity: &Entity<Self>, now: Instant, compact: bool, cx: &App) -> Controls {
         let t = cx.palette();
         let (cur_w, cur_h) = self.current_resolution();
         let active_req = self.requested_resolution;
@@ -189,17 +196,9 @@ impl CloudScreen {
             && !connecting_cloud
             && self.phase == StreamPhase::Failed;
         let powered_off = stream_off || machine_asleep || self.display_sleeping;
-        let live_connected = !powered_off
-            && !local_starting
-            && !connecting_cloud
-            && !failed
-            && self.phase == StreamPhase::Connected;
-        let can_control = self.can_control() && live_connected && self.surface.is_some();
-        let can_screenshot = !powered_off
-            && !local_starting
-            && !connecting_cloud
-            && !failed
-            && self.surface.is_some();
+        let live_connected = self.live(cx);
+        let can_control = self.can_control() && live_connected;
+        let can_screenshot = live_connected;
         let can_display_menu = !powered_off && !local_starting && !connecting_cloud;
         let in_modal = self.expanded;
         let muted_ink = if in_modal {
@@ -218,7 +217,17 @@ impl CloudScreen {
             t.border_subtle
         };
 
-        // Left: high-frequency controls (Take/Release control + Screenshot).
+        // Narrow panes keep the same actions and accessible names.
+        let action = |button: Button, label: &'static str| {
+            if compact {
+                button
+                    .px(px(visuals::spacing().tight))
+                    .tooltip(label)
+                    .accessibility_label(label)
+            } else {
+                button.label(label)
+            }
+        };
         let control_btn = if self.interactive {
             let release = entity.clone();
             let accent = if t.dark { t.accent } else { t.brand_blue };
@@ -248,21 +257,26 @@ impl CloudScreen {
                         .stroke(1.85)
                         .color(accent),
                 )
-                .child(tr("cloud.sandbox.screen.release-control"))
-                .child(
-                    div()
-                        .px(px(visuals::spacing().tight))
-                        .py(px(visuals::spacing().stroke))
-                        .rounded(px(visuals::corners().small))
-                        .bg(theme::alpha(accent, 0.14))
-                        .font_family(theme::mono())
-                        .text_size(px(visuals::labels().detail))
-                        .text_color(theme::alpha(accent, 0.85))
-                        .child(tr("cloud.sandbox.screen.release-shortcut")),
-                )
+                .when(compact, |d| {
+                    d.tooltip(tooltip(tr("cloud.sandbox.screen.release-control")))
+                })
+                .when(!compact, |d| {
+                    d.child(tr("cloud.sandbox.screen.release-control")).child(
+                        div()
+                            .px(px(visuals::spacing().tight))
+                            .py(px(visuals::spacing().stroke))
+                            .rounded(px(visuals::corners().small))
+                            .bg(theme::alpha(accent, 0.14))
+                            .font_family(theme::mono())
+                            .text_size(px(visuals::labels().detail))
+                            .text_color(theme::alpha(accent, 0.85))
+                            .child(tr("cloud.sandbox.screen.release-shortcut")),
+                    )
+                })
                 .into_any_element()
         } else {
             let take = entity.clone();
+            let generation = self.generation;
             let ink = if can_control { muted_ink } else { subtle_ink };
             Button::new("cloud-screen-toolbar-control")
                 .debug_selector(|| "cloud-screen-toolbar-control".into())
@@ -278,10 +292,14 @@ impl CloudScreen {
                         .stroke(1.75)
                         .color(ink),
                 )
-                .label(tr("cloud.sandbox.screen.take-control"))
+                .map(|button| action(button, tr("cloud.sandbox.screen.take-control")))
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
-                    take.update(cx, |s, cx| s.take_control(window, cx));
+                    take.update(cx, |s, cx| {
+                        if s.generation == generation {
+                            s.take_control(window, cx);
+                        }
+                    });
                 })
                 .into_any_element()
         };
@@ -312,11 +330,14 @@ impl CloudScreen {
                 .stroke(1.75)
                 .color(shot_color),
             )
-            .label(tr(if self.screenshot_copied {
-                "cloud.sandbox.screen.screenshotCopied"
-            } else {
-                "cloud.sandbox.screen.screenshot"
-            }))
+            .map(|button| {
+                let label = tr(if self.screenshot_copied {
+                    "cloud.sandbox.screen.screenshotCopied"
+                } else {
+                    "cloud.sandbox.screen.screenshot"
+                });
+                action(button, label)
+            })
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
                 shot_entity.update(cx, |s, cx| s.copy_screenshot(cx));
@@ -376,6 +397,7 @@ impl CloudScreen {
             "{} · {cur_w} × {cur_h}",
             tr("cloud.sandbox.screen.resolution")
         );
+        // Owned displays choose a monitor; a Cloud Computer chooses a size.
         let personal = self.personal.is_some();
         let displays = self.capabilities.clone().unwrap_or_default().displays;
         let selected_display = self.display_id.clone();
@@ -448,12 +470,7 @@ impl CloudScreen {
                                 .checked(selected_display.as_ref() == Some(&id))
                                 .on_click(move |_, cx| {
                                     screen.update(cx, |s, cx| {
-                                        if s.personal.is_some()
-                                            && s.display_id.as_ref() != Some(&id)
-                                        {
-                                            s.display_id = Some(id.clone());
-                                            s.retry(cx);
-                                        }
+                                        s.select_display(&id, cx);
                                     })
                                 }),
                             );

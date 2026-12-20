@@ -18,7 +18,9 @@ mod agents;
 mod chat;
 mod files;
 mod markdown;
+mod clients;
 mod personal;
+mod host_catalog;
 mod places;
 mod push;
 mod runtime;
@@ -42,9 +44,13 @@ pub use markdown::{
     MdAlign, MdBlockInfo, MdCellInfo, MdFileKind, MdSpanInfo, MdSpanKind, MdTableRowInfo,
     parse_markdown,
 };
-pub use personal::{PersonalComputerInfo, SharedFolder, SharedFolderInfo};
+pub use clients::AccessDevice;
+pub use host_catalog::{HostAgent, HostAgentCatalog, HostAgentChoice, HostAgentFeed, HostAgentState};
+pub use personal::{
+    MachineSnapshot, PersonalComputerInfo, PersonalHistoryPage, PersonalIssue, SharedFolder, SharedFolderInfo,
+};
 pub use places::{ComputerKind, ComputerInfo, ComputeStatus, LoadState, SessionActivity, SessionInfo, SpaceInfo};
-pub use screen::{LiveScreen, ScreenEvents, ScreenImage, ScreenState};
+pub use screen::{LiveScreen, ScreenEvents, ScreenImage, ScreenState, VideoOutput, VideoSize};
 
 uniffi::setup_scaffolding!();
 
@@ -60,6 +66,8 @@ pub enum Change {
     CloseBrowser,
     Computers,
     Sessions { computer_id: String },
+    /// The in-flight flag changed, independent of a successful directory read.
+    SessionLoading { computer_id: String },
     /// The computer's files opened, closed or moved to another opening stage.
     Files { computer_id: String },
 }
@@ -179,6 +187,7 @@ impl Mobile {
     /// Reloads the account's Spaces and computers.
     pub fn refresh(&self) {
         places::refresh(&self.shared);
+        personal::refresh(&self.shared);
     }
     pub fn load_state(&self) -> LoadState {
         self.shared.places.lock().unwrap().load.clone()
@@ -186,6 +195,10 @@ impl Mobile {
     pub fn spaces(&self) -> Vec<SpaceInfo> {
         self.shared.places.lock().unwrap().spaces.clone()
     }
+    pub fn machine_snapshot(&self) -> MachineSnapshot {
+        personal::snapshot(&self.shared)
+    }
+    pub fn refresh_personal(&self) { personal::refresh(&self.shared); }
     pub async fn personal_computers(&self) -> Result<Vec<PersonalComputerInfo>, MobileError> {
         personal::catalog(self.shared.clone()).await
     }
@@ -207,6 +220,9 @@ impl Mobile {
     /// Loads (or reloads) the sessions on one computer.
     pub fn load_sessions(&self, computer_id: String) {
         places::load_sessions(&self.shared, computer_id);
+    }
+    pub fn sessions_loading(&self, computer_id: String) -> bool {
+        places::sessions_loading(&self.shared, &computer_id)
     }
     pub fn sessions(&self, computer_id: String) -> Vec<SessionInfo> {
         places::sessions(&self.shared, &computer_id)
@@ -278,6 +294,10 @@ impl Mobile {
 
     /// Opens the computer's live screen (opening its files first, as
     /// desktop does). `rgba`: hand pictures over as RGBA instead of BGRA.
+    pub fn open_personal_screen(&self, computer_id: String, events: Arc<dyn ScreenEvents>, output: Arc<dyn VideoOutput>) -> Result<Arc<LiveScreen>, MobileError> {
+        screen::open_personal(&self.shared, computer_id, events, output)
+    }
+
     pub fn open_screen(
         &self,
         computer_id: String,

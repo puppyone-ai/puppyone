@@ -2,12 +2,16 @@
 // A sparse style starts from Visuals::for_mode(dark) and sets just its changes.
 use po_ui_templates::visuals::*;
 
+#[path = "drawer.rs"]
+mod drawer;
 #[path = "typography.rs"]
 pub mod typography;
 
 pub fn visuals(dark: bool) -> Visuals {
     Visuals {
         typography: typography::AGENT,
+        conversation: Some(*typography::CONVERSATION),
+        drawer: drawer::drawer(dark),
         spacing: Spacing {
             hairline: 0.5,
             stroke: 1.,
@@ -98,6 +102,8 @@ pub fn visuals(dark: bool) -> Visuals {
             focus: 0.58,
             lane_track: if dark { 0.055 } else { 0.045 },
             grid: 0.065,
+            overview_stamp: 0.6,
+            overview_waiting: 0.14,
             now_line: 0.50,
             code_tint: if dark { 0.032 } else { 0.028 },
             dark_sidebar: 0.68,
@@ -237,6 +243,13 @@ pub fn visuals(dark: bool) -> Visuals {
             more_dot: 3.5,
             swatch: 26.,
             swatch_fill: 19.,
+            overview_min_width: 240.,
+            overview_max_width: 368.,
+            overview_gap: 32.,
+            overview_inset: 42.,
+            overview_caption: 40.,
+            overview_name: 56.,
+            overview_flight_ms: 390.,
         },
         bench: Bench {
             machine_icon: 82.,
@@ -288,7 +301,6 @@ pub fn visuals(dark: bool) -> Visuals {
             led_sleep: 0xff9f0aff,
             shadow: if dark { 0x00000073 } else { 0x0000002e },
             pill_shadow: 0x00000059,
-            veil: 0x00000024,
             overlay: 0x161618de,
             hover: 0x222226f5,
             ink: 0xfffffffa,

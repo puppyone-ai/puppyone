@@ -33,18 +33,23 @@ jobs:
     outputs:
       plan: ${{ steps.plan.outputs.plan }}
       prior_run: ${{ steps.prior.outputs.run }}
+      prior_commit: ${{ steps.prior.outputs.commit }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
-      - name: Validate evidence for a fast-forward promotion
+      - name: Validate candidate evidence for the exact promotion tree
         id: prior
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: >-
+          (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+          (github.event_name == 'pull_request' && github.base_ref == 'main' &&
+           github.head_ref == 'qubits' && github.event.pull_request.head.repo.full_name == github.repository &&
+           !contains(github.event.pull_request.labels.*.name, 'ci:packages'))
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -B tools/ci_reuse.py
       - name: Forward only verified section records
-        if: steps.prior.outputs.mode != ''
+        if: github.event_name == 'push' && steps.prior.outputs.mode != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: rust-section-prior
@@ -98,6 +103,8 @@ jobs:
     needs: fast-gate
     if: fromJSON(needs.fast-gate.outputs.plan).mobile
     uses: ./.github/workflows/mobile-tests.yml
+    with:
+      selected_plan: ${{ needs.fast-gate.outputs.plan }}
 
   cross-platform:
     needs: fast-gate
@@ -174,6 +181,16 @@ jobs:
       - name: Run isolated verification section
         if: matrix.section != 'quick'
         run: python3 -B tools/ci_sections.py ${{ matrix.section }}
+      - name: Compare Default with a personal Rust copy in GPUI
+        if: matrix.section == 'native' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full))
+        env:
+          CARGO_NET_OFFLINE: "true"
+        run: |
+          python3 -m pip install --only-binary=:all: Pillow==12.2.0
+          cargo build --locked --offline -p po-app --bin puppy-one-rust --features dev-capture
+          python3 -B tools/release/native_ui.py target/debug --capture
+          python3 -B tools/capture-preset-views.py --verify-inheritance --output artifacts/style-inheritance
+          python3 -B tools/check-native-ui.py --binary target/debug/puppy-one-rust --verify-pixels --output artifacts/style-sdk
       - name: Print failed test names from verification artifacts
         if: failure()
         run: python3 -B tools/verify.py --summarize-failures
@@ -210,6 +227,8 @@ jobs:
           FULL: ${{ fromJSON(needs.fast-gate.outputs.plan).full }}
           PRIOR_MODE: ${{ fromJSON(needs.fast-gate.outputs.plan).reuse }}
           PRIOR_RUN: ${{ needs.fast-gate.outputs.prior_run }}
+          PRIOR_COMMIT: ${{ needs.fast-gate.outputs.prior_commit }}
+          RELEASE_BASE: ${{ fromJSON(needs.fast-gate.outputs.plan).release_base }}
         run: |
           python3 -B tools/fetch-pdfium.py --target mac-arm64
           if [[ "$FULL" == true ]]; then

@@ -8,8 +8,6 @@ import UIKit
 struct ChatView: View {
     let id: String
     @Environment(AppStore.self) private var store
-    @State private var draft = ""
-    @State private var attachments: [String] = []
     @State private var sheet: ChatSheet?
     @State private var renaming = false
     @State private var newName = ""
@@ -37,6 +35,7 @@ struct ChatView: View {
         let _ = RenderCount.tick("ChatView")
         #endif
         if let ch = store.directory.chat(id), let c = store.directory.computer(ch.c) {
+            @Bindable var ch = ch
             let expanded = store.navigator.islandExpanded && c.isCloud
             let asks = ch.st == .approval && ch.turns.last?.ask != nil && store.canDecide(ch.id)
             ScrollView {
@@ -125,10 +124,11 @@ struct ChatView: View {
                         ApprovalCard(chat: ch)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     } else {
-                        Composer(chat: ch, computer: c, draft: $draft, attachments: $attachments, typing: $typing,
+                        Composer(chat: ch, computer: c, draft: $ch.replyDraft, attachments: $ch.replyAttachments, typing: $typing,
                                  attach: { sheet = .attach })
                     }
                 }
+                .computerBarBackground()
                 .animation(.smooth(duration: 0.3), value: asks)
             }
             .sensoryFeedback(trigger: asks) { _, now in now ? .warning : nil }
@@ -139,7 +139,7 @@ struct ChatView: View {
             .sheet(item: $sheet) { s in
                 switch s {
                 case .agent: AgentPicker(chatId: id).presentationDetents([.medium, .large])
-                case .attach: AttachSheet(computer: c) { attachments.append($0) }.presentationDetents([.height(360)])
+                case .attach: AttachSheet(computer: c) { ch.replyAttachments.append($0) }.presentationDetents([.height(360)])
                 }
             }
             .alert("Rename chat", isPresented: $renaming) {
@@ -185,12 +185,6 @@ struct ChatView: View {
 
     @ToolbarContentBuilder
     private func toolbar(_ ch: ChatModel, _ c: Computer) -> some ToolbarContent {
-        // The computer the chat is on, beside the stack's own back button (which keeps the system swipe-back).
-        ToolbarItem(placement: .topBarLeading) {
-            Button { store.navigator.path.removeLast() } label: { ComputerMark(c, size: 22) }
-                .accessibilityLabel("Back to \(c.name)")
-                .accessibilityIdentifier("chat-back")
-        }
         // Who you're talking to and about what. Tap to change the Agent or its model.
         ToolbarItem(placement: .principal) {
             Button { sheet = .agent } label: {

@@ -46,8 +46,14 @@ pub const RESOLUTION_PRESETS: &[(u16, u16, &str)] = &[
 /// Outer Mac-style pure-black padding directly between the right sidebar edges
 /// and the live desktop viewport (takes 0px from remote desktop content).
 pub const STAGE_BEZEL: f32 = 12.;
-/// Vertical room reserved below the black bezel band for the restrained toolbar.
+/// IDE stage and lightbox inset, including their breathing room below the toolbar.
 pub const STAGE_BOTTOM_RESERVE: f32 = 44.;
+
+/// ADE centers the painted monitor and its controls together. Custom templates
+/// with their own control slots have already taken that space out of the stage.
+pub fn toolbar_height() -> f32 {
+    crate::theme::visuals::spacing().normal + crate::theme::visuals::controls().screen_bar
+}
 /// Margins for the full-window expanded lightbox modal.
 pub const MODAL_PAD_X: f32 = 44.;
 pub const MODAL_PAD_TOP: f32 = 52.;
@@ -166,14 +172,24 @@ impl Pose {
         Self::at_rect(place, on_stage(stage, aspect))
     }
 
-    /// Templated controls have already consumed their own layout space.
+    /// One inline placement for ADE Home and the single-computer workspace.
     pub fn in_drawer(stage: Rect, aspect: f32, separate_controls: bool) -> Self {
-        if !separate_controls {
-            return Self::at(Place::Stage, stage, aspect);
-        }
-        let mut display = fit_stage(stage, aspect, 0.);
-        display.y = (stage.y + (stage.h - display.h) / 2.).round();
+        let reserve = if separate_controls {
+            0.
+        } else {
+            toolbar_height()
+        };
+        let mut display = fit_stage(stage, aspect, reserve);
+        display.y = (stage.y + (stage.h - reserve - display.h) / 2.).round();
         Self::at_rect(Place::Stage, display)
+    }
+
+    /// Match the full-width bezel to the actual display, not to the top of
+    /// the host pane. The toolbar attaches to this same rectangle.
+    pub fn drawer_bezel(&self, stage: Rect) -> Rect {
+        let mut bezel = bezel_rect(stage, self.rect);
+        bezel.y = self.rect.y - STAGE_BEZEL;
+        bezel
     }
 
     pub fn at_modal(place: Place, window: Rect, aspect: f32) -> Self {

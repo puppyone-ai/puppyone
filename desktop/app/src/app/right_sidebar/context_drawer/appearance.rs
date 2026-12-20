@@ -81,6 +81,7 @@ impl ContextDrawer {
         computer: &ResolvedComputer,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let drawer_metrics = visuals::drawer();
         let t = cx.palette();
         let ty = theme::ty();
         let a = crate::features::chat_session::AgentTheme::new(&t);
@@ -89,25 +90,22 @@ impl ContextDrawer {
         let resolved_banner = computer
             .identity
             .resolved_banner(&computer.key, computer.hosted);
-        let tile_bg = if t.dark {
-            theme::alpha(t.text, 0.05)
-        } else {
-            theme::mix(t.sidebar, t.canvas, 0.55)
-        };
+        let colors = t.drawer_colors();
+        let tile_bg = colors.preview_tile;
 
         // Top subview bar (`‹ Settings / Appearance`), matching `context-preview-bar`.
         let back_fg = t.muted;
         let tint = t.hover;
-        let sep_color = theme::alpha(t.muted, 0.45);
+        let sep_color = colors.preview_separator;
         let back_bar = h_flex()
             .debug_selector(|| "inspector-appearance-bar".into())
             .w_full()
-            .h(px(36.))
+            .h(px(drawer_metrics.settings.preview))
             .flex_shrink_0()
             .px(px(visuals::spacing().normal))
             .gap(px(visuals::spacing().inline))
             .items_center()
-            .bg(t.canvas)
+            .bg(t.auxiliary())
             .border_b_1()
             .border_color(t.divider)
             .child(
@@ -115,7 +113,7 @@ impl ContextDrawer {
                     .id("inspector-appearance-back")
                     .debug_selector(|| "inspector-appearance-back".into())
                     .flex_shrink_0()
-                    .h(px(26.))
+                    .h(px(drawer_metrics.controls.button))
                     .pl(px(visuals::spacing().tight))
                     .pr(px(visuals::spacing().normal))
                     .gap(px(visuals::spacing().tight))
@@ -129,8 +127,8 @@ impl ContextDrawer {
                     .on_click(cx.listener(|s, _, _, cx| s.set_appearance_open(false, cx)))
                     .child(
                         Icon::new("chevron-left")
-                            .with_size(px(14.))
-                            .stroke(1.65)
+                            .with_size(px(drawer_metrics.controls.small_icon))
+                            .stroke(drawer_metrics.lines.settings)
                             .color(back_fg),
                     )
                     .child(tr("puppytwo.inspector.settings")),
@@ -162,8 +160,8 @@ impl ContextDrawer {
             let mut strip = div()
                 .relative()
                 .mx(px(visuals::spacing().content))
-                .h(px(36.))
-                .rounded_t(px(8.))
+                .h(px(drawer_metrics.settings.preview))
+                .rounded_t(px(visuals::corners().card))
                 .overflow_hidden();
             let row_content: AnyElement = match resolved_banner {
                 ComputerBanner::Livery { family, seed } => {
@@ -173,7 +171,7 @@ impl ContextDrawer {
                     strip = strip.child(
                         div().absolute().inset_0().child(
                             LiverySurface::new(spec)
-                                .rounded_top(8.)
+                                .rounded_top(visuals::corners().card)
                                 .edge_scrim(true)
                                 .preview_mode(true),
                         ),
@@ -184,7 +182,7 @@ impl ContextDrawer {
                         .items_center()
                         .child(
                             ComputerMark::from_identity(&computer.identity)
-                                .size(14.)
+                                .size(drawer_metrics.settings.preview_mark)
                                 .ink(fg.icon_ink, dark)
                                 .still(true),
                         )
@@ -199,12 +197,17 @@ impl ContextDrawer {
                                 .child(computer.label.clone()),
                         )
                         .when(computer.hosted, |d| {
-                            d.child(div().size(px(5.5)).rounded_full().bg(t.success))
+                            d.child(
+                                div()
+                                    .size(px(drawer_metrics.settings.preview_status))
+                                    .rounded_full()
+                                    .bg(t.success),
+                            )
                         })
                         .child(
                             Icon::new("chevron-down")
-                                .with_size(px(11.))
-                                .stroke(1.8)
+                                .with_size(px(drawer_metrics.settings.preview_icon))
+                                .stroke(drawer_metrics.lines.emphasis)
                                 .color(fg.muted),
                         )
                         .into_any_element()
@@ -218,7 +221,7 @@ impl ContextDrawer {
                         .items_center()
                         .child(
                             ComputerMark::from_identity(&computer.identity)
-                                .size(14.)
+                                .size(drawer_metrics.settings.preview_mark)
                                 .still(true),
                         )
                         .child(
@@ -231,29 +234,30 @@ impl ContextDrawer {
                                 .child(computer.label.clone()),
                         )
                         .when(computer.hosted, |d| {
-                            d.child(div().size(px(5.5)).rounded_full().bg(t.success))
+                            d.child(
+                                div()
+                                    .size(px(drawer_metrics.settings.preview_status))
+                                    .rounded_full()
+                                    .bg(t.success),
+                            )
                         })
                         .child(
                             Icon::new("chevron-down")
-                                .with_size(px(11.))
-                                .stroke(1.8)
+                                .with_size(px(drawer_metrics.settings.preview_icon))
+                                .stroke(drawer_metrics.lines.emphasis)
                                 .color(s.muted),
                         )
                         .into_any_element()
                 }
                 ComputerBanner::Neutral => {
-                    strip = strip.bg(theme::mix(
-                        a.text,
-                        a.canvas,
-                        if t.dark { 0.09 } else { 0.075 },
-                    ));
+                    strip = strip.bg(colors.preview_banner);
                     h_flex()
                         .px(px(visuals::spacing().micro))
                         .gap(px(visuals::spacing().inline))
                         .items_center()
                         .child(
                             ComputerMark::from_identity(&computer.identity)
-                                .size(14.)
+                                .size(drawer_metrics.settings.preview_mark)
                                 .still(true),
                         )
                         .child(
@@ -266,12 +270,17 @@ impl ContextDrawer {
                                 .child(computer.label.clone()),
                         )
                         .when(computer.hosted, |d| {
-                            d.child(div().size(px(5.5)).rounded_full().bg(t.success))
+                            d.child(
+                                div()
+                                    .size(px(drawer_metrics.settings.preview_status))
+                                    .rounded_full()
+                                    .bg(t.success),
+                            )
                         })
                         .child(
                             Icon::new("chevron-down")
-                                .with_size(px(11.))
-                                .stroke(1.8)
+                                .with_size(px(drawer_metrics.settings.preview_icon))
+                                .stroke(drawer_metrics.lines.emphasis)
                                 .color(t.muted),
                         )
                         .into_any_element()
@@ -282,7 +291,9 @@ impl ContextDrawer {
                     h_flex()
                         .relative()
                         .w_full()
-                        .h(px(29.))
+                        .h(px((drawer_metrics.settings.preview
+                            - visuals::spacing().control)
+                            .max(0.)))
                         .px(px(visuals::spacing().inline))
                         .items_center()
                         .child(row_content),
@@ -298,7 +309,7 @@ impl ContextDrawer {
                     .relative()
                     .mt(px(-visuals::spacing().control))
                     .w_full()
-                    .h(px(18.))
+                    .h(px(drawer_metrics.settings.preview_overlap))
                     .rounded(px(visuals::corners().menu))
                     .border_1()
                     .border_color(a.composer_border)
@@ -322,10 +333,14 @@ impl ContextDrawer {
                         .debug_selector(move || format!("inspector-shape-{}", shape.id()))
                         .flex_1()
                         .min_w_0()
-                        .h(px(36.))
+                        .h(px(drawer_metrics.settings.shape))
                         .rounded(px(visuals::corners().card))
                         .bg(if selected { t.selected } else { tile_bg })
-                        .border(px(if selected { 1.5 } else { 1. }))
+                        .border(px(if selected {
+                            drawer_metrics.lines.selection
+                        } else {
+                            visuals::spacing().stroke
+                        }))
                         .border_color(if selected {
                             t.text
                         } else {
@@ -342,7 +357,7 @@ impl ContextDrawer {
                         }))
                         .child(
                             ComputerMark::new(shape, current_color)
-                                .size(21.)
+                                .size(drawer_metrics.settings.shape_mark)
                                 .still(true),
                         ),
                 );
@@ -361,12 +376,16 @@ impl ContextDrawer {
                 div()
                     .id(SharedString::from(format!("inspector-color-{color:x}")))
                     .debug_selector(move || format!("inspector-color-{color:x}"))
-                    .size(px(20.))
+                    .size(px(drawer_metrics.settings.color))
                     .rounded_full()
                     .flex()
                     .items_center()
                     .justify_center()
-                    .border(px(if selected { 1.5 } else { 0. }))
+                    .border(px(if selected {
+                        drawer_metrics.lines.selection
+                    } else {
+                        0.
+                    }))
                     .border_color(t.text)
                     .cursor(theme::clickable_cursor())
                     .tooltip(tooltip(tr(computer_color_label_key(color))))
@@ -375,7 +394,7 @@ impl ContextDrawer {
                     }))
                     .child(
                         div()
-                            .size(px(14.))
+                            .size(px(drawer_metrics.settings.color_fill))
                             .rounded_full()
                             .bg(theme::computer_mark_body(color, t.dark)),
                     ),
@@ -396,8 +415,8 @@ impl ContextDrawer {
             ComputerBanner::Neutral => tr("puppytwo.computer.bannerColorNone").to_owned(),
         };
 
-        let hover_ring = theme::alpha(t.text, 0.28);
-        let neutral_tile_bg = theme::mix(a.text, a.canvas, if t.dark { 0.14 } else { 0.10 });
+        let hover_ring = colors.preview_hover;
+        let neutral_tile_bg = colors.neutral_tile;
         let banner_options: [Option<LiveryFamily>; 7] = [
             None,
             Some(LiveryFamily::Camo),
@@ -428,7 +447,7 @@ impl ContextDrawer {
                         ComputerBanner::Neutral,
                         div()
                             .w_full()
-                            .h(px(26.))
+                            .h(px(drawer_metrics.controls.button))
                             .rounded(px(visuals::corners().button))
                             .bg(neutral_tile_bg)
                             .into_any_element(),
@@ -447,7 +466,7 @@ impl ContextDrawer {
                             },
                             div()
                                 .w_full()
-                                .h(px(26.))
+                                .h(px(drawer_metrics.controls.button))
                                 .rounded(px(visuals::corners().button))
                                 .overflow_hidden()
                                 .child(
@@ -484,7 +503,7 @@ impl ContextDrawer {
                                 .w_full()
                                 .p(px(visuals::spacing().micro))
                                 .rounded(px(visuals::corners().card))
-                                .border(px(1.5))
+                                .border(px(drawer_metrics.lines.selection))
                                 .border_color(ring_color)
                                 .when(!selected, |d| d.hover(move |s| s.border_color(hover_ring)))
                                 .child(swatch_inner),
@@ -517,7 +536,7 @@ impl ContextDrawer {
             h_flex()
                 .id("inspector-banner-livery-reroll")
                 .debug_selector(|| "inspector-banner-livery-reroll".into())
-                .h(px(22.))
+                .h(px(drawer_metrics.controls.compact))
                 .px(px(visuals::spacing().control))
                 .gap(px(visuals::spacing().tight))
                 .items_center()
@@ -539,7 +558,11 @@ impl ContextDrawer {
                         cx,
                     );
                 }))
-                .child(Icon::new("refresh-cw").with_size(px(10.5)).stroke(1.8))
+                .child(
+                    Icon::new("refresh-cw")
+                        .with_size(px(drawer_metrics.settings.reset_icon))
+                        .stroke(drawer_metrics.lines.emphasis),
+                )
                 .child(tr("puppytwo.computer.bannerReroll"))
         });
 
@@ -624,7 +647,7 @@ impl ContextDrawer {
             .id("inspector-computer-appearance")
             .debug_selector(|| "inspector-computer-appearance".into())
             .size_full()
-            .bg(t.canvas)
+            .bg(t.auxiliary())
             .child(back_bar)
             .child(
                 div()

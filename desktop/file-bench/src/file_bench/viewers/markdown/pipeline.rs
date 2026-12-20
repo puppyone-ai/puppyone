@@ -116,6 +116,9 @@ impl PipelineCache {
             } else {
                 MarkdownTheme::resolve(dark, cfg.scale)
             };
+        if let Some(drawer) = cfg.reading_style.drawer {
+            theme.apply_drawer_reading(drawer, cfg.live);
+        }
         if cfg.live && cfg.reading_style != Default::default() {
             theme.apply_reading_style(cfg.reading_style);
         }

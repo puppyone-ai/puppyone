@@ -4,6 +4,47 @@ use russh::keys::signature::Verifier as _;
 const ACCOUNT: &str = "1e8a6c52-2222-4b3a-9c3f-6b5a4c3d2e1f";
 const DEVICE: &str = "0d9b7f61-1111-4c2a-8b2e-7a6b5c4d3e2f";
 
+#[test]
+fn a_client_can_sign_for_a_remote_host_without_a_host_profile() {
+    let temp = tempfile::tempdir().unwrap();
+    let identity = DeviceIdentity::new(
+        temp.path().join("client-access/identity.json"),
+        Box::new(MemoryKeys::default()),
+        "https://example.test/api/v1",
+    );
+    let mut first = None;
+    assert!(identity.register_client(ACCOUNT, "Phone", "ios", |body| {
+        first = Some(body);
+        Err("lost reply".into())
+    }).is_err());
+    let first = first.unwrap();
+    let owner = identity.register_client(ACCOUNT, "Phone", "ios", |body| {
+        assert_eq!(body["platform"], "ios");
+        assert_eq!(first["public_key"], body["public_key"]);
+        assert!(body.get("identity").is_none());
+        Ok(DEVICE.into())
+    }).unwrap();
+    let public = first["public_key"].as_str().unwrap();
+    let verifying = russh::keys::ssh_key::public::Ed25519PublicKey(
+        STANDARD.decode(public).unwrap().try_into().unwrap());
+    let verify = |text: &str, raw: &str| {
+        let sig = russh::keys::ssh_key::Signature::new(russh::keys::ssh_key::Algorithm::Ed25519,
+            STANDARD.decode(raw).unwrap()).unwrap();
+        verifying.verify(text.as_bytes(), &sig).is_ok()
+    };
+    let timestamp = first["timestamp"].as_u64().unwrap();
+    assert!(verify(&format!("puppyone-client-v1\n{ACCOUNT}\n{public}\nios\n{timestamp}\nPhone"),
+        first["signature"].as_str().unwrap()));
+    let headers = identity.client_proof_headers(&owner, "screen", OTHER).unwrap();
+    assert_eq!(headers[0].1, format!("client:{DEVICE}"));
+    let time = headers[1].1.parse().unwrap();
+    assert!(verify(&caller_request_payload(ACCOUNT, &headers[0].1, "screen", OTHER, time), &headers[2].1));
+    assert!(!verify(&caller_request_payload(ACCOUNT, DEVICE, "screen", OTHER, time), &headers[2].1));
+    assert!(!temp.path().join("host-service").exists());
+    assert!(identity.forget(&owner));
+    assert!(identity.register_client(ACCOUNT, "Phone", "ios", |_| panic!("silent rejoin")).is_err());
+}
+
 /// One key per account here: a lost reply registers the same key again,
 /// the key signs as the Cloud checks, and revocation forgets it.
 #[test]
@@ -288,4 +329,67 @@ fn an_interrupted_rejoin_reuses_its_key_only_after_an_explicit_retry() {
         .unwrap();
     assert!(!id.allow_initial_home(&next));
     assert!(id.recovery(ACCOUNT).unwrap().is_none());
+}
+
+#[test]
+fn binding_upgrades_in_place_and_rejoin_preserves_only_the_profile_proof() {
+    let temp = tempfile::tempdir().unwrap();
+    let identity = DeviceIdentity::new(
+        temp.path().join("identity.json"),
+        Box::new(MemoryKeys::default()),
+        "test",
+    );
+    let profile = uuid::Uuid::new_v4();
+    let label = Some(("STEVE".to_owned(), "darwin".to_owned()));
+    let original = identity.register(ACCOUNT, |_| Ok(DEVICE.into())).unwrap();
+    let bind = |registration: &str| {
+        let mut keys = None;
+        let owner = identity.register_named(ACCOUNT, true, label.clone(), Some(profile), |key, proof| {
+            let proof = proof.unwrap();
+            assert_eq!(proof["device_id"], serde_json::json!(profile));
+            let continuity = proof["identity_key"].as_str().unwrap();
+            assert_ne!(key, continuity);
+            let timestamp = proof["timestamp"].as_u64().unwrap();
+            let message = format!("puppyone-device-id-v1\n{ACCOUNT}\n{profile}\n{key}\n{continuity}\ndarwin\n{timestamp}\nSTEVE");
+            for (pubkey, field) in [(key,"signature"), (continuity,"identity_signature")] {
+                let public = STANDARD.decode(pubkey).unwrap().try_into().unwrap();
+                let signature = russh::keys::ssh_key::Signature::new(russh::keys::ssh_key::Algorithm::Ed25519,
+                    STANDARD.decode(proof[field].as_str().unwrap()).unwrap()).unwrap();
+                russh::keys::ssh_key::public::Ed25519PublicKey(public).verify(message.as_bytes(), &signature).unwrap();
+            }
+            keys = Some((key.to_owned(), continuity.to_owned()));
+            Ok(registration.to_owned())
+        }).unwrap();
+        (owner, keys.unwrap())
+    };
+    let (owner, (grant, continuity)) = bind(DEVICE);
+    assert_eq!(owner, original);
+    assert!(
+        identity
+            .register_named(
+                ACCOUNT,
+                false,
+                label.clone(),
+                Some(uuid::Uuid::new_v4()),
+                |_, _| unreachable!()
+            )
+            .is_err()
+    );
+    assert!(identity.forget(&owner));
+    assert!(
+        identity
+            .register_named(
+                ACCOUNT,
+                false,
+                label.clone(),
+                Some(profile),
+                |_, _| unreachable!()
+            )
+            .is_err()
+    );
+    let (new_owner, (next, same)) = bind(&uuid::Uuid::new_v4().to_string());
+    assert_ne!(owner, new_owner);
+    assert_ne!(grant, next);
+    assert_eq!(continuity, same);
+    assert!(!identity.allow_initial_home(&new_owner));
 }

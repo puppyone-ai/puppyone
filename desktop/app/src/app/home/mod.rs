@@ -96,6 +96,7 @@ pub(in crate::app) enum HomeEvent {
         attempt: std::sync::Arc<std::sync::atomic::AtomicBool>,
     },
     OpenCloud(String),
+    ProjectLimit(String),
     ShowCreatingMachineStatus,
     OpenDevice(String, String),
     OpenCreated {

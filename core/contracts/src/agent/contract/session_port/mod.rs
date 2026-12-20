@@ -51,7 +51,7 @@ pub use display_feed::{
 };
 pub use interaction::{QuestionAnswerEntry, SessionDiagnostic};
 pub use port::{
-    AgentSessionPort, CommandReply, DraftOverride, SessionStatus, apply_run_event,
+    AgentSessionPort, CommandReply, DraftOverride, ObservedRun, SessionStatus, apply_run_event,
     project_durable_runs,
 };
 pub use session_state::{
@@ -62,13 +62,13 @@ pub use session_state::{
 };
 pub use stream::{
     IncrementalRunProjector, IncrementalStep, MESSAGE_GAP, text_offset_before, turn_assistant_text,
-    turn_failure_reason,
+    turn_failure_reason, turn_reply_phase,
 };
 pub use types::{
     ALLOWED_IMAGE_MIMES, ArtifactKind, ArtifactSource, AttachmentKind, BackgroundProcessInfo,
     BackgroundProcessOutput, BackgroundProcessState, DurableRun, DurableRunState, DurableToolCall,
     HostManagedComputeInfo, HostModelConnectionInfo, InlineAttachment, InputPart,
-    ModelConnectionsRead, ProviderAccountStatus, RunArtifact, RunEvent, RunEventKind,
+    ModelConnectionsRead, ProviderAccountStatus, ReplyPhase, RunArtifact, RunEvent, RunEventKind,
     SessionCommand, SessionCommandOutcome, SessionControlAction, SessionPortError,
     SessionPortErrorCode, SessionSummary, SessionVisibility, StageReferenceInput, SubmitTurn,
 };

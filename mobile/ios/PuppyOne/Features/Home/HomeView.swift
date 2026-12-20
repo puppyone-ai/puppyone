@@ -20,7 +20,17 @@ struct HomeView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         Greeting()
-                        if store.directory.computers.isEmpty {
+                        if let issue = store.directory.personalIssue {
+                            Button(issue.message) {
+                                if issue.retryable { store.refreshPersonal() }
+                                else { store.navigator.path.append(.settings) }
+                            }
+                            .multilineTextAlignment(.leading)
+                            .font(PO.note).foregroundStyle(PO.muted).padding(.horizontal, 24).frame(minHeight: 44)
+                            .accessibilityHint(issue.retryable ? "Retry" : "Open Settings")
+                            .accessibilityIdentifier(issue.retryable ? "retry-computers" : "computer-access-settings")
+                        }
+                        if store.directory.computers.isEmpty && !store.loadingFirstComputers {
                             EmptyHome()
                         } else {
                             AsksStack()
@@ -64,14 +74,14 @@ struct HomeView: View {
     }
 }
 
-/// Two lines: hello in ink, then in grey what needs you (or what's going on, or that this is how they were).
+/// Show a second line only when there is something to report.
 private struct Greeting: View {
     @Environment(AppStore.self) private var store
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(hello).foregroundStyle(PO.ink)
-            Text(news).foregroundStyle(PO.subtle)
+            if let news { Text(news).foregroundStyle(PO.subtle) }
         }
         .font(PO.hero)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -82,27 +92,24 @@ private struct Greeting: View {
     private var hello: String {
         let name = store.user.name
         let h = Calendar.current.component(.hour, from: .now)
-        if store.directory.computers.isEmpty && store.loadState == .ready {
+        if store.directory.computers.isEmpty && store.loadState == .ready && !store.loadingFirstComputers {
             return name.isEmpty ? String(localized: "Welcome") : String(localized: "Welcome, \(name)")
         }
         let part = h >= 5 && h < 12 ? String(localized: "Good morning") : h >= 12 && h < 18 ? String(localized: "Good afternoon") : String(localized: "Good evening")
         return name.isEmpty ? part : "\(part), \(name)"
     }
 
-    private var news: String {
-        let computers = store.directory.computers
+    private var news: String? {
         if store.account?.state == .offline {
             return store.directory.syncedAt.map { String(localized: "No connection. As they were at \($0.formatted(date: .omitted, time: .shortened)).") }
                 ?? String(localized: "No connection.")
         }
         if case .failed = store.loadState { return String(localized: "Couldn’t load your computers.") }
-        if store.loadState != .ready { return String(localized: "Getting your computers…") }
-        if computers.isEmpty { return String(localized: "Get your Agents a computer.") }
         let asks = store.asks.count
         if asks > 0 { return asks == 1 ? String(localized: "1 thing needs you.") : String(localized: "\(asks) things need you.") }
         let working = store.directory.allChats.filter { $0.st == .working }.count
         if working > 0 { return working == 1 ? String(localized: "1 Agent is working.") : String(localized: "\(working) Agents are working.") }
-        return computers.count == 1 ? String(localized: "Your Agents are on 1 computer.") : String(localized: "Your Agents are on \(computers.count) computers.")
+        return nil
     }
 }
 
@@ -189,12 +196,14 @@ private struct ComputersGrid: View {
 
     private enum Cell: Identifiable {
         case computer(Computer)
+        case loading
         case add
         case spacer(Int)
 
         var id: String {
             switch self {
             case .computer(let c): c.id
+            case .loading: "+loading"
             case .add: "+new"
             case .spacer(let i): "spacer-\(i)"
             }
@@ -203,7 +212,7 @@ private struct ComputersGrid: View {
 
     var body: some View {
         let cols = typeSize.isAccessibilitySize ? 2 : 3
-        let cells: [Cell] = store.directory.computers.map { .computer($0) } + [.add]
+        let cells: [Cell] = store.loadingFirstComputers ? [.loading] : store.directory.computers.map { .computer($0) } + [.add]
         let rows = stride(from: 0, to: cells.count, by: cols).map { start -> [Cell] in
             var slice = Array(cells[start..<min(start + cols, cells.count)])
             while slice.count < cols { slice.append(.spacer(start + slice.count)) }
@@ -215,6 +224,7 @@ private struct ComputersGrid: View {
                     ForEach(row) { cell in
                         switch cell {
                         case .computer(let c): ComputerTile(c: c)
+                        case .loading: LoadingComputerTile()
                         case .add: NewTile()
                         case .spacer: Color.clear.frame(maxWidth: .infinity)
                         }
@@ -223,6 +233,24 @@ private struct ComputersGrid: View {
             }
         }
         .padding(.horizontal, 10)
+    }
+}
+
+/// A single unassigned slot until the directory tells us which machines exist.
+private struct LoadingComputerTile: View {
+    var body: some View {
+        VStack(spacing: 0) {
+            GhostComputer(shape: "imacg3", size: 72)
+                .opacity(0.6)
+                .overlay { Ring(size: 15, color: PO.muted).offset(y: -6) }
+            Capsule().fill(PO.control).frame(width: 68, height: 10).padding(.top, 11)
+            Capsule().fill(PO.control).frame(width: 42, height: 8).padding(.top, 10)
+        }
+        .padding(.top, 8).padding(.bottom, 16)
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Loading computers")
+        .accessibilityIdentifier("computers-loading")
     }
 }
 
@@ -238,6 +266,13 @@ private struct ComputerTile: View {
         Button { store.navigator.openComputer(c.id) } label: {
             VStack(spacing: 0) {
                 BigComputer(c, size: 72, face: .auto, badge: true)
+                    .overlay(alignment: .bottomTrailing) {
+                        if store.directory.loadingSessions.contains(c.id) && p.tone != .boot {
+                            Ring(size: 13, color: PO.muted)
+                                .padding(3).background(Circle().fill(PO.canvas))
+                                .accessibilityLabel("Refreshing \(c.name)")
+                        }
+                    }
                     .allowsHitTesting(false)
                 Text(c.name)
                     .font(PO.text.weight(.semibold))
@@ -258,9 +293,11 @@ private struct ComputerTile: View {
         .buttonStyle(TileStyle())
         .accessibilityIdentifier("computer-\(c.id)")
         .contextMenu {
-            Button { store.navigator.startNewChat(c.id, folder: nil) } label: { Label("New Chat", systemImage: "square.and.pencil") }
+            if c.canStartChat {
+                Button { store.navigator.startNewChat(c.id, folder: nil) } label: { Label("New Chat", systemImage: "square.and.pencil") }
+            }
             Button { store.navigator.openComputer(c.id, tab: .files) } label: { Label("Files", systemImage: "folder") }
-            if c.isCloud {
+            if c.hasScreenRoute {
                 Button { store.navigator.openComputer(c.id, tab: .screen) } label: { Label("Screen", systemImage: "display") }
             }
         }
@@ -299,34 +336,13 @@ private struct NewTile: View {
     }
 }
 
-/// No computers yet: one card to get your first computer, plus a quiet line for your own Mac or PC;
-/// while they load, a six-tile grid skeleton; if they couldn't load, why and Try Again.
+/// Only after discovery finishes: first computer setup or a retry.
 private struct EmptyHome: View {
     @Environment(AppStore.self) private var store
 
     var body: some View {
         if case .failed(let message) = store.loadState {
             Notice(title: nil, text: message, retry: { store.reload() })
-        } else if store.loadState != .ready {
-            VStack(alignment: .leading, spacing: 0) {
-                Text("Computers").font(PO.note.weight(.medium)).foregroundStyle(PO.subtle)
-                    .padding(.horizontal, 24).padding(.top, 22).padding(.bottom, 6)
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 3), spacing: 4) {
-                    ForEach(0..<6, id: \.self) { _ in
-                        VStack(spacing: 0) {
-                            RoundedRectangle(cornerRadius: 14, style: .continuous).fill(PO.surface2)
-                                .frame(width: 72, height: 62).padding(.top, 6)
-                            RoundedRectangle(cornerRadius: 6, style: .continuous).fill(PO.surface2)
-                                .frame(width: 70, height: 12).padding(.top, 10)
-                            RoundedRectangle(cornerRadius: 6, style: .continuous).fill(PO.surface2)
-                                .frame(width: 44, height: 12).padding(.top, 6)
-                        }
-                        .padding(.vertical, 10)
-                    }
-                }
-                .padding(.horizontal, 10)
-                .accessibilityHidden(true)
-            }
         } else {
             let route: Route = store.capabilities.createComputer ? .newComputer : .useOwnComputer
             VStack(spacing: 16) {
@@ -350,7 +366,7 @@ private struct EmptyHome: View {
                 .accessibilityIdentifier("home-new")
 
                 Button { store.navigator.path.append(.useOwnComputer) } label: {
-                    Text("Your own Mac or PC shows up here once you sign in to PuppyOne on it.")
+                    Text("Sign in to PuppyOne on your Mac or PC and enable computer access.")
                         .font(PO.note)
                         .foregroundStyle(PO.subtle)
                         .multilineTextAlignment(.center)

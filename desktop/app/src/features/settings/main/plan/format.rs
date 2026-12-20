@@ -97,9 +97,9 @@ pub fn status(holding: &PlanHolding) -> Status {
 /// `planKey`: the plan a catalog id is sold as.
 pub fn plan_key(plan_id: &str) -> &'static str {
     match plan_id {
-        "personal" | "plus" | "team_v2" => "team",
+        "personal" | "plus" | "team_v2" => "pro",
         "free" => "free",
-        _ => "enterprise",
+        _ => "team",
     }
 }
 
@@ -123,7 +123,7 @@ pub fn scheduled_change(holding: &PlanHolding) -> String {
         &[
             (
                 "plan",
-                t(&format!("settings.plan.name.{}", scheduled.plan_id)).into(),
+                t(&format!("native.plan.name.{}", scheduled.plan_id)).into(),
             ),
             ("date", date.into()),
         ],

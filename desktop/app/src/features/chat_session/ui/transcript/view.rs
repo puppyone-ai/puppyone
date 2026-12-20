@@ -113,6 +113,8 @@ impl EventEmitter<TranscriptEvent> for TranscriptView {}
 pub(super) struct TranscriptModel {
     pub(super) skin: std::sync::Arc<crate::features::ui_templates::Skin>,
     pub(super) input: TranscriptInput,
+    /// At most one verb moves, even when several groups or all steps are visible.
+    pub(super) tool_focus: Option<String>,
     pub(super) selection: DocumentSelection,
     pub(super) scroll: ScrollBridge,
     pub(super) scroll_latch: crate::ui::scroll_axis::ScrollGestureLatch,
@@ -149,6 +151,12 @@ pub(super) struct TranscriptModel {
     pub(super) reveal_states: HashMap<
         String,
         crate::features::chat_session::domain::stream_presentation::MessageRevealState,
+    >,
+    /// Per-part critically-damped vertical unfold state so newly released
+    /// streaming paragraphs unroll smoothly instead of snapping the viewport.
+    pub(super) unfold_states: HashMap<
+        String,
+        Rc<RefCell<crate::features::chat_session::domain::stream_presentation::ParagraphUnfold>>,
     >,
     /// Monotonic reveal clock (ms) synced with wall-clock time in production
     /// and stepped deterministically during frame ticks.
@@ -293,6 +301,7 @@ impl TranscriptView {
                 let model = Rc::new(RefCell::new(TranscriptModel {
                     skin: crate::features::ui_templates::official(),
                     input: TranscriptInput::default(),
+                    tool_focus: None,
                     selection: selection.clone(),
                     scroll: scroll.clone(),
                     scroll_latch,
@@ -313,6 +322,7 @@ impl TranscriptView {
                     stream_text: HashMap::new(),
                     stream_gates: HashMap::new(),
                     reveal_states: HashMap::new(),
+                    unfold_states: HashMap::new(),
                     reveal_clock_ms: 0,
                     reveal_last_instant: None,
                     unread_parts: HashSet::new(),

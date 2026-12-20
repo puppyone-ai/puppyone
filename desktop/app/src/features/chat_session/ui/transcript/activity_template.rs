@@ -4,7 +4,7 @@ use super::super::{
     activity::agent_activity_views::{
         ActivityShell, AgentToolGlyphKind as Glyph, ShellDetail, StepIcon, StepMetadata,
     },
-    elements::{metadata_element, step_icon, subject_element},
+    elements::{StepTitle, metadata_element, step_icon, subject_element},
     theme::AgentTheme,
 };
 use crate::agent::contract::dto::Part;
@@ -62,7 +62,7 @@ pub(super) fn header(
     view: &Layout,
     shell: &ActivityShell,
     part: &Part,
-    key: &str,
+    title: StepTitle<'_>,
     openness: f32,
     a: &AgentTheme,
 ) -> AnyElement {
@@ -77,18 +77,17 @@ pub(super) fn header(
                 let mut colors = *a;
                 if let Some(ink) = view.find(slot).and_then(|v| v.style.ink) {
                     colors.tool_step = crate::theme::template_color(ink);
-                    colors.tool_active = colors.tool_step;
                 }
-                step_icon(format!("step-{key}"), shell.icon, &colors)
+                step_icon(shell.icon, &colors)
             }
-            Title => label(shell.title.clone()),
+            Title => title.mount(div().min_w_0().truncate()).into_any_element(),
             Summary => {
                 if let Some(text) = shell.summary.as_ref().filter(|s| !s.is_empty()) {
                     label(text.clone())
                 } else if let Some(subject) = &shell.subject {
                     subject_element(subject, a)
                 } else if !view.has(&Kind::ActivityPart(Title)) {
-                    label(shell.title.clone())
+                    title.mount(div().min_w_0().truncate()).into_any_element()
                 } else {
                     return None;
                 }

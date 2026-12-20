@@ -5,7 +5,7 @@
 //! transitions
 //! (`running | needs_approval | needs_answer | finished | failed | closed`) for
 //! sessions whose `workspace_root` lies inside an active, writable,
-//! `folder.agent`-enabled shared folder (never `$HOME`, never unshared).
+//! `folder.agent`-enabled shared folder (including verified personal Home).
 //!
 //! Also sends a full `complete: true` snapshot on startup, sharing-scope
 //! changes, Cloud sign-in/account refresh, and after any transient upload
@@ -40,8 +40,10 @@ type SharedAccount = Arc<Mutex<Option<(Arc<Broker>, Binding)>>>;
 pub trait StatusSource: Send + Sync + 'static {
     /// Each status as it is observed.
     fn subscribe(&self) -> mpsc::UnboundedReceiver<SessionStatusObservation>;
-    /// Every session's current status.
-    fn snapshot(&self) -> futures_util::future::BoxFuture<'static, Vec<SessionStatusObservation>>;
+    /// None means the Host was unavailable. Only Some can replace a full inventory.
+    fn snapshot(
+        &self,
+    ) -> futures_util::future::BoxFuture<'static, Option<Vec<SessionStatusObservation>>>;
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -140,14 +142,27 @@ pub fn local_remote_sessions(cx: &mut App) -> Entity<LocalRemoteSessions> {
 
 struct BrokerStatusTransport {
     account: SharedAccount,
+    scope: SharedAgentScope,
     cancel: Cancellation,
+}
+
+impl BrokerStatusTransport {
+    fn publisher(&self, device: &str) -> Result<(Arc<Broker>, Binding), String> {
+        self.account
+            .lock()
+            .unwrap()
+            .clone()
+            .filter(|(_, binding)| {
+                self.scope
+                    .matches_publisher(device, binding.environment.api(), &binding.user)
+            })
+            .ok_or_else(|| "signed_out".into())
+    }
 }
 
 impl StatusTransport for BrokerStatusTransport {
     fn send_status(&self, device_id: &str, payload: &SessionStatusPayload) -> Result<(), String> {
-        let Some((broker, binding)) = self.account.lock().unwrap().clone() else {
-            return Err("signed_out".into());
-        };
+        let (broker, binding) = self.publisher(device_id)?;
         report_session_status(&broker, &binding, device_id, payload, &self.cancel)
             .map(|_| ())
             .map_err(|e| format!("{e:?}"))
@@ -159,9 +174,7 @@ impl StatusTransport for BrokerStatusTransport {
         complete: bool,
         sessions: &[SessionStatusPayload],
     ) -> Result<(), String> {
-        let Some((broker, binding)) = self.account.lock().unwrap().clone() else {
-            return Err("signed_out".into());
-        };
+        let (broker, binding) = self.publisher(device_id)?;
         report_session_snapshot(
             &broker,
             &binding,
@@ -247,12 +260,16 @@ pub fn start_status_reporter(cx: &mut App, source: Arc<dyn StatusSource>, scope:
     runtime().spawn(async move {
         let transport = Arc::new(BrokerStatusTransport {
             account: worker_account.clone(),
+            scope: worker_scope.clone(),
             cancel: worker_cancel.clone(),
         });
         let core = Arc::new(Mutex::new(StatusReporterCore::with_generation(1)));
         let elected = || {
             let mut guard = publisher.lock().unwrap();
-            if worker_account.lock().unwrap().is_none() || worker_scope.device_id().is_none() {
+            if !worker_scope
+                .device_id()
+                .is_some_and(|device| transport.publisher(&device).is_ok())
+            {
                 *guard = None;
                 return false;
             }
@@ -287,7 +304,10 @@ pub fn start_status_reporter(cx: &mut App, source: Arc<dyn StatusSource>, scope:
                     if transport.account.lock().unwrap().is_none() {
                         return;
                     }
-                    let raw = handle.snapshot().await;
+                    let Some(raw) = handle.snapshot().await else {
+                        core.lock().unwrap().mark_needs_snapshot();
+                        return;
+                    };
                     let mut remote_changed = false;
                     for obs in &raw {
                         if obs.owner_window_id == HOST_VIRTUAL_WINDOW_ID {

@@ -67,6 +67,27 @@ fn an_agent_and_a_terminal_read_their_own_states() {
 }
 
 #[test]
+fn a_consumed_remote_hint_cannot_restart_the_spinner_but_new_work_can() {
+    use crate::workspace::hosts::status_client::RemoteSessionState::*;
+    let done = Some((7, 42));
+    for state in [Running, NeedsApproval, NeedsAnswer] {
+        let hint = |version| RemoteObservation { version, state }.after(done);
+        assert_eq!(hint((6, 400)), None);
+        assert_eq!(hint((7, 42)), None);
+        assert_eq!(hint((7, 43)), Some(state));
+        assert_eq!(hint((8, 1)), Some(state));
+    }
+    assert_eq!(
+        RemoteObservation {
+            version: (7, 42),
+            state: Failed
+        }
+        .after(done),
+        Some(Failed)
+    );
+}
+
+#[test]
 fn marks_put_the_most_pressing_first() {
     let working = Some(State::Agent(AgentState::Working));
     assert_eq!(

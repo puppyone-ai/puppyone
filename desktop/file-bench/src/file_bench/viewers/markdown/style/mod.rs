@@ -55,6 +55,62 @@ pub struct MarkdownTheme {
 }
 
 impl MarkdownTheme {
+    /// Apply right-drawer reading proportions (live or source) before any
+    /// optional `Region::FileMarkdown` template slot overrides.
+    pub(super) fn apply_drawer_reading(
+        &mut self,
+        reading: po_theme::visuals::DrawerReading,
+        live: bool,
+    ) {
+        use crate::file_bench::engines::view::style::{Edges, LineHeight, READING_WEIGHT};
+        let d = reading.at(self.scale.index());
+        self.surface.gutter = d.edge;
+        self.surface.scrollbar_gutter = 0.;
+        self.surface.bottom_inset = Some(d.bottom);
+        if live {
+            self.surface.top_inset = Some(d.top);
+            self.body.text.size = d.body;
+            self.body.text.line_height = LineHeight::Px(d.body_line_height);
+            for (level, size) in self.heading.levels.iter_mut().zip(d.headings) {
+                level.size = size;
+                level.gap_before = d.heading_gap_before;
+                level.gap_after = d.heading_gap_after;
+            }
+            self.quote.padding = d.quote_padding;
+            self.code_block.size = d.code;
+            self.code_block.weight = READING_WEIGHT;
+            self.code_block.line_height = d.code_line_height;
+            self.code_block.padding = Edges::new(
+                d.code_padding_y,
+                d.code_padding_x,
+                d.code_padding_y,
+                d.code_padding_x,
+            );
+            self.code_block.gap_before = d.code_gap_before;
+            self.code_block.gap_after = d.code_gap_after;
+            self.table.size = d.table;
+            self.table.header_weight = d.table_header_weight;
+            self.table.row_min_height = d.table_row;
+            self.table.editable.row_min_height = d.table_row;
+            self.table.cell_padding = Edges::new(
+                d.table_cell_y,
+                d.table_cell_x,
+                d.table_cell_y,
+                d.table_cell_x,
+            );
+            self.table.editable.cell_padding = self.table.cell_padding;
+            self.table.wrap_bottom = d.table_wrap_bottom;
+        } else {
+            self.surface.top_inset = Some(d.code_top);
+            self.body.text.mono = true;
+            self.body.text.size = d.code;
+            self.body.text.line_height = LineHeight::Px(d.code_line_height);
+            self.code_block.size = d.code;
+            self.code_block.weight = READING_WEIGHT;
+            self.code_block.line_height = d.code_line_height;
+        }
+    }
+
     /// Resolve the app's theme and accessibility scale first. Only the live
     /// document uses the optional overrides, never its source companion.
     pub(super) fn apply_reading_style(&mut self, style: crate::file_bench::registry::ReadingStyle) {
@@ -74,13 +130,25 @@ impl MarkdownTheme {
         }
         if let Some(gutter) = style.gutter {
             self.surface.gutter = f32::from(gutter);
+            self.surface.top_inset = None;
+            self.surface.bottom_inset = None;
         }
         if let Some(color) = style.text {
             self.body.text.color = color;
             self.surface.caret = color;
         }
         if let Some(size) = style.size {
-            self.body.text.size = f32::from(size) * scale;
+            let next = f32::from(size) * scale;
+            if let Some(drawer) = style.drawer {
+                let base = drawer.at(self.scale.index()).body;
+                if base > 0. && (next - base).abs() > f32::EPSILON {
+                    let ratio = next / base;
+                    for level in &mut self.heading.levels {
+                        level.size = (level.size * ratio).max(next);
+                    }
+                }
+            }
+            self.body.text.size = next;
         }
         if let Some(line) = style.line_height {
             let line = (f32::from(line) * scale).max(self.body.text.size + 2.);

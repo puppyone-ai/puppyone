@@ -18,6 +18,7 @@ mod views;
 
 use self::reflow::GridReflow;
 pub(super) use self::state::{collapse_breadcrumbs, path_breadcrumbs, selector_path};
+use crate::theme::visuals;
 use crate::workspace::files_browser::{self as state, BrowserNav, DirectoryCache, SearchCache};
 use crate::{
     app::{
@@ -53,19 +54,20 @@ pub(super) fn root_crumb_mark(
     ink: Rgba,
     hover_ink: Rgba,
 ) -> AnyElement {
+    let drawer_metrics = visuals::drawer();
     div()
         .id(SharedString::from(format!("{group}-mark")))
         .debug_selector(move || format!("{group}-mark"))
         .flex()
         .items_center()
         .justify_center()
-        .h(px(18.))
+        .h(px(drawer_metrics.controls.label))
         .aria_label(name.clone())
         .tooltip(crate::ui::components::tooltip(name))
         .child(
             crate::ui::components::Icon::product(crate::ui::components::ProductIcon::Home)
-                .with_size(px(14.))
-                .stroke(1.5)
+                .with_size(px(drawer_metrics.controls.small_icon))
+                .stroke(drawer_metrics.lines.icon)
                 .color(ink)
                 .group_hover_color(group, hover_ink),
         )
@@ -671,7 +673,7 @@ impl Render for FilesBrowser {
             .size_full()
             .min_h_0()
             .when(!self.skin.has_background(Region::Drawer), |d| {
-                d.bg(t.canvas)
+                d.bg(t.sidebar)
             })
             .when(
                 !self.search_open

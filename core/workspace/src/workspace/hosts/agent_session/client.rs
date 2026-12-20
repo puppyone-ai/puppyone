@@ -384,6 +384,47 @@ impl RemoteAgentSessionClient {
         self.list_sessions_with_options(limit, false).await
     }
 
+    /// Read one consistent directory across bounded frames. Never prune
+    /// cached rows from a legacy Host's possibly truncated first page.
+    pub async fn chat_directory(&self) -> Result<(Vec<SessionSummary>, bool), SessionPortError> {
+        const PAGE: usize = 100;
+        let mut rows = Vec::new();
+        let mut snapshot = String::new();
+        loop {
+            let reply = self
+                .request(AgentSessionRequest::ListSessions {
+                    directory: Some((rows.len(), snapshot.clone())),
+                    limit: PAGE,
+                    include_archived: false,
+                })
+                .await?;
+            let AgentSessionResponse::Sessions {
+                sessions,
+                directory,
+            } = reply
+            else {
+                return Err(SessionPortError::unavailable("Unexpected directory reply."));
+            };
+            let Some((next, version)) = directory else {
+                if !rows.is_empty() {
+                    return Err(SessionPortError::unavailable("Host directory changed."));
+                }
+                let complete = sessions.len() < PAGE;
+                return Ok((sessions, complete));
+            };
+            if (!rows.is_empty() && snapshot != version)
+                || (next != 0 && (sessions.is_empty() || next != rows.len() + sessions.len()))
+            {
+                return Err(SessionPortError::unavailable("Host directory changed."));
+            }
+            rows.extend(sessions);
+            if next == 0 {
+                return Ok((rows, true));
+            }
+            snapshot = version;
+        }
+    }
+
     pub async fn list_sessions_with_options(
         &self,
         limit: usize,
@@ -391,22 +432,41 @@ impl RemoteAgentSessionClient {
     ) -> Result<Vec<SessionSummary>, SessionPortError> {
         match self
             .request(AgentSessionRequest::ListSessions {
+                directory: None,
                 limit,
                 include_archived,
             })
             .await?
         {
-            AgentSessionResponse::Sessions { sessions } => Ok(sessions),
+            AgentSessionResponse::Sessions { sessions, .. } => Ok(sessions),
             _ => Err(SessionPortError::unavailable("Unexpected sessions reply.")),
         }
     }
 
     pub async fn get_runs(&self, session_id: String) -> Result<Vec<DurableRun>, SessionPortError> {
+        self.session_runs(session_id).await.map(|(_, runs)| runs)
+    }
+
+    pub async fn session_runs(
+        &self,
+        session_id: String,
+    ) -> Result<(Option<SessionSummary>, Vec<DurableRun>), SessionPortError> {
         match self
-            .request(AgentSessionRequest::GetRuns { session_id })
+            .request(AgentSessionRequest::GetRuns {
+                session_id: session_id.clone(),
+            })
             .await?
         {
-            AgentSessionResponse::Runs { runs } => Ok(runs),
+            AgentSessionResponse::Runs { session, runs } => {
+                if session.as_ref().is_some_and(|s| s.id != session_id)
+                    || runs.iter().any(|r| r.session_id != session_id)
+                {
+                    return Err(SessionPortError::conflict(
+                        "Unexpected chat in history reply.",
+                    ));
+                }
+                Ok((session, runs))
+            }
             _ => Err(SessionPortError::unavailable("Unexpected runs reply.")),
         }
     }

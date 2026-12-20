@@ -16,6 +16,14 @@ impl AgentSidebar {
                 } else {
                     prefs.left_sidebar_grid_two_line
                 });
+        if self.overview {
+            return layout::ListMode {
+                source: Source::MachineSections,
+                rail,
+                two_line: false,
+                group_heading: None,
+            };
+        }
         layout::ListMode {
             source: view.source,
             rail,

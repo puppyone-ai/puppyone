@@ -106,35 +106,36 @@ fn usage_reads_the_allowance_and_refuses_impossible_storage() {
     }
 }
 #[test]
-fn an_add_on_change_is_held_to_its_space_pack_and_outcome() {
+fn retired_add_ons_only_accept_cancellation_in_the_right_space() {
     let change = |outcome: &str, url: Value| {
-        json!({"org_id": "o", "add_on_id": "storage_10gb", "current_quantity": 0,
-                "target_quantity": 1, "monthly_amount_cents": 500, "currency": "USD",
+        json!({"org_id": "o", "add_on_id": "storage_10gb", "current_quantity": 1,
+                "target_quantity": 0, "monthly_amount_cents": 0, "currency": "USD",
                 "outcome": outcome, "checkout_url": url, "effective": "now"})
     };
     let key = || "k".to_owned();
-    let read = client(change("checkout", json!("https://checkout.stripe.com/c/1")))
-        .change_add_on("o", "storage_10gb", 1, key())
-        .unwrap();
-    assert_eq!(read.target_quantity, 1);
+    assert!(
+        client(change("checkout", json!("https://checkout.stripe.com/c/1")))
+            .change_add_on("o", "storage_10gb", 1, key())
+            .is_err()
+    );
     assert!(
         client(change("pending_provider_confirmation", Value::Null))
-            .change_add_on("o", "storage_10gb", 1, key())
+            .change_add_on("o", "storage_10gb", 0, key())
             .is_ok()
     );
     assert!(
         client(change("checkout", Value::Null))
-            .change_add_on("o", "storage_10gb", 1, key())
+            .change_add_on("o", "storage_10gb", 0, key())
             .is_err()
     );
     assert!(
         client(change("unchanged", Value::Null))
-            .change_add_on("other", "storage_10gb", 1, key())
+            .change_add_on("other", "storage_10gb", 0, key())
             .is_err()
     );
     assert!(
         client(change("refunded", Value::Null))
-            .change_add_on("o", "storage_10gb", 1, key())
+            .change_add_on("o", "storage_10gb", 0, key())
             .is_err()
     );
 }
@@ -194,7 +195,14 @@ impl Transport for Recorded {
                 "expires_at": "2026-10-30T12:00:00Z"});
         let operation = json!({"id": "op", "org_id": "o", "kind": "checkout",
                 "state": "pending", "terminal": false});
-        let reply = if request.path.ends_with("/checkout") {
+        let reply = if request.path.ends_with("/subscription/cancel") {
+            let cancel = request
+                .body
+                .as_ref()
+                .and_then(|b| b["cancel_at_period_end"].as_bool())
+                .unwrap_or(true);
+            json!({"ok": true, "cancel_at_period_end": cancel})
+        } else if request.path.ends_with("/checkout") {
             json!({"checkout_url": "https://checkout.example/session", "quote": quote,
                     "operation": operation})
         } else if request.path.ends_with("/change") {
@@ -243,6 +251,10 @@ fn billing_calls_use_the_organizations_routes_with_their_intent_keys() {
             "desktop:seat-change:k4".into(),
         )
         .unwrap();
+    client.stop_renewal("o", "desktop:stop:k5".into()).unwrap();
+    client
+        .resume_renewal("o", "desktop:resume:k6".into())
+        .unwrap();
     let sent = transport.0.lock().unwrap();
     let calls: Vec<_> = sent
         .iter()
@@ -285,10 +297,22 @@ fn billing_calls_use_the_organizations_routes_with_their_intent_keys() {
                 Some("desktop:seat-change:k4"),
                 Some(json!({"quote_id": "q", "operation_id": "operation-1"}))
             ),
+            (
+                "POST",
+                "/billing/organizations/o/subscription/cancel",
+                Some("desktop:stop:k5"),
+                Some(json!({"cancel_at_period_end": true}))
+            ),
+            (
+                "POST",
+                "/billing/organizations/o/subscription/cancel",
+                Some("desktop:resume:k6"),
+                Some(json!({"cancel_at_period_end": false}))
+            ),
         ]
     );
     assert!(client.quote_plan("o/1", "team", 3, "k".into()).is_err());
-    assert_eq!(sent.len(), 4, "an unsafe organization id is never sent");
+    assert_eq!(sent.len(), 6, "an unsafe organization id is never sent");
 }
 
 #[test]
@@ -318,6 +342,26 @@ fn a_quote_and_its_operation_must_answer_the_request() {
     assert!(same_quote(&quote(), &requested, "o"));
     assert!(!same_quote(&other, &requested, "o"));
     assert!(!same_quote(&quote(), &requested, "another"));
+    for changed in [
+        Quote {
+            currency: "EUR".into(),
+            ..quote()
+        },
+        Quote {
+            target_amount_cents: 7900,
+            ..quote()
+        },
+        Quote {
+            delta_amount_cents: 100,
+            ..quote()
+        },
+        Quote {
+            effective: Some("next_period".into()),
+            ..quote()
+        },
+    ] {
+        assert!(!same_quote(&changed, &requested, "o"));
+    }
     assert!(operation_matches(&operation(), &requested, "o", None));
     assert!(operation_matches(&operation(), &requested, "o", Some("op")));
     assert!(!operation_matches(&operation(), &requested, "o", Some("x")));

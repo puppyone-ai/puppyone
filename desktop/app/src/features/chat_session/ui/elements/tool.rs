@@ -12,24 +12,8 @@ use crate::theme::visuals;
 use crate::ui::components::Icon;
 use gpui_kit::base::h_flex;
 
-/// `AgentToolGlyph`: one calm 14px Lucide icon per tool type, uniformly gray;
-/// switches to a spinning ring (`loader-circle`) while the step is actively
-/// running.
-pub fn tool_glyph(
-    id: impl Into<SharedString>,
-    kind: AgentToolGlyphKind,
-    active: bool,
-    color: Rgba,
-) -> AnyElement {
-    let id: SharedString = id.into();
-    if active {
-        return Icon::new("loader-circle")
-            .with_size(px(visuals::tools().icon))
-            .stroke(1.85)
-            .color(color)
-            .spinning(ElementId::Name(format!("{id}-spin").into()))
-            .into_any_element();
-    }
+/// Tool identity stays visible during execution. Only the verb carries motion.
+fn tool_glyph(kind: AgentToolGlyphKind, color: Rgba) -> AnyElement {
     let name = match kind {
         AgentToolGlyphKind::List => "folder",
         AgentToolGlyphKind::Read => "file-text",
@@ -66,14 +50,10 @@ pub fn command_group_icon(a: &AgentTheme) -> AnyElement {
         .into_any_element()
 }
 
-/// The icon slot of a step line: every tool icon shares one calm gray tone
-/// (never red or mixed with chevrons); active steps spin.
-pub fn step_icon(id: impl Into<SharedString>, icon: StepIcon, a: &AgentTheme) -> AnyElement {
+/// Reuse the same glyph and ink across every phase of a tool call.
+pub fn step_icon(icon: StepIcon, a: &AgentTheme) -> AnyElement {
     match icon {
-        StepIcon::Glyph { kind, active } => {
-            let color = if active { a.tool_active } else { a.tool_step };
-            tool_glyph(id, kind, active, color)
-        }
+        StepIcon::Glyph { kind, .. } => tool_glyph(kind, a.tool_step),
         StepIcon::Brain => Icon::new("brain")
             .with_size(px(visuals::tools().icon))
             .stroke(visuals::tools().icon_stroke)
@@ -88,10 +68,10 @@ pub fn step_icon(id: impl Into<SharedString>, icon: StepIcon, a: &AgentTheme) ->
 }
 
 /// Parameters for one quiet tool step row (`step_line`).
-pub struct StepLine {
+pub struct StepLine<'a> {
     pub id: SharedString,
     pub icon: AnyElement,
-    pub title: String,
+    pub title: StepTitle<'a>,
     pub subject: Option<AnyElement>,
     pub metadata: Option<AnyElement>,
     pub expandable: bool,
@@ -103,7 +83,7 @@ pub struct StepLine {
 
 /// One quiet step line: 14px icon column, verb, truncating object, subtle
 /// right-side metadata, and a far-right hover/expanded chevron slot.
-pub fn step_line(props: StepLine, a: &AgentTheme) -> Stateful<Div> {
+pub fn step_line(props: StepLine<'_>, a: &AgentTheme) -> Stateful<Div> {
     let a = *a;
     let group = SharedString::from(format!("{}-group", props.id));
     let verb_color = if props.active {
@@ -111,12 +91,13 @@ pub fn step_line(props: StepLine, a: &AgentTheme) -> Stateful<Div> {
     } else {
         a.tool_step
     };
-    let name = div()
-        .flex_none()
-        .whitespace_nowrap()
-        .text_color(verb_color)
-        .group_hover(group.clone(), move |s| s.text_color(a.text))
-        .child(props.title);
+    let name = props.title.mount(
+        div()
+            .flex_none()
+            .whitespace_nowrap()
+            .text_color(verb_color)
+            .group_hover(group.clone(), move |s| s.text_color(a.text)),
+    );
     let chevron_visible = props.expanded || props.disclosure.animating;
     let chevron_slot = div()
         .w(px(visuals::tools().icon))

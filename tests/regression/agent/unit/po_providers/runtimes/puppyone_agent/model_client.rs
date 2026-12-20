@@ -1,6 +1,59 @@
 use super::*;
 use core::prelude::v1::test;
 
+/// Cloud's opt-in managed AI contract consumes exactly what this client serializes.
+#[test]
+fn managed_cloud_wire_contract() {
+    let tools = json!([{"type":"function","function":{"name":"read","description":"Read a fixture",
+        "parameters":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}}}]);
+    let mut cases = vec![];
+    for field in [
+        "plain",
+        "reasoning",
+        "reasoning_content",
+        "reasoning_details",
+    ] {
+        for tool in [false, true] {
+            let mut messages = vec![json!({"role":"user","content":"Read the fixture."})];
+            let mut delta = if tool {
+                json!({"tool_calls":[{"id":"call-read","index":0,"type":"function",
+                    "function":{"name":"read","arguments":"{\"path\":\"fixture.txt\"}"}}]})
+            } else {
+                json!({"content":"Ready."})
+            };
+            if field == "reasoning_details" {
+                delta[field] = json!([{"type":"reasoning.text","text":"Fixture.","index":0,"format":"unknown"}]);
+            } else if field != "plain" {
+                delta[field] = json!("Fixture.");
+            }
+            let chunk = json!({"choices":[{"delta":delta}]});
+            let stream = format!("data: {chunk}\n\ndata: [DONE]\n\n");
+            let mut parser = Parser::default();
+            assert!(parser.feed(stream.as_bytes(), &mut |_, _| {}).unwrap());
+            let reply = parser.finish().unwrap().message();
+            for round in 1..=2 {
+                let body = completion_body("test/model", &messages, tools.clone());
+                cases.push(json!({"field":field,"tool":tool,"round":round,"body":body}));
+                if round == 1 {
+                    messages.push(reply.clone());
+                    messages.push(if tool {
+                        json!({"role":"tool","tool_call_id":"call-read","content":"OK"})
+                    } else {
+                        json!({"role":"user","content":"Continue."})
+                    });
+                }
+            }
+        }
+    }
+    assert_eq!(cases.len(), 16);
+    if let Ok(encoded) = std::env::var("PUPPYONE_TEST_AI_REFUSAL") {
+        let value = serde_json::from_str(&encoded).unwrap();
+        let error = crate::cloud::auth::completion_refusal(422, &value, None);
+        assert!(managed_refusal(error).contains("request is not valid"));
+        println!("PUPPYONE_WIRE={}", json!(cases));
+    }
+}
+
 #[test]
 fn the_stream_parser_assembles_text_and_tool_calls_across_chunks() {
     let mut parser = Parser::default();

@@ -3,7 +3,8 @@
 //! live screen over the main area (`.shell`) as it grows in or fades out,
 //! and the main area's `Take control` / `Release control`, for
 //! [`super::super::CloudScreen`].
-use super::motion::{Place, STAGE_RADIUS, bezel_rect, modal_bezel_rect};
+use super::motion::{Place, bezel_rect, modal_bezel_rect};
+use crate::geometry::Rect;
 use crate::theme::visuals;
 use crate::{
     features::{
@@ -138,15 +139,12 @@ impl CloudScreen {
         let on_stage = shown.place == Place::Stage && !shown.moving;
         let (rect, radius) = (pose.rect, pose.radius);
         self.live_display_rect.set(Some(rect));
-        let inline = self.drawer_skin.is_some() && !self.expanded;
-        let custom = inline
-            && self
-                .drawer_skin
-                .as_ref()
-                .and_then(|skin| skin.custom(po_ui_templates::surface::Region::Screen))
-                .is_some();
+        let inline = self.inline() && !self.expanded;
+        let custom = inline && self.template_controls();
         let bezel = if self.expanded || custom {
             modal_bezel_rect(rect)
+        } else if inline {
+            pose.drawer_bezel(stage)
         } else {
             bezel_rect(stage, rect)
         };
@@ -162,11 +160,11 @@ impl CloudScreen {
         let local_starting = matches!(local_screen, Some(computer_mode::Screen::Starting));
         let failed =
             !stream_off && !machine_asleep && !local_starting && self.phase == StreamPhase::Failed;
-        let has_live_picture =
-            !stream_off && !machine_asleep && !local_starting && !failed && self.surface.is_some();
-
+        // A reconnect may paint the last authorized frame, but it never makes
+        // the screen interactive. Only a new decoded frame can do that.
+        let picture = self.display_surface(cx);
         let off_glass =
-            stream_off || machine_asleep || (self.display_sleeping && !has_live_picture);
+            stream_off || machine_asleep || (self.display_sleeping && picture.is_none());
         let mut live_viewport = div()
             .id("cloud-screen-live")
             .debug_selector(|| "cloud-screen-live".into())
@@ -182,47 +180,52 @@ impl CloudScreen {
                 theme::screen_surface()
             });
 
-        if has_live_picture
-            && let Some(surface) = self.surface.as_ref()
+        if !stream_off
+            && !machine_asleep
+            && !local_starting
+            && !failed
+            && let Some(surface) = picture
             && let (fw, fh) = surface.dims()
             && let Some(shot) = pose.picture(fw, fh)
         {
-            live_viewport =
-                live_viewport
-                    .child(surface.paint(rect, shot, radius).absolute().inset_0())
-                    .when(shutter_alpha > 0.005, |d| {
-                        d.child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .bg(theme::alpha(rgba(visuals::screen().flash), shutter_alpha)),
-                        )
-                    })
-                    .when(veil_alpha > 0.005, |d| {
-                        d.child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .bg(theme::alpha(rgba(visuals::screen().curtain), veil_alpha)),
-                        )
-                    })
-                    .when(scanline_alpha > 0.005, |d| {
-                        d.child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(div().w_full().h(px(2.)).bg(theme::alpha(
+            live_viewport = live_viewport
+                .child(surface.paint(rect, shot, radius).absolute().inset_0())
+                .when(shutter_alpha > 0.005, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .bg(theme::alpha(rgba(visuals::screen().flash), shutter_alpha)),
+                    )
+                })
+                .when(veil_alpha > 0.005, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .bg(theme::alpha(rgba(visuals::screen().curtain), veil_alpha)),
+                    )
+                })
+                .when(scanline_alpha > 0.005, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                div().w_full().h(px(2.)).bg(theme::alpha(
                                     rgba(visuals::screen().flash),
                                     scanline_alpha,
-                                ))),
-                        )
-                    })
-                    .when(on_stage && !self.display_sleeping, |d| {
-                        d.children(self.stage_controls(entity))
-                    });
+                                )),
+                            ),
+                    )
+                })
+                .when(
+                    (on_stage || self.phase == StreamPhase::Connecting) && !self.display_sleeping,
+                    |d| d.children(self.stage_controls(entity, rect, shot)),
+                );
         } else if stream_off {
             let enable = entity.clone();
             let saving = self.saving;
@@ -278,9 +281,22 @@ impl CloudScreen {
             ));
         } else if failed {
             let retry = entity.clone();
+            let billing = matches!(
+                self.failure,
+                Some(
+                    crate::workspace::screen::ScreenFailure::PlanRequired
+                        | crate::workspace::screen::ScreenFailure::HoursExhausted
+                )
+            ) && crate::features::flags::payments_enabled(&self.preferences, cx);
             live_viewport = live_viewport.child(monitor_notice(
                 "cloud-screen-failed-surface",
                 tr(match self.failure {
+                    Some(crate::workspace::screen::ScreenFailure::PlanRequired) => {
+                        "hosts.screen.planRequired"
+                    }
+                    Some(crate::workspace::screen::ScreenFailure::HoursExhausted) => {
+                        "cloud.message.workspace-hours-exhausted"
+                    }
                     Some(crate::workspace::screen::ScreenFailure::Disabled) => {
                         "hosts.screen.disabled"
                     }
@@ -288,6 +304,25 @@ impl CloudScreen {
                         "hosts.screen.noDesktop"
                     }
                     Some(crate::workspace::screen::ScreenFailure::Busy) => "hosts.screen.busy",
+                    Some(crate::workspace::screen::ScreenFailure::Caller(error)) => {
+                        use crate::workspace::hosts::{
+                            device::Availability, remote::caller_failure,
+                        };
+                        Availability::of(&caller_failure(error))
+                            .access_key()
+                            .unwrap_or("hosts.access.registration")
+                    }
+                    Some(crate::workspace::screen::ScreenFailure::Signaling(error)) => {
+                        use crate::workspace::hosts::{device::Availability, remote::auth_failure};
+                        let failure = auth_failure(&error);
+                        Availability::of(&failure)
+                            .access_key()
+                            .unwrap_or(match failure.status {
+                                401 => "hosts.access.session",
+                                403 => "hosts.screen.denied",
+                                _ => "hosts.access.network",
+                            })
+                    }
                     Some(crate::workspace::screen::ScreenFailure::Offline) => {
                         "hosts.screen.offline"
                     }
@@ -296,9 +331,21 @@ impl CloudScreen {
                 .into(),
                 Some((
                     "cloud-screen-retry",
-                    tr("cloud.sandbox.screen.retry"),
+                    tr(if billing {
+                        "native.billing.reviewPlanAction"
+                    } else {
+                        "cloud.sandbox.screen.retry"
+                    }),
                     false,
-                    Box::new(move |cx| retry.update(cx, |s, cx| s.retry(cx))),
+                    Box::new(move |cx| {
+                        retry.update(cx, |s, cx| {
+                            if billing {
+                                cx.emit(crate::features::cloud::CloudScreenEvent::Billing)
+                            } else {
+                                s.retry(cx)
+                            }
+                        })
+                    }),
                 )),
             ));
         } else if self.display_sleeping {
@@ -344,9 +391,8 @@ impl CloudScreen {
             ));
         }
 
-        // Flush pure-black padding band directly from the sidebar edges around the
-        // remote screen (no floating rounded border, no shadow, 0px content loss),
-        // or a centered elevated dark bezel when opened in the fullscreen lightbox modal.
+        // ADE's rounded bezel sits inside the padded viewport. Keep the actual
+        // desktop square-cornered so the frame never clips remote pixels.
         let mut screen = div()
             .id("cloud-screen-bezel")
             .debug_selector(|| "cloud-screen-bezel".into())
@@ -357,6 +403,9 @@ impl CloudScreen {
             .h(px(bezel.h))
             .opacity(pose.opacity)
             .bg(theme::screen_bezel_surface())
+            .when(inline && !custom, |d| {
+                d.rounded(px(visuals::corners().dialog))
+            })
             .when(self.expanded, |d| {
                 let down_l = entity.clone();
                 let down_r = entity.clone();
@@ -482,10 +531,9 @@ impl CloudScreen {
         }
     }
 
-    /// Over the open screen: `Take control` on hover while view-only, or
-    /// Connecting while the stream comes back. Active control stays unobstructed
-    /// (`Release control` lives in the bottom toolbar).
-    fn stage_controls(&self, entity: &Entity<Self>) -> Option<AnyElement> {
+    /// The picture itself is the control target, not the surrounding bezel or
+    /// any letterboxing. Release stays in the toolbar and on Escape.
+    fn stage_controls(&self, entity: &Entity<Self>, rect: Rect, shot: Rect) -> Option<AnyElement> {
         let ty = theme::ty().ui;
         if self.phase != StreamPhase::Connected {
             return Some(
@@ -497,6 +545,7 @@ impl CloudScreen {
                     .justify_center()
                     .child(
                         pill()
+                            .debug_selector(|| "cloud-screen-reconnecting".into())
                             .h(px(30.))
                             .px(px(visuals::spacing().section))
                             .text_size(px(ty.meta))
@@ -506,40 +555,60 @@ impl CloudScreen {
             );
         }
 
-        if self.interactive {
+        if self.interactive || !self.can_control() {
             return None;
         }
+        // Keep viewing and control on the very same unmodified video surface.
+        // The transparent hit target consumes the first click locally.
+        let picture = div()
+            .absolute()
+            .left(px(shot.x - rect.x))
+            .top(px(shot.y - rect.y))
+            .w(px(shot.w))
+            .h(px(shot.h))
+            .overflow_hidden();
 
         let take = entity.clone();
+        let generation = self.generation;
+        let hint = tr("cloud.sandbox.screen.controlHint");
+        let target = div()
+            .id("cloud-screen-take-control")
+            .debug_selector(|| "cloud-screen-take-control".into())
+            .role(Role::Button)
+            .aria_label(hint)
+            .test_support()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor(theme::clickable_cursor())
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(move |event, window, cx| {
+                cx.stop_propagation();
+                if matches!(event, ClickEvent::Mouse(e) if e.down.button != MouseButton::Left) {
+                    return;
+                }
+                take.update(cx, |s, cx| {
+                    if s.generation == generation {
+                        s.take_control(window, cx);
+                    }
+                });
+            })
+            .child(
+                pill()
+                    .debug_selector(|| "cloud-screen-control-hint".into())
+                    .min_w_0()
+                    .px(px(visuals::spacing().section))
+                    .py(px(visuals::spacing().inline))
+                    .text_size(px(ty.meta))
+                    .opacity(0.)
+                    .group_hover("cloud-screen-live", |d| d.opacity(1.))
+                    .child(div().truncate().child(hint)),
+            );
         Some(
-            div()
-                .absolute()
-                .inset_0()
-                .rounded(px(STAGE_RADIUS))
-                .flex()
-                .items_center()
-                .justify_center()
-                .group_hover("cloud-screen-live", |s| s.bg(theme::screen_veil()))
-                .child(
-                    pill()
-                        .id("cloud-screen-take-control")
-                        .debug_selector(|| "cloud-screen-take-control".into())
-                        .h(px(36.))
-                        .px(px(visuals::spacing().panel))
-                        .gap(px(visuals::spacing().control))
-                        .text_size(px(ty.control))
-                        .opacity(0.)
-                        .group_hover("cloud-screen-live", |s| s.opacity(1.))
-                        .hover(|s| s.bg(theme::screen_overlay_hover()))
-                        .cursor(theme::clickable_cursor())
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(move |_, window, cx| {
-                            cx.stop_propagation();
-                            take.update(cx, |s, cx| s.take_control(window, cx));
-                        })
-                        .child(Icon::new("mouse-pointer-2").with_size(px(14.)).stroke(2.))
-                        .child(tr("cloud.sandbox.screen.take-control")),
-                )
+            picture
+                .child(target)
                 .when(self.is_local(), |d| {
                     let sleep = entity.clone();
                     d.child(

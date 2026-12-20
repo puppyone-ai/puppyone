@@ -40,13 +40,18 @@ import java.util.Locale
 
 class ModelsTest {
     @Test
-    fun agentLookupMapsKnownKeysAndFallsBackToPuppy() {
+    fun agentMarksDoNotReplaceProviderIdentity() {
         assertEquals(Agent.PUPPY, Agent.of("puppy"))
         assertEquals(Agent.CLAUDE, Agent.of("claude"))
         assertEquals(Agent.CODEX, Agent.of("codex"))
         assertEquals(Agent.COPILOT, Agent.of("copilot"))
-        assertEquals(Agent.PUPPY, Agent.of("unknown-agent"))
-        assertEquals(Agent.PUPPY, Agent.of(""))
+        assertEquals("unknown-agent", Agent.of("unknown-agent").key)
+        assertEquals("Antigravity", Agent.of("antigravity").label)
+        assertEquals(R.drawable.agent_antigravity, Agent.mark("antigravity", "new-icon").icon)
+        assertEquals(R.drawable.agent_antigravity, Agent.mark("custom", "antigravity").icon)
+        assertEquals("google-antigravity", Agent.of("google-antigravity").key)
+        assertEquals("", Agent.of("").key)
+        assertEquals("acp-codex-custom", Agent.of("acp-codex-custom").key)
         assertEquals(listOf("Opus 5.5", "Sonnet 5.5", "Haiku 4.5"), Agent.CLAUDE.models)
     }
 
@@ -115,7 +120,8 @@ class ModelsTest {
         assertEquals("ios", nested.folderName)
 
         val root = nested.copy(f = null, a = "cloud_pi")
-        assertEquals(Agent.PUPPY, root.agent)
+        assertEquals(Agent.PUPPY.label, root.agent.label)
+        assertEquals("cloud_pi", root.agent.key)
         assertEquals("Home folder", root.folderName)
     }
 
@@ -160,7 +166,8 @@ class ModelsTest {
         assertEquals("codex", agentKey("CODEX"))
         assertEquals("copilot", agentKey("github-copilot"))
         assertEquals("puppy", agentKey("cloud_pi"))
-        assertEquals("puppy", agentKey("unknown"))
+        assertEquals("unknown", agentKey("unknown"))
+        assertEquals("my-claude-adapter", agentKey("my-claude-adapter"))
 
         assertNotNull(parseTime("2026-12-11T01:02:03Z"))
         assertNull(parseTime("not-a-timestamp"))

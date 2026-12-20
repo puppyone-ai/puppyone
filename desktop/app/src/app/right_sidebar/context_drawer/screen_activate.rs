@@ -17,6 +17,7 @@ impl ContextDrawer {
     /// whose desktop screen has not been activated yet. Clicking "Activate Screen"
     /// installs the desktop profile in place while preserving workspace files.
     pub(super) fn render_screen_activation(&self, cx: &mut Context<Self>) -> AnyElement {
+        let drawer_metrics = visuals::drawer();
         let t = cx.palette();
         let ty = theme::ty();
         let screen = self.context.cloud_screen.read(cx);
@@ -26,12 +27,9 @@ impl ContextDrawer {
         let needs_plan =
             screen.screen_plan_required() || install_error == Some(SandboxError::PlanRequired);
 
-        let badge_bg = if t.dark {
-            theme::alpha(t.text, 0.06)
-        } else {
-            theme::alpha(t.hover, 0.9)
-        };
+        let badge_bg = t.drawer_colors().screen_badge;
 
+        let exhausted = install_error == Some(SandboxError::HoursExhausted);
         let (title, detail) = if activating {
             (
                 tr("puppytwo.inspector.activatingScreen"),
@@ -42,6 +40,8 @@ impl ContextDrawer {
                 tr("puppytwo.inspector.connectingScreenTitle"),
                 tr("puppytwo.inspector.connectingScreenDetail"),
             )
+        } else if exhausted {
+            (tr("native.billing.out"), tr("native.billing.hoursBody"))
         } else if needs_plan {
             (
                 tr("puppytwo.inspector.unlockScreenTitle"),
@@ -57,7 +57,7 @@ impl ContextDrawer {
         use po_ui_templates::surface::{Region, Slot};
         let skin = self.files_browser.read(cx).skin.clone();
         let icon = div()
-            .size(px(48.))
+            .size(px(drawer_metrics.files.screen_badge))
             .rounded(px(visuals::corners().dialog))
             .bg(badge_bg)
             .border_1()
@@ -67,13 +67,13 @@ impl ContextDrawer {
             .justify_center()
             .child(
                 Icon::new("monitor")
-                    .with_size(px(22.))
-                    .stroke(1.5)
+                    .with_size(px(drawer_metrics.files.screen_icon))
+                    .stroke(drawer_metrics.lines.icon)
                     .color(t.muted),
             )
             .into_any_element();
         let heading = div()
-            .max_w(px(280.))
+            .max_w(px(drawer_metrics.widths.message))
             .text_center()
             .text_size(px(ty.right.content))
             .line_height(px(ty.right.control_line_height))
@@ -82,7 +82,7 @@ impl ContextDrawer {
             .child(title)
             .into_any_element();
         let body = div()
-            .max_w(px(300.))
+            .max_w(px(drawer_metrics.widths.screen_detail))
             .text_center()
             .text_size(px(ty.right.meta))
             .line_height(px(ty.right.meta_line_height))
@@ -95,11 +95,11 @@ impl ContextDrawer {
             (Slot::NoticeDetail, body),
         ];
         if has_target {
-            let cta = if needs_plan && !activating {
+            let cta = if (needs_plan || exhausted) && !activating {
                 Button::new("inspector-upgrade-screen")
                     .debug_selector(|| "inspector-upgrade-screen".into())
                     .variant(ButtonVariant::Solid)
-                    .label(tr("puppytwo.inspector.upgradeToEnableScreen"))
+                    .label(tr("native.billing.reviewPlanAction"))
                     .on_click(cx.listener(|_, _, _, cx| {
                         cx.emit(ContextDrawerEvent::OpenPlanSettings);
                     }))
@@ -109,7 +109,7 @@ impl ContextDrawer {
                     .debug_selector(|| "inspector-activate-screen".into())
                     .variant(ButtonVariant::Solid)
                     .disabled(activating)
-                    .icon(Icon::new("monitor").with_size(px(13.5)))
+                    .icon(Icon::new("monitor").with_size(px(drawer_metrics.controls.action_icon)))
                     .label(tr(if activating {
                         "puppytwo.inspector.activatingScreen"
                     } else {
@@ -131,10 +131,12 @@ impl ContextDrawer {
 
         if let Some(err) = install_error
             && !activating
+            && !exhausted
             && err != SandboxError::PlanRequired
         {
             let err_msg = match err {
                 SandboxError::PlanRequired => tr("cloud.settings.computer.planRequired"),
+                SandboxError::HoursExhausted => tr("cloud.message.workspace-hours-exhausted"),
                 SandboxError::Busy => tr("cloud.settings.computer.workbenchBusy"),
                 SandboxError::Failed => tr("cloud.settings.computer.failed"),
             };
@@ -143,7 +145,7 @@ impl ContextDrawer {
                 div()
                     .id("inspector-screen-install-error")
                     .debug_selector(|| "inspector-screen-install-error".into())
-                    .max_w(px(300.))
+                    .max_w(px(drawer_metrics.widths.screen_detail))
                     .pt(px(visuals::spacing().micro))
                     .text_center()
                     .text_size(px(ty.right.caption))

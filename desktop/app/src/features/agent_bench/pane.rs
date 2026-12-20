@@ -385,12 +385,16 @@ impl AgentBench {
                     .as_ref()
                     .filter(|_| metrics.location == po_theme::visuals::Location::Pane)
                     .and_then(|host| host.pane_location(tab, cx));
-                let name = div()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(theme::ty().left.content))
-                    .text_color(header_color)
-                    .child(name_text.clone());
+                let name = if is_terminal {
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(theme::ty().left.content))
+                } else {
+                    crate::features::ui_templates::pane_title(&t)
+                }
+                .text_color(header_color)
+                .child(name_text.clone());
                 let location = location.map(|place| {
                     // A narrow pane can fit a machine name, but not a string of
                     // individually ellipsized path segments. Keep a single label.

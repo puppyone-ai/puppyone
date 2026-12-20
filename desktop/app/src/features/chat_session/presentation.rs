@@ -16,7 +16,7 @@ use crate::agent::contract::dto::{
     RuntimeReadiness, SessionMetadata,
 };
 use crate::agent::contract::session_port::{
-    AgentControllerPhase, AgentControllerState, ReplicaStatus,
+    AgentControllerPhase, AgentControllerState, ReplicaStatus, SessionBindingMode,
 };
 use crate::features::chat_session::{AgentChatViewModel, ChatPolicy, chat_view_model};
 use crate::localization::t;
@@ -59,7 +59,7 @@ fn agent_state_from_status(
         .selected_provider_id
         .clone()
         .or_else(|| active.map(|p| p.id.clone()))
-        .unwrap_or_else(|| "puppyone-agent".into());
+        .unwrap_or_default();
     let display_name = snapshot
         .runtime_label_override
         .clone()
@@ -69,7 +69,7 @@ fn agent_state_from_status(
         .runtime_icon_override
         .clone()
         .or_else(|| active.and_then(|p| p.icon_key.clone()))
-        .or_else(|| Some("puppyone-agent".into()));
+        .or_else(|| snapshot.selected_provider_id.clone());
     let descriptor = RuntimeDescriptor {
         id: runtime_id.clone(),
         display_name,
@@ -194,7 +194,21 @@ pub(crate) fn chat_view(
     if !snapshot.capabilities.reports_session_state {
         status_decides(&mut view, snapshot, reveal_loading);
     }
-    // Never replace the provider's in-flight reply with an idle transport flag.
+    if matches!(snapshot.binding_mode, SessionBindingMode::Restoring { .. }) {
+        view.submission_pending = true;
+        view.configuration_disabled = true;
+    }
+    // The controller has already reconciled the machine and its display.
+    // Provider inspection affects configuration, not the lifetime of this turn.
+    view.running = snapshot.running();
+    view.working = view.running || snapshot.submitting;
+    view.presentation.running = view.running;
+    if !snapshot.waiting_approval() {
+        view.approval = None;
+    }
+    if !snapshot.waiting_question() {
+        view.question = None;
+    }
     view.approval_resolving |= snapshot.resolving;
     view.question_resolving |= snapshot.resolving;
     if snapshot.stopping || snapshot.is_teammate_readonly() {
@@ -220,8 +234,6 @@ fn status_decides(
         snapshot.loading && empty_runs
     };
     view.startup_loading = show_loading;
-    view.working = running;
-    view.running = running;
     view.submission_pending = snapshot.submitting;
     // Delayed-reveal machines (Cloud Control Plane) keep the composer
     // interactive for drafting while the session's runs load.
@@ -297,7 +309,6 @@ pub(super) fn build_task_bar(
 /// What the Workbench shows for the chat's tab.
 pub(super) fn tab_presentation(
     snapshot: &UnifiedSessionState,
-    agent: &AgentControllerState,
     view: &AgentChatViewModel,
 ) -> AgentChatTabPresentation {
     if snapshot.capabilities.reports_session_state {
@@ -308,10 +319,8 @@ pub(super) fn tab_presentation(
             runtime_icon_key: p.runtime_icon_key.clone(),
             session_id: p.session_id.clone(),
             status_code: p.status_code.clone(),
-            running: p.running,
-            waiting: agent.control.as_ref().is_some_and(|c| {
-                !c.interaction.approvals.is_empty() || !c.interaction.questions.is_empty()
-            }),
+            running: snapshot.running() || snapshot.submitting,
+            waiting: snapshot.waiting_approval() || snapshot.waiting_question(),
         };
     }
     status_presentation(snapshot)
@@ -322,11 +331,13 @@ fn status_presentation(snapshot: &UnifiedSessionState) -> AgentChatTabPresentati
     let runtime_label = snapshot
         .runtime_label_override
         .clone()
-        .or_else(|| provider.map(|p| p.display_name.clone()));
+        .or_else(|| provider.map(|p| p.display_name.clone()))
+        .or_else(|| snapshot.selected_provider_id.clone());
     let runtime_icon_key = snapshot
         .runtime_icon_override
         .clone()
-        .or_else(|| provider.and_then(|p| p.icon_key.clone()));
+        .or_else(|| provider.and_then(|p| p.icon_key.clone()))
+        .or_else(|| snapshot.selected_provider_id.clone());
     let title = snapshot
         .title_hint
         .as_deref()

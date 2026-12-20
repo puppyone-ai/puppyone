@@ -21,6 +21,9 @@ use gpui_kit::{
 use std::path::PathBuf;
 #[derive(Clone)]
 pub enum SettingsEvent {
+    RequestSignIn,
+    Billing(bool),
+    ComparePlans,
     DesignStyle(PathBuf, String),
     Close,
     ModelConfigurationChanged,
@@ -58,6 +61,7 @@ pub struct SettingsWorkspaceSurface {
     pub(super) agents: Entity<crate::features::local_agents::AgentSettings>,
     pub(super) cloud: Option<Entity<crate::features::cloud::account::CloudAccount>>,
     pub(super) plan_page: super::main::PlanPage,
+    pub(super) billing_prompt: Option<super::main::plan::prompt::Prompt>,
     pub(super) space_page: super::main::SpacePage,
     pub(super) computer_page: super::main::ComputerPage,
     /// The hosted Project this window shows, whose space Settings manages
@@ -73,7 +77,6 @@ pub struct SettingsWorkspaceSurface {
     pub(super) create_new_menu: Option<super::main::CreateNewMenu>,
     /// Computer access: the computer whose actions are open (id, name,
     /// this computer, where), and the catalog and host it follows.
-    pub(super) computer_menu: Option<(String, String, Point<Pixels>)>,
     pub(super) computers: Vec<Subscription>,
     /// Host Server draft of `.puppyone/config.json`, the saved document it
     /// was derived from, and its branch fields.
@@ -125,7 +128,9 @@ impl SettingsWorkspaceSurface {
         if matches!(page, Page::Space | Page::SpaceSettings) {
             self.load_space(cx);
         }
-        if page == Page::OtherComputers {
+        if page == Page::OtherComputers
+            || (page == Page::Account && crate::features::flags::host_devices_available(cx))
+        {
             self.read_computers(cx);
         }
         if page == Page::CloudComputer {
@@ -178,7 +183,7 @@ impl SettingsWorkspaceSurface {
         self.select_page(page, cx);
     }
     /// The account's own space, once the spaces are known.
-    fn personal_space(&self, cx: &App) -> Option<String> {
+    pub(super) fn personal_space(&self, cx: &App) -> Option<String> {
         crate::features::cloud::global_machines_read(cx)?
             .machines()
             .iter()
@@ -207,7 +212,7 @@ impl SettingsWorkspaceSurface {
     /// Keeps `CloudMachine`, `Plan` and `Account` aligned with the active account,
     /// flags, and resolved `settings_machine`, clearing stale org data when
     /// signed out or when Cloud / Payments turns off.
-    fn follow_space(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn follow_space(&mut self, cx: &mut Context<Self>) {
         let expected_space = self.settings_machine(cx).and_then(|space| {
             let (_, binding) = crate::features::cloud::account::broker_and_binding(cx)?;
             Some((
@@ -224,6 +229,9 @@ impl SettingsWorkspaceSurface {
             && self.space_page.context() != expected_space.as_ref()
         {
             self.load_space(cx);
+        }
+        if self.billing_prompt.is_some() && !self.billing_prompt_current(cx) {
+            self.dismiss_billing(cx);
         }
         let expected_plan = self.plan_scope_context(cx);
         if expected_plan.is_none() && self.plan_context().is_some() {
@@ -353,7 +361,7 @@ impl SettingsWorkspaceSurface {
             if !window.is_window_active() {
                 return;
             }
-            if s.page == Page::Plan {
+            if s.page == Page::Plan || s.space_prompt_open() {
                 s.activate_plan(cx);
             } else if s.page == Page::Account {
                 s.refresh_compute_now(true, cx);
@@ -385,6 +393,7 @@ impl SettingsWorkspaceSurface {
         .detach();
         let mut s = Self {
             plan_page: Default::default(),
+            billing_prompt: None,
             space_page,
             computer_page: Default::default(),
             cloud_project: None,
@@ -399,7 +408,6 @@ impl SettingsWorkspaceSurface {
             patterns,
             copied: None,
             create_new_menu: None,
-            computer_menu: None,
             computers: Vec::new(),
             hosting_draft: Default::default(),
             hosting_base: None,
@@ -483,7 +491,7 @@ impl SettingsWorkspaceSurface {
     }
     /// Dev-capture: follow an account a fixture installed after Settings was
     /// made (the app's own account lives as long as the app).
-    #[cfg(feature = "dev-capture")]
+    #[cfg(any(test, feature = "dev-capture"))]
     pub fn lab_follow_account(&mut self, cx: &mut Context<Self>) {
         self.cloud = crate::features::cloud::account::account(cx);
         if let Some(cloud) = &self.cloud {

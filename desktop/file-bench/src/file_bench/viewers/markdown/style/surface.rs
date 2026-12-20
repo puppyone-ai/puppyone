@@ -17,6 +17,10 @@ pub struct SurfaceStyle {
     /// `.cm-scroller { scrollbar-gutter: stable both-edges }`, measured by
     /// Chromium on the reference platform (not part of the block inset).
     pub scrollbar_gutter: f32,
+    /// Optional vertical insets for narrow-drawer presentation; when `None`,
+    /// top and bottom follow `gutter`.
+    pub top_inset: Option<f32>,
+    pub bottom_inset: Option<f32>,
     /// `text-selection.css`: the Markdown selection tints pre-composited
     /// over `--po-canvas`, so overlapping line fragments paint no seams.
     pub selection: Rgba,
@@ -34,6 +38,8 @@ impl SurfaceStyle {
             text_width: t.text_width,
             gutter: t.gutter_min,
             scrollbar_gutter: t.scrollbar_gutter,
+            top_inset: None,
+            bottom_inset: None,
             selection: over(t.md.selection_bg, t.style.canvas),
             selection_inactive: over(
                 t.md.selection_inactive_bg,
@@ -47,9 +53,9 @@ impl SurfaceStyle {
     /// `.cm-content` insets.
     pub fn insets(&self) -> Edges {
         Edges::new(
-            self.gutter,
+            self.top_inset.unwrap_or(self.gutter),
             self.gutter + self.scrollbar_gutter,
-            self.gutter,
+            self.bottom_inset.unwrap_or(self.gutter),
             self.gutter + self.scrollbar_gutter,
         )
     }

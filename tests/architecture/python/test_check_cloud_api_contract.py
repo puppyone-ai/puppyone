@@ -27,6 +27,13 @@ CONTRACT = _load_module()
 
 
 class CloudApiContractExtractorTests(unittest.TestCase):
+    def test_host_registration_is_detected_without_any_client_call(self):
+        with tempfile.TemporaryDirectory() as directory:
+            file = Path(directory) / "service.rs"
+            file.write_text('fn register(&self) { self.api("POST", "/hosts/devices", Some(body)) }')
+            calls = CONTRACT.extract_from_rust_file(file, "service.rs")
+            self.assertIn(("POST", "/api/v1/hosts/devices"), {(c.method, c.path) for c in calls})
+
     def _build_fixture_repo(self, root: Path) -> None:
         (root / "package.json").write_text(json.dumps({"version": "0.6.0"}), encoding="utf-8")
         sample = root / "core" / "workspace" / "src" / "sample_cloud.rs"

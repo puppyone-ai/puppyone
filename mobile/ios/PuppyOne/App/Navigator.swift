@@ -9,6 +9,9 @@ final class Navigator {
             if path != oldValue {
                 navigationRevision &+= 1
                 tookOver.removeAll()
+                if let previous = Self.computer(in: oldValue), previous != currentComputer {
+                    stopAgentPicker(on: previous)
+                }
             }
         }
     }
@@ -46,7 +49,10 @@ final class Navigator {
     /// The folder each computer's Files tab is in, so it is still there after a chat or another tab.
     var filesPath: [String: [String]] = [:]
     var islandExpanded = false
-    var tookOver: Set<String> = []
+    @ObservationIgnored var releaseInput: ((String) -> Void)?
+    var tookOver: Set<String> = [] {
+        didSet { for id in oldValue.subtracting(tookOver) { releaseInput?(id) } }
+    }
     /// Whether this launch already went back to where the person left off (`AppStore.restorePlace`).
     @ObservationIgnored var restoredPlace = false
 
@@ -85,6 +91,43 @@ final class Navigator {
         }
     }
 
+    func stopAgentPicker(on cid: String, clear: Bool = false) {
+        drafts[cid]?.picker.stop(clear: clear)
+    }
+
+    func selectChatFolder(_ folder: String?, on computer: Computer) {
+        let cid = computer.id
+        draft(for: cid).switchFolder(from: computer.validFolder(chatFolder[cid]), to: folder)
+        chatFolder[cid] = folder
+    }
+
+    func selectTab(_ tab: ComputerTab, on cid: String) {
+        if tab != .screen { tookOver.remove(cid) }
+        islandExpanded = false
+        if !path.contains(.computer(cid)) {
+            // A direct chat/file link can enter this computer without a parent page.
+            while let route = path.last {
+                if case .chat = route { path.removeLast() }
+                else if route.computerId == cid { path.removeLast() }
+                else { break }
+            }
+        }
+        openComputer(cid, tab: tab)
+    }
+
+    func showFolder(_ folder: [String], on cid: String) {
+        guard filesPath[cid] != folder else { return }
+        filesPath[cid] = folder
+        drafts[cid]?.files = ""
+    }
+
+    /// Ignore a late gesture after a breadcrumb tap, a tab change or a machine switch.
+    func upOneFolder(on cid: String, from folder: [String]) {
+        guard path.last == .computer(cid), computerTab[cid] == .files,
+              !folder.isEmpty, filesPath[cid] == folder else { return }
+        showFolder(Array(folder.dropLast()), on: cid)
+    }
+
     func toggleTakeOver(_ cid: String) {
         if tookOver.contains(cid) {
             tookOver.remove(cid)
@@ -95,6 +138,28 @@ final class Navigator {
 
     func removeChatRoutes(_ chatId: String) {
         path.removeAll { $0 == .chat(chatId) }
+    }
+
+    func revokeFolders(on computer: Computer, paths: Set<String>, agents: Set<String>) {
+        let cid = computer.id
+        if let folder = filesPath[cid]?.first, paths.contains(folder) { showFolder([], on: cid) }
+        let current = computer.validFolder(chatFolder[cid])
+        drafts[cid]?.revoke(agents.union(paths), current: current)
+        if let selected = current, agents.contains(selected) {
+            // Retain the invalid selection until the person explicitly picks a new grant.
+            chatFolder[cid] = selected
+        }
+        if let place = newChatPlace, place.cid == cid, let folder = place.folder, agents.contains(folder) {
+            showNewChat = false
+            clearNewChatDraft()
+        }
+        path.removeAll { route in
+            switch route {
+            case .folder(let id, let parts), .file(let id, let parts):
+                return id == cid && parts.first.map(paths.contains) == true
+            default: return false
+            }
+        }
     }
 
     func removeComputerRoutes(_ cid: String) {
@@ -111,7 +176,9 @@ final class Navigator {
     }
 
     /// The computer the person is in: the last computer page in the stack (nil on Home).
-    var currentComputer: String? {
+    var currentComputer: String? { Self.computer(in: path) }
+
+    private static func computer(in path: [Route]) -> String? {
         for route in path.reversed() {
             if case .computer(let cid) = route { return cid }
         }

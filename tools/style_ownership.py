@@ -17,20 +17,62 @@ REQUIRED = {
                                                     "draw the resolved pane header"),
     "desktop/app/src/features/agent_bench/view.rs": (r"\bheight\s*-\s*metrics\.header_height\b",
                                                     "reserve the resolved pane header"),
+    "desktop/app/src/app/right_sidebar/context_drawer/header.rs": (r"\bresolve_drawer\s*\(",
+                                                                   "read drawer divider and typography from Skin"),
 }
 
 
+APP = "desktop/app/src/"
+VISUAL_DIRS = ("features/chat_session/ui", "app/agent_sidebar", "app/agent_bench",
+               "features/agent_bench", "app/right_sidebar", "features/cloud/screen/ui",
+               "features/terminal", "app/overview")
+VISUAL_PREFIXES = tuple(APP + name + "/" for name in VISUAL_DIRS)
+VISUAL_LITERAL = re.compile(
+    r"\.(?:rounded|gap(?:_[xy])?|[pm][trblxy]?|text_size|line_height)"
+    r"\s*\(\s*px\s*\(\s*[+-]?\s*\d"
+    r"|\.(?:gap|[pm][trblxy]?)_[1-9]\d*\s*\("
+    r"|\brgba?\s*\(\s*0x"
+)
+FIXED_CONTROL = re.compile(
+    r"\.(?:size|with_size|stroke|w|h|max_w|min_w|rounded_[tblr]|rounded_top|border)"
+    r"\s*\(\s*(?:px\s*\(\s*)?[+-]?\s*\d"
+)
+# A transparent layer is useful for hit targets. Other tint weights,
+# including inline dark/light branches, must come from the active style.
+FIXED_TINT = re.compile(
+    r"\b(?:alpha|mix|fade)\s*\((?:[^();{}]|\([^()]*\))*?,\s*(?:if\b[^;{}]*\{\s*)?"
+    r"(?!0(?:\.0*)?\s*[,)]|0(?:\.0*)?\s*\})[+-]?\d"
+)
+
+
 def violations(path, source):
-    if (path not in REQUIRED and "/right_sidebar/" not in path
-            and not path.endswith(("/agent_sidebar/rail.rs", "/agent_sidebar/card_row.rs",
-                                   "/app/appearance.rs", "/app/command/pump.rs"))
+    paint = path.startswith((APP + "app/right_sidebar/", APP + "app/overview/")) or path == "desktop/ui/src/theme/drawer.rs"
+    visual = paint or path.startswith(VISUAL_PREFIXES)
+    selection = path.endswith("/features/ui_templates/mod.rs")
+    if (path not in REQUIRED and not visual and not selection
+            and not path.endswith(("/app/appearance.rs", "/app/command/pump.rs"))
             and not re.search(r"groups?_by_path|spacing\s*\(\s*\)\s*\.\s*group|set_compact_agent_type", source)):
         return
     code = rust_paths.strip(source, keep_lines=True)
-    if path.startswith("desktop/app/src/app/right_sidebar/"):
+    if visual:
+        for m in VISUAL_LITERAL.finditer(code):
+            line = code.count("\n", 0, m.start()) + 1
+            yield f"{path}:{line}: declare visual defaults in styles/default"
+    if paint:
         for m in re.finditer(r"\.text_(?:xs|sm|base|lg|xl|2xl|3xl)\s*\(\s*\)", code):
             line = code.count("\n", 0, m.start()) + 1
-            yield f"{path}:{line}: use a typography role in the drawer"
+            yield f"{path}:{line}: use a typography role"
+        for m in FIXED_CONTROL.finditer(code):
+            line = code.count("\n", 0, m.start()) + 1
+            yield f"{path}:{line}: use a style role for control geometry"
+        for m in FIXED_TINT.finditer(code):
+            line = code.count("\n", 0, m.start()) + 1
+            yield f"{path}:{line}: use a style role for colour weights"
+    if selection:
+        # String literals become "" after stripping comments and test code.
+        body = re.search(r"\bfn\s+selected_visuals\b[^{]*\{(.*?)(?:\n\}|\Z)", code, re.S)
+        if body and re.search(r'(?:==|!=|=>)\s*""|""\s*(?:==|!=|=>)|\.conversation\s*=|\bdefault_conversation_type\b', body[1]):
+            yield f"{path}: inherit the selected style's reading scale without special-casing an ID"
     if path in REQUIRED:
         pattern, message = REQUIRED[path]
         if not re.search(pattern, code):

@@ -12,17 +12,29 @@ struct ChatStarter: View {
     var placeholder: String?
     var initialText = ""
     var demoOpenAgentMenu = false
-    /// Told whether the person is typing (a computer's page moves its tabs out of the keyboard's way).
-    var editing: Binding<Bool>?
+    /// The computer's draft outlives its tabs. The standalone sheet has its own picker.
+    var draft: ComputerDraft?
     /// Something to put in the box (a suggestion tapped on an empty computer); taken and cleared.
     var prefill: Binding<String?>?
-    var saved: Binding<String>?
     var sent: (String) -> Void
+    @State private var sheetPicker = HostAgentPicker()
+    @State private var sendError: String?
+    private var picker: HostAgentPicker { draft?.picker ?? sheetPicker }
+    private var registration: String? { place.flatMap { store.directory.computer($0.cid)?.registration } }
+    private var currentPick: HostAgentChoice? {
+        picker.matches(place, registration: registration) ? picker.choice : nil
+    }
     @State private var agent: AgentKind = .puppy
+    private var personal: Bool {
+        place.flatMap { store.directory.computer($0.cid) }?.isPersonalHost == true
+    }
     @State private var model: String?
     @State private var effort: String?
     @State private var localText = ""
-    private var input: Binding<String> { saved ?? $localText }
+    private var input: Binding<String> {
+        guard let draft else { return $localText }
+        return Bindable(draft).chat
+    }
     private var text: String {
         get { input.wrappedValue }
         nonmutating set { input.wrappedValue = newValue }
@@ -37,19 +49,25 @@ struct ChatStarter: View {
                 demoExpandedAgentMenu(info)
             }
             #endif
-            if let cid = place?.cid, agent != .puppy, let status = agentsInfo?.status {
+            if !personal, let cid = place?.cid, agent != .puppy, let status = agentsInfo?.status {
                 AgentSetupCard(computerId: cid, status: status)
                     .padding(.horizontal, 12)
             }
+            if let sendError { Text(sendError).font(PO.note).foregroundStyle(PO.danger) }
             composer
         }
         .onAppear {
             if text.isEmpty { text = initialText }
-            typing = saved == nil && !text.isEmpty
+            typing = draft == nil && !text.isEmpty
         }
-        .onChange(of: place?.cid, initial: true) { _, _ in pickAgentForPlace() }
-        .onChange(of: typing) { _, now in editing?.wrappedValue = now }
-        .onDisappear { editing?.wrappedValue = false }
+        .onChange(of: place, initial: true) { _, _ in
+            sendError = nil
+            if !personal {
+                sheetPicker.stop(clear: true)
+                pickAgentForPlace()
+            }
+        }
+        .onDisappear { sheetPicker.stop() }
         .onChange(of: prefill?.wrappedValue) { _, next in
             guard let next else { return }
             text = next
@@ -146,7 +164,7 @@ struct ChatStarter: View {
                     } label: {
                         HStack(spacing: 10) {
                             AgentMark(kind: kind, size: 18)
-                            Text(cli.loggedIn ? cli.label : "\(cli.label) · Sign in").foregroundStyle(.primary)
+                            Text(cli.label).foregroundStyle(.primary)
                             Spacer()
                             if agent == kind {
                                 Image(systemName: "checkmark").font(.footnote.weight(.semibold)).foregroundStyle(Color.accentColor)
@@ -177,6 +195,10 @@ struct ChatStarter: View {
 
     private var prompt: String {
         if let placeholder { return placeholder }
+        if personal {
+            guard currentPick != nil, let picked = picker.picked else { return String(localized: "Choose an Agent…") }
+            return String(localized: "Ask \(picked.label)…")
+        }
         // At accessibility sizes the full name would be cut off. The menu still names the Agent.
         if typeSize.isAccessibilitySize { return String(localized: "Ask…") }
         return String(localized: "Ask \(agent.name)…")
@@ -186,6 +208,9 @@ struct ChatStarter: View {
     private var composer: some View {
         ComposerBar(text: input, placeholder: prompt, typing: $typing, identifier: "starter-composer",
                     leading: agentMenu, canSend: canSend, send: send) {
+            if let draft, !draft.references.isEmpty {
+                WorkspaceFileChips(draft: draft)
+            }
             if showPlace, let p = place, let c = store.directory.computer(p.cid) {
                 HStack(spacing: 6) {
                     ComputerMark(c, size: 16)
@@ -197,7 +222,14 @@ struct ChatStarter: View {
         }
     }
 
-    private var agentMenu: some View {
+    @ViewBuilder private var agentMenu: some View {
+        if personal, let place {
+            HostAgentMenu(place: place, picker: picker)
+                .id(place).id(registration)
+        } else { cloudMenu }
+    }
+
+    private var cloudMenu: some View {
         Menu {
             if !store.capabilities.personalAgents {
                 ForEach(store.agents(on: place?.cid)) { k in
@@ -283,9 +315,9 @@ struct ChatStarter: View {
             Button {
                 chooseCli(kind, cliId: cli.id, model: cli.selectedModel, effort: cli.selectedEffort)
             } label: {
-                let subtitle = cli.loggedIn ? cli.label : "\(cli.label) · Sign in"
-                if agent == kind { Label(subtitle, systemImage: "checkmark") }
-                else { Text(subtitle) }
+                if agent == kind { Label(cli.label, systemImage: "checkmark") }
+                else if kind.hasAsset { Label(cli.label, image: kind.asset) }
+                else { Text(cli.label) }
             }
         }
     }
@@ -306,16 +338,26 @@ struct ChatStarter: View {
 
     private var canSend: Bool {
         guard let place, let c = store.directory.computer(place.cid), c.canSend(in: place.folder) else { return false }
-        return !byoBlocked && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        return personal ? currentPick != nil : !byoBlocked
     }
 
     private func send() {
         guard let p = place, canSend else { return }
-        let chosenModel = model ?? selectedCliInfo?.selectedModel
-        let chosenEffort = effort ?? selectedCliInfo?.selectedEffort
-        let id = store.newChat(on: p.cid, folder: p.folder, agent: agent, model: chosenModel, effort: chosenEffort,
+        let pick = personal ? currentPick : nil
+        let chosenModel = personal ? pick?.model : model ?? selectedCliInfo?.selectedModel
+        let chosenEffort = personal ? pick?.effort : effort ?? selectedCliInfo?.selectedEffort
+        let selected = pick.map { AgentKind(agentId: $0.provider) } ?? agent
+        let id = store.newChat(on: p.cid, folder: p.folder, agent: selected, model: chosenModel, effort: chosenEffort,
+                               mode: pick?.mode, workspaceFiles: draft?.references ?? [],
                                text: text.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard let chat = store.directory.chat(id), chat.error == nil else {
+            sendError = store.directory.chat(id)?.error ?? String(localized: "Couldn’t send. Your message is still here.")
+            return
+        }
+        sendError = nil
         text = ""
+        draft?.references = []
         typing = false
         sent(id)
     }

@@ -10,7 +10,7 @@ use super::catalog::Item;
 use super::livery::{LiveryFamily, LiverySpec, normalize_seed, resolve_machine_livery};
 use super::services::{Client, Error, Organization, Result};
 use crate::text::locale_compare;
-use crate::workspace::machine::{MachineId, MachineKind};
+use crate::workspace::machine::{ConnectionTarget, MachineKind};
 
 /// A hosted Cloud Machine (`Personal Machine` or `<Team> Machine`), backed by
 /// a Cloud organization.
@@ -34,9 +34,9 @@ pub struct CloudMachine {
 }
 
 impl CloudMachine {
-    /// Unified cross-view [`MachineId`] for this Cloud Machine.
-    pub fn machine_id(&self) -> MachineId {
-        MachineId::Cloud(self.id.clone())
+    /// Unified cross-view [`ConnectionTarget`] for this Cloud Machine.
+    pub fn connection_target(&self) -> ConnectionTarget {
+        ConnectionTarget::Cloud(self.id.clone())
     }
 
     pub const fn kind(&self) -> MachineKind {
@@ -134,24 +134,24 @@ pub fn settings_machine<'a>(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlanKey {
     Free,
+    Pro,
     Team,
-    Enterprise,
 }
 impl PlanKey {
     /// `spacePlanKey`: the plan a space's projects use, from billing's id.
     pub fn of(plan_id: &str) -> Self {
         match plan_id {
-            "plus" | "personal" | "team_v2" => Self::Team,
-            "business" | "pro" | "team" | "enterprise_v2" | "enterprise" => Self::Enterprise,
+            "plus" | "personal" | "team_v2" => Self::Pro,
+            "business" | "pro" | "team" | "enterprise_v2" | "enterprise" => Self::Team,
             _ => Self::Free,
         }
     }
-    /// The key under `onboarding.spaces.plan.*` and `settings.plan.name.*`.
+    /// The key under `native.plan.name.*`.
     pub fn key(self) -> &'static str {
         match self {
             Self::Free => "free",
+            Self::Pro => "pro",
             Self::Team => "team",
-            Self::Enterprise => "enterprise",
         }
     }
 }

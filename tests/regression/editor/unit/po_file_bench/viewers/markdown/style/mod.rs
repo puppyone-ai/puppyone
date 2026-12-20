@@ -104,3 +104,73 @@ fn resolves_the_measured_reference_geometry() {
         16.
     );
 }
+
+#[test]
+fn drawer_balanced_reading_scales_cleanly_for_live_and_source_markdown() {
+    let reading = po_theme::visuals::DrawerReading::balanced();
+    for scale in [Scale::Small, Scale::Medium, Scale::Large] {
+        let d = reading.at(scale.index());
+        let mut live = MarkdownTheme::resolve(false, scale);
+        live.apply_drawer_reading(reading, true);
+        assert_eq!(live.body.text.size, d.body);
+        assert_eq!(live.body.text.line_height_px(), d.body_line_height);
+        assert!(!live.body.text.mono);
+        assert_eq!(
+            live.surface.insets(),
+            Edges::new(d.top, d.edge, d.bottom, d.edge)
+        );
+        for (i, expected) in d.headings.iter().enumerate() {
+            let h = live.heading.level(i + 1);
+            assert_eq!(h.size, *expected);
+            assert_eq!(h.weight, 600.);
+            assert_eq!(
+                (h.gap_before, h.gap_after),
+                (d.heading_gap_before, d.heading_gap_after)
+            );
+        }
+        assert_eq!(live.code_block.size, d.code);
+        assert_eq!(live.code_block.line_height, d.code_line_height);
+        assert_eq!(live.code_block.weight, 400.);
+        assert_eq!(live.table.size, d.table);
+        assert_eq!(live.table.row_min_height, d.table_row);
+        assert_eq!(live.table.header_weight, 600.);
+        assert_eq!(
+            live.table.cell_padding,
+            Edges::new(
+                d.table_cell_y,
+                d.table_cell_x,
+                d.table_cell_y,
+                d.table_cell_x
+            )
+        );
+
+        let mut source = MarkdownTheme::resolve(true, scale);
+        source.apply_drawer_reading(reading, false);
+        assert!(source.body.text.mono);
+        assert_eq!(source.body.text.size, d.code);
+        assert_eq!(source.body.text.line_height_px(), d.code_line_height);
+        assert_eq!(
+            source.surface.insets(),
+            Edges::new(d.code_top, d.edge, d.bottom, d.edge)
+        );
+    }
+
+    // Explicit template size override on top of DrawerReading keeps headings >= body.
+    let mut layered = MarkdownTheme::resolve(false, Scale::Medium);
+    let style = crate::file_bench::registry::ReadingStyle {
+        size: Some(17),
+        line_height: Some(29),
+        drawer: Some(reading),
+        ..Default::default()
+    };
+    layered.apply_drawer_reading(reading, true);
+    layered.apply_reading_style(style);
+    assert_eq!(layered.body.text.size, 17.);
+    assert_eq!(layered.body.text.line_height_px(), 29.);
+    for level in 1..=6 {
+        assert!(
+            layered.heading.level(level).size >= layered.body.text.size,
+            "heading {level} must stay >= overridden body size"
+        );
+    }
+}

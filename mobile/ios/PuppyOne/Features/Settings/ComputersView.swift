@@ -61,7 +61,7 @@ struct UseOwnComputerView: View {
             Section {
                 step(1, "Open puppyone.ai on your Mac or PC", "Download PuppyOne and install it.")
                 step(2, "Sign in as \(store.user.email)", "The same account as on this phone.")
-                step(3, "Share a folder", "Enable access on that computer. Allow Agents for folders where you want to start chats.")
+                step(3, "Enable computer access", "Screen sharing and folder access are separate. Allow Agents on a folder to start chats there.")
             }
             Section {
                 ShareLink(item: URL(string: "https://puppyone.ai/download")!) { Label("Send the Link to My Computer", systemImage: "square.and.arrow.up") }

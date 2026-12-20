@@ -65,6 +65,7 @@ pub(super) fn notice(compact: bool, cx: &App) -> Option<AnyElement> {
         !installing,
         cx,
     )
+    .h(px(theme::control_compact()))
     .debug_selector(|| "ade-update".into())
     // Let the popover remember the editor, not the mouse-pressed button.
     // Keyboard navigation still focuses the trigger normally.

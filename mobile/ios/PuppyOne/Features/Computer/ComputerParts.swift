@@ -29,8 +29,8 @@ extension ComputerTab {
         }
     }
 
-    /// Phones see cloud computers' screens only, so your own computer is its chats and files.
-    static func tabs(for c: Computer) -> [ComputerTab] { c.isCloud ? allCases : [.chats, .files] }
+    /// Screen access belongs to the machine, not its shared paths.
+    static func tabs(for c: Computer) -> [ComputerTab] { c.hasScreenRoute ? allCases : [.chats, .files] }
 }
 
 /// The title: this computer, its name with ⌄ (tap: the other computers above the page) and, when it is asleep,
@@ -66,7 +66,7 @@ struct ComputerTitle: View {
         .disabled(!canSwitch)
         .accessibilityLabel(c.name)
         .accessibilityValue(quiet ? p.short : "")
-        .accessibilityHint(canSwitch ? String(localized: "Shows your other computers") : "")
+        .accessibilityHint(canSwitch ? (othersShown ? String(localized: "Hide other computers") : String(localized: "Show other computers")) : "")
         .accessibilityIdentifier("computer-switch")
     }
 }
@@ -180,34 +180,59 @@ struct AsksBadge: View {
 }
 
 /// A computer's chats, opening with the thin strip (how many chats, and which folder a new chat lands in),
-/// then flat rows (two lines each, no dividers). None yet: the computer on the Hall of Fame stage.
+/// then rows grouped by the authorized workspace on personal Hosts.
 struct ComputerChatList: View {
     @Environment(AppStore.self) private var store
     var c: Computer
     var folder: String?
+    var refreshID: Int
     var pickFolder: (String) -> Void
     var suggest: (String) -> Void
 
+    @State private var history = false
+
     var body: some View {
-        let chats = store.directory.chats(on: c.id)
+        let groups = store.directory.groups(on: c, history: history)
+        let chats = groups.flatMap(\.chats)
         ChatsStrip(c: c, chats: chats, folder: folder, pickFolder: pickFolder)
-        if c.isPersonalHost, let folder, c.canSend(in: folder) {
-            PersonalChatsButton(computer: c, folder: folder).id(folder)
+            .task(id: c.id) { store.loadMissingCloudHistory(on: c) }
+        if c.isPersonalHost && (history || store.directory.chats(on: c.id).contains(where: { $0.historyOnly })) {
+            Picker("Chat list", selection: $history) {
+                Text("Chats").tag(false)
+                Text("History").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 22)
+            .accessibilityIdentifier("personal-chat-list")
         }
-        if chats.isEmpty {
-            if c.canSend(in: folder) { ComputerGreeting(c: c, suggest: suggest) }
-        } else {
+        if c.isPersonalHost && c.canStartChat {
+            PersonalChatHistory(computer: c, refreshID: refreshID, empty: chats.isEmpty,
+                                canStart: c.canSend(in: folder), suggest: suggest)
+        } else if chats.isEmpty {
+            if c.isPersonalHost {
+                Notice(title: c.paused ? "Access paused" : c.status == .offline ? "Computer offline" : "No Agent access",
+                       text: c.status.isUp ? "Allow Agents in a shared folder on \(c.name). Screen sharing is separate." : nil)
+            } else if store.directory.loadingSessions.contains(c.id) {
+                Ring().frame(maxWidth: .infinity, minHeight: 44).accessibilityLabel("Loading chats")
+            } else if c.canSend(in: folder) { ComputerGreeting(c: c, suggest: suggest) }
+        }
+        if !chats.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
                 LazyVStack(spacing: 0) {
-                    ForEach(chats, id: \.id) { ch in
-                        NavigationLink(value: Route.chat(ch.id)) {
-                            ComputerChatRow(chat: ch, dim: c.status == .offline)
+                    ForEach(groups) { group in
+                        if c.isPersonalHost {
+                            PersonalChatGroupHeader(computer: c, group: group)
                         }
-                        .buttonStyle(FlatRowStyle())
-                        .accessibilityIdentifier("chat-\(ch.id)")
-                        .contextMenu {
-                            if store.capabilities.chatEdits {
-                                Button(role: .destructive) { store.deleteChat(ch.id) } label: { Label("Delete", systemImage: "trash") }
+                        ForEach(group.chats, id: \.id) { ch in
+                            NavigationLink(value: Route.chat(ch.id)) {
+                                ComputerChatRow(chat: ch, dim: c.status == .offline)
+                            }
+                            .buttonStyle(FlatRowStyle())
+                            .accessibilityIdentifier("chat-\(ch.id)")
+                            .contextMenu {
+                                if store.capabilities.chatEdits {
+                                    Button(role: .destructive) { store.deleteChat(ch.id) } label: { Label("Delete", systemImage: "trash") }
+                                }
                             }
                         }
                     }

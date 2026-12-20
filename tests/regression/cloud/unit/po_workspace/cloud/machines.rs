@@ -222,12 +222,12 @@ fn settings_manage_the_named_space_else_the_open_projects_else_the_own() {
 /// `spacePresentation.test.ts`.
 #[test]
 fn a_space_reads_as_the_product_presents_it() {
-    assert_eq!(PlanKey::of("team_v2"), PlanKey::Team);
-    assert_eq!(PlanKey::of("plus"), PlanKey::Team);
-    assert_eq!(PlanKey::of("personal"), PlanKey::Team);
-    assert_eq!(PlanKey::of("team"), PlanKey::Enterprise);
-    assert_eq!(PlanKey::of("enterprise_v2"), PlanKey::Enterprise);
-    assert_eq!(PlanKey::of("business"), PlanKey::Enterprise);
+    assert_eq!(PlanKey::of("team_v2"), PlanKey::Pro);
+    assert_eq!(PlanKey::of("plus"), PlanKey::Pro);
+    assert_eq!(PlanKey::of("personal"), PlanKey::Pro);
+    assert_eq!(PlanKey::of("team"), PlanKey::Team);
+    assert_eq!(PlanKey::of("enterprise_v2"), PlanKey::Team);
+    assert_eq!(PlanKey::of("business"), PlanKey::Team);
     assert_eq!(PlanKey::of("free"), PlanKey::Free);
     assert_eq!(PlanKey::of("something-new"), PlanKey::Free);
     let own = CloudMachine {

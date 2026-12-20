@@ -1,12 +1,12 @@
 //! Row 1 header bar and `...` computer actions menu for `ContextDrawer`.
-use super::{ContextDrawer, ContextDrawerEvent, INSPECTOR_HEADER_HEIGHT};
+use super::{ContextDrawer, ContextDrawerEvent, inspector_header_height};
 use crate::features::ui_templates as parts;
 use crate::theme::visuals;
 use crate::{
     app::{chrome::window_frame::title_bar, header::GitTitlebarStatus, right_sidebar::Surface},
     features::settings::AdeFilesView,
     localization::t as tr,
-    theme::{self, metric},
+    theme,
     ui::{
         appearance::ActiveAppearance,
         components::{ComputerMark, Icon, MenuItem, MenuVariant, PopoverMenu},
@@ -17,16 +17,18 @@ use gpui_kit::{base::h_flex, component::Sizable as _};
 use po_ui_templates::surface::{Node, Slot};
 
 impl ContextDrawer {
-    /// Row 1 (`v3.html` Design B, streamlined):
-    /// `[ComputerMark 20px] [ComputerName] [•]   Files  Screen         ···`
+    /// Identity and its menu stay together; resource switches hug the trailing edge.
     pub(super) fn render_frame(
         &self,
         root: &Node,
         body: AnyElement,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
+        let drawer_metrics = visuals::drawer();
         let t = cx.palette();
         let ty = theme::ty().left;
+        let drawer = self.files_browser.read(cx).skin.resolve_drawer();
+        let drawer_ty = drawer.reading.map(|r| r.at(theme::scale().index()));
         let computer = self.resolve_computer(cx);
         let (location, hint) = self.computer_location(&computer, cx);
         let hosted = computer.hosted;
@@ -37,17 +39,10 @@ impl ContextDrawer {
         };
         let changes_count = git_status.conflicts + git_status.local;
 
-        let selected_bg = if t.agent_stage {
-            theme::alpha(t.hover, 0.92)
-        } else {
-            t.selected
-        };
-        let selected_hover_bg = if t.agent_stage { t.hover } else { t.selected };
-        let unselected_hover_bg = if t.agent_stage {
-            theme::alpha(t.hover, 0.65)
-        } else {
-            t.hover
-        };
+        let colors = t.drawer_colors();
+        let selected_bg = colors.selected;
+        let selected_hover_bg = colors.selected_hover;
+        let unselected_hover_bg = colors.hover;
 
         let tab_pill = |id: &'static str, selector: &'static str, selected: bool, label: String| {
             let fg = if selected { t.text } else { t.muted };
@@ -68,15 +63,21 @@ impl ContextDrawer {
                 .px(px(visuals::spacing().normal))
                 .gap(px(visuals::spacing().tight))
                 .items_center()
-                .rounded(px(metric::SIDEBAR_ROW_RADIUS))
+                .rounded(px(visuals::corners().button))
                 .bg(bg)
+                .flex_none()
                 .text_size(px(ty.content))
                 .line_height(px(ty.line_height))
                 .font_weight(FontWeight::NORMAL)
                 .text_color(fg)
                 .cursor(theme::navigation_cursor())
                 .hover(move |s| s.bg(hover_bg).text_color(t.text))
-                .child(div().max_w(px(110.)).truncate().child(label))
+                .child(
+                    div()
+                        .max_w(px(drawer_metrics.widths.tab))
+                        .truncate()
+                        .child(label),
+                )
         };
 
         let files_selected = matches!(
@@ -131,7 +132,7 @@ impl ContextDrawer {
             self.collapsed_from_chip && self.panes.read(cx).right_phase().is_closing();
         let leading_logo = div()
             .relative()
-            .size(px(18.))
+            .size(px(drawer_metrics.controls.mark))
             .flex_none()
             .when(!locked_collapse, |d| {
                 d.child(
@@ -150,7 +151,7 @@ impl ContextDrawer {
                                 .justify_center()
                                 .child(
                                     ComputerMark::from_identity(&computer.identity)
-                                        .size(18.)
+                                        .size(drawer_metrics.controls.mark)
                                         .busy(
                                             computer.busy,
                                             format!("drawer-computer-{}", computer.key),
@@ -177,7 +178,7 @@ impl ContextDrawer {
                             .justify_center()
                             .child(
                                 Icon::new("sidebar-drawer-collapse")
-                                    .with_size(px(15.))
+                                    .with_size(px(drawer_metrics.controls.icon))
                                     .color(t.muted),
                             ),
                     ),
@@ -187,7 +188,7 @@ impl ContextDrawer {
             .group(CHIP_GROUP)
             .accessibility_label(collapse_label)
             .tooltip(crate::ui::components::tooltip(hint))
-            .min_w(px(18.))
+            .min_w(px(drawer_metrics.controls.mark))
             .flex_shrink(1.)
             .overflow_hidden()
             .h(px(theme::control_compact()))
@@ -196,7 +197,7 @@ impl ContextDrawer {
             .flex_row()
             .gap(px(visuals::spacing().inline))
             .items_center()
-            .rounded(px(metric::SIDEBAR_ROW_RADIUS))
+            .rounded(px(visuals::corners().button))
             .cursor(theme::clickable_cursor())
             .when(locked_collapse, |d| d.bg(unselected_hover_bg))
             .hover(move |s| s.bg(unselected_hover_bg))
@@ -207,22 +208,26 @@ impl ContextDrawer {
             }))
             .child(leading_logo)
             .child(
-                div()
-                    .min_w_0()
+                crate::features::ui_templates::pane_title(&t)
                     .flex_shrink(1.)
-                    .max_w(px(140.))
-                    .truncate()
-                    .text_size(px(ty.content))
-                    .line_height(px(ty.line_height))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(t.text)
-                    .child(location.clone()),
+                    .max_w(px(drawer_metrics.widths.name))
+                    .text_color(if drawer.header_secondary {
+                        t.sidebar_text
+                    } else {
+                        t.text
+                    })
+                    .when_some(drawer_ty, |d, ty| {
+                        d.text_size(px(ty.title))
+                            .line_height(px(ty.title_line_height))
+                            .font_weight(FontWeight(ty.title_weight))
+                    })
+                    .child(computer.label.clone()),
             )
             .when(computer.running, |d| {
                 d.child(
                     div()
                         .id("inspector-computer-running-dot")
-                        .size(px(6.))
+                        .size(px(drawer_metrics.controls.status))
                         .flex_none()
                         .rounded_full()
                         .bg(t.success),
@@ -236,7 +241,7 @@ impl ContextDrawer {
             .w(px(theme::control_compact()))
             .h(px(theme::control_compact()))
             .flex_none()
-            .rounded(px(metric::SIDEBAR_ROW_RADIUS))
+            .rounded(px(visuals::corners().button))
             .flex()
             .items_center()
             .justify_center()
@@ -251,8 +256,8 @@ impl ContextDrawer {
             })
             .child(
                 Icon::new("ellipsis")
-                    .with_size(px(15.))
-                    .stroke(1.7)
+                    .with_size(px(drawer_metrics.controls.icon))
+                    .stroke(drawer_metrics.lines.action)
                     .color(if more_highlighted { t.text } else { t.muted }),
             );
 
@@ -263,8 +268,8 @@ impl ContextDrawer {
         let host = cx.weak_entity();
         let history_title = history_label.clone();
         let actions_menu = PopoverMenu::new("inspector-computer-more-menu")
-            .anchor(Anchor::TopRight)
-            .offset(px(metric::MENU_PADDING))
+            .anchor(Anchor::TopLeft)
+            .offset(px(visuals::spacing().tight))
             .open(self.actions_menu_open)
             .on_open_change({
                 let host = host.clone();
@@ -281,60 +286,65 @@ impl ContextDrawer {
             .menu(move |menu, _, _| {
                 let mut menu = menu
                     .variant(MenuVariant::SidebarAction)
-                    .min_w(px(192.))
+                    .min_w(px(drawer_metrics.widths.menu))
                     .keyboard_navigation();
-                for (mode, selector, icon_name, label_key) in [
-                    (
-                        AdeFilesView::Grid,
-                        "inspector-menu-view-grid",
-                        "layout-grid",
-                        "ade.files.view.icons",
-                    ),
-                    (
-                        AdeFilesView::List,
-                        "inspector-menu-view-list",
-                        "list",
-                        "ade.files.view.list",
-                    ),
-                    (
-                        AdeFilesView::Tree,
-                        "inspector-menu-view-tree",
-                        "list-tree",
-                        "ade.files.view.outline",
-                    ),
-                ] {
-                    let host = host.clone();
-                    menu = menu.item(
-                        MenuItem::new(tr(label_key))
-                            .selector(selector)
-                            .icon(icon_name)
-                            .checked(current_view == mode)
+                if files_selected {
+                    for (mode, selector, icon_name, label_key) in [
+                        (
+                            AdeFilesView::Grid,
+                            "inspector-menu-view-grid",
+                            "layout-grid",
+                            "ade.files.view.icons",
+                        ),
+                        (
+                            AdeFilesView::List,
+                            "inspector-menu-view-list",
+                            "list",
+                            "ade.files.view.list",
+                        ),
+                        (
+                            AdeFilesView::Tree,
+                            "inspector-menu-view-tree",
+                            "list-tree",
+                            "ade.files.view.outline",
+                        ),
+                    ] {
+                        let host = host.clone();
+                        menu = menu.item(
+                            MenuItem::new(tr(label_key))
+                                .selector(selector)
+                                .icon(icon_name)
+                                .checked(current_view == mode)
+                                .on_click(move |_, cx| {
+                                    let _ = host.update(cx, |s, cx| {
+                                        s.actions_menu_open = false;
+                                        s.files_browser
+                                            .update(cx, |fb, cx| fb.set_view_mode(mode, cx));
+                                        cx.emit(ContextDrawerEvent::OpenFiles);
+                                    });
+                                }),
+                        );
+                    }
+                    menu = menu.item({
+                        let host = host.clone();
+                        MenuItem::new(tr("settings.files.showHidden"))
+                            .selector("inspector-menu-show-hidden")
+                            .icon("eye")
+                            .checked(show_hidden_files)
                             .on_click(move |_, cx| {
                                 let _ = host.update(cx, |s, cx| {
                                     s.actions_menu_open = false;
-                                    s.files_browser
-                                        .update(cx, |fb, cx| fb.set_view_mode(mode, cx));
-                                    cx.emit(ContextDrawerEvent::OpenFiles);
+                                    s.preferences.update(cx, |p, cx| {
+                                        p.change(
+                                            |p| p.files.show_hidden_files = !show_hidden_files,
+                                            cx,
+                                        )
+                                    });
                                 });
-                            }),
-                    );
+                            })
+                    });
+                    menu = menu.separator();
                 }
-                menu = menu.item({
-                    let host = host.clone();
-                    MenuItem::new(tr("settings.files.showHidden"))
-                        .selector("inspector-menu-show-hidden")
-                        .icon("eye")
-                        .checked(show_hidden_files)
-                        .on_click(move |_, cx| {
-                            let _ = host.update(cx, |s, cx| {
-                                s.actions_menu_open = false;
-                                s.preferences.update(cx, |p, cx| {
-                                    p.change(|p| p.files.show_hidden_files = !show_hidden_files, cx)
-                                });
-                            });
-                        })
-                });
-                menu = menu.separator();
                 let open_history = {
                     let host = host.clone();
                     move |_: &mut Window, cx: &mut App| {
@@ -362,7 +372,6 @@ impl ContextDrawer {
                     }
                 };
                 menu = menu
-                    .item(history_item)
                     .item(
                         MenuItem::new(tr("puppytwo.inspector.settings"))
                             .selector("inspector-menu-settings")
@@ -370,6 +379,7 @@ impl ContextDrawer {
                             .checked(settings_selected)
                             .on_click(open_inline_settings),
                     )
+                    .item(history_item)
                     .separator();
                 if hosted {
                     if can_install_screen {
@@ -460,7 +470,7 @@ impl ContextDrawer {
                                 .apply(
                                     div()
                                         .id("inspector-computer-running-dot")
-                                        .size(px(6.))
+                                        .size(px(drawer_metrics.controls.status))
                                         .flex_none()
                                         .rounded_full()
                                         .bg(if computer.running {
@@ -510,7 +520,7 @@ impl ContextDrawer {
                         }))
                         .child(
                             Icon::new("sidebar-drawer-collapse")
-                                .with_size(px(15.))
+                                .with_size(px(drawer_metrics.controls.icon))
                                 .color(t.muted),
                         )
                         .into_any_element(),
@@ -532,8 +542,9 @@ impl ContextDrawer {
         let header = h_flex()
             .id("inspector-drawer-header")
             .debug_selector(|| "inspector-drawer-header".into())
+            .relative()
             .w_full()
-            .h(px(INSPECTOR_HEADER_HEIGHT))
+            .h(px(inspector_header_height()))
             .flex_shrink_0()
             .items_center()
             .border_color(t.divider);
@@ -567,25 +578,39 @@ impl ContextDrawer {
         }
         let header = header
             .child(computer_chip)
-            .child(
-                h_flex()
-                    .flex_shrink_0()
-                    .ml(px(visuals::spacing().tight))
-                    .items_center()
-                    .gap(px(visuals::spacing().micro))
-                    .child(files_tab)
-                    .when_some(screen_tab, |d, tab| d.child(tab)),
-            )
+            .child(actions_menu)
             .child(spacer)
-            .child(actions_menu);
+            .children(screen_tab)
+            .child(files_tab);
         let mut header = Some(header);
         parts::children(root, |n| match n.slot {
-            Slot::DrawerHeader => Some(
-                n.paint
+            Slot::DrawerHeader => {
+                let mut bar = n
+                    .paint
                     .apply(header.take()?, false)
-                    .gap(px(n.gap_px().into()))
-                    .into_any_element(),
-            ),
+                    .gap(px(n.gap_px().into()));
+                if !n.paint.has_border_bottom() {
+                    match drawer.divider {
+                        po_theme::visuals::DrawerDivider::None => {}
+                        po_theme::visuals::DrawerDivider::Full => {
+                            bar = bar.border_b_1();
+                        }
+                        po_theme::visuals::DrawerDivider::Inset(inset) => {
+                            bar = bar.child(
+                                div()
+                                    .debug_selector(|| "inspector-drawer-header-divider".into())
+                                    .absolute()
+                                    .bottom_0()
+                                    .left(px(inset))
+                                    .right(px(inset))
+                                    .h(px(visuals::spacing().stroke))
+                                    .bg(t.sidebar_divider),
+                            );
+                        }
+                    }
+                }
+                Some(bar.into_any_element())
+            }
             Slot::ActiveSurface => Some(parts::viewport(n, body.take()?)),
             _ => None,
         })

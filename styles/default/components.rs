@@ -4,7 +4,7 @@ use po_ui_templates::visuals::*;
 pub fn components(v: &Visuals, _dark: bool) -> ComponentStyles {
     ComponentStyles {
         pane_header: PaneHeader {
-            height: 52.,
+            height: 40.,
             leading: v.spacing.panel,
             trailing: v.spacing.group,
             mark: 16.,
@@ -48,6 +48,11 @@ pub fn components(v: &Visuals, _dark: bool) -> ComponentStyles {
             margin_top: v.spacing.normal,
             inset: v.spacing.normal,
             padding: v.spacing.normal,
+        },
+        drawer: DrawerStyle {
+            divider: DrawerDivider::Inset(v.spacing.group),
+            header_secondary: true,
+            reading: Some(DrawerReading::balanced()),
         },
     }
 }

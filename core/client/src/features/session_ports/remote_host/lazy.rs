@@ -1,9 +1,9 @@
 //! [`LazyRemoteAgentSessionPort`]: a chat on another computer that opens
 //! before the computer answers, unified over [`HostClient::remote_ssh`].
 use crate::agent::contract::session_port::{
-    AgentSessionPort, DisplayRead, DurableRun, MachineCapabilities, RunEvent, RunSource,
-    SessionCommand, SessionCommandOutcome, SessionControlAction, SessionPortError, SessionStatus,
-    SessionSummary, SubmitTurn,
+    AgentCatalogMode, AgentSessionPort, DisplayRead, DurableRun, MachineCapabilities, RunEvent,
+    RunSource, SessionCommand, SessionCommandOutcome, SessionControlAction, SessionPortError,
+    SessionStatus, SessionSummary, SubmitTurn,
 };
 use crate::features::session_ports::host::HostClient;
 use crate::workspace::hosts::remote::{Hosts, runtime};
@@ -23,6 +23,81 @@ pub struct LazyRemoteAgentSessionPort {
     // Shared by all views of this chat. A slow or offline peer must never
     // cause a second discovery for every render or retained-tab snapshot.
     discovery: Arc<Mutex<Discovery>>,
+    draft: Option<RemoteSelection>,
+}
+
+/// IDs are opaque Host values. Never derive an execution target from a display label.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteSelection {
+    pub provider: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub mode: Option<String>,
+}
+
+impl RemoteSelection {
+    /// Only a fresh draft may take an unambiguous default. A disappearing
+    /// selection is not a request to run a different Agent.
+    pub fn sole_default(caps: &MachineCapabilities) -> Option<Self> {
+        let [provider] = caps.providers.as_slice() else {
+            return None;
+        };
+        let model = provider
+            .resolved_models()
+            .into_iter()
+            .find(|m| m.is_default);
+        Some(Self {
+            provider: provider.id.clone(),
+            effort: model
+                .as_ref()
+                .and_then(|m| m.effective_default_effort().map(str::to_owned)),
+            model: model.map(|m| m.id),
+            mode: None,
+        })
+    }
+
+    pub fn validate(&self, caps: &MachineCapabilities) -> Result<(), SessionPortError> {
+        let provider = caps
+            .providers
+            .iter()
+            .find(|p| p.id == self.provider)
+            .ok_or_else(|| {
+                SessionPortError::invalid_input(
+                    "This Agent is no longer available. Choose an Agent again.",
+                )
+            })?;
+        if self
+            .mode
+            .as_ref()
+            .is_some_and(|mode| !provider.modes.contains(mode))
+        {
+            return Err(SessionPortError::invalid_input(
+                "Choose a supported Agent mode.",
+            ));
+        }
+        if let Some(model) = &self.model {
+            let models = provider.resolved_models();
+            let selected = models.iter().find(|m| &m.id == model).ok_or_else(|| {
+                SessionPortError::invalid_input(
+                    "This model is no longer available. Choose another model.",
+                )
+            })?;
+            if self
+                .effort
+                .as_ref()
+                .is_some_and(|e| !selected.reasoning_efforts.contains(e))
+            {
+                return Err(SessionPortError::invalid_input(
+                    "Choose a supported reasoning effort.",
+                ));
+            }
+        } else if self.effort.is_some() {
+            return Err(SessionPortError::invalid_input(
+                "Choose a model before setting reasoning effort.",
+            ));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Default)]
@@ -32,11 +107,35 @@ struct Discovery {
 }
 
 impl LazyRemoteAgentSessionPort {
+    /// Verify identity on a worker before enabling the first follow-up.
+    pub fn restore_saved_session(
+        &self,
+        session: String,
+        expected: Option<String>,
+    ) -> Result<(), SessionPortError> {
+        self.inner.restore_saved_session(session, expected)
+    }
+
     pub fn new(hosts: Arc<Hosts>, folder_id: String, device_name: String) -> Self {
         Self {
             inner: HostClient::remote_ssh(hosts, folder_id, device_name),
             discovery: Arc::default(),
+            draft: None,
         }
+    }
+
+    pub fn with_selection(mut self, choice: RemoteSelection) -> Self {
+        self.inner.select_provider(choice.provider.clone());
+        self.draft = Some(choice);
+        self
+    }
+
+    pub fn catalog(
+        &self,
+        refresh: bool,
+    ) -> Result<crate::features::session_ports::host::HostCatalog, SessionPortError> {
+        self.inner
+            .agent_catalog(AgentCatalogMode::Detailed, refresh)
     }
 }
 
@@ -46,7 +145,14 @@ impl AgentSessionPort for LazyRemoteAgentSessionPort {
         if let Some(caps) = self.inner.cached_capabilities() {
             return caps;
         }
-        if !state.pending && state.retry_at.is_none_or(|deadline| Instant::now() >= deadline) {
+        if self.inner.restoring() {
+            return MachineCapabilities::remote_host(Vec::new());
+        }
+        if !state.pending
+            && state
+                .retry_at
+                .is_none_or(|deadline| Instant::now() >= deadline)
+        {
             state.pending = true;
             let port = self.clone();
             runtime().spawn_blocking(move || {
@@ -54,7 +160,9 @@ impl AgentSessionPort for LazyRemoteAgentSessionPort {
                 let result = port.inner.discover(false);
                 let mut state = port.discovery.lock().unwrap();
                 state.pending = false;
-                state.retry_at = result.err().map(|_| Instant::now() + Duration::from_secs(10));
+                state.retry_at = result
+                    .err()
+                    .map(|_| Instant::now() + Duration::from_secs(10));
             });
         }
         MachineCapabilities::remote_host(Vec::new())
@@ -64,7 +172,46 @@ impl AgentSessionPort for LazyRemoteAgentSessionPort {
         self.inner.list_sessions(limit)
     }
 
-    fn submit(&self, turn: SubmitTurn) -> Result<DurableRun, SessionPortError> {
+    fn submit(&self, mut turn: SubmitTurn) -> Result<DurableRun, SessionPortError> {
+        // A sleeping cloud computer serves its history without a live Host.
+        // Verify the binding on this worker when it first wakes for a turn.
+        if let Some(sid) = turn.session_id.as_deref() {
+            if self.inner.bound_session_id().is_none() {
+                self.inner
+                    .open_saved_session(sid, turn.provider_id.as_deref())?;
+            }
+        } else if self.inner.bound_session_id().is_none() {
+            // Summary carries listings, not runnable providers. Recheck the exact choice
+            // on the worker before the first turn, including after a catalog invalidation.
+            if let Some(choice) = &self.draft {
+                if turn
+                    .provider_id
+                    .as_ref()
+                    .is_some_and(|p| p != &choice.provider)
+                {
+                    return Err(SessionPortError::conflict(
+                        "This draft belongs to another Agent.",
+                    ));
+                }
+                choice.validate(&self.catalog(false)?.capabilities)?;
+                turn.provider_id = Some(choice.provider.clone());
+                turn.model_id.clone_from(&choice.model);
+                turn.effort.clone_from(&choice.effort);
+                turn.mode_id.clone_from(&choice.mode);
+            } else if turn.provider_id.is_none() {
+                let catalog = self.catalog(false)?;
+                let Some(only) = RemoteSelection::sole_default(&catalog.capabilities) else {
+                    return Err(SessionPortError::invalid_input(
+                        "Choose an Agent before starting a chat.",
+                    ));
+                };
+                turn.provider_id = Some(only.provider);
+            }
+            if let Some(id) = &turn.provider_id {
+                // Explicit VM choices have their own admission path (including sign-in errors).
+                self.inner.select_provider(id);
+            }
+        }
         self.inner.submit(turn)
     }
 
@@ -88,12 +235,19 @@ impl AgentSessionPort for LazyRemoteAgentSessionPort {
         self.inner.read_display(session_id, after_revision)
     }
 
-    fn subscribe_wake(&self, wake: Arc<dyn Fn() + Send + Sync>) -> Option<Box<dyn FnOnce() + Send>> {
+    fn subscribe_wake(
+        &self,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> Option<Box<dyn FnOnce() + Send>> {
         self.inner.subscribe_wake(wake)
     }
 
     fn command(&self, command: SessionCommand) -> Result<SessionCommandOutcome, SessionPortError> {
         self.inner.command(command)
+    }
+
+    fn retry(&self) -> Result<(), SessionPortError> {
+        self.inner.retry()
     }
 
     fn close_session(&self) {

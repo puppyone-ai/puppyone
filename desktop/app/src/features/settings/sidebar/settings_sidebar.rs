@@ -42,7 +42,7 @@ pub(in crate::features::settings) fn scope_mark(
 /// The reader's role and the space's plan, as the switcher's menu says them.
 fn role_and_plan(space: &CloudMachine) -> String {
     let plan = tr(&format!(
-        "settings.plan.name.{}",
+        "native.plan.name.{}",
         PlanKey::of(space.plan_id.as_deref().unwrap_or("free")).key()
     ))
     .to_owned();

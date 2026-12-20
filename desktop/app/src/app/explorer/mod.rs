@@ -132,6 +132,7 @@ pub(in crate::app) enum ExplorerEvent {
 
 pub(in crate::app) struct Explorer {
     pub(crate) drawer_skin: Option<std::sync::Arc<crate::features::ui_templates::Skin>>,
+    pub(crate) drawer_reading: Option<po_theme::visuals::DrawerReading>,
     session: Entity<ExplorerSession>,
     preferences: Entity<PreferencesStore>,
     /// The window whose terminals' Agent file activity rows show.
@@ -227,6 +228,7 @@ impl Explorer {
         });
         Self {
             drawer_skin: None,
+            drawer_reading: None,
             session,
             preferences,
             presence_owner: String::new(),
@@ -299,14 +301,9 @@ impl Explorer {
             cx.notify();
         }
     }
-    /// Background surface for the Explorer: `canvas` when embedded inside the
-    /// ADE View's right Context Drawer, `sidebar` in the IDE View's left column.
+    /// A tree keeps the same material on either side of the workspace.
     fn surface_bg(&self, t: Theme) -> Rgba {
-        if self.embedded_under_header {
-            t.canvas
-        } else {
-            t.sidebar
-        }
+        t.sidebar
     }
     /// The disclosure motion's frame: the visible rows are committed to it,
     /// and while it runs the Explorer asks for the next frame (its own: a

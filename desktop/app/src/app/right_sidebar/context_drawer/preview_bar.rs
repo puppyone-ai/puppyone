@@ -7,7 +7,7 @@ use crate::{
         collapse_breadcrumbs, path_breadcrumbs, root_crumb_mark, selector_path,
     },
     localization::t as tr,
-    theme::{self, metric},
+    theme,
     ui::{
         appearance::ActiveAppearance,
         components::{
@@ -27,24 +27,22 @@ impl ContextDrawer {
     /// `FilesBrowser::render_toolbar` pixel-for-pixel so opening an MD, image, or
     /// any file never morphs the header path format into a separate back bar.
     pub(super) fn render_preview(&self, relative: PathBuf, cx: &mut Context<Self>) -> AnyElement {
+        let drawer_metrics = visuals::drawer();
         use crate::documents::SaveStatus;
         use po_ui_templates::surface::{Region, Slot};
         let t = cx.palette();
         let ty = theme::ty();
-        let hover_bg = if t.agent_stage {
-            theme::alpha(t.hover, 0.65)
-        } else {
-            t.hover
-        };
-        let sep_color = theme::mix(t.subtle, t.border, 0.45);
-        let disabled_fg = theme::mix(t.subtle, t.border, 0.5);
+        let colors = t.drawer_colors();
+        let hover_bg = colors.hover;
+        let sep_color = colors.separator;
+        let disabled_fg = colors.disabled;
 
         let back_target = relative.clone();
         let back_btn = div()
             .id("context-preview-back")
             .debug_selector(|| "context-preview-back".into())
-            .w(px(26.))
-            .h(px(26.))
+            .w(px(drawer_metrics.controls.button))
+            .h(px(drawer_metrics.controls.button))
             .flex_none()
             .rounded(px(visuals::corners().field))
             .flex()
@@ -61,16 +59,16 @@ impl ContextDrawer {
             }))
             .child(
                 Icon::new("chevron-left")
-                    .with_size(px(15.))
-                    .stroke(1.5)
+                    .with_size(px(drawer_metrics.controls.icon))
+                    .stroke(drawer_metrics.lines.icon)
                     .color(t.muted),
             );
 
         let fwd_btn = div()
             .id("context-preview-forward")
             .debug_selector(|| "context-preview-forward".into())
-            .w(px(26.))
-            .h(px(26.))
+            .w(px(drawer_metrics.controls.button))
+            .h(px(drawer_metrics.controls.button))
             .flex_none()
             .rounded(px(visuals::corners().field))
             .flex()
@@ -78,8 +76,8 @@ impl ContextDrawer {
             .justify_center()
             .child(
                 Icon::new("chevron-right")
-                    .with_size(px(15.))
-                    .stroke(1.5)
+                    .with_size(px(drawer_metrics.controls.icon))
+                    .stroke(drawer_metrics.lines.icon)
                     .color(disabled_fg),
             );
 
@@ -103,7 +101,7 @@ impl ContextDrawer {
             let host = cx.weak_entity();
             let ellipsis_trigger = gpui_kit::base::Button::new("context-preview-crumb-ellipsis")
                 .debug_selector(|| "context-preview-crumb-ellipsis".into())
-                .h(px(22.))
+                .h(px(drawer_metrics.controls.compact))
                 .px(px(visuals::spacing().compact))
                 .flex_none()
                 .rounded(px(visuals::corners().control))
@@ -121,7 +119,7 @@ impl ContextDrawer {
                 .child("…");
             let ellipsis_menu = PopoverMenu::new("context-preview-crumb-ellipsis-menu")
                 .anchor(Anchor::TopLeft)
-                .offset(px(metric::MENU_PADDING))
+                .offset(px(visuals::spacing().tight))
                 .open(self.preview_crumbs_menu_open)
                 .on_open_change({
                     let host = host.clone();
@@ -138,7 +136,7 @@ impl ContextDrawer {
                 .menu(move |menu, _, _| {
                     let mut menu = menu
                         .variant(MenuVariant::SidebarAction)
-                        .min_w(px(164.))
+                        .min_w(px(drawer_metrics.widths.crumb_menu))
                         .keyboard_navigation();
                     for (label, path) in &hidden_ancestors {
                         let host = host.clone();
@@ -204,9 +202,14 @@ impl ContextDrawer {
                 .id(id)
                 .debug_selector(move || selector.clone())
                 .when(house, |d| d.group("context-preview-crumb-root"))
-                .min_w(px(22.))
-                .when(is_here, |d| d.flex_shrink_0().max_w(px(180.)))
-                .when(!is_here, |d| d.flex_shrink(1.).max_w(px(140.)))
+                .min_w(px(drawer_metrics.controls.compact))
+                .when(is_here, |d| {
+                    d.flex_shrink_0()
+                        .max_w(px(drawer_metrics.widths.preview_name))
+                })
+                .when(!is_here, |d| {
+                    d.flex_shrink(1.).max_w(px(drawer_metrics.widths.crumb))
+                })
                 .truncate()
                 .px(px(visuals::spacing().compact))
                 .py(px(visuals::spacing().stroke))
@@ -283,44 +286,45 @@ impl ContextDrawer {
             .id("context-preview-bar")
             .debug_selector(|| "context-preview-bar".into())
             .w_full()
-            .h(px(38.))
+            .h(px(drawer_metrics.files.toolbar))
             .flex_shrink_0()
             .px(px(visuals::spacing().inline))
             .gap(px(visuals::spacing().micro))
             .items_center()
-            .bg(t.canvas)
+            .bg(t.sidebar)
             .child(back_btn)
             .child(fwd_btn)
             .child(trail);
         v_flex()
             .size_full()
-            .bg(t.canvas)
+            .bg(t.sidebar)
             .child(bar)
             .child(div().relative().flex_1().min_h_0().w_full().child(editor))
             .into_any_element()
     }
 
     pub(super) fn render_empty_preview(&self, cx: &mut Context<Self>) -> AnyElement {
+        let drawer_metrics = visuals::drawer();
         let t = cx.palette();
         let ty = theme::ty();
         let placeholder = v_flex()
             .id("inspector-empty-preview")
             .debug_selector(|| "inspector-empty-preview".into())
             .size_full()
-            .bg(t.canvas)
+            .bg(t.sidebar)
             .items_center()
             .justify_center()
             .p(px(visuals::spacing().outer))
             .gap(px(visuals::spacing().section))
             .child(
                 Icon::new("file-text")
-                    .with_size(px(24.))
-                    .stroke(1.4)
-                    .color(theme::alpha(t.subtle, 0.65)),
+                    .with_size(px(drawer_metrics.files.empty_icon))
+                    .stroke(drawer_metrics.lines.empty)
+                    .color(t.drawer_colors().missing),
             )
             .child(
                 div()
-                    .max_w(px(260.))
+                    .max_w(px(drawer_metrics.widths.preview_hint))
                     .text_center()
                     .text_size(px(ty.right.meta))
                     .line_height(px(ty.right.meta_line_height))
@@ -330,7 +334,10 @@ impl ContextDrawer {
             .child(
                 Button::new("inspector-browse-files")
                     .variant(ButtonVariant::Outline)
-                    .icon(Icon::product(ProductIcon::Folder).with_size(px(13.5)))
+                    .icon(
+                        Icon::product(ProductIcon::Folder)
+                            .with_size(px(drawer_metrics.controls.action_icon)),
+                    )
                     .label(tr("puppytwo.inspector.browseFiles"))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ContextDrawerEvent::OpenFiles))),
             )

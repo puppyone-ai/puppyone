@@ -1,6 +1,6 @@
 //! Typed component defaults for a single appearance. Only the authoring
 //! boundary understands the previous flat Components struct.
-use super::{Location, Visuals, component_defaults};
+use super::{DrawerReading, Location, Visuals, component_defaults};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ComponentStyles {
@@ -13,6 +13,24 @@ pub struct ComponentStyles {
     pub history: HistoryStyle,
     pub markdown: MarkdownStyle,
     pub path_heading: PathHeading,
+    pub drawer: DrawerStyle,
+}
+
+/// How the right drawer separates its header bar from the active surface when
+/// `context_drawer/layout.rs` does not declare an explicit `border_b`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DrawerDivider {
+    None,
+    Full,
+    Inset(f32),
+}
+
+/// Right-drawer header and narrow-drawer reading contract in `components.rs`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DrawerStyle {
+    pub divider: DrawerDivider,
+    pub header_secondary: bool,
+    pub reading: Option<DrawerReading>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -131,6 +149,14 @@ impl ComponentStyles {
             .all(|v| (0.0..=96.).contains(&v))
         {
             return Err("Invalid header, tile centre or inset in components.rs".into());
+        }
+        if let DrawerDivider::Inset(inset) = self.drawer.divider
+            && !(0.0..=64.).contains(&inset)
+        {
+            return Err("Invalid drawer.divider inset in components.rs".into());
+        }
+        if let Some(reading) = &self.drawer.reading {
+            reading.validate()?;
         }
         Ok(())
     }

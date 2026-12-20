@@ -32,9 +32,10 @@ use gpui::{prelude::*, *};
 use gpui_kit::base::v_flex;
 use std::path::PathBuf;
 
-/// Height of the right Context Drawer's Row 1 header, matching `theme::HEADER`
-/// so it aligns flush with the window's top bar in headerless mode.
-pub(in crate::app) const INSPECTOR_HEADER_HEIGHT: f32 = theme::HEADER;
+/// One height for painting, pane allocation, monitor motion and hit testing.
+pub(in crate::app) fn inspector_header_height() -> f32 {
+    visuals::drawer().controls.header
+}
 
 /// User actions emitted by the ADE View Context Drawer.
 pub(super) enum ContextDrawerEvent {
@@ -181,6 +182,7 @@ impl ContextDrawer {
             .workbench_template;
         let skin = self.templates.read(cx).skin(choice.as_deref());
         if std::sync::Arc::ptr_eq(&self.files_browser.read(cx).skin, &skin) {
+            self.sync_borrowed_views(cx);
             return;
         }
         if cx.has_active_drag() {
@@ -253,6 +255,17 @@ impl ContextDrawer {
             Files,
             changed(FileTree) || skin.has_background(Files) || skin.has_background(Drawer)
         );
+        let explorer_reading = if active == Some(Surface::Files) {
+            skin.resolve_drawer().reading
+        } else {
+            None
+        };
+        if self.context.explorer.read(cx).drawer_reading != explorer_reading {
+            self.context.explorer.update(cx, |e, cx| {
+                e.drawer_reading = explorer_reading;
+                cx.notify();
+            });
+        }
         bind!(source_control, Git, changed(Git) || changed(Record));
         bind!(
             cloud_history,
@@ -260,9 +273,11 @@ impl ContextDrawer {
             changed(History) || changed(Record)
         );
         bind!(host_tools, HostTools, changed(HostTools));
-        bind!(cloud_screen, Screen, changed(Screen) || changed(Drawer));
+        // All ADE monitors measure their native viewport inline, including the
+        // official skin. A custom Screen layout can still place its own controls.
+        bind!(cloud_screen, Screen, true);
         let reading_style = if active == Some(Surface::Preview) {
-            skin.reading_style()
+            skin.drawer_reading_style()
         } else {
             Default::default()
         };
@@ -310,11 +325,9 @@ impl ContextDrawer {
         &self.files_browser
     }
 
-    /// Background ground for the ADE View Context Drawer: matches the editor
-    /// `canvas` across every resource tab so the drawer reads as a quiet peer
-    /// pane rather than a shaded sidebar.
+    /// The drawer and the conversation sidebar share one ground.
     pub fn surface_bg(&self, cx: &App) -> Rgba {
-        cx.palette().canvas
+        cx.palette().auxiliary()
     }
 
     pub(super) fn remote_device(&self, cx: &App) -> Option<String> {
@@ -324,7 +337,10 @@ impl ContextDrawer {
         };
         Some(id)
     }
-    fn screen_tab_available(&self, cx: &App) -> bool {
+
+    /// The display in front of the user is not a remote resource. This gate
+    /// drives both the header (including custom templates) and navigation.
+    pub(super) fn screen_tab_available(&self, cx: &App) -> bool {
         self.remote_device(cx).is_some()
             || (self.host.read(cx).project.is_some()
                 && crate::features::flags::cloud_screen_enabled(&self.preferences, cx))

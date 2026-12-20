@@ -219,6 +219,8 @@ pub enum AgentBenchEvent {
     },
     /// Pane `tab` closes.
     Close(Id),
+    /// The source pane submitted a user message, possibly before focus moved.
+    ChatSubmitted(Id),
     /// Tab `tab` of the global container is gone.
     GlobalTabClosed(Id),
     /// The global container's panes were resized (a divider let go).

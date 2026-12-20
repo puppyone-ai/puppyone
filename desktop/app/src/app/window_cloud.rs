@@ -41,6 +41,11 @@ pub(super) mod sign_in;
 /// What the Cloud asks of the window.
 pub(super) enum CloudEvent {
     OpenCloud(String),
+    NewCloudMachine,
+    ScreenBilling,
+    HoursBilling(String),
+    ReviewSpacePlan(String),
+    StorageFull(String),
     OpenSettings(Page),
     /// A Header card opened or closed.
     Popover(Option<Popover>),
@@ -139,9 +144,27 @@ struct ImportNotice {
     generation: u64,
     imported: usize,
     failed: usize,
+    full: Option<ImportStorage>,
     hovered: bool,
     /// Its time ran out while the pointer was on it.
     expired: bool,
+}
+#[derive(Clone)]
+struct ImportStorage {
+    project: String,
+    authority: crate::documents::AuthorityKey,
+    org: String,
+}
+impl ImportStorage {
+    fn current(&self, host: &WindowCloud, cx: &App) -> bool {
+        host.hosted().as_ref() == Some(&self.project)
+            && host.cloud_enabled(cx)
+            && crate::features::flags::payments_enabled(&host.preferences, cx)
+            && crate::features::cloud::owner_of(&self.project, cx).as_ref() == Some(&self.org)
+            && crate::features::cloud::account::broker_and_binding(cx).is_some_and(|(_, b)| {
+                crate::documents::AuthorityKey::from_binding(&b) == self.authority
+            })
+    }
 }
 impl EventEmitter<CloudEvent> for WindowCloud {}
 
@@ -176,6 +199,7 @@ impl WindowCloud {
         let screen = cx.new(|cx| CloudScreen::new(preferences.clone(), window, cx));
         cx.subscribe(&screen, |_, _, event: &CloudScreenEvent, cx| match event {
             CloudScreenEvent::WakeWorkspace => cx.emit(CloudEvent::WakeWorkspace),
+            CloudScreenEvent::Billing => cx.emit(CloudEvent::ScreenBilling),
             CloudScreenEvent::VisibilityChanged => cx.emit(CloudEvent::ScreenVisibilityChanged),
         })
         .detach();
@@ -528,7 +552,8 @@ impl WindowCloud {
         self.screen.read(cx).render_live(&self.screen, layout, cx)
     }
     pub fn screen_shown(&self, cx: &App) -> bool {
-        self.screen.read(cx).is_shown(cx)
+        let screen = self.screen.read(cx);
+        screen.is_shown(cx) && (!screen.in_home() || screen.is_expanded())
     }
     pub fn screen_expanded(&self, cx: &App) -> bool {
         self.screen.read(cx).is_expanded()
@@ -543,7 +568,10 @@ impl WindowCloud {
         self.screen.update(cx, |s, cx| s.release_control(cx));
     }
     pub fn close_screen(&mut self, cx: &mut Context<Self>) {
-        self.screen.update(cx, |s, cx| s.close(cx));
+        // Workspace file/URL actions do not own Home's inline monitor.
+        if !self.screen.read(cx).in_home() {
+            self.screen.update(cx, |s, cx| s.close(cx));
+        }
     }
     /// Computer Mode: the window's local workspace, whose computer (if it
     /// is one) the screen shows.
@@ -631,6 +659,15 @@ impl WindowCloud {
     }
     /// `ProjectNavigationFailure` for a Cloud opening of `project`.
     pub fn show_recovery(&mut self, project: String, failure: Failure, cx: &mut Context<Self>) {
+        if failure.code == "workspace-hours-exhausted"
+            && crate::features::flags::payments_enabled(&self.preferences, cx)
+            && crate::features::flags::cloud_enabled(&self.preferences, cx)
+            && crate::features::cloud::owner_of(&project, cx).is_some()
+            && crate::features::cloud::account::broker_and_binding(cx).is_some()
+        {
+            cx.emit(CloudEvent::HoursBilling(project));
+            return;
+        }
         self.recovery = Some((project, failure));
         self.recovery_copied = false;
         self.open_dialog(DialogKey::CloudRecovery, cx);
@@ -643,7 +680,7 @@ impl WindowCloud {
         &mut self,
         imported: usize,
         failed: usize,
-        _window: &mut Window,
+        source: &(String, crate::documents::AuthorityKey),
         cx: &mut Context<Self>,
     ) {
         if imported + failed == 0 {
@@ -655,15 +692,63 @@ impl WindowCloud {
             generation,
             imported,
             failed,
+            full: None,
             hovered: false,
             expired: false,
         });
+        if failed > 0
+            && let Some(org) = crate::features::cloud::owner_of(&source.0, cx)
+        {
+            self.check_import_storage(
+                generation,
+                ImportStorage {
+                    project: source.0.clone(),
+                    authority: source.1.clone(),
+                    org,
+                },
+                cx,
+            );
+        }
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(IMPORT_NOTICE_LIFETIME).await;
             let _ = this.update(cx, |s, cx| s.import_notice_timeout(generation, cx));
         })
         .detach();
         cx.notify();
+    }
+    /// The workbench doesn't say whether an import failed for quota. Show a separate,
+    /// optional storage reading only if a fresh owner read proves this space is full.
+    fn check_import_storage(&self, generation: u64, scope: ImportStorage, cx: &mut Context<Self>) {
+        if !scope.current(self, cx) {
+            return;
+        }
+        let Some(client) = crate::features::cloud::billing_client(cx) else {
+            return;
+        };
+        let org = scope.org.clone();
+        let user = scope.authority.user.clone();
+        let read = cx.background_spawn(async move {
+            client
+                .access(&org)
+                .is_ok_and(|a| a.can_manage_billing && a.user_id == user)
+                && client.usage(&org).is_ok_and(|u| u.storage_full_for(&org))
+        });
+        cx.spawn(async move |this, cx| {
+            if read.await {
+                let _ = this.update(cx, |s, cx| {
+                    if scope.current(s, cx)
+                        && let Some(n) = s
+                            .import_notice
+                            .as_mut()
+                            .filter(|n| n.generation == generation)
+                    {
+                        n.full = Some(scope);
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
     }
     fn import_notice_timeout(&mut self, generation: u64, cx: &mut Context<Self>) {
         match &mut self.import_notice {
@@ -712,7 +797,28 @@ impl WindowCloud {
         // or to put the project in one. Others, and partial failures, get the count.
         let chats = self.chats.read(cx);
         let mut action = None;
-        if n.failed == 0 && chats.can_manage && chats.available() {
+        if let Some(scope) = n.full.as_ref().filter(|scope| scope.current(self, cx)) {
+            let scope = scope.clone();
+            let generation = n.generation;
+            let host = self.weak.clone();
+            action = Some(NoticeAction::new(
+                "cloud-import-storage",
+                t("native.billing.storageFull"),
+                move |_, cx| {
+                    let _ = host.update(cx, |s, cx| {
+                        if s.import_notice
+                            .as_ref()
+                            .is_some_and(|n| n.generation == generation)
+                            && scope.current(s, cx)
+                        {
+                            s.import_notice = None;
+                            cx.emit(CloudEvent::StorageFull(scope.org.clone()));
+                            cx.notify();
+                        }
+                    });
+                },
+            ));
+        } else if n.failed == 0 && chats.can_manage && chats.available() {
             let in_chats: Vec<_> = chats
                 .active()
                 .map(|c| (c.id.clone(), super::cloud_agents_ui::chat_title(c)))

@@ -4,51 +4,27 @@ import Foundation
 @MainActor
 final class PersonalDirectory {
     private var devices: [PersonalComputerInfo] = []
-    private var generation = 0
-    private var loading = false
-    private var again = false
-    private var account: String?
+    func apply(_ snapshot: MachineSnapshot) {
+        devices = snapshot.personal
+    }
 
     var computers: [Computer] {
         devices.map { device in
-            var computer = Computer(id: device.id, name: device.name, shape: "macbook", color: "#667780",
+            let shape = ["windows", "win32"].contains(device.platform) ? "thinkpad" : "macbook"
+            var computer = Computer(id: device.id, name: device.name, shape: shape, color: "#667780",
                                     kind: "local", status: device.online ? .online : .offline,
+                                    hw: device.platform, seen: device.lastSeenAt.flatMap(Chat.parseDate).map(Chat.compactTime),
                                     folders: device.folders.filter(\.agent).map(\.id))
+            computer.paused = device.paused
+            computer.registration = device.registration
+            computer.entryFolder = device.entryFolder
             computer.folderLabels = Dictionary(uniqueKeysWithValues: device.folders.map { ($0.id, $0.label) })
             return computer
         }
     }
 
     func reset() {
-        generation += 1
         devices = []
-        account = nil
-        loading = false
-        again = false
-    }
-
-    func refresh(_ core: Mobile, publish: @escaping @MainActor () -> Void) {
-        guard core.account().state == .signedIn else { return }
-        if account != core.account().email { reset() }
-        account = core.account().email
-        if loading {
-            again = true
-            return
-        }
-        loading = true
-        let token = generation
-        Task {
-            repeat {
-                again = false
-                let result = try? await core.personalComputers()
-                guard token == generation else { return }
-                if let result, core.account().state == .signedIn, core.account().email == account {
-                    devices = result
-                    publish()
-                }
-            } while again
-            loading = false
-        }
     }
 
     func folder(_ cid: String, _ id: String?, agent: Bool = false) throws -> SharedFolder {
@@ -82,11 +58,26 @@ final class PersonalDirectory {
 @MainActor
 protocol PersonalHistory {
     func refreshPersonal()
-    func personalHistory(computer: String, folder: String) async throws -> [SessionInfo]
+    func personalHistory(computer: String, folder: String) async throws -> PersonalHistoryPage
 }
 
-extension CoreBackend: PersonalHistory {
-    func personalHistory(computer: String, folder: String) async throws -> [SessionInfo] {
+@MainActor protocol AccessDirectory {
+    func accessDevices() async throws -> [AccessDevice]
+}
+
+extension CoreBackend: AccessDirectory {
+    func accessDevices() async throws -> [AccessDevice] {
+        guard let core else { throw MobileError.Configuration }
+        return try await core.accessDevices()
+    }
+}
+
+extension CoreBackend: PersonalHistory, HostAgentDirectory {
+    func agentFeed(_ cid: String, folder: String, refresh: Bool) throws -> HostAgentFeed {
+        try personal.folder(cid, folder, agent: true).agentFeed(refresh: refresh)
+    }
+
+    func personalHistory(computer: String, folder: String) async throws -> PersonalHistoryPage {
         let handle = try personal.folder(computer, folder, agent: true)
         let rows = try await handle.sessions()
         _ = try personal.folder(computer, folder, agent: true)

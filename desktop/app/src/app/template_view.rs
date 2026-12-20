@@ -64,12 +64,14 @@ impl Frame {
                 }))
             && columns.next() == Some(&ui::Kind::Workbench.view().flex_1())
             && (!input.drawer
-                || columns.next()
-                    == Some(
-                        &ui::Kind::Drawer
-                            .view()
-                            .resizable(ui::official::panes::DEFAULT_RIGHT_SIDEBAR_WIDTH),
-                    ))
+                || columns.next().is_some_and(|node| {
+                    [
+                        ui::official::panes::DEFAULT_ADE_DRAWER_WIDTH,
+                        ui::official::panes::DEFAULT_RIGHT_SIDEBAR_WIDTH,
+                    ]
+                    .into_iter()
+                    .any(|width| node == &ui::Kind::Drawer.view().resizable(width))
+                }))
             && columns.next().is_none();
         Self {
             scene,

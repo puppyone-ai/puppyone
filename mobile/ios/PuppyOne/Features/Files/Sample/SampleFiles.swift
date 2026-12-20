@@ -12,7 +12,7 @@ struct FileView: View {
         let body = store.fileBody(cid, path: path)
         Group {
             switch body?.kind {
-            case "html": WebPage(html: FitnessPage.html).ignoresSafeArea(edges: .bottom)
+            case "html": WebPage(html: FitnessPage.html)
             case "md":
                 ScrollView {
                     VStack(alignment: .leading, spacing: 22) {
@@ -46,13 +46,12 @@ struct FileView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(PO.canvas)
-        .safeAreaInset(edge: .bottom) { AskAboutBar(name: path.last ?? "") { askAbout(node) } }
+        .safeAreaInset(edge: .bottom) { EditWithAI(cid: cid, path: path) }
         .navigationTitle(path.last ?? "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    Button { askAbout(node) } label: { Label("Ask About This File", systemImage: "bubble.left") }
                     ShareLink(item: (body?.lines ?? body?.blocks?.map(\.text) ?? [path.joined(separator: "/")]).joined(separator: "\n")) {
                         Label("Share", systemImage: "square.and.arrow.up")
                     }
@@ -61,10 +60,6 @@ struct FileView: View {
                 } label: { Image(systemName: "ellipsis") }
             }
         }
-    }
-
-    private func askAbout(_ node: FileNode?) {
-        store.navigator.startNewChat(cid, folder: path.dropLast().joined(separator: "/"), text: "看一下 \(node?.n ?? "")：")
     }
 }
 

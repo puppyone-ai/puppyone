@@ -58,6 +58,34 @@ fn a_card_keeps_saving_its_sessions_as_chats() {
 }
 
 #[test]
+fn recent_sends_survive_restore_without_rewriting_legacy_order_or_spaces() {
+    let mut library = Library::default();
+    library.insert_last(card("first"));
+    library.insert_last(card("second"));
+    let legacy = to_saved(&library).unwrap();
+    let mut library = read_library(legacy).unwrap();
+    let first = library.cards[0].sessions[0].id.clone();
+    let second = library.cards[1].sessions[0].id.clone();
+    assert_eq!(library.session(&first).unwrap().sent_order, None);
+    assert!(library.record_send(&second));
+    let place = Place::loose(Machine::Local);
+    assert_eq!(titles(&library, &place), ["second", "first"]);
+    library.session_mut(&first).unwrap().updated_at_ms = Some(i64::MAX);
+    let mut restored = read_library(to_saved(&library).unwrap()).unwrap();
+    assert_eq!(restored.session(&second).unwrap().sent_order, Some(1));
+    assert_eq!(restored.session(&first).unwrap().sent_order, None);
+    assert_eq!(titles(&restored, &place), ["second", "first"]);
+    assert!(restored.record_send(&first));
+    assert_eq!(restored.session(&first).unwrap().sent_order, Some(2));
+    assert_eq!(titles(&restored, &place), ["first", "second"]);
+    let dragged = restored.card_of(&second).unwrap().id.clone();
+    assert!(restored.move_to(&dragged, place.clone(), None));
+    assert_eq!(titles(&restored, &place), ["second", "first"]);
+    assert_eq!(restored.session(&second).unwrap().sent_order, Some(1));
+    assert!(restored.spaces.is_empty());
+}
+
+#[test]
 fn a_folded_space_is_saved_folded() {
     let mut l = Library::default();
     let work = l.add_space(Machine::Local, "Work".into());

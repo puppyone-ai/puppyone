@@ -1,0 +1,186 @@
+//! Personal screens use the machine relay, not a project workspace.
+use super::*;
+use po_workspace::cloud::auth::model::Binding;
+use po_workspace::workspace::cloud::sandbox::ConnectedScreen;
+use po_workspace::workspace::cloud::screen::{H264Decoder, H264Sink, StreamStats, webrtc};
+use po_workspace::workspace::screen::{ScreenFailure, ScreenPort, ScreenTarget};
+
+#[derive(uniffi::Record)]
+pub struct VideoSize {
+    pub width: u32,
+    pub height: u32,
+}
+
+#[uniffi::export(with_foreign)]
+pub trait VideoOutput: Send + Sync {
+    /// One ordered Annex-B access unit. Return dimensions only after native presentation succeeds.
+    fn decode(&self, data: Vec<u8>, generation: u64) -> Option<VideoSize>;
+}
+
+pub(super) struct Personal {
+    account: Binding,
+    device: String,
+    registration: String,
+    output: Arc<dyn VideoOutput>,
+    pub(super) display: Mutex<Option<String>>,
+    pub(super) displays: Mutex<Vec<String>>,
+    pub(super) allowed: AtomicBool,
+    pub(super) enabled: AtomicBool,
+}
+
+impl Personal {
+    pub(super) fn new(
+        shared: &Shared,
+        id: &str,
+        output: Arc<dyn VideoOutput>,
+    ) -> Result<Self, MobileError> {
+        let device = id
+            .strip_prefix("device:")
+            .ok_or(MobileError::Configuration)?
+            .to_owned();
+        let account = shared
+            .broker
+            .signed_in_binding()
+            .ok_or(MobileError::Configuration)?;
+        let registration = shared.places.lock().unwrap().peers.registration(&device)
+            .ok_or_else(|| MobileError::Failed { reason: "Computer unavailable.".into() })?.to_owned();
+        let peer = Self {
+            account,
+            device,
+            registration,
+            output,
+            display: Mutex::default(),
+            displays: Mutex::default(),
+            allowed: AtomicBool::new(false),
+            enabled: AtomicBool::new(false),
+        };
+        if !peer.current(shared) {
+            return Err(MobileError::Failed {
+                reason: "Computer unavailable.".into(),
+            });
+        }
+        Ok(peer)
+    }
+
+    pub(super) fn current(&self, shared: &Shared) -> bool {
+        shared.broker.signed_in_binding().as_ref() == Some(&self.account)
+            && shared
+                .places
+                .lock()
+                .unwrap()
+                .peers
+                .registration(&self.device) == Some(self.registration.as_str())
+    }
+}
+
+#[derive(Clone)]
+struct Video(Arc<Inner>, u64);
+impl H264Sink for Video {
+    type Decoder = Self;
+    fn create_decoder(&self) -> Self {
+        self.clone()
+    }
+    fn stats(&self) -> StreamStats {
+        StreamStats::default()
+    }
+    fn update_stats(&self, _: StreamStats) {}
+}
+impl H264Decoder for Video {
+    fn decode_annex_b(&mut self, data: &[u8]) -> bool {
+        let Some(peer) = &self.0.personal else {
+            return false;
+        };
+        if !self.0.current(self.1) || !peer.current(&self.0.shared) {
+            return false;
+        }
+        let Some(size) = peer.output.decode(data.to_vec(), self.1) else {
+            return false;
+        };
+        if !self.0.current(self.1) || size.width == 0 || size.height == 0 {
+            return false;
+        }
+        self.0.set(ScreenState::Live {
+            width: size.width,
+            height: size.height,
+        });
+        true
+    }
+}
+
+pub(super) fn connection_failure(error: ScreenFailure) -> ScreenState {
+    use po_workspace::cloud::auth::Error;
+    use po_workspace::workspace::hosts::status_client::removal_code;
+    use ScreenFailure::*;
+    let message = match error {
+        Disabled => return ScreenState::Off,
+        NoDesktop => return ScreenState::NoDesktop { pending: false },
+        Caller(e) | Signaling(e) if removal_code(&e).is_some() =>
+            "Access from this device was revoked. Sign in again.",
+        Caller(Error::Http(404 | 405 | 422) | Error::Response(404 | 405 | 422, ..)) =>
+            "The server does not support this client registration. Check the server version.",
+        Caller(Error::SecureStorage) =>
+            "Could not verify this device's local identity. Unlock it and retry.",
+        Caller(Error::Expired | Error::InvalidCredentials | Error::SessionChanged)
+        | Signaling(Error::Expired | Error::InvalidCredentials | Error::SessionChanged) =>
+            "This device's sign-in is no longer valid. Sign in again.",
+        Caller(_) => "This device could not register for computer access. Check the connection and retry.",
+        Signaling(_) => "Could not reach the screen relay. Check the connection and retry.",
+        Offline => "The other computer did not respond to the screen request.",
+        Busy => "Screen busy. Close any other viewer and retry.",
+        _ => "Could not connect to this display.",
+    };
+    ScreenState::Failed { message: message.into() }
+}
+
+pub(super) async fn stream(inner: Arc<Inner>, run: u64, cancel: Cancellation) {
+    let Some(peer) = &inner.personal else { return };
+    if !peer.current(&inner.shared) {
+        return inner.set(ScreenState::Unavailable);
+    }
+    let target = ScreenTarget::Personal {
+        broker: inner.shared.broker.clone(),
+        binding: peer.account.clone(),
+        device: peer.registration.clone(),
+        display: peer.display.lock().unwrap().clone(),
+    };
+    let stop = cancel.clone();
+    let session = blocking(move || target.connect(true, &stop)).await;
+    if !inner.current(run) {
+        return;
+    }
+    let session = match session {
+        Ok(s) => s,
+        Err(error) => return inner.set(connection_failure(error)),
+    };
+    let (
+        ConnectedScreen::WebRtc {
+            signal,
+            ice_servers,
+            ..
+        },
+        Some(caps),
+    ) = (session.transport, session.capabilities)
+    else {
+        return inner.set(ScreenState::Unavailable);
+    };
+    let (tx, rx) = async_channel::bounded(256);
+    {
+        let mut commands = inner.commands.lock().unwrap();
+        if !inner.current(run) || !peer.current(&inner.shared) {
+            return;
+        }
+        peer.allowed.store(caps.control, Ordering::Release);
+        *peer.displays.lock().unwrap() = caps.displays.into_iter().map(|d| d.id).collect();
+        *commands = Some(tx);
+    }
+    inner.events.changed();
+    let _ = webrtc::run_session(signal, ice_servers, rx, || {}, Video(inner.clone(), run)).await;
+    if inner.current(run) {
+        peer.enabled.store(false, Ordering::Release);
+        peer.allowed.store(false, Ordering::Release);
+        *inner.commands.lock().unwrap() = None;
+        inner.set(ScreenState::Failed {
+            message: "Screen disconnected. Reconnect to try again.".into(),
+        });
+    }
+}

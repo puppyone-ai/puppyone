@@ -14,17 +14,92 @@ fn the_empty_stream_placeholder_does_not_hide_thinking_before_first_text(cx: &mu
     chat.machine.push(|run| run.assistant_text = "  \n".into());
     draw(cx);
     assert!(cx.debug_bounds(INITIAL_TURN_HEADER).is_some());
+    assert!(cx.debug_bounds("agent-reply-dots").is_none());
     chat.machine
         .push(|run| run.assistant_text = "开始\n\n".into());
     draw(cx);
     assert!(cx.debug_bounds(LIVE).is_none());
     assert_eq!(shown_turns(&chat.ctrl)[0].answer, "开始\n\n");
+    // The provider delta precedes the first visible paragraph by one native
+    // stream frame. Until that commit, the empty body has no footer.
+    assert!(cx.debug_bounds("agent-reply-dots").is_none());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(16));
+    draw(cx);
+    let dots = cx
+        .debug_bounds("agent-reply-dots")
+        .expect("visible output owns the dots");
+    assert!(dots.size.width > px(0.) && dots.size.height > px(0.));
+    chat.ctrl.set_quiet_for(std::time::Duration::from_secs(121));
+    draw(cx);
+    assert!(cx.debug_bounds("agent-turn-wait:unresponsive").is_none());
+    assert!(chat.ctrl.snapshot().running(), "text never completes a run");
     chat.machine
         .push(|run| run.state = DurableRunState::Succeeded);
     draw(cx);
     assert!(cx.debug_bounds(LIVE).is_none());
     assert!(cx.debug_bounds(INITIAL_TURN_HEADER).is_none());
+    assert!(cx.debug_bounds("agent-reply-dots").is_none());
     assert!(!chat.ctrl.snapshot().running());
+}
+
+#[gpui::test]
+fn reply_footer_workbench_and_timeout_follow_the_same_turn(cx: &mut TestAppContext) {
+    let (chat, cx) = setup(cx, Some(running()));
+    let badge = |cx: &mut VisualTestContext| {
+        chat.panel
+            .read_with(cx, |p, _| p.presentation().unwrap().running)
+    };
+    let quiet = |cx: &mut VisualTestContext| {
+        chat.ctrl.set_quiet_for(Duration::from_secs(121));
+        chat.panel.update(cx, |_, cx| cx.notify());
+        draw(cx);
+    };
+    quiet(cx);
+    assert!(cx.debug_bounds("agent-turn-wait:unresponsive").is_some());
+    let late = chat
+        .machine
+        .push(|run| run.assistant_text = "First paragraph.\n\n".into());
+    quiet(cx);
+    assert!(badge(cx));
+    assert!(cx.debug_bounds("agent-turn-wait:unresponsive").is_none());
+    cx.executor().advance_clock(Duration::from_millis(16));
+    draw(cx);
+    assert!(cx.debug_bounds("agent-reply-dots").is_some());
+    assert!(cx.debug_bounds("agent-turn-wait:unresponsive").is_none());
+    chat.machine.push(|run| {
+        run.tools.push(DurableToolCall {
+            call_id: "check".into(),
+            name: "bash".into(),
+            state: "executing".into(),
+            text_offset: Some(run.assistant_text.len() as u64),
+            ..Default::default()
+        })
+    });
+    quiet(cx);
+    assert!(badge(cx));
+    assert!(cx.debug_bounds("agent-reply-dots").is_none());
+    assert!(cx.debug_bounds("agent-tool-active").is_some());
+    assert!(cx.debug_bounds("agent-turn-wait:unresponsive").is_none());
+    chat.machine.push(|run| {
+        run.tools[0].state = "completed".into();
+        run.assistant_text.push_str("Final answer.\n\n");
+    });
+    quiet(cx);
+    cx.executor().advance_clock(Duration::from_millis(16));
+    draw(cx);
+    assert!(cx.debug_bounds("agent-reply-dots").is_some());
+    assert!(cx.debug_bounds("agent-tool-active").is_none());
+    chat.machine
+        .push(|run| run.state = DurableRunState::Succeeded);
+    quiet(cx);
+    assert!(!badge(cx));
+    assert!(cx.debug_bounds("agent-reply-dots").is_none());
+    assert!(cx.debug_bounds("agent-turn-wait:unresponsive").is_none());
+    chat.machine.runs.track(&late);
+    quiet(cx);
+    assert!(!chat.ctrl.snapshot().running() && !badge(cx));
+    assert!(cx.debug_bounds("agent-reply-dots").is_none());
 }
 
 #[gpui::test]

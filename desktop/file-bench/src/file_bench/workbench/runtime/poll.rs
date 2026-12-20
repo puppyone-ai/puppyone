@@ -40,7 +40,16 @@ impl Runtime {
                 // A Header switch shows its own recovery; other openings
                 // report through the error dialog.
                 match (failure, self.preparing_root.take()) {
-                    (Some(failure), _) => self.last_cloud_failure = Some(failure),
+                    (Some(failure), _) => {
+                        if let Some((project, authority)) = self.preparing_cloud.take() {
+                            self.last_cloud_failure = Some(super::FailedCloudOpen {
+                                project,
+                                authority,
+                                action_generation: preparing.cloud_action_generation,
+                                failure,
+                            });
+                        }
+                    }
                     (None, Some(root)) => self.root_failure = Some((root, error)),
                     (None, None) => self.error = Some(error),
                 }
@@ -62,7 +71,8 @@ impl Runtime {
                             state: Workbench::default(),
                             slots: BTreeMap::new(),
                             hibernated: BTreeMap::new(),
-                            view_states: crate::file_bench::workbench::view_state::ViewStateStore::new(),
+                            view_states:
+                                crate::file_bench::workbench::view_state::ViewStateStore::new(),
                             recent_files: Vec::new(),
                             rows,
                             starting: !self.file_window,
@@ -95,6 +105,21 @@ impl Runtime {
                 if let Some((authority, docs)) = self.prewarming.get_mut(&project) {
                     docs.poll(wake);
                     if docs.error.take().is_some() {
+                        use crate::workspace::cloud::opening::{Failure, Recovery};
+                        let failure =
+                            docs.cloud_failure
+                                .lock()
+                                .unwrap()
+                                .take()
+                                .unwrap_or_else(|| {
+                                    Failure::new("workspace-open-failed", Recovery::Retry)
+                                });
+                        self.failed_prewarms.push(super::FailedCloudOpen {
+                            action_generation: docs.cloud_action_generation,
+                            project: project.clone(),
+                            authority: authority.clone(),
+                            failure,
+                        });
                         finished = Some(None);
                     } else if let Some(rows) = docs.tree_update.take()
                         && let Some(ws) = docs.workspace.clone()
@@ -140,10 +165,16 @@ impl Runtime {
         }
         if let Some(recovering) = &mut self.recovering {
             recovering.poll(wake);
-            if let Some(error) = recovering.error.take() {
+            if let Some(message) = recovering.error.take() {
+                let code = recovering
+                    .cloud_failure
+                    .lock()
+                    .unwrap()
+                    .take()
+                    .map(|f| f.code);
                 self.recovering = None;
                 self.reopen_file = None;
-                self.recovery = Some(Err(error));
+                self.recovery = Some(Err(super::RecoveryError { message, code }));
             } else if let Some(rows) = recovering.tree_update.take() {
                 let ws = recovering.workspace.clone().unwrap();
                 self.recovering = None;

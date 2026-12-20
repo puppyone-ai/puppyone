@@ -12,10 +12,10 @@
 //! lands later is ignored; a session that changed during a refresh is
 //! refreshed again as soon as that one ends.
 #[cfg(test)]
-pub(crate) mod test_support;
-#[cfg(test)]
 #[path = "../../../../../../tests/regression/model-connections/component/po_app/model_connections/managed/tests.rs"]
 mod component_tests;
+#[cfg(test)]
+pub(crate) mod test_support;
 mod wallet;
 
 pub use wallet::{
@@ -23,9 +23,9 @@ pub use wallet::{
     parse_usage,
 };
 
+use crate::cloud::auth::{Broker, model::ApiRequest};
 use crate::workspace::model_connections::ManagedComputeSnapshot;
 pub use crate::workspace::model_connections::TopUp;
-use crate::cloud::auth::{Broker, model::ApiRequest};
 use futures_util::future::{Either, select};
 use gpui::*;
 use reqwest::Method;
@@ -272,6 +272,17 @@ impl ManagedCompute {
     pub fn signed_in(&self) -> bool {
         self.session.is_some()
     }
+    /// Do not paint a previous account's cached balance during a session switch.
+    pub(crate) fn matches_account(&self, cx: &App) -> bool {
+        let Some((broker, _)) = crate::features::cloud::account::broker_and_binding(cx) else {
+            return false;
+        };
+        broker.signed_in_binding().is_some_and(|b| {
+            self.session
+                .as_ref()
+                .is_some_and(|s| s.key == crate::cloud::auth::reservation::key(&b))
+        })
+    }
     /// `managed.reason`.
     pub fn reason(&self) -> Reason {
         if self.session.is_none() {
@@ -513,6 +524,18 @@ impl ManagedCompute {
     pub fn sign_in(&mut self, cx: &mut Context<Self>) {
         self.sign_in_failed = !(self.hooks.sign_in)(cx);
         cx.notify();
+    }
+
+    pub(crate) fn resume_top_up(&self, reopen: bool, cx: &mut App) {
+        if !self.matches_account(cx) {
+            return;
+        }
+        if let (Some(store), Some(session)) = (&self.backing, &self.session)
+            && let Some(url) = store.read(cx).service().resume_top_up(&session.key)
+            && reopen
+        {
+            cx.open_url(&url);
+        }
     }
 
     /// Top up with `pack`: the checkout opens in the system browser; the

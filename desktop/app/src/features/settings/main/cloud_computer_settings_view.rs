@@ -93,6 +93,7 @@ impl SettingsWorkspaceSurface {
         let Some((broker, binding)) = account::broker_and_binding(cx) else {
             return;
         };
+        let submitted = binding.clone();
         self.computer_page.saving = Some(key);
         self.computer_page.error = None;
         cx.notify();
@@ -134,11 +135,41 @@ impl SettingsWorkspaceSurface {
                     }
                     Err(err) => {
                         s.computer_page.error = Some(err);
+                        if value
+                            && key == SavingKey::Stream
+                            && s.page == Page::CloudComputer
+                            && s.cloud_project.as_ref() == Some(&project)
+                            && account::broker_and_binding(cx).is_some_and(|(_, b)| b == submitted)
+                        {
+                            s.review_computer_billing(err, project, cx);
+                        }
                     }
                 }
                 cx.notify();
             });
         }));
+    }
+
+    fn review_computer_billing(
+        &mut self,
+        error: SandboxError,
+        project: String,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::features::settings::BillingIntent;
+        let intent = match error {
+            SandboxError::HoursExhausted => BillingIntent::Hours(project),
+            SandboxError::PlanRequired => BillingIntent::Screen {
+                target: crate::workspace::machine::ConnectionTarget::Cloud(project),
+                name: self
+                    .computer_page
+                    .label
+                    .clone()
+                    .unwrap_or_else(|| tr("cloud.home.location.cloud").to_owned()),
+            },
+            _ => return,
+        };
+        self.open_billing(intent, None, cx);
     }
 
     pub(super) fn cloud_computer(&self, t: Theme, cx: &mut Context<Self>) -> AnyElement {
@@ -253,27 +284,36 @@ impl SettingsWorkspaceSurface {
         if let Some(error) = self.computer_page.error {
             let msg = match error {
                 SandboxError::PlanRequired => tr("cloud.settings.computer.planRequired"),
+                SandboxError::HoursExhausted => tr("cloud.message.workspace-hours-exhausted"),
                 SandboxError::Busy => tr("cloud.settings.computer.workbenchBusy"),
                 SandboxError::Failed => tr("cloud.settings.computer.failed"),
             };
             section = section.child(div().pb(px(10.)).child(MutedRow::new(msg).danger()));
+            if matches!(
+                error,
+                SandboxError::PlanRequired | SandboxError::HoursExhausted
+            ) && crate::features::flags::payments_enabled(&self.preferences, cx)
+                && let Some(project) = self.cloud_project.clone()
+            {
+                section = section.child(
+                    crate::ui::components::Button::new("computer-billing")
+                        .label(tr("native.billing.reviewPlanAction"))
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.review_computer_billing(error, project.clone(), cx);
+                        })),
+                );
+            }
         }
         let mut rows = v_flex().w_full().gap(px(12.));
         if show_screen {
-            rows = rows.child(
-                h_flex()
-                    .w_full()
-                    .items_stretch()
-                    .gap(px(12.))
-                    .child(card(
-                        "cloud-computer-stream-toggle",
-                        SavingKey::Stream,
-                        stream_on,
-                        tr("cloud.settings.computer.stream"),
-                        stream_help,
-                        cx,
-                    )),
-            );
+            rows = rows.child(h_flex().w_full().items_stretch().gap(px(12.)).child(card(
+                "cloud-computer-stream-toggle",
+                SavingKey::Stream,
+                stream_on,
+                tr("cloud.settings.computer.stream"),
+                stream_help,
+                cx,
+            )));
         }
         if show_isolated_agents {
             rows = rows.child(h_flex().w_full().items_stretch().gap(px(12.)).child(card(
@@ -292,13 +332,8 @@ impl SettingsWorkspaceSurface {
                 .label
                 .clone()
                 .unwrap_or_else(|| tr("cloud.home.location.cloud").to_owned());
-            rows = rows.child(self.cloud_computer_banner_card(
-                computer_key,
-                label,
-                identity,
-                t,
-                cx,
-            ));
+            rows =
+                rows.child(self.cloud_computer_banner_card(computer_key, label, identity, t, cx));
         }
         section.child(rows).into_any_element()
     }

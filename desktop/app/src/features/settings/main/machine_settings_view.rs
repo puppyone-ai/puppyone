@@ -14,8 +14,8 @@ use crate::ui::components::{
     SettingRow, SettingsChange, SettingsList, SettingsNote, SettingsSection, SettingsSubsection,
 };
 use crate::ui::form_input::TextInput;
-use crate::workspace::cloud::services::{self, Member, MemberRole, SPACE_NAME_MAX};
 use crate::workspace::cloud::machines::{CloudMachine, mark_initial, mark_tone};
+use crate::workspace::cloud::services::{self, Member, MemberRole, SPACE_NAME_MAX};
 use gpui::{prelude::*, *};
 use gpui_kit::base::{Disableable as _, h_flex, v_flex};
 
@@ -252,7 +252,20 @@ impl SettingsWorkspaceSurface {
                         crate::features::cloud::global_machines(cx)
                             .update(cx, |spaces, cx| spaces.ensure(true, true, true, cx));
                     }
-                    Err(_) => s.space_page.failed = true,
+                    Err(error) => {
+                        s.space_page.failed = true;
+                        if error.seat_purchase_required()
+                            && s.space_page.owner
+                            && let Some((namespace, space)) = s.space_page.context.clone()
+                            && s.plan_scope_context(cx) == Some((namespace, space.clone()))
+                        {
+                            s.open_billing(
+                                crate::features::settings::BillingIntent::SeatReview(space),
+                                None,
+                                cx,
+                            );
+                        }
+                    }
                 }
                 cx.notify();
             })

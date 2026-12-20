@@ -57,7 +57,7 @@ pub use machines::{
     name as machine_name, read as global_machines_read,
 };
 pub use repository::RepositoryCloud;
-pub use screen::{CloudScreen, CloudScreenEvent, ScreenLayout, ScreenState};
+pub use screen::{CloudScreen, CloudScreenEvent, Glance, ScreenLayout, ScreenState};
 #[cfg(test)]
 pub use workspace_agents::Invite;
 #[cfg(feature = "dev-capture")]

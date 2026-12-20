@@ -37,6 +37,9 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
     @ObservationIgnored var handles: [String: SampleChatHandle] = [:]
     @ObservationIgnored var running: Set<String> = []
     @ObservationIgnored private var counter = 0
+    #if DEBUG
+    @ObservationIgnored private var failHistoryOnce = ProcessInfo.processInfo.environment["PUPPYONE_SAMPLE_HISTORY_RETRY"] == "1"
+    #endif
     @ObservationIgnored weak var sink: (any BackendSink)?
     @ObservationIgnored private let sampleUser: UserInfo
 
@@ -59,8 +62,23 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
         }
         let d = SampleData.load()
         sampleUser = d.user
-        computers = d.computers
-        fs = d.fs
+        var machines = d.computers
+        var files = d.fs
+        #if DEBUG
+        let environment = ProcessInfo.processInfo.environment
+        if environment["PUPPYONE_SAMPLE_LONG_FOLDER"] == "1",
+           let index = files["todo"]?.firstIndex(where: { $0.n == "workspace" }) {
+            files["todo"]?[index].kids = (1...40).map { FileNode(n: "Folder \($0)", d: "Now", kids: []) }
+        }
+        if environment["PUPPYONE_SAMPLE_HOST_CHATS"] == "1" {
+            machines.insert(Computer(id: "device:pc", name: "Office PC", shape: "thinkpad", color: "#667780",
+                                     kind: "local", status: .online, folders: ["one", "two"],
+                                     folderLabels: ["one": "One", "two": "Two", "read-only": "Files"],
+                                     registration: "preview"), at: 0)
+        }
+        #endif
+        computers = machines
+        fs = files
         commitsByComputer = d.commits
         changesByComputer = d.changes
         diffsByPath = d.diffs
@@ -80,7 +98,7 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
             account: nil,
             user: d.user,
             plan: d.plan,
-            computers: d.computers,
+            computers: machines,
             chats: models,
             foldedComputers: ["p44", "issues"],
             shapes: d.shapes,
@@ -93,7 +111,12 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
         }
     }
 
-    func attach(sink: any BackendSink) { self.sink = sink }
+    func attach(sink: any BackendSink) {
+        self.sink = sink
+        #if DEBUG
+        (sink as? MachineDirectorySink)?.didReadMachines(loaded: true, issue: nil)
+        #endif
+    }
     func start() { startSampleWork() }
 
     // MARK: AccountService
@@ -121,7 +144,17 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
 
     // MARK: ComputerDirectory
 
-    func refresh() { publishComputers() }
+    func refresh() {
+        #if DEBUG
+        // An external change lets UI tests distinguish a real re-list from a bouncing scroll view.
+        if ProcessInfo.processInfo.environment["PUPPYONE_SAMPLE_FILE_UPDATES"] == "1",
+           let root = fs["todo"]?.firstIndex(where: { $0.n == "workspace" }) {
+            let incoming = FileNode(n: nextId("Incoming-"), d: "Now", kids: [])
+            fs["todo"]?[root].kids?.insert(incoming, at: 0)
+        }
+        #endif
+        publishComputers()
+    }
     func loadSessions(computerId: String) { _ = computerId }
 
     // MARK: ChatService
@@ -325,3 +358,22 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
     var nowLabel: String { Date.now.formatted(date: .omitted, time: .shortened) }
     private func publishComputers() { sink?.backendDidUpdateComputers(computers, spaces: [], loadState: .ready) }
 }
+
+#if DEBUG
+extension SampleBackend: PersonalHistory {
+    func refreshPersonal() {}
+
+    func personalHistory(computer: String, folder: String) async throws -> PersonalHistoryPage {
+        guard computer == "device:pc", self.computer(computer)?.canSend(in: folder) == true else {
+            throw AppStore.ServiceUnavailable()
+        }
+        if folder == "two" && failHistoryOnce {
+            failHistoryOnce = false
+            throw MobileError.Failed(reason: "Couldn’t read chats.")
+        }
+        let row = SessionInfo(id: "same-id", computerId: computer, title: "From \(folder)", agentId: "antigravity",
+                              ownerName: nil, updatedAt: "2026-12-14T00:00:00Z", shared: false, activity: nil)
+        return PersonalHistoryPage(historyOnly: [], rows: [row], complete: true)
+    }
+}
+#endif

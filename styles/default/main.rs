@@ -14,7 +14,7 @@ pub fn view(cx: &Ui) -> View {
         .when(cx.drawer_open(), |r| {
             r.child(
                 cx.context_drawer()
-                    .resizable(px(panes::DEFAULT_RIGHT_SIDEBAR_WIDTH)),
+                    .resizable(px(panes::DEFAULT_ADE_DRAWER_WIDTH)),
             )
         })
 }

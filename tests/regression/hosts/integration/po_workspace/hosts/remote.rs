@@ -156,6 +156,41 @@ fn a_folder_on_another_computer_opens_through_the_cloud_tunnel() {
     });
 }
 
+#[test]
+fn caller_setup_failure_does_not_revoke_a_folder_or_retry_the_read() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct RefusingCaller(AtomicUsize);
+    impl Cloud for RefusingCaller {
+        fn catalog(&self) -> Result<Value, HostError> {
+            Ok(serde_json::json!({"devices": [{
+                "id": super::super::testing::DEVICE, "name": "Windows", "platform": "win32",
+                "state": "active", "online": true, "folders": [{
+                    "id": FOLDER, "name": "Home", "is_home": true, "state": "active",
+                    "capabilities": ["folder.read"]
+                }]
+            }]}))
+        }
+        fn certificate(&self, _: &str, _: &str) -> Result<Value, HostError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Err(caller_failure(AuthError::Unavailable))
+        }
+        fn revoke(&self, _: &str) -> Result<Value, HostError> { unreachable!() }
+        fn origin(&self) -> url::Url { unreachable!() }
+        fn tunnel(&self, _: &url::Url) -> Result<Box<dyn Socket>, HostError> { unreachable!() }
+    }
+
+    let cloud = Arc::new(RefusingCaller(AtomicUsize::new(0)));
+    let hosts = Hosts::new(cloud.clone());
+    let error = runtime().block_on(hosts.request(FOLDER, &Request::List { path: String::new() })).unwrap_err();
+    assert_eq!(error.code, "caller_network");
+    assert_eq!(cloud.0.load(Ordering::SeqCst), 1);
+    assert_eq!(caller_failure(AuthError::Http(403)).code, "caller_registration");
+    assert_eq!(caller_failure(AuthError::SecureStorage).code, "caller_identity");
+    assert_eq!(caller_failure(AuthError::Expired).code, "caller_session");
+    assert_eq!(auth_failure(&AuthError::Http(403)).code, "folder_unavailable");
+}
+
 /// A read survives a lost connection (it is asked again on a new one);
 /// a write is sent exactly once. A definite denial ends a watch.
 #[test]
@@ -335,4 +370,30 @@ fn only_one_explicit_home_is_preferred_and_never_replaces_a_remembered_path() {
             .entry_project(None)
             .is_none()
     );
+}
+
+#[test]
+fn only_confirmed_offline_reports_the_other_computer_as_offline() {
+    use super::super::device::Availability as State;
+    for (source, expected) in [
+        (AuthError::Http(422), State::Protocol),
+        (AuthError::Http(403), State::Registration),
+        (AuthError::Expired, State::Session),
+        (AuthError::SecureStorage, State::Identity),
+        (AuthError::Unavailable, State::Network),
+    ] {
+        let error = caller_failure(source);
+        assert_eq!(State::of(&error), expected);
+        // Reconnection events previously collapsed every failure to offline.
+        assert_eq!(State::of(&HostError::new(&error.code)), expected);
+    }
+    for (code, expected) in [
+        ("device_disconnected", State::Network),
+        ("device_timeout", State::Network),
+        ("device_busy", State::Busy),
+        ("device_offline", State::Offline),
+        ("folder_unavailable", State::Revoked),
+    ] {
+        assert_eq!(State::of(&HostError::new(code)), expected);
+    }
 }

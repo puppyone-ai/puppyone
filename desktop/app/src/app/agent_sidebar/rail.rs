@@ -63,6 +63,10 @@ impl AgentSidebar {
     ) {
         self.menu = None;
         self.customizing = None;
+        if self.overview {
+            cx.emit(AgentSidebarEvent::EnterComputer(machine));
+            return;
+        }
         if let Machine::Cloud(ref project_id) = machine {
             if project_id == "__creating__" || self.catalog.read(cx).is_creating(project_id) {
                 return;
@@ -139,7 +143,7 @@ impl AgentSidebar {
                     )
                     .into_any_element();
             }
-            let selected = active_machine == m.machine;
+            let selected = !self.overview && active_machine == m.machine;
             let led = Self::tile_led(m);
             let tip = m.display_name.to_string();
             let mark = ComputerMark::from_identity(&m.identity)
@@ -211,6 +215,7 @@ impl AgentSidebar {
             .py(px(visuals::spacing().inline))
             .gap(px(visuals::spacing().tight))
             .items_center()
+            .child(self.overview_tile(tile.edge, t, cx))
             .children(local_tiles)
             .children(divider)
             .child(
@@ -240,18 +245,44 @@ impl AgentSidebar {
         let group = SharedString::from(id);
         self.tile_frame(group.clone(), id.into(), size, false, t)
             .group(group.clone())
-            .tooltip(tooltip(tr("puppytwo.place.newCloudMachine")))
-            .on_click(cx.listener(|s, _, _, cx| {
-                s.menu = None;
-                cx.emit(AgentSidebarEvent::NewCloudMachine);
-            }))
+            .tooltip(tooltip(tr(
+                if crate::features::flags::host_devices_enabled(&self.preferences, cx)
+                    && crate::features::cloud::account::has_account(cx)
+                {
+                    "hosts.settings.add"
+                } else {
+                    "puppytwo.place.newCloudMachine"
+                },
+            )))
+            .on_click(cx.listener(|s, e: &ClickEvent, _, cx| s.add_computer(e.position(), cx)))
             .child(
-                Icon::new("plus")
+                Icon::product(ProductIcon::Add)
                     .with_size(px(visuals::sidebar().rail_icon))
                     .stroke(visuals::sidebar().action_stroke)
                     .color(t.ink_tertiary())
                     .group_hover_color(group, t.text),
             )
+    }
+
+    fn overview_tile(&self, edge: f32, t: &Theme, cx: &Context<Self>) -> Stateful<Div> {
+        self.tile_frame(
+            "agent-sidebar-overview".into(),
+            "agent-sidebar-overview".into(),
+            edge,
+            self.overview,
+            t,
+        )
+        .tooltip(tooltip(tr("ade.overview.title")))
+        .on_click(cx.listener(|_, _, _, cx| cx.emit(AgentSidebarEvent::ToggleOverview)))
+        .child(
+            Icon::product(ProductIcon::Computers)
+                .with_size(px(visuals::sidebar().rail_icon))
+                .color(if self.overview {
+                    t.text
+                } else {
+                    t.ink_secondary()
+                }),
+        )
     }
 
     fn tile_content(
@@ -515,7 +546,7 @@ impl AgentSidebar {
                     })
                     .into_any_element();
             }
-            let selected = active_machine == m.machine;
+            let selected = !self.overview && active_machine == m.machine;
             // Badges change the level of detail, never what the cursor means.
             // A connection still needs feedback in the compact presentation.
             let indicator = Self::tile_led(m);
@@ -601,6 +632,7 @@ impl AgentSidebar {
                             .min_w_0()
                             .flex_wrap()
                             .gap(gap)
+                            .child(self.overview_tile(tile.edge, t, cx))
                             .children(tiles)
                             .child(add_tile),
                     ),
@@ -628,6 +660,19 @@ impl AgentSidebar {
     ) -> AnyElement {
         let machines = &self.layout.rail_machines;
         let active_machine = self.sessions.read(cx).active_machine();
+        if self.overview {
+            return h_flex()
+                .h(px(header.height_px as f32))
+                .flex_none()
+                .items_center()
+                .pl(px(visuals::spacing().panel))
+                .mt(px(visuals::spacing().tight))
+                .text_size(px(theme::ty().left.content))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(t.text)
+                .child(tr("ade.overview.title"))
+                .into_any_element();
+        }
         let selected_machine = machines.iter().find(|d| d.machine == active_machine);
 
         let Some(m) = selected_machine else {
@@ -834,7 +879,7 @@ impl AgentSidebar {
                         }
                         cx.emit(AgentSidebarEvent::InspectComputer {
                             machine: inspect_machine.clone(),
-                            surface: InspectComputerSurface::Files,
+                            surface: InspectComputerSurface::Screen,
                         });
                     }))
                     .child(title),

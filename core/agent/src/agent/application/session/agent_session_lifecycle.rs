@@ -278,6 +278,7 @@ impl AgentSessionLifecycle {
             let owned = self
                 .runtime
                 .require_accessible_session(sender, Some(&Value::from(existing.id())))?;
+            require_matching_workspace(&owned.workspace_root(), Some(workspace_root))?;
             if let Some(expected_runtime) = requested_runtime.as_deref()
                 && expected_runtime != owned.runtime_id().as_str()
             {

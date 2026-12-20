@@ -12,7 +12,8 @@ use std::sync::{Arc, Mutex};
 
 use po_contracts::agent::contract::activity_semantics::is_tool_activity;
 use po_contracts::agent::contract::dto::{AgentProjection, Part, Turn as SourceTurn};
-use po_contracts::agent::contract::session_port::AgentSessionPort;
+use po_contracts::agent::contract::reference_identity::normalize_agent_workspace_relative_path;
+use po_contracts::agent::contract::session_port::{AgentSessionPort, InputPart, SubmitTurn};
 use po_contracts::wake::Wake;
 use po_client::features::chat_session::domain::activity_presentation::{
     agent_activity_summary, command_metadata, format_agent_activity_label, output_for_activity,
@@ -161,13 +162,17 @@ struct TurnCache {
     rows: HashMap<String, CachedTurn>,
 }
 
-struct Target {
+enum Target {
+    Personal(Arc<crate::SharedFolder>),
+    Cloud(CloudTarget),
+}
+
+struct CloudTarget {
     shared: std::sync::Weak<Shared>,
     account: po_workspace::cloud::auth::model::Binding,
     computer: String,
     phase: PhaseSink,
-    // A personal folder owns a fixed Host port, not a replaceable cloud picker.
-    port: Option<Mutex<Arc<CloudComputerSessionPort>>>,
+    port: Mutex<Arc<CloudComputerSessionPort>>,
 }
 
 #[derive(uniffi::Object)]
@@ -238,23 +243,20 @@ pub(crate) fn open(
         .map_err(|reason| MobileError::Failed { reason })?;
 
     let controller = UnifiedSessionController::new(port.clone(), session_id, Some(binding.user.clone()), wake);
-    let target = Target {
+    let target = Target::Cloud(CloudTarget {
         shared: Arc::downgrade(shared), account: binding, computer: computer_id,
-        phase: on_phase, port: Some(Mutex::new(port)),
-    };
+        phase: on_phase, port: Mutex::new(port),
+    });
     Ok(attach(controller, target, changes, events, reach))
 }
 
 pub(crate) fn open_personal(
-    shared: &Arc<Shared>, binding: po_workspace::cloud::auth::model::Binding,
+    user: String, folder: Arc<crate::SharedFolder>,
     port: Arc<dyn AgentSessionPort>, session_id: Option<String>, events: Arc<dyn ChatEvents>,
 ) -> Result<Arc<LiveChat>, MobileError> {
     let (wake, changes) = Wake::channel();
-    let controller = UnifiedSessionController::new(port, session_id, Some(binding.user.clone()), wake);
-    let target = Target {
-        shared: Arc::downgrade(shared), account: binding, computer: String::new(),
-        phase: Arc::new(|_| {}), port: None,
-    };
+    let controller = UnifiedSessionController::new(port, session_id, Some(user), wake);
+    let target = Target::Personal(folder);
     Ok(attach(controller, target, changes, events, Arc::default()))
 }
 
@@ -293,9 +295,11 @@ fn uuid_like() -> String {
 
 impl LiveChat {
     fn active(&self) -> bool {
-        !self.closed.load(Ordering::SeqCst) && self.target.as_ref().is_none_or(|target| {
-            target.shared.upgrade().and_then(|s| s.broker.signed_in_binding()).as_ref() == Some(&target.account)
-        })
+        !self.closed.load(Ordering::SeqCst) && match &self.target {
+            Some(Target::Personal(folder)) => folder.current(po_workspace::workspace::hosts::protocol::Capability::Agent).is_ok(),
+            Some(Target::Cloud(target)) => target.shared.upgrade().and_then(|s| s.broker.signed_in_binding()).as_ref() == Some(&target.account),
+            None => true,
+        }
     }
 }
 
@@ -309,8 +313,8 @@ impl LiveChat {
         let state = self.controller.snapshot();
         if state.loading || state.submitting { return true; }
         let Some(id) = state.session_id.as_deref() else { return true };
-        let Some(port) = &target.port else { return true };
-        if !port.lock().unwrap().invalidate_history(id) {
+        let Target::Cloud(target) = target else { return true };
+        if !target.port.lock().unwrap().invalidate_history(id) {
             // A live run already owns its Host feed. Never replace that feed or
             // start a second connection in response to a notification.
             return state.running() || state.resolving;
@@ -326,8 +330,7 @@ impl LiveChat {
 
     pub fn read_update(&self, after: u64) -> ChatUpdate {
         let mut cache = self.cache.lock().unwrap();
-        let state = self.controller.snapshot();
-        let projection = self.controller.projection();
+        let (state, projection) = self.controller.snapshot_with_display();
         let approval = projection.approvals.first().map(|a| ApprovalInfo {
             request_id: a.request_id.clone(),
             title: a.title.trim().to_owned(),
@@ -364,6 +367,13 @@ impl LiveChat {
                 .error
                 .as_ref()
                 .map(|e| e.message.clone())
+                .or_else(|| {
+                    state
+                        .diagnostic
+                        .as_ref()
+                        .filter(|d| d.blocking)
+                        .map(|d| d.summary.clone())
+                })
                 .or(sent_error)
                 .or(ending),
             teammate,
@@ -374,10 +384,9 @@ impl LiveChat {
     /// A provider is pinned by the first turn. Changing the computer's picker
     /// defaults must not silently redirect an existing conversation.
     pub fn choose(&self, cli_id: Option<String>, model: Option<String>, effort: Option<String>) -> bool {
-        let Some(target) = &self.target else { return false };
+        let Some(Target::Cloud(target)) = &self.target else { return false };
         let Some(shared) = target.shared.upgrade() else { return false };
-        let Some(port) = &target.port else { return false };
-        let mut port = port.lock().unwrap();
+        let mut port = target.port.lock().unwrap();
         let state = self.controller.snapshot();
         if self.closed.load(Ordering::SeqCst) || state.submitting || state.running()
             || state.is_teammate_readonly() || shared.broker.signed_in_binding().as_ref() != Some(&target.account)
@@ -401,16 +410,41 @@ impl LiveChat {
     /// Sends a message (a new chat's first message creates its session). It
     /// shows at once as the chat's pending prompt, until its turn arrives.
     pub fn send(&self, text: String) -> Result<(), MobileError> {
-        let _selection = self.target.as_ref().and_then(|target| target.port.as_ref()).map(|p| p.lock().unwrap());
+        self.send_workspace_files(text, Vec::new())
+    }
+
+    /// Files already on this Host are workspace mentions, not uploaded bytes or
+    /// an instruction interpolated into the user's text. The Host resolves them.
+    pub fn send_workspace_files(&self, text: String, paths: Vec<String>) -> Result<(), MobileError> {
+        let _selection = match &self.target {
+            Some(Target::Cloud(target)) => Some(target.port.lock().unwrap()),
+            _ => None,
+        };
         if !self.active() { return Err(MobileError::Failed { reason: "Chat is no longer open.".into() }); }
+        let mut turn = SubmitTurn::default();
+        if !paths.is_empty() {
+            turn.parts.push(InputPart::Text { text: text.clone() });
+            for path in paths {
+                let value = serde_json::Value::String(path);
+                let relative_path = normalize_agent_workspace_relative_path(Some(&value))
+                    .filter(|p| p != "." && value.as_str() == Some(p.as_str()))
+                    .ok_or_else(|| MobileError::Failed { reason: "Choose a file inside this workspace.".into() })?;
+                turn.parts.push(InputPart::WorkspaceMention { relative_path, display_name: None });
+            }
+        }
         let after = self.controller.projection().turns.len();
         *self.sent.lock().unwrap() = Some(Sent {
-            text: text.clone(),
+            text: if turn.parts.is_empty() { text.clone() } else { turn.prompt_text() },
             after,
             error: None,
         });
         self.controller.set_draft(text);
-        self.controller.submit_draft().map(|_| ()).map_err(|e| {
+        let result = if turn.parts.is_empty() {
+            self.controller.submit_draft()
+        } else {
+            self.controller.submit(turn.parts)
+        };
+        result.map(|_| ()).map_err(|e| {
             if let Some(sent) = self.sent.lock().unwrap().as_mut() {
                 sent.error = Some(e.message.clone());
             }

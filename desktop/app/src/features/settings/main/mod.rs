@@ -12,7 +12,7 @@ mod machine_livery_view;
 mod machine_settings_view;
 mod other_app_imports_settings_view;
 mod other_computers_settings_view;
-mod plan;
+pub(crate) mod plan;
 mod privacy_settings_view;
 mod repository_settings_views;
 mod style_settings_view;

@@ -179,10 +179,10 @@ impl AgentBenchLauncher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<(Id, Id)> {
-        let target = match MachineId::from_tab_root(&root) {
-            MachineId::Local => DraftTarget::Local,
-            MachineId::Cloud(project) => DraftTarget::Cloud(project),
-            MachineId::Remote(_) => DraftTarget::Remote(self.new_remote_draft(&root, cx)?),
+        let target = match ConnectionTarget::from_tab_root(&root) {
+            ConnectionTarget::Local => DraftTarget::Local,
+            ConnectionTarget::Cloud(project) => DraftTarget::Cloud(project),
+            ConnectionTarget::Remote(_) => DraftTarget::Remote(self.new_remote_draft(&root, cx)?),
         };
         let workbench = self.workbench.upgrade()?;
         let (group, tab) = workbench.update(cx, |wb, cx| {
@@ -253,7 +253,7 @@ impl AgentBenchLauncher {
         let Some(workbench) = self.workbench.upgrade() else {
             return false;
         };
-        let cloud_root = MachineId::cloud_tab_root(&project_id);
+        let cloud_root = ConnectionTarget::cloud_tab_root(&project_id);
         let moved = workbench.update(cx, |wb, cx| wb.set_launcher_root(tab, cloud_root, cx));
         self.page_mut(slot, cx).target = DraftTarget::Cloud(project_id.clone());
         self.active_cloud_target = Some(project_id.clone());

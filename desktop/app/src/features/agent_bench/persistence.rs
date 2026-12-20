@@ -75,7 +75,9 @@ impl RetainedItem {
     pub fn is_removed_provider(&self) -> bool {
         po_provider_catalog::install();
         match self {
-            Self::Chat { runtime, .. } => !is_registered_provider(runtime.as_str()),
+            Self::Chat { runtime, .. } => {
+                !runtime.is_empty() && !is_registered_provider(runtime.as_str())
+            }
             Self::Launcher | Self::Panel { .. } | Self::Terminal { .. } => false,
         }
     }

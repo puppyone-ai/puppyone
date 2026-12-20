@@ -312,6 +312,10 @@ pub struct SignInControl {
     held: Arc<(Mutex<bool>, std::sync::Condvar)>,
 }
 impl SignInControl {
+    /// Answer API calls while a browser sign-in is held by this fixture.
+    pub fn respond_with(&self, responder: Responder) {
+        *self.remote.responder.lock().unwrap() = Some(responder);
+    }
     pub fn starts(&self) -> u64 {
         self.remote.providers_calls.load(Ordering::SeqCst)
     }

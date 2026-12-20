@@ -49,7 +49,7 @@ fn storage_reads_in_mb_below_a_gigabyte() {
 #[test]
 fn a_quote_says_whether_it_pays_now_waits_or_keeps() {
     crate::localization::set_current("en");
-    let held = holding("team", 3, None);
+    let held = holding("pro", 3, None);
     let later = quote_timing(Some(&quote("team_v2", 2, Some("next_period"))), &held);
     assert_eq!(later.confirm, "settings.plan.confirmSchedule");
     assert!(!later.opens_browser);
@@ -70,10 +70,10 @@ fn a_quote_says_whether_it_pays_now_waits_or_keeps() {
     );
     assert!(new.opens_browser && new.confirm == "settings.plan.confirmAndPay");
     let scheduled = holding(
-        "team",
+        "pro",
         3,
         Some(Scheduled {
-            plan_id: "team".into(),
+            plan_id: "pro".into(),
             seats: 2,
             effective_at: "2026-12-08T12:00:00Z".into(),
         }),
@@ -87,7 +87,7 @@ fn a_quote_says_whether_it_pays_now_waits_or_keeps() {
 
 #[test]
 fn the_status_pill_and_the_rail_follow_the_holding_and_reading() {
-    let mut held = holding("team", 1, None);
+    let mut held = holding("pro", 1, None);
     assert_eq!(status(&held), Status::Active);
     held.status = Some("past_due".into());
     assert_eq!(status(&held), Status::Attention);

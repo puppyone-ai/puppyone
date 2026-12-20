@@ -49,6 +49,9 @@ impl SessionVisibility {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SessionSummary {
+    /// Kept in recoverable history but absent from this Host's main directory.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub history_only: bool,
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
@@ -446,6 +449,15 @@ pub struct RunArtifact {
     pub content_revision: Option<String>,
 }
 
+/// State of the last assistant message, independent of the enclosing run.
+/// Missing on older Channel 1 records, not evidence of a completed message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReplyPhase {
+    Streaming,
+    Completed,
+}
+
 /// A turn's durable run: the receipt `submit` answers with, what `control`
 /// answers, and what a machine that speaks runs reports
 /// ([`super::RunSource`]: its runs, `Reset` / `Terminal` events).
@@ -466,6 +478,8 @@ pub struct DurableRun {
     pub stop_requested: bool,
     #[serde(default)]
     pub assistant_text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_phase: Option<ReplyPhase>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error_code: Option<String>,
     /// Why the run failed, in words a person can read: the Agent's own
@@ -492,6 +506,22 @@ pub struct DurableRun {
 }
 
 impl DurableRun {
+    pub fn append_reply(&mut self, delta: &str) {
+        if !delta.is_empty() {
+            self.assistant_text.push_str(delta);
+            self.reply_phase = Some(ReplyPhase::Streaming);
+        }
+    }
+
+    /// Legacy snapshots have no message boundary. Infer an unfinished tail only
+    /// for an executing run. The empty pre-token slot is never visible output.
+    pub fn reply_streaming(&self) -> bool {
+        self.state == DurableRunState::Running
+            && !self.stop_requested
+            && !self.awaiting_confirmation()
+            && self.reply_phase != Some(ReplyPhase::Completed)
+    }
+
     /// A turn may still be active without accepting answers (queued, stopping, publishing).
     pub fn accepts_answers(&self) -> bool {
         !self.stop_requested

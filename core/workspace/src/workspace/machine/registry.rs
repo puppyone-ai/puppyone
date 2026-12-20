@@ -1,7 +1,7 @@
 //! The client's machine directory. Discovery publishes metadata, never opens
 //! a connection. One directory per client, one remote snapshot per sign-in.
 //! A local profile is still here when the account snapshot is empty.
-use super::MachineId;
+use super::{ConnectionTarget, DeviceId};
 use crate::workspace::{
     cloud::catalog::CloudEntry,
     hosts::{
@@ -12,11 +12,11 @@ use crate::workspace::{
 use std::collections::HashSet;
 use uuid::Uuid;
 
-/// IPC supplies the private profile id even without a login. Enrollment
+/// IPC supplies the persistent DeviceId even without a login. Enrollment
 /// aliases are meaningful only for the authenticated owner and deployment.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LocalMachine {
-    pub machine_id: Option<Uuid>,
+    pub device_id: Option<Uuid>,
     pub current: Option<String>,
     pub previous: Option<String>,
     pub resolving: bool,
@@ -24,10 +24,13 @@ pub struct LocalMachine {
 
 impl LocalMachine {
     pub fn contains(&self, device: &str) -> bool {
-        self.current
-            .iter()
-            .chain(&self.previous)
-            .any(|id| !id.is_empty() && id.eq_ignore_ascii_case(device))
+        self.device_id
+            .is_some_and(|id| uuid::Uuid::parse_str(device) == Ok(id))
+            || self
+                .current
+                .iter()
+                .chain(&self.previous)
+                .any(|id| !id.is_empty() && id.eq_ignore_ascii_case(device))
     }
 }
 
@@ -41,12 +44,60 @@ pub enum MachineRoute<'a> {
 }
 
 impl MachineRoute<'_> {
-    pub fn target(self) -> MachineId {
+    pub fn device_id(self) -> Option<DeviceId> {
         match self {
-            Self::LocalIpc(_) => MachineId::Local,
-            Self::Relay(d) => MachineId::remote(d.id.to_ascii_lowercase()),
-            Self::VmGateway(project) => MachineId::cloud(project.id.clone()),
+            Self::LocalIpc(local) => local.device_id.map(DeviceId::personal),
+            Self::Relay(d) => Some(DeviceId(d.id.clone())),
+            Self::VmGateway(project) => Some(DeviceId::cloud(&project.id)),
         }
+    }
+
+    pub fn target(self) -> ConnectionTarget {
+        match self {
+            Self::LocalIpc(_) => ConnectionTarget::Local,
+            Self::Relay(d) => ConnectionTarget::remote(d.id.to_ascii_lowercase()),
+            Self::VmGateway(project) => ConnectionTarget::cloud(project.id.clone()),
+        }
+    }
+}
+
+/// Device visibility, admitted paths and the ability to request a screen are independent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PeerPresence {
+    Online,
+    Offline,
+    Paused,
+}
+
+pub struct PeerView<'a> {
+    pub device: &'a Device,
+    pub presence: PeerPresence,
+    pub paths: Vec<&'a Folder>,
+}
+
+impl<'a> PeerView<'a> {
+    pub fn new(device: &'a Device, disconnected: bool) -> Self {
+        let presence = if device.paused() {
+            PeerPresence::Paused
+        } else if device.state == "active" && device.online && !disconnected {
+            PeerPresence::Online
+        } else {
+            PeerPresence::Offline
+        };
+        let mut ids = HashSet::new();
+        let mut paths = device.shared_paths().collect::<Vec<_>>();
+        // Ambiguous grants cannot be used, but the machine still exists.
+        if device.folders.iter().any(|f| !ids.insert(f.id.to_ascii_lowercase())) {
+            paths.clear();
+        }
+        Self { device, presence, paths }
+    }
+
+    pub fn reachable(&self) -> bool { self.presence == PeerPresence::Online }
+
+    pub fn path(&self, id: &str, need: Capability) -> Option<&'a Folder> {
+        if !self.reachable() || self.paths.is_empty() { return None; }
+        self.device.resolve_folder(Some(id), need)
     }
 }
 
@@ -74,7 +125,7 @@ impl MachineRegistry {
         self.devices.clear();
         self.managed.clear();
         self.local = LocalMachine {
-            machine_id: self.local.machine_id,
+            device_id: self.local.device_id,
             ..Default::default()
         };
     }
@@ -82,13 +133,13 @@ impl MachineRegistry {
     /// Keep known aliases through a transient reconnect of this profile.
     /// A completed answer (including a revocation) replaces them immediately.
     pub fn observe_local(&mut self, mut next: LocalMachine) -> bool {
-        if next.machine_id.is_none() {
-            next.machine_id = self.local.machine_id;
+        if next.device_id.is_none() {
+            next.device_id = self.local.device_id;
         }
         if self.local == next
             || (next.resolving
                 && self.local.current.is_some()
-                && self.local.machine_id == next.machine_id)
+                && self.local.device_id == next.device_id)
         {
             return false;
         }
@@ -116,7 +167,9 @@ impl MachineRegistry {
         self.devices = devices
             .into_iter()
             .filter_map(|mut device| {
-                device.id.make_ascii_lowercase();
+                if device.managed_by.is_none() {
+                    device.id.make_ascii_lowercase();
+                }
                 (!device.id.is_empty()
                     && device.state != "revoked"
                     && seen.insert(device.id.clone()))
@@ -134,13 +187,15 @@ impl MachineRegistry {
     }
 
     fn personal(&self, d: &Device) -> bool {
-        d.managed_by.is_none() && !self.managed.contains(&d.id)
+        d.managed_by.is_none()
+            && !self.managed.contains(d.registration())
+            && !self.managed.contains(&d.id)
     }
 
     fn registration(&self, id: &str) -> Option<&Device> {
         self.devices
             .iter()
-            .find(|d| d.id.eq_ignore_ascii_case(id) && self.personal(d))
+            .find(|d| d.matches_address(id) && self.personal(d))
     }
 
     /// Status streams may announce a new device before the next catalog.
@@ -152,35 +207,71 @@ impl MachineRegistry {
             || self
                 .devices
                 .iter()
-                .any(|d| d.id.eq_ignore_ascii_case(id) && d.managed_by.is_some())
+                .any(|d| d.matches_address(id) && !self.is_peer(d))
     }
 
     pub fn is_peer(&self, d: &Device) -> bool {
-        !self.local.resolving && !self.local.contains(&d.id) && self.personal(d)
+        !self.local.resolving
+            && !self.local.contains(&d.id)
+            && !self.local.contains(d.registration())
+            && self.personal(d)
+    }
+
+    /// For clients with no local IPC endpoint. Never create a synthetic local machine.
+    pub fn remote_machines(&self) -> impl Iterator<Item = PeerView<'_>> {
+        self.peers().map(|device| PeerView::new(device, false))
     }
 
     pub fn this_registration(&self) -> Option<&Device> {
-        self.registration(self.local.current.as_deref()?)
+        let current = self.local.current.as_deref()?;
+        self.registration(current).filter(|d| {
+            d.registration().eq_ignore_ascii_case(current)
+                && (d.id == d.registration()
+                    || self
+                        .local
+                        .device_id
+                        .is_some_and(|id| Uuid::parse_str(&d.id) == Ok(id)))
+        })
     }
 
     /// For display/selection. Always prefer IPC for the verified current
     /// enrollment. Callers holding a remote grant must use relay() instead.
     pub fn device_route(&self, id: &str) -> Option<MachineRoute<'_>> {
-        if self.local.resolving {
-            return None;
-        }
-        if self
-            .local
-            .current
-            .as_deref()
-            .is_some_and(|d| d.eq_ignore_ascii_case(id))
+        // Legacy tabs can address the current registration. Resolve the
+        // alias once, then select the connection using the canonical ID.
+        if !self.local.resolving
+            && self
+                .local
+                .current
+                .as_deref()
+                .is_some_and(|d| d.eq_ignore_ascii_case(id))
         {
             return Some(MachineRoute::LocalIpc(&self.local));
         }
-        if self.local.contains(id) {
-            return None;
+        let canonical = self.registration(id).map_or(id, |d| d.id.as_str());
+        let id = DeviceId::personal(Uuid::parse_str(canonical).ok()?);
+        self.connection_for(&id, &[])
+    }
+
+    /// Resolve by identity on this client, independent of where a session began.
+    pub fn connection_for<'a>(
+        &'a self,
+        id: &DeviceId,
+        projects: &'a [CloudEntry],
+    ) -> Option<MachineRoute<'a>> {
+        if let Some(project) = id.as_str().strip_prefix("vm:") {
+            return projects
+                .iter()
+                .find(|p| !p.id.is_empty() && p.id == project)
+                .map(MachineRoute::VmGateway);
         }
-        self.registration(id).map(MachineRoute::Relay)
+        let local = MachineRoute::LocalIpc(&self.local);
+        if local.device_id().as_ref() == Some(id) {
+            return Some(local);
+        }
+        self.peers()
+            .find(|d| d.id == id.as_str())
+            .map(MachineRoute::Relay)
     }
 
     pub fn peers(&self) -> impl Iterator<Item = &Device> {
@@ -218,6 +309,8 @@ impl MachineRegistry {
         need: Capability,
     ) -> Option<(&Device, &Folder)> {
         let device = self.relay(id)?;
+        let peer = PeerView::new(device, false);
+        if !peer.reachable() || peer.paths.is_empty() { return None; }
         Some((device, device.resolve_folder(folder, need)?))
     }
 }

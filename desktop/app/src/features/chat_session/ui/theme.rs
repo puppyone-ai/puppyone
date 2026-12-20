@@ -78,6 +78,15 @@ pub struct AgentTheme {
 }
 
 impl AgentTheme {
+    /// Primary conversation ink opacity (`0.86`: `#464541` on `#fafafa`,
+    /// `#dadada` on `#161616`), shared across assistant prose, bold runs,
+    /// headings, and default user messages so bold never reads as harsh black.
+    pub const PRIMARY_PROSE_ALPHA: f32 = 0.86;
+
+    pub fn prose_ink(&self) -> Rgba {
+        crate::theme::alpha(self.text, Self::PRIMARY_PROSE_ALPHA)
+    }
+
     pub fn new(t: &Theme) -> Self {
         let (tint, lanes) = crate::theme::visuals::in_mode(t.dark, |v| (v.tints, v.lanes));
         let canvas = t.agent();

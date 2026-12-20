@@ -39,7 +39,8 @@ pub struct UnifiedSessionState {
     pub team: TeamSessionMeta,
     pub submitting: bool,
     pub loading: bool,
-    /// A turn runs, by the machine's status or the display.
+    /// Resolved once against this snapshot's display, also used to address controls.
+    pub active_run_id: Option<String>,
     pub is_running: bool,
     /// When this client last saw the session move: it sent a turn, or the
     /// display changed. A live turn quiet for long says what it waits on
@@ -121,16 +122,13 @@ impl UnifiedSessionState {
 
     /// Active provider descriptor from `capabilities.providers`.
     pub fn active_provider(&self) -> Option<&ProviderCapability> {
-        if let Some(selected) = self.selected_provider_id.as_deref()
-            && let Some(found) = self
-                .capabilities
-                .providers
-                .iter()
-                .find(|p| p.id == selected)
-        {
-            return Some(found);
+        match self.selected_provider_id.as_deref() {
+            Some(id) => self.capabilities.providers.iter().find(|p| p.id == id),
+            None if self.session_id.is_none() && !self.binding_mode.is_locked() => {
+                self.capabilities.providers.first()
+            }
+            None => None,
         }
-        self.capabilities.providers.first()
     }
 
     /// Effective display name of the current owner (for `TaskBar` / `ReadOnlyTaskDock`).

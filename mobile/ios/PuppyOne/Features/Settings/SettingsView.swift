@@ -47,6 +47,10 @@ struct SettingsView: View {
             Section {
                 Picker("Appearance", selection: $preferences.appearance) { ForEach(Appearance.allCases, id: \.self) { Text($0.rawValue) } }
                 NavigationLink(value: Route.computers) { LabeledContent("Computers", value: "\(store.directory.computers.count)") }
+                if store.hasAccessDevices {
+                    NavigationLink("Device Access") { AccessDevicesView() }
+                        .accessibilityIdentifier("device-access")
+                }
             }
             Section {
                 Button("Sign Out", role: .destructive) { confirmSignOut = true }

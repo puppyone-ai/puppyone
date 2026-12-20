@@ -31,6 +31,17 @@ pub struct GlobalTab {
 }
 
 impl AgentBench {
+    /// Resolve a submission by its actual source, never the active pane.
+    pub(crate) fn global_tab_for_view(&self, view: EntityId) -> Option<Id> {
+        self.projects
+            .get(&global_tab_store_key())?
+            .content
+            .iter()
+            .find_map(|(&id, content)| {
+                (content.item()?.view().entity_id() == view).then_some(id)
+            })
+    }
+
     /// Every tab of the global container, shown or not, by id.
     pub fn global_tabs(&self, cx: &App) -> Vec<GlobalTab> {
         let key = global_tab_store_key();
@@ -265,7 +276,8 @@ impl AgentBench {
     fn ensure_global_container(&mut self, root: PathBuf) {
         let key = global_tab_store_key();
         let is_cloud =
-            crate::workspace::machine::MachineId::cloud_project_from_tab_root(&root).is_some();
+            crate::workspace::machine::ConnectionTarget::cloud_project_from_tab_root(&root)
+                .is_some();
         if !is_cloud {
             self.default_root = Some(root.clone());
         } else if self.default_root.is_none() {

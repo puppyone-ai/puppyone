@@ -94,6 +94,71 @@ fn lab_conversation(scenario: &str) -> Vec<Value> {
         events.push(event_at(at, sequence, kind, payload, turn, item));
     };
     let t0 = 1_767_225_600_000;
+    if matches!(
+        scenario,
+        "chat-batch-live" | "chat-batch-writing" | "chat-batch-done"
+    ) {
+        let start = crate::clock::now_ms() - 15_000;
+        let turn = Some("batch");
+        push(
+            &mut events,
+            start,
+            "turn.started",
+            json!({"prompt":"Check the workflow jobs."}),
+            turn,
+            None,
+        );
+        for i in 0..36 {
+            let live = scenario == "chat-batch-live" && i >= 34;
+            let payload = if i < 24 {
+                json!({"kind":"command", "tool":"bash", "command":"echo check", "status":"completed", "exitCode":0})
+            } else {
+                json!({"kind":"tool", "tool":"github.fetch_workflow_job_logs", "label":"Fetch Workflow Job Logs",
+                    "status": if live { "running" } else { "completed" }})
+            };
+            push(
+                &mut events,
+                start + 100 * i,
+                if live {
+                    "tool.started"
+                } else {
+                    "tool.completed"
+                },
+                payload,
+                turn,
+                Some(&format!("job-{i}")),
+            );
+        }
+        let text = "The workflow finished. All jobs passed.\n\n";
+        if scenario == "chat-batch-writing" {
+            push(
+                &mut events,
+                start + 10_000,
+                "assistant.delta",
+                json!({"delta": text}),
+                turn,
+                Some("answer"),
+            );
+        } else if scenario == "chat-batch-done" {
+            push(
+                &mut events,
+                start + 10_000,
+                "assistant.completed",
+                json!({"text": text}),
+                turn,
+                Some("answer"),
+            );
+            push(
+                &mut events,
+                start + 11_000,
+                "turn.completed",
+                json!({"status":"completed"}),
+                turn,
+                None,
+            );
+        }
+        return events;
+    }
     if scenario == "chat-activities" {
         for (id, kind, label, status, category, source) in [
             (

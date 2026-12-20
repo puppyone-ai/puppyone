@@ -411,6 +411,10 @@ impl Paint {
             .unwrap_or(content + usize::from(self.vertical_inset())))
     }
 
+    pub fn has_border_bottom(&self) -> bool {
+        self.border.is_some_and(|w| w > 0) || self.edges[2].is_some_and(|w| w > 0)
+    }
+
     /// Replay validated, concrete values with the same GPUI Styled trait.
     pub fn apply<T: Styled>(&self, mut e: T, text: bool) -> T {
         let [top, right, bottom, left] = self.padding;

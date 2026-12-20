@@ -30,13 +30,28 @@ jobs:
   resolve:
     name: Resolve shared Stable release identity
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
     outputs:
       built_at: ${{ steps.identity.outputs.built_at }}
+      promotion_commit: ${{ steps.acceptance.outputs.promotion_commit }}
+      ci_run_id: ${{ steps.acceptance.outputs.ci_run_id }}
 
     steps:
       - name: Checkout tagged source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Bind the tagged main receipt to its tested Internal source
+        id: acceptance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -B tools/fetch-pdfium.py --target mac-arm64
+          python3 -B tools/ci_stable.py
 
       - name: Enforce Windows unsigned auto-update acknowledgement
         env:
@@ -144,7 +159,7 @@ jobs:
           node scripts/verify-stable-promotion-source.mjs \
             --catalog-url "https://downloads.puppyone.ai/desktop/internal/catalog/releases.json" \
             --base-version "${{ steps.release.outputs.base_version }}" \
-            --commit "${GITHUB_SHA}" \
+            --commit "${{ needs.resolve.outputs.promotion_commit }}" \
             --source-tag "${{ inputs.promotion_source_tag }}" \
             --github-output "${GITHUB_OUTPUT}"
 
@@ -179,10 +194,10 @@ jobs:
               --method GET \
               -H "Accept: application/vnd.github+json" \
               "repos/${GITHUB_REPOSITORY}/actions/workflows/rust-tests.yml/runs" \
-              -f head_sha="${GITHUB_SHA}" \
-              --jq '[.workflow_runs[] | select(.event == "push" and .head_sha == env.GITHUB_SHA and .status == "completed" and .conclusion == "success")] | sort_by(.created_at) | last | .id // empty'
+              -f branch=main -f event=push -f head_sha="${GITHUB_SHA}" \
+              --jq '[.workflow_runs[] | select(.event == "push" and .head_branch == "main" and .head_sha == env.GITHUB_SHA)] | max_by(.id) | select(.status == "completed" and .conclusion == "success") | .id // empty'
           )"
-          if [ -z "${CI_RUN_ID}" ]; then
+          if [ -z "${CI_RUN_ID}" ] || [ "${CI_RUN_ID}" != "${{ needs.resolve.outputs.ci_run_id }}" ]; then
             echo "Stable macOS release requires a completed successful Rust desktop acceptance push run for ${GITHUB_SHA}." >&2
             exit 1
           fi
@@ -426,7 +441,7 @@ jobs:
           node scripts/verify-stable-promotion-source.mjs
           --catalog-url "https://downloads.puppyone.ai/desktop/internal/catalog/releases.json"
           --base-version "${{ steps.release.outputs.base_version }}"
-          --commit "$env:GITHUB_SHA"
+          --commit "${{ needs.resolve.outputs.promotion_commit }}"
           --source-tag "${{ inputs.promotion_source_tag }}"
           --github-output "$env:GITHUB_OUTPUT"
 

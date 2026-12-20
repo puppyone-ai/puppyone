@@ -55,27 +55,6 @@ extension FileItem {
     }
 }
 
-extension AppStore {
-    /// What's in one of a computer's folders (`[]`: its top level), wherever this build reads files from.
-    func folderItems(_ cid: String, _ path: [String]) async throws -> [FileItem] {
-        if capabilities.remoteFiles {
-            let personalRoot = path.isEmpty && directory.computer(cid)?.isPersonalHost == true
-            return try await listFiles(cid, path: path.joined(separator: "/")).map { entry in
-                var item = FileItem(core: entry)
-                if personalRoot { item.grant = entry.path }
-                return item
-            }
-        }
-        let nodes = path.isEmpty ? rootFolders(cid) : (fileNode(cid, path: path)?.kids ?? [])
-        return nodes.map(FileItem.init(sample:))
-    }
-
-    /// Whether the computer's files can be read now (the core opens a cloud computer's Workspace first).
-    func filesReady(_ cid: String) -> Bool {
-        !capabilities.remoteFiles || filesState[cid] == .ready
-    }
-}
-
 /// A computer's Files tab: one folder at a time, starting in its first folder; the path goes back up, and History
 /// (Changes, on your own computer) is at the top right. The folder is kept per computer, so it is still there
 /// after a chat or another tab.
@@ -84,6 +63,8 @@ struct ComputerFiles: View {
     var c: Computer
     /// The box's search: what to keep of the open folder (by name).
     var query = ""
+    let refreshID: Int
+    let region: FileSwipeRegion
     @State private var rootError: String?
 
     var body: some View {
@@ -109,15 +90,20 @@ struct ComputerFiles: View {
                     .accessibilityIdentifier("computer-history")
                 }
             }
-            if c.status == .offline {
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { region.top = $0 }
+            if c.paused {
+                Notice(title: "Access paused", text: "Resume computer access on \(c.name).")
+            } else if c.noPaths && c.status.isUp {
+                Notice(title: "No folders shared", text: "Share a folder on \(c.name) to browse its files here.")
+            } else if c.status == .offline {
                 Notice(title: "\(c.name) is offline", text: "Files show again when it’s back. Last seen \(c.seen ?? "a while ago").")
             } else if c.status == .creating {
                 Notice(title: "Setting up \(c.name)…", text: nil, busy: true)
             } else if !store.filesReady(c.id) {
                 FilesWaiting(cid: c.id, name: c.name)
             } else if let path {
-                FolderContents(cid: c.id, path: path, query: query) { name in go(path + [name]) }
-                    .id(path)
+                FolderContents(cid: c.id, path: path, query: query, refreshID: refreshID) { name in go(path + [name]) }
+                    .id(c.isPersonalHost ? [c.id] + c.folderLabels.keys.sorted() + path : path)
                     .transition(.opacity)
             } else if let rootError {
                 Notice(title: "Couldn’t read files", text: rootError, retry: { Task { await start() } })
@@ -125,7 +111,7 @@ struct ComputerFiles: View {
                 Ring().frame(maxWidth: .infinity).padding(.top, 120)
             }
         }
-        .task(id: store.filesState[c.id]) {
+        .task(id: OpenRequest(state: store.filesState[c.id], refreshID: refreshID, online: c.status.isUp)) {
             if store.capabilities.remoteFiles && (store.filesState[c.id] ?? .closed) == .closed {
                 store.openFiles(c.id)
             } else if store.filesReady(c.id) && store.navigator.filesPath[c.id] == nil {
@@ -134,19 +120,30 @@ struct ComputerFiles: View {
         }
     }
 
+    private struct OpenRequest: Equatable {
+        let state: FilesState?
+        let refreshID: Int
+        let online: Bool
+    }
+
     private func go(_ path: [String]) {
-        withAnimation(.snappy) { store.navigator.filesPath[c.id] = path }
+        withAnimation(.snappy) { store.navigator.showFolder(path, on: c.id) }
     }
 
     /// Into the first folder, as desktop opens a computer's first folder.
     private func start() async {
+        if c.isPersonalHost {
+            guard c.status.isUp, !c.paused, !Task.isCancelled else { return }
+            store.navigator.filesPath[c.id] = c.entryFolder.map { [$0] } ?? []
+            return
+        }
         do {
             let root = try await store.folderItems(c.id, [])
+            guard !Task.isCancelled, store.directory.computer(c.id) != nil, store.navigator.filesPath[c.id] == nil else { return }
             rootError = nil
-            guard !Task.isCancelled, store.directory.computer(c.id) != nil else { return }
-            store.navigator.filesPath[c.id] = c.isPersonalHost ? [] : root.first(where: \.folder).map { [$0.name] } ?? []
+            store.navigator.filesPath[c.id] = root.first(where: \.folder).map { [$0.name] } ?? []
         } catch {
-            rootError = (error as? MobileError).map(\.text) ?? error.localizedDescription
+            if !Task.isCancelled { rootError = (error as? MobileError).map(\.text) ?? error.localizedDescription }
         }
     }
 }
@@ -182,10 +179,10 @@ struct FolderPage: View {
                     Button { store.navigator.path.append(.terminal(cid, path.joined(separator: "/"))) } label: { Image(systemName: "apple.terminal") }
                 }
             }
-            ToolbarItem(placement: .bottomBar) {
+            ToolbarItem(placement: .topBarTrailing) {
                 if let c = store.directory.computer(cid), c.canChatHere(path) {
                     Button { store.navigator.startNewChat(cid, folder: c.chatRoot(path)) } label: {
-                        Label("New Chat Here", systemImage: "square.and.pencil").labelStyle(.titleAndIcon)
+                        Label("New Chat Here", systemImage: "square.and.pencil")
                     }
                 }
             }
@@ -199,6 +196,7 @@ private struct FolderContents: View {
     var cid: String
     var path: [String]
     var query = ""
+    var refreshID = 0
     var enter: (String) -> Void
     @State private var items: [FileItem]?
     @State private var error: String?
@@ -222,9 +220,12 @@ private struct FolderContents: View {
                             if item.folder {
                                 Button { enter(item.id) } label: { FileItemRow(item: item) }
                                     .buttonStyle(FlatRowStyle())
+                                    .accessibilityLabel(item.name)
+                                    .accessibilityValue(item.when)
                             } else {
                                 NavigationLink(value: Route.file(cid, path + [item.name])) { FileItemRow(item: item) }
                                     .buttonStyle(FlatRowStyle())
+                                    .accessibilityIdentifier("file-\(item.name)")
                             }
                         }
                     }
@@ -235,14 +236,18 @@ private struct FolderContents: View {
                 Ring().frame(maxWidth: .infinity).padding(.top, 120)
             }
         }
-        .task(id: path) { await load() }
+        .task(id: refreshID) { await load() }
     }
 
     private func load() async {
         do {
-            items = try await store.folderItems(cid, path)
+            let rows = try await store.folderItems(cid, path)
+            guard !Task.isCancelled else { return }
+            items = rows
             error = nil
         } catch {
+            guard !Task.isCancelled else { return }
+            items = nil
             self.error = (error as? MobileError).map(\.text) ?? error.localizedDescription
         }
     }
@@ -268,7 +273,7 @@ struct PathRow: View {
     var parts: [String]
     var horizontalPadding: CGFloat = 22
     /// Called with how many folders to keep; nil when the path is only for reading.
-    var back: ((Int) -> Void)?
+    var back: (@MainActor (Int) -> Void)?
 
     var body: some View {
         // Short paths sit on the left; a long one scrolls, showing its end (where you are).
@@ -282,16 +287,18 @@ struct PathRow: View {
 
     private var crumbs: some View {
         HStack(spacing: 6) {
-            ForEach(Array(parts.enumerated()), id: \.offset) { i, part in
+            // ViewThatFits can evaluate the previous path off the main actor during navigation.
+            ForEach(Array(parts.enumerated()), id: \.offset) { @Sendable [count = parts.count, back] i, part in
                 if i > 0 { Text("/").foregroundStyle(PO.subtle.opacity(0.6)) }
-                let here = i == parts.count - 1
+                let here = i == count - 1
                 if let back, !here {
-                    Button(part) { back(i) }.buttonStyle(.plain).foregroundStyle(PO.subtle)
+                    Button(part) { back(i) }.foregroundStyle(PO.subtle)
                 } else {
                     Text(part).foregroundStyle(here ? PO.ink : PO.subtle).fontWeight(here ? .medium : .regular)
                 }
             }
         }
+        .buttonStyle(.plain)
         .font(PO.note)
         .lineLimit(1)
         .fixedSize()
@@ -341,35 +348,6 @@ struct Notice: View {
     }
 }
 
-/// Under a file: a composer that asks an Agent about it (opens a new chat with the file named).
-struct AskAboutBar: View {
-    var name: String
-    var ask: () -> Void
-
-    var body: some View {
-        Button(action: ask) {
-            HStack(spacing: 10) {
-                AgentMark(kind: .puppy, size: 20)
-                    .frame(width: 36, height: 36)
-                    .background(Circle().fill(PO.control))
-                Text("Ask about \(name)…").font(PO.text).foregroundStyle(PO.subtle).lineLimit(1)
-                Spacer(minLength: 4)
-                Image(systemName: "arrow.up").font(.system(size: 16, weight: .semibold)).foregroundStyle(PO.muted)
-                    .frame(width: 36, height: 36)
-                    .background(Circle().fill(PO.control))
-            }
-            .padding(.horizontal, 8)
-            .frame(height: 52)
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .capsule)
-        .padding(.horizontal, 12)
-        .padding(.bottom, 4)
-        .accessibilityLabel("Ask About This File")
-    }
-}
-
 /// A file the phone can't show: its tile and name, and the way on.
 struct NoPreview: View {
     var name: String
@@ -381,7 +359,7 @@ struct NoPreview: View {
             FileTile(kind: kind, size: 64).padding(.bottom, 14)
             Text(name).font(PO.title).foregroundStyle(PO.ink).lineLimit(2)
             if let detail { Text(detail).foregroundStyle(PO.subtle) }
-            Text("No preview on the phone. Ask an Agent about it.").foregroundStyle(PO.subtle)
+            Text("No preview on the phone.").foregroundStyle(PO.subtle)
         }
         .font(PO.text)
         .multilineTextAlignment(.center)

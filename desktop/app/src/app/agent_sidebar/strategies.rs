@@ -273,6 +273,9 @@ impl AgentSidebar {
         let mut display_index = 0usize;
 
         if let Some(desc) = machines.iter().find(|d| d.machine == target_machine) {
+            if desc.is_local() && mode.group_heading.is_some() {
+                return self.local_layout(builder, s, query, style, stride);
+            }
             let paths = self.append_path_groups(
                 &mut builder,
                 s,
@@ -368,9 +371,21 @@ impl AgentSidebar {
         let mut first_cloud = true;
 
         for desc in machines {
+            let overview_cards = self.overview.then(|| {
+                self.overview_cards(s, &desc.machine, cx)
+                    .into_iter()
+                    .filter(|c| query.is_none_or(|q| Self::card_matches(s, c, q)))
+                    .collect::<Vec<_>>()
+            });
+            if overview_cards
+                .as_ref()
+                .is_some_and(|cards| cards.is_empty())
+            {
+                continue;
+            }
             let expanded = if desc.creating {
                 false
-            } else if query.is_some() {
+            } else if query.is_some() || self.overview {
                 true
             } else if desc.is_local() {
                 !self.local_folded
@@ -416,14 +431,39 @@ impl AgentSidebar {
                     machine_idx,
                     top_pad,
                     first_cloud_section,
-                    show_divider: has_prev_block,
+                    show_divider: has_prev_block && !self.overview,
                     connecting: desc.connecting,
                 },
             );
-            let open = if desc.is_remote() {
-                expanded && self.append_path_groups(
-                    &mut builder, s, desc, row_style, card_stride, query, &mut display_index, cx,
-                )
+            let open = if let Some(cards) = overview_cards {
+                for card in cards {
+                    builder.push_row(
+                        format!("card:{}", card.id),
+                        card_stride,
+                        SidebarRowKind::Card {
+                            card_id: card.id.clone(),
+                            place: card.place(),
+                            display_index,
+                            style: row_style,
+                            indent: 0.,
+                            subtitle: None,
+                        },
+                    );
+                    display_index += 1;
+                }
+                true
+            } else if desc.is_remote() {
+                expanded
+                    && self.append_path_groups(
+                        &mut builder,
+                        s,
+                        desc,
+                        row_style,
+                        card_stride,
+                        query,
+                        &mut display_index,
+                        cx,
+                    )
             } else if expanded {
                 let chats_key = format!("section-chats-{}", desc.key);
                 let empty_indent =
@@ -567,7 +607,7 @@ impl AgentSidebar {
                         place: place.clone(),
                         display_index: idx,
                         style: row_style,
-                        indent: if flat { 12. } else { SPACE_BODY_INSET },
+                        indent: if flat { 0. } else { SPACE_BODY_INSET },
                         subtitle: None,
                     },
                 );

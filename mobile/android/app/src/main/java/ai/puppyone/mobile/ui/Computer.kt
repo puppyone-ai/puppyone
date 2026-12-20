@@ -107,8 +107,9 @@ fun ComputerScreen(store: Store, cid: String) {
     var look by remember { mutableStateOf(false) }
     var restart by remember { mutableStateOf(false) }
     var delete by remember { mutableStateOf(false) }
-    val tabs = ComputerTab.entries.filter { it != ComputerTab.SETTINGS || store.capabilities.computerAdmin }
-    val tab = store.computerTab[cid]?.takeIf { it in tabs } ?: ComputerTab.FILES
+    val tabs = ComputerTab.entries.filter { (it != ComputerTab.SETTINGS || store.capabilities.computerAdmin) &&
+        (it != ComputerTab.HISTORY || !c.personal) && (it != ComputerTab.CHATS || (c.personal && c.folders.isNotEmpty())) }
+    val tab = store.computerTab[cid]?.takeIf { it in tabs } ?: tabs.first()
     Scaffold(topBar = {
         BackBar(store, title = {
             Column {
@@ -126,7 +127,7 @@ fun ComputerScreen(store: Store, cid: String) {
             Box {
                 IconButton({ menu = true }) { Sym(R.drawable.ms_more_vert) }
                 DropdownMenu(menu, { menu = false }) {
-                    DropdownMenuItem({ Text("New chat here") }, { menu = false; store.push(Route.NewChatR(cid)) }, leadingIcon = { Sym(R.drawable.ms_edit_square) })
+                    if (!c.personal || (c.status.isUp && c.folders.isNotEmpty())) DropdownMenuItem({ Text("New chat here") }, { menu = false; store.push(Route.NewChatR(cid)) }, leadingIcon = { Sym(R.drawable.ms_edit_square) })
                     if (store.capabilities.terminal) DropdownMenuItem({ Text("Open terminal") }, { menu = false; store.push(Route.TerminalR(cid, null)) },
                         leadingIcon = { Sym(R.drawable.ms_terminal) }, enabled = c.status.isUp)
                     if (c.isCloud && store.capabilities.computerAdmin) {
@@ -146,8 +147,14 @@ fun ComputerScreen(store: Store, cid: String) {
                     Tab(tab == t, { store.computerTab[cid] = t }, text = { Text(if (t == ComputerTab.HISTORY && !c.isCloud) "Changes" else t.label) })
                 }
             }
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = pad.calculateBottomPadding() + 24.dp)) {
+            val padding = PaddingValues(bottom = pad.calculateBottomPadding() + 24.dp)
+            if (tab == ComputerTab.CHATS) {
+                HostChats(store, c, padding)
+                return@Column
+            }
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
                 when (tab) {
+                    ComputerTab.CHATS -> Unit
                     ComputerTab.FILES -> if (store.isSample) filesTab(store, c) else item { CoreFilesTab(store, c) }
                     ComputerTab.SCREEN -> item { ScreenTab(store, c) }
                     ComputerTab.HISTORY -> when {
@@ -342,12 +349,11 @@ object FitnessPage {
 @Composable
 private fun ScreenTab(store: Store, c: Computer) {
     var full by remember { mutableStateOf(false) }
-    var publish by remember { mutableStateOf(false) }
+    androidx.compose.runtime.DisposableEffect(c.id) {
+        onDispose { if (c.id in store.tookOver) store.toggleInput(c.id) }
+    }
     when {
-        !c.isCloud -> Empty(R.drawable.ms_desktop_windows, "Its screen stays on it",
-            "Phones see the screens of cloud computers. Publish a folder to the Cloud to watch Agents work from here.") {
-            Button({ publish = true }) { Sym(R.drawable.ms_cloud_upload, 18.dp, tint = MaterialTheme.colorScheme.onPrimary); Text("Publish to Cloud", Modifier.padding(start = 8.dp)) }
-        }
+        c.personal && !c.status.isUp -> Empty(R.drawable.ms_desktop_windows, c.statusText, "Check computer access on ${c.name}.")
         store.capabilities.computerAdmin && c.status == Status.ASLEEP -> Empty(R.drawable.ms_bedtime, "${c.name} is asleep", "It wakes in a few seconds.") {
             Button({ store.wake(c.id) }) { Text("Wake") }
         }
@@ -361,15 +367,15 @@ private fun ScreenTab(store: Store, c: Computer) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Box(Modifier.size(7.dp).background(if (mine) Orange else Green, CircleShape))
                     Text(when {
-                        mine -> "You’re in control. Drag to move the pointer."
-                        store.isBusy(c.id) -> "An Agent is using it. Take over to use it yourself."
-                        else -> "Idle"
+                        mine -> "Input enabled. Agents may still use the screen."
+                        store.isSample || store.screen(c.id).state is uniffi.po_mobile.ScreenState.Live -> "Live"
+                        else -> "Not connected"
                     }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button({ if (mine) store.tookOver.remove(c.id) else store.tookOver.add(c.id) }, Modifier.weight(1f).height(48.dp)) {
+                    Button({ store.toggleInput(c.id) }, Modifier.weight(1f).height(48.dp), enabled = store.isSample || store.screen(c.id).canControl) {
                         Sym(if (mine) R.drawable.ms_undo else R.drawable.ms_pan_tool, 18.dp, tint = MaterialTheme.colorScheme.onPrimary)
-                        Text(if (mine) "Give back" else "Take over", Modifier.padding(start = 8.dp))
+                        Text(if (mine) "Disable input" else "Enable input", Modifier.padding(start = 8.dp))
                     }
                     FilledTonalButton({ full = true }, Modifier.height(48.dp)) { Sym(R.drawable.ms_open_in_full, 18.dp, tint = MaterialTheme.colorScheme.onSecondaryContainer) }
                 }
@@ -377,8 +383,11 @@ private fun ScreenTab(store: Store, c: Computer) {
         }
     }
     if (full) FullScreen(store, c.id) { full = false }
-    if (publish) androidx.compose.material3.AlertDialog({ publish = false }, confirmButton = { TextButton({ publish = false }) { Text("OK") } },
-        title = { Text("Publish to Cloud") }, text = { Text("Open PuppyOne on ${c.name} and choose Publish to Cloud on a folder. It gets its own cloud computer.") })
+    if (c.personal && store.screen(c.id).displays.size > 1) {
+        store.screen(c.id).displays.forEach { id ->
+            TextButton({ store.screen(c.id).selectDisplay(id) }) { Text(id) }
+        }
+    }
 }
 
 // MARK: history

@@ -129,6 +129,8 @@ enum Step {
     /// `plan-fixture:<state>`: Settings › Plan as `#cloud-plans-visual-smoke`
     /// shows it (`free`, `team`, `enterprise`, `scheduled`).
     PlanFixture(String),
+    /// Offline ADE payment artboards; never performs a checkout.
+    BillingFixture(String),
     /// `settings-fixture:<space>/<page>`: Settings by scope over a fixture
     /// account's three spaces (`settings_lab`).
     SettingsFixture(String),
@@ -207,6 +209,8 @@ enum Step {
     /// waiting or unread.
     SidebarFixture,
     PresetFixture,
+    /// Exercise the real All Computers grid after hydrating the local fixture.
+    OverviewFixture,
     /// After chat-fixture: a nested working directory and a second computer.
     LocationFixture,
     ShowContextDrawer,
@@ -304,6 +308,7 @@ fn parse(text: &str) -> VecDeque<Step> {
                 "sign-in" => Step::SignIn,
                 "hosts-fixture" => Step::HostsFixture,
                 "plan-fixture" => Step::PlanFixture(arg.to_string()),
+                "billing-fixture" => Step::BillingFixture(arg.to_string()),
                 "settings-fixture" => Step::SettingsFixture(arg.to_string()),
                 "cloud-offline" => Step::CloudOffline,
                 "updates-fixture" => Step::UpdatesFixture(arg.to_string()),
@@ -350,6 +355,7 @@ fn parse(text: &str) -> VecDeque<Step> {
                 "chat-fixture" => Step::ChatFixture,
                 "sidebar-fixture" => Step::SidebarFixture,
                 "preset-fixture" => Step::PresetFixture,
+                "overview-fixture" => Step::OverviewFixture,
                 "location-fixture" => Step::LocationFixture,
                 "show-context-drawer" => Step::ShowContextDrawer,
                 "cloud-fixture" => Step::CloudFixture,
@@ -389,6 +395,7 @@ impl CaptureScenario {
                 matches!(
                     s,
                     Step::PresetFixture
+                        | Step::OverviewFixture
                         | Step::ChatFixture
                         | Step::LocationFixture
                         | Step::ShowContextDrawer
@@ -842,12 +849,13 @@ impl Shell {
                 crate::features::cloud::account::install_fixture(broker, browser, cx);
                 crate::features::hosts::global(cx).update(cx, |h, cx| {
                     h.ensure(true, false, false, cx);
-                    h.install_fixture(&catalog, "11111111-1111-4111-8111-111111111111");
+                    h.install_fixture(&catalog, "11111111-1111-4111-8111-111111111111", cx);
                     cx.notify();
                 });
             }
             Step::SidebarFixture => self.agent.sessions.update(cx, |s, cx| s.lab_fixture(cx)),
             Step::PresetFixture => self.agent.sessions.update(cx, |s, cx| s.lab_preset(cx)),
+            Step::OverviewFixture => self.show_overview(window, cx),
             Step::ShowContextDrawer => self.panes.update(cx, |p, cx| {
                 p.set_right_open(true, cx);
             }),
@@ -894,7 +902,7 @@ impl Shell {
                         "state": "active", "folders": []},
                 ]});
                 crate::features::hosts::global(cx).update(cx, |h, cx| {
-                    h.install_fixture(&catalog, THIS);
+                    h.install_fixture(&catalog, THIS, cx);
                     cx.notify();
                 });
                 // This computer's own folders, three of them shared.
@@ -1003,6 +1011,18 @@ impl Shell {
                     p.state.experimental.cloud_workspace = true;
                     cx.notify();
                 });
+            }
+            Step::BillingFixture(state) => {
+                crate::features::cloud::account::install_offline(cx);
+                if state == "gate" || state == "account" {
+                    self.agent.sidebar.update(cx, |_, cx| cx.notify());
+                } else if state == "sign-in" || state == "add" || state == "sign-wait" {
+                    self.cloud
+                        .update(cx, |c, cx| c.ade_login_lab(state, window, cx));
+                } else {
+                    let settings = self.dialogs.read(cx).settings.clone();
+                    settings.update(cx, |s, cx| s.install_billing_lab(state, cx));
+                }
             }
             Step::PlanFixture(state) => {
                 // An available account and Cloud with payments, nothing behind them.

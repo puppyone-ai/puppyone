@@ -12,11 +12,14 @@ final class ChatModel: Identifiable {
     var a: String
     var model: String?
     var effort: String?
+    var hostMode: String?
     var t: String
     var tm: String
     var st: ChatState
     // A directory summary may draw a badge but cannot grant controls or a Live Activity.
     var directoryOnly = false
+    /// Retained on the Host for history, without a sidebar membership.
+    var historyOnly = false
     var previewText: String
     var alwaysAllow: Bool
     var sessionId: String?
@@ -34,6 +37,10 @@ final class ChatModel: Identifiable {
 
     // MARK: Turns (for ChatView)
     var turns: [Turn]
+
+    // Switching tabs pops the view, not its unsent reply.
+    var replyDraft = ""
+    var replyAttachments: [String] = []
 
     // MARK: UI expansion state (persists across visits)
     var expandedSteps: Set<String> = []
@@ -122,7 +129,7 @@ final class ChatModel: Identifiable {
             id: v.id,
             c: v.computerId,
             f: nil,
-            a: AgentKind(agentId: v.agentId).rawValue,
+            a: AgentKind(cloudId: v.agentId).rawValue,
             model: nil,
             t: v.title,
             tm: updated.map(Chat.compactTime) ?? "",
@@ -226,7 +233,7 @@ final class ChatModel: Identifiable {
         } else {
             if t != row.title { t = row.title }
             applySummary(row)
-            let nextAgent = AgentKind(agentId: row.agentId).rawValue
+            let nextAgent = row.computerId.hasPrefix("device:") ? row.agentId : AgentKind(cloudId: row.agentId).rawValue
             if a != nextAgent { a = nextAgent }
         }
         if owner != row.ownerName { owner = row.ownerName }

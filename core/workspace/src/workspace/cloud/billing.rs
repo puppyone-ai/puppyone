@@ -231,6 +231,16 @@ pub struct Usage {
     #[serde(default)]
     pub computers: Vec<ComputerUsage>,
 }
+impl Usage {
+    pub fn storage_full_for(&self, org: &str) -> bool {
+        !org.is_empty()
+            && self.runtime.org_id == org
+            && self
+                .storage
+                .limit_bytes
+                .is_some_and(|limit| limit > 0 && self.storage.logical_bytes >= limit)
+    }
+}
 /// `catalogPersonalOffer`: one plan is sold, the cheapest public paid one. A
 /// purchase cannot start without it: an amount charged comes from the
 /// billing authority, never from a number the client rendered.
@@ -327,6 +337,10 @@ pub fn same_quote(returned: &Quote, requested: &Quote, org: &str) -> bool {
         && returned.target_plan_id == requested.target_plan_id
         && returned.target_seats == requested.target_seats
         && returned.application_mode == requested.application_mode
+        && returned.currency == requested.currency
+        && returned.target_amount_cents == requested.target_amount_cents
+        && returned.delta_amount_cents == requested.delta_amount_cents
+        && returned.effective == requested.effective
 }
 /// `assertOperationMatchesQuote`.
 pub fn operation_matches(
@@ -612,8 +626,7 @@ impl Client {
         check_usage(&usage)?;
         Ok(usage)
     }
-    /// `changeCloudBillingAddOn`: hold `quantity` packs of one add-on; zero
-    /// cancels at the period end. A checkout outcome must carry a safe URL.
+    /// Legacy subscriptions are cancellation-only. Never open a checkout.
     pub fn change_add_on(
         &self,
         org: &str,
@@ -621,6 +634,9 @@ impl Client {
         quantity: u64,
         key: String,
     ) -> Result<AddOnChange> {
+        if quantity != 0 {
+            return Err(Error::Invalid(MISMATCH));
+        }
         let path = Self::path(org, &format!("add-ons/{}", segment(add_on)?))?;
         let change: AddOnChange = decode(self.send(
             Method::PUT,
@@ -632,11 +648,12 @@ impl Client {
             change.org_id == org
                 && change.add_on_id == add_on
                 && filled(&change.currency)
-                && ["checkout", "pending_provider_confirmation", "unchanged"]
+                && ["pending_provider_confirmation", "unchanged"]
                     .contains(&change.outcome.as_str())
-                && (change.effective == "now" || change.effective == "next_period")
-                && (change.outcome != "checkout"
-                    || change.checkout_url.as_deref().and_then(safe_url).is_some()),
+                && change.target_quantity == 0
+                && change.monthly_amount_cents == 0
+                && change.checkout_url.is_none()
+                && (change.effective == "now" || change.effective == "next_period"),
         )?;
         Ok(change)
     }
@@ -752,6 +769,32 @@ impl Client {
             Some(key),
         )?);
         Ok((decode(value.clone())?, decode(value["operation"].clone())?))
+    }
+    /// A narrowly scoped stop-renewal action, even when purchases and Portal are paused.
+    pub fn stop_renewal(&self, org: &str, key: String) -> Result<()> {
+        let reply = payload(self.send(
+            Method::POST,
+            Self::path(org, "subscription/cancel")?,
+            Some(json!({"cancel_at_period_end": true})),
+            Some(key),
+        )?);
+        if reply["cancel_at_period_end"] != true {
+            return Err(Error::Invalid("billing"));
+        }
+        Ok(())
+    }
+    /// Undo a scheduled period-end cancellation before the subscription ends.
+    pub fn resume_renewal(&self, org: &str, key: String) -> Result<()> {
+        let reply = payload(self.send(
+            Method::POST,
+            Self::path(org, "subscription/cancel")?,
+            Some(json!({"cancel_at_period_end": false})),
+            Some(key),
+        )?);
+        if reply["cancel_at_period_end"] != false {
+            return Err(Error::Invalid("billing"));
+        }
+        Ok(())
     }
     pub fn portal(&self, org: &str, key: String) -> Result<String> {
         let value =

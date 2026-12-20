@@ -33,9 +33,13 @@ pub fn personal_host(
 ) -> Arc<super::service::HostService> {
     let authority = super::access::AgentAuthority::PersonalOwner;
     let access = super::access::FolderAccess::for_host(true, sandbox.is_some(), authority, true);
-    super::service::HostService::with_access(
+    let mut host = super::service::HostService::with_access(
         dir, app_data, version, gateways, keys, sandbox, access, authority,
-    )
+    );
+    Arc::get_mut(&mut host)
+        .expect("new fixture host is unshared")
+        .disable_fixture_home();
+    host
 }
 
 pub struct Shared(std::path::PathBuf);
@@ -339,13 +343,20 @@ pub mod agent_peer {
                     Response::Run { run }
                 }
                 Request::GetRuns { session_id } => Response::Runs {
+                    session: None,
                     runs: runs.iter().filter(|r|r.session_id == session_id).cloned().collect(),
                 },
                 Request::ListSessions { .. } => Response::Sessions {
-                    sessions: runs.iter().map(|r|SessionSummary {
-                        id:r.session_id.clone(), title:Some(r.prompt.clone()),
-                        provider_id:r.provider_id.clone(), ..Default::default()
-                    }).collect(),
+                    directory: None,
+                    sessions: runs
+                        .iter()
+                        .map(|r| SessionSummary {
+                            id: r.session_id.clone(),
+                            title: Some(r.prompt.clone()),
+                            provider_id: r.provider_id.clone(),
+                            ..Default::default()
+                        })
+                        .collect(),
                 },
                 Request::Receipt { request_id } => Response::Receipt {
                     run: runs.iter().find(|r|r.request_id == request_id).cloned(),

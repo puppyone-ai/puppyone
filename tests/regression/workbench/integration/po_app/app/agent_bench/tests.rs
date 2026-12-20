@@ -2821,7 +2821,7 @@ fn l1_launcher_cloud_accepts_pasted_and_dropped_images_enforces_limits_and_forwa
         testing::install(&store, &computer, cx);
     });
 
-    let cloud_root = MachineId::cloud_tab_root("project-a");
+    let cloud_root = ConnectionTarget::cloud_tab_root("project-a");
     workbench.update(cx, |w, _| w.set_global_tabs(true));
     launcher.update(cx, |l, cx| {
         l.show_local(crate::platform::paths::home_dir(), cx);
@@ -2953,7 +2953,7 @@ fn l1_launcher_cloud_allows_image_only_submit_without_text(cx: &mut TestAppConte
         testing::install(&store, &computer, cx);
     });
 
-    let cloud_root = MachineId::cloud_tab_root("project-b");
+    let cloud_root = ConnectionTarget::cloud_tab_root("project-b");
     workbench.update(cx, |w, _| w.set_global_tabs(true));
     launcher.update(cx, |l, cx| {
         l.show_local(crate::platform::paths::home_dir(), cx);
@@ -3005,15 +3005,15 @@ fn reopening_a_cloud_computer_cli_card_shows_it_at_once_and_wakes_nothing(cx: &m
         let store = crate::features::cloud::global_computer_agents(cx);
         testing::install(&store, &computer, cx);
     });
-    let cloud_root = MachineId::cloud_tab_root("proj-bondi");
+    let cloud_root = ConnectionTarget::cloud_tab_root("proj-bondi");
     workbench.update(cx, |w, _| w.set_global_tabs(true));
     launcher.update(cx, |l, cx| {
         l.open_cloud_project_for_test("proj-bondi");
         cx.notify();
     });
 
-    // A card saved before cloud computers ran a Host: its old session lived
-    // on this Mac and is gone, so it reopens as a new chat of Codex.
+    // A legacy card keeps its ID. Missing history must not start a fresh
+    // Codex chat or provision a computer.
     let retained_in = RetainedItem::Chat {
         runtime: Runtime::from_static("codex").to_provider_id(),
         thread: Some("byo-session-e2e".into()),
@@ -3036,10 +3036,9 @@ fn reopening_a_cloud_computer_cli_card_shows_it_at_once_and_wakes_nothing(cx: &m
         panic!("a chat: {:?}", tabs[0].retained);
     };
     assert_eq!(runtime_id.as_deref(), Some("codex"));
-    assert_eq!(thread, None);
-    // The computer was not woken or touched.
+    assert_eq!(thread.as_deref(), Some("byo-session-e2e"));
+    // A read of the owner's records is allowed. Waking the computer isn't.
     assert_eq!(computer.cloud.opened.load(Ordering::SeqCst), 0);
-    assert_eq!(computer.cloud.reads.load(Ordering::SeqCst), 0);
 }
 
 #[test]

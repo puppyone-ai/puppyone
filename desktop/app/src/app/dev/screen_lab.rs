@@ -15,7 +15,9 @@ const DESKTOP: (u32, u32) = (1440, 900);
 
 fn state(case: &str) -> &str {
     let case = case.trim_start_matches("cloud-screen-");
-    case.rsplit_once('-').map_or(case, |(state, _)| state)
+    case.strip_suffix("-light")
+        .or_else(|| case.strip_suffix("-dark"))
+        .unwrap_or(case)
 }
 
 fn responder(state: &'static str) -> Responder {

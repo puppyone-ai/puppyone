@@ -5,7 +5,7 @@ use crate::agent::contract::{
     runtime::Runtime,
     session_port::{
         DurableRun, DurableRunState, InputPart, MachineCapabilities, ProviderCapability,
-        SessionCommand, SessionPortError, SubmitTurn,
+        SessionCommand, SessionPortError, SessionSummary, SubmitTurn,
     },
 };
 use crate::features::{desktop_agent::AgentChats, settings::AgentRoutePreference};
@@ -68,7 +68,17 @@ impl Channel1Handler for Host {
                 self.0.lock().unwrap().push(turn);
                 Ok(Response::Run { run })
             }
-            Request::GetRuns { .. } => Ok(Response::Runs { runs: vec![] }),
+            Request::GetRuns { session_id } if session_id == "claude-session" => {
+                let turns = self.0.lock().unwrap();
+                Ok(Response::Runs {
+                    session: turns.first().map(|created| SessionSummary {
+                        id: session_id,
+                        provider_id: created.provider_id.clone(),
+                        ..Default::default()
+                    }),
+                    runs: vec![],
+                })
+            }
             _ => Err(SessionPortError::unsupported("unexpected request")),
         }
     }

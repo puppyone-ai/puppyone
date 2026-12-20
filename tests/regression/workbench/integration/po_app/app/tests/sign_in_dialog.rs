@@ -244,3 +244,42 @@ fn oauth_failure_surfaces_error_in_dialog_and_allows_retry(cx: &mut TestAppConte
         account::has_account(cx) && !s.has_dialog("SignIn", cx)
     });
 }
+
+#[gpui::test]
+fn computer_access_opens_account_then_the_shared_sign_in_dialog(cx: &mut TestAppContext) {
+    use crate::features::settings::Page;
+    let (view, cx, control) = signed_out_shell(cx);
+    cx.update(|_, cx| {
+        cx.set_reduce_motion(true);
+        crate::features::flags::open_host_devices_rollout(cx);
+    });
+    // The shell fixture installs its broker after constructing Settings.
+    let settings = view.read_with(cx, |s, cx| s.dialogs.read(cx).settings.clone());
+    settings.update(cx, |s, cx| s.lab_follow_account(cx));
+    view.update_in(cx, |s, w, cx| s.open_settings(Page::OtherComputers, w, cx));
+    draw(cx);
+    click_selector(cx, "computer-access-account");
+    view.read_with(cx, |s, cx| {
+        assert!(
+            s.dialogs
+                .read(cx)
+                .settings
+                .read(cx)
+                .page_shown(Page::Account)
+        );
+        assert!(!s.has_dialog("SignIn", cx));
+    });
+    assert_eq!(control.starts(), 0);
+    click_selector(cx, "account-browser-sign-in");
+    assert!(cx.debug_bounds("cloud-sign-in-dialog").is_some());
+    assert_eq!(control.starts(), 0);
+    click_selector(cx, "cloud-sign-in-primary");
+    settle_cloud(&view, cx, "one shared sign-in", &|_, cx| {
+        control.starts() == 1 && account::signing_in(cx)
+    });
+    control.complete("alice");
+    settle_cloud(&view, cx, "account back in Settings", &|s, cx| {
+        account::has_account(cx) && !s.has_dialog("SignIn", cx)
+    });
+    view.read_with(cx, |s, cx| assert!(s.has_dialog("Task(Settings)", cx)));
+}

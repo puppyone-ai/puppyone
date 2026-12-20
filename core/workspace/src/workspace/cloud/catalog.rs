@@ -88,13 +88,13 @@ pub fn parse_projects(value: &serde_json::Value) -> Vec<CloudEntry> {
 }
 
 impl CloudEntry {
-    /// Unified top-level Cloud [`MachineId`](crate::workspace::machine::MachineId)
+    /// Unified top-level Cloud [`ConnectionTarget`](crate::workspace::machine::ConnectionTarget)
     /// owning this project (`org_id`), when the catalog provides it.
-    pub fn machine_id(&self) -> Option<crate::workspace::machine::MachineId> {
+    pub fn connection_target(&self) -> Option<crate::workspace::machine::ConnectionTarget> {
         self.org
             .as_deref()
             .filter(|id| !id.is_empty())
-            .map(crate::workspace::machine::MachineId::cloud)
+            .map(crate::workspace::machine::ConnectionTarget::cloud)
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -169,20 +169,20 @@ impl Item {
         }
     }
 
-    /// Unified [`MachineId`](crate::workspace::machine::MachineId) holding this item.
-    pub fn machine_id(&self) -> Option<crate::workspace::machine::MachineId> {
+    /// Unified [`ConnectionTarget`](crate::workspace::machine::ConnectionTarget) holding this item.
+    pub fn connection_target(&self) -> Option<crate::workspace::machine::ConnectionTarget> {
         if let Some(remote) = &self.remote {
-            return Some(crate::workspace::machine::MachineId::remote(
+            return Some(crate::workspace::machine::ConnectionTarget::remote(
                 remote.device.clone(),
             ));
         }
         if self.local_path.is_some() {
-            return Some(crate::workspace::machine::MachineId::Local);
+            return Some(crate::workspace::machine::ConnectionTarget::Local);
         }
         self.cloud_organization
             .as_deref()
             .filter(|id| !id.is_empty())
-            .map(crate::workspace::machine::MachineId::cloud)
+            .map(crate::workspace::machine::ConnectionTarget::cloud)
     }
 }
 

@@ -298,7 +298,8 @@ fn repeated_streaming_and_removal_release_gates_timers_and_row_disclosures(
             assert!(
                 model.stream_gates.is_empty()
                     && model.stream_text.is_empty()
-                    && model.reveal_states.is_empty(),
+                    && model.reveal_states.is_empty()
+                    && model.unfold_states.is_empty(),
                 "round {round}"
             );
             assert!(

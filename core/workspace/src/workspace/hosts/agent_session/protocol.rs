@@ -86,6 +86,8 @@ pub enum AgentSessionRequest {
         refresh: bool,
     },
     ListSessions {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        directory: Option<(usize, String)>,
         #[serde(default)]
         limit: usize,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -241,8 +243,15 @@ pub enum AgentSessionResponse {
     },
     Sessions {
         sessions: Vec<SessionSummary>,
+        /// Next offset (zero at end) and snapshot identity. Absent on legacy Hosts.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        directory: Option<(usize, String)>,
     },
     Runs {
+        /// Authoritative session identity, even when no turns are present.
+        /// Older Hosts only sent `runs`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<SessionSummary>,
         runs: Vec<DurableRun>,
     },
     Run {

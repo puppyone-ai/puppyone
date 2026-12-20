@@ -1,10 +1,14 @@
 //! `ui/agent-tool-group-presentation.ts`: groups adjacent tools only at the
 //! Renderer boundary. The durable event ledger, provider ordering, and
 //! individual tool identities remain untouched.
-use super::activity::agent_tool_steps::agent_tool_step_segments;
+use super::activity::agent_activity_views::agent_tool_glyph_active;
+use super::activity::agent_tool_steps::{
+    AgentToolStepKind, agent_tool_step_kind, agent_work_summary, is_active_tool_status,
+    is_exploration_step,
+};
 use super::transcript::transcript_rows::TimelineRow;
 use crate::agent::contract::activity_semantics::is_tool_activity;
-use crate::agent::contract::dto::Part;
+use crate::agent::contract::dto::{AgentProjection, Part};
 use crate::features::chat_session::domain::activity_presentation::is_context_compaction_activity;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -18,6 +22,87 @@ pub struct AgentTranscriptRow {
 }
 
 pub const AGENT_TOOL_GROUP_LIMIT: usize = 64;
+
+/// A group's identity and disclosure never depend on which tool finished last.
+/// Prefer actual execution to pending work and break ties in transcript order.
+pub(super) fn live_preview(parts: &[Arc<Part>]) -> Option<&Part> {
+    preferred_step(parts.iter().map(Arc::as_ref))
+}
+
+fn preferred_step<'a>(parts: impl DoubleEndedIterator<Item = &'a Part>) -> Option<&'a Part> {
+    let mut pending = None;
+    for part in parts.rev() {
+        if agent_tool_glyph_active(&part.status) {
+            return Some(part);
+        }
+        if pending.is_none() && is_active_tool_status(&part.status) {
+            pending = Some(part);
+        }
+    }
+    pending
+}
+
+/// Derive motion once per input, in the same order as the collapsed preview.
+/// Pending tools can be previewed, but they are not executing yet.
+pub(super) fn focused_tool(
+    projection: &AgentProjection,
+    rows: &[AgentTranscriptRow],
+    parts: &HashMap<String, Arc<Part>>,
+) -> Option<String> {
+    let turn = projection.running_turn()?;
+    if projection.connection_status.is_some()
+        || projection
+            .approvals
+            .iter()
+            .any(|r| r.turn_id.is_empty() || r.turn_id == turn)
+        || projection
+            .questions
+            .iter()
+            .any(|r| r.turn_id.is_empty() || r.turn_id == turn)
+        || projection.presentation.as_ref().is_some_and(|p| p.stopping)
+    {
+        return None;
+    }
+    let candidates = rows
+        .iter()
+        .filter(|row| row.tool_group && row.row.turn_id.as_deref() == Some(turn))
+        .flat_map(|row| row.part_ids.iter())
+        .filter_map(|id| parts.get(id).map(Arc::as_ref));
+    preferred_step(candidates)
+        .filter(|part| agent_tool_glyph_active(&part.status))
+        .map(|part| part.id.clone())
+}
+
+/// The outer disclosure already represents this bucket. Don't introduce a
+/// nested fold when some (but not all) commands happen to finish together.
+pub(super) fn single_bucket(parts: &[Arc<Part>]) -> bool {
+    parts
+        .iter()
+        .all(|p| agent_tool_step_kind(p) == AgentToolStepKind::Command)
+        || parts
+            .iter()
+            .all(|p| is_exploration_step(agent_tool_step_kind(p)))
+}
+
+pub(super) fn progress_summary(parts: &[Arc<Part>]) -> String {
+    use crate::localization::{format_number, t};
+    let settled: Vec<_> = parts
+        .iter()
+        .filter(|part| !is_active_tool_status(&part.status))
+        .cloned()
+        .collect();
+    let mut text = agent_work_summary(&settled);
+    let active = parts.len() - settled.len();
+    if active > 1 {
+        if !text.is_empty() {
+            text.push_str(" · ");
+        }
+        text.push_str(t("agent.activity.working"));
+        text.push_str(" × ");
+        text.push_str(&format_number(active as i64));
+    }
+    text
+}
 
 /// `groupAgentToolRows(rows, parts, compactRowHeight)`.
 pub fn group_agent_tool_rows(
@@ -48,19 +133,18 @@ pub fn group_agent_tool_rows(
             tool_rows.push(&rows[cursor]);
             cursor += 1;
         }
-        let group_parts: Vec<Arc<Part>> = tool_rows
-            .iter()
-            .filter_map(|entry| parts.get(&entry.part_id).cloned())
-            .collect();
         let mut group = row.clone();
         group.id = format!("tool-group:{}", row.id);
         group.updated_sequence = tool_rows
             .iter()
             .map(|entry| entry.updated_sequence.unwrap_or(entry.sequence))
             .max();
-        // One line per visible step until the real row is measured.
-        group.estimated_height =
-            compact_row_height * agent_tool_step_segments(&group_parts).len().max(1) as f64;
+        // Estimate the collapsed presentation, not the entire hidden history.
+        let preview = tool_rows.len() > 1
+            && tool_rows
+                .iter()
+                .any(|entry| is_active_tool_status(&parts[&entry.part_id].status));
+        group.estimated_height = compact_row_height * if preview { 2. } else { 1. };
         grouped.push(AgentTranscriptRow {
             row: group,
             part_ids: tool_rows

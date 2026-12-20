@@ -49,6 +49,9 @@ struct AgentPicker: View {
     // MARK: what there is to pick
 
     private func agentChoices(_ ch: ChatModel?, _ cid: String?, _ info: ComputerAgentsInfo?) -> [AgentChoice] {
+        if let ch, store.directory.computer(ch.c)?.isPersonalHost == true {
+            return [AgentChoice(id: ch.a, kind: ch.agent, name: ch.agent.name, note: nil, chosen: true) {}]
+        }
         if !store.capabilities.personalAgents {
             return store.agents(on: cid).map { k in
                 AgentChoice(id: k.rawValue, kind: k, name: k.name, note: nil, chosen: ch?.agent == k) {
@@ -63,7 +66,7 @@ struct AgentPicker: View {
             all += info.clis.map { cli in
                 let kind = AgentKind(agentId: cli.id)
                 return AgentChoice(id: cli.id, kind: kind, name: cli.label,
-                                   note: cli.loggedIn ? nil : String(localized: "Sign in required"),
+                                   note: nil,
                                    chosen: ch?.agent == kind) {
                     store.setAgent(chatId, kind, model: cli.selectedModel, effort: cli.selectedEffort)
                 }

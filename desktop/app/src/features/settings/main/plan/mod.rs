@@ -7,6 +7,7 @@
 //! plan changes when the server says so, never when the browser comes back.
 //! One change is confirmed at a time, where it was asked for (`Target`).
 mod format;
+pub(crate) mod prompt;
 mod view;
 
 use super::super::settings_workspace_surface::SettingsWorkspaceSurface;
@@ -25,6 +26,10 @@ use gpui::{prelude::*, *};
 #[derive(Default)]
 struct Controller {
     operations: Vec<Operation>,
+    operations_loaded: Option<bool>,
+    operations_loading: bool,
+    operations_read: u64,
+    receipt: Option<prompt::Receipt>,
     quote: Option<Quote>,
     /// The member change a seat quote settles.
     quoted_operation: Option<String>,
@@ -42,7 +47,6 @@ struct Controller {
     /// a second request while the first one is still being answered.
     poll_wake: Option<async_channel::Sender<()>>,
     keys: Keys,
-    add_on: AddOnChange,
     /// The change being confirmed, and so where its confirmation shows.
     target: Option<Target>,
     /// The people changed while a quote was being asked for: ask again
@@ -53,6 +57,10 @@ struct Controller {
     /// Customer Portal was opened in the browser: force a fresh read when the
     /// window regains focus so card/cancellation changes bypass the 30 s cache.
     portal_opened: bool,
+    confirming_stop: bool,
+    stop_requested: bool,
+    resume_requested: bool,
+    confirming_legacy: Option<&'static str>,
 }
 /// Where a change is confirmed: in the row of the plan it moves to, in the
 /// current plan's people panel, or beside the scheduled change it keeps
@@ -63,19 +71,6 @@ enum Target {
     People,
     Keep,
 }
-/// `AddOns`' draft: one pack's new quantity, before it is confirmed.
-#[derive(Default)]
-struct AddOnChange {
-    draft: Option<(String, u64)>,
-    pending: bool,
-    /// A note, or an error when `true`.
-    message: Option<(&'static str, bool)>,
-    /// The intent and its key, kept across a retry of the same intent.
-    key: Option<(String, String)>,
-    /// Expected `(add_on_id, quantity)` once a checkout/update settles.
-    expected: Option<(String, u64)>,
-}
-
 #[derive(Default)]
 pub(in crate::features::settings) struct PlanPage {
     /// The session namespace and the space the readings belong to.
@@ -152,7 +147,10 @@ impl SettingsWorkspaceSurface {
     pub(super) fn plan_reader(
         &self,
         cx: &App,
-    ) -> (bool, Option<crate::workspace::cloud::machines::CloudMachine>) {
+    ) -> (
+        bool,
+        Option<crate::workspace::cloud::machines::CloudMachine>,
+    ) {
         #[cfg(feature = "dev-capture")]
         if let Some(space) = &self.plan_page.lab {
             return (true, Some(space.clone()));
@@ -165,7 +163,7 @@ impl SettingsWorkspaceSurface {
     /// Captures: `#cloud-plans-visual-smoke?state=<state>` (`free`, `team`,
     /// `enterprise`, `scheduled`, and `choose` or `waiting` for Team from
     /// Free), its readings as the harness fixes them over the published
-    /// 2026-11-09.2 catalog.
+    /// V4 catalog.
     #[cfg(feature = "dev-capture")]
     pub fn install_plan_lab(&mut self, state: &str, cx: &mut Context<Self>) {
         use serde_json::json;
@@ -177,7 +175,7 @@ impl SettingsWorkspaceSurface {
                 "runtime": {"org_id": "o1", "available_units": granted - used - running,
                     "reserved_units": running, "granted_units": granted, "consumed_units": used,
                     "allowance": {"granted_units": granted, "consumed_units": used,
-                        "reserved_units": running, "resets_at": "2026-12-01T00:00:00Z",
+                        "reserved_units": running, "resets_at": "2027-01-01T00:00:00Z",
                         "unit_seconds": 60}},
                 "storage": {"logical_bytes": bytes, "limit_bytes": limit, "percent": null,
                     "threshold_percent": 0},
@@ -186,19 +184,13 @@ impl SettingsWorkspaceSurface {
         let plan = |id: &str, name: &str, cents: u64, history: u64, gb: u64| {
             json!({"id": id, "aliases": [], "name": name, "public": true, "purchasable": true,
                 "currency": "USD", "price_per_seat_cents": cents,
-                "seats": {"minimum": 1, "maximum": null},
+                "seats": {"minimum": 1, "maximum": (cents == 2000).then_some(1)},
                 "features": {"team.member_roles": true, "billing.consolidated": true},
-                "runtime": {"fixed_units": 0, "units_per_seat": 2400},
+                "runtime": {"fixed_units": 0, "units_per_seat": if cents == 2000 {2400} else {6000}},
                 "fixed_limits": {"history.retention_days": history},
                 "per_seat_limits": {"projects.max": 20, "storage.max_bytes": gb * GB}})
         };
-        let add_on = |id: &str, name: &str, units: u64, bytes: u64| {
-            json!({"id": id, "name": name, "price_cents": 500, "currency": "USD",
-                "available_on_plans": ["team_v2", "enterprise_v2"], "max_quantity": 20,
-                "runtime_units": units, "limit_increments": if bytes > 0 {
-                    json!({"storage.max_bytes": bytes}) } else { json!({}) }})
-        };
-        let catalog = json!({"schema_version": "1.1", "runtime": {"unit_seconds": 60},
+        let catalog = json!({"schema_version": "1.2", "runtime": {"unit_seconds": 60},
             "plans": [
                 {"id": "free", "aliases": [], "name": "Free", "public": true, "purchasable": false,
                     "currency": "USD", "price_per_seat_cents": 0,
@@ -206,33 +198,25 @@ impl SettingsWorkspaceSurface {
                     "runtime": {"fixed_units": 300, "units_per_seat": 0}, "per_seat_limits": {},
                     "fixed_limits": {"projects.max": 1, "storage.max_bytes": GB,
                         "history.retention_days": 30}},
-                plan("team_v2", "Team", 2000, 30, 10),
-                plan("enterprise_v2", "Enterprise", 4000, 365, 20)],
-            "add_ons": [add_on("agent_hours_100", "Extra agent hours", 6000, 0),
-                add_on("storage_10gb", "Extra storage", 0, 10 * GB)]});
+                plan("team_v2", "Pro", 2000, 30, 10),
+                plan("enterprise_v2", "Team", 4000, 365, 20)],
+            "add_ons": []});
         let (summary, usage) = match state {
-            "team" | "people" | "add-on" => (
-                json!({"org_id": "o1", "plan_id": "team_v2", "status": "active", "seat_quantity": 3,
-                    "portal_available": true, "seat_changes_available": true,
-                    "current_period_end": "2026-12-08T00:00:00Z", "cancel_at_period_end": false,
-                    "add_ons": [{"add_on_id": "agent_hours_100", "quantity": 1, "status": "active",
-                        "cancel_at_period_end": false, "current_period_end": null}]}),
-                usage(38 * 60, 220 * 60, 64 * GB / 10, 30 * GB),
+            "pro" => (
+                json!({"org_id":"o1","plan_id":"team_v2","status":"active","seat_quantity":1,"portal_available":true,"seat_changes_available":true,"current_period_end":"2027-01-08T00:00:00Z","cancel_at_period_end":false}),
+                usage(38 * 60, 40 * 60, 64 * GB / 10, 10 * GB),
             ),
-            "enterprise" => (
-                json!({"org_id": "o1", "plan_id": "enterprise_v2", "status": "active", "seat_quantity": 5,
-                    "portal_available": true, "seat_changes_available": true,
-                    "current_period_end": "2026-12-08T00:00:00Z", "cancel_at_period_end": false,
-                    "add_ons": []}),
-                usage(61 * 60, 200 * 60, 41 * GB, 100 * GB),
+            "team" | "people" | "enterprise" => (
+                json!({"org_id":"o1","plan_id":"enterprise_v2","status":"active","seat_quantity":3,"portal_available":true,"seat_changes_available":true,"current_period_end":"2027-01-08T00:00:00Z","cancel_at_period_end":false}),
+                usage(38 * 60, 300 * 60, 12 * GB, 60 * GB),
             ),
             "scheduled" => (
                 json!({"org_id": "o1", "plan_id": "enterprise_v2", "status": "active", "seat_quantity": 3,
                     "portal_available": true,
-                    "current_period_end": "2026-12-08T12:00:00Z", "pending_plan_id": "team_v2",
-                    "pending_seat_quantity": 1, "pending_effective_at": "2026-12-08T12:00:00Z",
+                    "current_period_end": "2027-01-08T12:00:00Z", "pending_plan_id": "team_v2",
+                    "pending_seat_quantity": 1, "pending_effective_at": "2027-01-08T12:00:00Z",
                     "cancel_at_period_end": false, "add_ons": []}),
-                usage(30 * 60, 120 * 60, 12 * GB, 60 * GB),
+                usage(30 * 60, 300 * 60, 12 * GB, 60 * GB),
             ),
             _ => (
                 json!({"org_id": "o1", "plan_id": "free", "status": "free", "seat_quantity": 1}),
@@ -265,27 +249,24 @@ impl SettingsWorkspaceSurface {
             controller.target = Some(Target::People);
             controller.seats = 5;
             controller.quote = serde_json::from_value(json!({"quote_id": "lab", "org_id": "o1",
-                "target_plan_id": "team_v2", "target_seats": 5, "currency": "USD",
-                "delta_amount_cents": 4000, "target_amount_cents": 10000,
+                "target_plan_id": "enterprise_v2", "target_seats": 5, "currency": "USD",
+                "delta_amount_cents": 8000, "target_amount_cents": 20000,
                 "application_mode": "seat_change", "effective": "now",
                 "expires_at": "2099-01-01T00:00:00Z"}))
             .ok();
         }
-        if state == "add-on" {
-            self.plan_page.controller.add_on.draft = Some(("agent_hours_100".into(), 3));
-        }
         if matches!(state, "choose" | "waiting") {
             let controller = &mut self.plan_page.controller;
-            controller.target = Some(Target::Plan(PlanId::Team));
-            controller.seats = 3;
+            controller.target = Some(Target::Plan(PlanId::Pro));
+            controller.seats = 1;
             if state == "waiting" {
                 controller.polling = Some("lab".into());
                 controller.checkout_url = Some("https://polar.sh/checkout/lab".into());
             } else {
                 controller.quote =
                     serde_json::from_value(json!({"quote_id": "lab", "org_id": "o1",
-                    "target_plan_id": "team_v2", "target_seats": 3, "currency": "USD",
-                    "delta_amount_cents": 6000, "target_amount_cents": 6000,
+                    "target_plan_id": "team_v2", "target_seats": 1, "currency": "USD",
+                    "delta_amount_cents": 2000, "target_amount_cents": 2000,
                     "application_mode": "checkout", "effective": "now",
                     "expires_at": "2099-01-01T00:00:00Z"}))
                     .ok();
@@ -335,24 +316,32 @@ impl SettingsWorkspaceSurface {
                     return;
                 }
                 s.plan_page.snapshot = settle_billing(&namespace, &org, cached, loaded, cx);
-                if let (Some((expected_id, expected_qty)), Some(summary)) = (
-                    s.plan_page.controller.add_on.expected.as_ref(),
-                    s.plan_page.snapshot.summary.as_ref(),
-                ) {
-                    let actual_qty = summary
-                        .add_ons
-                        .as_deref()
-                        .unwrap_or(&[])
-                        .iter()
-                        .filter(|item| item.add_on_id == *expected_id)
-                        .map(|item| item.quantity)
-                        .sum::<u64>();
-                    if actual_qty == *expected_qty {
-                        s.plan_page.controller.add_on.expected = None;
-                        s.plan_page.controller.add_on.message = None;
-                    }
+                if s.plan_page
+                    .snapshot
+                    .summary
+                    .as_ref()
+                    .is_some_and(|summary| summary.cancel_at_period_end || !summary.held())
+                {
+                    s.plan_page.controller.confirming_stop = false;
+                    s.plan_page.controller.stop_requested = false;
+                }
+                if s.plan_page
+                    .snapshot
+                    .summary
+                    .as_ref()
+                    .is_some_and(|summary| !summary.cancel_at_period_end || !summary.held())
+                {
+                    s.plan_page.controller.resume_requested = false;
                 }
                 s.seed_seats();
+                if s.space_prompt_open()
+                    && s.plan_page.snapshot.can_manage_billing == Some(true)
+                    && s.plan_page.controller.operations_loaded.is_none()
+                    && !s.plan_page.controller.operations_loading
+                {
+                    s.load_operations(cx);
+                }
+                s.sync_prompt(cx);
                 cx.notify();
             })
             .ok();
@@ -370,7 +359,7 @@ impl SettingsWorkspaceSurface {
         let view = pricing::resolve_catalog(snapshot.catalog.as_ref());
         let holding =
             pricing::resolve_holding(snapshot.summary.as_ref(), snapshot.catalog.as_ref());
-        let minimum = view.plan(PlanId::Team).map_or(1, |p| p.minimum_seats);
+        let minimum = view.plan(PlanId::Pro).map_or(1, |p| p.minimum_seats);
         let held = (holding.subscribed, holding.seats, minimum);
         let controller = &mut self.plan_page.controller;
         if controller.seeded_for != Some(held) {
@@ -398,6 +387,10 @@ impl SettingsWorkspaceSurface {
             return;
         };
         let scope_epoch = self.plan_page.scope_epoch;
+        let controller = &mut self.plan_page.controller;
+        controller.operations_loading = true;
+        controller.operations_read += 1;
+        let read = controller.operations_read;
         let task = cx.background_spawn(async move { client.operations(&org) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -405,22 +398,37 @@ impl SettingsWorkspaceSurface {
                 if !s.plan_scope_current(scope_epoch, &namespace, cx) || s.plan_org().is_none() {
                     return;
                 }
+                if read != s.plan_page.controller.operations_read {
+                    return;
+                }
+                s.plan_page.controller.operations_loading = false;
+                s.plan_page.controller.operations_loaded = Some(result.is_ok());
                 if let Ok(incoming) = result {
                     let controller = &mut s.plan_page.controller;
-                    controller.operations = billing::keep_ended(&controller.operations, incoming);
-                    if controller
-                        .operations
-                        .iter()
-                        .any(|o| o.terminal && controller.polling.as_deref() == Some(o.id.as_str()))
+                    // Let the watcher own terminal handling, including the forced reread.
+                    let mut merged = billing::keep_ended(&controller.operations, incoming);
+                    if let Some(id) = controller.receipt.as_ref().map(|r| &r.id)
+                        && !merged.iter().any(|o| &o.id == id)
+                        && let Some(op) = controller.operations.iter().find(|o| &o.id == id)
                     {
-                        controller.polling = None;
-                        controller.poll_wake = None;
+                        merged.push(op.clone());
                     }
-                    let resume = billing::resumable(&controller.operations).map(|o| o.id.clone());
+                    controller.operations = merged;
+                    let resume = billing::resumable(&controller.operations)
+                        .or_else(|| {
+                            controller.operations.iter().find(|o| {
+                                o.kind == "member_activation"
+                                    && o.state == "processing"
+                                    && !o.terminal
+                                    && o.quote_id.is_some()
+                            })
+                        })
+                        .map(|o| o.id.clone());
                     if let (Some(id), None) = (resume, controller.polling.as_ref()) {
                         s.watch_operation(id, cx);
                     }
                 }
+                s.sync_prompt(cx);
                 cx.notify();
             })
             .ok();
@@ -434,15 +442,8 @@ impl SettingsWorkspaceSurface {
         self.load_operations(cx);
     }
     pub(in crate::features::settings) fn activate_plan(&mut self, cx: &mut Context<Self>) {
-        let awaiting_add_on = matches!(
-            self.plan_page.controller.add_on.message,
-            Some((
-                "settings.plan.addOnCheckoutOpened" | "settings.plan.addOnPending",
-                false
-            ))
-        );
         let awaiting_portal = std::mem::take(&mut self.plan_page.controller.portal_opened);
-        let force = awaiting_add_on || awaiting_portal;
+        let force = awaiting_portal || self.space_prompt_open();
         self.load_plan(force, cx);
         if force {
             self.load_operations(cx);
@@ -474,7 +475,17 @@ impl SettingsWorkspaceSurface {
         if controller.acting || controller.polling.is_some() || !plan.purchasable {
             return;
         }
-        let seats = billing::clamp_seats(seats, &plan);
+        // Grandfathered $20 customers can retain their existing quantity.
+        let grandfathered = plan.id == "team_v2"
+            && self
+                .plan_page
+                .snapshot
+                .summary
+                .as_ref()
+                .is_some_and(|s| s.held() && s.plan_id == plan.id && seats <= s.seat_quantity);
+        if !grandfathered && billing::clamp_seats(seats, &plan) != seats {
+            return;
+        }
         let intent = format!("plan-quote:{org}:{}:{seats}", plan.id);
         let key = controller.keys.key(&intent, "plan-quote");
         controller.acting = true;
@@ -501,6 +512,7 @@ impl SettingsWorkspaceSurface {
                 if std::mem::take(&mut s.plan_page.controller.requote) {
                     s.requote(cx);
                 }
+                s.sync_prompt(cx);
                 cx.notify();
             })
             .ok();
@@ -539,11 +551,18 @@ impl SettingsWorkspaceSurface {
         if controller.acting || controller.polling.is_some() || !available {
             return;
         }
+        // A Free space may need two or more seats. Its existing maximum
+        // must not shrink the request for a new paid subscription.
         let seats = current_plan
             .as_ref()
+            .filter(|p| p.id != "free" && p.id != "team_v2")
             .map(|p| billing::clamp_seats(controller.seats, p))
             .unwrap_or_else(|| controller.seats.max(1));
-        let linked = billing::seat_operation(&controller.operations, seats).map(|o| o.id.clone());
+        let linked = if let Some(prompt) = &self.billing_prompt {
+            prompt.seat_operation()
+        } else {
+            billing::seat_operation(&controller.operations, seats).map(|o| o.id.clone())
+        };
         let intent = format!(
             "seat-quote:{org}:{seats}:{}",
             linked.as_deref().unwrap_or("manual")
@@ -575,6 +594,7 @@ impl SettingsWorkspaceSurface {
                 if std::mem::take(&mut s.plan_page.controller.requote) {
                     s.requote(cx);
                 }
+                s.sync_prompt(cx);
                 cx.notify();
             })
             .ok();
@@ -591,7 +611,14 @@ impl SettingsWorkspaceSurface {
             return;
         };
         let controller = &mut self.plan_page.controller;
-        let Some(quote) = controller.quote.clone().filter(|_| !controller.acting) else {
+        let Some(quote) = controller.quote.clone().filter(|q| {
+            !controller.acting
+                && controller.polling.is_none()
+                && !self.plan_page.snapshot.error
+                && self.plan_page.snapshot.can_manage_billing == Some(true)
+                && q.org_id == org
+                && q.target_seats == controller.seats
+        }) else {
             return;
         };
         if !billing::quote_live(&quote, chrono::Utc::now()) {
@@ -608,9 +635,11 @@ impl SettingsWorkspaceSurface {
             .keys
             .key(&intent, &quote.application_mode.clone());
         let expected = controller.quoted_operation.clone();
+        let submitted = quote.clone();
         controller.acting = true;
         controller.error = None;
         let scope_epoch = self.plan_page.scope_epoch;
+        let prompt_ticket = self.submitted_prompt();
         let task = cx.background_spawn(async move {
             let (url, returned, operation) = if quote.application_mode == "checkout" {
                 let (url, returned, operation) =
@@ -636,11 +665,23 @@ impl SettingsWorkspaceSurface {
                 s.plan_page.controller.acting = false;
                 match result {
                     Ok((url, operation)) => {
+                        let from_prompt = prompt_ticket.is_some()
+                            && prompt_ticket == s.submitted_prompt()
+                            && s.billing_prompt_current(cx)
+                            && s.plan_page.snapshot.can_manage_billing == Some(true);
                         let controller = &mut s.plan_page.controller;
+                        if from_prompt {
+                            controller.receipt = Some(prompt::Receipt {
+                                id: operation.id.clone(),
+                                quote: Box::new(submitted),
+                            });
+                        }
                         controller.keys.forget(&intent);
                         controller.quote = None;
                         if let Some(url) = url {
-                            cx.open_url(&url);
+                            if prompt_ticket.is_none() || from_prompt {
+                                cx.open_url(&url);
+                            }
                             controller.checkout_url = Some(url);
                         }
                         controller.operations.retain(|o| o.id != operation.id);
@@ -648,8 +689,15 @@ impl SettingsWorkspaceSurface {
                         controller.operations.push(operation);
                         // What ended is reread, not watched.
                         if ended {
+                            let failed = controller
+                                .operations
+                                .last()
+                                .is_some_and(|o| o.state != "succeeded");
                             s.change_ended();
                             s.refresh_plan(cx);
+                            if failed {
+                                s.plan_page.controller.error = Some("cloud.billing.changeFailed");
+                            }
                         } else {
                             s.watch_operation(id, cx);
                         }
@@ -774,8 +822,167 @@ impl SettingsWorkspaceSurface {
         })
         .detach();
     }
-    /// `openPortal`: invoices, and leaving a paid plan, live with the
-    /// payment provider.
+    fn stop_renewal(&mut self, cx: &mut Context<Self>) {
+        let (Some(client), Some((namespace, org))) = (
+            crate::features::cloud::billing_client(cx),
+            self.plan_page.context.clone(),
+        ) else {
+            return;
+        };
+        let controller = &mut self.plan_page.controller;
+        if controller.acting || self.plan_page.snapshot.can_manage_billing != Some(true) {
+            return;
+        }
+        if !controller.confirming_stop {
+            controller.confirming_stop = true;
+            cx.notify();
+            return;
+        }
+        controller.confirming_stop = false;
+        controller.acting = true;
+        controller.error = None;
+        let intent = format!("stop-renewal:{org}");
+        let key = controller.keys.key(&intent, "stop-renewal");
+        let scope_epoch = self.plan_page.scope_epoch;
+        let task = cx.background_spawn(async move { client.stop_renewal(&org, key) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |s, cx| {
+                if !s.plan_scope_current(scope_epoch, &namespace, cx) {
+                    return;
+                }
+                s.plan_page.controller.acting = false;
+                if result.is_ok() {
+                    s.plan_page.controller.keys.forget(&intent);
+                    s.plan_page.controller.stop_requested = true;
+                    s.load_plan(true, cx);
+                } else {
+                    s.plan_page.controller.error = Some("native.plan.stopFailed");
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+    /// Resume renewal on an ending paid subscription without leaving the app.
+    /// Delinquent, disputed, or paused-sales spaces fail closed.
+    fn resume_renewal(&mut self, cx: &mut Context<Self>) {
+        let (Some(client), Some((namespace, org))) = (
+            crate::features::cloud::billing_client(cx),
+            self.plan_page.context.clone(),
+        ) else {
+            return;
+        };
+        let page = &mut self.plan_page;
+        let controller = &mut page.controller;
+        let view = pricing::resolve_catalog(page.snapshot.catalog.as_ref());
+        let sellable = !page.snapshot.catalog_unavailable
+            && !page.snapshot.error
+            && view.authoritative
+            && view.plans.iter().any(|p| p.purchasable)
+            && !controller.disabled;
+        let resumable = page.snapshot.summary.as_ref().is_some_and(|s| {
+            s.held()
+                && s.cancel_at_period_end
+                && !matches!(s.status.as_str(), "past_due" | "disputed")
+        });
+        if controller.acting
+            || controller.polling.is_some()
+            || controller.resume_requested
+            || page.snapshot.error
+            || page.snapshot.loading
+            || page.snapshot.can_manage_billing != Some(true)
+            || !sellable
+            || !resumable
+        {
+            return;
+        }
+        controller.acting = true;
+        controller.error = None;
+        let intent = format!("resume-renewal:{org}");
+        let key = controller.keys.key(&intent, "resume-renewal");
+        let scope_epoch = page.scope_epoch;
+        let task = cx.background_spawn(async move { client.resume_renewal(&org, key) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |s, cx| {
+                if !s.plan_scope_current(scope_epoch, &namespace, cx) {
+                    return;
+                }
+                s.plan_page.controller.acting = false;
+                if result.is_ok() {
+                    s.plan_page.controller.keys.forget(&intent);
+                    s.plan_page.controller.resume_requested = true;
+                    s.load_plan(true, cx);
+                } else {
+                    s.plan_page.controller.error = Some("native.plan.resumeFailed");
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+    /// An old independently renewing subscription must remain cancellable even
+    /// when no products are on sale. No quantity selector or checkout URL.
+    fn stop_legacy(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        let (Some(client), Some((namespace, org))) = (
+            crate::features::cloud::billing_client(cx),
+            self.plan_page.context.clone(),
+        ) else {
+            return;
+        };
+        let page = &mut self.plan_page;
+        let controller = &mut page.controller;
+        if controller.acting
+            || controller.polling.is_some()
+            || page.snapshot.error
+            || page.snapshot.loading
+            || page.snapshot.can_manage_billing != Some(true)
+            || !page.snapshot.summary.as_ref().is_some_and(|s| {
+                s.org_id == org
+                    && s.add_ons.iter().flatten().any(|a| {
+                        a.add_on_id == id
+                            && !a.cancel_at_period_end
+                            && a.quantity > 0
+                            && matches!(a.status.as_str(), "active" | "past_due")
+                    })
+            })
+        {
+            return;
+        }
+        if controller.confirming_legacy != Some(id) {
+            controller.confirming_legacy = Some(id);
+            cx.notify();
+            return;
+        }
+        controller.confirming_legacy = None;
+        controller.acting = true;
+        controller.error = None;
+        let intent = format!("retired-stop:{org}:{id}");
+        let key = controller.keys.key(&intent, "retired-stop");
+        let epoch = page.scope_epoch;
+        let task = cx.background_spawn(async move { client.change_add_on(&org, id, 0, key) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |s, cx| {
+                if !s.plan_scope_current(epoch, &namespace, cx) {
+                    return;
+                }
+                s.plan_page.controller.acting = false;
+                if result.is_err() {
+                    s.plan_page.controller.error = Some("native.plan.stopFailed");
+                }
+                // Keep the same key until the provider confirms the scheduled end.
+                s.load_plan(true, cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+    /// `openPortal`: invoices and payment methods live with the payment provider.
     fn open_portal(&mut self, cx: &mut Context<Self>) {
         let (Some(client), Some((namespace, org))) = (
             crate::features::cloud::billing_client(cx),
@@ -942,89 +1149,6 @@ impl SettingsWorkspaceSurface {
             cx.open_url(url);
         }
     }
-    /// A pack's stepper moved: a draft unless it is back at what is held.
-    fn draft_add_on(&mut self, id: String, quantity: u64, held: u64, cx: &mut Context<Self>) {
-        let add_on = &mut self.plan_page.controller.add_on;
-        add_on.draft = (quantity != held).then_some((id, quantity));
-        add_on.message = None;
-        cx.notify();
-    }
-    /// `AddOns.confirm`: one key per intent, kept for a retry of it.
-    fn confirm_add_on(&mut self, cx: &mut Context<Self>) {
-        let (Some(client), Some((namespace, org))) = (
-            crate::features::cloud::billing_client(cx),
-            self.plan_page.context.clone(),
-        ) else {
-            return;
-        };
-        let add_on = &mut self.plan_page.controller.add_on;
-        let Some((id, quantity)) = add_on.draft.clone().filter(|_| !add_on.pending) else {
-            return;
-        };
-        let intent = format!("{org}:{id}:{quantity}");
-        if add_on.key.as_ref().map(|k| &k.0) != Some(&intent) {
-            let key = Keys::default().key(&intent, &format!("add-on:{id}"));
-            add_on.key = Some((intent.clone(), key));
-        }
-        let key = add_on.key.clone().map(|k| k.1).unwrap_or_default();
-        add_on.pending = true;
-        add_on.message = None;
-        let scope_epoch = self.plan_page.scope_epoch;
-        let task =
-            cx.background_spawn(async move { client.change_add_on(&org, &id, quantity, key) });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            this.update(cx, |s, cx| {
-                if !s.plan_scope_current(scope_epoch, &namespace, cx) {
-                    return;
-                }
-                let add_on = &mut s.plan_page.controller.add_on;
-                add_on.pending = false;
-                match result {
-                    Ok(change) => {
-                        if change.outcome == "checkout" {
-                            if let Some(url) =
-                                change.checkout_url.as_deref().and_then(billing::safe_url)
-                            {
-                                add_on.key = None;
-                                add_on.draft = None;
-                                add_on.expected =
-                                    Some((change.add_on_id.clone(), change.target_quantity));
-                                cx.open_url(&url);
-                                add_on.message = Some(("settings.plan.addOnCheckoutOpened", false));
-                                s.refresh_plan(cx);
-                            } else {
-                                add_on.message = Some(("settings.plan.addOnFailed", true));
-                            }
-                        } else {
-                            add_on.key = None;
-                            add_on.draft = None;
-                            if change.outcome == "pending_provider_confirmation" {
-                                add_on.expected =
-                                    Some((change.add_on_id.clone(), change.target_quantity));
-                                add_on.message = Some(("settings.plan.addOnPending", false));
-                            } else {
-                                add_on.expected = None;
-                            }
-                            s.refresh_plan(cx);
-                        }
-                    }
-                    Err(Error::BillingDisabled) => {
-                        add_on.message = Some(("settings.plan.addOnFailed", true));
-                        s.plan_page.controller.disabled = true;
-                    }
-                    Err(Error::Invalid(billing::FOREIGN | billing::MISMATCH)) => {
-                        add_on.message = Some((billing::MISMATCH, true));
-                    }
-                    Err(_) => add_on.message = Some(("settings.plan.addOnFailed", true)),
-                }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
-    }
-
     #[cfg(test)]
     pub fn plan_snapshot(&self) -> &PlanSnapshot {
         &self.plan_page.snapshot

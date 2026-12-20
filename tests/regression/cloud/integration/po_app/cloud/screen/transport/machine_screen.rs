@@ -37,7 +37,7 @@ fn machine_screen_h264_is_decodable_on_the_software_viewer() {
 async fn machine_screen_personal_sender_to_desktop_viewer() {
     // Real ICE, DTLS, H.264 and the production decoder. No desktop or OS input.
     let start = Instant::now();
-    let (viewer, host) = ScreenSocket::pair();
+    let (viewer, host) = ScreenSocket::personal_pair();
     let (to_host, from_viewer) = tokio::sync::mpsc::channel(64);
     let (to_viewer, mut from_host) = tokio::sync::mpsc::unbounded_channel();
     let (write, read) = host.into_split();
@@ -81,11 +81,16 @@ async fn machine_screen_personal_sender_to_desktop_viewer() {
     };
     assert_eq!(dims, (1024, 768));
     eprintln!("first personal frame {dims:?} in {first:?}");
-    cmd.send(ScreenCommand::Control(true)).await.unwrap();
-    timeout(Duration::from_secs(3), wake.recv())
-        .await
-        .unwrap()
-        .unwrap();
+    // A view-only peer refuses control without tearing down the picture.
+    for enabled in [true, false] {
+        cmd.send(ScreenCommand::Control(enabled)).await.unwrap();
+        timeout(Duration::from_secs(3), wake.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(slot.take().is_some());
+        assert!(!client.is_finished());
+    }
     drop(cmd);
     timeout(Duration::from_secs(5), client)
         .await

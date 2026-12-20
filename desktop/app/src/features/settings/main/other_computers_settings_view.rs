@@ -7,8 +7,8 @@ use crate::{
     localization::{bidi_isolate, t as tr, tf},
     theme::{self, Theme},
     ui::components::{
-        AnchoredMenu, Button, ButtonVariant, ComputerIdentity, ComputerMark, FolderIcon, Icon,
-        Menu, MenuItem, MutedRow, SettingsNote, SettingsSection, Switch, peer_identity,
+        Button, ButtonVariant, ComputerIdentity, ComputerMark, FolderIcon, Icon, MutedRow,
+        SettingsNote, SettingsSection, Switch, peer_identity,
     },
 };
 use gpui::{prelude::*, *};
@@ -16,6 +16,12 @@ use gpui_kit::{
     base::{Disableable as _, h_flex, v_flex},
     component::Sizable as _,
 };
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ComputerList {
+    Sidebar,
+    Security,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Access {
@@ -53,7 +59,10 @@ impl SettingsWorkspaceSurface {
             .as_ref()
             .and_then(|c| c.read(cx).snapshot.as_ref().map(|s| s.status))
             .unwrap_or(Status::SignedOut);
-        let access = if status == Status::Restoring {
+        let access = if matches!(
+            status,
+            Status::Restoring | Status::SigningIn | Status::SigningOut
+        ) {
             Access::Checking
         } else if hosts::read(cx).is_some_and(|c| c.reauth) {
             Access::Revoked
@@ -63,12 +72,12 @@ impl SettingsWorkspaceSurface {
             Access::SignedOut
         };
         let remote = if access == Access::Ready {
-            self.other_computer_list(t, cx)
+            self.other_computer_list(t, ComputerList::Sidebar, cx)
         } else {
-            access_panel(t).child(MutedRow::new(tr(if access == Access::Checking {
-                "common.status.loading"
-            } else {
-                "hosts.settings.signInList"
+            access_panel(t).child(MutedRow::new(tr(match access {
+                Access::Checking => "common.status.loading",
+                Access::Revoked => "hosts.settings.verifyHint",
+                _ => "hosts.settings.signInList",
             })))
         };
         SettingsSection::new(tr(Page::OtherComputers.title()))
@@ -78,7 +87,24 @@ impl SettingsWorkspaceSurface {
                 self.this_computer(t, access, cx),
             ))
             .child(access_group(t, "hosts.settings.others", remote))
-            .children(self.computer_menu(cx))
+            .when(access == Access::Ready, |section| {
+                section.child(
+                    h_flex()
+                        .w_full()
+                        .justify_between()
+                        .gap(px(12.))
+                        .px(px(10.))
+                        .child(SettingsNote::new(tr("hosts.settings.addHint")))
+                        .child(
+                            Button::new("manage-devices")
+                                .variant(ButtonVariant::Ghost)
+                                .label(tr("hosts.settings.manageDevices"))
+                                .on_click(
+                                    cx.listener(|s, _, _, cx| s.select_page(Page::Account, cx)),
+                                ),
+                        ),
+                )
+            })
             .into_any_element()
     }
     fn this_computer(&self, t: Theme, access: Access, cx: &mut Context<Self>) -> Div {
@@ -133,14 +159,12 @@ impl SettingsWorkspaceSurface {
         );
         if matches!(access, Access::SignedOut | Access::Revoked) {
             device = device.child(
-                Button::new("computers-sign-in")
-                    .debug_selector(|| "sharing-sign-in".into())
+                Button::new("computer-access-account")
+                    .debug_selector(|| "computer-access-account".into())
                     .variant(ButtonVariant::OutlinePrimary)
-                    .label(tr("settings.account.signInWithBrowser"))
+                    .label(tr("settings.sidebar.account"))
                     .disabled(self.cloud.is_none())
-                    .on_click(|_, _, cx| {
-                        crate::features::cloud::account::sign_in_or_reopen(cx);
-                    }),
+                    .on_click(cx.listener(|s, _, _, cx| s.select_page(Page::Account, cx))),
             );
         }
         if can_pause {
@@ -177,7 +201,7 @@ impl SettingsWorkspaceSurface {
         let reason = match access {
             Access::Checking => Some("common.status.loading"),
             Access::SignedOut => Some("hosts.settings.signInLocal"),
-            Access::Revoked => Some("hosts.settings.sessionEnded"),
+            Access::Revoked => Some("hosts.settings.accessRevoked"),
             Access::Ready if restart => Some("hosts.settings.restart"),
             Access::Ready if reconnect => Some("hosts.settings.reconnectHint"),
             Access::Ready if outdated => Some("hosts.sharing.outdated"),
@@ -282,7 +306,10 @@ impl SettingsWorkspaceSurface {
             ));
         }
         if let Some(key) = hosts::read(cx).and_then(|c| c.action_error)
-            && key != "hosts.settings.removeFailure"
+            && !matches!(
+                key,
+                "hosts.settings.visibilityFailed" | "hosts.settings.revokeFailed"
+            )
         {
             list = list.child(SettingsNote::new(tr(key)).danger());
         }
@@ -391,13 +418,45 @@ impl SettingsWorkspaceSurface {
             .child(folder_row)
             .into_any_element()
     }
-    fn other_computer_list(&self, t: Theme, cx: &mut Context<Self>) -> Div {
+    pub(super) fn device_security(&self, t: Theme, cx: &mut Context<Self>) -> Option<Div> {
+        if !crate::features::flags::host_devices_available(cx)
+            || crate::features::cloud::account::broker_and_binding(cx).is_none()
+        {
+            return None;
+        }
+        let panel = if hosts::read(cx).is_some_and(|c| c.reauth) {
+            access_panel(t).child(
+                h_flex()
+                    .w_full()
+                    .justify_between()
+                    .child(SettingsNote::new(tr("hosts.settings.sessionEnded")))
+                    .child(
+                        Button::new("account-verify-access")
+                            .debug_selector(|| "account-verify-access".into())
+                            .label(tr("hosts.settings.verify"))
+                            .on_click(
+                                cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::RequestSignIn)),
+                            ),
+                    ),
+            )
+        } else {
+            self.other_computer_list(t, ComputerList::Security, cx)
+                .child(SettingsNote::new(tr("hosts.settings.securityHint")))
+        };
+        Some(access_group(t, "hosts.settings.securityDevices", panel))
+    }
+
+    fn other_computer_list(&self, t: Theme, mode: ComputerList, cx: &mut Context<Self>) -> Div {
         let catalog = hosts::read(cx);
         let failed = catalog.is_some_and(|c| c.error());
         let pending = catalog.is_some_and(|c| c.pending);
         let mut list = access_panel(t);
-        if catalog.and_then(|c| c.action_error) == Some("hosts.settings.removeFailure") {
-            list = list.child(SettingsNote::new(tr("hosts.settings.removeFailure")).danger());
+        let failure = match mode {
+            ComputerList::Security => "hosts.settings.revokeFailed",
+            ComputerList::Sidebar => "hosts.settings.visibilityFailed",
+        };
+        if catalog.and_then(|c| c.action_error) == Some(failure) {
+            list = list.child(SettingsNote::new(tr(failure)).danger());
         }
         if failed {
             list = list.child(
@@ -419,7 +478,7 @@ impl SettingsWorkspaceSurface {
                     ),
             );
         }
-        let Some(catalog) = catalog.filter(|c| c.loaded()) else {
+        let Some(catalog) = hosts::current(cx) else {
             return if failed {
                 list
             } else {
@@ -458,8 +517,36 @@ impl SettingsWorkspaceSurface {
                     row = row.child(grant_summary(t, grants));
                 }
             }
-            if catalog.removable(&d.id, cx) {
-                row = row.child(self.computer_more(d.id.clone(), name, pending, cx));
+            let id = d.id.clone();
+            match mode {
+                ComputerList::Sidebar => {
+                    let hidden = catalog.sidebar_hidden(&id);
+                    row = row.child(
+                        Button::new(SharedString::from(format!("computer-visibility-{id}")))
+                            .variant(ButtonVariant::Ghost)
+                            .label(tr(if hidden {
+                                "hosts.settings.show"
+                            } else {
+                                "hosts.settings.hide"
+                            }))
+                            .tooltip(tr("hosts.settings.hideHint"))
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                hosts::global(cx)
+                                    .update(cx, |c, cx| c.set_sidebar_hidden(&id, !hidden, cx));
+                            })),
+                    );
+                }
+                ComputerList::Security if catalog.can_revoke(&id, cx) => {
+                    row = row.child(
+                        Button::new(SharedString::from(format!("revoke-access-{id}")))
+                            .label(tr("hosts.settings.revoke"))
+                            .disabled(pending)
+                            .on_click(cx.listener(move |s, _, window, cx| {
+                                s.confirm_revoke(id.clone(), &name, window, cx);
+                            })),
+                    );
+                }
+                ComputerList::Security => {}
             }
             if index > 0 {
                 list = list.child(rule(t));
@@ -468,88 +555,33 @@ impl SettingsWorkspaceSurface {
         }
         list
     }
-    /// `ComputerActionsMenu`'s trigger.
-    fn computer_more(
-        &self,
-        id: String,
-        name: String,
-        pending: bool,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
-        Button::new(SharedString::from(format!("computer-more-{id}")))
-            .variant(ButtonVariant::Ghost)
-            .icon(Icon::new("ellipsis").with_size(px(16.)))
-            .accessibility_label(tf(
-                "hosts.home.computerActions",
-                &[("host", bidi_isolate(&name).into())],
-            ))
-            .disabled(pending)
-            .on_click(cx.listener(move |s, e: &ClickEvent, _, cx| {
-                s.computer_menu = Some((id.clone(), name.clone(), e.position()));
-                cx.notify();
-            }))
-    }
-    /// The open computer's one action: remove it, after the system asks.
-    fn computer_menu(&self, cx: &mut Context<Self>) -> Option<AnchoredMenu> {
-        let (id, name, position) = self.computer_menu.clone()?;
-        if !hosts::read(cx)?.removable(&id, cx) {
-            return None;
-        }
-        let close = cx.weak_entity();
-        let label = tf(
-            "hosts.settings.removeComputer",
-            &[("host", bidi_isolate(&name).into())],
-        );
-        let remove = close.clone();
-        let menu = Menu::new("computer-actions")
-            .min_w(px(210.))
-            .items([MenuItem::new(label)
-                .icon("trash-2")
-                .danger()
-                .on_click(move |window, cx| {
-                    let _ = remove.update(cx, |s, cx| {
-                        s.computer_menu = None;
-                        s.confirm_remove(id.clone(), window, cx);
-                    });
-                })])
-            .on_dismiss({
-                let close = close.clone();
-                move |_, cx| {
-                    let _ = close.update(cx, |s, cx| {
-                        s.computer_menu = None;
-                        cx.notify();
-                    });
-                }
-            });
-        Some(
-            AnchoredMenu::new("computer-actions-anchor", position, menu).on_dismiss(
-                move |_, cx| {
-                    let _ = close.update(cx, |s, cx| {
-                        s.computer_menu = None;
-                        cx.notify();
-                    });
-                },
-            ),
-        )
-    }
-    /// `host:revoke-device`'s warning, then the removal.
-    fn confirm_remove(&mut self, device: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(scope) = hosts::read(cx).and_then(|c| c.removal_scope(&device, cx)) else {
+    fn confirm_revoke(
+        &mut self,
+        device: String,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(scope) = hosts::read(cx).and_then(|c| c.revocation_scope(&device, cx)) else {
             return;
         };
+        let title = tf(
+            "hosts.settings.revokeTitle",
+            &[("host", bidi_isolate(name).into())],
+        );
         let answer = window.prompt(
             PromptLevel::Warning,
-            tr("native.host.revoke.title"),
-            Some(tr("native.host.revoke.message")),
-            &[tr("native.host.cancel"), tr("native.host.remove")],
+            &title,
+            Some(tr("hosts.settings.revokeHint")),
+            &[tr("native.host.cancel"), tr("hosts.settings.revoke")],
             cx,
         );
         cx.spawn(async move |_, cx| {
             if answer.await == Ok(1) {
                 cx.update(|cx| {
                     hosts::global(cx).update(cx, |c, cx| {
-                        if c.removal_scope(&device, cx).as_ref() == Some(&scope) {
-                            c.remove_device(device, cx);
+                        if c.revocation_scope(&device, cx).as_ref() == Some(&scope) {
+                            c.revoke_access(device, cx);
                         }
                     })
                 });

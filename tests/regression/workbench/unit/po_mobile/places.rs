@@ -24,6 +24,69 @@ fn directory_hints_follow_the_history_fold_without_granting_approval() {
 }
 
 #[test]
+fn machine_discovery_is_independent_of_folder_access_and_alias_order() {
+    use po_client::features::machine_directory::{DirectoryFailure, MachineDirectory};
+    use po_workspace::workspace::hosts::{remote::parse_catalog, testing::DEVICE};
+    let mut dir = MachineDirectory::default();
+    let load = dir.begin().unwrap();
+    assert!(dir.begin().is_none());
+    let rows = parse_catalog(&serde_json::json!({"devices":[
+        {"id": DEVICE,"name":"Mac","online":true,"state":"active","folders":[]},
+        {"id":"12134816-c549-4a0d-9608-88ae1778aad8","name":"Mac","online":false,"state":"active"},
+        {"id":"02020202-1223-4a88-92d0-000000000000","name":"VM","managed_by":"cloud"},
+        {"id":"03030303-1223-4a88-92d0-000000000000","name":"Gone","state":"revoked"}
+    ]})).unwrap();
+    assert_eq!(dir.finish(load, Ok(rows)), Some(true));
+    assert_eq!(dir.peers().count(), 2);
+    let peer = dir.peer(DEVICE).unwrap();
+    assert!(peer.reachable() && peer.paths.is_empty());
+    assert_eq!(dir.finish(load, Err(DirectoryFailure::Unavailable)), Some(false));
+    assert!(dir.failure.is_some() && dir.peer(DEVICE).is_none());
+    assert_eq!(dir.peers().count(), 2);
+    assert!(dir.link("project", Some(DEVICE.to_owned())));
+    assert_eq!(dir.peers().count(), 1);
+    assert_eq!(dir.finish(load, Ok(vec![])), None);
+}
+
+#[test]
+fn retiring_a_login_clears_personal_routes_and_stops_pending_retries() {
+    use po_client::features::machine_directory::{DirectoryFailure, MachineDirectory};
+    use po_workspace::workspace::hosts::{remote::parse_catalog, testing::DEVICE};
+    let mut dir = MachineDirectory::default();
+    let load = dir.begin().unwrap();
+    let rows = parse_catalog(&serde_json::json!({"devices":[{"id":DEVICE,"name":"PC"}]})).unwrap();
+    assert_eq!(dir.finish(load, Ok(rows)), Some(false));
+    assert_eq!(dir.peers().count(), 1);
+    let load = dir.begin().unwrap();
+    assert!(dir.begin().is_none());
+    let error = DirectoryFailure::from_catalog("session_revoked", 403);
+    assert_eq!(dir.finish(load, Err(error)), Some(false));
+    assert!(dir.begin().is_none());
+    assert_eq!(dir.peers().count(), 0);
+    assert_eq!(DirectoryFailure::from_catalog("unknown", 403), DirectoryFailure::Denied);
+    assert_eq!(DirectoryFailure::from_catalog("device_revoked", 403), DirectoryFailure::DeviceRevoked);
+    let hint = crate::PersonalIssue::from(error);
+    assert!(!hint.retryable && hint.message.contains("Sign out"));
+    assert!(MachineDirectory::default().begin().is_some());
+}
+
+#[test]
+fn screen_route_uses_current_registration_not_the_stable_computer_id() {
+    use po_client::features::machine_directory::{DirectoryFailure, MachineDirectory};
+    use po_workspace::workspace::hosts::{remote::parse_catalog, testing::DEVICE};
+    let mut dir = MachineDirectory::default();
+    let stable = "43124816-c549-4a0d-9608-88ae1778aad8";
+    let rows = parse_catalog(&serde_json::json!({"devices":[{"id":DEVICE,"registration_id":DEVICE,
+        "device_id":stable,"name":"PC","online":true,"state":"active"}]})).unwrap();
+    let load = dir.begin().unwrap();
+    dir.finish(load, Ok(rows)).unwrap();
+    assert_eq!(dir.registration(stable), Some(DEVICE));
+    let load = dir.begin().unwrap();
+    dir.finish(load, Err(DirectoryFailure::Unavailable)).unwrap();
+    assert_eq!(dir.registration(stable), None);
+}
+
+#[test]
 fn a_new_computer_goes_to_the_own_space_first() {
     let spaces = [space("team", false, true), space("me", true, true)];
     assert_eq!(space_for_new(&spaces).map(|s| s.id.as_str()), Some("me"));
@@ -104,6 +167,7 @@ fn build_computers_sorts_latest_first_and_attaches_space_metadata() {
 
 #[test]
 fn host_session_info_maps_agents_falls_back_title_and_filters_unknown_provider() {
+    use po_client::features::session_ports::cloud_computer::built_in_agent;
     // This test calls the mapper without constructing the mobile client.
     po_provider_catalog::install();
     assert!(!built_in_agent().is_empty());
@@ -111,10 +175,15 @@ fn host_session_info_maps_agents_falls_back_title_and_filters_unknown_provider()
     let built_in_chat = SessionSummary {
         id: "s-1".into(),
         title: Some("   ".into()),
-        provider_id: None,
+        provider_id: Some(built_in_agent()),
         updated_at: "2026-12-11T01:00:00Z".into(),
         ..Default::default()
     };
+    let unknown = SessionSummary {
+        provider_id: None,
+        ..built_in_chat.clone()
+    };
+    assert!(host_session_info("comp-1", &unknown).is_none());
     let info = host_session_info("comp-1", &built_in_chat).expect("built-in session");
     assert_eq!(info.title, "New chat");
     assert_eq!(info.agent_id, built_in_agent());

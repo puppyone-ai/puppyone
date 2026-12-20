@@ -233,6 +233,15 @@ impl ViewerSurface for ImageSurface {
         self.view.update(cx, |v, cx| v.set_visible(visible, cx));
     }
 
+    fn set_reading_style(&self, style: crate::file_bench::registry::ReadingStyle, cx: &mut App) {
+        self.view.update(cx, |v, cx| {
+            if v.reading_style != style {
+                v.reading_style = style;
+                cx.notify();
+            }
+        });
+    }
+
     #[cfg(any(test, feature = "dev-capture", feature = "test-support"))]
     fn as_test_probe(&self) -> Option<&dyn crate::file_bench::registry::SurfaceTestProbe> {
         Some(self)
@@ -330,6 +339,7 @@ pub struct ImagePreview {
     drag_anchor: Option<(Point<Pixels>, (f32, f32))>,
     viewport: Size<Pixels>,
     scale_factor: f32,
+    reading_style: crate::file_bench::registry::ReadingStyle,
     generation: u64,
     focus: FocusHandle,
     _task: Option<Task<()>>,
@@ -368,6 +378,7 @@ impl ImagePreview {
             drag_anchor: None,
             viewport: Size::default(),
             scale_factor: scale_factor.max(1.),
+            reading_style: Default::default(),
             generation: 0,
             focus: cx.focus_handle(),
             _task: None,
@@ -801,6 +812,12 @@ impl ImagePreview {
 
     fn render_controls(&self, p: theme::Theme, cx: &mut Context<Self>) -> AnyElement {
         let pct = (self.effective_zoom() * 100.).round() as u32;
+        let drawer = self
+            .reading_style
+            .drawer
+            .map(|reading| reading.at(theme::scale().index()));
+        let control_size = drawer.map_or_else(|| theme::ty().ui.caption, |d| d.control);
+        let meta_size = drawer.map_or_else(|| theme::ty().ui.caption, |d| d.meta);
         let btn = |id: &'static str, label: SharedString, active: bool| {
             let bg = if active { p.selected } else { p.control };
             let fg = if active { p.text } else { p.muted };
@@ -816,7 +833,7 @@ impl ImagePreview {
                 .rounded(px(4.))
                 .bg(bg)
                 .text_color(fg)
-                .text_size(px(theme::ty().ui.caption))
+                .text_size(px(control_size))
                 .cursor(theme::clickable_cursor())
                 .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
                 .child(label)
@@ -846,7 +863,7 @@ impl ImagePreview {
                     .px(px(4.))
                     .flex()
                     .justify_center()
-                    .text_size(px(theme::ty().ui.caption))
+                    .text_size(px(meta_size))
                     .text_color(p.subtle)
                     .child(format!("{pct}%")),
             )

@@ -228,6 +228,28 @@ fn stored_pane_widths_are_whole_pixels_within_the_minimum() {
 }
 
 #[test]
+fn ade_drawer_inherits_old_user_resizes_but_not_the_ide_default() {
+    let load = |v| Preferences::from_stored(v).unwrap().ade_drawer_width;
+    assert_eq!(load(serde_json::json!({"right_sidebar_width": 560})), None);
+    assert_eq!(
+        load(serde_json::json!({"right_sidebar_width": 442})),
+        Some(442.)
+    );
+    assert_eq!(
+        load(serde_json::json!({"right_sidebar_width": 442, "ade_drawer_width": null})),
+        None
+    );
+    assert_eq!(
+        load(serde_json::json!({"ade_drawer_width": 186})),
+        Some(320.)
+    );
+    assert_eq!(
+        load(serde_json::json!({"ade_drawer_width": 560})),
+        Some(560.)
+    );
+}
+
+#[test]
 fn retired_experimental_fields_in_stored_preferences_are_ignored() {
     let p = Preferences::from_stored(serde_json::json!({
         "version": 2,
