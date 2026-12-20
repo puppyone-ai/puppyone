@@ -123,6 +123,7 @@ impl Sessions {
     }
 
     fn finish_browse(&mut self, cx: &mut Context<Self>) {
+        self.detach_directory_if_needed();
         if self.pending_cloud_card.take().is_some() {
             self.workbench
                 .update(cx, |b, cx| b.set_pending_card(None, cx));
@@ -162,6 +163,7 @@ impl Sessions {
         if let Some(pending) = self.pending_cloud_card.as_mut() {
             pending.generation = generation;
         }
+        self.detach_directory_if_needed();
         cx.emit(SessionsEvent::Activated { generation });
         cx.notify();
     }

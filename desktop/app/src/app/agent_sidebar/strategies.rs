@@ -273,8 +273,10 @@ impl AgentSidebar {
         let mut display_index = 0usize;
 
         if let Some(desc) = machines.iter().find(|d| d.machine == target_machine) {
-            if desc.is_local() && mode.group_heading.is_some() {
-                return self.local_layout(builder, s, query, style, stride);
+            if mode.group_heading.is_some()
+                && (desc.is_local() || self.has_remote_projects(s, desc, cx))
+            {
+                return self.grouped_layout(builder, s, query, style, stride, desc, cx);
             }
             let paths = self.append_path_groups(
                 &mut builder,

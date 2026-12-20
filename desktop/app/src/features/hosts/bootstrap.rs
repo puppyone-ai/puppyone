@@ -11,42 +11,18 @@ use po_agent::agent::host::{
     InstallationResult as EngineResult, InstallationSnapshot as EngineSnapshot,
     InstallationStatus as EngineStatus,
 };
-use po_agent::agent::storage::chat_record_store::ChatRecordStore;
 use po_client::features::local_agent_ports::{
     InstallationCandidate, InstallationEvent, InstallationHostPort, InstallationObservation,
     InstallationProgress, InstallationResult, InstallationSnapshot, InstallationStatus,
     TerminalAgentLaunch, register_installation_discovery, register_installation_resolver,
     register_terminal_launch_resolver,
 };
-use po_contracts::agent::contract::chat_directory::{ChatKey, DirectoryChanges};
 use po_providers::agent::model_connections::ModelConnectionService;
 #[cfg(any(test, feature = "dev-capture"))]
 use po_workspace::workspace::model_connections::ModelConnectionsPort;
 use po_workspace::workspace::model_connections::register_model_connections_factory;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Once};
-
-/// Expose membership changes without giving the window access to Host storage.
-pub(crate) struct LocalChatDirectory(ChatRecordStore);
-
-impl LocalChatDirectory {
-    pub(crate) fn open() -> Self {
-        Self(ChatRecordStore::open(
-            crate::platform::data_dir().join("agent-runtime/chats.sqlite"),
-        ))
-    }
-
-    pub(crate) async fn sync(
-        &self,
-        edits: Vec<(ChatKey, bool)>,
-        after: i64,
-    ) -> Result<DirectoryChanges, String> {
-        self.0
-            .sync_directory(edits, after)
-            .await
-            .map_err(|error| error.message.to_string())
-    }
-}
 
 fn map_status(status: EngineStatus) -> InstallationStatus {
     match status {

@@ -105,6 +105,38 @@ impl Channel1Handler for Computer {
                     ),
                 ]),
             },
+            Request::ProjectDirectory { offset: 0, .. }
+                if self.index == 0 && !self.history.lock().unwrap().is_empty() =>
+            {
+                use po_contracts::agent::contract::chat_directory::{
+                    ChatProject, ProjectDirectory, ProjectKind,
+                };
+                assert_eq!(folder, PROJECTS[0]);
+                Response::Projects {
+                    directory: ProjectDirectory {
+                        revision: "one".into(),
+                        projects: vec![
+                            ChatProject {
+                                id: "code".into(),
+                                name: "Studio".into(),
+                                kind: ProjectKind::Workspace,
+                            },
+                            ChatProject {
+                                id: "desk".into(),
+                                name: "Studio".into(),
+                                kind: ProjectKind::Custom,
+                            },
+                            ChatProject {
+                                id: "home".into(),
+                                name: String::new(),
+                                kind: ProjectKind::Chats,
+                            },
+                        ],
+                        sessions: self.history.lock().unwrap().clone(),
+                    },
+                    next: 0,
+                }
+            }
             Request::ListSessions { .. } => {
                 assert_eq!(
                     folder, PROJECTS[self.index],
@@ -255,6 +287,11 @@ fn discovery_precedes_path_grants_and_survives_offline_and_last_path_removal(
     check(0, true, cx);
 }
 
+#[gpui::test]
+fn windows_shows_mac_projects_from_one_home_grant_and_folds_them_locally(cx: &mut TestAppContext) {
+    check(1, true, cx);
+}
+
 fn check(here: usize, discovery: bool, cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
@@ -356,6 +393,65 @@ fn check(here: usize, discovery: bool, cx: &mut TestAppContext) {
             cx.run_until_parked();
             draw(cx);
         };
+        if here == 1 {
+            let mut ready = fleet.catalog.clone();
+            ready["devices"][0]["folders"][0]["is_home"] = json!(true);
+            fleet.endpoints[0]
+                .history
+                .lock()
+                .unwrap()
+                .extend((0..9).map(|i| {
+                    SessionSummary {
+                        id: format!("mac-chat-{i}"),
+                        provider_id: Some("claude".into()),
+                        title: Some(format!("Review {i}")),
+                        project_id: Some(
+                            match i {
+                                0..=4 => "code",
+                                5..=7 => "desk",
+                                _ => "home",
+                            }
+                            .into(),
+                        ),
+                        ..Default::default()
+                    }
+                }));
+            update(cx, &ready);
+            click(cx, TILE[0]);
+            verify(0, PROJECTS[0], cx);
+            settle_cloud(&view, cx, "Mac project directory", &|s, cx| {
+                s.agent.sessions.read(cx).library().cards.iter().any(|c| {
+                    c.sessions
+                        .iter()
+                        .any(|p| p.thread_id() == Some("mac-chat-8"))
+                })
+            });
+            draw(cx);
+            let rows = |cx: &mut VisualTestContext| {
+                view.read_with(cx, |s, cx| s.agent.sidebar.read(cx).grouped_rows_for_test())
+            };
+            let all = rows(cx);
+            assert_eq!(all.len(), 9);
+            const CODE: &str =
+                "agent-sidebar-path-remote-aaaa0000-0000-4111-8111-000000000001-code";
+            click(cx, CODE);
+            assert_eq!(rows(cx), all[5..]);
+            click(cx, CODE);
+            assert_eq!(rows(cx), all);
+            view.read_with(cx, |s, cx| {
+                let library = s.agent.sessions.read(cx).library();
+                for (i, id) in all.iter().enumerate() {
+                    let card = library.card(id).unwrap();
+                    assert_eq!(card.space.is_some(), (5..=7).contains(&i));
+                    let pane = &card.sessions[0];
+                    assert_eq!(pane.thread_id().unwrap(), format!("mac-chat-{i}"));
+                    assert_eq!(pane.remote_folder.as_deref(), Some(PROJECTS[0]));
+                    assert!(pane.folder.is_none());
+                }
+            });
+            assert!(fleet.endpoints[0].turns.lock().unwrap().is_empty());
+            return;
+        }
         // Visibility belongs to this sidebar, independent of grants and platform.
         let mut linux = fleet.catalog.clone();
         linux["devices"][2]["platform"] = json!("linux");

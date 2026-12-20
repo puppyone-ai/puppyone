@@ -60,7 +60,10 @@ fn every_group_and_all_its_rows_are_scrollable_without_opening_history(cx: &mut 
     let first = mark(cx, &many[99]).unwrap();
     assert_eq!(first.left(), mark(cx, &home).unwrap().left());
     assert!(mark(cx, &many[96]).is_some());
-    assert!(mark(cx, &many[0]).is_none(), "offscreen rows stay virtualized");
+    assert!(
+        mark(cx, &many[0]).is_none(),
+        "offscreen rows stay virtualized"
+    );
     let heading = format!("agent-sidebar-path-local-{}", many[99]);
     click(cx, &heading);
     assert_eq!(rows(cx).len(), 3);
@@ -270,7 +273,9 @@ fn seeded_and_followup_prompts_reveal_their_own_group_not_the_last_updated_chat(
 }
 
 #[gpui::test]
-fn short_windows_keep_the_full_list_and_optional_history_keyboard_controls(cx: &mut TestAppContext) {
+fn short_windows_keep_the_full_list_and_optional_history_keyboard_controls(
+    cx: &mut TestAppContext,
+) {
     let (shell, cx) = grid(cx);
     let root = tempfile::tempdir().unwrap();
     let sessions = shell.read_with(cx, |s, _| s.agent.sessions.clone());

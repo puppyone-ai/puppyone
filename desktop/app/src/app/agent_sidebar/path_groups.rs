@@ -23,6 +23,30 @@ pub(super) enum PathHeading {
 }
 
 impl AgentSidebar {
+    pub(super) fn has_remote_projects(
+        &self,
+        s: &Sessions,
+        desc: &MachineDescriptor,
+        cx: &App,
+    ) -> bool {
+        let Some(device) = desc.machine.remote_id() else {
+            return false;
+        };
+        let Some(folder) = s
+            .project_view(&desc.machine)
+            .and_then(|v| v.folder.as_deref())
+        else {
+            return false;
+        };
+        crate::app::cloud_authority::account_key(cx).is_some()
+            && crate::features::hosts::current(cx)
+                .and_then(|c| c.other_device(device))
+                .is_some_and(|host| {
+                    host.shared_paths()
+                        .any(|p| p.id == folder && p.agent() && p.is_home)
+                })
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn append_path_groups(
         &self,
@@ -116,6 +140,13 @@ impl AgentSidebar {
             let mut paths: Vec<_> = host.shared_paths().collect();
             paths.sort_by_cached_key(|p| (!p.is_home, p.name.to_lowercase(), p.id.clone()));
             for path in paths {
+                if path.is_home
+                    && flat
+                    && builder.mode.group_heading.is_some()
+                    && self.has_remote_projects(s, machine, cx)
+                {
+                    continue;
+                }
                 let cards = groups.remove(path.id.as_str()).unwrap_or_default();
                 if query.is_some() && (cards.is_empty() || !path.agent()) {
                     continue;
