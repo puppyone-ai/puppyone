@@ -2,7 +2,26 @@ use super::{
     CloudScreen, PreferencesStore, StreamPhase,
     transport::{FramePayload, FrameSlot, ScreenFrame},
 };
+use crate::features::cloud::account::{self, Status};
 use gpui::{AppContext, TestAppContext};
+use std::time::{Duration, Instant};
+
+// Restore and sign-out publish from real worker threads. Drain the projection
+// on the GPUI thread before using the binding or dropping the test scheduler.
+fn wait_for_account(cx: &mut TestAppContext, expected: Status) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        cx.run_until_parked();
+        if cx.update(|cx| account::status(cx)) == Some(expected) {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "account did not reach {expected:?}"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
 
 #[gpui::test]
 fn one_valid_frame_finishes_connecting_without_a_transport_callback(cx: &mut TestAppContext) {
@@ -40,9 +59,11 @@ fn one_valid_frame_finishes_connecting_without_a_transport_callback(cx: &mut Tes
 fn takeover_requires_a_live_authorized_target_and_respects_reduced_motion(cx: &mut TestAppContext) {
     use super::ScreenCommand;
     use crate::workspace::screen::ScreenCapabilities;
+    cx.executor().allow_parking();
     let (broker, browser) = crate::cloud::auth::account_fixture();
+    cx.update(|cx| account::install_fixture(broker.clone(), browser, cx));
+    wait_for_account(cx, Status::Authenticated);
     let binding = broker.signed_in_binding().unwrap();
-    cx.update(|cx| crate::features::cloud::account::install_fixture(broker, browser, cx));
     let (view, cx) = cx.add_window_view(|window, cx| {
         let preferences = cx.new(|cx| PreferencesStore::controlled(cx).0);
         CloudScreen::new(preferences, window, cx)
@@ -106,9 +127,11 @@ fn reconnect_holds_one_read_only_picture_until_a_valid_frame_and_never_transfers
 ) {
     use super::{Glance, ScreenCommand};
     use crate::workspace::screen::{DisplayInfo, ScreenCapabilities};
+    cx.executor().allow_parking();
     let (broker, browser) = crate::cloud::auth::account_fixture();
+    cx.update(|cx| account::install_fixture(broker.clone(), browser, cx));
+    wait_for_account(cx, Status::Authenticated);
     let binding = broker.signed_in_binding().unwrap();
-    cx.update(|cx| crate::features::cloud::account::install_fixture(broker.clone(), browser, cx));
     let (view, cx) = cx.add_window_view(|window, cx| {
         let preferences = cx.new(|cx| PreferencesStore::controlled(cx).0);
         CloudScreen::new(preferences, window, cx)
@@ -184,6 +207,7 @@ fn reconnect_holds_one_read_only_picture_until_a_valid_frame_and_never_transfers
         s.forget_home_account(cx);
         assert!(s.surface.is_none() && s.seen.is_empty());
     });
+    wait_for_account(cx, Status::SignedOut);
 }
 
 #[gpui::test]
