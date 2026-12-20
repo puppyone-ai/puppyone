@@ -336,6 +336,32 @@ fn models() -> MachineCapabilities {
 }
 
 #[gpui::test]
+fn first_send_moves_the_live_picker_below_the_reply_field(cx: &mut TestAppContext) {
+    let (chat, cx) = setup_on(cx, models(), None);
+    let picker = "agent-unified-picker:Alpha";
+    let card = "agent-composer-card";
+    let before = cx.debug_bounds(card).unwrap();
+    assert!(cx.debug_bounds(picker).unwrap().bottom() <= before.bottom());
+    cx.simulate_input("Start");
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    let after = cx.debug_bounds(card).unwrap();
+    assert!(after.size.height < before.size.height);
+    assert!(cx.debug_bounds(picker).unwrap().top() > after.bottom());
+    chat.machine
+        .push(|run| run.state = DurableRunState::Succeeded);
+    draw(cx);
+    cx.simulate_input("继续");
+    click(cx, picker);
+    click(cx, "agent-unified-model-1");
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(cx.debug_bounds("agent-unified-picker:Beta").unwrap().top() > after.bottom());
+    assert_eq!(chat.text(cx), "继续");
+    assert_eq!(chat.machine.turns.lock().unwrap().len(), 1);
+}
+
+#[gpui::test]
 fn choosing_a_model_and_effort_changes_the_actual_next_turn(cx: &mut TestAppContext) {
     check_model_and_effort(cx, models());
 }
