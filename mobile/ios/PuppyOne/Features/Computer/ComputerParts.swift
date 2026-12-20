@@ -156,10 +156,9 @@ struct ComputerChatList: View {
     var c: Computer
     var folder: String?
     var refreshID: Int
+    @Binding var history: Bool
     var pickFolder: (String) -> Void
     var suggest: (String) -> Void
-
-    @State private var history = false
 
     var body: some View {
         let groups = store.directory.groups(on: c, history: history)

@@ -26,6 +26,7 @@ struct FileView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 24)
                 }
+                .rememberingScroll(for: .file(cid, path), in: store.navigator)
             case "code":
                 ScrollView([.vertical, .horizontal]) {
                     VStack(alignment: .leading, spacing: 3) {
@@ -39,6 +40,7 @@ struct FileView: View {
                     .font(.system(.footnote, design: .monospaced))
                     .padding(16)
                 }
+                .rememberingScroll(for: .file(cid, path), in: store.navigator)
             default:
                 NoPreview(name: node?.n ?? "", kind: node.map { FileItem(sample: $0).kind } ?? "file",
                           detail: "\(node?.sz ?? "") · Edited \(node?.d ?? "")")

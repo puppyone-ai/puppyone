@@ -60,10 +60,12 @@ struct CoreFileView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 24)
                 }
+                .rememberingScroll(for: .file(cid, path), in: store.navigator)
             case "html":
                 WebPage(html: text)
             default:
                 CodeLines(text: text)
+                    .rememberingScroll(for: .file(cid, path), in: store.navigator)
             }
         case .bytes(let bytes, _, let kind):
             if kind == "pdf" {

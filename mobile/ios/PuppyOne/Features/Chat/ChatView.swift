@@ -69,11 +69,19 @@ struct ChatView: View {
                 .padding(.bottom, 16)
             }
             .scrollPosition($position)
-            .defaultScrollAnchor(.bottom, for: .initialOffset)
+            .onScrollPhaseChange { previous, phase, context in
+                guard previous != .idle, phase == .idle, store.navigator.path.last == .chat(id) else { return }
+                let geometry = context.geometry
+                store.navigator.readingOffsets[.chat(id)] = PageMetrics(geometry).atBottom ? nil : geometry.readingPoint
+            }
+            .defaultScrollAnchor(store.navigator.readingOffsets[.chat(id)] == nil ? .bottom : .top, for: .initialOffset)
             // Typing keeps the end above the keyboard; otherwise a growing answer never moves the page.
             .defaultScrollAnchor(typing ? .bottom : .top, for: .sizeChanges)
             .scrollDismissesKeyboard(.interactively)
             .onScrollGeometryChange(for: PageMetrics.self, of: PageMetrics.init) { old, new in
+                if visible == 0, new.visible > 0, let point = store.navigator.readingOffsets[.chat(id)] {
+                    position.scrollTo(y: point.y)
+                }
                 if visible != new.visible { visible = new.visible }
                 if new.atBottom {
                     if unseen { unseen = false }
@@ -225,7 +233,7 @@ struct ChatView: View {
                 if let folder = ch.f {
                     store.navigator.path.append(.folder(c.id, folder.split(separator: "/").map(String.init)))
                 } else {
-                    store.navigator.openComputer(c.id, tab: .files)
+                    store.navigator.selectTab(.files, on: c.id)
                 }
             } label: { Label("Show in Files", systemImage: "folder") }
             if c.isCloud {

@@ -11,12 +11,21 @@ final class Navigator {
                 tookOver.removeAll()
                 if let previous = Self.computer(in: oldValue), previous != currentComputer {
                     stopAgentPicker(on: previous)
+                    suspended.removeAll()
+                }
+                // An explicit push (including a link from another tab) supersedes the parked page.
+                if let tab = path.last?.detailTab { suspended[tab] = nil }
+                readingOffsets = readingOffsets.filter { route, _ in
+                    path.contains(route) || suspended.values.contains { $0.contains(route) }
                 }
             }
         }
     }
     private(set) var navigationRevision: UInt64 = 0
     @ObservationIgnored private var drafts: [String: ComputerDraft] = [:]
+    /// The visible tab lives in path. Only inactive tabs have a saved suffix, scoped to this visit.
+    @ObservationIgnored private var suspended: [ComputerTab: [Route]] = [:]
+    @ObservationIgnored var readingOffsets: [Route: CGPoint] = [:]
     private var creation: String?
 
     func draft(for cid: String) -> ComputerDraft {
@@ -101,18 +110,35 @@ final class Navigator {
         chatFolder[cid] = folder
     }
 
-    func selectTab(_ tab: ComputerTab, on cid: String) {
+    func selectTab(_ tab: ComputerTab, on cid: String, atRoot: Bool = false,
+                   chatAvailable: (String) -> Bool = { _ in true }) {
         if tab != .screen { tookOver.remove(cid) }
         islandExpanded = false
-        if !path.contains(.computer(cid)) {
-            // A direct chat/file link can enter this computer without a parent page.
-            while let route = path.last {
-                if case .chat = route { path.removeLast() }
-                else if route.computerId == cid { path.removeLast() }
-                else { break }
+        var base = path
+        if let index = path.lastIndex(of: .computer(cid)) {
+            base.removeSubrange((index + 1)...)
+        } else {
+            // Search and notifications can open a detail without its parent computer.
+            while let route = base.last, route.detailTab == .chats || route.computerId == cid {
+                base.removeLast()
             }
         }
-        openComputer(cid, tab: tab)
+        // A link can cross tabs (chat → diff, history → chat). Keep each Back stack independent.
+        let details = path.dropFirst(base.count)
+        for owner in [ComputerTab.chats, .files] {
+            let stack = details.filter { $0.detailTab == owner }
+            if !stack.isEmpty { suspended[owner] = stack }
+        }
+        if base.last != .computer(cid) { base.append(.computer(cid)) }
+        let saved = suspended.removeValue(forKey: tab) ?? []
+        if !atRoot {
+            base.append(contentsOf: saved.filter { route in
+                if case .chat(let id) = route { return chatAvailable(id) }
+                return route.computerId == cid
+            })
+        }
+        computerTab[cid] = tab
+        if path != base { path = base }
     }
 
     func showFolder(_ folder: [String], on cid: String) {
@@ -137,6 +163,8 @@ final class Navigator {
     }
 
     func removeChatRoutes(_ chatId: String) {
+        suspended[.chats]?.removeAll { $0 == .chat(chatId) }
+        readingOffsets[.chat(chatId)] = nil
         path.removeAll { $0 == .chat(chatId) }
     }
 
@@ -153,13 +181,16 @@ final class Navigator {
             showNewChat = false
             clearNewChatDraft()
         }
-        path.removeAll { route in
+        func revoked(_ route: Route) -> Bool {
             switch route {
             case .folder(let id, let parts), .file(let id, let parts):
                 return id == cid && parts.first.map(paths.contains) == true
             default: return false
             }
         }
+        suspended[.files]?.removeAll(where: revoked)
+        readingOffsets = readingOffsets.filter { !revoked($0.key) }
+        path.removeAll(where: revoked)
     }
 
     func removeComputerRoutes(_ cid: String) {
@@ -187,6 +218,8 @@ final class Navigator {
 
     func reset() {
         path = []
+        suspended = [:]
+        readingOffsets = [:]
         drafts = [:]
         creation = nil
         restoredPlace = false

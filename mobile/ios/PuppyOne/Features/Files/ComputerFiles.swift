@@ -168,6 +168,7 @@ struct FolderPage: View {
             }
             .padding(.top, 6)
         }
+        .rememberingScroll(for: .folder(cid, path), in: store.navigator)
         .background(PO.canvas)
         .overlay(alignment: .bottomTrailing) {
             if store.filesReady(cid) { EditWithAI(cid: cid, path: path, folder: true) }

@@ -106,6 +106,13 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
             pickerOrder: d.pickerOrder,
             quietColors: d.quietColors
         )
+        #if DEBUG
+        if environment["PUPPYONE_SAMPLE_LONG_READING"] == "1" {
+            let sections = (1...50).map { Block(t: "p", text: "Section \($0)") }
+            models.first { $0.id == "c1" }?.turns = [Turn(u: "Review the document", a: sections)]
+            bodiesByKey["todo:workspace/README.md"] = FileBody(kind: "md", blocks: sections)
+        }
+        #endif
         for ch in models {
             handles[ch.id] = SampleChatHandle(chat: ch, backend: self)
         }

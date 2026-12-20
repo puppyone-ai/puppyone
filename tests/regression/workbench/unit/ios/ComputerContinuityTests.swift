@@ -29,6 +29,83 @@ struct ComputerContinuityTests {
                  folders: ["a", "b"], folderLabels: ["a": "Notes", "b": "Notes", "view": "Shared"], registration: "r1")
     }
 
+    @Test func eachTabOwnsItsBackStackAndAnExplicitPopSticks() {
+        let nav = Navigator()
+        let chat = Route.chat("one")
+        let file = Route.file("a", ["root", "notes.md"])
+        let folder = Route.folder("a", ["root"])
+        nav.openComputer("a")
+        nav.path.append(chat)
+        nav.readingOffsets[chat] = CGPoint(x: 0, y: 420)
+        nav.selectTab(.files, on: "a")
+        nav.path.append(contentsOf: [folder, file])
+        nav.selectTab(.screen, on: "a")
+        nav.tookOver.insert("a")
+        nav.selectTab(.files, on: "a")
+        #expect(nav.tookOver.isEmpty)
+        #expect(nav.path == [.computer("a"), folder, file])
+        nav.path.removeLast()
+        nav.selectTab(.chats, on: "a")
+        #expect(nav.path == [.computer("a"), chat])
+        #expect(nav.readingOffsets[chat]?.y == 420)
+        nav.path.removeLast()
+        #expect(nav.readingOffsets[chat] == nil)
+        nav.selectTab(.files, on: "a")
+        #expect(nav.path == [.computer("a"), folder])
+        nav.selectTab(.chats, on: "a")
+        #expect(nav.path == [.computer("a")])
+    }
+
+    @Test func directLinksAndChangesOpenedFromChatHaveIndependentDestinations() {
+        let nav = Navigator()
+        let diff = Route.diff("a", "revision", "README.md")
+        nav.path = [.chat("one"), diff]
+        nav.selectTab(.screen, on: "a")
+        #expect(nav.path == [.computer("a")])
+        nav.selectTab(.files, on: "a")
+        #expect(nav.path == [.computer("a"), diff])
+        nav.selectTab(.chats, on: "a")
+        #expect(nav.path == [.computer("a"), .chat("one")])
+        nav.selectTab(.files, on: "a")
+        nav.selectTab(.chats, on: "a") { _ in false }
+        #expect(nav.path == [.computer("a")])
+    }
+
+    @Test func hiddenDetailsRespectDeletionRevocationAndComputerLifetime() {
+        let nav = Navigator()
+        let c = computer()
+        let id = c.id
+        func parkBoth() {
+            nav.openComputer(id)
+            nav.path.append(.chat("one"))
+            nav.selectTab(.files, on: id)
+            nav.showFolder(["a"], on: id)
+            nav.path.append(.file(id, ["a", "plan.md"]))
+            nav.selectTab(.screen, on: id)
+        }
+        func expectRoots() {
+            for tab in [ComputerTab.chats, .files] {
+                nav.selectTab(tab, on: id)
+                #expect(nav.path == [.computer(id)])
+            }
+        }
+        parkBoth()
+        nav.removeChatRoutes("one")
+        nav.revokeFolders(on: c, paths: ["a"], agents: ["a"])
+        #expect(nav.filesPath[id] == [])
+        expectRoots()
+        parkBoth()
+        nav.switchComputer(from: id, to: "other")
+        nav.selectTab(.chats, on: "other")
+        #expect(nav.path == [.computer("other")])
+        nav.switchComputer(from: "other", to: id)
+        expectRoots()
+        parkBoth()
+        nav.reset()
+        nav.openComputer(id)
+        expectRoots()
+    }
+
     @Test func tabsAndPushedDetailsShareEvenAnInFlightReadWhileRefreshIsOneShot() async throws {
         let nav = Navigator()
         let place = Place(cid: "device:1", folder: "a")
@@ -132,6 +209,8 @@ struct ComputerContinuityTests {
         store.editWithAI(on: c, path: path, folder: true)
         #expect(draft.references == ["notes"] && draft.chat == "Keep this")
         nav.selectTab(.files, on: c.id)
+        #expect(nav.path.last == .folder(c.id, path))
+        nav.path.removeLast()
         nav.showFolder(["b"], on: c.id)
         store.editWithAI(on: c, path: ["b"], folder: true)
         #expect(nav.chatFolder[c.id] == "b" && draft.references.isEmpty && draft.folderReferences.isEmpty)
