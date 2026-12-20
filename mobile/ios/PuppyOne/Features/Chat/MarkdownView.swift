@@ -9,44 +9,43 @@ struct MarkdownView: View {
     var blocks: [MdBlockInfo]
     /// Text can be selected in place. A chat answer says no: long-press opens its menu (with Select Text).
     var selectable = true
+    @Environment(\.chatAnswer) private var answer
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                blockView(block)
+        let title = answer ? ChatTypesetting.title(in: blocks) : nil
+        VStack(alignment: .leading, spacing: answer ? 0 : 12) {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
+                blockView(block, title: index == 0 ? title : nil, story: title != nil)
+                    .padding(.top, answer ? ChatTypesetting.gap(before: index, in: blocks, story: title != nil) : 0)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder
-    private func blockView(_ block: MdBlockInfo) -> some View {
+    private func blockView(_ block: MdBlockInfo, title: String?, story: Bool) -> some View {
         switch block {
         case .heading(let level, let spans, let quoteDepth):
             quoted(depth: quoteDepth, indent: 0) {
-                Text(attributed(spans, baseFont: headingFont(level)))
+                Text(attributed(spans, baseFont: headingFont(level), answer: answer))
                     .font(headingFont(level))
                     .foregroundStyle(PO.ink)
                     .selectable(selectable)
-                    .padding(.top, level <= 2 ? 6 : 2)
+                    .padding(.top, answer ? 0 : (level <= 2 ? 6 : 2))
             }
 
         case .paragraph(let spans, let indentDepth, let quoteDepth):
             quoted(depth: quoteDepth, indent: indentDepth) {
-                Text(attributed(spans, baseFont: PO.text))
-                    .font(PO.text).lineSpacing(5)
+                prose(spans, title: title, story: story)
                     .foregroundStyle(quoteDepth > 0 ? PO.muted : PO.ink)
-                    .selectable(selectable)
             }
 
         case .listItem(let orderedIndex, let depth, let task, let spans, let quoteDepth):
             quoted(depth: quoteDepth, indent: depth) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: answer ? 6 : 8) {
                     listMarker(orderedIndex: orderedIndex, depth: depth, task: task)
-                    Text(attributed(spans, baseFont: PO.text))
-                        .font(PO.text).lineSpacing(5)
+                    prose(spans, title: nil, story: false)
                         .foregroundStyle(quoteDepth > 0 ? PO.muted : PO.ink)
-                        .selectable(selectable)
                 }
             }
 
@@ -57,7 +56,11 @@ struct MarkdownView: View {
 
         case .table(let align, let head, let rows, let indentDepth, let quoteDepth):
             quoted(depth: quoteDepth, indent: indentDepth) {
-                MarkdownTableView(align: align, head: head, rows: rows)
+                if answer {
+                    ChatTable(align: align, head: head, rows: rows)
+                } else {
+                    MarkdownTableView(align: align, head: head, rows: rows)
+                }
             }
 
         case .rule(let indentDepth, let quoteDepth):
@@ -68,7 +71,7 @@ struct MarkdownView: View {
         case .footnote(let number, let spans):
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text("\(number).").font(.caption.monospacedDigit()).foregroundStyle(PO.subtle)
-                Text(attributed(spans, baseFont: .footnote))
+                Text(attributed(spans, baseFont: .footnote, answer: answer))
                     .font(.footnote)
                     .foregroundStyle(PO.muted)
                     .selectable(selectable)
@@ -77,8 +80,19 @@ struct MarkdownView: View {
     }
 
     @ViewBuilder
+    private func prose(_ spans: [MdSpanInfo], title: String?, story: Bool) -> some View {
+        if answer {
+            ChatProse(spans: spans, title: title, story: story)
+        } else {
+            Text(attributed(spans, baseFont: PO.text))
+                .font(PO.text).lineSpacing(5)
+                .selectable(selectable)
+        }
+    }
+
+    @ViewBuilder
     private func quoted<Content: View>(depth: UInt32, indent: UInt32, @ViewBuilder content: () -> Content) -> some View {
-        let leadingPad = CGFloat(indent) * 18
+        let leadingPad = CGFloat(indent) * (answer ? 12 : 18)
         if depth > 0 {
             HStack(alignment: .top, spacing: 10) {
                 ForEach(0..<Int(depth), id: \.self) { _ in
@@ -114,8 +128,8 @@ struct MarkdownView: View {
     }
 
     private func headingFont(_ level: UInt8) -> Font {
-        // Desktop's chat headings: 20 / 18 / 16, semibold.
-        switch level {
+        if answer { return level == 1 ? .title2.weight(.semibold) : PO.title }
+        return switch level {
         case 1: .system(size: 20, weight: .semibold)
         case 2: .system(size: 18, weight: .semibold)
         default: .system(size: 16, weight: .semibold)
@@ -243,7 +257,7 @@ private struct MarkdownTableView: View {
 }
 
 /// Converts core's flattened `[MdSpanInfo]` into a SwiftUI `AttributedString`.
-func attributed(_ spans: [MdSpanInfo], baseFont: Font, forceBold: Bool = false) -> AttributedString {
+func attributed(_ spans: [MdSpanInfo], baseFont: Font, forceBold: Bool = false, answer: Bool = false) -> AttributedString {
     var result = AttributedString()
     for span in spans {
         switch span.kind {
@@ -252,11 +266,18 @@ func attributed(_ spans: [MdSpanInfo], baseFont: Font, forceBold: Bool = false) 
         case .hardBreak:
             result.append(AttributedString("\n"))
         case .text:
-            var chunk = AttributedString(span.text)
-            applyStyle(&chunk, span: span, forceBold: forceBold)
+            var chunk = (answer ? ChatMath.render(span) : nil) ?? AttributedString(span.text)
+            if answer && span.bold && !forceBold && span.text.count > 24 && span.mathDisplay == nil {
+                chunk.font = baseFont.weight(.medium)
+                if span.italic { chunk.inlinePresentationIntent = .emphasized }
+                if span.strike { chunk.strikethroughStyle = .single }
+            } else {
+                applyStyle(&chunk, span: span, forceBold: forceBold)
+            }
             result.append(chunk)
         case .code:
-            var chunk = AttributedString("\u{2009}\(span.text)\u{2009}")
+            let code = answer && span.text.count <= 18 ? ChatTypesetting.joined(span.text) : span.text
+            var chunk = AttributedString("\u{2009}\(code)\u{2009}")
             chunk.font = PO.mono
             chunk.backgroundColor = PO.control
             if span.strike { chunk.strikethroughStyle = .single }
