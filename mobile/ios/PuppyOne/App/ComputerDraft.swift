@@ -6,8 +6,11 @@ import Observation
 final class ComputerDraft {
     let picker = HostAgentPicker()
     var chat = ""
-    var references: [String] = []
-    private var parked: [String?: (text: String, files: [String])] = [:]
+    var references: [String] = [] {
+        didSet { folderReferences.formIntersection(references) }
+    }
+    var folderReferences: Set<String> = []
+    private var parked: [String?: (text: String, files: [String], folders: Set<String>)] = [:]
     var files = ""
     var instruction = ""
     var recipient: String?
@@ -17,10 +20,11 @@ final class ComputerDraft {
     /// Never transfer unsent text or file references to another grant.
     func switchFolder(from old: String?, to next: String?) {
         guard old != next else { return }
-        parked[old] = (chat, references)
+        parked[old] = (chat, references, folderReferences)
         let saved = parked.removeValue(forKey: next)
         chat = saved?.text ?? ""
         references = saved?.files ?? []
+        folderReferences = saved?.folders ?? []
         picker.stop(clear: true)
     }
 

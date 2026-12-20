@@ -168,6 +168,9 @@ struct FolderPage: View {
             .padding(.top, 6)
         }
         .background(PO.canvas)
+        .overlay(alignment: .bottomTrailing) {
+            if store.filesReady(cid) { EditWithAI(cid: cid, path: path, folder: true) }
+        }
         .task(id: store.filesState[cid]) {
             if store.capabilities.remoteFiles && (store.filesState[cid] ?? .closed) == .closed { store.openFiles(cid) }
         }

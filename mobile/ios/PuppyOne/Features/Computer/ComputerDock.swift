@@ -27,21 +27,35 @@ struct ComputerDock: View {
                 dismiss?()
                 store.navigator.selectTab(tab, on: cid)
             }
-            .background(PO.canvas, ignoresSafeAreaEdges: [.horizontal, .bottom])
+            .background { ComputerBarMaterial().ignoresSafeArea(edges: [.horizontal, .bottom]) }
+        }
+    }
+}
+
+private struct ComputerBarMaterial: View {
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+
+    var body: some View {
+        if opaque {
+            PO.canvas
+        } else {
+            Rectangle().fill(.thinMaterial).overlay(PO.canvas.opacity(0.78))
+                .allowsHitTesting(false)
         }
     }
 }
 
 extension View {
-    /// Only the upper lip fades. The actions and the tabs below stay opaque.
     func computerBarBackground() -> some View {
         frame(maxWidth: .infinity)
-            .background(PO.canvas, ignoresSafeAreaEdges: [.horizontal, .bottom])
+            .background { ComputerBarMaterial() }
             .background(alignment: .top) {
-                LinearGradient(colors: [PO.canvas.opacity(0), PO.canvas], startPoint: .top, endPoint: .bottom)
+                ComputerBarMaterial()
                     .frame(height: 20)
+                    .mask(LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom))
                     .offset(y: -20)
                     .allowsHitTesting(false)
             }
+            .padding(.bottom, ComputerTabBar.height)
     }
 }
