@@ -152,6 +152,14 @@ impl Session {
             Some(RetainedItem::Chat { runtime_id: Some(id), .. }) if id == STATUS_ONLY_RUNTIME
         )
     }
+    /// A restoring tab can already report a thread ID but no provider.
+    /// Preserve both a known provider and the status-only marker that lets
+    /// the directory fill this same row when its reply arrives first.
+    pub(super) fn awaiting_remote_identity(&self, item: &RetainedItem) -> bool {
+        self.remote_device.is_some()
+            && matches!(item, RetainedItem::Chat { thread: Some(id), runtime, runtime_id, .. }
+                if self.thread_id() == Some(id.as_str()) && runtime.is_empty() && runtime_id.is_none())
+    }
     pub fn is_draft(&self) -> bool {
         self.saved.is_none()
     }

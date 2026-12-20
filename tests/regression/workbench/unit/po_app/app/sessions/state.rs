@@ -25,6 +25,49 @@ fn tab(
 }
 
 #[test]
+fn opening_a_remote_chat_does_not_erase_its_directory_identity() {
+    use crate::app::sessions::{Library, Machine, follow_tab};
+    use crate::agent::contract::session_port::SessionSummary;
+    use crate::workspace::hosts::status_client::{RemoteSessionEntry, RemoteSessionState};
+    let mut library = Library::default();
+    let status = RemoteSessionEntry {
+        device_id: "studio".into(),
+        folder_id: "notes".into(),
+        session_id: "one".into(),
+        state: RemoteSessionState::Running,
+        generation: 1,
+        revision: 1,
+        occurred_at: String::new(),
+        title: None,
+    };
+    library.reconcile_remote_host_sessions("studio", &[status], |_| false);
+    let mut opening = tab(Some(ItemKind::Chat), Some(ItemStatus::Starting), false, false);
+    opening.root = Machine::remote_tab_root("studio", "notes");
+    opening.retained = Some(RetainedItem::Chat {
+        runtime: Default::default(),
+        runtime_id: None,
+        thread: Some("one".into()),
+        title: "New chat".into(),
+    });
+    let follow = |library: &mut Library| {
+        follow_tab(&mut library.cards[0].sessions[0], &opening, std::path::Path::new("/"), true)
+    };
+    follow(&mut library);
+    assert!(library.cards[0].is_remote_placeholder());
+    let row = SessionSummary {
+        id: "one".into(),
+        title: Some("Saved conversation".into()),
+        provider_id: Some("codex".into()),
+        ..Default::default()
+    };
+    assert!(library.merge_remote_history("studio", "notes", &[row]));
+    follow(&mut library);
+    assert_eq!(library.cards[0].title(), Some("Saved conversation"));
+    assert!(matches!(&library.cards[0].sessions[0].saved,
+        Some(RetainedItem::Chat { runtime_id: Some(id), .. }) if id == "codex"));
+}
+
+#[test]
 fn an_agent_and_a_terminal_read_their_own_states() {
     use ItemStatus as S;
     let session = Some(ItemKind::Chat);

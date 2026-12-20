@@ -47,8 +47,8 @@ impl CardPresentation {
     }
 
     fn provider_glyph(&self, key: Option<&str>, edge: f32, t: &Theme) -> AnyElement {
-        if self.loading {
-            skeleton("remote-chat-provider", edge, edge)
+        if self.remote && key.is_none() {
+            div().size(px(edge)).flex_shrink_0().into_any_element()
         } else {
             card_mark::inline_agent_glyph(key, edge, t).into_any_element()
         }
@@ -164,8 +164,8 @@ impl AgentSidebar {
             .state
             .experimental
             .left_sidebar_card_mark;
-        let leading_mark = if info.loading {
-            skeleton("remote-chat-provider", ROW_MARK, ROW_MARK)
+        let leading_mark = if info.remote && info.agent_icon_key.is_none() && card.sessions.len() == 1 {
+            info.provider_glyph(None, ROW_MARK, t)
         } else {
             card_mark::render_card_mark(
                 s,

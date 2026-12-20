@@ -877,8 +877,10 @@ impl Sessions {
         if let Some(key) = seen.and_then(|t| t.icon_key.clone()) {
             return Some(key);
         }
+        // The directory can know the provider before the newly opened tab.
         let saved = seen
             .and_then(|t| t.retained.as_ref())
+            .filter(|item| !session.awaiting_remote_identity(item))
             .or(session.saved.as_ref());
         match saved {
             Some(item @ RetainedItem::Chat { .. }) => item.provider_icon_key(),
@@ -2816,6 +2818,7 @@ fn follow_tab(
             RetainedItem::Launcher => false,
         });
     if let Some(item) = saved
+        && !session.awaiting_remote_identity(item)
         && session.saved.as_ref() != Some(item)
     {
         session.saved = Some(item.clone());

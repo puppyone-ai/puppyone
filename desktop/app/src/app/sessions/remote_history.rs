@@ -78,10 +78,22 @@ impl Sessions {
     }
 
     pub(in crate::app) fn loading_remote_card(&self, card: &Card) -> bool {
-        self.remote_history.as_ref().is_some_and(|h| {
+        let [session] = card.sessions.as_slice() else {
+            return false;
+        };
+        if !card.machine.is_remote() || !self.matches_scope(card) {
+            return false;
+        }
+        // The directory and the open chat restore independently. In
+        // particular, a completed directory is not a completed restore.
+        let opening = self.live.get(&session.id).is_some_and(|live| {
+            live.seen.as_ref().is_none_or(|tab| {
+                tab.status == Some(crate::features::agent_bench::ItemStatus::Starting)
+            })
+        });
+        opening || self.remote_history.as_ref().is_some_and(|h| {
             h.loading && self.context().matches_remote(h.device(), &h.target.folder)
-        }) && self.matches_scope(card)
-            && card.is_remote_placeholder()
+        })
     }
 
     pub(super) fn detach_directory_if_needed(&mut self) {

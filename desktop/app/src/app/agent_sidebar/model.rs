@@ -56,6 +56,7 @@ impl MachineDescriptor {
 pub(super) struct CardPresentation {
     pub title: SharedString,
     pub loading: bool,
+    pub remote: bool,
     pub draft: bool,
     pub shown: bool,
     pub mark: Option<Mark>,
@@ -288,11 +289,11 @@ impl AgentSidebar {
         } else {
             tr("puppytwo.sidebar.newChat")
         };
-        let title: SharedString = card
+        let title = card
             .title()
-            .and_then(crate::agent::contract::display_state::sanitize_session_title)
-            .map_or_else(|| fallback_title.to_owned(), str::to_owned)
-            .into();
+            .and_then(crate::agent::contract::display_state::sanitize_session_title);
+        let loading = title.is_none() && !draft && s.loading_remote_card(card);
+        let title = if loading { "" } else { title.unwrap_or(fallback_title) }.to_owned().into();
         let shown =
             (!self.overview || self.overview_chat_open) && s.shown() == Some(card.id.as_str());
         let mark = s.card_mark(card);
@@ -384,7 +385,8 @@ impl AgentSidebar {
 
         CardPresentation {
             title,
-            loading: agent_icon_key.is_none() && s.loading_remote_card(card),
+            loading,
+            remote: card.machine.is_remote(),
             draft,
             shown,
             mark,

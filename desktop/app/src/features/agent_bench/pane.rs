@@ -158,6 +158,15 @@ impl AgentBench {
         match self.project().and_then(|p| p.content.get(&tab)) {
             Some(Content::Item { item, .. }) => {
                 let snapshot = item.snapshot(cx);
+                // A saved chat is already a real pane (keep split / close),
+                // but it has no display identity until the Host answers.
+                if item.kind() == ItemKind::Chat
+                    && matches!(snapshot.status, ItemStatus::Starting | ItemStatus::Error)
+                    && !snapshot.own_title
+                    && snapshot.icon_key.is_none()
+                {
+                    return (None, SharedString::default());
+                }
                 let icon = snapshot.icon_key.or_else(|| match item.retained(cx) {
                     retained @ RetainedItem::Terminal { .. } => Some(
                         retained
@@ -300,6 +309,7 @@ impl AgentBench {
             let mut native_header = None;
             if started {
                 let (icon, title) = self.pane_identity(tab, cx);
+                let show_mark = icon.is_some() || content.and_then(Content::kind) != Some(ItemKind::Chat);
                 let header_color = if let Some(ink) = ink {
                     ink
                 } else if active || panes <= 1 {
@@ -459,7 +469,7 @@ impl AgentBench {
                     title: name_text,
                     title_view: Some(name),
                     location,
-                    grip: Some(Box::new(grip)),
+                    grip: if show_mark { Some(Box::new(grip)) } else { None },
                     caption: Some(caption),
                     actions: None,
                 });
