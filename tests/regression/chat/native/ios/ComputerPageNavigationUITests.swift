@@ -246,16 +246,18 @@ final class ComputerPageNavigationUITests: XCTestCase {
         attach("File reading position")
         XCTAssertTrue(paragraph.isHittable)
         let fileY = paragraph.frame.midY
-        app.buttons["tab-Chats"].tap()
-        XCTAssertTrue(app.buttons["chat-title"].waitForExistence(timeout: 5))
-        settle()
-        attach("Chat position after switching")
-        XCTAssertEqual(answer.frame.midY, chatY, accuracy: 3)
-        app.buttons["tab-Files"].tap()
-        XCTAssertTrue(app.buttons["file-edit-ai"].waitForExistence(timeout: 5))
-        settle()
-        attach("File position after switching")
-        XCTAssertEqual(paragraph.frame.midY, fileY, accuracy: 3)
+        for visit in 1...3 {
+            app.buttons["tab-Chats"].tap()
+            XCTAssertTrue(app.buttons["chat-title"].waitForExistence(timeout: 5))
+            settle()
+            if visit == 3 { attach("Chat position after switching") }
+            XCTAssertEqual(answer.frame.midY, chatY, accuracy: 3, "Chat visit \(visit)")
+            app.buttons["tab-Files"].tap()
+            XCTAssertTrue(app.buttons["file-edit-ai"].waitForExistence(timeout: 5))
+            settle()
+            if visit == 3 { attach("File position after switching") }
+            XCTAssertEqual(paragraph.frame.midY, fileY, accuracy: 3, "Files visit \(visit)")
+        }
     }
 
     func testTabsResumeTheChatAndMarkdownUntilBackClosesEachDetail() {

@@ -16,6 +16,7 @@ struct ChatView: View {
     /// the zoom-in, when the bars aren't there yet, and push a short chat down the page).
     @State private var position = ScrollPosition()
     @State private var layout = ChatTurnLayout()
+    @State private var restoreY: CGFloat?
     /// The height between the bars. Only this is kept from the scroll geometry, so scrolling doesn't redraw the page.
     @State private var visible: CGFloat = 0
     @State private var unseen = false
@@ -67,7 +68,7 @@ struct ChatView: View {
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("chat-turns")) } action: { frame in
                             let previous = layout.frames.updateValue(frame, forKey: turn.id)
                             if let target = layout.target, target.id == turn.id, previous?.minY != frame.minY {
-                                position.scrollTo(y: frame.minY + target.distance)
+                                restoreY = frame.minY + target.distance
                             }
                         }
                         .onDisappear { layout.frames[turn.id] = nil }
@@ -78,6 +79,14 @@ struct ChatView: View {
                 .padding(.bottom, 16)
             }
             .scrollPosition($position)
+            .task(id: restoreY) {
+                // A lazy row is measured during the scroll to its ID. Finish that
+                // layout pass before applying the offset within the measured row.
+                guard let y = restoreY else { return }
+                await Task.yield()
+                guard !Task.isCancelled, layout.target != nil else { return }
+                position.scrollTo(y: y)
+            }
             .onScrollPhaseChange { previous, phase, context in
                 if phase == .tracking || phase == .interacting { layout.target = nil }
                 guard previous != .idle, phase == .idle, store.navigator.path.last == .chat(id) else { return }
@@ -200,7 +209,7 @@ struct ChatView: View {
         }
         layout.target = target
         if let frame = layout.frames[target.id] {
-            position.scrollTo(y: frame.minY + target.distance)
+            restoreY = frame.minY + target.distance
         } else {
             position.scrollTo(id: target.id, anchor: .top)
         }
