@@ -45,6 +45,7 @@ impl ComposerSlots {
             .root(Region::Composer)
             .paint
             .apply(frame, false)
+            .rounded(px(visuals::corners().dialog))
             .children(self.visual)
             .child(row);
 
@@ -52,7 +53,7 @@ impl ComposerSlots {
             (visibility.is_some() || sync.is_some() || self.picker.is_some()).then(|| {
                 composer_toolbar()
                     .min_w_0()
-                    .mt(px(spacing.tight))
+                    .mt(px(spacing.inline))
                     .gap(px(spacing.tight))
                     .children(visibility)
                     .children(sync)

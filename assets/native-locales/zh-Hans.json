@@ -62,6 +62,7 @@
   "ade.switch.connectingMachine": "正在连接 {machine}…",
   "agent.chip.openInBrowser": "点击在右侧栏浏览器中打开",
   "agent.chip.openInPreview": "点击在右侧栏预览查看",
+  "agent.composer.placeholder.reply": "回复",
   "agent.compute.checkoutUnavailable": "无法打开支付页面，请重试。",
   "agent.compute.topUpCredited": "付款成功，已到账 {amount}。",
   "agent.compute.topUpNotYet": "还没有收到付款。如果你已付款，几分钟内会自动到账。",

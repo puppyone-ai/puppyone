@@ -7,7 +7,9 @@ pub use chat_sync_toggle::{ChatSyncState, ChatSyncToggle};
 pub use visibility_toggle::VisibilityToggle;
 
 use crate::features::chat_session::AgentTheme;
-use crate::features::chat_session::{session_menu::{COMPOSER_ACTION, composer_action_well}};
+use crate::features::chat_session::session_menu::{
+    COMPOSER_ACTION, REPLY_PICKER_HEIGHT, composer_action_well,
+};
 use crate::theme::{self, metric};
 use crate::ui::agent_brand_mark::{LauncherIdentity, launcher_icon};
 use crate::ui::appearance::ActiveAppearance;
@@ -24,6 +26,7 @@ pub struct PrimaryActionState {
     pub stopping: bool,
     pub submitting: bool,
     pub submittable: bool,
+    pub inline_reply: bool,
 }
 
 impl PrimaryActionState {
@@ -54,7 +57,10 @@ pub fn composer_primary_button(
 ) -> gpui_kit::base::Button {
     let disabled = state.disabled();
     let busy = state.busy();
-    let (surface, glyph_color) = if state.running || !disabled {
+    let idle_reply = state.inline_reply && disabled && !state.running && !busy;
+    let (surface, glyph_color) = if idle_reply {
+        (theme::alpha(a.composer_surface, 0.), a.text_meta)
+    } else if state.running || !disabled {
         (a.text, a.canvas)
     } else {
         (a.action_disabled_surface, a.action_disabled_text)
@@ -78,8 +84,8 @@ pub fn composer_primary_button(
             .into_any_element()
     } else {
         Icon::new("arrow-up")
-            .with_size(px(14.))
-            .stroke(2.)
+            .with_size(px(if idle_reply { 18. } else { 14. }))
+            .stroke(if idle_reply { 1.75 } else { 2. })
             .color(glyph_color)
             .into_any_element()
     };
@@ -125,6 +131,7 @@ pub fn composer_primary_button(
 pub fn composer_runtime_badge(
     icon_key: Option<&str>,
     label: &str,
+    reply: bool,
     cx: &App,
 ) -> AnyElement {
     let t = cx.palette();
@@ -142,7 +149,10 @@ pub fn composer_runtime_badge(
         .text_size(px(m.left.content))
         .line_height(px(m.left.line_height))
         .text_color(ink)
-        .when_some(icon_key, |row, key| {
+        .when(reply, |row| {
+            row.h(px(REPLY_PICKER_HEIGHT)).text_size(px(m.left.meta))
+        })
+        .when_some(icon_key.filter(|_| !reply), |row, key| {
             row.child(launcher_icon(
                 LauncherIdentity::brand(key),
                 true,
