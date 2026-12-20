@@ -375,8 +375,7 @@ impl Sessions {
         }
     }
 
-    /// Reconciles local sessions on `This Mac` initiated by another computer
-    /// via Channel 1 (`HOST_VIRTUAL_WINDOW_ID`), without stealing focus.
+    /// Discover work on this Host via its peer channel without stealing focus.
     fn on_local_remote_sessions_changed(&mut self, cx: &mut Context<Self>) {
         let sessions = crate::features::hosts::local_remote_sessions(cx)
             .read(cx)
@@ -389,10 +388,7 @@ impl Sessions {
             })
             .cloned()
             .collect::<Vec<_>>();
-        if self
-            .library
-            .reconcile_local_remote_initiated_sessions(&sessions)
-        {
+        if self.library.reconcile_local_host_sessions(&sessions) {
             self.persist();
             cx.notify();
         }
@@ -889,12 +885,6 @@ impl Sessions {
         self.remote_states
             .get(key)?
             .after(self.retired_remote.get(key).copied())
-    }
-
-    /// Whether any session in `card` on `This Mac` was initiated by another
-    /// computer over Channel 1.
-    pub fn is_card_remote_initiated(&self, card: &Card) -> bool {
-        card.machine == Machine::Local && card.sessions.iter().any(|s| s.remote_initiated)
     }
 
     /// What session `session`'s row shows.
