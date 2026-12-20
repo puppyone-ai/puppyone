@@ -21,6 +21,17 @@ describe('AdeLibraryStore', () => {
     window.localStorage.clear();
   });
 
+  it('restores the selected computer on a blank chat without saving the draft or changing another account', () => {
+    const store = new AdeLibraryStore('owner');
+    for (const id of ['first', 'second']) {
+      store.ensureActiveProject(id);
+      const restored = new AdeLibraryStore('owner').getSnapshot();
+      expect(restored.restoredProjectId).toBe(id);
+      expect(restored.cards).toHaveLength(0);
+      expect(new AdeLibraryStore('other').getSnapshot().restoredProjectId).toBeNull();
+    }
+  });
+
   it('maintains a single global unsent blank draft, never lists/persists it, and cleans it up on selectCard', () => {
     const store = new AdeLibraryStore('test-blank');
     const first = store.createBlankCard('proj-1', null);

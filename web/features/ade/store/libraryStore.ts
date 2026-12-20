@@ -253,6 +253,9 @@ export class AdeLibraryStore {
    */
   createBlankCard(projectId: string, spaceId: string | null = null, fresh = false): AdeCard {
     this.pendingEntry = null;
+    // Persist a computer switch even if it opens an empty chat. The library
+    // serializer already filters unsent cards and their session references.
+    const changedComputer = this.state.active.projectId !== projectId;
     const saved = fresh ? null : this.recovery.launcher(projectId);
     const restored = saved && !this.state.cards.some(c => c.sessions.some(s => s.id === saved)) ? saved : null;
     const existingUnsent = this.state.cards.find(c => c.projectId === projectId && this.reusableBlank(c, projectId))
@@ -275,7 +278,7 @@ export class AdeLibraryStore {
           foldedMachines: clearExplicitFoldIfTrue(this.state.foldedMachines, projectId),
           active: this.bumpActive({ projectId, cardId: rehomed.id, focusedSessionId: sessionId }),
         },
-        false,
+        changedComputer,
       );
       return rehomed;
     }
@@ -313,7 +316,7 @@ export class AdeLibraryStore {
         foldedMachines: clearExplicitFoldIfTrue(this.state.foldedMachines, projectId),
         active: this.bumpActive({ projectId, cardId: card.id, focusedSessionId: sessionId }),
       },
-      false,
+      changedComputer,
     );
     return card;
   }
