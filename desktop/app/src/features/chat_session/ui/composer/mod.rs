@@ -45,6 +45,8 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 /// conversation allows.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ComposerInput {
+    /// A saved session or a conversation that already has history.
+    pub is_reply: bool,
     pub draft: String,
     pub draft_mentions: Vec<PromptMention>,
     pub references: Vec<DraftReference>,
@@ -91,6 +93,7 @@ impl ComposerInput {
         preview: impl Fn(&str) -> Option<String>,
     ) -> Self {
         Self {
+            is_reply: state.session_id().is_some() || view.has_committed_transcript,
             draft: state.draft.clone(),
             draft_mentions: state.draft_mentions.clone(),
             references: state.references.clone(),
@@ -319,44 +322,53 @@ fn byte_offset(text: &str, units: usize) -> usize {
 pub use crate::features::chat_session::domain::seeded::mime_for;
 
 impl ComposerView {
+    fn inline_reply(&self) -> bool {
+        self.data.is_reply && self.skin.default_composer()
+    }
+
     pub(crate) fn set_skin(
         &mut self,
         skin: std::sync::Arc<crate::features::ui_templates::Skin>,
         cx: &mut Context<Self>,
     ) {
         // Change only presentation. Never replace the editor, IME state or draft on a live reload.
-        if self.skin.composer_style() != skin.composer_style()
+        let reconfigure = self.skin.composer_style() != skin.composer_style()
             || self.skin.floating_composer() != skin.floating_composer()
-        {
-            self.input.update(cx, |input, cx| {
-                use super::pickers::session_menu::{PROMPT_ROWS, configure_prompt};
-                let style = skin.composer_style();
-                if let Some(font) = style.and_then(|s| s.font) {
-                    let size = font.clamp(10., 32.);
-                    let line = style
-                        .and_then(|s| s.line)
-                        .unwrap_or(size * 1.5)
-                        .clamp(size, size * 2.);
-                    let min_rows = if skin.compact_composer() {
-                        1
-                    } else {
-                        PROMPT_ROWS.0
-                    };
-                    input.prompt_text = Some((size, line));
-                    input.placeholder_color = Some(|t| t.ink_tertiary());
-                    input.min_height = line * min_rows as f32;
-                    input.set_rows(min_rows, PROMPT_ROWS.1, cx);
-                } else {
-                    configure_prompt(input, cx);
-                    if skin.floating_composer() {
-                        input.placeholder_color = Some(|t| t.ink_tertiary());
-                    }
-                }
-                cx.notify();
-            });
-        }
+            || self.skin.default_composer() != skin.default_composer();
         self.skin = skin;
+        if reconfigure {
+            self.configure_editor(cx);
+        }
         cx.notify();
+    }
+
+    fn configure_editor(&self, cx: &mut Context<Self>) {
+        use super::pickers::session_menu::{PROMPT_ROWS, configure_prompt_rows};
+        let style = self.skin.composer_style();
+        let min_rows = if self.inline_reply() || self.skin.compact_composer() {
+            1
+        } else {
+            PROMPT_ROWS.0
+        };
+        self.input.update(cx, |input, cx| {
+            if let Some(font) = style.and_then(|s| s.font) {
+                let size = font.clamp(10., 32.);
+                let line = style
+                    .and_then(|s| s.line)
+                    .unwrap_or(size * 1.5)
+                    .clamp(size, size * 2.);
+                input.prompt_text = Some((size, line));
+                input.placeholder_color = Some(|t| t.ink_tertiary());
+                input.min_height = line * min_rows as f32;
+                input.set_rows(min_rows, PROMPT_ROWS.1, cx);
+            } else {
+                configure_prompt_rows(input, min_rows, cx);
+                if self.skin.floating_composer() {
+                    input.placeholder_color = Some(|t| t.ink_tertiary());
+                }
+            }
+            cx.notify();
+        });
     }
 
     pub fn new(
@@ -433,7 +445,11 @@ impl ComposerView {
         {
             self.pickers.update(cx, |p, cx| p.close(cx));
         }
+        let changed_layout = self.data.is_reply != data.is_reply && self.skin.default_composer();
         self.data = data;
+        if changed_layout {
+            self.configure_editor(cx);
+        }
         let placeholder = if self.data.hide_placeholder {
             String::new()
         } else if crate::text::trim(&self.data.placeholder).is_empty() {
@@ -586,8 +602,7 @@ impl ComposerView {
         });
     }
 
-    /// `AgentComposer`: the same card as the launcher's first screen, the
-    /// prompt over `[+] … [session trigger][↑]`.
+    /// Replies keep the editing actions on one line and the session picker below.
     fn render_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let view = self.data.clone();
         let t_ = cx.palette();
@@ -599,6 +614,7 @@ impl ComposerView {
         let visual = self.render_visual_attachments(window, cx);
         let has_visual = visual.is_some();
         let commands = self.render_commands(cx);
+        let inline_reply = self.inline_reply();
         let slots = ComposerSlots {
             inks: crate::features::ui_templates::inks(&t_),
             focused,
@@ -607,6 +623,7 @@ impl ComposerView {
             can_send: view.submittable && !view.composer_disabled && !view.submitting,
             visual,
             editor: composer_prompt(has_visual, &self.skin)
+                .when(inline_reply, |d| d.p_0())
                 .when(self.skin.compact_composer(), |d| d.px_0())
                 .debug_selector(|| "agent-composer-input".into())
                 .child(self.input.clone())
@@ -646,6 +663,11 @@ impl ComposerView {
                         )
                 },
             );
+        let (card, controls) = if inline_reply {
+            slots.mount_reply(frame, &self.skin, a.canvas)
+        } else {
+            (slots.mount(frame, &self.skin), None)
+        };
         let drop_border = a.accent;
         let drop_surface = theme::mix(a.accent, a.composer_surface, 0.06);
         div()
@@ -661,9 +683,7 @@ impl ComposerView {
                     .mx_auto()
                     .children(commands.map(|c| div().mb(px(visuals::spacing().inline)).child(c)))
                     .child(
-                        slots
-                            .mount(frame, &self.skin)
-                            .when(fill, |d| d.flex_1().min_h_0())
+                        card.when(fill, |d| d.flex_1().min_h_0())
                             .when(view.composer_disabled, |d| d.opacity(0.72))
                             .when(
                                 !view.composer_disabled && view.accepts_resource_drop,
@@ -678,6 +698,9 @@ impl ComposerView {
                                     s.border_color(drop_border).bg(drop_surface)
                                 })
                             }),
+                    )
+                    .children(
+                        controls.map(|row| row.when(view.composer_disabled, |d| d.opacity(0.72))),
                     )
                     .when(
                         view.chat_sync
