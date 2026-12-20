@@ -199,7 +199,7 @@ struct ChatStarter: View {
             guard currentPick != nil, let picked = picker.picked else {
                 return picker.needsSelection ? String(localized: "Choose a model…") : String(localized: "Ask…")
             }
-            return String(localized: "Ask \(picker.modelLabel ?? picked.label)…")
+            return String(localized: "Ask \(picker.modelLabel.map(chatModelHint) ?? picked.label)…")
         }
         // At accessibility sizes the full name would be cut off. The menu still names the Agent.
         if typeSize.isAccessibilitySize { return String(localized: "Ask…") }
@@ -357,6 +357,7 @@ struct ChatStarter: View {
             sendError = store.directory.chat(id)?.error ?? String(localized: "Couldn’t send. Your message is still here.")
             return
         }
+        if personal { chat.replyModelLabel = picker.modelLabel }
         sendError = nil
         text = ""
         draft?.references = []

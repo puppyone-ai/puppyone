@@ -63,6 +63,37 @@ struct PersonalChatHistory: View {
     }
 }
 
+/// On a single grant the list itself is the only group. With multiple grants,
+/// distinguish where a new chat will go from where existing chats belong.
+@MainActor
+struct ChatListLayout {
+    let showStrip: Bool
+    let showGroupNames: Bool
+
+    init(_ computer: Computer, groups: [ChatDirectory.Group], folder: String?) {
+        let needsChoice = computer.folders.count > 1 || (folder == nil && !computer.folders.isEmpty)
+        showStrip = !computer.isPersonalHost || needsChoice
+        showGroupNames = computer.isPersonalHost && !groups.isEmpty &&
+            (groups.count > 1 || groups.first?.id != folder)
+    }
+
+    private static let elapsed: DateComponentsFormatter = {
+        let formatter = DateComponentsFormatter()
+        formatter.allowedUnits = [.day, .hour, .minute]
+        formatter.maximumUnitCount = 1
+        formatter.unitsStyle = .abbreviated
+        return formatter
+    }()
+
+    static func timestamp(_ date: Date?, fallback: String, now: Date = .now) -> String {
+        guard let date else { return fallback }
+        let age = now.timeIntervalSince(date)
+        if age < 60 { return String(localized: "Now") }
+        if age < 604_800 { return elapsed.string(from: age) ?? fallback }
+        return date.formatted(.dateTime.month(.abbreviated).day())
+    }
+}
+
 struct PersonalChatGroupHeader: View {
     let computer: Computer
     let group: ChatDirectory.Group
