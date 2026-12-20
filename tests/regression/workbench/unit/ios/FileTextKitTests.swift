@@ -49,6 +49,12 @@ final class FileTextKitTests: XCTestCase {
         XCTAssertNil(md.replacing(table, with: "3"))
     }
 
+    func testCompactGridFitsThreeColumnsAndKeepsWiderFilesScrollable() {
+        let width = DelimitedTableSurface.columnWidth(count: 3, available: 402)
+        XCTAssertEqual(width * 3, 402, accuracy: 0.1)
+        XCTAssertGreaterThan(DelimitedTableSurface.columnWidth(count: 6, available: 402) * 6, 402)
+    }
+
     func testMultilineCellComposition() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

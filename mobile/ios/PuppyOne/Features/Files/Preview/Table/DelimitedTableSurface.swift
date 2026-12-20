@@ -8,28 +8,20 @@ struct DelimitedTableSurface: View {
     @State private var position = ScrollPosition(edge: .top)
     @State private var active: IndexPath?
     @State private var reading: String?
-    private let width: CGFloat = 144
+    @State private var availableWidth: CGFloat = 390
+    private var width: CGFloat { Self.columnWidth(count: table.columns, available: availableWidth) }
+
+    static func columnWidth(count: Int, available: CGFloat) -> CGFloat {
+        count <= 3 ? max(112, available / CGFloat(max(1, count))) : 144
+    }
+
     private let height: CGFloat = 46
 
     var body: some View {
-        ScrollView([.horizontal, .vertical]) {
-            ZStack(alignment: .topLeading) {
-                Color.clear
-                ForEach(visible(viewport.minY, viewport.maxY, height, table.rows.count), id: \.self) { row in
-                    ForEach(visible(viewport.minX, viewport.maxX, width, table.columns), id: \.self) { col in
-                        cell(row, col)
-                            .offset(x: CGFloat(col) * width, y: CGFloat(row) * height)
-                    }
-                }
-            }
-            .frame(width: width * CGFloat(table.columns), height: height * CGFloat(table.rows.count))
+        GeometryReader { bounds in
+            grid(in: bounds.size)
         }
-        .scrollPosition($position)
-        .onAppear { position.scrollTo(point: session.offset) }
-        .onScrollGeometryChange(for: CGRect.self) { $0.visibleRect } action: { _, rect in
-            session.offset = rect.origin
-            viewport = rect
-        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { availableWidth = $0 }
         .onChange(of: session.editing) { active = nil }
         .sheet(isPresented: Binding(get: { reading != nil }, set: { if !$0 { reading = nil } })) {
             NavigationStack {
@@ -41,17 +33,41 @@ struct DelimitedTableSurface: View {
                 .toolbar { Button("Done") { reading = nil } }
             }.presentationDetents([.medium, .large])
         }
-        .safeAreaInset(edge: .bottom) {
-            if session.editing, session.conflict == nil, let active, active.section < table.rows.count, active.item < table.columns {
-                HStack {
-                    Text("\(active.section + 1), \(active.item + 1)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                    CellEditor(session: session, index: active).id(active)
-                        .frame(height: 68)
-                        .clipShape(RoundedRectangle(cornerRadius: 9))
-                    Button("Done") { self.active = nil }.disabled(session.composing)
+        .safeAreaInset(edge: .bottom) { editor }
+    }
+
+    private func grid(in size: CGSize) -> some View {
+        ScrollView([.horizontal, .vertical]) {
+            ZStack(alignment: .topLeading) {
+                Color.clear
+                ForEach(visible(viewport.minY, viewport.maxY, height, table.rows.count), id: \.self) { row in
+                    ForEach(visible(viewport.minX, viewport.maxX, width, table.columns), id: \.self) { col in
+                        cell(row, col)
+                            .offset(x: CGFloat(col) * width, y: CGFloat(row) * height)
+                    }
                 }
-                .padding(10).background(.bar)
             }
+            .frame(width: max(size.width, width * CGFloat(table.columns)),
+                   height: max(size.height, height * CGFloat(table.rows.count)), alignment: .topLeading)
+        }
+        .scrollPosition($position)
+        .onAppear { position.scrollTo(point: session.offset) }
+        .onScrollGeometryChange(for: CGRect.self) { $0.visibleRect } action: { _, rect in
+            session.offset = rect.origin
+            viewport = rect
+        }
+    }
+
+    @ViewBuilder private var editor: some View {
+        if session.editing, session.conflict == nil, let active, active.section < table.rows.count, active.item < table.columns {
+            HStack {
+                Text("\(active.section + 1), \(active.item + 1)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                CellEditor(session: session, index: active).id(active)
+                    .frame(height: 68)
+                    .clipShape(RoundedRectangle(cornerRadius: 9))
+                Button("Done") { self.active = nil }.disabled(session.composing)
+            }
+            .padding(10).background(.bar)
         }
     }
 
