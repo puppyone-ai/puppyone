@@ -557,7 +557,15 @@ impl Workspace {
     }
 
     pub fn list(&self, relative: &Path) -> Result<Vec<Node>> {
+        self.list_with_home(relative, &crate::platform::paths::home_dir())
+    }
+
+    pub(super) fn list_with_home(&self, relative: &Path, home: &Path) -> Result<Vec<Node>> {
         let dir = self.directory(relative)?;
+        // Opening This Mac must not enter every child of the home directory.
+        // A protected or file-provider folder can block the whole switch just
+        // to decide whether its optional empty-folder badge should be shown.
+        let check_occupancy = self.path.join(relative) != home;
         let mut nodes = vec![];
         for entry in dir.entries().map_err(io)? {
             let entry = entry.map_err(io)?;
@@ -578,8 +586,7 @@ impl Workspace {
                 .and_then(|t| t.into_std().duration_since(std::time::UNIX_EPOCH).ok())
                 .map(|d| d.as_millis() as i64);
             let file_name = entry.file_name();
-            let empty = ty
-                .is_dir()
+            let empty = (ty.is_dir() && check_occupancy)
                 .then(|| dir_is_empty(&dir, &file_name))
                 .flatten();
             nodes.push(Node {
