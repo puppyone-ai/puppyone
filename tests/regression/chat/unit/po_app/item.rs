@@ -21,7 +21,7 @@ fn remote_restore_never_presents_a_new_chat_during_loading_or_failure() {
     };
     use crate::features::chat_session::{
         AgentRouting, ChatPolicy, UnifiedSessionState, agent_state, chat_view,
-        presentation::tab_presentation,
+        presentation::{show_chat_dock, tab_presentation},
     };
     let mut snapshot = UnifiedSessionState {
         capabilities: MachineCapabilities::remote_host(vec![]),
@@ -54,6 +54,7 @@ fn remote_restore_never_presents_a_new_chat_during_loading_or_failure() {
         (view, tab)
     };
     let (loading, tab) = read(&snapshot);
+    assert!(!show_chat_dock(&snapshot, &loading));
     assert!(loading.startup_loading && !loading.show_ready_empty_state);
     assert_eq!(tab.status, ItemStatus::Starting);
     assert!(!tab.own_title && tab.icon_key.is_none());
@@ -64,6 +65,7 @@ fn remote_restore_never_presents_a_new_chat_during_loading_or_failure() {
         ..Default::default()
     });
     let (failed, tab) = read(&snapshot);
+    assert!(!show_chat_dock(&snapshot, &failed));
     assert!(!failed.startup_loading && failed.show_status && !failed.show_ready_empty_state);
     assert_eq!(tab.status, ItemStatus::Error);
     snapshot.diagnostic = None;
@@ -75,6 +77,7 @@ fn remote_restore_never_presents_a_new_chat_during_loading_or_failure() {
     snapshot.title_hint = Some("Saved conversation".into());
     snapshot.runs_empty = false;
     let (ready, tab) = read(&snapshot);
+    assert!(show_chat_dock(&snapshot, &ready));
     assert!(!ready.startup_loading && !ready.show_ready_empty_state);
     assert_eq!(tab.title, "Saved conversation");
     assert_eq!(tab.icon_key.as_deref(), Some("codex"));

@@ -93,7 +93,10 @@ impl Sessions {
         });
         opening
             || self.remote_history.as_ref().is_some_and(|h| {
-                h.loading && self.context().matches_remote(h.device(), &h.target.folder)
+                // The reader retries automatically. A presence record still
+                // has no title during backoff, even after the first attempt.
+                (h.loading || (h.issue.is_some() && card.is_remote_placeholder()))
+                    && self.context().matches_remote(h.device(), &h.target.folder)
             })
     }
 

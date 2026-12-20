@@ -223,6 +223,13 @@ pub(crate) fn chat_view(
     view
 }
 
+/// Retrying a saved chat is the only action until its binding is resolved.
+/// A failed restore has stopped loading but still cannot accept a reply.
+pub(super) fn show_chat_dock(snapshot: &UnifiedSessionState, view: &AgentChatViewModel) -> bool {
+    !(matches!(snapshot.binding_mode, SessionBindingMode::Restoring { .. })
+        || (view.startup_loading && view.composer_disabled))
+}
+
 /// Loading, the running turn and the composer of a machine that does not
 /// report its Agent state, as its status tells them.
 fn status_decides(
