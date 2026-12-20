@@ -1269,7 +1269,7 @@ async fn channel1_v2_client_negotiates_and_gracefully_degrades_against_v1_host()
 mod lifecycle {
     use super::protocol::{AgentSessionRequest as Request, AgentSessionResponse as Response};
     use super::*;
-    use crate::agent::contract::session_port::DurableRun;
+    use crate::agent::contract::session_port::{DurableRun, SessionSummary};
     use std::sync::atomic::Ordering;
 
     #[derive(Default)]
