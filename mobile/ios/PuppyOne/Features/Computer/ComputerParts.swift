@@ -149,8 +149,7 @@ struct AsksBadge: View {
     }
 }
 
-/// A computer's chats, opening with the thin strip (how many chats, and which folder a new chat lands in),
-/// then rows grouped by the authorized workspace on personal Hosts.
+/// The top strip doubles as the first chat heading. Later projects share its typography and insets.
 struct ComputerChatList: View {
     @Environment(AppStore.self) private var store
     var c: Computer
@@ -161,18 +160,18 @@ struct ComputerChatList: View {
 
     var body: some View {
         let groups = store.directory.groups(on: c, history: false)
-        let chats = groups.flatMap(\.chats)
+        let empty = groups.allSatisfy { $0.chats.isEmpty }
         let layout = ChatListLayout(c, groups: groups, folder: folder)
-        TabStrip(tab: .chats) {
+        TabStrip(tab: .chats, section: layout.heading(for: layout.groups.first, on: c)) {
             if layout.showFolderPicker {
                 ChatFolderPicker(c: c, folder: folder, pickFolder: pickFolder)
             }
         }
         .task(id: c.id) { store.loadMissingCloudHistory(on: c) }
         if c.isPersonalHost && c.canStartChat {
-            PersonalChatHistory(computer: c, refreshID: refreshID, empty: chats.isEmpty,
+            PersonalChatHistory(computer: c, refreshID: refreshID, empty: empty,
                                 canStart: c.canSend(in: folder), suggest: suggest)
-        } else if chats.isEmpty {
+        } else if empty {
             if c.isPersonalHost {
                 Notice(title: c.paused ? "Access paused" : c.status == .offline ? "Computer offline" : "No Agent access",
                        text: c.status.isUp ? "Allow Agents in a shared folder on \(c.name). Screen sharing is separate." : nil)
@@ -180,12 +179,12 @@ struct ComputerChatList: View {
                 Ring().frame(maxWidth: .infinity, minHeight: 44).accessibilityLabel("Loading chats")
             } else if c.canSend(in: folder) { ComputerGreeting(c: c, suggest: suggest) }
         }
-        if !chats.isEmpty {
+        if !empty {
             VStack(alignment: .leading, spacing: 0) {
                 LazyVStack(spacing: 0) {
-                    ForEach(groups) { group in
-                        if layout.showGroupNames {
-                            PersonalChatGroupHeader(computer: c, group: group)
+                    ForEach(layout.groups) { group in
+                        if group.id != layout.groups.first?.id, let heading = layout.heading(for: group, on: c) {
+                            TabStrip(tab: .chats, section: heading) { EmptyView() }
                         }
                         ForEach(group.chats, id: \.id) { ch in
                             NavigationLink(value: Route.chat(ch.id)) {
