@@ -42,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -101,7 +102,10 @@ private fun BusyLight(info: ShapeInfo, color: String, size: Dp) {
 }
 
 @Composable
-fun AgentMark(agent: Agent, size: Dp) = Image(painterResource(agent.icon), agent.label, Modifier.size(size))
+fun AgentMark(agent: Agent, size: Dp) = Image(
+    painterResource(agent.icon), agent.label, Modifier.size(size),
+    colorFilter = if (agent.icon == R.drawable.agent_codex) ColorFilter.tint(MaterialTheme.colorScheme.onSurface) else null,
+)
 
 @Composable
 fun Avatar(name: String, size: Dp) {

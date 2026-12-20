@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 @testable import PuppyOne
 
@@ -66,6 +67,16 @@ final class ChatModelPickerTests: XCTestCase {
         XCTAssertTrue(ChatListLayout(multiple, groups: [home], folder: "other").showGroupNames)
         XCTAssertTrue(ChatListLayout(multiple, groups: [home, other], folder: "home").showGroupNames)
         XCTAssertTrue(ChatListLayout(multiple, groups: [], folder: nil).showFolderPicker)
+    }
+
+    func testCodexUsesTheSharedTemplateWithoutChangingItsIdentity() throws {
+        let kind = AgentKind.codex
+        XCTAssertEqual(kind.id, "codex")
+        XCTAssertEqual(kind.name, "Codex")
+        let image = try XCTUnwrap(UIImage(named: kind.asset))
+        XCTAssertEqual(image.renderingMode, .alwaysTemplate)
+        XCTAssertEqual(image.size.width, image.size.height)
+        XCTAssertEqual(AgentKind(agentId: "alias").mark(iconKey: "codex").asset, kind.asset)
     }
 
     func testShortLabelsKeepProviderDisambiguationAndTimeFallback() {
