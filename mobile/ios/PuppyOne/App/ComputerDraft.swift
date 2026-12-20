@@ -131,6 +131,12 @@ extension AppStore {
         let scoped = existing.filter { $0.c == computer.id && $0.f == folder }
         var seen = Set<String>()
         var merged: [ChatModel] = []
+        var membership: [String: (id: String, name: String, rank: Int, position: Int)] = [:]
+        for (rank, project) in page.projects.enumerated() {
+            for (position, session) in project.sessions.enumerated() {
+                membership[session] = (project.id, project.name, rank, position)
+            }
+        }
         let primary = Set(page.rows.map(\.id))
         for row in page.rows + page.historyOnly where row.computerId == computer.id && seen.insert(row.id).inserted {
             let key = "\(computer.id):\(folder):\(row.id)"
@@ -138,6 +144,7 @@ extension AppStore {
                 id: key, c: computer.id, f: folder, a: row.agentId, t: row.title, tm: "",
                 st: row.summaryState, sessionId: row.id
             )
+            chat.hostProject = membership[row.id]
             chat.historyOnly = !primary.contains(row.id)
             chat.update(fromSession: row, isOpen: open[chat.id] != nil, computerName: computer.name)
             merged.append(chat)

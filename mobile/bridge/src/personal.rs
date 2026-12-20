@@ -27,8 +27,17 @@ pub struct PersonalComputerInfo {
     pub folders: Vec<SharedFolderInfo>,
 }
 
+/// Display metadata only. The original SharedFolder remains the transport and authority.
+#[derive(uniffi::Record)]
+pub struct PersonalChatProject {
+    pub id: String,
+    pub name: String,
+    pub sessions: Vec<String>,
+}
+
 #[derive(uniffi::Record)]
 pub struct PersonalHistoryPage {
+    pub projects: Vec<PersonalChatProject>,
     pub history_only: Vec<SessionInfo>,
     pub rows: Vec<SessionInfo>,
     pub complete: bool,
@@ -315,13 +324,21 @@ impl SharedFolder {
 
     pub async fn sessions(self: Arc<Self>) -> Result<PersonalHistoryPage, MobileError> {
         blocking(move || {
-            let (rows, complete) = self
-                .host_client()?
-                .chat_directory()
-                .map_err(|e| MobileError::Failed { reason: e.message })?;
-            self.current(Capability::Agent)?;
+            use po_contracts::agent::contract::session_port::SessionPortErrorCode;
+            let client = self.host_client()?;
             let cid = format!("device:{}", self.device);
-            Ok(directory_page(&cid, &rows, complete))
+            let page = match client.projects(Vec::new()) {
+                Ok((snapshot, _)) => project_page(&cid, snapshot),
+                Err(e) if e.code == SessionPortErrorCode::Unsupported => {
+                    let (rows, complete) = client
+                        .chat_directory()
+                        .map_err(|e| MobileError::Failed { reason: e.message })?;
+                    directory_page(&cid, &rows, complete)
+                }
+                Err(e) => return Err(MobileError::Failed { reason: e.message }),
+            };
+            self.current(Capability::Agent)?;
+            Ok(page)
         })
         .await
     }
@@ -345,12 +362,39 @@ impl SharedFolder {
     }
 }
 
+fn project_page(
+    cid: &str,
+    snapshot: po_contracts::agent::contract::chat_directory::ProjectDirectory,
+) -> PersonalHistoryPage {
+    let mut page = directory_page(cid, &snapshot.sessions, true);
+    let mut members = std::collections::HashMap::<String, Vec<String>>::new();
+    for session in snapshot.sessions {
+        if !session.archived
+            && !session.history_only
+            && let Some(id) = session.project_id
+        {
+            members.entry(id).or_default().push(session.id);
+        }
+    }
+    page.projects = snapshot
+        .projects
+        .into_iter()
+        .map(|p| PersonalChatProject {
+            sessions: members.remove(&p.id).unwrap_or_default(),
+            id: p.id,
+            name: p.name,
+        })
+        .collect();
+    page
+}
+
 fn directory_page(
     cid: &str,
     rows: &[po_contracts::agent::contract::session_port::SessionSummary],
     complete: bool,
 ) -> PersonalHistoryPage {
     let mut page = PersonalHistoryPage {
+        projects: Vec::new(),
         rows: Vec::new(),
         history_only: Vec::new(),
         complete,

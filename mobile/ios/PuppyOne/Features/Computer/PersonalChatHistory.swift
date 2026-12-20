@@ -102,7 +102,7 @@ struct PersonalChatGroupHeader: View {
             Image(systemName: "folder")
                 .frame(width: ComputerListGrid.iconWidth)
                 .accessibilityHidden(true)
-            Text(computer.label(for: group.id))
+            Text(group.projectName ?? computer.label(for: group.id))
                 .lineLimit(1).truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }

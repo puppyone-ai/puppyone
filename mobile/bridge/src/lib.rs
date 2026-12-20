@@ -47,7 +47,8 @@ pub use markdown::{
 pub use clients::AccessDevice;
 pub use host_catalog::{HostAgent, HostAgentCatalog, HostAgentChoice, HostAgentFeed, HostAgentState};
 pub use personal::{
-    MachineSnapshot, PersonalComputerInfo, PersonalHistoryPage, PersonalIssue, SharedFolder, SharedFolderInfo,
+    MachineSnapshot, PersonalChatProject, PersonalComputerInfo, PersonalHistoryPage, PersonalIssue,
+    SharedFolder, SharedFolderInfo,
 };
 pub use places::{ComputerKind, ComputerInfo, ComputeStatus, LoadState, SessionActivity, SessionInfo, SpaceInfo};
 pub use screen::{LiveScreen, ScreenEvents, ScreenImage, ScreenState, VideoOutput, VideoSize};

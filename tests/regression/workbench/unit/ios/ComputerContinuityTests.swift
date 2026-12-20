@@ -311,5 +311,12 @@ extension ComputerContinuityTests {
         host.folders = ["a"]
         #expect(directory.groups(on: host, history: false).map(\.chats.count) == [20])
         #expect(directory.groups(on: host, history: true).map(\.chats.count) == [25])
+        rows[0].hostProject = ("p", "Notes", 1, 1)
+        rows[1].hostProject = ("q", "Notes", 0, 0)
+        rows[2].hostProject = ("p", "Notes", 1, 0)
+        let grouped = directory.groups(on: host, history: false)
+        #expect(grouped.map(\.id) == ["a:q", "a:p", "a"])
+        #expect(grouped[1].chats.map(\.id) == ["a-2", "a-0"])
+        #expect(grouped.flatMap(\.chats).allSatisfy { $0.f == "a" })
     }
 }
