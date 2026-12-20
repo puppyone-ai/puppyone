@@ -124,7 +124,7 @@ impl AgentSidebar {
         )];
         let mut saved: Vec<_> = s
             .library()
-            .spaces_of(&Machine::Local)
+            .session_groups_of(&Machine::Local)
             .map(|space| {
                 Bucket::new(
                     Group::Space(space.id.clone()),
@@ -135,7 +135,7 @@ impl AgentSidebar {
             .collect();
         let spaces: HashMap<_, _> = s
             .library()
-            .spaces_of(&Machine::Local)
+            .session_groups_of(&Machine::Local)
             .enumerate()
             .map(|(i, sp)| (sp.id.as_str(), i))
             .collect();
@@ -483,7 +483,7 @@ impl AgentSidebar {
                         }
                         if let Group::Space(id) = &fold {
                             this.sessions
-                                .update(cx, |s, cx| s.fold_space(id, !folded, cx));
+                                .update(cx, |s, cx| s.fold_session_group(id, !folded, cx));
                         } else if !this.folded_groups.remove(&fold) {
                             this.folded_groups.insert(fold.clone());
                         }

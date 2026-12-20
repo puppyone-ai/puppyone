@@ -2,8 +2,8 @@ import SwiftUI
 
 /// A cloud computer you don't have yet, past the last computer in the pager (and from Computers › New Cloud
 /// Computer). It isn't yours yet, so it is only a drawing on a dot grid: the Hall of Fame takes turns, one
-/// computer you don't own after another, its name and year under it. One button right below, no choices, no
-/// pitch. Pressing it stops on the one showing, which fills in, its colour rising from the floor; then its own
+/// computer you don't own after another, its name and year under it. Select the owning organization before creating it.
+/// Pressing the button stops on the one showing, which fills in, its colour rising from the floor; then its own
 /// page opens.
 struct NewComputerPage: View {
     @Environment(AppStore.self) private var store
@@ -20,6 +20,11 @@ struct NewComputerPage: View {
     /// One intent, however many times Try Again is pressed: the cloud makes one computer.
     @State private var operation = UUID().uuidString
     @State private var done = 0
+    @State private var selectedOrganization: String?
+    private var destinations: [SpaceInfo] { store.directory.spaces.filter { $0.canCreateProjects } }
+    private var destination: SpaceInfo? {
+        destinations.creationDestination(selectedOrganization)
+    }
 
     static let hero: CGFloat = 220
     static let stageHeight: CGFloat = 330
@@ -51,6 +56,23 @@ struct NewComputerPage: View {
         VStack(spacing: 0) {
             Spacer(minLength: 8)
             stage
+            if store.requiresCreationOrganization {
+                Menu {
+                    ForEach(destinations, id: \.id) { org in
+                        Button(org.name) {
+                            if selectedOrganization != org.id {
+                                operation = UUID().uuidString
+                                failure = nil
+                                selectedOrganization = org.id
+                            }
+                        }
+                    }
+                } label: {
+                    Label(destination?.name ?? "Select an organization", systemImage: "building.2")
+                }
+                .disabled(rise != nil || destinations.isEmpty)
+                .accessibilityIdentifier("new-computer-organization")
+            }
             button.padding(.top, 26)
             // What went wrong, under the button (places.rs create_error).
             Text(failure ?? " ")
@@ -158,7 +180,7 @@ struct NewComputerPage: View {
         }
         .buttonStyle(InkButtonStyle())
         .frame(maxWidth: 280)
-        .disabled(full || !store.capabilities.createComputer)
+        .disabled(full || !store.capabilities.createComputer || (store.requiresCreationOrganization && destination == nil))
         .allowsHitTesting(rise == nil)
         .accessibilityIdentifier("new-cloud-computer")
     }
@@ -175,6 +197,8 @@ struct NewComputerPage: View {
     }
 
     private func get() {
+        let organizationId = destination?.id
+        selectedOrganization = organizationId
         let shape = self.shape, color = self.color, nick = self.nick
         held = shape
         failure = nil
@@ -188,7 +212,7 @@ struct NewComputerPage: View {
             withAnimation(still ? nil : .easeOut(duration: 1.5)) { rise = 0.85 }
             do {
                 let id = try await store.createComputer(name: nick, shape: shape, color: color, size: "Small · 2 vCPU · 4 GB",
-                                                        region: "Singapore", operation: operation)
+                                                        region: "Singapore", organizationId: organizationId, operation: operation)
                 // Let the colour finish rising, then its screen comes on.
                 let left = Duration.seconds(1.5) - (ContinuousClock.now - started)
                 if left > .zero && !still { try? await Task.sleep(for: left) }

@@ -23,7 +23,7 @@ use crate::workspace::cloud::catalog::CloudEntry;
 use crate::workspace::cloud::livery::{
     LiverySpec, LiveryStarMember, livery_is_dark, resolve_machine_livery,
 };
-use crate::workspace::cloud::machines::CloudMachine;
+use crate::workspace::cloud::machines::OrganizationMembership;
 use gpui_kit::base::{POPUP_PRIORITY, Positioner, h_flex, v_flex};
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -562,14 +562,14 @@ impl AgentBenchLauncher {
         crate::app::sessions::Library::default().resolve_computer_identities(&cloud_ids)
     }
 
-    /// Resolve the owning CloudMachine & deterministic livery for a Cloud project
+    /// Resolve the owning OrganizationMembership & deterministic livery for a Cloud project
     /// (used only for collaborating member-pill accent color & org label).
     fn space_for_cloud_project(
         &self,
         project_id: &str,
         entries: &[CloudEntry],
         cx: &App,
-    ) -> (LiverySpec, String, Option<CloudMachine>) {
+    ) -> (LiverySpec, String, Option<OrganizationMembership>) {
         let org_id = entries
             .iter()
             .find(|e| e.id == project_id)
@@ -598,7 +598,7 @@ impl AgentBenchLauncher {
 
     /// The place trigger sitting directly above the ADE homepage composer
     /// (`💻 This Mac ⌄`, `💻 This Mac / 📁 puppyone-qubits / puppy-one-rust ⌄`,
-    /// or a painted CloudMachine Livery tray with frosted decals + collaborating
+    /// or a painted OrganizationMembership Livery tray with frosted decals + collaborating
     /// human member faces when on a Cloud Computer).
     ///
     /// Shown for every ADE View launcher tab (both local and hosted Cloud);
@@ -1060,7 +1060,7 @@ impl AgentBenchLauncher {
             .as_ref()
             .is_some_and(|prefs| crate::features::flags::cloud_enabled(prefs, cx));
         let signed_in = matches!(user_account::state(cx), UserAccountState::SignedIn { .. });
-        let cloud_machines: Vec<CloudMachine> = if (cloud_on && signed_in) || hosted {
+        let cloud_machines: Vec<OrganizationMembership> = if (cloud_on && signed_in) || hosted {
             crate::features::cloud::global_machines_read(cx)
                 .map(|m| m.machines().to_vec())
                 .unwrap_or_default()

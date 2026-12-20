@@ -32,7 +32,7 @@ fn server(organizations: Value, default_space: Result<Value>, personal: Value) -
         personal_space: personal,
     })
 }
-fn ids(machines: &[CloudMachine]) -> Vec<&str> {
+fn ids(machines: &[OrganizationMembership]) -> Vec<&str> {
     machines.iter().map(|s| s.id.as_str()).collect()
 }
 
@@ -150,8 +150,8 @@ fn spaces_sort_own_first_then_by_name_as_the_product_compares() {
 }
 
 /// `settingsSpace.test.ts`.
-fn settings_fixture() -> (Vec<CloudMachine>, Vec<Item>) {
-    let machine = |id: &str, own| CloudMachine {
+fn settings_fixture() -> (Vec<OrganizationMembership>, Vec<Item>) {
+    let machine = |id: &str, own| OrganizationMembership {
         id: id.into(),
         name: id.to_uppercase(),
         is_default: own,
@@ -190,7 +190,7 @@ fn settings_manage_the_named_space_else_the_open_projects_else_the_own() {
             .and_then(|i| i.cloud_organization.as_deref())
     }
     let owner = |project: &str| owner_in(&items, project);
-    let id = |machine: Option<&CloudMachine>| machine.map(|s| s.id.clone());
+    let id = |machine: Option<&OrganizationMembership>| machine.map(|s| s.id.clone());
     let resolve = |project: Option<&str>, requested| {
         id(settings_machine(
             true,
@@ -203,12 +203,12 @@ fn settings_manage_the_named_space_else_the_open_projects_else_the_own() {
     assert_eq!(resolve(None, None).as_deref(), Some("a"));
     assert_eq!(resolve(Some("pa"), Some("b")).as_deref(), Some("b"));
     // A requested machine the account cannot reach is not chosen.
-    assert_eq!(resolve(Some("pb"), Some("gone")).as_deref(), Some("b"));
+    assert_eq!(resolve(Some("pb"), Some("gone")).as_deref(), None);
     assert_eq!(settings_machine(false, &machines, None, Some("b")), None);
     // The open project's machine only once the account lists it.
     assert_eq!(
         id(settings_machine(true, &machines[..1], owner("pb"), None)).as_deref(),
-        Some("a")
+        None
     );
     assert_eq!(
         id(project_machine(&machines, Some("pb"), &items)).as_deref(),
@@ -230,18 +230,18 @@ fn a_space_reads_as_the_product_presents_it() {
     assert_eq!(PlanKey::of("business"), PlanKey::Team);
     assert_eq!(PlanKey::of("free"), PlanKey::Free);
     assert_eq!(PlanKey::of("something-new"), PlanKey::Free);
-    let own = CloudMachine {
+    let own = OrganizationMembership {
         id: "p".into(),
         name: "alex-7f3".into(),
         is_default: true,
         ..Default::default()
     };
-    let shared = CloudMachine {
+    let shared = OrganizationMembership {
         id: "t".into(),
         name: "Design".into(),
         ..Default::default()
     };
-    assert_eq!(display_name(&own, "Personal"), "Personal");
+    assert_eq!(display_name(&own, "Personal"), "alex-7f3");
     assert_eq!(display_name(&shared, "Personal"), "Design");
     assert_eq!(mark_initial("  design"), "D");
     assert_eq!(mark_initial("ärzte"), "Ä");

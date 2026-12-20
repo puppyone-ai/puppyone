@@ -1,66 +1,45 @@
-//! Cloud Machines (`Personal Machine` and `Team Machine`, backed by Cloud
-//! organizations): the hosted Cloud computers an account's projects and
-//! sessions live on. An account is a person; a Cloud Machine is ownership: the
-//! account's own (default) Personal Machine beside any number of shared Team
-//! Machines. The server states which machine is the account's default and
-//! whether this account may create projects in each; an old server that does
-//! not say the latter is unavailable for grouping, never guessed from a name or
-//! a member count.
+//! Organization membership, roles and billing destinations.
+//! Kept in this module for the legacy cache format. Only catalog entries
+//! identify routable cloud computers. An organization never supplies a route.
 use super::catalog::Item;
 use super::livery::{LiveryFamily, LiverySpec, normalize_seed, resolve_machine_livery};
 use super::services::{Client, Error, Organization, Result};
 use crate::text::locale_compare;
-use crate::workspace::machine::{ConnectionTarget, MachineKind};
 
-/// A hosted Cloud Machine (`Personal Machine` or `<Team> Machine`), backed by
-/// a Cloud organization.
+/// One account's membership in an organization.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct CloudMachine {
+pub struct OrganizationMembership {
     pub id: String,
     pub name: String,
-    /// The account's own default Cloud Machine ("Personal Machine").
+    /// Navigation preference only. It may point to a shared organization.
     pub is_default: bool,
     pub role: Option<String>,
     pub can_manage_space: bool,
     pub can_create_projects: bool,
-    /// The billing plan this Cloud Machine is on, when billing has published one.
+    /// The billing plan for this organization, when billing has published one.
     pub plan_id: Option<String>,
-    /// Explicit livery family chosen by the Machine owner; falls back
-    /// deterministically to the Machine's ID when unset.
+    /// Explicit livery family chosen by the organization owner; falls back
+    /// deterministically to the organization's ID when unset.
     pub livery_family: Option<LiveryFamily>,
     /// Explicit livery seed (`0..9999`); falls back deterministically to the
-    /// Machine's ID when unset.
+    /// organization's ID when unset.
     pub livery_seed: Option<u32>,
 }
 
-impl CloudMachine {
-    /// Unified cross-view [`ConnectionTarget`] for this Cloud Machine.
-    pub fn connection_target(&self) -> ConnectionTarget {
-        ConnectionTarget::Cloud(self.id.clone())
-    }
-
-    pub const fn kind(&self) -> MachineKind {
-        if self.is_default {
-            MachineKind::PersonalCloud
-        } else {
-            MachineKind::TeamCloud
-        }
-    }
-
-    /// Deterministic resolved livery for this Cloud Machine.
+impl OrganizationMembership {
+    /// Default appearance family for the organization's computers.
     pub fn livery(&self) -> LiverySpec {
         resolve_machine_livery(&self.id, self.livery_family, self.livery_seed)
     }
 }
 
-/// `can_create_projects` for every Cloud Machine, or nothing: one machine the
-/// server does not describe makes the whole answer unusable. The account's own
-/// Personal Machine first, then by name and identity.
-pub fn from_organizations(organizations: Vec<Organization>) -> Result<Vec<CloudMachine>> {
+/// Keep the account's default organization first. Missing capabilities
+/// must not be guessed from membership or a display name.
+pub fn from_organizations(organizations: Vec<Organization>) -> Result<Vec<OrganizationMembership>> {
     let mut machines = organizations
         .into_iter()
         .map(|org| {
-            Ok(CloudMachine {
+            Ok(OrganizationMembership {
                 can_create_projects: org.can_create_projects.ok_or(Error::Invalid("spaces"))?,
                 id: org.id,
                 name: org.name,
@@ -82,9 +61,8 @@ pub fn from_organizations(organizations: Vec<Organization>) -> Result<Vec<CloudM
     Ok(machines)
 }
 
-/// Discovers the account's Cloud Machines, provisioning the default Personal
-/// Machine once if missing.
-pub fn discover(client: &Client) -> Result<Vec<CloudMachine>> {
+/// Resolve the account's default organization once, reusing memberships.
+pub fn discover(client: &Client) -> Result<Vec<OrganizationMembership>> {
     let mut organizations = client.organizations()?;
     if !organizations.iter().any(|org| org.is_default == Some(true)) {
         let own = client.ensure_default_space()?;
@@ -94,13 +72,12 @@ pub fn discover(client: &Client) -> Result<Vec<CloudMachine>> {
     from_organizations(organizations)
 }
 
-/// The Cloud Machine that holds an open Cloud project, once the account's
-/// catalog names it.
+/// Resolve the organization of an authorized computer for settings.
 pub fn project_machine<'a>(
-    machines: &'a [CloudMachine],
+    machines: &'a [OrganizationMembership],
     project: Option<&str>,
     items: &[Item],
-) -> Option<&'a CloudMachine> {
+) -> Option<&'a OrganizationMembership> {
     let project = project?;
     let owner = items
         .iter()
@@ -110,24 +87,23 @@ pub fn project_machine<'a>(
     machines.iter().find(|machine| machine.id == owner)
 }
 
-/// The one Cloud Machine Settings manages: the machine its opener named, else
-/// the one holding the open Cloud project (`owner`), else the account's own
-/// Personal Machine.
+/// Resolve Settings in the requested or open computer's organization.
+/// Only an unscoped request may use the default membership.
 pub fn settings_machine<'a>(
     signed_in: bool,
-    machines: &'a [CloudMachine],
+    machines: &'a [OrganizationMembership],
     owner: Option<&str>,
     requested: Option<&str>,
-) -> Option<&'a CloudMachine> {
+) -> Option<&'a OrganizationMembership> {
     if !signed_in {
         return None;
     }
     let find =
         |id: Option<&str>| id.and_then(|id| machines.iter().find(|machine| machine.id == id));
-    find(requested)
-        .or_else(|| find(owner))
-        .or_else(|| machines.iter().find(|machine| machine.is_default))
-        .or_else(|| machines.first())
+    if requested.is_some() || owner.is_some() {
+        return find(requested.or(owner));
+    }
+    machines.iter().find(|membership| membership.is_default)
 }
 
 /// `SpacePlanKey`: the three plans people choose between.
@@ -156,14 +132,12 @@ impl PlanKey {
     }
 }
 
-/// `spaceDisplayName`: the account's own space reads as `personal`, never
-/// the server's generated name, so it cannot be mistaken for a shared space
-/// named after the account.
-pub fn display_name<'a>(machine: &'a CloudMachine, personal: &'a str) -> &'a str {
-    if machine.is_default {
-        personal
+/// A default organization can be shared. Only use the fallback for an empty name.
+pub fn display_name<'a>(org: &'a OrganizationMembership, fallback: &'a str) -> &'a str {
+    if org.name.trim().is_empty() {
+        fallback
     } else {
-        &machine.name
+        &org.name
     }
 }
 

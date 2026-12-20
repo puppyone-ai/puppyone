@@ -8,7 +8,7 @@
 use crate::cloud::auth::{Broker, Cancellation, model::Binding};
 use crate::workspace::cloud::{
     livery::{self, LiveryFamily},
-    machines::{self, CloudMachine},
+    machines::{self, OrganizationMembership},
     services,
 };
 use std::path::PathBuf;
@@ -49,7 +49,7 @@ pub struct MachinesDone {
     epoch: u64,
     authority: String,
     scope: String,
-    result: services::Result<Vec<CloudMachine>>,
+    result: services::Result<Vec<OrganizationMembership>>,
 }
 
 /// Effect returned by [`CloudMachinesCore::ensure`].
@@ -64,7 +64,7 @@ pub struct MachinesStep {
 /// Account-scoped disk cache (`cloud-spaces.v1.json`) retained for downgrade
 /// compatibility with earlier desktop releases.
 pub mod cache {
-    use super::CloudMachine;
+    use super::OrganizationMembership;
     use serde_json::{Value, json};
     use std::path::Path;
 
@@ -72,7 +72,7 @@ pub mod cache {
 
     /// Reads cached Cloud Machines, accepting legacy `"space"`, `"personal"`,
     /// `"team"`, and `"machine"` kinds.
-    pub fn read(dir: &Path, scope: &str) -> Option<Vec<CloudMachine>> {
+    pub fn read(dir: &Path, scope: &str) -> Option<Vec<OrganizationMembership>> {
         let value: Value = serde_json::from_slice(&std::fs::read(dir.join(FILE)).ok()?).ok()?;
         if value["scope"].as_str() != Some(scope) {
             return None;
@@ -88,7 +88,7 @@ pub mod cache {
                     ) {
                         return None;
                     }
-                    Some(CloudMachine {
+                    Some(OrganizationMembership {
                         id: s["id"].as_str()?.to_owned(),
                         name: s["name"].as_str()?.to_owned(),
                         is_default: s["isDefault"] == true,
@@ -111,7 +111,7 @@ pub mod cache {
 
     /// Writes cached Cloud Machine records (retaining `cloud-spaces.v1.json`
     /// wire layout for downgrade compatibility).
-    pub fn write(dir: &Path, scope: &str, machines: &[CloudMachine]) {
+    pub fn write(dir: &Path, scope: &str, machines: &[OrganizationMembership]) {
         let spaces: Vec<Value> = machines
             .iter()
             .map(|s| {
@@ -146,9 +146,9 @@ pub struct CloudMachinesCore {
     /// `[api, user, generation]` of the session read for.
     authority: Option<String>,
     /// What that authority answered, and whether the last read failed.
-    own: Option<(String, Vec<CloudMachine>, bool)>,
+    own: Option<(String, Vec<OrganizationMembership>, bool)>,
     /// `[api, user]`'s Cloud Machines as the account last saw them.
-    cached: Option<(String, Vec<CloudMachine>)>,
+    cached: Option<(String, Vec<OrganizationMembership>)>,
     epoch: u64,
     /// The authority a read is on its way for.
     reading: Option<String>,
@@ -171,8 +171,8 @@ impl CloudMachinesCore {
     #[cfg(any(test, feature = "test-support"))]
     pub fn with_seeded(
         authority: Option<String>,
-        own: Option<(String, Vec<CloudMachine>, bool)>,
-        cached: Option<(String, Vec<CloudMachine>)>,
+        own: Option<(String, Vec<OrganizationMembership>, bool)>,
+        cached: Option<(String, Vec<OrganizationMembership>)>,
         epoch: u64,
         cache_dir: Option<PathBuf>,
     ) -> Self {
@@ -314,7 +314,7 @@ impl CloudMachinesCore {
 
     /// The Cloud Machines (`Personal Machine` first, then Team Machines): this
     /// session's answer, else the account's cached list, else empty.
-    pub fn machines(&self) -> &[CloudMachine] {
+    pub fn machines(&self) -> &[OrganizationMembership] {
         let own = self
             .own
             .as_ref()

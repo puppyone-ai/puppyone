@@ -94,6 +94,7 @@ extension Computer {
         case .asleep: status = .asleep
         case .waking: status = .waking
         }
+        organizationId = v.spaceId
         space = v.spaceName
         updated = v.updatedMs.map { Date(timeIntervalSince1970: Double($0) / 1000) }
     }

@@ -134,7 +134,7 @@ fun Computer.Companion.of(v: ComputerInfo) = Computer(
         ComputeStatus.ASLEEP -> Status.ASLEEP
         ComputeStatus.UNKNOWN -> Status.UNKNOWN
     }, size = null, region = null, hw = null, seen = null, folders = emptyList(),
-    space = v.spaceName, updated = v.updatedMs,
+    organizationId = v.spaceId, space = v.spaceName, updated = v.updatedMs,
 )
 
 fun Chat.Companion.of(v: SessionInfo): Chat {

@@ -784,10 +784,10 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
         sync()
     }
 
-    suspend fun provision(name: String, shape: String, color: String, size: String, region: String, operation: String): String =
+    suspend fun provision(name: String, shape: String, color: String, size: String, region: String, operation: String, organizationId: String? = null): String =
         when (val service = backend) {
             Backend.Sample -> createComputer(name, shape, color, size, region)
-            is Backend.CoreBackend -> service.provision(name, shape, color, operation).also { apply(Change.Computers) }
+            is Backend.CoreBackend -> service.provision(name, shape, color, operation, requireNotNull(organizationId)).also { apply(Change.Computers) }
         }
 
     internal fun createComputer(name: String, shape: String, color: String, size: String, region: String): String {

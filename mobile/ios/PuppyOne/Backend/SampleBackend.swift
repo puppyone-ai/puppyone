@@ -308,6 +308,7 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
     var choosesSizeAndRegion: Bool { true }
 
     func createComputer(name: String, shape: String, color: String, size: String, region: String,
+                        organizationId: String?,
                         operation: String) async throws -> String {
         #if DEBUG
         // Environment `PuppyOneCreateFails=<reason>`: the cloud says no (UI tests of the new-computer page; an

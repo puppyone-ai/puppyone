@@ -286,7 +286,7 @@ impl SidebarLayout {
     pub fn group_computers(
         &mut self,
         active: &Machine,
-        spaces: &[crate::workspace::cloud::machines::CloudMachine],
+        spaces: &[crate::workspace::cloud::machines::OrganizationMembership],
     ) {
         let teams: HashMap<_, _> = spaces
             .iter()

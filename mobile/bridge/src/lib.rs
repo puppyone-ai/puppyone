@@ -205,8 +205,7 @@ impl Mobile {
     pub fn computers(&self) -> Vec<ComputerInfo> {
         self.shared.places.lock().unwrap().computers.clone()
     }
-    /// Makes a new Cloud Computer in the account's own Space and returns its
-    /// id. `operation` is one id per intent (a retry reuses it).
+    /// Older clients create in the default organization only.
     pub async fn create_computer(
         &self,
         name: String,
@@ -215,7 +214,21 @@ impl Mobile {
         operation: String,
     ) -> Result<String, MobileError> {
         let s = self.shared.clone();
-        blocking(move || places::create_computer(&s, &name, &shape, &color, &operation)).await
+        blocking(move || places::create_computer(&s, &name, &shape, &color, &operation, None)).await
+    }
+    /// Pin the user's selected organization to the retryable create intent.
+    pub async fn create_computer_in_organization(
+        &self,
+        organization_id: String,
+        name: String,
+        shape: String,
+        color: String,
+        operation: String,
+    ) -> Result<String, MobileError> {
+        let s = self.shared.clone();
+        blocking(move || places::create_computer(
+            &s, &name, &shape, &color, &operation, Some(&organization_id),
+        )).await
     }
     /// Loads (or reloads) the sessions on one computer.
     pub fn load_sessions(&self, computer_id: String) {

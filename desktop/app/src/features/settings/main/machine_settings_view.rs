@@ -1,8 +1,8 @@
-//! Settings › Members and CloudMachine settings, on the owner-authorized
+//! Settings › Members and OrganizationMembership settings, on the owner-authorized
 //! organization API, drawn as every Settings page is: rows with the label
 //! at the start and the control at the end. Members: the owner's invitation
 //! row, then who is in the space, each with a role its owner changes in
-//! place and a menu for removing them, confirmed on the row under it. CloudMachine
+//! place and a menu for removing them, confirmed on the row under it. OrganizationMembership
 //! settings (a team space's owner only): its name, its owner and handing it
 //! on. Membership never starts a hidden purchase. A failure says so in one
 //! fixed sentence; the server's own wording is not shown.
@@ -14,7 +14,7 @@ use crate::ui::components::{
     SettingRow, SettingsChange, SettingsList, SettingsNote, SettingsSection, SettingsSubsection,
 };
 use crate::ui::form_input::TextInput;
-use crate::workspace::cloud::machines::{CloudMachine, mark_initial, mark_tone};
+use crate::workspace::cloud::machines::{OrganizationMembership, mark_initial, mark_tone};
 use crate::workspace::cloud::services::{self, Member, MemberRole, SPACE_NAME_MAX};
 use gpui::{prelude::*, *};
 use gpui_kit::base::{Disableable as _, h_flex, v_flex};
@@ -79,10 +79,6 @@ impl SpacePage {
     /// The space the page read.
     pub(in crate::features::settings) fn org(&self) -> Option<&str> {
         self.context.as_ref().map(|(_, org)| org.as_str())
-    }
-    /// Someone besides the reader is in `space`, as last read.
-    pub(in crate::features::settings) fn others_in(&self, space: &str) -> bool {
-        self.org() == Some(space) && self.members.len() > 1
     }
     fn sync_disabled(&self, cx: &mut App) {
         let disabled = self.busy || self.loading;
@@ -181,7 +177,7 @@ impl SettingsWorkspaceSurface {
                 match result {
                     Ok((members, access)) => {
                         page.members = members;
-                        page.owner = access.can_manage_billing;
+                        page.owner = access.role == "owner";
                         page.failed = false;
                         // The field draws with this read; the keyboard
                         // reaches it on the next frame. Keep `focus_invite`
@@ -281,7 +277,7 @@ impl SettingsWorkspaceSurface {
             return;
         };
         let page = &self.space_page;
-        if !page.owner || space.is_default || page.busy || page.loading {
+        if !page.owner || page.busy || page.loading {
             return;
         }
         let current = crate::features::cloud::machine_name(&space);
@@ -353,13 +349,13 @@ impl SettingsWorkspaceSurface {
             .focus_handle(cx)
             .is_focused(window)
     }
-    /// What Members and CloudMachine settings show before there is a space to
+    /// What Members and OrganizationMembership settings show before there is a space to
     /// manage: restoring, signed out, or none chosen.
     fn space_unavailable(
         &self,
         section: SettingsSection,
         cx: &mut Context<Self>,
-    ) -> Result<(CloudMachine, String), AnyElement> {
+    ) -> Result<(OrganizationMembership, String), AnyElement> {
         use crate::features::cloud::account::Status;
         if crate::features::cloud::account::status(cx) == Some(Status::Restoring) {
             return Err(section
@@ -738,7 +734,7 @@ impl SettingsWorkspaceSurface {
             .into_any_element()
     }
 
-    /// Settings › CloudMachine settings: a team space's name, its owner, and
+    /// Settings › OrganizationMembership settings: a team space's name, its owner, and
     /// handing it to someone else.
     pub(in crate::features::settings) fn space_details(
         &self,
@@ -754,7 +750,7 @@ impl SettingsWorkspaceSurface {
         let disabled = page.busy || page.loading || !page.owner;
         let name = crate::features::cloud::machine_name(&space);
         let typed = page.name.read(cx).text().trim().to_owned();
-        let renamable = page.owner && !space.is_default;
+        let renamable = page.owner;
         let save = Button::new("space-rename")
             .label(tr("settings.space.save"))
             .disabled(disabled || !renamable || typed.is_empty() || typed == name)

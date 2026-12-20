@@ -129,8 +129,7 @@ impl AgentBenchLauncher {
             org_id
                 .as_deref()
                 .and_then(|id| machines.machines().iter().find(|m| m.id == id))
-                .or_else(|| machines.machines().iter().find(|m| m.is_default))
-                .or_else(|| machines.machines().first())
+
         });
         if let Some(machine) = matched {
             return crate::features::cloud::machine_name(machine);

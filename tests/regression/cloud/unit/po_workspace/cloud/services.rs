@@ -372,3 +372,19 @@ fn fixture_cleanup_rejects_unbound_or_foreign_devices() {
             .is_ok()
     );
 }
+
+#[test]
+fn creation_rejects_a_different_owner_or_computer() {
+    for row in [
+        json!({"id":"pc","name":"Work","org_id":"other"}),
+        json!({"id":"pc","name":"Work","org_id":"org","computer":{
+            "id":"wrong","organization_id":"org","kind":"cloud"
+        }}),
+    ] {
+        assert!(
+            client(json!({"data":row}))
+                .create_project("Work", "org", "op")
+                .is_err()
+        );
+    }
+}

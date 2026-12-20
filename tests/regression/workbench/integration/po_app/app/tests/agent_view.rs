@@ -603,8 +603,8 @@ fn default_cloud_access_goes_from_sign_in_to_the_personal_machine_sheet(cx: &mut
                 .is_some_and(|m| m.machines().len() == 2)
         },
     );
-    assert!(cx.debug_bounds("ade-new-machine-owner-me").is_some());
-    assert!(cx.debug_bounds("ade-new-machine-owner-team").is_none());
+    assert!(cx.debug_bounds("ade-organization-me").is_some());
+    assert!(cx.debug_bounds("ade-organization-other").is_none());
     view.read_with(cx, |s, cx| {
         assert!(!s.has_dialog("Task(Settings)", cx));
         assert!(
@@ -4692,13 +4692,18 @@ fn new_machine_creation(cx: &mut TestAppContext, denials: bool) {
     draw(cx);
     assert!(cx.debug_bounds("ade-new-machine-appearance-panel").is_none());
 
-    // 3. Switch "For" to Acme Studio -> still no banner/livery strip on this dialog.
-    let team_opt = cx
-        .debug_bounds("ade-new-machine-owner-team")
-        .expect("team ownership option rendered");
-    cx.simulate_click(team_opt.center(), Modifiers::none());
+    // 3. Switch the owning organization, then wait for its own members.
+    let choice = cx.debug_bounds("ade-organization-org-acme").expect("Acme organization");
+    cx.simulate_click(choice.center(), Modifiers::none());
     cx.run_until_parked();
     draw(cx);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while cx.debug_bounds("ade-new-machine-member-0").is_none() {
+        assert!(std::time::Instant::now() < deadline, "missing Acme members");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        cx.run_until_parked();
+        draw(cx);
+    }
     assert!(
         cx.debug_bounds("ade-new-machine-hero-livery").is_none(),
         "selecting a team keeps the dialog clean with no banner strip"

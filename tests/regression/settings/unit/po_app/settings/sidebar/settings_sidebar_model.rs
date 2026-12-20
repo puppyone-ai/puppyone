@@ -35,55 +35,29 @@ fn plan_navigation_keeps_price_reachable_without_a_project_and_follows_cloud() {
         }
     ));
 }
-/// Personal is the person: their account and plan, no members, no
-/// space settings, behind the switcher at the foot.
 #[test]
-fn personal_scope_is_the_account_and_its_plan() {
-    let personal = Visibility {
-        cloud_enabled: true,
-        payments_enabled: true,
-        account_available: true,
-        scope: Some(Scope::Personal { members: false }),
-        ..Default::default()
-    };
-    let foot = foot(personal);
-    assert!(foot.switcher);
-    assert_eq!(pages(&foot.items), [Page::Account, Page::Plan]);
-    assert!(!available(Page::Space, personal));
-    assert_eq!(fallback(Page::Space, personal), Page::Plan);
-    assert_eq!(first_page(personal), Page::Account);
-    // Someone already invited keeps a way to be managed.
-    let shared = Visibility {
-        scope: Some(Scope::Personal { members: true }),
-        ..personal
-    };
-    assert_eq!(
-        pages(&super::foot(shared).items),
-        [Page::Account, Page::Space, Page::Plan]
-    );
-}
-/// A team space: its members and plan, and its settings for its owner;
-/// the account is Personal's, so it is not here.
-#[test]
-fn team_scope_is_members_plan_and_the_owners_settings() {
+fn every_organization_keeps_the_account_and_checks_the_membership_role() {
     let member = Visibility {
         cloud_enabled: true,
         payments_enabled: true,
         account_available: true,
-        scope: Some(Scope::Team { owner: false }),
+        scope: Some(Scope { owner: false }),
         ..Default::default()
     };
-    assert_eq!(pages(&foot(member).items), [Page::Space, Page::Plan]);
-    assert!(!available(Page::Account, member));
+    assert_eq!(
+        pages(&foot(member).items),
+        [Page::Account, Page::Space, Page::Plan]
+    );
+    assert!(available(Page::Account, member));
     assert_eq!(fallback(Page::SpaceSettings, member), Page::Plan);
-    assert_eq!(first_page(member), Page::Space);
+    assert_eq!(first_page(member), Page::Account);
     let owner = Visibility {
-        scope: Some(Scope::Team { owner: true }),
+        scope: Some(Scope { owner: true }),
         ..member
     };
     assert_eq!(
         pages(&foot(owner).items),
-        [Page::Space, Page::Plan, Page::SpaceSettings]
+        [Page::Account, Page::Space, Page::Plan, Page::SpaceSettings]
     );
 }
 /// Without a space (no Cloud, signed out, or spaces still unknown) the
@@ -153,7 +127,7 @@ fn the_directory_puts_agents_first_and_scopes_files_and_git_to_ide_view() {
         cloud_enabled: true,
         payments_enabled: true,
         account_available: true,
-        scope: Some(Scope::Team { owner: true }),
+        scope: Some(Scope { owner: true }),
         cloud_computer_available: true,
     };
     let ade_groups = groups(ade_all);

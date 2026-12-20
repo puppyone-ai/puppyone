@@ -22,7 +22,7 @@ use crate::ui::{
     form_input::{InputEvent, TextInput},
 };
 use crate::workspace::cloud::{
-    machines::CloudMachine,
+    machines::OrganizationMembership,
     opening::BootStage,
     services::{Error as ServiceError, Member, MemberRole, ProjectUpdate},
 };
@@ -51,10 +51,15 @@ pub(in crate::app) enum NewCloudMachineEvent {
 }
 impl EventEmitter<NewCloudMachineEvent> for NewCloudMachine {}
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum OwnerChoice {
-    Personal,
-    Team(String),
+/// The selection is pinned by ID. A refresh can revoke it, never retarget it.
+fn destination<'a>(
+    organizations: &'a [OrganizationMembership],
+    selected: Option<&str>,
+) -> Option<&'a OrganizationMembership> {
+    let id = selected.filter(|id| !id.is_empty())?;
+    let mut matching = organizations.iter().filter(|org| org.id == id);
+    let org = matching.next()?;
+    (org.can_create_projects && matching.next().is_none()).then_some(org)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -148,9 +153,7 @@ pub(super) struct NewMachineSheet {
     pub color: u32,
     pub customizing_appearance: bool,
     pub swap_gen: u64,
-    pub owner: OwnerChoice,
-    pub selected_team_id: Option<String>,
-    pub team_menu_open: bool,
+    pub organization_id: Option<String>,
     pub invited_user_ids: HashSet<String>,
     pub invite_input: Entity<TextInput>,
     pub invited_emails: Vec<String>,
@@ -187,7 +190,7 @@ impl NewCloudMachine {
     ) -> Self {
         let machines = crate::features::cloud::global_machines(cx);
         cx.observe(&machines, |s, _, cx| {
-            s.sync_available_spaces(cx);
+            s.sync_organizations(cx);
             cx.notify();
         })
         .detach();
@@ -299,9 +302,7 @@ impl NewCloudMachine {
             color: cm.color,
             customizing_appearance: false,
             swap_gen: 0,
-            owner: OwnerChoice::Personal,
-            selected_team_id: None,
-            team_menu_open: false,
+            organization_id: None,
             invited_user_ids: HashSet::new(),
             invite_input,
             invited_emails: Vec::new(),
@@ -395,7 +396,6 @@ impl NewCloudMachine {
         cx.on_focus(&input_focus, window, |s, _, cx| {
             if let Some(sheet) = s.sheet.as_mut() {
                 sheet.editing_name = true;
-                sheet.team_menu_open = false;
                 cx.notify();
             }
         })
@@ -430,15 +430,8 @@ impl NewCloudMachine {
         })
         .detach();
 
-        let (personal, teams) = self.creatable_spaces(cx);
-        let selected_team_id = teams.first().map(|t| t.id.clone());
-        let owner = if personal.is_some() {
-            OwnerChoice::Personal
-        } else if let Some(team_id) = selected_team_id.clone() {
-            OwnerChoice::Team(team_id)
-        } else {
-            OwnerChoice::Personal
-        };
+        let organizations = self.destinations(cx);
+        let organization_id = Self::initial_destination(&organizations);
 
         let focus = cx.focus_handle();
         focus.focus(window, cx);
@@ -452,9 +445,7 @@ impl NewCloudMachine {
             color,
             customizing_appearance: false,
             swap_gen: 0,
-            owner,
-            selected_team_id: selected_team_id.clone(),
-            team_menu_open: false,
+            organization_id: organization_id.clone(),
             invited_user_ids: HashSet::new(),
             invite_input,
             invited_emails: Vec::new(),
@@ -464,7 +455,7 @@ impl NewCloudMachine {
             minimized: false,
             attempt: self.next_attempt,
         });
-        if let Some(team_id) = selected_team_id {
+        if let Some(team_id) = organization_id {
             self.ensure_team_members(team_id, cx);
         }
         self.present_on_dialog_layer(cx);
@@ -508,7 +499,6 @@ impl NewCloudMachine {
         if keep_running {
             if let Some(sheet) = self.sheet.as_mut() {
                 sheet.minimized = true;
-                sheet.team_menu_open = false;
             }
         } else {
             if let Some(sheet) = self.sheet.take() {
@@ -568,52 +558,47 @@ impl NewCloudMachine {
         base
     }
 
-    /// Returns `(personal_space, creatable_team_spaces)` from `CloudMachines`.
-    pub(super) fn creatable_spaces(&self, cx: &App) -> (Option<CloudMachine>, Vec<CloudMachine>) {
-        let Some(machines) = crate::features::cloud::global_machines_read(cx) else {
-            return (None, Vec::new());
-        };
-        let mut personal = None;
-        let mut teams = Vec::new();
-        for m in machines.machines() {
-            if !m.can_create_projects {
-                continue;
-            }
-            if m.is_default {
-                if personal.is_none() {
-                    personal = Some(m.clone());
-                }
-            } else {
-                teams.push(m.clone());
-            }
-        }
-        (personal, teams)
+    fn destinations(&self, cx: &App) -> Vec<OrganizationMembership> {
+        crate::features::cloud::global_machines_read(cx)
+            .map(|cache| {
+                cache
+                    .machines()
+                    .iter()
+                    .filter(|org| org.can_create_projects)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
-    fn sync_available_spaces(&mut self, cx: &mut Context<Self>) {
-        let (personal, teams) = self.creatable_spaces(cx);
-        let fetch_team = {
-            let Some(sheet) = self.sheet.as_mut() else {
-                return;
-            };
-            if sheet.selected_team_id.is_none()
-                || !teams
-                    .iter()
-                    .any(|t| Some(t.id.as_str()) == sheet.selected_team_id.as_deref())
-            {
-                sheet.selected_team_id = teams.first().map(|t| t.id.clone());
+    fn initial_destination(orgs: &[OrganizationMembership]) -> Option<String> {
+        match orgs {
+            [only] => Some(only.id.clone()),
+            _ => {
+                let mut defaults = orgs.iter().filter(|org| org.is_default);
+                let org = defaults.next()?;
+                defaults.next().is_none().then(|| org.id.clone())
             }
-            if personal.is_none()
-                && sheet.owner == OwnerChoice::Personal
-                && let Some(team_id) = sheet.selected_team_id.clone()
-            {
-                sheet.owner = OwnerChoice::Team(team_id);
-            }
-            sheet.selected_team_id.clone()
-        };
-        if let Some(team_id) = fetch_team {
-            self.ensure_team_members(team_id, cx);
         }
+    }
+
+    fn sync_organizations(&mut self, cx: &mut Context<Self>) {
+        let organizations = self.destinations(cx);
+        let Some(sheet) = self.sheet.as_mut() else {
+            return;
+        };
+        if !matches!(sheet.phase, Phase::Pick) {
+            return;
+        }
+        if sheet.organization_id.is_none() {
+            sheet.organization_id = Self::initial_destination(&organizations);
+        }
+        let Some(org) = destination(&organizations, sheet.organization_id.as_deref()) else {
+            sheet.invited_user_ids.clear();
+            sheet.invited_emails.clear();
+            return;
+        };
+        self.ensure_team_members(org.id.clone(), cx);
     }
 
     fn ensure_team_members(&mut self, org_id: String, cx: &mut Context<Self>) {
@@ -667,7 +652,6 @@ impl NewCloudMachine {
             && matches!(sheet.phase, Phase::Pick)
         {
             sheet.customizing_appearance = !sheet.customizing_appearance;
-            sheet.team_menu_open = false;
             cx.notify();
         }
     }
@@ -713,7 +697,6 @@ impl NewCloudMachine {
         let focus = sheet.name_input.read(cx).focus_handle(cx);
         if !focus.is_focused(window) {
             sheet.editing_name = true;
-            sheet.team_menu_open = false;
             focus.focus(window, cx);
             cx.notify();
         }
@@ -733,7 +716,7 @@ impl NewCloudMachine {
         }
     }
 
-    pub(super) fn select_owner(&mut self, owner: OwnerChoice, cx: &mut Context<Self>) {
+    pub(super) fn select_organization(&mut self, id: String, cx: &mut Context<Self>) {
         let fetch_team = {
             let Some(sheet) = self.sheet.as_mut() else {
                 return;
@@ -741,16 +724,14 @@ impl NewCloudMachine {
             if !matches!(sheet.phase, Phase::Pick) {
                 return;
             }
-            if let OwnerChoice::Team(ref id) = owner {
-                if sheet.selected_team_id.as_deref() != Some(id.as_str()) {
-                    sheet.invited_user_ids.clear();
-                }
-                sheet.selected_team_id = Some(id.clone());
+            if sheet.organization_id.as_deref() != Some(id.as_str()) {
+                sheet.invited_user_ids.clear();
+                sheet.invited_emails.clear();
+                sheet.cloud_operation = None;
             }
-            sheet.owner = owner;
-            sheet.team_menu_open = false;
+            sheet.organization_id = Some(id);
             sheet.error = None;
-            sheet.selected_team_id.clone()
+            sheet.organization_id.clone()
         };
         if let Some(team_id) = fetch_team {
             self.ensure_team_members(team_id, cx);
@@ -835,7 +816,7 @@ impl NewCloudMachine {
 
     pub(super) fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.add_invite_email(cx);
-        let (personal, teams) = self.creatable_spaces(cx);
+        let organizations = self.destinations(cx);
         let Some(sheet) = self.sheet.as_mut() else {
             return;
         };
@@ -851,11 +832,8 @@ impl NewCloudMachine {
                 return;
             }
         };
-        let is_team = matches!(&sheet.owner, OwnerChoice::Team(_));
-        let target_space = match &sheet.owner {
-            OwnerChoice::Personal => personal.map(|s| s.id),
-            OwnerChoice::Team(id) => teams.iter().find(|t| &t.id == id).map(|t| t.id.clone()),
-        };
+        let target_space =
+            destination(&organizations, sheet.organization_id.as_deref()).map(|org| org.id.clone());
         let Some(space_id) = target_space else {
             sheet.error = Some(tr("ade.newMachine.noSpaceAvailable").into());
             cx.notify();
@@ -880,19 +858,10 @@ impl NewCloudMachine {
         let shape = sheet.shape;
         let color = sheet.color;
         let attempt = sheet.attempt;
-        let invited_user_ids: Vec<String> = if is_team {
-            sheet.invited_user_ids.iter().cloned().collect()
-        } else {
-            Vec::new()
-        };
-        let invited_emails: Vec<String> = if is_team {
-            sheet.invited_emails.clone()
-        } else {
-            Vec::new()
-        };
-        let shared_count = is_team.then_some(invited_user_ids.len() + invited_emails.len());
+        let invited_user_ids: Vec<String> = sheet.invited_user_ids.iter().cloned().collect();
+        let invited_emails = sheet.invited_emails.clone();
+        let shared_count = Some(invited_user_ids.len() + invited_emails.len());
         sheet.editing_name = false;
-        sheet.team_menu_open = false;
         sheet.error = None;
         sheet.phase = Phase::Booting {
             step: BootStep::GettingMachine,
@@ -1004,9 +973,7 @@ impl NewCloudMachine {
                         } = &mut sheet.phase
                         {
                             *slot = Some(project_id.clone());
-                            if is_team {
-                                *detail = BootDetail::ConfiguringAccess;
-                            }
+                            *detail = BootDetail::ConfiguringAccess;
                         }
                         cx.notify();
                         true
@@ -1019,26 +986,24 @@ impl NewCloudMachine {
                 return;
             }
 
-            // Team computers default to `visibility = "private"` and explicitly
-            // invite only the selected collaborators.
-            let mut seat_required = false;
-            if is_team {
+            // The default organization can be shared, too. Configure privacy
+            // before granting access to any selected collaborators.
+            let access = {
                 let pid = project_id.clone();
                 let org_id = space_id.clone();
                 let user_ids = invited_user_ids.clone();
                 let emails = invited_emails.clone();
                 let client_share = client.clone();
-                seat_required = cx
-                    .background_executor()
+                cx.background_executor()
                     .spawn(async move {
                         let mut blocked = false;
-                        let _ = client_share.update_project(
+                        client_share.update_project(
                             &pid,
                             ProjectUpdate {
                                 visibility: Some("private"),
                                 ..Default::default()
                             },
-                        );
+                        )?;
                         for uid in user_ids {
                             blocked |= client_share
                                 .add_project_member(&pid, &uid, "editor")
@@ -1049,10 +1014,10 @@ impl NewCloudMachine {
                                 .invite(&org_id, &email, MemberRole::Member)
                                 .is_err_and(|e| e.seat_purchase_required());
                         }
-                        blocked
+                        Ok::<bool, ServiceError>(blocked)
                     })
-                    .await;
-            }
+                    .await
+            };
 
             // Refresh catalog & start Compute Plane provisioning; steps now track
             // real server `operation.phase` transitions via `observe_boot_connection`.
@@ -1079,7 +1044,14 @@ impl NewCloudMachine {
                     return;
                 }
                 s.catalog.update(cx, |c, cx| c.ensure(true, true, cx));
-                if seat_required {
+                if let Err(ref failure) = access {
+                    *shared_count = None;
+                    *error = Some(create_error(failure));
+                    cx.notify();
+                    return;
+                }
+                if matches!(access, Ok(true)) {
+                    *detail = BootDetail::Queueing;
                     // The project already exists. Retry only connects it; never replay invites.
                     *shared_count = None;
                     *error = Some(tr("native.billing.seatTitle").to_owned());
@@ -1130,6 +1102,23 @@ impl NewCloudMachine {
     }
 
     pub(super) fn retry_connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A failed privacy update must succeed before connecting. Replay the
+        // same idempotent creation and verify its destination again.
+        if let Some(sheet) = self.sheet.as_mut()
+            && matches!(
+                sheet.phase,
+                Phase::Booting {
+                    detail: BootDetail::ConfiguringAccess,
+                    error: Some(_),
+                    ..
+                }
+            )
+            && sheet.cloud_operation.is_some()
+        {
+            sheet.phase = Phase::Pick;
+            self.submit(window, cx);
+            return;
+        }
         let (project_id, attempt) = match self.sheet.as_mut() {
             Some(sheet) => match &mut sheet.phase {
                 Phase::Booting {
