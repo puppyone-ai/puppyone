@@ -18,6 +18,10 @@ final class ComputerPageNavigationUITests: XCTestCase {
         app.launchEnvironment["PuppyOneCreateFails"] = reason ?? ""
         app.launchEnvironment["PUPPYONE_HOLD_SAMPLE_WORK"] = "1"
         if name.contains("testPullRefresh") { app.launchEnvironment["PUPPYONE_SAMPLE_FILE_UPDATES"] = "1" }
+        if name.contains("testCachedFolder") {
+            app.launchEnvironment["PUPPYONE_SAMPLE_SLOW_FOLDER"] = "1"
+            app.launchEnvironment["PUPPYONE_SAMPLE_FILE_UPDATES"] = "1"
+        }
         if name.contains("testFilesScroll") { app.launchEnvironment["PUPPYONE_SAMPLE_LONG_FOLDER"] = "1" }
         if name.contains("testReadingPositions") { app.launchEnvironment["PUPPYONE_SAMPLE_LONG_READING"] = "1" }
         if name.contains("testPersonalHistory") { app.launchEnvironment["PUPPYONE_SAMPLE_HOST_CHATS"] = "1" }
@@ -200,6 +204,26 @@ final class ComputerPageNavigationUITests: XCTestCase {
         XCTAssertTrue(rows["chat-device:pc:two:same-id"].waitForExistence(timeout: 5))
         XCTAssertTrue(waitGone(retry, timeout: 3))
         XCTAssertEqual(rows.matching(identifier: "chat-device:pc:one:same-id").count, 1)
+    }
+
+    func testCachedFolderAppearsBeforeASlowRefreshAndPicksUpChanges() {
+        openComputer("todo", named: "To-Do-List")
+        let files = app.buttons["tab-Files"]
+        let row = app.buttons["file-README.md"]
+        let incoming = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Incoming-"))
+        files.tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 9))
+        let before = incoming.count
+        app.buttons["tab-Chats"].tap()
+        // Change the sample computer while Files is hidden. The next read takes five seconds.
+        drag(from: CGVector(dx: 0.5, dy: 0.32), to: CGVector(dx: 0.5, dy: 0.8), slow: true)
+        files.tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 1))
+        XCTAssertEqual(incoming.count, before)
+        attach("Cached folder during delayed refresh")
+        XCTAssertTrue(incoming.element(boundBy: before).waitForExistence(timeout: 8))
+        XCTAssertEqual(incoming.count, before + 1)
+        attach("Refreshed folder")
     }
 
     func testReadingPositionsAreIndependentAcrossTabs() {

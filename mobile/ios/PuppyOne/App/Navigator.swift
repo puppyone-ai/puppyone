@@ -9,12 +9,16 @@ final class Navigator {
             if path != oldValue {
                 navigationRevision &+= 1
                 tookOver.removeAll()
+                if path.isEmpty || Self.filesComputer(in: oldValue) != Self.filesComputer(in: path) {
+                    fileCache = FileTabCache()
+                }
                 if let previous = Self.computer(in: oldValue), previous != currentComputer {
                     stopAgentPicker(on: previous)
+                    discardSuspended(.chats)
                     suspended.removeAll()
                 }
                 // An explicit push (including a link from another tab) supersedes the parked page.
-                if let tab = path.last?.detailTab { suspended[tab] = nil }
+                if let tab = path.last?.detailTab { discardSuspended(tab) }
                 readingOffsets = readingOffsets.filter { route, _ in
                     path.contains(route) || suspended.values.contains { $0.contains(route) }
                 }
@@ -25,7 +29,20 @@ final class Navigator {
     @ObservationIgnored private var drafts: [String: ComputerDraft] = [:]
     /// The visible tab lives in path. Only inactive tabs have a saved suffix, scoped to this visit.
     @ObservationIgnored private var suspended: [ComputerTab: [Route]] = [:]
+    @ObservationIgnored var releaseChat: ((String) -> Void)?
+
+    func isSuspendedChat(_ id: String) -> Bool {
+        suspended[.chats]?.last == .chat(id)
+    }
+
+    private func discardSuspended(_ tab: ComputerTab) {
+        if case .chat(let id) = suspended.removeValue(forKey: tab)?.last, !path.contains(.chat(id)) {
+            releaseChat?(id)
+        }
+    }
+
     @ObservationIgnored var readingOffsets: [Route: CGPoint] = [:]
+    private(set) var fileCache = FileTabCache()
     private var creation: String?
 
     func draft(for cid: String) -> ComputerDraft {
@@ -130,7 +147,7 @@ final class Navigator {
             if !stack.isEmpty { suspended[owner] = stack }
         }
         if base.last != .computer(cid) { base.append(.computer(cid)) }
-        let saved = suspended.removeValue(forKey: tab) ?? []
+        let saved = suspended[tab] ?? []
         if !atRoot {
             base.append(contentsOf: saved.filter { route in
                 if case .chat(let id) = route { return chatAvailable(id) }
@@ -139,6 +156,8 @@ final class Navigator {
         }
         computerTab[cid] = tab
         if path != base { path = base }
+        // A draft or an invalid link can also land at the root without pushing a detail.
+        discardSuspended(tab)
     }
 
     func showFolder(_ folder: [String], on cid: String) {
@@ -163,13 +182,16 @@ final class Navigator {
     }
 
     func removeChatRoutes(_ chatId: String) {
+        let wasSuspended = isSuspendedChat(chatId)
         suspended[.chats]?.removeAll { $0 == .chat(chatId) }
+        if wasSuspended { releaseChat?(chatId) }
         readingOffsets[.chat(chatId)] = nil
         path.removeAll { $0 == .chat(chatId) }
     }
 
     func revokeFolders(on computer: Computer, paths: Set<String>, agents: Set<String>) {
         let cid = computer.id
+        if !paths.isEmpty, Self.filesComputer(in: path) == cid { fileCache = FileTabCache() }
         if let folder = filesPath[cid]?.first, paths.contains(folder) { showFolder([], on: cid) }
         let current = computer.validFolder(chatFolder[cid])
         drafts[cid]?.revoke(agents.union(paths), current: current)
@@ -209,6 +231,10 @@ final class Navigator {
     /// The computer the person is in: the last computer page in the stack (nil on Home).
     var currentComputer: String? { Self.computer(in: path) }
 
+    private static func filesComputer(in path: [Route]) -> String? {
+        computer(in: path) ?? path.last(where: { $0.detailTab == .files })?.computerId
+    }
+
     private static func computer(in path: [Route]) -> String? {
         for route in path.reversed() {
             if case .computer(let cid) = route { return cid }
@@ -218,6 +244,7 @@ final class Navigator {
 
     func reset() {
         path = []
+        fileCache = FileTabCache()
         suspended = [:]
         readingOffsets = [:]
         drafts = [:]

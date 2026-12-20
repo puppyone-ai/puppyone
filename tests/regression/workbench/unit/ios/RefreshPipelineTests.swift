@@ -155,6 +155,47 @@ final class RefreshPipelineTests: XCTestCase {
         XCTAssertEqual(store.directory.chat("c1")?.t, before)
     }
 
+    func testSwitchingTabsKeepsOneRemoteReaderUntilLeavingTheComputer() throws {
+        let store = AppStore.sample()
+        let nav = store.navigator
+        let handle = ControlledChatHandle()
+        store.open["c1"] = handle
+        nav.openComputer("todo")
+        nav.path.append(.chat("c1"))
+        nav.selectTab(.files, on: "todo")
+        store.closeChat("c1")
+        XCTAssertFalse(handle.left)
+        nav.path.append(.file("todo", ["workspace", "README.md"]))
+        nav.selectTab(.chats, on: "todo")
+        store.openChat("c1")
+        XCTAssertTrue(store.open["c1"] as? ControlledChatHandle === handle)
+        nav.selectTab(.screen, on: "todo")
+        store.closeChat("c1")
+        nav.path.removeAll()
+        XCTAssertTrue(handle.left)
+        XCTAssertNil(store.open["c1"])
+    }
+
+    func testDiscardingAParkedReplyReleasesTheReader() {
+        for action in ["draft", "differentChat", "removed"] {
+            let store = AppStore.sample()
+            let nav = store.navigator
+            let handle = ControlledChatHandle()
+            store.open["c1"] = handle
+            nav.openComputer("todo")
+            nav.path.append(.chat("c1"))
+            nav.selectTab(.files, on: "todo")
+            store.closeChat("c1")
+            switch action {
+            case "draft": nav.selectTab(.chats, on: "todo", atRoot: true)
+            case "differentChat": nav.path.append(.chat("c2"))
+            default: nav.removeChatRoutes("c1")
+            }
+            XCTAssertTrue(handle.left)
+            XCTAssertNil(store.open["c1"])
+        }
+    }
+
     func testClosingKeepsWorkingAndApprovalChatsOpen() throws {
         let store = AppStore.sample()
         let handle = ControlledChatHandle()

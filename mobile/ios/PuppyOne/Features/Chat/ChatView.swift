@@ -93,6 +93,10 @@ struct ChatView: View {
             .onChange(of: ch.turns.count) { old, new in
                 guard new > old else { return }
                 if old == 0 {
+                    if let point = store.navigator.readingOffsets[.chat(id)] {
+                        position.scrollTo(y: point.y)
+                        return
+                    }
                     filling = ch.turns.last?.id
                     position.scrollTo(edge: .bottom)
                 } else if let turn = ch.turns.last?.id {
