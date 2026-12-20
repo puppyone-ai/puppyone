@@ -37,9 +37,9 @@ extension View {
         modifier(ReadingPosition(offset: offset, save: save))
     }
 
-    func rememberingScroll(for route: Route, in navigator: Navigator) -> some View {
-        rememberingScroll(navigator.readingOffsets[route]) { point in
-            if navigator.path.last == route { navigator.readingOffsets[route] = point }
+    func rememberingScroll(for route: Route, in files: WorkspaceFiles, navigator: Navigator) -> some View {
+        rememberingScroll(files.readingOffsets[route]) { point in
+            if navigator.path.last == route { files.readingOffsets[route] = point }
         }
     }
 }

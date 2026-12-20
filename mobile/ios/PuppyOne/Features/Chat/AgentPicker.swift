@@ -32,7 +32,7 @@ struct AgentPicker: View {
                         SheetLabel("Reasoning").padding(.top, 8)
                         EffortBars(efforts: model.efforts,
                                    selected: ch.effort ?? cli.selectedEffort ?? model.defaultEffort) { eff in
-                            store.setAgent(chatId, ch.agent, model: model.id, effort: eff)
+                            store.chats(for: chatId)?.setAgent(chatId, ch.agent, model: model.id, effort: eff)
                         }
                     }
                 }
@@ -52,12 +52,12 @@ struct AgentPicker: View {
         if !store.capabilities.personalAgents {
             return store.agents(on: cid).map { k in
                 AgentChoice(id: k.rawValue, kind: k, name: k.name, note: nil, chosen: ch?.agent == k) {
-                    store.setAgent(chatId, k, model: k.models.first)
+                    store.chats(for: chatId)?.setAgent(chatId, k, model: k.models.first)
                 }
             }
         }
         var all = [AgentChoice(id: "puppy", kind: .puppy, name: AgentKind.puppy.name, note: nil, chosen: ch?.agent == .puppy) {
-            store.setAgent(chatId, .puppy, model: nil, effort: nil)
+            store.chats(for: chatId)?.setAgent(chatId, .puppy, model: nil, effort: nil)
         }]
         if let info, !info.unsupported {
             all += info.clis.map { cli in
@@ -65,7 +65,7 @@ struct AgentPicker: View {
                 return AgentChoice(id: cli.id, kind: kind, name: cli.label,
                                    note: nil,
                                    chosen: ch?.agent == kind) {
-                    store.setAgent(chatId, kind, model: cli.selectedModel, effort: cli.selectedEffort)
+                    store.chats(for: chatId)?.setAgent(chatId, kind, model: cli.selectedModel, effort: cli.selectedEffort)
                 }
             }
         }
@@ -92,9 +92,9 @@ struct AgentPicker: View {
 
     private func pickModel(_ ch: ChatModel, _ cli: CliAgentInfo?, _ id: String) {
         if let cli, let m = cli.models.first(where: { $0.id == id }) {
-            store.setAgent(chatId, ch.agent, model: id, effort: ch.effort ?? m.defaultEffort)
+            store.chats(for: chatId)?.setAgent(chatId, ch.agent, model: id, effort: ch.effort ?? m.defaultEffort)
         } else {
-            store.setAgent(chatId, ch.agent, model: id)
+            store.chats(for: chatId)?.setAgent(chatId, ch.agent, model: id)
         }
     }
 }

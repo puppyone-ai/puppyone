@@ -25,6 +25,7 @@ final class ComputerPageNavigationUITests: XCTestCase {
         if name.contains("testFilesScroll") { app.launchEnvironment["PUPPYONE_SAMPLE_LONG_FOLDER"] = "1" }
         if name.contains("testReadingPositions") { app.launchEnvironment["PUPPYONE_SAMPLE_LONG_READING"] = "1" }
         if name.contains("testPersonalHistory") { app.launchEnvironment["PUPPYONE_SAMPLE_HOST_CHATS"] = "1" }
+        if name.contains("testPersonalHistoryProject") { app.launchEnvironment["PUPPYONE_SAMPLE_PROJECTS"] = "1" }
         if name.contains("testPersonalHistoryRetry") { app.launchEnvironment["PUPPYONE_SAMPLE_HISTORY_RETRY"] = "1" }
         app.launch()
         // iOS sometimes starts the app ahead of time (prewarming), without the launch arguments, so it opens
@@ -184,6 +185,11 @@ final class ComputerPageNavigationUITests: XCTestCase {
         for folder in ["one", "two"] {
             XCTAssertTrue(rows["chat-device:pc:\(folder):same-id"].waitForExistence(timeout: 5))
         }
+        // A host may also return chats removed from its sidebar. Keep one list with no mode switch.
+        XCTAssertFalse(rows["personal-chat-list"].exists)
+        XCTAssertFalse(app.segmentedControls["Chat list"].exists)
+        XCTAssertFalse(app.buttons["History"].exists)
+        XCTAssertFalse(rows["chat-device:pc:one:history-only"].exists)
         XCTAssertFalse(rows["chat-device:pc:read-only:same-id"].exists)
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Load chats")).firstMatch.exists)
         XCTAssertFalse(rows["history-retry"].exists)
@@ -191,6 +197,32 @@ final class ComputerPageNavigationUITests: XCTestCase {
         XCTAssertEqual(rows["chat-folder-one"].label, "One")
         XCTAssertEqual(rows["chat-folder-two"].label, "Two")
         attach("groups aligned")
+    }
+
+    func testPersonalHistoryProjectHeadingsUseTheChatsStripOnce() {
+        openComputer("device:pc", named: "Office PC")
+        let rows = app.descendants(matching: .any)
+        let title = app.staticTexts["page-title-Chats"]
+        let ios = app.staticTexts["chat-folder-one:ios"]
+        let web = app.staticTexts["chat-folder-one:web"]
+        XCTAssertTrue(web.waitForExistence(timeout: 5))
+        XCTAssertEqual(title.label, "Chats")
+        XCTAssertEqual(ios.label, "PuppyOne iOS")
+        XCTAssertEqual(web.label, "Website")
+        XCTAssertFalse(rows["chat-folder-one:home"].exists)
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "Chats")).count, 1)
+        for project in [ios, web] {
+            XCTAssertEqual(project.frame.minX, title.frame.minX, accuracy: 1)
+            XCTAssertEqual(project.frame.height, title.frame.height, accuracy: 1)
+        }
+        let steam = rows["chat-device:pc:one:steam"]
+        let running = rows["chat-device:pc:one:running"]
+        XCTAssertLessThan(title.frame.maxY, steam.frame.midY)
+        XCTAssertLessThan(steam.frame.midY, running.frame.midY)
+        XCTAssertLessThan(running.frame.midY, ios.frame.minY)
+        XCTAssertLessThan(ios.frame.midY, web.frame.midY)
+        XCTAssertFalse(rows["personal-chat-list"].exists)
+        attach("Chat project headings")
     }
 
     func testPersonalHistoryRetryDisappearsAfterRecoveryWithoutDuplicatingRows() {
@@ -215,8 +247,7 @@ final class ComputerPageNavigationUITests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 9))
         let before = incoming.count
         app.buttons["tab-Chats"].tap()
-        // Change the sample computer while Files is hidden. The next read takes five seconds.
-        drag(from: CGVector(dx: 0.5, dy: 0.32), to: CGVector(dx: 0.5, dy: 0.8), slow: true)
+        // The next listing has a new item and takes five seconds. No global refresh is needed.
         files.tap()
         XCTAssertTrue(row.waitForExistence(timeout: 1))
         XCTAssertEqual(incoming.count, before)

@@ -6,16 +6,13 @@ struct CoreFileView: View {
     @Environment(AppStore.self) private var store
     var cid: String
     var path: [String]
-    @State private var content: FileContent?
+    @State private var uncachedContent: FileContent?
     @State private var error: String?
-    private struct Request: Equatable {
-        let state: FilesState
-        let visit: ObjectIdentifier
-    }
+    private var files: WorkspaceFiles { store.workspace(cid).files }
 
     var body: some View {
-        let state = store.filesState[cid] ?? .closed
-        let visible = content ?? store.navigator.fileCache.file(cid, path)
+        let state = files.state ?? .closed
+        let visible = files.cache.file(cid, path) ?? uncachedContent
         Group {
             if state != .ready {
                 ScrollView { FilesWaiting(cid: cid, name: store.directory.computer(cid)?.name ?? "") }
@@ -35,10 +32,10 @@ struct CoreFileView: View {
         .overlay(alignment: .bottomTrailing) {
             if state == .ready, visible != nil { EditWithAI(cid: cid, path: path) }
         }
-        .task(id: Request(state: state, visit: ObjectIdentifier(store.navigator.fileCache))) {
+        .task(id: state) {
             switch state {
             case .ready: await load()
-            case .closed: store.openFiles(cid)
+            case .closed: files.open()
             default: break
             }
         }
@@ -68,16 +65,16 @@ struct CoreFileView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 24)
                 }
-                .rememberingScroll(for: .file(cid, path), in: store.navigator)
+                .rememberingScroll(for: .file(cid, path), in: files, navigator: store.navigator)
             case "html":
-                WebPage(html: text)
+                WebPage(html: text).id(text)
             default:
                 CodeLines(text: text)
-                    .rememberingScroll(for: .file(cid, path), in: store.navigator)
+                    .rememberingScroll(for: .file(cid, path), in: files, navigator: store.navigator)
             }
         case .bytes(let bytes, _, let kind):
             if kind == "pdf" {
-                PDFPage(data: bytes)
+                PDFPage(data: bytes).id(bytes)
             } else if let image = UIImage(data: bytes) {
                 ScrollView([.vertical, .horizontal]) { Image(uiImage: image).resizable().scaledToFit().containerRelativeFrame(.horizontal) }
             } else {
@@ -94,15 +91,14 @@ struct CoreFileView: View {
 
     private func load() async {
         guard store.capabilities.remoteFiles else { return }
-        let cache = store.navigator.fileCache
+        let cache = files.cache
         do {
-            let fresh = try await store.readFile(cid, path: path.joined(separator: "/"))
-            guard !Task.isCancelled, cache === store.navigator.fileCache else { return }
-            cache.remember(fresh, on: cid, path: path)
-            content = fresh
+            let fresh = try await files.preview(path)
+            guard !Task.isCancelled, cache === files.cache else { return }
+            uncachedContent = fresh.fitsTabCache ? nil : fresh
             error = nil
         } catch {
-            guard !Task.isCancelled, cache === store.navigator.fileCache else { return }
+            guard !Task.isCancelled, cache === files.cache else { return }
             self.error = (error as? MobileError).map(\.text) ?? error.localizedDescription
         }
     }

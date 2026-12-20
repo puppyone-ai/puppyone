@@ -6,15 +6,15 @@ import SwiftUI
 /// The page label is quieter than the file and conversation names below it.
 struct TabStrip<Trailing: View>: View {
     let tab: ComputerTab
+    var section: (title: String, id: String)? = nil
     @ViewBuilder var trailing: Trailing
 
     var body: some View {
         HStack(spacing: 8) {
-            Text(tab.title)
+            heading
                 .font(PO.note.weight(.semibold))
-                .fixedSize(horizontal: true, vertical: false)
                 .accessibilityAddTraits(.isHeader)
-                .accessibilityIdentifier("page-title-\(tab.rawValue)")
+                .accessibilityIdentifier(section?.id ?? "page-title-\(tab.rawValue)")
             Spacer(minLength: 0)
             trailing
         }
@@ -23,6 +23,14 @@ struct TabStrip<Trailing: View>: View {
         .frame(minHeight: 44)
         .padding(.horizontal, ComputerListGrid.margin)
         .padding(.vertical, 2)
+    }
+
+    @ViewBuilder private var heading: some View {
+        if let section {
+            Text(section.title).lineLimit(1).truncationMode(.middle)
+        } else {
+            Text(tab.title).fixedSize(horizontal: true, vertical: false)
+        }
     }
 }
 

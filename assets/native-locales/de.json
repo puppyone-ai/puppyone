@@ -62,6 +62,7 @@
   "ade.switch.connectingMachine": "Verbindung zu {machine} wird hergestellt…",
   "agent.chip.openInBrowser": "Klicken zum Öffnen im Browser der rechten Seitenleiste",
   "agent.chip.openInPreview": "Klicken für Ansicht in der rechten Seitenleiste",
+  "agent.composer.placeholder.reply": "Antworten",
   "agent.compute.checkoutUnavailable": "Die Zahlungsseite konnte nicht geöffnet werden. Bitte versuche es erneut.",
   "agent.compute.topUpCredited": "Zahlung erhalten: {amount} gutgeschrieben.",
   "agent.compute.topUpNotYet": "Noch keine Zahlung eingegangen. Wenn du bezahlt hast, wird das Guthaben in wenigen Minuten automatisch gutgeschrieben.",

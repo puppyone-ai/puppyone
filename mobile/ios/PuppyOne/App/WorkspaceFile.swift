@@ -29,8 +29,8 @@ extension AppStore {
         guard signedIn, !signingOut, filesReady(cid),
               let current = directory.computer(cid), current.registration == source.registration,
               let file = current.chatFile(path, folder: folder) else { return }
-        navigator.selectChatFolder(file.folder, on: current)
-        let draft = navigator.draft(for: cid)
+        let draft = workspace(cid).chats.draft
+        draft.selectFolder(file.folder, on: current)
         if let relativePath = file.relativePath {
             if !draft.references.contains(relativePath) { draft.references.append(relativePath) }
             if folder { draft.folderReferences.insert(relativePath) }

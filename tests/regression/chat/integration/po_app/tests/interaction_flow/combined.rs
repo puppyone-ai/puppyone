@@ -342,12 +342,17 @@ fn first_send_moves_the_live_picker_below_the_reply_field(cx: &mut TestAppContex
     let card = "agent-composer-card";
     let before = cx.debug_bounds(card).unwrap();
     assert!(cx.debug_bounds(picker).unwrap().bottom() <= before.bottom());
+    let dock = cx.debug_bounds("agent-dock").unwrap();
+    assert_eq!(dock.bottom() - before.bottom(), px(20.));
     cx.simulate_input("Start");
     cx.simulate_keystrokes("enter");
     draw(cx);
     let after = cx.debug_bounds(card).unwrap();
     assert!(after.size.height < before.size.height);
-    assert!(cx.debug_bounds(picker).unwrap().top() > after.bottom());
+    let footer = cx.debug_bounds(picker).unwrap();
+    assert!(footer.top() > after.bottom());
+    let dock = cx.debug_bounds("agent-dock").unwrap();
+    assert_eq!(dock.bottom() - footer.bottom(), px(8.));
     chat.machine
         .push(|run| run.state = DurableRunState::Succeeded);
     draw(cx);

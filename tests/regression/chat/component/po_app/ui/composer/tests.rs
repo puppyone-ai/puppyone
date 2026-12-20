@@ -551,6 +551,41 @@ fn failed_mentions_retry_in_place_or_remove(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn an_idle_reply_replaces_the_place_prompt_without_changing_a_new_chat(cx: &mut TestAppContext) {
+    crate::localization::set_current("en");
+    let (composer, log, cx) = setup(cx);
+    let mut show = |is_reply, running, hide_placeholder, prompt: &str| {
+        composer.update_in(cx, |c, window, cx| {
+            c.set_input(
+                ComposerInput {
+                    is_reply,
+                    running,
+                    hide_placeholder,
+                    placeholder: prompt.into(),
+                    ..Default::default()
+                },
+                window,
+                cx,
+            );
+            c.input.read(cx).placeholder().to_owned()
+        })
+    };
+    assert_eq!(show(false, false, false, "Ask This Mac"), "Ask This Mac");
+    assert_eq!(show(true, false, false, "Ask This Mac"), "Reply");
+    assert_eq!(show(true, true, false, "Running"), "Running");
+    assert_eq!(show(true, false, true, "Ask in project"), "");
+    assert_eq!(
+        show(false, false, false, "Ask in project"),
+        "Ask in project"
+    );
+    assert_eq!(show(true, false, false, "Ask in project"), "Reply");
+    draw(cx);
+    let action = cx.debug_bounds("agent-composer-action").unwrap();
+    cx.simulate_click(action.center(), Modifiers::none());
+    assert!(log.borrow().is_empty());
+}
+
+#[gpui::test]
 fn replies_keep_actions_inline_and_model_and_effort_below_the_card(cx: &mut TestAppContext) {
     use crate::features::chat_session::domain::session_controls::{
         AgentSessionControl, AgentSessionControlId, AgentSessionControlOption,
@@ -600,6 +635,8 @@ fn replies_keep_actions_inline_and_model_and_effort_below_the_card(cx: &mut Test
         assert!((editor.center().y - send.center().y).abs() <= px(1.));
         assert!(card.size.height <= px(48.), "{card:?}");
         assert!(picker.top() > card.bottom(), "{picker:?} {card:?}");
+        assert_eq!(picker.size.height, px(24.));
+        assert!(picker.size.height < send.size.height);
         assert!(picker.left() >= card.left() && (picker.right() - card.right()).abs() <= px(1.));
         assert!(cx.debug_bounds("agent-picker-Effort").is_none());
     }
@@ -650,11 +687,22 @@ fn a_reply_grows_from_one_line_and_shrinks_back_without_replacing_the_editor(
 ) {
     let (composer, _, cx) = setup(cx);
     let editor = composer.read_with(cx, |c, _| c.input.entity_id());
+    let editor_style = |cx: &mut VisualTestContext| {
+        composer.read_with(cx, |c, cx| {
+            let input = c.input.read(cx);
+            (
+                input.prompt_text,
+                input.placeholder_color.unwrap()(&cx.palette()),
+            )
+        })
+    };
+    let new_chat_style = editor_style(cx);
     let reply = ComposerInput {
         is_reply: true,
         ..Default::default()
     };
     composer.update_in(cx, |c, window, cx| c.set_input(reply, window, cx));
+    assert_eq!(editor_style(cx), new_chat_style);
     let measure = |cx: &mut VisualTestContext| {
         draw(cx);
         let input = cx.debug_bounds("agent-composer-input").unwrap();

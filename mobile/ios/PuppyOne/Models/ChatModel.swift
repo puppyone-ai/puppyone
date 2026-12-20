@@ -45,6 +45,7 @@ final class ChatModel: Identifiable {
     var replyDraft = ""
     var replyAttachments: [String] = []
     /// Measured inside the turn. A lazy stack can estimate a different height for earlier answers on re-entry.
+    @ObservationIgnored var readingOffset: CGPoint?
     @ObservationIgnored var readingTurn: (id: String, distance: CGFloat)?
 
     // MARK: UI expansion state (persists across visits)

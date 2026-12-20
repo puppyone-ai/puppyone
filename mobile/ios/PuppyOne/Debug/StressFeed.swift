@@ -6,7 +6,7 @@ import os
 /// and `-PuppyOneStressReadDelayMs <ms>`).
 /// Drives `StressChatHandle` → `backendDidChangeChat(immediate: false)` → 50ms `Coalescer` →
 /// single-flight off-main read (re-parsing every turn, like po-mobile) → `TurnCache.merge` →
-/// `@MainActor` `AppStore.applySnapshot` at 30 Hz for 10 seconds, then logs p50 / p95 per stage,
+/// `@MainActor` `WorkspaceChats.applySnapshot` at 30 Hz for 10 seconds, then logs p50 / p95 per stage,
 /// the number of reads, discarded snapshots, and the event-to-screen latency.
 @MainActor
 enum StressFeed {
@@ -43,11 +43,11 @@ enum StressFeed {
         let completedCount = longChatCompletedTurns
         let delayMs = readDelayMs
         let handle = StressChatHandle(title: ch.t, completedTurnCount: completedCount, readDelay: .milliseconds(delayMs))
-        store.open[chatId] = handle
+        store.chats(for: chatId)?.open[chatId] = handle
 
         Task { @MainActor in
             // Load initial turns through the real handle before navigation opens ChatView.
-            await store.refreshChatAsync(chatId)
+            await store.chats(for: chatId)?.refreshChatAsync(chatId)
             // Wait for `-PuppyOneOpen` navigation and initial layout to settle before streaming.
             try? await Task.sleep(for: .seconds(completedCount > 10 ? 5 : 4))
 
