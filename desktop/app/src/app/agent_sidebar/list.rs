@@ -2514,11 +2514,11 @@ impl AgentSidebar {
             SidebarRowKind::DirectoryIssue(message) => div()
                 .debug_selector(|| "agent-sidebar-directory-issue".into())
                 .w_full()
-                .h(px(64.))
+                .h(px(row.height))
                 .px(px(visuals::spacing().panel))
                 .flex()
                 .items_center()
-                .text_size(px(12.))
+                .text_size(px(theme::ty().left.meta))
                 .text_color(t.muted)
                 .child(div().min_w_0().line_clamp(3).child(message.clone()))
                 .into_any_element(),

@@ -9,16 +9,21 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub(super) struct RemoteHistory {
-    pub device: String,
-    folder: String,
-    is_home: bool,
+    target: Arc<Target>,
     loading: bool,
     issue: Option<SessionPortError>,
     _task: Task<()>,
 }
 
+impl RemoteHistory {
+    pub(super) fn device(&self) -> &str {
+        &self.target.device
+    }
+}
+
 struct Target {
     device: String,
+    registration: String,
     folder: String,
     authority: String,
     is_home: bool,
@@ -36,7 +41,9 @@ impl Target {
                     && catalog
                         .remote_agent_for(&self.device, Some(&self.folder))
                         .is_some_and(|(host, grant)| {
-                            grant.is_home == self.is_home && catalog.reachable(host, cx)
+                            host.registration() == self.registration
+                                && grant.is_home == self.is_home
+                                && catalog.reachable(host, cx)
                         })
             })
     }
@@ -48,10 +55,10 @@ impl Sessions {
             return self.directory.issue.as_deref();
         }
         let history = self.remote_history.as_ref()?;
-        if machine.remote_id()? != history.device
+        if machine.remote_id()? != history.device()
             || !self
                 .context()
-                .matches_remote(&history.device, &history.folder)
+                .matches_remote(history.device(), &history.target.folder)
         {
             return None;
         }
@@ -59,25 +66,21 @@ impl Sessions {
     }
 
     pub(super) fn directory_denied(&self, card: &Card) -> bool {
-        self.remote_history.as_ref().is_some_and(|history| {
-            history.issue.as_ref().is_some_and(|e| {
-                matches!(
-                    e.code,
-                    SessionPortErrorCode::PermissionDenied | SessionPortErrorCode::Unauthorized
-                )
-            }) && card.machine.remote_id() == Some(history.device.as_str())
-                && card
-                    .sessions
+        // A timeout or a tab switch after a denial is not a new authorization.
+        self.denied_directories
+            .get(&card.machine)
+            .is_some_and(|denied| {
+                card.sessions
                     .iter()
-                    .any(|s| s.remote_folder.as_deref() == Some(history.folder.as_str()))
-        })
+                    .filter_map(|s| s.remote_folder.as_ref())
+                    .any(|id| denied.contains(id))
+            })
     }
 
     pub(in crate::app) fn loading_remote_card(&self, card: &Card) -> bool {
-        self.remote_history
-            .as_ref()
-            .is_some_and(|h| h.loading && self.context().matches_remote(&h.device, &h.folder))
-            && self.matches_scope(card)
+        self.remote_history.as_ref().is_some_and(|h| {
+            h.loading && self.context().matches_remote(h.device(), &h.target.folder)
+        }) && self.matches_scope(card)
             && card.is_remote_placeholder()
     }
 
@@ -85,9 +88,9 @@ impl Sessions {
         if self
             .remote_history
             .as_ref()
-            .is_some_and(|h| !self.context().matches_remote(&h.device, &h.folder))
+            .is_some_and(|h| !self.context().matches_remote(h.device(), &h.target.folder))
             && let Some(old) = self.remote_history.take()
-            && let Some(view) = self.projects.get_mut(&Machine::remote(old.device))
+            && let Some(view) = self.projects.get_mut(&Machine::remote(old.device()))
         {
             view.wake = None;
         }
@@ -103,16 +106,17 @@ impl Sessions {
         if !self.context().matches_remote(device, folder) {
             return;
         }
-        let Some((_, grant)) = crate::features::hosts::current(cx)
+        let Some((host, grant)) = crate::features::hosts::current(cx)
             .and_then(|c| c.remote_agent_for(device, Some(folder)))
         else {
             return;
         };
         let is_home = grant.is_home;
+        let registration = host.registration().to_owned();
         if self
             .remote_history
             .as_ref()
-            .is_some_and(|history| history.is_home == is_home)
+            .is_some_and(|history| history.target.current(self, cx))
         {
             return;
         }
@@ -131,13 +135,15 @@ impl Sessions {
         }
         view.folder = Some(folder.to_owned());
         view.wake = Some(wake);
-        let target = Target {
+        let reader = Arc::new(Target {
             device: device.to_owned(),
+            registration,
             folder: folder.to_owned(),
             authority,
             is_home,
             hosts,
-        };
+        });
+        let target = reader.clone();
         let task = cx.spawn(async move |this, cx| {
             let mut delay = 1;
             loop {
@@ -171,6 +177,9 @@ impl Sessions {
                     match result {
                         Ok((index, changes)) => {
                             let single = index.is_single_folder();
+                            if let Some(denied) = s.denied_directories.get_mut(&machine) {
+                                denied.remove(&target.folder);
+                            }
                             s.library.merge_remote_history(
                                 &target.device,
                                 &target.folder,
@@ -193,9 +202,19 @@ impl Sessions {
                                 e.code,
                                 SessionPortErrorCode::PermissionDenied
                                     | SessionPortErrorCode::Unauthorized
-                            ) && let Some(view) = s.projects.get_mut(&machine)
-                            {
-                                view.clear_snapshot();
+                            ) {
+                                s.denied_directories
+                                    .entry(machine.clone())
+                                    .or_default()
+                                    .insert(target.folder.clone());
+                                if let Some(view) = s.projects.get_mut(&machine) {
+                                    view.clear_snapshot();
+                                    if is_home {
+                                        // Remove cached Host space labels from all layouts.
+                                        view.install(&machine, &mut s.library, Default::default());
+                                        s.persist();
+                                    }
+                                }
                             }
                             po_platform::diagnosticln!(
                                 "Remote chat directory unavailable: {:?}",
@@ -237,9 +256,7 @@ impl Sessions {
             }
         });
         self.remote_history = Some(RemoteHistory {
-            device: device.to_owned(),
-            folder: folder.to_owned(),
-            is_home,
+            target: reader,
             loading: true,
             issue: None,
             _task: task,

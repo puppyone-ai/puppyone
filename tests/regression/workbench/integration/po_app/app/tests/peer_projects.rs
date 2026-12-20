@@ -44,6 +44,8 @@ struct Computer {
     history: std::sync::Mutex<Vec<SessionSummary>>,
     no_agents: std::sync::atomic::AtomicBool,
     unsupported: std::sync::atomic::AtomicBool,
+    denied: std::sync::atomic::AtomicBool,
+    project_changes: tokio::sync::watch::Sender<i64>,
     flat_reads: std::sync::atomic::AtomicUsize,
     changes: tokio::sync::watch::Sender<u64>,
     catalog_reads: std::sync::atomic::AtomicUsize,
@@ -67,6 +69,10 @@ impl Folders for Computer {
 }
 
 impl Channel1Handler for Computer {
+    fn project_changes(&self, _: Option<&std::path::Path>) -> Option<tokio::sync::watch::Receiver<i64>> {
+        Some(self.project_changes.subscribe())
+    }
+
     fn catalog_changes(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
         Some(self.changes.subscribe())
     }
@@ -107,6 +113,9 @@ impl Channel1Handler for Computer {
                     ),
                 ]),
             },
+            Request::ProjectDirectory { .. } if self.denied.load(std::sync::atomic::Ordering::SeqCst) => {
+                return Err(SessionPortError::permission_denied("revoked"));
+            }
             Request::ProjectDirectory { .. } if self.unsupported.load(std::sync::atomic::Ordering::SeqCst) => {
                 return Err(SessionPortError::unsupported("unknown operation"));
             }
@@ -244,6 +253,8 @@ fn account(root: &std::path::Path) -> Arc<Account> {
             history: Default::default(),
             no_agents: Default::default(),
             unsupported: Default::default(),
+            denied: Default::default(),
+            project_changes: tokio::sync::watch::channel(0).0,
             flat_reads: Default::default(),
             changes: tokio::sync::watch::channel(0).0,
             catalog_reads: Default::default(),
@@ -480,6 +491,23 @@ fn check(here: usize, discovery: bool, cx: &mut TestAppContext) {
                     assert!(pane.folder.is_none());
                 }
             });
+            // A notification after recovery must still reach the selected reader.
+            peer.denied.store(true, SeqCst);
+            peer.project_changes.send_replace(1);
+            settle_cloud(&view, cx, "scope denied", &|s, cx| {
+                let sessions = s.agent.sessions.read(cx);
+                sessions.directory_issue(&sessions.active_machine()).is_some()
+                    && all.iter().all(|id| !sessions.listed(sessions.library().card(id).unwrap()))
+            });
+            assert!(cx.debug_bounds(CODE).is_none());
+            peer.denied.store(false, SeqCst);
+            cx.executor().advance_clock(std::time::Duration::from_secs(31));
+            settle_cloud(&view, cx, "reauthorized directory", &|s, cx| {
+                let sessions = s.agent.sessions.read(cx);
+                sessions.directory_issue(&sessions.active_machine()).is_none()
+                    && s.agent.sidebar.read(cx).grouped_rows_for_test() == all
+            });
+            assert_eq!(peer.flat_reads.load(SeqCst), 0);
             assert!(fleet.endpoints[0].turns.lock().unwrap().is_empty());
             return;
         }

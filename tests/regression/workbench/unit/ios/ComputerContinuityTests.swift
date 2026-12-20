@@ -348,6 +348,20 @@ struct ComputerContinuityTests {
 }
 
 extension ComputerContinuityTests {
+    @Test func directoryDenialOnlyClearsTheAffectedGrant() {
+        let store = AppStore.sample()
+        let host = computer()
+        store.directory.computers = [host]
+        func row(_ id: String, _ folder: String, _ session: String?) -> ChatModel {
+            ChatModel(id: id, c: host.id, f: folder, a: "codex", t: "Title", tm: "", st: .done, sessionId: session)
+        }
+        let denied = row("one", "a", "shared-id")
+        denied.hostProject = ("private", "Private", 0, 0)
+        store.directory.setChats([denied, row("draft", "a", nil), row("other", "b", "shared-id")])
+        store.forgetDirectoryChats(on: host.id, folder: "a")
+        #expect(Set(store.directory.chats(on: host.id).map(\.id)) == ["draft", "other"])
+    }
+
     @Test func chatGroupsUseGrantedIdsAndExcludeDraftsAndHistoryFromCounts() {
         var host = computer()
         func row(_ i: Int, _ folder: String, hidden: Bool = false) -> ChatModel {

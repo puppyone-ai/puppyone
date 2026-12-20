@@ -83,6 +83,42 @@ fn personal_folder_is_scoped_to_the_login_and_does_not_implicitly_grant_agent_ac
     );
 }
 
+#[test]
+fn personal_folder_reports_unsupported_and_denial_without_requesting_flat_history() {
+    use po_workspace::workspace::hosts::agent_session::{
+        Channel1Handler,
+        protocol::{AgentSessionRequest as Request, AgentSessionResponse as Response},
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    struct Peer(AtomicUsize);
+    impl Channel1Handler for Peer {
+        fn handle_with_root(
+            &self,
+            _: &str,
+            _: Option<std::path::PathBuf>,
+            request: Request,
+        ) -> Result<Response, SessionPortError> {
+            assert!(matches!(request, Request::ProjectDirectory { .. }));
+            match self.0.fetch_add(1, Ordering::SeqCst) {
+                0 => Err(SessionPortError::unsupported("no directory")),
+                _ => Err(SessionPortError::permission_denied("denied")),
+            }
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = po_platform::platform::paths::canonical_user_path(dir.path()).unwrap();
+    let peer = Arc::new(Peer(AtomicUsize::new(0)));
+    let mobile = phone(po_workspace::workspace::hosts::testing::fake_with_handler(
+        root, Some(peer.clone()),
+    ));
+    let computers = runtime::get().block_on(mobile.personal_computers()).unwrap();
+    let grant = &computers[0].folders[0];
+    let read = || runtime::get().block_on(grant.handle.clone().sessions());
+    assert!(matches!(read(), Err(MobileError::Failed { reason }) if !reason.is_empty() && reason != "no directory"));
+    assert!(matches!(read(), Err(MobileError::DirectoryDenied { .. })));
+    assert_eq!(peer.0.load(Ordering::SeqCst), 2);
+}
+
 struct Echo;
 impl agent_peer::Agent for Echo {
     fn providers(&self) -> Vec<ProviderCapability> {

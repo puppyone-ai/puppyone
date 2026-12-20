@@ -132,6 +132,7 @@ pub(in crate::app) struct Sessions {
     directory: local_directory::LocalDirectory,
     projects: HashMap<Machine, projects::ProjectView>,
     remote_history: Option<remote_history::RemoteHistory>,
+    denied_directories: HashMap<Machine, HashSet<String>>,
     /// The saved library has been read (nothing is saved before).
     loaded: bool,
     /// The automatic blank tab must not navigate to the OS home directory
@@ -245,6 +246,7 @@ impl Sessions {
             directory: Default::default(),
             projects: HashMap::new(),
             remote_history: None,
+            denied_directories: HashMap::new(),
             loaded: false,
             waiting_for_launch: false,
             saved: None,
@@ -280,10 +282,12 @@ impl Sessions {
             .collect();
         self.projects
             .retain(|machine, _| !machine.remote_id().is_some_and(&revoked));
+        self.denied_directories
+            .retain(|machine, _| !machine.remote_id().is_some_and(&revoked));
         if self
             .remote_history
             .as_ref()
-            .is_some_and(|h| revoked(&h.device))
+            .is_some_and(|h| revoked(h.device()))
         {
             self.remote_history = None;
         }
