@@ -19,7 +19,9 @@ fn history(cx: &mut TestAppContext) -> (Chat, &mut VisualTestContext) {
 
 fn advance(cx: &mut VisualTestContext, ms: u64) {
     cx.executor().advance_clock(Duration::from_millis(ms));
-    cx.simulate_animation_frame();
+    // Deliver exactly one frame on the test clock. Platform requests can
+    // be throttled by the inactive window's wall clock.
+    cx.update(|window, cx| window.simulate_next_frame(cx));
     draw(cx);
 }
 
@@ -181,9 +183,9 @@ fn a_legacy_notice_and_a_fast_multiline_reply_never_reverse_the_send(cx: &mut Te
         .push(|r| r.append_reply("我的意思是，**第一次改完是什么，第二次就接着改什么**。\n\n"));
     for i in 0..36 {
         if i == 6 {
-            chat.machine.push(|r|{
+            chat.machine.push(|r| {
                 r.append_reply("先收到 3 元，手里就有 13 元。后来又收到 5 元，这 5 元自然加在现在的 13 元上。\n\n字母也一样。现在手里是 D，第二次改的就是 D。");
-                r.state=DurableRunState::Succeeded;
+                r.state = DurableRunState::Succeeded;
             });
             draw(cx);
             assert_eq!(top(cx), *frames.last().unwrap());
@@ -234,7 +236,7 @@ fn sending_moves_history_gradually_and_the_receipt_does_not_restart_it(cx: &mut 
     }
     assert_eq!(frames[0], start, "{frames:?}");
     assert!(
-        frames[0] > frames[2] && frames[2] > frames[6] && frames[6] > frames[14],
+        frames[..8].windows(2).all(|p| p[0] > p[1]) && frames[7] > frames[14],
         "{frames:?}"
     );
     assert!(frames.windows(2).all(|p| p[0] >= p[1]), "{frames:?}");

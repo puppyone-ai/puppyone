@@ -1052,14 +1052,6 @@ impl VisualTestContext {
         })
     }
 
-    /// Deliver one platform frame, including pending next-frame callbacks.
-    /// A direct Window::draw does not service those callbacks.
-    pub fn simulate_animation_frame(&mut self) {
-        self.test_window(self.window)
-            .simulate_frame_request(crate::platform::RequestFrameOptions::default());
-        self.background_executor.run_until_parked();
-    }
-
     /// Simulate an event from the platform, e.g. a ScrollWheelEvent
     /// Make sure you've called [VisualTestContext::draw] first!
     pub fn simulate_event<E: InputEvent>(&mut self, event: E) {

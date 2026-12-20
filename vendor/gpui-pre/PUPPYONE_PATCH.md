@@ -58,6 +58,5 @@ rows enter. The previous item keeps its identity through the receipt, and
 streaming growth follows normally. A reset or manual scroll cancels motion.
 Other lists keep the default behavior.
 
-`VisualTestContext::simulate_animation_frame` delivers the platform frame
-callback so that the chat tests exercise this motion with a deterministic
-clock. See `send_stability.rs` in the native chat integration tests.
+The native chat integration tests in `send_stability.rs` use the test clock
+and `Window::simulate_next_frame` to exercise the transition.
