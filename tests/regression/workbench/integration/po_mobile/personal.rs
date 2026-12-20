@@ -209,6 +209,9 @@ fn personal_chat_reaches_the_granted_host_and_is_listed_by_that_folder() {
         .block_on(grant.handle.clone().sessions())
         .unwrap();
     assert!(page.complete);
+    assert_eq!(page.projects.len(), 1);
+    assert_eq!(page.projects[0].sessions, [page.rows[0].id.clone()]);
+    assert!(!page.projects[0].name.is_empty());
     let rows = page.rows;
     assert_eq!(rows[0].id, info.session_id.unwrap());
     assert_eq!(rows[0].title, "bound to notes @notes/a plan.md");

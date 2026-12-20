@@ -346,17 +346,23 @@ pub mod agent_peer {
                     session: None,
                     runs: runs.iter().filter(|r|r.session_id == session_id).cloned().collect(),
                 },
-                Request::ListSessions { .. } => Response::Sessions {
-                    directory: None,
-                    sessions: runs
-                        .iter()
+                Request::ListSessions { .. } | Request::ProjectDirectory { .. } => {
+                    let mut seen = std::collections::HashSet::new();
+                    let sessions = runs.iter().filter(|r| seen.insert(&r.session_id))
                         .map(|r| SessionSummary {
                             id: r.session_id.clone(),
                             title: Some(r.prompt.clone()),
                             provider_id: r.provider_id.clone(),
                             ..Default::default()
-                        })
-                        .collect(),
+                        }).collect();
+                    if matches!(request, Request::ListSessions { .. }) {
+                        Response::Sessions { sessions }
+                    } else {
+                        use crate::agent::contract::chat_directory::ProjectDirectory;
+                        let mut directory = ProjectDirectory::single_folder(sessions);
+                        directory.revision = "test".into();
+                        Response::Projects { directory, next: 0 }
+                    }
                 },
                 Request::Receipt { request_id } => Response::Receipt {
                     run: runs.iter().find(|r|r.request_id == request_id).cloned(),

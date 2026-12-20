@@ -2511,6 +2511,17 @@ impl AgentSidebar {
                     ))
                     .into_any_element()
             }
+            SidebarRowKind::DirectoryIssue(message) => div()
+                .debug_selector(|| "agent-sidebar-directory-issue".into())
+                .w_full()
+                .h(px(64.))
+                .px(px(visuals::spacing().panel))
+                .flex()
+                .items_center()
+                .text_size(px(12.))
+                .text_color(t.muted)
+                .child(div().min_w_0().line_clamp(3).child(message.clone()))
+                .into_any_element(),
             SidebarRowKind::MachineStatus(status) => div()
                 .debug_selector(|| "agent-sidebar-offline".into())
                 .w_full()

@@ -458,7 +458,6 @@ fn requests() -> Vec<(&'static str, AgentSessionRequest)> {
         (
             "list_sessions",
             AgentSessionRequest::ListSessions {
-                directory: None,
                 limit: 50,
                 include_archived: false,
             },
@@ -672,7 +671,6 @@ fn responses() -> Vec<(&'static str, WireResponse)> {
         (
             "sessions",
             ok(AgentSessionResponse::Sessions {
-                directory: None,
                 sessions: vec![session_summary()],
             }),
         ),

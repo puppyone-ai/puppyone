@@ -1646,77 +1646,16 @@ impl HostAgentSessionService {
                 Ok(AgentSessionResponse::Capabilities { capabilities })
             }
             AgentSessionRequest::ListSessions {
-                directory,
                 limit,
                 include_archived,
-            } => {
-                let mut merged: HashMap<String, SessionSummary> = {
-                    let folders = self.folders.lock().unwrap();
-                    folders
-                        .get(folder_id)
-                        .map(|store| store.sessions.clone())
-                        .unwrap_or_default()
-                };
-                if let Some(live_sessions) = self.executor.list_sessions_with_options(
+            } => Ok(AgentSessionResponse::Sessions {
+                sessions: self.workspace_sessions(
                     folder_id,
                     folder_root.as_deref(),
-                    if directory.is_some() { 0 } else { limit },
+                    limit,
                     include_archived,
-                )? {
-                    for session in live_sessions {
-                        merged
-                            .entry(session.id.clone())
-                            .and_modify(|existing| {
-                                existing.history_only = session.history_only;
-                                // A newer receipt can supply the title/time, not the identity.
-                                if session.provider_id.is_some() {
-                                    existing.provider_id = session.provider_id.clone();
-                                }
-                                if session.updated_at >= existing.updated_at {
-                                    if session.title.as_deref().is_some_and(|t| !t.is_empty()) {
-                                        existing.title = session.title.clone();
-                                    }
-                                    existing.archived = session.archived;
-                                    existing.updated_at = session.updated_at.clone();
-                                } else if existing.title.as_deref().is_none_or(|t| t.is_empty())
-                                    && session.title.is_some()
-                                {
-                                    existing.title = session.title.clone();
-                                }
-                            })
-                            .or_insert(session);
-                    }
-                }
-                let mut sessions: Vec<SessionSummary> = merged
-                    .into_values()
-                    .filter(|s| include_archived || !s.archived)
-                    .collect();
-                sessions.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then(b.id.cmp(&a.id)));
-                let directory = if let Some((offset, expected)) = directory {
-                    let bytes = serde_json::to_vec(&sessions).map_err(|_| {
-                        SessionPortError::unavailable("Unable to read chat directory.")
-                    })?;
-                    let version = blake3::hash(&bytes).to_hex().to_string();
-                    if offset > sessions.len() || (offset != 0 && version != expected) {
-                        return Err(SessionPortError::conflict(
-                            "Chat directory changed. Refresh to try again.",
-                        ));
-                    }
-                    let end = (offset + limit.clamp(1, 100)).min(sessions.len());
-                    let more = end < sessions.len();
-                    sessions = sessions.drain(offset..end).collect();
-                    Some((if more { end } else { 0 }, version))
-                } else {
-                    if limit > 0 {
-                        sessions.truncate(limit);
-                    }
-                    None
-                };
-                Ok(AgentSessionResponse::Sessions {
-                    sessions,
-                    directory,
-                })
-            }
+                )?,
+            }),
             AgentSessionRequest::GetRuns { session_id } => {
                 let admission = self.admission(folder_id, &session_id);
                 let _guard = admission.lock().unwrap();

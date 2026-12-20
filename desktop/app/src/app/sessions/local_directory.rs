@@ -6,6 +6,7 @@ use po_contracts::agent::contract::chat_directory::{ChatKey, DirectoryChanges};
 
 #[derive(Default)]
 pub(super) struct LocalDirectory {
+    pub(super) issue: Option<String>,
     baseline: HashSet<ChatKey>,
     pending: HashMap<ChatKey, bool>,
     hidden: HashSet<ChatKey>,
@@ -94,7 +95,7 @@ impl Sessions {
                         if !batch.is_empty() {
                             client.sync_local_directory(batch, revision)?;
                         }
-                        let (index, watch) = client.projects(projects)?;
+                        let (index, watch) = client.projects_for_grant(true, projects)?;
                         let changes = client.sync_local_directory(vec![], revision)?;
                         Ok::<_, crate::agent::contract::session_port::SessionPortError>((
                             changes, index, watch,
@@ -103,6 +104,7 @@ impl Sessions {
                     .await;
                 let Ok(watch) = this.update(cx, |s, cx| match result {
                     Ok((changes, index, watch)) => {
+                        s.directory.issue = None;
                         revision = changes.revision;
                         if !changes.entries.is_empty() {
                             s.apply_directory(changes, cx);
@@ -117,6 +119,10 @@ impl Sessions {
                         Some(watch)
                     }
                     Err(error) => {
+                        if s.directory.issue.as_ref() != Some(&error.message) {
+                            s.directory.issue = Some(error.message);
+                            cx.notify();
+                        }
                         for (key, listed) in edits {
                             s.directory.pending.entry(key).or_insert(listed);
                         }

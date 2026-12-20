@@ -47,12 +47,11 @@ fn directory_partitions_history_without_mistaking_incomplete_results_for_removal
             ..Default::default()
         })
         .collect();
-    let page = directory_page("device:one", &rows, true);
+    let page = directory_page("device:one", &rows);
     assert_eq!(page.rows.len(), 20);
     assert_eq!(page.history_only.len(), 5);
     assert!(page.complete);
     assert!(page.rows.iter().all(|row| row.computer_id == "device:one"));
-    assert!(!directory_page("device:one", &rows, false).complete);
     rows[17].provider_id = None;
-    assert!(!directory_page("device:one", &rows, true).complete);
+    assert!(!directory_page("device:one", &rows).complete);
 }

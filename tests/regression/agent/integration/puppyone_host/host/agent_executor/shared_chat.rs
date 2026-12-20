@@ -146,16 +146,39 @@ fn personal_directory_shares_groups_without_changing_the_saved_execution_root() 
             .is_err()
     );
     use crate::workspace::hosts::agent_session::protocol::AgentSessionRequest;
+    let folder_peer = HostClient::remote_ssh(
+        Hosts::new(fake_with_handler(child.clone(), Some(service.clone()))),
+        FOLDER.into(),
+        "folder".into(),
+    );
+    let (single, _) = folder_peer.projects(vec![]).unwrap();
+    assert!(single.is_single_folder());
+    assert_eq!(single.sessions.len(), 1);
+    assert_eq!(single.sessions[0].id, sid);
+    assert_eq!(
+        single.sessions[0].project_id.as_ref(),
+        Some(&single.projects[0].id)
+    );
+    assert!(!serde_json::to_string(&single).unwrap().contains("nested"));
+    assert!(service.project_changes(Some(&child)).is_none());
+    assert!(
+        folder_peer
+            .projects(vec![ProjectEdit::Create {
+                id: uuid::Uuid::new_v4().to_string(),
+                name: "Denied".into(),
+            }])
+            .is_err()
+    );
     assert!(
         service
             .handle_with_root(
                 FOLDER,
-                Some(child.clone()),
+                None,
                 AgentSessionRequest::ProjectDirectory {
                     edits: vec![],
                     offset: 0,
-                    revision: String::new()
-                },
+                    revision: String::new(),
+                }
             )
             .is_err()
     );
@@ -187,6 +210,8 @@ fn personal_directory_shares_groups_without_changing_the_saved_execution_root() 
         },
     ])
     .unwrap();
+    // The full directory's edit changed neither this grant's revision nor its label.
+    assert_eq!(folder_peer.projects(vec![]).unwrap().0, single);
     wait_until("owner receives the directory push", || {
         watch.has_changed().unwrap()
     });

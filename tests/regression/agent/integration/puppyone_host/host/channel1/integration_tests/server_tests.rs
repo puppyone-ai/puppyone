@@ -1584,9 +1584,10 @@ fn personal_projects_page_legacy_catalog_chats_but_never_trust_a_layout_alone() 
 }
 
 #[test]
-fn chat_directory_paginates_after_filtering_and_rejects_mixed_snapshots() {
+fn folder_project_directory_paginates_after_filtering_and_rejects_mixed_snapshots() {
     use super::protocol::{AgentSessionRequest, AgentSessionResponse};
     use crate::agent::contract::session_port::SessionSummary;
+    use crate::agent::storage::chat_record_store::ChatRecordStore;
     use std::sync::atomic::{AtomicBool, Ordering};
     struct Directory(AtomicBool);
     impl HostAgentExecutor for Directory {
@@ -1605,7 +1606,7 @@ fn chat_directory_paginates_after_filtering_and_rejects_mixed_snapshots() {
             _: Option<&std::path::Path>,
             limit: usize,
         ) -> Result<Option<Vec<SessionSummary>>, SessionPortError> {
-            assert_eq!(folder, "home");
+            assert!(folder.starts_with("chat:"));
             assert_eq!(limit, 0);
             Ok(Some(
                 (0..103)
@@ -1620,39 +1621,43 @@ fn chat_directory_paginates_after_filtering_and_rejects_mixed_snapshots() {
         }
     }
     let source = Arc::new(Directory(AtomicBool::new(false)));
-    let service = HostAgentSessionService::new(source.clone());
-    let page = |cursor| {
-        service.handle(
-            "home",
-            AgentSessionRequest::ListSessions {
-                directory: Some(cursor),
-                limit: 100,
-                include_archived: false,
+    let temp = tempfile::tempdir().unwrap();
+    let home = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
+    let folder = home.join("only-this");
+    std::fs::create_dir(&folder).unwrap();
+    let (_, service) = HostAgentSessionService::paired_owners(source.clone(), source.clone());
+    let service =
+        service.with_fixture_directory(ChatRecordStore::open(home.join("chats.sqlite")), home);
+    let page = |offset, revision| {
+        service.handle_with_root(
+            "grant",
+            Some(folder.clone()),
+            AgentSessionRequest::ProjectDirectory {
+                edits: vec![],
+                offset,
+                revision,
             },
         )
     };
-    let AgentSessionResponse::Sessions {
-        sessions,
-        directory: Some(cursor),
-    } = page((0, String::new())).unwrap()
+    let AgentSessionResponse::Projects { directory, next } = page(0, String::new()).unwrap() else {
+        panic!()
+    };
+    assert!(directory.is_single_folder());
+    assert_eq!(directory.sessions.len(), 100);
+    assert_eq!(next, 100);
+    let AgentSessionResponse::Projects {
+        directory: tail,
+        next: 0,
+    } = page(next, directory.revision.clone()).unwrap()
     else {
         panic!()
     };
-    assert_eq!(sessions.len(), 100);
-    assert_eq!(cursor.0, 100);
-    let AgentSessionResponse::Sessions {
-        sessions,
-        directory: Some(end),
-    } = page(cursor.clone()).unwrap()
-    else {
-        panic!()
-    };
-    assert_eq!(end.0, 0);
-    assert_eq!(sessions.len(), 1);
-    assert!(sessions[0].history_only);
+    assert!(tail.projects.is_empty());
+    assert_eq!(tail.sessions.len(), 1);
+    assert!(tail.sessions[0].history_only && tail.sessions[0].project_id.is_none());
     source.0.store(true, Ordering::Relaxed);
     assert_eq!(
-        page(cursor).unwrap_err().code,
+        page(next, directory.revision).unwrap_err().code,
         SessionPortErrorCode::Conflict
     );
 }

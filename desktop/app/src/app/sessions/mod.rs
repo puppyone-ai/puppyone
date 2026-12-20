@@ -833,7 +833,7 @@ impl Sessions {
 
     /// Whether card `card` is listed: one of its sessions has started.
     pub fn listed(&self, card: &Card) -> bool {
-        card.sessions.iter().any(|c| self.started(c))
+        !self.directory_denied(card) && card.sessions.iter().any(|c| self.started(c))
     }
 
     /// `place`'s listed cards, in order.

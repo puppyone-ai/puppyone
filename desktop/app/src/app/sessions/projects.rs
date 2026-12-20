@@ -27,6 +27,15 @@ fn prefix(machine: &Machine) -> String {
 }
 
 impl ProjectView {
+    /// Forget the projection and pending edits, not the active reader's address.
+    pub(super) fn clear_snapshot(&mut self) {
+        *self = Self {
+            folder: self.folder.take(),
+            wake: self.wake.take(),
+            ..Self::default()
+        };
+    }
+
     fn assignments(&self, machine: &Machine, library: &Library) -> HashMap<String, Option<String>> {
         let prefix = prefix(machine);
         let mut result = HashMap::new();

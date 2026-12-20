@@ -133,6 +133,16 @@ impl AgentSidebar {
         }
     }
 
+    fn append_directory_issue(builder: &mut LayoutBuilder, s: &Sessions, desc: &MachineDescriptor) {
+        if let Some(message) = s.directory_issue(&desc.machine) {
+            builder.push_row(
+                format!("directory-issue:{}", desc.key),
+                64.,
+                SidebarRowKind::DirectoryIssue(message.to_owned()),
+            );
+        }
+    }
+
     // ------------------------------------------------------------ Default (Tree)
 
     #[allow(clippy::too_many_arguments)]
@@ -195,6 +205,9 @@ impl AgentSidebar {
                     first_cloud_section,
                 },
             );
+            if expanded {
+                Self::append_directory_issue(&mut builder, s, desc);
+            }
             let open = if desc.creating {
                 false
             } else if desc.is_remote() {
@@ -273,6 +286,7 @@ impl AgentSidebar {
         let mut display_index = 0usize;
 
         if let Some(desc) = machines.iter().find(|d| d.machine == target_machine) {
+            Self::append_directory_issue(&mut builder, s, desc);
             if mode.group_heading.is_some()
                 && (desc.is_local() || self.has_remote_projects(s, desc, cx))
             {
@@ -437,6 +451,9 @@ impl AgentSidebar {
                     connecting: desc.connecting,
                 },
             );
+            if expanded && !self.overview {
+                Self::append_directory_issue(&mut builder, s, desc);
+            }
             let open = if let Some(cards) = overview_cards {
                 for card in cards {
                     builder.push_row(

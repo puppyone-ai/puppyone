@@ -77,7 +77,8 @@ fn default_true() -> bool {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum AgentSessionRequest {
-    /// Personal owner extension. Older Hosts return Unsupported, never acknowledge an edit.
+    /// The sole personal directory API. The authenticated grant selects a
+    /// whole computer or one read-only workspace. No client-supplied root.
     ProjectDirectory {
         edits: Vec<ProjectEdit>,
         offset: usize,
@@ -103,9 +104,8 @@ pub enum AgentSessionRequest {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         refresh: bool,
     },
+    /// Exact workspace history (including archives), not a sidebar snapshot.
     ListSessions {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        directory: Option<(usize, String)>,
         #[serde(default)]
         limit: usize,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -307,9 +307,6 @@ pub enum AgentSessionResponse {
     },
     Sessions {
         sessions: Vec<SessionSummary>,
-        /// Next offset (zero at end) and snapshot identity. Absent on legacy Hosts.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        directory: Option<(usize, String)>,
     },
     Runs {
         /// Authoritative session identity, even when no turns are present.
