@@ -20,21 +20,12 @@ const JUMP_LATEST_UNREAD_THRESHOLD: f32 = 24.;
 #[derive(Clone, Default)]
 pub(super) struct ScrollBridge {
     viewport_width: Rc<Cell<f32>>,
-    dock_height: Rc<Cell<f32>>,
     unread: Rc<Cell<usize>>,
     unread_epoch: Rc<Cell<u64>>,
     has_rows: Rc<Cell<bool>>,
 }
 
 impl ScrollBridge {
-    pub(super) fn dock_height(&self) -> f32 {
-        self.dock_height.get()
-    }
-
-    pub(super) fn set_dock_height(&self, height: f32) {
-        self.dock_height.set(height);
-    }
-
     pub(super) fn width(&self) -> f32 {
         self.viewport_width.get()
     }

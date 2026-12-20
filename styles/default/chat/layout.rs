@@ -9,5 +9,5 @@ pub fn view() -> Widget {
         .child(status_region().pt(px(10.)))
         .child(transcript_region().flex_1())
         .child(empty_state())
-        .child(dock().pt(px(8.)).pb(px(20.)))
+        .child(dock().pb(px(20.)))
 }

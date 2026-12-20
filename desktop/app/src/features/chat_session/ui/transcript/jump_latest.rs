@@ -143,7 +143,7 @@ impl Render for JumpLatestOverlay {
                 });
             div()
                 .absolute()
-                .bottom(px(14. + self.scroll.dock_height()))
+                .bottom(px(14.))
                 .left_0()
                 .right_0()
                 .flex()
