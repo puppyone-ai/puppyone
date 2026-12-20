@@ -233,6 +233,9 @@ impl Shell {
             )
         });
         let sidebar_catalog = cloud.read(cx).catalog.clone();
+        agent
+            .sessions
+            .update(cx, |s, cx| s.observe_remote_open(&explorer_session, cx));
         sidebar.update(cx, |sb, cx| {
             sb.set_sessions(agent.sessions.clone(), sidebar_catalog, cx)
         });
@@ -354,7 +357,7 @@ impl Shell {
         cx.observe_window_appearance(window, |s, w, cx| s.apply_appearance(w, cx))
             .detach();
         cx.observe(&s.agent.sessions, |s, _, cx| {
-            if s.agent.live_enabled() {
+            if s.agent.live_enabled() || s.agent.sessions.read(cx).context().machine().is_remote() {
                 cx.notify();
             }
         })
@@ -747,7 +750,7 @@ impl Render for Shell {
                     panes: &self.panes,
                     project: &self.session.project,
                     agent_sidebar: &self.agent.sidebar,
-                    chat_notice: self.agent.sessions.read(cx).chat_notice(cx),
+                    sessions: &self.agent.sessions,
                     agent_bench: &self.agent.bench,
                     explorer_session: &self.explorer.session,
                     editor: &self.editor,

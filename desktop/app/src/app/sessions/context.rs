@@ -204,6 +204,9 @@ impl Sessions {
     }
 
     pub(in crate::app) fn chat_notice(&self, cx: &App) -> Option<ChatNotice> {
+        if let Some(issue) = self.connection_notice(cx) {
+            return Some(issue);
+        }
         if self.chat_visible(cx) {
             return None;
         }

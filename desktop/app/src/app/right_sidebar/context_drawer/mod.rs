@@ -508,7 +508,8 @@ impl ContextDrawer {
                 label,
                 identity,
                 busy: false,
-                running: remote.is_some_and(|(catalog, d)| catalog.reachable(d, cx)),
+                running: sessions.read(cx).remote_access(cx)
+                    == Some(crate::app::sessions::RemoteAccess::Ready),
                 hosted: false,
                 can_delete: false,
                 workspace_label: remote
