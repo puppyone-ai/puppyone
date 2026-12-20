@@ -67,11 +67,7 @@ impl AgentSidebar {
             .iter()
             .filter(|c| c.machine == *machine && s.listed(c));
         let Machine::Remote(device) = machine else {
-            return cards
-                .filter(|c| {
-                    !machine.is_local() || !self.local_only_filter || !s.is_card_remote_initiated(c)
-                })
-                .collect();
+            return cards.collect();
         };
         let Some(host) = crate::features::hosts::current(cx).and_then(|c| c.other_device(device))
         else {

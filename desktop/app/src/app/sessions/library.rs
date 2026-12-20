@@ -65,9 +65,6 @@ pub struct Session {
     /// Shared folder ID on `remote_device` for this remote session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_folder: Option<String>,
-    /// Whether this local session on `This Mac` was initiated by another computer over Channel 1.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub remote_initiated: bool,
     /// Whether this hosted Cloud task is visible to the team (`visibility == "project"`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub shared: bool,
@@ -100,7 +97,6 @@ impl Session {
             cloud_project: None,
             remote_device: None,
             remote_folder: None,
-            remote_initiated: false,
             shared: false,
             owner_user_id: None,
             owner_name: None,
@@ -117,7 +113,6 @@ impl Session {
             cloud_project: Some(project_id.into()),
             remote_device: None,
             remote_folder: None,
-            remote_initiated: false,
             shared: false,
             owner_user_id: None,
             owner_name: None,
@@ -134,7 +129,6 @@ impl Session {
             sent_order: None,
             remote_device: Some(device_id.into()),
             remote_folder: Some(folder_id.into()),
-            remote_initiated: false,
             shared: false,
             owner_user_id: None,
             owner_name: None,
@@ -983,9 +977,9 @@ impl Library {
         removed_ids
     }
 
-    /// Reconciles local sessions on `This Mac` that were initiated by another
-    /// computer over Channel 1 (`HOST_VIRTUAL_WINDOW_ID`), without stealing focus.
-    pub fn reconcile_local_remote_initiated_sessions(
+    /// A peer can reveal a chat before the directory refresh. Its transport
+    /// doesn't change which computer runs the chat or which card owns it.
+    pub fn reconcile_local_host_sessions(
         &mut self,
         sessions: &[crate::features::hosts::LocalRemoteSessionInfo],
     ) -> bool {
@@ -1004,10 +998,6 @@ impl Library {
                 .flat_map(|c| &mut c.sessions)
                 .find(|s| s.thread_id() == Some(info.session_id.as_str()))
             {
-                if !existing.remote_initiated {
-                    existing.remote_initiated = true;
-                    changed = true;
-                }
                 if updated_ms.is_some() && existing.updated_at_ms != updated_ms {
                     existing.updated_at_ms = updated_ms;
                     changed = true;
@@ -1015,7 +1005,6 @@ impl Library {
                 continue;
             }
             let mut session = Session::draft(Some(info.workspace_root.clone()));
-            session.remote_initiated = true;
             session.updated_at_ms = updated_ms;
             session.saved = Some(RetainedItem::Chat {
                 // Status only tells us the workspace and ID. The local Host
@@ -1549,7 +1538,6 @@ pub(super) mod legacy {
                     cloud_project: None,
                     remote_device: None,
                     remote_folder: None,
-                    remote_initiated: false,
                     shared: false,
                     owner_user_id: None,
                     owner_name: None,

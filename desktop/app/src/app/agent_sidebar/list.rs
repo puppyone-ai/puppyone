@@ -1037,47 +1037,9 @@ impl AgentSidebar {
                 t,
             )
         });
-        let mut trailing: Vec<AnyElement> = folded
+        let trailing = folded
             .map(|sum| Self::folded_status_marks(sum, &format!("machine-{key}"), t))
             .unwrap_or_default();
-        let has_remote_initiated = s
-            .library()
-            .cards
-            .iter()
-            .any(|c| s.is_card_remote_initiated(c));
-        if self.local_only_filter || has_remote_initiated {
-            let active_filter = self.local_only_filter;
-            let label = tr("hosts.agent.onlyThisComputer");
-            trailing.push(
-                div()
-                    .id(SharedString::from(format!(
-                        "agent-sidebar-local-filter-{key}"
-                    )))
-                    .flex_shrink_0()
-                    .px(px(visuals::spacing().compact))
-                    .py(px(visuals::spacing().stroke))
-                    .rounded(px(visuals::corners().chip))
-                    .text_size(px(theme::ty().left.meta))
-                    .cursor(theme::clickable_cursor())
-                    .bg(if active_filter {
-                        theme::alpha(t.accent, visuals::tints().filter_active)
-                    } else {
-                        theme::alpha(t.muted, visuals::tints().filter_idle)
-                    })
-                    .text_color(if active_filter {
-                        t.accent
-                    } else {
-                        t.ink_tertiary()
-                    })
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        cx.stop_propagation();
-                        s.toggle_local_only_filter(cx);
-                    }))
-                    .child(label)
-                    .into_any_element(),
-            );
-        }
         let new_chat = div()
             .when(!pinned, |d| {
                 d.debug_selector(|| "agent-sidebar-new-chat-local".into())

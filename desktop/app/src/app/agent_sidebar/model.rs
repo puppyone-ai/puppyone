@@ -70,7 +70,7 @@ pub(super) struct CardPresentation {
     pub is_shared_team: bool,
     pub chat_origin: Option<(crate::workspace::cloud::chat_apps::Platform, String)>,
     pub updated_at_ms: Option<i64>,
-    /// Optional compact cross-machine status/origin label (`"来自其他电脑"`, `"未知"`, `"等你批准"`, `"等你回答"`).
+    /// Current state reported by the executing computer, never the client's origin.
     pub remote_badge: Option<SharedString>,
 }
 
@@ -370,26 +370,15 @@ impl AgentSidebar {
             (None, None)
         };
 
-        let remote_badge = if s.is_card_remote_initiated(card) {
-            Some(SharedString::from(tr("hosts.agent.fromOtherComputer")))
-        } else {
-            use crate::workspace::hosts::status_client::RemoteSessionState;
-            match s.remote_session_state(card) {
-                Some(RemoteSessionState::Unknown) => {
-                    Some(SharedString::from(tr("hosts.agent.state.unknown")))
-                }
-                Some(RemoteSessionState::AppNotRunning) => {
-                    Some(SharedString::from(tr("hosts.agent.state.appNotRunning")))
-                }
-                Some(RemoteSessionState::NeedsApproval) => {
-                    Some(SharedString::from(tr("hosts.agent.state.needsApproval")))
-                }
-                Some(RemoteSessionState::NeedsAnswer) => {
-                    Some(SharedString::from(tr("hosts.agent.state.needsAnswer")))
-                }
-                _ => None,
-            }
-        };
+        use crate::workspace::hosts::status_client::RemoteSessionState;
+        let remote_badge = match s.remote_session_state(card) {
+            Some(RemoteSessionState::Unknown) => Some("hosts.agent.state.unknown"),
+            Some(RemoteSessionState::AppNotRunning) => Some("hosts.agent.state.appNotRunning"),
+            Some(RemoteSessionState::NeedsApproval) => Some("hosts.agent.state.needsApproval"),
+            Some(RemoteSessionState::NeedsAnswer) => Some("hosts.agent.state.needsAnswer"),
+            _ => None,
+        }
+        .map(|key| SharedString::from(tr(key)));
 
         CardPresentation {
             title,
