@@ -15,6 +15,7 @@ struct ChatView: View {
     /// Opens on the end through `defaultScrollAnchor` (a starting edge here would keep an offset from the middle of
     /// the zoom-in, when the bars aren't there yet, and push a short chat down the page).
     @State private var position = ScrollPosition()
+    @State private var layout = ChatTurnLayout()
     /// The height between the bars. Only this is kept from the scroll geometry, so scrolling doesn't redraw the page.
     @State private var visible: CGFloat = 0
     @State private var unseen = false
@@ -63,16 +64,28 @@ struct ChatView: View {
                         // Its own height first, so nothing in it stretches into the space below.
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(minHeight: turn.id == filling ? max(0, visible - 16) : nil, alignment: .top)
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("chat-turns")) } action: { frame in
+                            let previous = layout.frames.updateValue(frame, forKey: turn.id)
+                            if let target = layout.target, target.id == turn.id, previous?.minY != frame.minY {
+                                position.scrollTo(y: frame.minY + target.distance)
+                            }
+                        }
+                        .onDisappear { layout.frames[turn.id] = nil }
                     }
                 }
                 .scrollTargetLayout()
+                .coordinateSpace(name: "chat-turns")
                 .padding(.bottom, 16)
             }
             .scrollPosition($position)
             .onScrollPhaseChange { previous, phase, context in
+                if phase == .tracking || phase == .interacting { layout.target = nil }
                 guard previous != .idle, phase == .idle, store.navigator.path.last == .chat(id) else { return }
                 let geometry = context.geometry
                 store.navigator.readingOffsets[.chat(id)] = PageMetrics(geometry).atBottom ? nil : geometry.readingPoint
+                let y = geometry.readingPoint.y
+                let row = layout.frames.first { $0.value.minY <= y && y < $0.value.maxY }
+                ch.readingTurn = row.map { ($0.key, y - $0.value.minY) }
             }
             .defaultScrollAnchor(store.navigator.readingOffsets[.chat(id)] == nil ? .bottom : .top, for: .initialOffset)
             // Typing keeps the end above the keyboard; otherwise a growing answer never moves the page.
@@ -80,7 +93,7 @@ struct ChatView: View {
             .scrollDismissesKeyboard(.interactively)
             .onScrollGeometryChange(for: PageMetrics.self, of: PageMetrics.init) { old, new in
                 if visible == 0, new.visible > 0, let point = store.navigator.readingOffsets[.chat(id)] {
-                    position.scrollTo(y: point.y)
+                    restore(ch, fallback: point)
                 }
                 if visible != new.visible { visible = new.visible }
                 if new.atBottom {
@@ -94,12 +107,13 @@ struct ChatView: View {
                 guard new > old else { return }
                 if old == 0 {
                     if let point = store.navigator.readingOffsets[.chat(id)] {
-                        position.scrollTo(y: point.y)
+                        restore(ch, fallback: point)
                         return
                     }
                     filling = ch.turns.last?.id
                     position.scrollTo(edge: .bottom)
                 } else if let turn = ch.turns.last?.id {
+                    layout.target = nil
                     // What you sent starts rising at once, while the keyboard slides down.
                     filling = turn
                     withAnimation(.smooth(duration: 0.4)) { position.scrollTo(id: turn, anchor: .top) }
@@ -179,6 +193,19 @@ struct ChatView: View {
         }
     }
 
+    private func restore(_ chat: ChatModel, fallback: CGPoint) {
+        guard let target = chat.readingTurn, chat.turns.contains(where: { $0.id == target.id }) else {
+            position.scrollTo(y: fallback.y)
+            return
+        }
+        layout.target = target
+        if let frame = layout.frames[target.id] {
+            position.scrollTo(y: frame.minY + target.distance)
+        } else {
+            position.scrollTo(id: target.id, anchor: .top)
+        }
+    }
+
     private func turnView(_ ch: ChatModel, _ c: Computer, _ ti: Int, _ turn: Turn, last: Bool) -> some View {
         let live = ch.st == .working && !turn.queued && (turn.live != nil || last && ch.activityTurn?.id == turn.id)
         return TurnView(
@@ -253,6 +280,12 @@ struct ChatView: View {
         } label: { Image(systemName: "ellipsis").foregroundStyle(PO.ink) }
         .accessibilityIdentifier("chat-more")
     }
+}
+
+/// Only mounted turns report frames, in content coordinates. Scrolling does not invalidate ChatView.
+private final class ChatTurnLayout {
+    var frames: [String: CGRect] = [:]
+    var target: (id: String, distance: CGFloat)?
 }
 
 /// Where the page is: how tall the part between the bars is, how tall the content is, and whether its end shows.

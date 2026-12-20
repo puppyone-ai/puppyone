@@ -26,6 +26,7 @@ final class Navigator {
         }
     }
     private(set) var navigationRevision: UInt64 = 0
+    private(set) var tabRevision: UInt64 = 0
     @ObservationIgnored private var drafts: [String: ComputerDraft] = [:]
     /// The visible tab lives in path. Only inactive tabs have a saved suffix, scoped to this visit.
     @ObservationIgnored private var suspended: [ComputerTab: [Route]] = [:]
@@ -155,7 +156,10 @@ final class Navigator {
             })
         }
         computerTab[cid] = tab
-        if path != base { path = base }
+        if path != base {
+            tabRevision &+= 1
+            path = base
+        }
         // A draft or an invalid link can also land at the root without pushing a detail.
         discardSuspended(tab)
     }

@@ -90,6 +90,8 @@ struct RootView: View {
         @Bindable var navigator = store.navigator
         // Reserve the dock for controls while letting scroll content pass behind its material.
         return pages
+        // Resuming another tab is not a push through its parent list. The dock animates independently.
+        .transaction(value: navigator.tabRevision) { $0.disablesAnimations = true }
         .overlay(alignment: .bottom) {
             ComputerDock()
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { dockHeight = $0 }
