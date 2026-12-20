@@ -378,6 +378,13 @@ impl Skin {
             .filter(|v| v.style.compact == Some(true))
             .map(|v| &v.style)
     }
+    /// A custom composer owns its slot order, including the picker and send button.
+    pub(crate) fn default_composer(&self) -> bool {
+        self.chat_layout().is_none()
+            && self.regions.composer.is_none()
+            && self.root(Region::Composer) == reference(self.dark).root(Region::Composer)
+    }
+
     pub(crate) fn composer_style(&self) -> Option<&po_ui_templates::ui::Style> {
         self.chat_layout()?
             .find(&po_ui_templates::ui::Kind::Composer)

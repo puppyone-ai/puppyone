@@ -374,21 +374,24 @@ pub fn attention_badge(ring: Rgba, cx: &App) -> Div {
         .child("!")
 }
 
-/// The prompt's rows in every composer: two at rest, growing to seven
-/// before it scrolls.
+/// Initial rows for a new chat and the shared limit before scrolling.
 pub const PROMPT_ROWS: (usize, usize) = (2, 7);
 
-/// Every composer's prompt field: conversation type size, [`PROMPT_ROWS`],
-/// Enter sends (Shift+Enter breaks the line), pasted files become references.
+/// The new-chat prompt starts with room for two lines.
 pub fn configure_prompt(input: &mut TextInput, cx: &mut App) {
+    configure_prompt_rows(input, PROMPT_ROWS.0, cx);
+}
+
+/// Enter sends, Shift+Enter breaks the line, pasted files become references.
+pub(crate) fn configure_prompt_rows(input: &mut TextInput, min_rows: usize, cx: &mut App) {
     let size = theme::ty().left.content;
     input.prompt_text = Some((size, size * 1.5));
     input.placeholder_color = Some(|t| AgentTheme::new(t).composer_placeholder);
-    input.min_height = size * 1.5 * PROMPT_ROWS.0 as f32;
+    input.min_height = size * 1.5 * min_rows as f32;
     input.appearance = false;
     input.submit_on_enter = true;
     input.paste_files = true;
-    input.set_rows(PROMPT_ROWS.0, PROMPT_ROWS.1, cx);
+    input.set_rows(min_rows, PROMPT_ROWS.1, cx);
 }
 
 /// The prompt's block inside the card, with the same insets in every
