@@ -141,10 +141,7 @@ impl AgentSidebar {
             .collect();
         let mut folders = HashMap::new();
         for card in &s.library().cards {
-            if !card.machine.is_local()
-                || !s.listed(card)
-                || (self.local_only_filter && s.is_card_remote_initiated(card))
-            {
+            if !card.machine.is_local() || !s.listed(card) {
                 continue;
             }
             if let Some(id) = card.space.as_deref().and_then(|id| spaces.get(id)) {

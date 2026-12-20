@@ -228,8 +228,6 @@ pub(super) struct AgentSidebar {
     /// Explicit user fold overrides per Remote Physical Computer id (`true` = folded,
     /// `false` = expanded).
     remote_folded: HashMap<String, bool>,
-    /// When `true`, `This Mac` hides sessions initiated from another computer.
-    local_only_filter: bool,
     /// Whether the user folded This Mac's block.
     local_folded: bool,
     /// Machine keys (`"local"` or Cloud project id) whose "More (N)" preview cap
@@ -328,7 +326,6 @@ impl AgentSidebar {
             active_cloud_name: None,
             cloud_folded: HashMap::new(),
             remote_folded: HashMap::new(),
-            local_only_filter: false,
             local_folded: false,
             section_expanded: HashSet::new(),
             account_menu_open: false,
@@ -924,15 +921,7 @@ impl AgentSidebar {
         if place.machine.is_remote() && place.machine == *s.context().machine() {
             rows.retain(|card| s.matches_scope(card));
         }
-        if self.local_only_filter && place.machine == Machine::Local {
-            rows.retain(|card| !s.is_card_remote_initiated(card));
-        }
         rows
-    }
-
-    pub(super) fn toggle_local_only_filter(&mut self, cx: &mut Context<Self>) {
-        self.local_only_filter = !self.local_only_filter;
-        self.mark_dirty(cx);
     }
 
     #[allow(dead_code)]
@@ -1541,31 +1530,6 @@ impl AgentSidebar {
                                     s.menu = None;
                                     cx.emit(AgentSidebarEvent::NewCloudMachine);
                                     cx.notify();
-                                });
-                            }),
-                    );
-                }
-                let host_on = crate::features::flags::host_devices_enabled(&self.preferences, cx)
-                    || self.local_only_filter
-                    || s.library()
-                        .cards
-                        .iter()
-                        .any(|c| s.is_card_remote_initiated(c));
-                if host_on {
-                    let weak_filter = this.clone();
-                    let label = if self.local_only_filter {
-                        tr("hosts.agent.showAllSessions")
-                    } else {
-                        tr("hosts.agent.onlyThisComputer")
-                    };
-                    menu = menu.item(
-                        MenuItem::new(label)
-                            .selector("agent-sidebar-toggle-local-only")
-                            .icon("list-filter")
-                            .on_click(move |_, cx| {
-                                let _ = weak_filter.update(cx, |s, cx| {
-                                    s.menu = None;
-                                    s.toggle_local_only_filter(cx);
                                 });
                             }),
                     );

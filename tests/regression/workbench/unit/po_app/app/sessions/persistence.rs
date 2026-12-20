@@ -58,6 +58,58 @@ fn a_card_keeps_saving_its_sessions_as_chats() {
 }
 
 #[test]
+fn legacy_client_origin_is_ignored_without_changing_a_split_card_or_its_agent() {
+    let mut library = Library::default();
+    let a = card("a");
+    let id = a.id.clone();
+    library.insert_first(a);
+    assert!(library.add_session(&id, session("b"), None));
+    let expected = to_saved(&library).unwrap();
+    let mut legacy = expected.clone();
+    legacy["cards"][0]["chats"][1]["remote_initiated"] = true.into();
+    let restored = read_library(legacy).unwrap();
+    assert_eq!(restored.card(&id), library.card(&id));
+    assert_eq!(to_saved(&restored).unwrap(), expected);
+}
+
+#[test]
+fn peer_updates_reuse_local_chats_and_never_mark_their_origin() {
+    use crate::features::hosts::LocalRemoteSessionInfo;
+    use crate::workspace::hosts::status_client::RemoteSessionState;
+
+    let mut library = Library::default();
+    let mut existing = card("existing");
+    existing.sessions[0].folder = Some(PathBuf::from("/work"));
+    library.insert_first(existing);
+    let before = to_saved(&library).unwrap();
+    let update = |id: &str| LocalRemoteSessionInfo {
+        session_id: id.into(),
+        workspace_root: PathBuf::from("/work"),
+        state: RemoteSessionState::Running,
+        occurred_at: String::new(),
+    };
+    assert!(!library.reconcile_local_host_sessions(&[update("thread-existing")]));
+    assert_eq!(to_saved(&library).unwrap(), before);
+
+    let observations = [update("thread-existing"), update("thread-new")];
+    assert!(library.reconcile_local_host_sessions(&observations));
+    assert!(!library.reconcile_local_host_sessions(&observations));
+    let saved = to_saved(&library).unwrap();
+    let restored = read_library(saved.clone()).unwrap();
+    assert_eq!(restored.cards.len(), 2);
+    assert_eq!(restored.cards[0], library.cards[0]);
+    let new = &restored.cards[1].sessions[0];
+    assert_eq!(new.machine(), Machine::Local);
+    assert_eq!(new.folder.as_deref(), Some(Path::new("/work")));
+    assert_eq!(new.thread_id(), Some("thread-new"));
+    assert!(
+        saved["cards"][1]["chats"][0]
+            .get("remote_initiated")
+            .is_none()
+    );
+}
+
+#[test]
 fn recent_sends_survive_restore_without_rewriting_legacy_order_or_spaces() {
     let mut library = Library::default();
     library.insert_last(card("first"));

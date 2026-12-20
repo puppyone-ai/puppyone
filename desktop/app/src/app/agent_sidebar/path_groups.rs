@@ -159,13 +159,11 @@ impl AgentSidebar {
         let mut folders = std::collections::BTreeMap::<_, Vec<&Card>>::new();
         let mut loose = Vec::new();
         let place = Place::loose(machine.machine.clone());
-        for card in s.library().rows(&place).filter(|c| {
-            s.listed(c)
-                && matches(c)
-                && (!c.machine.is_local()
-                    || !self.local_only_filter
-                    || !s.is_card_remote_initiated(c))
-        }) {
+        for card in s
+            .library()
+            .rows(&place)
+            .filter(|c| s.listed(c) && matches(c))
+        {
             let folder = s
                 .focused(card)
                 .or_else(|| card.sessions.first())
