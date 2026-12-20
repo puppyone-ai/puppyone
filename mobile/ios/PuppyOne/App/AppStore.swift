@@ -49,7 +49,7 @@ final class AppStore: BackendSink {
     /// The Hall of Fame a new cloud computer comes from, in order.
     var pickerOrder: [String]
     var quietColors: [String]
-
+    @ObservationIgnored let fileRegistry = FileRegistry()
     var filesState: [String: FilesState] = [:]
     var screens: [String: ScreenFeed] = [:]
     var computerAgents: [String: ComputerAgentsInfo] = [:]
@@ -340,6 +340,7 @@ final class AppStore: BackendSink {
         }
         if signedIn && !wasIn { Task { await registerPush() } }
         guard !signedIn && wasIn && a.state != .restoring else { return }
+        fileRegistry.clear()
         resetPush()
         chatCoalescer.cancelAll()
         reads.dropAllPending()
@@ -362,9 +363,9 @@ final class AppStore: BackendSink {
     func backendDidOpenSignInURL(_ url: URL?) {
         signInURL = url
     }
-
     func backendDidUpdateComputers(_ next: [Computer], spaces: [SpaceInfo], loadState: LoadState) {
         self.loadState = loadState
+        reconcileFileAccess(next, loadState: loadState)
         reconcilePlaces(next)
         directory.updateComputers(next, spaces: spaces) { [weak self] id in
             self?.canDecide(id) ?? false

@@ -1,23 +1,30 @@
-import PDFKit
 import SwiftUI
 
-/// A file: Markdown reads, web pages render, images and PDFs show, code shows its lines.
 struct CoreFileView: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.scenePhase) private var phase
     var cid: String
     var path: [String]
-    @State private var content: FileContent?
+    @State private var session: FileSession?
     @State private var error: String?
+    @State private var confirming = false
+    @State private var comparing = false
+    @State private var discardDraft = false
+    private struct LoadKey: Hashable { let state: FilesState, cid: String, path: [String] }
 
     var body: some View {
         let state = store.filesState[cid] ?? .closed
         Group {
-            if state != .ready {
+            if let session, !session.revoked, state == .ready || session.editing {
+                VStack(spacing: 0) {
+                    status(session)
+                    PreviewRouter(session: session, path: path)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            } else if state != .ready {
                 ScrollView { FilesWaiting(cid: cid, name: store.directory.computer(cid)?.name ?? "") }
-            } else if let content {
-                view(content)
-            } else if let error {
-                ScrollView { Notice(title: "Couldn’t open this file", text: error, retry: { Task { await load() } }) }
+            } else if let reason = error ?? (session?.revoked == true ? "File access changed. Reopen this file." : nil) {
+                ScrollView { Notice(title: "Couldn’t open this file", text: reason, retry: { Task { await load() } }) }
             } else {
                 Ring().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -25,102 +32,148 @@ struct CoreFileView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(PO.canvas)
         .safeAreaInset(edge: .bottom) {
-            if state == .ready, content != nil { EditWithAI(cid: cid, path: path) }
+            if let session, !session.revoked {
+                if session.editing {
+                    if session.conflict == nil { FileTools(session: session) }
+                } else if state == .ready { EditWithAI(cid: cid, path: path) }
+            }
         }
-        .task(id: state) {
+        .task(id: LoadKey(state: state, cid: cid, path: path)) {
             switch state {
             case .ready: await load()
             case .closed: store.openFiles(cid)
             default: break
             }
         }
+        .onDisappear {
+            if let session { store.fileRegistry.leave(session) }
+        }
+        .onChange(of: phase) { _, next in
+            if next != .active { session?.flush() }
+        }
         .navigationTitle(path.last ?? "")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    if case .text(let text, _, _) = content {
-                        ShareLink(item: text) { Label("Share", systemImage: "square.and.arrow.up") }
+        .navigationBarBackButtonHidden(session?.editing == true)
+        .toolbar { navigation }
+        .confirmationDialog("Save your changes?", isPresented: $confirming) {
+            if let session {
+                if session.canSave { Button("Save") { save(session) } }
+                Button("Discard changes", role: .destructive) { session.discard() }
+                Button("Keep editing", role: .cancel) {}
+            }
+        }
+        .confirmationDialog("Discard the draft on this phone?", isPresented: $discardDraft) {
+            Button("Discard draft", role: .destructive) { session?.discard() }
+        }
+        .sheet(isPresented: $comparing) {
+            if let session, !session.revoked { FileConflict(session: session) }
+        }
+    }
+
+    @ToolbarContentBuilder private var navigation: some ToolbarContent {
+        if let session, !session.revoked {
+            if session.editing {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        if session.dirty || session.uncertain || session.conflict != nil { confirming = true }
+                        else { session.discard() }
                     }
-                    Button { store.navigator.path.append(.folder(cid, Array(path.dropLast()))) } label: { Label("Show in Folder", systemImage: "folder") }
-                        .disabled(path.count < 2)
-                } label: { Image(systemName: "ellipsis") }
-            }
-        }
-    }
-
-    @ViewBuilder private func view(_ content: FileContent) -> some View {
-        switch content {
-        case .text(let text, let kind, _):
-            switch kind {
-            case "markdown":
-                // Reading width and air: desktop's document look.
-                ScrollView {
-                    MarkdownView(blocks: parseMarkdown(text: text))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 24)
+                    .disabled(session.busy || session.saving || session.composing)
                 }
-            case "html":
-                WebPage(html: text)
-            default:
-                CodeLines(text: text)
-            }
-        case .bytes(let bytes, _, let kind):
-            if kind == "pdf" {
-                PDFPage(data: bytes)
-            } else if let image = UIImage(data: bytes) {
-                ScrollView([.vertical, .horizontal]) { Image(uiImage: image).resizable().scaledToFit().containerRelativeFrame(.horizontal) }
+                ToolbarItem(placement: .confirmationAction) {
+                    if session.saving || session.busy { ProgressView() }
+                    else if session.conflict != nil { Button("Compare") { comparing = true } }
+                    else if session.uncertain { Button("Check file") { check(session) } }
+                    else {
+                        Button("Save") { save(session) }.disabled(!session.canSave)
+                            .accessibilityIdentifier("file-save")
+                    }
+                }
             } else {
-                noPreview(kind)
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if session.busy { ProgressView() }
+                    else if session.canEdit && !session.recoverable {
+                        Button { begin(session) } label: { Label("Edit", systemImage: "pencil") }
+                            .accessibilityIdentifier("file-edit")
+                    }
+                    Menu {
+                        if case .text(let text, _, _) = session.content {
+                            ShareLink(item: text) { Label("Share", systemImage: "square.and.arrow.up") }
+                        }
+                        Button { store.navigator.path.append(.folder(cid, Array(path.dropLast()))) } label: {
+                            Label("Show in Folder", systemImage: "folder")
+                        }.disabled(path.count < 2)
+                    } label: { Image(systemName: "ellipsis") }
+                }
             }
-        case .noPreview(let kind):
-            noPreview(kind)
         }
     }
 
-    private func noPreview(_ kind: String) -> some View {
-        NoPreview(name: path.last ?? "", kind: kind)
+    @ViewBuilder private func status(_ session: FileSession) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if session.recoverable {
+                HStack {
+                    Label("Unsaved draft", systemImage: "doc.badge.clock")
+                    Spacer()
+                    Button("Discard") { discardDraft = true }
+                    Button("Recover") { begin(session) }.bold()
+                }.disabled(session.busy)
+            }
+            if session.conflict != nil {
+                Label("The file changed on your computer. Compare both versions before discarding.", systemImage: "exclamationmark.triangle")
+            } else if session.uncertain {
+                Label("Save unconfirmed. Check the file after reconnecting.", systemImage: "wifi.exclamationmark")
+                if case .failed = store.filesState[cid] {
+                    Button("Reconnect") { store.openFiles(cid, again: true) }
+                }
+            } else if let reason = session.readOnly {
+                Label(reason, systemImage: "lock")
+            } else if session.editing && session.hasLocks {
+                Label("Some blocks are read-only.", systemImage: "lock")
+            }
+            if session.draftError {
+                Label("Couldn’t update your local draft.", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+            }
+            if let message = session.message {
+                HStack {
+                    Text(message)
+                    Spacer()
+                    Button { session.message = nil } label: { Label("Dismiss", systemImage: "xmark").labelStyle(.iconOnly) }
+                }
+            }
+        }
+        .font(.footnote).foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 18).padding(.vertical, 4)
     }
 
     private func load() async {
         guard store.capabilities.remoteFiles else { return }
         do {
-            content = try await store.readFile(cid, path: path.joined(separator: "/"))
+            let next = try await store.previewSession(cid, path: path)
+            guard !Task.isCancelled else { return }
+            session = next
             error = nil
         } catch {
-            self.error = (error as? MobileError).map(\.text) ?? error.localizedDescription
+            if !Task.isCancelled { self.error = FileSession.errorText(error) }
         }
     }
-}
 
-/// Code and plain text, numbered; long files draw lazily.
-private struct CodeLines: View {
-    var text: String
-    var body: some View {
-        let lines = text.components(separatedBy: "\n")
-        let width = CGFloat(String(lines.count).count) * 9 + 6
-        ScrollView([.vertical, .horizontal]) {
-            LazyVStack(alignment: .leading, spacing: 3) {
-                ForEach(Array(lines.enumerated()), id: \.offset) { i, l in
-                    HStack(alignment: .firstTextBaseline, spacing: 14) {
-                        Text("\(i + 1)").foregroundStyle(.tertiary).frame(width: width, alignment: .trailing)
-                        Text(l.isEmpty ? " " : l).textSelection(.enabled).fixedSize()
-                    }
-                }
-            }
-            .font(.system(.footnote, design: .monospaced))
-            .padding(16)
+    private func begin(_ session: FileSession) {
+        Task { await session.start { try await store.fileWriter(cid, path: path, for: session) } }
+    }
+
+    private func check(_ session: FileSession) {
+        Task {
+            await session.reconcile { try await store.fileWriter(cid, path: path, for: session) }
+            if session.conflict != nil { comparing = true }
         }
     }
-}
 
-private struct PDFPage: UIViewRepresentable {
-    var data: Data
-    func makeUIView(context: Context) -> PDFView {
-        let v = PDFView()
-        v.autoScales = true
-        v.document = PDFDocument(data: data)
-        return v
+    private func save(_ session: FileSession) {
+        Task {
+            await session.save()
+            if session.conflict != nil { comparing = true }
+        }
     }
-    func updateUIView(_ v: PDFView, context: Context) {}
 }

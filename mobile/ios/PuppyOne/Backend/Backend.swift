@@ -163,6 +163,10 @@ protocol ChatService: AnyObject {
 /// Remote workspace files and saved version history (implemented by `CoreBackend`).
 @MainActor
 protocol FileBrowser: AnyObject {
+    var fileAccount: String? { get }
+    func fileGrants() -> (read: Set<String>, write: Set<String>)
+    func preview(computerId: String, path: [String]) async throws -> MobileFilePreview
+    func edit(computerId: String, path: [String]) async throws -> FileWriter
     func openFiles(computerId: String, again: Bool) -> FilesState
     func listFiles(computerId: String, path: String) async throws -> [FileEntry]
     func readFile(computerId: String, path: String) async throws -> FileContent

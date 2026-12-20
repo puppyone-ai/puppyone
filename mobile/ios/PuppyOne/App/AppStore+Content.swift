@@ -37,6 +37,48 @@ extension AppStore {
         return try await files.readFile(computerId: cid, path: path)
     }
 
+    func reconcileFileAccess(_ next: [Computer], loadState: LoadState) {
+        guard let files = backend.files, let account = files.fileAccount, signedIn else { return }
+        if directory.personalLoaded && directory.personalIssue?.retryable != true {
+            let grants = files.fileGrants()
+            fileRegistry.reconcile(account: account, personal: true, readable: grants.read, writable: grants.write)
+        }
+        if loadState == .ready {
+            let volumes = Set(next.filter(\.isCloud).map { FileIdentity.volume($0.id, registration: nil, folder: nil) })
+            fileRegistry.reconcile(account: account, personal: false, readable: volumes, writable: volumes)
+        }
+    }
+
+    private func fileIdentity(_ cid: String, path: [String]) throws -> FileIdentity {
+        guard signedIn, !signingOut, let account = backend.files?.fileAccount, let computer = directory.computer(cid),
+              !path.isEmpty, !computer.isPersonalHost || (computer.registration != nil && path.count > 1)
+        else { throw ServiceUnavailable() }
+        return FileIdentity(account: account, computer: cid, registration: computer.registration, path: path)
+    }
+
+    func previewSession(_ cid: String, path: [String]) async throws -> FileSession {
+        guard let files = backend.files else { throw ServiceUnavailable() }
+        let key = try fileIdentity(cid, path: path)
+        let session = fileRegistry.session(key)
+        try await session.load {
+            let preview = try await files.preview(computerId: cid, path: path)
+            guard try fileIdentity(cid, path: path) == key else { throw ServiceUnavailable() }
+            return preview
+        }
+        return session
+    }
+
+    func fileWriter(_ cid: String, path: [String], for session: FileSession) async throws -> FileWriter {
+        guard let files = backend.files, try fileIdentity(cid, path: path) == session.id else { throw ServiceUnavailable() }
+        let writer = try await files.edit(computerId: cid, path: path)
+        guard try fileIdentity(cid, path: path) == session.id else { throw ServiceUnavailable() }
+        return FileWriter(base: writer.base) { [weak self, weak session] base, next in
+            guard let self, let session, !session.revoked, try self.fileIdentity(cid, path: path) == session.id
+            else { throw ServiceUnavailable() }
+            return try await writer.submit(base, next)
+        }
+    }
+
     func versions(_ cid: String, more: Bool) async throws -> VersionList {
         guard let files = backend.files else { throw ServiceUnavailable() }
         return try await files.versions(computerId: cid, more: more)
