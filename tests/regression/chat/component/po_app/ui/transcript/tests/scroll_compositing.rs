@@ -24,7 +24,7 @@ impl Render for ShellTranscriptHarness {
             .footer(Some(
                 div()
                     .h(px(self.dock_height))
-                    .block_mouse_except_scroll()
+                    .debug_selector(|| "test-composer".into())
                     .child(format!("Draft tick {}", self.dock_counter))
                     .into_any_element(),
             ))
@@ -124,7 +124,7 @@ fn overlay_and_shell_redraws_do_not_rerender_cached_transcript_list(cx: &mut Tes
 }
 
 #[gpui::test]
-fn floating_composer_keeps_the_tail_clear_and_scrolls_to_the_pane_edge(cx: &mut TestAppContext) {
+fn transcript_stops_at_the_composer_edge_as_the_draft_grows(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let mut slot = None;
     let (_, cx) = cx.add_window_view(|window, cx| {
@@ -152,30 +152,32 @@ fn floating_composer_keeps_the_tail_clear_and_scrolls_to_the_pane_edge(cx: &mut 
         draw(cx);
         let panel = cx.debug_bounds("agent-chat-panel").unwrap();
         let dock = cx.debug_bounds("agent-dock").unwrap();
+        let editor = cx.debug_bounds("test-composer").unwrap();
         let last = list.bounds_for_item(list.item_count() - 1).unwrap();
-        assert_eq!(list.viewport_bounds().bottom(), panel.bottom());
+        assert_eq!(list.viewport_bounds().bottom(), editor.top());
         assert_eq!(dock.bottom(), panel.bottom());
         assert!(list.is_following_tail());
-        assert!((last.bottom() - panel.bottom()).abs() < px(1.));
-        if height == 180. {
-            assert!((last_top - last.top() - px(90.)).abs() < px(1.));
-        } else if last_top != px(0.) {
-            assert!((last.top() - last_top - px(90.)).abs() < px(1.));
-        }
+        assert!((last.bottom() - editor.top()).abs() < px(1.));
         last_top = last.top();
     }
-    let dock = cx.debug_bounds("agent-dock").unwrap();
-    cx.simulate_event(ScrollWheelEvent {
-        position: dock.center(),
+
+    let editor = cx.debug_bounds("test-composer").unwrap();
+    let scroll_at = |position| ScrollWheelEvent {
+        position,
         delta: ScrollDelta::Pixels(point(px(0.), px(220.))),
         touch_phase: TouchPhase::Moved,
         ..Default::default()
-    });
+    };
+    cx.simulate_event(scroll_at(editor.center()));
+    draw(cx);
+    assert!(list.is_following_tail());
+    cx.simulate_event(scroll_at(point(editor.center().x, editor.top() - px(2.))));
     draw(cx);
     let jump = cx
         .debug_bounds("agent-jump-latest")
-        .expect("scroll through dock");
-    assert!(jump.bottom() < dock.top());
+        .expect("scroll inside transcript");
+    assert!(jump.bottom() < editor.top());
+    assert_eq!(list.viewport_bounds().bottom(), editor.top());
     assert!(!list.is_following_tail());
     cx.simulate_click(jump.center(), Modifiers::none());
     draw(cx);
@@ -185,8 +187,7 @@ fn floating_composer_keeps_the_tail_clear_and_scrolls_to_the_pane_edge(cx: &mut 
         last_top
     );
 
-    // A blocking prompt gets its own space. Dismissing it restores the
-    // overlay without retaining stale tail padding or losing follow mode.
+    // A blocking prompt moves the lower clip edge up with it.
     for banner in [true, false] {
         harness.update(cx, |h, cx| {
             h.banner = banner;
@@ -195,7 +196,7 @@ fn floating_composer_keeps_the_tail_clear_and_scrolls_to_the_pane_edge(cx: &mut 
         draw(cx);
         draw(cx);
         let dock = cx.debug_bounds("agent-dock").unwrap();
-        let edge = if banner { dock.top() } else { dock.bottom() };
+        let edge = dock.top();
         assert_eq!(list.viewport_bounds().bottom(), edge);
         assert!(list.is_following_tail());
         let last = list.bounds_for_item(list.item_count() - 1).unwrap();

@@ -477,7 +477,7 @@ fn conversation() -> Vec<Value> {
     let answer = if std::env::var("PUPPYONE_CAPTURE_SCENARIO")
         .is_ok_and(|steps| steps.split(';').any(|step| step == "chat-fixture:long"))
     {
-        // A long answer to exercise scrolling behind the composer on both themes.
+        // A long answer to check the transcript clip at the composer on both themes.
         format!("{answer}\n\n## Editing a document\n\n{}", [
             "Opening a file creates a document session. The editor and live preview both subscribe to it, so a change in either view appears in the other on the next frame.",
             "### Selection and undo",
