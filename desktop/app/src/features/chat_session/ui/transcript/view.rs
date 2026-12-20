@@ -659,9 +659,8 @@ impl Render for TranscriptView {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(super::super::elements::dots(
+                        .child(crate::ui::loading::LoadingMark::pane(
                             "agent-startup-loading",
-                            a.loader,
                         )),
                 );
             }

@@ -163,6 +163,12 @@ impl AgentBench {
         match self.project().and_then(|p| p.content.get(&tab)) {
             Some(content @ Content::Item { item, .. }) => {
                 let snapshot = item.snapshot(cx);
+                // A saved chat is already a real pane (keep split / close),
+                // but it has no display identity until the Host answers.
+                let pending_identity = item.kind() == ItemKind::Chat
+                    && matches!(snapshot.status, ItemStatus::Starting | ItemStatus::Error)
+                    && !snapshot.own_title
+                    && snapshot.icon_key.is_none();
                 let icon = snapshot.icon_key.or_else(|| match item.retained(cx) {
                     retained @ RetainedItem::Terminal { .. } => Some(
                         retained
@@ -174,7 +180,13 @@ impl AgentBench {
                 (
                     icon,
                     self.chat_title(tab, content, cx)
-                        .unwrap_or(snapshot.title)
+                        .unwrap_or_else(|| {
+                            if pending_identity {
+                                String::new()
+                            } else {
+                                snapshot.title
+                            }
+                        })
                         .into(),
                 )
             }
@@ -310,6 +322,8 @@ impl AgentBench {
             let mut native_header = None;
             if started {
                 let (icon, title) = self.pane_identity(tab, cx);
+                let show_mark =
+                    icon.is_some() || content.and_then(Content::kind) != Some(ItemKind::Chat);
                 let header_color = if let Some(ink) = ink {
                     ink
                 } else if active || panes <= 1 {
@@ -327,8 +341,11 @@ impl AgentBench {
                 let drag_title = title.clone();
                 let mark_key = icon.clone();
                 let grip = move |header_color| {
-                    let mark =
-                        agent_mark(mark_key.as_deref(), header_color, &t, metrics.header_mark);
+                    // Reserve the grip while waiting so the title stays put
+                    // and a pane can still be dragged by its hover handle.
+                    let mark = show_mark.then(|| {
+                        agent_mark(mark_key.as_deref(), header_color, &t, metrics.header_mark)
+                    });
                     let drag = PaneDrag {
                         tab,
                         title: drag_title,
@@ -355,7 +372,7 @@ impl AgentBench {
                         .child(
                             div()
                                 .group_hover(grip_hover.clone(), |s| s.invisible())
-                                .child(mark),
+                                .children(mark),
                         )
                         .child(
                             div()

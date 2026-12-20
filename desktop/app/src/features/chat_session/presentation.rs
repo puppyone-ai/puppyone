@@ -198,6 +198,9 @@ pub(crate) fn chat_view(
     if matches!(snapshot.binding_mode, SessionBindingMode::Restoring { .. }) {
         view.submission_pending = true;
         view.configuration_disabled = true;
+        // A failed restore stays bound to this saved chat. A retry notice
+        // must not share the canvas with the welcome prompt for a new chat.
+        view.show_ready_empty_state = false;
     }
     // The controller has already reconciled the machine and its display.
     // Provider inspection affects configuration, not the lifetime of this turn.
@@ -247,7 +250,13 @@ fn status_decides(
     // A single runtime can still offer multiple models and reasoning levels.
     view.configuration_disabled =
         view.composer_disabled || view.read_only || view.session_controls.is_empty();
-    view.show_ready_empty_state = !snapshot.loading && empty_runs && !snapshot.submitting;
+    view.show_ready_empty_state = empty_runs
+        && !snapshot.loading
+        && !snapshot.submitting
+        && !running
+        && !view.show_status
+        && !snapshot.waiting_approval()
+        && !snapshot.waiting_question();
     view.composer_placeholder = if running
         && snapshot.capabilities.machine_kind
             == crate::agent::contract::session_port::MachineKind::RemoteHost

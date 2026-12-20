@@ -26,8 +26,8 @@ pub fn present_agent_chat_workbench_item(
         ItemStatus::Running
     } else {
         match presentation.status_code.as_str() {
-            "checking" => ItemStatus::Starting,
-            "needs-repair" => ItemStatus::Error,
+            "checking" | "starting" => ItemStatus::Starting,
+            "needs-repair" | "error" => ItemStatus::Error,
             _ => ItemStatus::Idle,
         }
     };
@@ -194,7 +194,7 @@ impl AgentBenchItem for UnifiedChatItem {
                     title,
                     detail: None,
                     icon_key: None,
-                    status: ItemStatus::Idle,
+                    status: ItemStatus::Starting,
                     running: false,
                     waiting: false,
                     own_title: false,

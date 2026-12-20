@@ -28,7 +28,7 @@ use crate::{
             ComputerIdentity, FileTileIcon, Icon, MenuItem, MenuVariant, PopoverMenu, ProductIcon,
             TilePose, overflow_tooltip, spin_period_secs,
         },
-        loading::{LoaderSize, LoadingMark, Tone},
+        loading::LoadingMark,
         resource_drag::ResourceDrag,
     },
 };
@@ -1319,13 +1319,7 @@ impl FilesBrowser {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(
-                    LoadingMark::new("ade-files-switching-loading")
-                        .area()
-                        .size(LoaderSize::Md)
-                        .tone(Tone::Neutral)
-                        .label(status),
-                )
+                .child(LoadingMark::pane("ade-files-switching-loading").label(status))
                 .into_any_element(),
         )
     }
@@ -1371,15 +1365,7 @@ impl FilesBrowser {
                     .size_full()
                     .items_center()
                     .justify_center()
-                    .gap(px(visuals::spacing().normal))
-                    .child(LoadingMark::new("ade-files-loading").beside(tr("ade.files.loading")))
-                    .child(
-                        div()
-                            .text_size(px(ty.left.meta))
-                            .line_height(px(ty.right.caption_line_height))
-                            .text_color(t.muted)
-                            .child(tr("ade.files.loading")),
-                    )
+                    .child(LoadingMark::pane("ade-files-loading").label(tr("ade.files.loading")))
                     .into_any_element(),
             );
         }
