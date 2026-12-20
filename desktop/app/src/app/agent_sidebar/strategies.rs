@@ -139,18 +139,7 @@ impl AgentSidebar {
         desc: &MachineDescriptor,
         cx: &App,
     ) {
-        if let Some(message) = s.directory_issue(&desc.machine) {
-            if desc.machine.is_remote()
-                && matches!(
-                    s.remote_access(cx),
-                    Some(
-                        crate::app::sessions::RemoteAccess::Failed
-                            | crate::app::sessions::RemoteAccess::Reconnecting
-                    )
-                )
-            {
-                return;
-            }
+        if let Some(message) = s.visible_directory_issue(&desc.machine, cx) {
             builder.push_row(
                 format!("directory-issue:{}", desc.key),
                 64.,

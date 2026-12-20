@@ -86,7 +86,6 @@ pub(super) struct AdeShellHandles<'a> {
     pub chrome: &'a Entity<chrome::WindowChrome>,
     pub panes: &'a Entity<panes::PaneLayout>,
     pub project: &'a Entity<project::ProjectLifecycle>,
-    pub chat_notice: Option<super::sessions::ChatNotice>,
     pub sessions: &'a Entity<super::sessions::Sessions>,
     pub agent_sidebar: &'a Entity<AgentSidebar>,
     pub agent_bench: &'a Entity<AgentBench>,
@@ -429,7 +428,8 @@ fn render_agent_body(
         .then(|| chrome::seam::PaneChrome::new(handles.chrome, handles.panes, frame.panes, 0.));
     // Resolve the native slot once, before either layout places it. Hidden
     // editors retain their entity and draft, but have no input or paint path.
-    let notice = handles.chat_notice.as_ref().map(|message| {
+    let chat_notice = handles.sessions.read(cx).chat_notice(cx);
+    let notice = chat_notice.as_ref().map(|message| {
         use super::sessions::ChatNotice;
         use crate::ui::appearance::ActiveAppearance;
         let t = cx.palette();
@@ -622,7 +622,7 @@ fn render_agent_body(
         return (
             root.into_any_element(),
             !overview_main
-                && handles.chat_notice.is_none()
+                && chat_notice.is_none()
                 && handles.agent_bench.read(cx).has_top_header(),
         );
     }

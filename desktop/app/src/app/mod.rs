@@ -751,7 +751,6 @@ impl Render for Shell {
                     project: &self.session.project,
                     agent_sidebar: &self.agent.sidebar,
                     sessions: &self.agent.sessions,
-                    chat_notice: self.agent.sessions.read(cx).chat_notice(cx),
                     agent_bench: &self.agent.bench,
                     explorer_session: &self.explorer.session,
                     editor: &self.editor,

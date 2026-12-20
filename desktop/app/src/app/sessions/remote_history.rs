@@ -72,6 +72,28 @@ impl Sessions {
         }
     }
 
+    pub(in crate::app) fn visible_directory_issue(
+        &self,
+        machine: &Machine,
+        cx: &App,
+    ) -> Option<&str> {
+        let message = self.directory_issue(machine)?;
+        // A failed rename remains actionable even during a connection outage.
+        if machine.is_remote()
+            && self
+                .rename_issue
+                .as_ref()
+                .is_none_or(|(target, _)| target != machine)
+            && matches!(
+                self.remote_access(cx),
+                Some(RemoteAccess::Failed | RemoteAccess::Reconnecting)
+            )
+        {
+            return None;
+        }
+        Some(message)
+    }
+
     pub(in crate::app) fn directory_issue(&self, machine: &Machine) -> Option<&str> {
         if let Some((target, message)) = &self.rename_issue
             && target == machine
