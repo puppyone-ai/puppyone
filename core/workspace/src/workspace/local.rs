@@ -42,8 +42,49 @@ fn write_lock(path: PathBuf) -> Arc<Mutex<()>> {
 /// A dropped item as an uploading provider reads it.
 pub(crate) enum ImportSource {
     File(Vec<u8>),
-    Large(cap_std::fs::File, Metadata),
+    Large(ImportFile),
     Folder(Vec<PathBuf>),
+}
+
+/// Only the local adapter can open or inspect the dropped file. A retry starts
+/// at byte zero and verifies the original snapshot before releasing the last chunk.
+pub(crate) struct ImportFile {
+    file: cap_std::fs::File,
+    opened: Metadata,
+}
+
+impl ImportFile {
+    pub(crate) fn size(&self) -> u64 {
+        self.opened.len()
+    }
+
+    pub(crate) fn stream(
+        &mut self,
+        buffer: &mut [u8],
+        mut consume: impl FnMut(u64, &[u8]) -> Result<()>,
+    ) -> Result<()> {
+        assert!(!buffer.is_empty());
+        self.file.rewind().map_err(io)?;
+        let total = self.size();
+        let mut offset = 0;
+        while offset < total {
+            let count = (total - offset).min(buffer.len() as u64) as usize;
+            let chunk = &mut buffer[..count];
+            self.file.read_exact(chunk).map_err(io)?;
+            let next = offset + count as u64;
+            if next == total {
+                let after = self.file.metadata().map_err(io)?;
+                if after.len() != total || after.modified().ok() != self.opened.modified().ok() {
+                    return Err(
+                        crate::localization::t("native.workspace.changedWhileReading").into(),
+                    );
+                }
+            }
+            consume(offset, chunk)?;
+            offset = next;
+        }
+        Ok(())
+    }
 }
 
 pub struct Workspace {
@@ -920,7 +961,7 @@ impl Workspace {
             if opened.len() != meta.len() {
                 return Err(crate::localization::t("native.workspace.changedWhileReading").into());
             }
-            return Ok(ImportSource::Large(file, opened));
+            return Ok(ImportSource::Large(ImportFile { file, opened }));
         }
         let (bytes, _) = Self::read_bounded(&dir, Path::new(name), max as u64)?;
         Ok(ImportSource::File(bytes))

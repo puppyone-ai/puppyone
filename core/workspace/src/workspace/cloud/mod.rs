@@ -356,7 +356,7 @@ impl Cloud {
             let made = match &mut content {
                 ImportSource::Folder(_) => self.shared.change("mkdir", &path, None),
                 ImportSource::File(bytes) => self.write_new(&path, bytes).map(|_| ()),
-                ImportSource::Large(file, opened) => self.shared.upload_new(&path, file, opened),
+                ImportSource::Large(file) => self.shared.upload_new(&path, file),
             };
             match made {
                 Ok(()) => {
