@@ -248,6 +248,30 @@ impl Shared {
             },
         )
     }
+    pub fn upload_new(
+        &self,
+        path: &RelativePath,
+        file: &mut cap_std::fs::File,
+        opened: &cap_std::fs::Metadata,
+    ) -> Result<()> {
+        let _serial = self.mutations.acquire(&[path], || self.check())?;
+        self.check()?;
+        if !self.descriptor.capabilities.write {
+            return Err(Error::new(
+                ErrorKind::PermissionDenied,
+                "Read-only cloud computer",
+            ));
+        }
+        let name = model::path(path, false)?;
+        self.invalidate_paths(std::slice::from_ref(path), true);
+        let result = send_chunks(file, opened, |mut body| {
+            body["path"] = json!(name);
+            self.request(self.endpoint("/file", Some(path), Method::PUT, Some(body))?)
+        });
+        self.invalidate_paths(std::slice::from_ref(path), true);
+        result
+    }
+
     pub fn raw_write(
         &self,
         path: &RelativePath,
@@ -315,6 +339,52 @@ impl Shared {
         Ok(())
     }
 }
+/// Each receipt acknowledges a prefix. Only the final receipt proves the
+/// complete file was created, using the same SHA-256 revision as small saves.
+fn send_chunks(
+    file: &mut cap_std::fs::File,
+    opened: &cap_std::fs::Metadata,
+    mut send: impl FnMut(Value) -> Result<Value>,
+) -> Result<()> {
+    use crate::workspace::local::io;
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use sha2::{Digest, Sha256};
+    use std::io::{Read, Seek};
+    let upload = uuid::Uuid::new_v4().to_string();
+    let total = opened.len();
+    let mut digest = Sha256::new();
+    let mut buffer = vec![0_u8; 4 * 1024 * 1024];
+    let mut offset = 0;
+    file.rewind().map_err(io)?;
+    while offset < total {
+        let count = (total - offset).min(buffer.len() as u64) as usize;
+        let chunk = &mut buffer[..count];
+        file.read_exact(chunk).map_err(io)?;
+        let next = offset + count as u64;
+        if next == total {
+            let after = file.metadata().map_err(io)?;
+            if after.len() != total || after.modified().ok() != opened.modified().ok() {
+                return Err(crate::localization::t("native.workspace.changedWhileReading").into());
+            }
+        }
+        digest.update(&*chunk);
+        let receipt = send(json!({
+            "upload_id": upload, "offset": offset, "total_bytes": total,
+            "content_base64": STANDARD.encode(chunk)
+        }))?;
+        if receipt["size"].as_u64() != Some(next)
+            || (next == total && receipt["revision"] != format!("{:x}", digest.clone().finalize()))
+        {
+            return Err(Error::new(
+                ErrorKind::OutcomeUnknown,
+                "Cloud upload receipt could not be verified",
+            ));
+        }
+        offset = next;
+    }
+    Ok(())
+}
+
 fn affected_path(key: &str, paths: &[RelativePath], listing: bool) -> bool {
     let key = std::path::Path::new(key);
     paths

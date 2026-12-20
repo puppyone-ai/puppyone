@@ -1819,7 +1819,7 @@ fn an_import_over_the_cloud_limit_or_unreadable_is_skipped_and_the_rest_come_in(
     let outside = tempfile::tempdir().unwrap();
     let big = outside.path().join("big.bin");
     let file = std::fs::File::create(&big).unwrap();
-    file.set_len(8 * 1024 * 1024 + 1).unwrap();
+    file.set_len(1_000_000_001).unwrap();
     let ok = outside.path().join("ok.md");
     std::fs::write(&ok, "ok").unwrap();
     let missing = outside.path().join("missing.md");
@@ -1830,7 +1830,7 @@ fn an_import_over_the_cloud_limit_or_unreadable_is_skipped_and_the_rest_come_in(
     ws.import_external(&ok, p("")).unwrap();
     assert_eq!(f.state.count("PUT", "/file"), puts + 1);
     assert!(!f.state.files.lock().unwrap().contains_key("big.bin"));
-    // Exactly the limit is accepted.
+    // Exactly the inline editor limit is accepted in one request.
     let edge = outside.path().join("edge.bin");
     std::fs::write(&edge, vec![b'x'; 8 * 1024 * 1024]).unwrap();
     ws.import_external(&edge, p("")).unwrap();
@@ -1845,7 +1845,7 @@ fn a_dropped_folder_copies_what_it_can_and_reports_the_failure() {
     std::fs::create_dir(&dir).unwrap();
     std::fs::write(dir.join("a.md"), "a").unwrap();
     let big = std::fs::File::create(dir.join("big.bin")).unwrap();
-    big.set_len(8 * 1024 * 1024 + 1).unwrap();
+    big.set_len(1_000_000_001).unwrap();
     assert!(ws.import_external(&dir, p("")).is_err());
     let files = f.state.files.lock().unwrap();
     assert!(files.contains_key("docs"));

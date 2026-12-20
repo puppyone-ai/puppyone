@@ -42,6 +42,7 @@ fn write_lock(path: PathBuf) -> Arc<Mutex<()>> {
 /// A dropped item as an uploading provider reads it.
 pub(crate) enum ImportSource {
     File(Vec<u8>),
+    Large(cap_std::fs::File, Metadata),
     Folder(Vec<PathBuf>),
 }
 
@@ -181,7 +182,7 @@ fn dir_is_empty(parent: &Dir, name: &std::ffi::OsStr) -> Option<bool> {
     Some(true)
 }
 
-fn io(error: std::io::Error) -> Error {
+pub(super) fn io(error: std::io::Error) -> Error {
     use std::io::ErrorKind as Io;
     let kind = match error.kind() {
         Io::NotFound => ErrorKind::NotFound,
@@ -889,8 +890,8 @@ impl Workspace {
         Err(crate::localization::t("native.workspace.nameExhausted").into())
     }
 
-    /// What a dropped item is for a provider that uploads it: a file's bytes
-    /// (never over `max`) or a folder's entries. Symlinks are refused.
+    /// A folder, a small file or an open handle for a bounded upload.
+    /// Keep the editor buffer limit separate from the file transfer ceiling.
     pub(crate) fn read_import_source(source: &Path, max: usize) -> Result<ImportSource> {
         let meta = std::fs::symlink_metadata(source).map_err(io)?;
         if meta.is_symlink() {
@@ -906,14 +907,21 @@ impl Workspace {
         if !meta.is_file() {
             return Err(crate::localization::t("native.workspace.regularOnly").into());
         }
-        if meta.len() > max as u64 {
-            return Err(crate::localization::t("native.workspace.cloudFileTooLarge").into());
-        }
         let (parent, name) = (source.parent(), source.file_name());
         let (Some(parent), Some(name)) = (parent, name) else {
             return Err(crate::localization::t("native.workspace.chooseItem").into());
         };
         let dir = Dir::open_ambient_dir(parent, cap_std::ambient_authority()).map_err(io)?;
+        if meta.len() > max as u64 {
+            let (file, opened) = Self::open_regular(&dir, Path::new(name))?;
+            if opened.len() > 1_000_000_000 {
+                return Err(crate::localization::t("native.workspace.cloudFileTooLarge").into());
+            }
+            if opened.len() != meta.len() {
+                return Err(crate::localization::t("native.workspace.changedWhileReading").into());
+            }
+            return Ok(ImportSource::Large(file, opened));
+        }
         let (bytes, _) = Self::read_bounded(&dir, Path::new(name), max as u64)?;
         Ok(ImportSource::File(bytes))
     }
