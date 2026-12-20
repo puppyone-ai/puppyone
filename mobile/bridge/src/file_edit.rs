@@ -326,4 +326,8 @@ impl Mobile {
 
 #[cfg(test)]
 #[path = "../../../tests/regression/workspace/unit/po_mobile/file_edit.rs"]
-mod tests;
+mod unit_tests;
+
+#[cfg(test)]
+#[path = "../../../tests/regression/workspace/integration/po_mobile/file_edit.rs"]
+mod integration_tests;
