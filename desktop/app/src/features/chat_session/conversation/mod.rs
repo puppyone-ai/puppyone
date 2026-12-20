@@ -336,7 +336,7 @@ impl UnifiedChatConversation {
         self.last_presentation.as_ref()
     }
 
-    pub fn retained_info(&self) -> (Option<String>, ProviderId, Option<String>, String) {
+    pub fn retained_info(&self) -> (Option<String>, ProviderId, Option<String>) {
         let presentation = self.presentation().cloned();
         let snap = self.controller().snapshot();
         // Preserve even an uninstalled Agent. A status-only tab awaiting
@@ -351,7 +351,6 @@ impl UnifiedChatConversation {
             runtime,
             snap.session_id
                 .or_else(|| presentation.as_ref().and_then(|p| p.session_id.clone())),
-            presentation.map(|p| p.title).unwrap_or_default(),
         )
     }
 

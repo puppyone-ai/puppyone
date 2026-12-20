@@ -208,11 +208,10 @@ impl Sessions {
             let root = PathBuf::from(root);
             let mut session = Session::draft((root != home).then_some(root));
             session.updated_at_ms = crate::clock::date_parse(&updated);
-            session.title = title.clone();
+            session.title = title;
             session.saved = Some(RetainedItem::Chat {
                 runtime: Default::default(),
                 thread: Some(thread),
-                title,
                 runtime_id: Some(provider),
             });
             self.library

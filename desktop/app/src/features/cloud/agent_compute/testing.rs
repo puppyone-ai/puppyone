@@ -255,12 +255,25 @@ impl HostAgentExecutor for CloudHost {
         _folder_id: &str,
         _folder_root: Option<&std::path::Path>,
         session_id: &str,
-    ) -> Result<Option<Vec<DurableRun>>, SessionPortError> {
+    ) -> Result<Option<(Option<SessionSummary>, Vec<DurableRun>)>, SessionPortError> {
         self.opened_sessions
             .lock()
             .unwrap()
             .push(session_id.to_owned());
-        Ok(self.runs.lock().unwrap().get(session_id).cloned())
+        let header = self
+            .sessions
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|s| s.id == session_id)
+            .cloned();
+        Ok(self
+            .runs
+            .lock()
+            .unwrap()
+            .get(session_id)
+            .cloned()
+            .map(|runs| (header, runs)))
     }
 }
 

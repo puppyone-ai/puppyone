@@ -368,6 +368,14 @@ impl AgentService {
     ) -> AgentResult<Value> {
         self.commands.fork_session(sender, request, root).await
     }
+    pub async fn rename_session(
+        &self,
+        sender: &Sender,
+        request: &Value,
+        root: &str,
+    ) -> AgentResult<Value> {
+        self.commands.rename_session(sender, request, root).await
+    }
     pub async fn archive_session(
         &self,
         sender: &Sender,

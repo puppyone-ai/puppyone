@@ -202,20 +202,21 @@ impl HostAgentSessionService {
                     .entry(session.id.clone())
                     .and_modify(|existing| {
                         existing.history_only = session.history_only;
-                        // A newer receipt can supply the title/time, not the identity.
+                        // Receipts track activity. Only the recorded session
+                        // supplies the name, even when the receipt is newer.
+                        if session
+                            .title
+                            .as_deref()
+                            .is_some_and(|t| !t.trim().is_empty())
+                        {
+                            existing.title = session.title.clone();
+                        }
                         if session.provider_id.is_some() {
                             existing.provider_id = session.provider_id.clone();
                         }
                         if session.updated_at >= existing.updated_at {
-                            if session.title.as_deref().is_some_and(|t| !t.is_empty()) {
-                                existing.title = session.title.clone();
-                            }
                             existing.archived = session.archived;
                             existing.updated_at = session.updated_at.clone();
-                        } else if existing.title.as_deref().is_none_or(|t| t.is_empty())
-                            && session.title.is_some()
-                        {
-                            existing.title = session.title.clone();
                         }
                     })
                     .or_insert(session);

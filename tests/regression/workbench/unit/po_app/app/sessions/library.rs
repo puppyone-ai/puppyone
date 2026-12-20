@@ -8,7 +8,6 @@ fn session(title: &str) -> Session {
     c.saved = Some(RetainedItem::Chat {
         runtime: Runtime::from_static("codex").to_provider_id(),
         thread: Some(format!("thread-{title}")),
-        title: title.into(),
         runtime_id: Some("codex".into()),
     });
     c
@@ -237,7 +236,7 @@ fn new_cards_come_first_in_their_place() {
 }
 
 #[test]
-fn card_tracks_auto_summarized_session_title_until_manually_renamed() {
+fn chat_title_has_no_single_card_override() {
     let mut l = Library::default();
     let c = card("?");
     let card_id = c.id.clone();
@@ -251,12 +250,16 @@ fn card_tracks_auto_summarized_session_title_until_manually_renamed() {
         Some("排查 OAuth 刷新死锁")
     );
 
-    // Once the user renames the card manually, subsequent session title changes
-    // never override the manual card name.
-    assert!(l.rename_card(&card_id, "登录死锁专项"));
-    assert_eq!(l.card(&card_id).unwrap().title(), Some("登录死锁专项"));
-    l.card_mut(&card_id).unwrap().sessions[0].title = "Another auto title".into();
-    assert_eq!(l.card(&card_id).unwrap().title(), Some("登录死锁专项"));
+    assert!(!l.rename_card(&card_id, "Separate label"));
+    let chat = l.card(&card_id).unwrap().sessions[0].clone();
+    assert!(l.accept_chat_title(&chat, "登录死锁专项".into()));
+    let row = l.card(&card_id).unwrap();
+    assert_eq!(row.title(), Some("登录死锁专项"));
+    assert!(row.name.is_none());
+    assert_eq!(row.title(), row.sessions[0].chat_title());
+    let mut stale = chat;
+    stale.folder = Some("/another".into());
+    assert!(!l.accept_chat_title(&stale, "Stale".into()));
 }
 
 #[test]
@@ -717,7 +720,6 @@ fn reconcile_cloud_computer_chats_keeps_the_cli_survives_persistence_and_respect
         Some(RetainedItem::Chat {
             runtime: Runtime::from_static("codex").to_provider_id(),
             thread: Some("host-session-abc".into()),
-            title: "你能操纵电脑吗?".into(),
             runtime_id: Some("codex".into()),
         })
     );
@@ -759,7 +761,6 @@ fn reconcile_cloud_computer_chats_keeps_the_cli_survives_persistence_and_respect
         Some(RetainedItem::Chat {
             runtime: Runtime::from_static("codex").to_provider_id(),
             thread: Some("host-session-abc".into()),
-            title: "你能操纵电脑吗?".into(),
             runtime_id: Some("codex".into()),
         })
     );
@@ -789,7 +790,6 @@ fn deduplicate_threads_and_ownership_guard_enforce_one_card_per_local_thread() {
     s1.saved = Some(RetainedItem::Chat {
         runtime: Runtime::from_static("claude").to_provider_id(),
         thread: Some("48738ca3".into()),
-        title: "再换一个稍微大点的题".into(),
         runtime_id: Some("claude".into()),
     });
     let mut s2 = Session::draft(None);
@@ -797,7 +797,6 @@ fn deduplicate_threads_and_ownership_guard_enforce_one_card_per_local_thread() {
     s2.saved = Some(RetainedItem::Chat {
         runtime: Runtime::from_static("claude").to_provider_id(),
         thread: Some("48738ca3".into()),
-        title: "再换一个稍微大点的题".into(),
         runtime_id: Some("claude".into()),
     });
     let mut s3 = Session::draft(None);
@@ -805,7 +804,6 @@ fn deduplicate_threads_and_ownership_guard_enforce_one_card_per_local_thread() {
     s3.saved = Some(RetainedItem::Chat {
         runtime: Runtime::from_static("codex").to_provider_id(),
         thread: Some("dfe2f495".into()),
-        title: "质因数分解".into(),
         runtime_id: Some("codex".into()),
     });
     let id1 = s1.id.clone();

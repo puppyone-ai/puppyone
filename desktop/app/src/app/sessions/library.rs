@@ -76,6 +76,9 @@ pub struct Session {
     pub owner_name: Option<String>,
     #[serde(default)]
     pub title: String,
+    /// A legacy sidebar rename waiting for its first successful Host write.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) import_name: bool,
     /// Last activity timestamp (Unix epoch milliseconds), populated from Cloud
     /// session metadata, imported history, and live local turns.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -101,6 +104,7 @@ impl Session {
             owner_user_id: None,
             owner_name: None,
             title: String::new(),
+            import_name: false,
             updated_at_ms: None,
             saved: None,
         }
@@ -117,6 +121,7 @@ impl Session {
             owner_user_id: None,
             owner_name: None,
             title: String::new(),
+            import_name: false,
             updated_at_ms: None,
             saved: None,
         }
@@ -133,6 +138,7 @@ impl Session {
             owner_user_id: None,
             owner_name: None,
             title: String::new(),
+            import_name: false,
             updated_at_ms: None,
             saved: None,
         }
@@ -146,36 +152,20 @@ impl Session {
             _ => None,
         }
     }
-    /// The directory owns a bound chat's title. A tab can supply a first
-    /// prompt while the record is unnamed, but cannot rename the record.
     pub(super) fn chat_title(&self) -> Option<&str> {
-        let RetainedItem::Chat {
-            runtime,
-            runtime_id,
-            ..
-        } = self.saved.as_ref()?
-        else {
+        if !matches!(self.saved, Some(RetainedItem::Chat { .. })) {
             return None;
-        };
-        let provider = runtime_id.as_deref().unwrap_or_else(|| runtime.as_str());
-        chat_record_title(&self.title, provider)
+        }
+        crate::agent::contract::display_state::sanitize_session_title(&self.title)
     }
 
-    /// Keep the older retained layout in sync without changing placement,
-    /// activity time, provider identity, or a user-supplied card name.
+    /// Layout cache of the Host record. Never save a second copy on the tab.
     pub(super) fn set_record_title(&mut self, title: &str) -> bool {
-        let mut changed = false;
-        if self.title != title {
-            title.clone_into(&mut self.title);
-            changed = true;
+        if self.title == title || self.import_name {
+            return false;
         }
-        if let Some(RetainedItem::Chat { title: saved, .. }) = &mut self.saved
-            && saved != title
-        {
-            title.clone_into(saved);
-            changed = true;
-        }
-        changed
+        title.clone_into(&mut self.title);
+        true
     }
 
     fn status_only(&self) -> bool {
@@ -222,8 +212,8 @@ pub struct Card {
     pub machine: Machine,
     #[serde(default)]
     pub space: Option<String>,
-    /// The name the user gave it; otherwise it goes by its first session's.
-    #[serde(default)]
+    /// Only split workspaces and non-chat cards have layout names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// In reading order (left to right, top to bottom) as `layout` places
     /// them. Changed only through the card, which keeps both in step. Saved
@@ -315,6 +305,9 @@ impl Card {
     pub fn take(&mut self, id: &str) -> Option<Session> {
         let at = self.sessions.iter().position(|c| c.id == id)?;
         let session = self.sessions.remove(at);
+        if self.single_chat().is_some() {
+            self.name = None;
+        }
         self.layout = self.layout.take().and_then(|l| l.without(id));
         self.mend();
         Some(session)
@@ -331,8 +324,18 @@ impl Card {
             self.take(&id);
         }
     }
+    pub(super) fn single_chat(&self) -> Option<&Session> {
+        match self.sessions.as_slice() {
+            [s] if matches!(s.saved, Some(RetainedItem::Chat { .. })) => Some(s),
+            _ => None,
+        }
+    }
+
     /// Its name, or its first named session's; `None` for new conversations only.
     pub fn title(&self) -> Option<&str> {
+        if let Some(chat) = self.single_chat() {
+            return chat.chat_title();
+        }
         self.name.as_deref().or_else(|| {
             self.sessions
                 .iter()
@@ -811,12 +814,11 @@ impl Library {
             session.shared = is_shared;
             session.owner_user_id = remote.owner_user_id.clone();
             session.owner_name = remote.owner_name.clone();
-            session.title = title.clone();
+            session.title = title;
             session.updated_at_ms = remote_updated;
             session.saved = Some(RetainedItem::Chat {
                 runtime: Runtime::PUPPYONE.to_provider_id(),
                 thread: Some(remote.id.clone()),
-                title,
                 runtime_id: Some("cloud-pi".into()),
             });
             self.cards.push(Card::of(machine.clone(), None, session));
@@ -886,7 +888,8 @@ impl Library {
             let updated = (!item.updated_at.is_empty())
                 .then(|| crate::clock::date_parse(&item.updated_at))
                 .flatten();
-            if (session.title.is_empty() || updated >= session.updated_at_ms)
+            if !session.import_name
+                && (session.title.is_empty() || updated >= session.updated_at_ms)
                 && let Some(title) = item
                     .title
                     .as_deref()
@@ -902,7 +905,6 @@ impl Library {
             session.saved = Some(RetainedItem::Chat {
                 runtime: provider.map(Into::into).unwrap_or_default(),
                 thread: Some(item.id.clone()),
-                title: session.title.clone(),
                 runtime_id: provider.map(str::to_owned),
             });
             if let Some(session) = new_session {
@@ -979,12 +981,11 @@ impl Library {
 
             let title = remote_title.unwrap_or_default();
             let mut session = Session::remote_draft(dev_lower.clone(), remote.folder_id.clone());
-            session.title = title.clone();
+            session.title = title;
             session.updated_at_ms = updated_ms;
             session.saved = Some(RetainedItem::Chat {
                 runtime: Default::default(),
                 thread: Some(remote.session_id.clone()),
-                title,
                 runtime_id: Some(STATUS_ONLY_RUNTIME.into()),
             });
             self.cards.push(Card::of(machine.clone(), None, session));
@@ -1056,7 +1057,6 @@ impl Library {
                 // will identify the Agent when the card is opened.
                 runtime: Default::default(),
                 thread: Some(info.session_id.clone()),
-                title: String::new(),
                 runtime_id: None,
             });
             self.cards.push(Card::of(Machine::Local, None, session));
@@ -1088,7 +1088,6 @@ impl Library {
         session.saved = Some(RetainedItem::Chat {
             runtime: Runtime::PUPPYONE.to_provider_id(),
             thread: Some(session_id.to_owned()),
-            title: String::new(),
             runtime_id: Some("cloud-pi".into()),
         });
         let local_id = session.id.clone();
@@ -1182,7 +1181,6 @@ impl Library {
             session.saved = Some(RetainedItem::Chat {
                 runtime,
                 thread: Some(chat.id.clone()),
-                title: title.to_owned(),
                 runtime_id: Some(agent),
             });
             self.cards.push(Card::of(machine.clone(), None, session));
@@ -1294,6 +1292,9 @@ impl Library {
         let Some(card) = self.card_mut(id) else {
             return false;
         };
+        if card.single_chat().is_some() {
+            return false;
+        }
         let name = (!name.is_empty()).then(|| name.to_owned());
         if card.name == name {
             return false;
@@ -1584,6 +1585,7 @@ pub(super) mod legacy {
                     owner_user_id: None,
                     owner_name: None,
                     title: self.title,
+                    import_name: false,
                     updated_at_ms: None,
                     sent_order: None,
                     saved: self.chat,

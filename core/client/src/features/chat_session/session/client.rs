@@ -125,7 +125,7 @@ fn merge(
     }
     merged.owner_user_id = merged.team.owner_user_id.clone();
     merged.owner_name = merged.team.owner_name.clone();
-    merged.title_hint = status.title_hint;
+    merged.record_title = status.record_title;
     if status.binding_mode.is_locked() {
         merged.selected_provider_id = status.binding_mode.runtime_id().map(str::to_owned);
     } else if status.runtime_id.is_some() {

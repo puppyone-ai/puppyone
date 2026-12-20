@@ -140,6 +140,71 @@ impl AgentSessionCommands {
         result
     }
 
+    /// A rename is a metadata write on the recorded chat, even when no
+    /// provider is attached. Acknowledge only after the write succeeds.
+    pub async fn rename_session(
+        &self,
+        sender: &Sender,
+        request: &Value,
+        workspace_root: &str,
+    ) -> AgentResult<Value> {
+        use crate::agent::domain::session_title::TitleSource;
+        require_workspace_root(Some(workspace_root))?;
+        let session_id = normalize_required_id(request.get("sessionId"), "Agent session id")?;
+        let title = request
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim();
+        if title.is_empty()
+            || title.encode_utf16().count() > 200
+            || title.chars().any(char::is_control)
+        {
+            return Err(AgentError::new(
+                "A chat name must be a single line of up to 200 characters.",
+            ));
+        }
+        let active = self.runtime.store().get(&session_id);
+        if let Some(session) = &active {
+            self.runtime
+                .require_owned_session(sender, Some(&Value::from(session_id.as_str())))?;
+            require_matching_workspace(&session.workspace_root(), Some(workspace_root))?;
+            self.runtime.journal().flush_records(session).await;
+        }
+        let gate = active.as_ref().map(|s| s.state().record_flush_gate.clone());
+        let _guard = match &gate {
+            Some(lock) => Some(lock.lock().await),
+            None => None,
+        };
+        let records = self
+            .runtime
+            .chat_records()
+            .ok_or_else(|| AgentError::new("Chat storage unavailable."))?;
+        records
+            .get_session(session_id.clone(), Some(workspace_root.to_owned()))
+            .await?
+            .filter(|row| row.deleted_at.is_none())
+            .ok_or_else(|| AgentError::new("Chat not found in this workspace."))?;
+        records
+            .update_session(
+                session_id.clone(),
+                super::super::ports::ChatSessionPatch {
+                    title: Some(title.to_owned()),
+                    title_source: Some(TitleSource::UserCustom.as_str().to_owned()),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        if let Some(session) = self.runtime.store().get(&session_id) {
+            require_matching_workspace(&session.workspace_root(), Some(workspace_root))?;
+            let mut state = session.state_mut();
+            title.clone_into(&mut state.title);
+            state.title_source = TitleSource::UserCustom;
+            state.title_needs_refinement = false;
+        }
+        Ok(json!({"sessionId":session_id, "title":title}))
+    }
+
     /// `commands.archiveSession(sender, request, workspaceRoot)`.
     pub async fn archive_session(
         &self,

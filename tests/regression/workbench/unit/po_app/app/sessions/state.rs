@@ -52,7 +52,6 @@ fn opening_a_remote_chat_does_not_erase_its_directory_identity() {
         runtime: Default::default(),
         runtime_id: None,
         thread: Some("one".into()),
-        title: "New chat".into(),
     });
     let follow = |library: &mut Library| {
         follow_tab(
@@ -176,7 +175,6 @@ fn chat_tab(thread: &str, title: &str) -> GlobalTab {
         thread: Some(thread.into()),
         runtime: "codex".into(),
         runtime_id: Some("codex".into()),
-        title: title.into(),
     });
     tab
 }
@@ -201,9 +199,13 @@ fn chat_title_survives_live_prompt_refresh_and_saved_layout_roundtrip() {
     for _ in 0..3 {
         let mut incoming = first();
         assert!(!follow_tab(chat, &mut incoming, &home, true));
-        assert_eq!(incoming.title, "真空涨落的概念解析");
+        assert_eq!(chat.chat_title(), Some("真空涨落的概念解析"));
         assert_eq!(chat, &before);
-        assert_eq!(chat.saved.as_ref().unwrap().title(), chat.title);
+        assert!(
+            serde_json::to_value(&chat.saved).unwrap()["Chat"]
+                .get("title")
+                .is_none()
+        );
     }
     let mut other = chat_tab("thread-2", "Another chat");
     assert!(follow_tab(chat, &mut other, &home, true));
@@ -258,6 +260,7 @@ fn chat_title_fills_unnamed_records_and_preserves_binding_updates() {
         &home,
         true,
     );
+    session.set_record_title("First question");
     assert_eq!(session.title, "First question");
     session.set_record_title("Summary");
     let mut verified = chat_tab("one", "First question");

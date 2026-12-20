@@ -36,7 +36,7 @@ use std::collections::BTreeSet;
 /// Repository-relative location of the pinned contract.
 const CONTRACT_FILE: &str = "contracts/host-agent-session-v2.json";
 /// SHA-256 of the pinned contract; the Cloud's copy pins the same digest.
-const PINNED_SHA256: &str = "7dea1be9e748799960b9b83a245c146c32cfd1bc91415c98156d05a65b642808";
+const PINNED_SHA256: &str = "9d6e3bba63bddfe376ba213c96bfc575bca35bcf9b6112aaf6fad1739f81b479";
 const WRITE_ENV: &str = "PUPPYONE_WRITE_AGENT_SESSION_CONTRACT";
 
 const RUN_STATES: [DurableRunState; 9] = [
@@ -555,6 +555,13 @@ fn requests() -> Vec<(&'static str, AgentSessionRequest)> {
             AgentSessionRequest::ForkSession {
                 session_id: SESSION_ID.into(),
                 message_id: Some("msg-3".into()),
+            },
+        ),
+        (
+            "rename_session",
+            AgentSessionRequest::RenameSession {
+                session_id: SESSION_ID.into(),
+                title: "Release notes".into(),
             },
         ),
         (

@@ -36,7 +36,7 @@ pub struct ObservedRun {
 pub struct SessionStatus {
     pub session_id: Option<String>,
     pub observed_run: Option<ObservedRun>,
-    pub title_hint: Option<String>,
+    pub record_title: Option<String>,
     pub runtime_id: Option<String>,
     pub runtime_label: Option<String>,
     pub runtime_icon_key: Option<String>,
