@@ -184,6 +184,11 @@ final class ComputerPageNavigationUITests: XCTestCase {
         for folder in ["one", "two"] {
             XCTAssertTrue(rows["chat-device:pc:\(folder):same-id"].waitForExistence(timeout: 5))
         }
+        // A host may also return chats removed from its sidebar. Keep one list with no mode switch.
+        XCTAssertFalse(rows["personal-chat-list"].exists)
+        XCTAssertFalse(app.segmentedControls["Chat list"].exists)
+        XCTAssertFalse(app.buttons["History"].exists)
+        XCTAssertFalse(rows["chat-device:pc:one:history-only"].exists)
         XCTAssertFalse(rows["chat-device:pc:read-only:same-id"].exists)
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Load chats")).firstMatch.exists)
         XCTAssertFalse(rows["history-retry"].exists)
