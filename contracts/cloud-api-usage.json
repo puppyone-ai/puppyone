@@ -20,7 +20,7 @@
       "sources": [
         "core/workspace/src/cloud/auth/service.rs:946",
         "core/workspace/src/workspace/model_connections/configuration.rs:365",
-        "core/workspace/src/workspace/model_connections/managed.rs:456",
+        "core/workspace/src/workspace/model_connections/managed.rs:467",
         "desktop/app/src/features/model_connections/managed/mod.rs:385"
       ]
     },
@@ -29,7 +29,7 @@
       "path": "/api/v1/ai/catalog",
       "sources": [
         "core/workspace/src/workspace/model_connections/configuration.rs:355",
-        "core/workspace/src/workspace/model_connections/managed.rs:445",
+        "core/workspace/src/workspace/model_connections/managed.rs:456",
         "desktop/app/src/features/model_connections/managed/mod.rs:376"
       ]
     },
@@ -44,7 +44,7 @@
       "method": "POST",
       "path": "/api/v1/ai/checkouts",
       "sources": [
-        "core/workspace/src/workspace/model_connections/managed.rs:538",
+        "core/workspace/src/workspace/model_connections/managed.rs:549",
         "desktop/app/src/features/model_connections/managed/mod.rs:565"
       ]
     },
@@ -73,14 +73,14 @@
       "method": "GET",
       "path": "/api/v1/ai/purchases/{param}",
       "sources": [
-        "core/workspace/src/workspace/model_connections/managed.rs:576"
+        "core/workspace/src/workspace/model_connections/managed.rs:587"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/ai/trial",
       "sources": [
-        "core/workspace/src/workspace/model_connections/managed.rs:472",
+        "core/workspace/src/workspace/model_connections/managed.rs:483",
         "desktop/app/src/features/model_connections/managed/mod.rs:402"
       ]
     },
@@ -88,7 +88,7 @@
       "method": "GET",
       "path": "/api/v1/ai/usage/{param}",
       "sources": [
-        "core/workspace/src/workspace/model_connections/managed.rs:513",
+        "core/workspace/src/workspace/model_connections/managed.rs:524",
         "desktop/app/src/features/model_connections/managed/mod.rs:496"
       ]
     },
