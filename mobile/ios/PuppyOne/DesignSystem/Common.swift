@@ -67,6 +67,7 @@ struct AgentMark: View {
     var body: some View {
         if kind.hasAsset {
             Image(kind.asset).resizable().scaledToFit().frame(width: size, height: size)
+                .foregroundStyle(PO.ink)
         } else {
             Image(systemName: "terminal").font(.system(size: size * 0.8, weight: .medium)).frame(width: size, height: size)
         }
