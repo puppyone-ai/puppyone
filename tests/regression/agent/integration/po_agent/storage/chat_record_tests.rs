@@ -1682,3 +1682,37 @@ fn a_conversation_cut_off_mid_turn_reopens_interrupted_and_continues() {
         store.close().await.unwrap();
     });
 }
+
+#[test]
+fn directory_edits_change_membership_without_archiving_the_record_or_starting_a_cli() {
+    run(async {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("agent-runtime/chats.sqlite");
+        let (session_id, _, _) = record_conversation(&db_path, "Keep this chat").await;
+        let store = Rc::new(ChatRecordStore::open(db_path));
+        let host = create_service_harness(HarnessOptions {
+            chat_records: Some(store.clone()),
+            ..Default::default()
+        });
+        let (viewer, _) = create_sender(98);
+        for listed in [true, false, false, true] {
+            store
+                .sync_directory(vec![(("/workspace".into(), session_id.clone()), listed)], 0)
+                .await
+                .unwrap();
+            let page = host
+                .service
+                .list_sessions(&viewer, &json!({}), "/workspace")
+                .await
+                .unwrap();
+            let page: po_contracts::agent::contract::dto::SessionsPage =
+                serde_json::from_value(page).unwrap();
+            assert_eq!(page.sessions.len(), 1);
+            assert_eq!(page.sessions[0].history_only, !listed);
+            assert_eq!(page.sessions[0].id, session_id);
+            assert!(page.sessions[0].archived_at.is_none());
+        }
+        assert!(host.adapters.borrow().is_empty());
+        host.service.close_all().await.unwrap();
+    });
+}

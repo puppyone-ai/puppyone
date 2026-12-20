@@ -863,6 +863,8 @@
   "native.plan.proStorage": "ストレージ {storage}",
   "native.plan.quoting": "価格を取得しています…",
   "native.plan.reopenPayment": "支払いページをもう一度開く",
+  "native.plan.resumeFailed": "自動更新を再開できませんでした。プランを確認して再試行してください。",
+  "native.plan.resumeRenewal": "自動更新を再開",
   "native.plan.singleSeat": "1 人専用",
   "native.plan.stopFailed": "解約を確認できませんでした。プランを確認して再試行してください。",
   "native.plan.stopRenewal": "自動更新を停止",

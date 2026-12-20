@@ -28,24 +28,9 @@ def check_style_ownership():
             errors.extend(style_ownership.violations(rel, source))
     # Keep the guard narrower than a ban on numbers. Real viewport
     # constraints, interaction targets and animation math stay in the host.
-    visual_literal = re.compile(
-        r"\.(?:rounded|gap(?:_[xy])?|[pm][trblxy]?|text_size|line_height)"
-        r"\s*\(\s*px\s*\(\s*[+-]?\s*\d"
-        r"|\.(?:gap|[pm][trblxy]?)_[1-9]\d*\s*\("
-        r"|\brgba?\s*\(\s*0x"
-    )
-    for folder in (chat, app / "app/agent_sidebar", app / "app/agent_bench",
-                   app / "features/agent_bench", app / "app/right_sidebar",
-                   app / "features/cloud/screen/ui", app / "features/terminal"):
-        paths = sorted(folder.rglob("*.rs"))
-        if not paths:
-            errors.append(f"{folder.relative_to(real_root)}: missing style ownership scope")
-        for path in paths:
-            text = path.read_text(encoding="utf-8")
-            code = re.sub(r"//[^\n]*", "", text)
-            for found in visual_literal.finditer(code):
-                line = code.count("\n", 0, found.start()) + 1
-                errors.append(f"{path.relative_to(real_root)}:{line}: declare visual defaults in styles/default")
+    for folder in style_ownership.VISUAL_DIRS:
+        if not any((app / folder).rglob("*.rs")):
+            errors.append(f"{folder}: missing style ownership scope")
     # Icon sizes, strokes and colour weights in the two composers and sidebar.
     # Keep pointer geometry, animation math and the rest of the app out of this rule.
     paint = re.compile(

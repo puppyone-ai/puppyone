@@ -1,4 +1,6 @@
 //! Project the active palette, text scale and Rust style onto GPUI.
+mod drawer;
+pub use drawer::DrawerColors;
 pub mod visuals;
 
 /// Trusted editor controls always remain readable while previewing user colours.

@@ -28,7 +28,18 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use tokio::sync::{mpsc, oneshot};
 
+use super::chat_directory::{self, ChatKey, DirectoryChanges};
+
 enum Command {
+    HistoryOnly {
+        root: String,
+        reply: oneshot::Sender<AgentResult<std::collections::HashSet<String>>>,
+    },
+    Directory {
+        edits: Vec<(ChatKey, bool)>,
+        after: i64,
+        reply: oneshot::Sender<AgentResult<DirectoryChanges>>,
+    },
     CreateSession {
         session: ChatSessionRecord,
         reply: oneshot::Sender<AgentResult<()>>,
@@ -235,6 +246,19 @@ impl Drop for Inner {
 pub struct ChatRecordStore(Arc<Inner>);
 
 impl ChatRecordStore {
+    /// Local owner only. Edits are queued on the chat writer before returning.
+    pub fn sync_directory(
+        &self,
+        edits: Vec<(ChatKey, bool)>,
+        after: i64,
+    ) -> Pending<DirectoryChanges> {
+        self.send_request(|reply| Command::Directory {
+            edits,
+            after,
+            reply,
+        })
+    }
+
     /// Opens or creates `chats.sqlite` on its dedicated worker thread.
     /// Never fails fatally: if opening or migration fails, logs a diagnostic
     /// and returns a degraded store whose `health()` is `Unavailable`.
@@ -311,6 +335,10 @@ impl ChatRecordStore {
 }
 
 impl ChatRecords for ChatRecordStore {
+    fn history_only(&self, root: String) -> Pending<std::collections::HashSet<String>> {
+        self.send_request(|reply| Command::HistoryOnly { root, reply })
+    }
+
     fn health(&self) -> ChatRecordStoreHealth {
         ChatRecordStore::health(self)
     }
@@ -431,6 +459,32 @@ struct WorkerState {
 impl WorkerState {
     fn handle(&mut self, command: Command) -> bool {
         match command {
+            Command::HistoryOnly { root, reply } => {
+                let result = match self.conn.as_ref() {
+                    Some(conn) => chat_directory::history_only(conn, &root)
+                        .map_err(|e| AgentError::new(e.to_string())),
+                    None => Ok(Default::default()),
+                };
+                let _ = reply.send(result);
+            }
+            Command::Directory {
+                edits,
+                after,
+                reply,
+            } => {
+                let result = if edits.is_empty() {
+                    self.conn
+                        .as_mut()
+                        .ok_or_else(|| AgentError::new("Directory unavailable."))
+                        .and_then(|conn| {
+                            chat_directory::sync(conn, &edits, after, None)
+                                .map_err(|e| AgentError::new(e.to_string()))
+                        })
+                } else {
+                    self.with_writer(|conn| Ok(chat_directory::sync(conn, &edits, after, None)?))
+                };
+                let _ = reply.send(result);
+            }
             Command::CreateSession { session, reply } => {
                 let result = self.with_writer(|conn| db_create_session(conn, &session));
                 let _ = reply.send(result);

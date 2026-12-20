@@ -783,6 +783,19 @@ impl Client {
         }
         Ok(())
     }
+    /// Undo a scheduled period-end cancellation before the subscription ends.
+    pub fn resume_renewal(&self, org: &str, key: String) -> Result<()> {
+        let reply = payload(self.send(
+            Method::POST,
+            Self::path(org, "subscription/cancel")?,
+            Some(json!({"cancel_at_period_end": false})),
+            Some(key),
+        )?);
+        if reply["cancel_at_period_end"] != false {
+            return Err(Error::Invalid("billing"));
+        }
+        Ok(())
+    }
     pub fn portal(&self, org: &str, key: String) -> Result<String> {
         let value =
             payload(self.send(Method::POST, Self::path(org, "portal")?, None, Some(key))?);

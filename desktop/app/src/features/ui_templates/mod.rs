@@ -199,15 +199,10 @@ pub(crate) fn selected_visuals(
     let store = cx.try_global::<Handle>().map(|h| h.0.read(cx));
     let choice =
         store.and_then(|s| s.workbench_choice(prefs.experimental.workbench_template.as_deref()));
-    let mut visuals = store
+    store
         .and_then(|s| s.catalog.bundles.get(choice?))
         .map(|bundle| bundle.appearance(dark).visuals.clone())
-        .unwrap_or_else(|| skin::reference(dark).visuals.clone());
-    // Templates can inherit every Default surface without opting into its reading scale.
-    if creative::current(prefs) == "default" && choice.is_none_or(|id| id == "default") {
-        visuals.conversation = Some(po_theme::visuals::default_conversation_type());
-    }
-    visuals
+        .unwrap_or_else(|| skin::reference(dark).visuals.clone())
 }
 
 /// Files keeps its own appearance when an Agent style is selected.

@@ -863,6 +863,8 @@
   "native.plan.proStorage": "{storage} of storage",
   "native.plan.quoting": "Getting the price…",
   "native.plan.reopenPayment": "Reopen payment page",
+  "native.plan.resumeFailed": "Could not resume renewal. Check your plan and try again.",
+  "native.plan.resumeRenewal": "Resume renewal",
   "native.plan.singleSeat": "1 person",
   "native.plan.stopFailed": "Could not confirm cancellation. Check your plan and try again.",
   "native.plan.stopRenewal": "Stop renewal",

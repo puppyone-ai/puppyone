@@ -106,8 +106,12 @@ impl Channel1Handler for Computer {
                 ]),
             },
             Request::ListSessions { .. } => {
-                assert_eq!(folder, PROJECTS[self.index], "never list a files-only folder");
+                assert_eq!(
+                    folder, PROJECTS[self.index],
+                    "never list a files-only folder"
+                );
                 Response::Sessions {
+                    directory: None,
                     sessions: self.history.lock().unwrap().clone(),
                 }
             }

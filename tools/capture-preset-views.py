@@ -9,6 +9,7 @@ import csv
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -19,6 +20,7 @@ STYLES = ROOT / "styles"
 
 def capture(options, task, *, appearance=None, developer=False):
     name, mode = task
+    source = "creative-copy" if developer and options.verify_inheritance else name
     drawer = options.drawer
     name_prefix = f"{name}-location" if options.location else name
     base = f"{name_prefix}{'-drawer' if drawer else ''}-{mode}"
@@ -37,6 +39,8 @@ def capture(options, task, *, appearance=None, developer=False):
         preferences = {}
         steps = ["view:agent"]
     steps.extend(["preset-fixture", "chat-fixture"])
+    if options.overview:
+        steps.append("overview-fixture")
     if options.location:
         preferences["host_devices"] = True
         steps.append("location-fixture")
@@ -54,7 +58,7 @@ def capture(options, task, *, appearance=None, developer=False):
         profile = Path(tmp)
         screenshot = profile / f"{base}.png"
         (profile / "preferences.json").write_text(json.dumps({
-            "version": 2, "theme_mode": mode, "dark": mode == "dark",
+            "version": 3, "theme_mode": mode, "dark": mode == "dark",
             "workspace_view": "agent", "experimental": preferences,
         }))
         # Never inherit an author's live appearance directory or active profile.
@@ -62,9 +66,10 @@ def capture(options, task, *, appearance=None, developer=False):
                    PUPPYONE_RUST_DATA_DIR=str(profile),
                    PUPPYONE_APPEARANCE_DIR=str(appearance or profile / "appearance"),
                    PUPPYONE_SCREENSHOT=str(screenshot), PUPPYONE_SCREENSHOT_OFFSCREEN="1",
-                   PUPPYONE_THEME=mode, PUPPYONE_WIDTH=str(options.width),
+                   PUPPYONE_THEME=mode, PUPPYONE_TEXT_SCALE=options.scale,
+                   PUPPYONE_WIDTH=str(options.width),
                    PUPPYONE_HEIGHT=str(options.height), PUPPYONE_CAPTURE_SCENARIO=";".join(steps))
-        if options.compare_native:
+        if options.compare_native or options.verify_inheritance:
             env["PUPPYONE_CAPTURE_CARD_IDS"] = "1"
         if options.location:
             home = (profile / "home").resolve()
@@ -72,7 +77,7 @@ def capture(options, task, *, appearance=None, developer=False):
             env.update(HOME=str(home), USERPROFILE=str(home))
         command = [options.binary]
         if developer:
-            command.extend(["--capture-trusted-ui", name])
+            command.extend(["--capture-trusted-ui", source])
         if developer:
             cache = appearance.parent / "cache"
             if cache.exists():
@@ -87,13 +92,15 @@ def capture(options, task, *, appearance=None, developer=False):
         geometry = json.loads(metadata.read_bytes())
         if geometry["framework"] != "GPUI" or (geometry["auxiliary"][2] > 0) != drawer:
             raise RuntimeError(f"Unexpected layout for {base}: {geometry}")
+        if options.verify_inheritance and geometry.get("overview") != options.overview:
+            raise RuntimeError(f"Unexpected Home state for {base}: {geometry}")
         if geometry["dark"] != (mode == "dark"):
             raise RuntimeError(f"Wrong appearance for {base}: {geometry}")
         expected = "default.neutral" if name == "default" else f"style:{name}"
         if geometry["palette"] != expected:
             raise RuntimeError(f"Expected {expected}, got {geometry['palette']} for {base}")
         # Native roots carry their source id, with no guest module digest.
-        root = name if (ROOT / "styles" / name / "main.rs").is_file() else None
+        root = source if (ROOT / "styles" / name / "main.rs").is_file() else None
         if geometry["displayedModule"] != root:
             raise RuntimeError(f"Expected native root {root} for {base}: {geometry}")
         if geometry["editor"][2] <= 0 or geometry["editor"][3] <= 0:
@@ -108,23 +115,36 @@ def capture(options, task, *, appearance=None, developer=False):
         return output, geometry
 
 
-def compare(options, tasks):
+def compare(options, tasks, appearance):
     from PIL import Image, ImageChops
 
     failures = []
-    with tempfile.TemporaryDirectory(prefix="puppyone-appearance-") as tmp, (
-        options.output / "pairs.csv"
-    ).open("w", newline="") as csvfile:
+    readings = {}
+    with (options.output / "pairs.csv").open("w", newline="") as csvfile:
         writer = csv.writer(csvfile)
         writer.writerow(["style", "mode", "bundled", "developer", "geometry", "pixels_over_8", "pixels"])
         # Only execute copies shipped by this binary. Reuse their isolated
         # compiler cache, never the author's live appearance directory.
         for name, mode in tasks:
             args = options, (name, mode)
-            left, a = capture(*args, appearance=Path(tmp) / "appearance")
-            right, b = capture(*args, appearance=Path(tmp) / "appearance", developer=True)
+            left, a = capture(*args, appearance=appearance)
+            if options.verify_inheritance:
+                # Copy only installed reference sources seeded in a fresh profile.
+                # A different ID makes any special-case treatment observable.
+                original = appearance / "styles" / name
+                copy = appearance / "styles" / "creative-copy"
+                if not copy.exists():
+                    shutil.copytree(original, copy)
+            right, b = capture(*args, appearance=appearance, developer=True)
             keys = ("header", "explorer", "editor", "auxiliary", "footer",
                     "pixelsPerPoint", "palette", "displayedModule", "dark")
+            if options.verify_inheritance:
+                # capture() checked the source IDs separately. Neither can
+                # silently pass by falling back to the other one's root view.
+                keys = tuple(k for k in keys if k != "displayedModule") + ("reading", "overview")
+                readings[mode] = a["reading"][0]
+                if a["displayedModule"] == b["displayedModule"]:
+                    raise RuntimeError(f"No independent developer render: {a}, {b}")
             same = all(a[key] == b[key] for key in keys)
             with Image.open(left) as x, Image.open(right) as y:
                 if x.size != y.size:
@@ -141,6 +161,28 @@ def compare(options, tasks):
                 failures.append((name, mode))
     if failures:
         raise SystemExit(f"Native UI differences in {failures}")
+    return readings
+
+
+def verify_inheritance(options, appearance):
+    # Three scales in a real chat, plus each alternate window layout. Use the
+    # same preset session and compare actual rendered pixels in both modes.
+    cases = [("chat-" + scale, dict(scale=scale)) for scale in ("small", "medium", "large")]
+    cases += [("narrow", dict(width=900)), ("drawer", dict(drawer=True, width=1440)),
+              ("home", dict(overview=True))]
+    previous = {}
+    for case, overrides in cases:
+        settings = vars(options) | dict(output=options.output / case) | overrides
+        current = argparse.Namespace(**settings)
+        current.output.mkdir(parents=True, exist_ok=True)
+        readings = compare(current, [("default", mode) for mode in options.modes], appearance)
+        if case.startswith("chat-"):
+            # Equally wrong output from both renderers must not pass by
+            # ignoring all three text preferences.
+            for mode, size in readings.items():
+                if size <= previous.get(mode, 0):
+                    raise RuntimeError(f"Text size did not increase at {case} in {mode}: {size}")
+            previous = readings
 
 
 def main():
@@ -153,6 +195,10 @@ def main():
     parser.add_argument("--width", type=int, default=1280)
     parser.add_argument("--height", type=int, default=800)
     parser.add_argument("--drawer", action="store_true")
+    parser.add_argument("--scale", choices=("small", "medium", "large"), default="medium")
+    parser.add_argument("--overview", action="store_true", help="Show All Computers")
+    parser.add_argument("--verify-inheritance", action="store_true",
+                        help="Compare Default with its renamed Rust copy at three scales, narrow, drawer and Home")
     parser.add_argument("--location", action="store_true",
                         help="Show a nested conversation path and a simulated second computer")
     parser.add_argument("--jobs", type=int, default=2)
@@ -162,8 +208,14 @@ def main():
     options.binary = options.binary.resolve(strict=True)
     options.output.mkdir(parents=True, exist_ok=True)
     tasks = [(name, mode) for name in options.styles for mode in options.modes]
-    if options.compare_native:
-        return compare(options, tasks)
+    if options.compare_native or options.verify_inheritance:
+        with tempfile.TemporaryDirectory(prefix="puppyone-appearance-") as tmp:
+            appearance = Path(tmp) / "appearance"
+            if options.verify_inheritance:
+                if options.location or options.overview or options.drawer or options.compare_native:
+                    parser.error("--verify-inheritance selects its own scenes")
+                return verify_inheritance(options, appearance)
+            return compare(options, tasks, appearance)
     with ThreadPoolExecutor(options.jobs) as pool:
         list(pool.map(lambda task: capture(options, task), tasks))
 

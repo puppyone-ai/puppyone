@@ -15,7 +15,7 @@ pub fn agent_type() -> &'static [Metrics; 3] {
     defaults::typography::AGENT
 }
 
-/// Opt-in reading roles, separate from the compact ADE controls and table cells.
+/// Reading roles for one text scale, independent of compact controls and tables.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ConversationType {
     pub content: f32,
@@ -225,6 +225,8 @@ pub struct Metrics {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Visuals {
     pub typography: &'static [Metrics; 3],
+    /// None uses the compact type scale for prose as well as controls.
+    pub conversation: Option<[ConversationType; 3]>,
     pub spacing: Spacing,
     pub corners: Corners,
     pub labels: Labels,
@@ -234,6 +236,7 @@ pub struct Visuals {
     pub attachments: Attachments,
     pub marks: MachineMarks,
     pub sidebar: Sidebar,
+    pub drawer: DrawerVisuals,
     pub bench: Bench,
     pub files: Files,
     pub screen: Screen,
@@ -271,7 +274,13 @@ impl Visuals {
             return Err("Invalid attachment card or remove button geometry in visuals.rs".into());
         }
         self.tints.validate()?;
+        self.drawer.validate()?;
         self.sidebar.validate()?;
+        if self.sidebar.overview_min_width < 1.
+            || self.sidebar.overview_max_width < self.sidebar.overview_min_width
+        {
+            return Err("Expected 1 <= sidebar.overview_min_width <= sidebar.overview_max_width in visuals.rs".into());
+        }
         if !(28.0..=44.).contains(&self.sidebar.tile_size)
             || !(14.0..=32.).contains(&self.sidebar.mark_size)
             || self.sidebar.tile_size > self.sidebar.rail_width
@@ -308,6 +317,17 @@ impl Visuals {
             || self.tools.track_height > self.tools.lane_height
         {
             return Err("Invalid chat, sidebar or grid metrics in visuals.rs".into());
+        }
+        if let Some(tiers) = self.conversation {
+            for tier in tiers {
+                if !(8.0..=48.).contains(&tier.content)
+                    || !(8.0..=48.).contains(&tier.unread)
+                    || !(100.0..=900.).contains(&tier.weight)
+                    || !(100.0..=900.).contains(&tier.reply_weight)
+                {
+                    return Err("Invalid conversation typography in visuals.rs".into());
+                }
+            }
         }
         for m in self.typography {
             m.ui.validate()?;
@@ -498,6 +518,9 @@ pub enum Location {
     DrawerButton,
 }
 
+mod drawer;
+pub use drawer::*;
+
 mod components;
 pub use components::*;
 
@@ -506,8 +529,6 @@ pub use components::*;
 pub struct ResolvedVisuals {
     values: std::sync::Arc<Visuals>,
     pub components: ComponentStyles,
-    /// Applied after style selection, never inherited by a sparse style.
-    pub conversation: Option<&'static [ConversationType; 3]>,
 }
 
 impl ResolvedVisuals {
@@ -515,7 +536,6 @@ impl ResolvedVisuals {
         Self {
             values: values.into(),
             components,
-            conversation: None,
         }
     }
     pub fn for_mode(dark: bool) -> Self {

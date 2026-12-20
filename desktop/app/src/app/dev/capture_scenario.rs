@@ -209,6 +209,8 @@ enum Step {
     /// waiting or unread.
     SidebarFixture,
     PresetFixture,
+    /// Exercise the real All Computers grid after hydrating the local fixture.
+    OverviewFixture,
     /// After chat-fixture: a nested working directory and a second computer.
     LocationFixture,
     ShowContextDrawer,
@@ -353,6 +355,7 @@ fn parse(text: &str) -> VecDeque<Step> {
                 "chat-fixture" => Step::ChatFixture,
                 "sidebar-fixture" => Step::SidebarFixture,
                 "preset-fixture" => Step::PresetFixture,
+                "overview-fixture" => Step::OverviewFixture,
                 "location-fixture" => Step::LocationFixture,
                 "show-context-drawer" => Step::ShowContextDrawer,
                 "cloud-fixture" => Step::CloudFixture,
@@ -392,6 +395,7 @@ impl CaptureScenario {
                 matches!(
                     s,
                     Step::PresetFixture
+                        | Step::OverviewFixture
                         | Step::ChatFixture
                         | Step::LocationFixture
                         | Step::ShowContextDrawer
@@ -851,6 +855,7 @@ impl Shell {
             }
             Step::SidebarFixture => self.agent.sessions.update(cx, |s, cx| s.lab_fixture(cx)),
             Step::PresetFixture => self.agent.sessions.update(cx, |s, cx| s.lab_preset(cx)),
+            Step::OverviewFixture => self.show_overview(window, cx),
             Step::ShowContextDrawer => self.panes.update(cx, |p, cx| {
                 p.set_right_open(true, cx);
             }),

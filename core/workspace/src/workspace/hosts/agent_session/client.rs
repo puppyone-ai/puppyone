@@ -384,6 +384,47 @@ impl RemoteAgentSessionClient {
         self.list_sessions_with_options(limit, false).await
     }
 
+    /// Read one consistent directory across bounded frames. Never prune
+    /// cached rows from a legacy Host's possibly truncated first page.
+    pub async fn chat_directory(&self) -> Result<(Vec<SessionSummary>, bool), SessionPortError> {
+        const PAGE: usize = 100;
+        let mut rows = Vec::new();
+        let mut snapshot = String::new();
+        loop {
+            let reply = self
+                .request(AgentSessionRequest::ListSessions {
+                    directory: Some((rows.len(), snapshot.clone())),
+                    limit: PAGE,
+                    include_archived: false,
+                })
+                .await?;
+            let AgentSessionResponse::Sessions {
+                sessions,
+                directory,
+            } = reply
+            else {
+                return Err(SessionPortError::unavailable("Unexpected directory reply."));
+            };
+            let Some((next, version)) = directory else {
+                if !rows.is_empty() {
+                    return Err(SessionPortError::unavailable("Host directory changed."));
+                }
+                let complete = sessions.len() < PAGE;
+                return Ok((sessions, complete));
+            };
+            if (!rows.is_empty() && snapshot != version)
+                || (next != 0 && (sessions.is_empty() || next != rows.len() + sessions.len()))
+            {
+                return Err(SessionPortError::unavailable("Host directory changed."));
+            }
+            rows.extend(sessions);
+            if next == 0 {
+                return Ok((rows, true));
+            }
+            snapshot = version;
+        }
+    }
+
     pub async fn list_sessions_with_options(
         &self,
         limit: usize,
@@ -391,12 +432,13 @@ impl RemoteAgentSessionClient {
     ) -> Result<Vec<SessionSummary>, SessionPortError> {
         match self
             .request(AgentSessionRequest::ListSessions {
+                directory: None,
                 limit,
                 include_archived,
             })
             .await?
         {
-            AgentSessionResponse::Sessions { sessions } => Ok(sessions),
+            AgentSessionResponse::Sessions { sessions, .. } => Ok(sessions),
             _ => Err(SessionPortError::unavailable("Unexpected sessions reply.")),
         }
     }

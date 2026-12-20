@@ -718,3 +718,93 @@ fn cancelling_a_chosen_plan_closes_its_row_without_another_request() {
     });
     assert!(h.requests("plan/quote").is_empty());
 }
+
+#[test]
+fn owner_can_resume_a_scheduled_cancellation_in_app_while_past_due_fails_closed() {
+    let server = Arc::new(Mutex::new(Server::default()));
+    let catalog = json!({"schema_version": "1.2", "runtime": {"unit_seconds": 60},
+        "plans": [
+            {"id": "free", "name": "Free", "public": true, "purchasable": false, "currency": "USD",
+                "price_per_seat_cents": 0, "seats": {"minimum": 1, "maximum": 1},
+                "runtime": {"fixed_units": 300, "units_per_seat": 0},
+                "fixed_limits": {"projects.max": 1, "storage.max_bytes": 1000000000u64}},
+            {"id": "team_v2", "name": "Pro", "public": true, "purchasable": true, "currency": "USD",
+                "price_per_seat_cents": 2000, "seats": {"minimum": 1, "maximum": 1},
+                "runtime": {"fixed_units": 0, "units_per_seat": 2400},
+                "per_seat_limits": {"projects.max": 20, "storage.max_bytes": 10000000000u64}},
+            {"id": "enterprise_v2", "name": "Team", "public": true, "purchasable": true,
+                "currency": "USD", "price_per_seat_cents": 4000, "seats": {"minimum": 1, "maximum": null},
+                "runtime": {"fixed_units": 0, "units_per_seat": 6000},
+                "fixed_limits": {"history.retention_days": 365},
+                "per_seat_limits": {"projects.max": 20, "storage.max_bytes": 20000000000u64}}]});
+    let ending = json!({
+        "org_id": "o1", "plan_id": "team_v2", "status": "cancel_scheduled",
+        "seat_quantity": 1, "source_revision": 2, "portal_available": true,
+        "seat_changes_available": true, "current_period_end": "2027-01-08T00:00:00Z",
+        "cancel_at_period_end": true, "add_ons": []
+    });
+    let active = json!({
+        "org_id": "o1", "plan_id": "team_v2", "status": "active",
+        "seat_quantity": 1, "source_revision": 3, "portal_available": true,
+        "seat_changes_available": true, "current_period_end": "2027-01-08T00:00:00Z",
+        "cancel_at_period_end": false, "add_ons": []
+    });
+    {
+        let mut s = server.lock().unwrap();
+        s.replies.insert(
+            "/billing/catalog".into(),
+            (0..8).map(|_| Ok(catalog.clone())).collect(),
+        );
+        s.replies.insert(
+            "/billing/organizations/o1/summary".into(),
+            (0..4).map(|_| Ok(ending.clone())).collect(),
+        );
+    }
+    let mut h = BillingFixture::with_server(server);
+    h.f.draw();
+    let buttons = h.f.buttons();
+    assert!(buttons.contains(&"Resume renewal".to_owned()), "{buttons:?}");
+    assert!(!buttons.contains(&"Stop renewal".to_owned()), "{buttons:?}");
+
+    {
+        let mut s = h.server.lock().unwrap();
+        s.replies.insert(
+            "/billing/organizations/o1/summary".into(),
+            VecDeque::from([Ok(active)]),
+        );
+        s.replies.insert(
+            "/billing/organizations/o1/subscription/cancel".into(),
+            VecDeque::from([Ok(json!({"ok": true, "cancel_at_period_end": false}))]),
+        );
+    }
+
+    h.f.cx.update(|w, cx| w.click("plan-resume-renewal", cx));
+    h.wait(|s| {
+        !s.plan_page.controller.acting
+            && !s.plan_page.controller.resume_requested
+            && s.plan_page
+                .snapshot
+                .summary
+                .as_ref()
+                .is_some_and(|summary| !summary.cancel_at_period_end)
+    });
+    h.f.draw();
+    let calls = h.requests("subscription/cancel");
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].body, Some(json!({"cancel_at_period_end": false})));
+    assert!(calls[0].key.as_deref().is_some_and(|k| !k.is_empty()));
+    let buttons = h.f.buttons();
+    assert!(!buttons.contains(&"Resume renewal".to_owned()), "{buttons:?}");
+    assert!(buttons.contains(&"Stop renewal".to_owned()), "{buttons:?}");
+
+    // Delinquent spaces must fix payment first, never expose one-click resume.
+    h.f.surface.update(&mut h.f.cx, |s, cx| {
+        let summary = s.plan_page.snapshot.summary.as_mut().unwrap();
+        summary.status = "past_due".into();
+        summary.cancel_at_period_end = true;
+        cx.notify();
+    });
+    h.f.draw();
+    let buttons = h.f.buttons();
+    assert!(!buttons.contains(&"Resume renewal".to_owned()), "{buttons:?}");
+}
