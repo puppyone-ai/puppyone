@@ -27,6 +27,7 @@ pub use crate::features::chat_session::domain::transcript_rows;
 #[cfg(test)]
 pub mod transcript_viewport;
 mod turn_header;
+mod unfold;
 mod user_message;
 mod view;
 

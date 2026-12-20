@@ -152,6 +152,12 @@ pub(super) struct TranscriptModel {
         String,
         crate::features::chat_session::domain::stream_presentation::MessageRevealState,
     >,
+    /// Per-part critically-damped vertical unfold state so newly released
+    /// streaming paragraphs unroll smoothly instead of snapping the viewport.
+    pub(super) unfold_states: HashMap<
+        String,
+        Rc<RefCell<crate::features::chat_session::domain::stream_presentation::ParagraphUnfold>>,
+    >,
     /// Monotonic reveal clock (ms) synced with wall-clock time in production
     /// and stepped deterministically during frame ticks.
     pub(super) reveal_clock_ms: u64,
@@ -316,6 +322,7 @@ impl TranscriptView {
                     stream_text: HashMap::new(),
                     stream_gates: HashMap::new(),
                     reveal_states: HashMap::new(),
+                    unfold_states: HashMap::new(),
                     reveal_clock_ms: 0,
                     reveal_last_instant: None,
                     unread_parts: HashSet::new(),

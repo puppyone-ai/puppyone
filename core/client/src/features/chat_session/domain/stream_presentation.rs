@@ -19,6 +19,23 @@ pub const STREAM_REVEAL_COALESCE_MS: u64 = 24;
 /// immediately responsive while still blooming softly like ink.
 const STREAM_REVEAL_MIN_ALPHA: f32 = 0.08;
 
+/// Critically-damped spring frequency (rad/s) for unfolding newly released
+/// streaming paragraphs (`~360ms` calm settle, zero overshoot, C1 continuous).
+const UNFOLD_SPRING_OMEGA: f32 = 14.5;
+/// Slightly brisker frequency once the turn completes so the final paragraph
+/// still unfolds smoothly without feeling sluggish.
+const UNFOLD_SETTLE_OMEGA: f32 = 19.0;
+/// Maximum time (ms) a completed answer may spend finishing its final unfold.
+const UNFOLD_MAX_SETTLE_MS: u64 = 360;
+/// Soft speed ceiling (px/s) while streaming so multi-paragraph network bursts
+/// unroll smoothly rather than slamming the viewport upward.
+const UNFOLD_BASE_MAX_SPEED: f32 = 460.0;
+const UNFOLD_BURST_SPEED_GAIN: f32 = 2.4;
+/// Remaining height (px) below which the unfold settles back into normal flow.
+const UNFOLD_SETTLE_EPSILON: f32 = 0.5;
+/// Remaining height (px) over which the bottom veil fades smoothly to zero.
+const UNFOLD_VEIL_FADE_PX: f32 = 18.0;
+
 // ---------------------------------------------------------------- paragraph gate
 //
 // Codex's TUI streams the same way (`markdown_stream.rs`, `streaming/chunking.rs`):
@@ -585,28 +602,14 @@ fn heal_inline_tail(tail: &str) -> Cow<'_, str> {
                 i += run;
                 continue;
             }
-            toggle_delimiter(
-                segment,
-                &mut stack,
-                InlineMarker::StrongStar,
-                i,
-                2,
-                false,
-            );
+            toggle_delimiter(segment, &mut stack, InlineMarker::StrongStar, i, 2, false);
             i += 2;
             continue;
         }
 
         // `__` (StrongUnder) — guard against snake_case / dunder identifiers.
         if b == b'_' && bytes.get(i + 1) == Some(&b'_') && bytes.get(i + 2) != Some(&b'_') {
-            toggle_delimiter(
-                segment,
-                &mut stack,
-                InlineMarker::StrongUnder,
-                i,
-                2,
-                true,
-            );
+            toggle_delimiter(segment, &mut stack, InlineMarker::StrongUnder, i, 2, true);
             i += 2;
             continue;
         }
@@ -858,7 +861,8 @@ impl BlockRevealTrack {
         let new_len = rendered_text.len();
         if new_len > cp {
             let merged = self.spans.back_mut().is_some_and(|last| {
-                last.end == cp && now_ms.saturating_sub(last.born_at_ms) <= STREAM_REVEAL_COALESCE_MS
+                last.end == cp
+                    && now_ms.saturating_sub(last.born_at_ms) <= STREAM_REVEAL_COALESCE_MS
             });
             if merged {
                 if let Some(last) = self.spans.back_mut() {
@@ -949,6 +953,210 @@ impl MessageRevealState {
             any |= track.has_active(now_ms);
         }
         any
+    }
+}
+
+/// Smooth vertical unfold state for one streaming assistant message (Scheme B:
+/// whole paragraphs still commit intact through [`ParagraphGate`], while the
+/// container height unfolds smoothly via a critically-damped spring so above-
+/// the-fold text glides upward instead of snapping 60–140px in a single frame).
+#[derive(Clone, Debug)]
+pub struct ParagraphUnfold {
+    shown_height: f32,
+    target_height: f32,
+    velocity: f32,
+    measured: bool,
+    primed: bool,
+    awaiting_measure: bool,
+    snap_next_measure: bool,
+    last_width: f32,
+    last_text_len: usize,
+    settle_elapsed_ms: u64,
+}
+
+impl ParagraphUnfold {
+    /// Creates a tracker for a streaming answer. `primed = true` (a transcript
+    /// opened mid-answer) shows already-available paragraphs at full height
+    /// immediately and only unfolds paragraphs that arrive afterwards.
+    pub fn new(primed: bool) -> Self {
+        Self {
+            shown_height: 0.0,
+            target_height: 0.0,
+            velocity: 0.0,
+            measured: false,
+            primed,
+            awaiting_measure: false,
+            snap_next_measure: primed,
+            last_width: 0.0,
+            last_text_len: 0,
+            settle_elapsed_ms: 0,
+        }
+    }
+
+    pub fn last_text_len(&self) -> usize {
+        self.last_text_len
+    }
+
+    /// Observes the layout width and currently presented byte length right
+    /// before layout. Locks the previous height on text growth so the newly
+    /// released paragraph never flashes at full height for one frame before
+    /// unfolding, and snaps cleanly on viewport resize or text shrink.
+    pub fn observe_content(&mut self, width: f32, text_len: usize) {
+        if text_len == 0 {
+            self.last_text_len = 0;
+            self.awaiting_measure = false;
+            return;
+        }
+        let width_changed =
+            self.last_width > 0.5 && width > 0.5 && (width - self.last_width).abs() > 0.5;
+        if width > 0.5 {
+            self.last_width = width;
+        }
+        if self.primed || width_changed || text_len < self.last_text_len {
+            self.last_text_len = text_len;
+            self.snap_next_measure = true;
+            self.awaiting_measure = false;
+            self.velocity = 0.0;
+            self.settle_elapsed_ms = 0;
+        } else if text_len > self.last_text_len {
+            self.last_text_len = text_len;
+            self.awaiting_measure = true;
+            self.settle_elapsed_ms = 0;
+        }
+    }
+
+    /// Height to clamp the outer reveal box to on this layout pass, or `None`
+    /// when settled / resizing so the element stays in normal flow (`auto`).
+    pub fn visible_height(&self) -> Option<f32> {
+        if self.snap_next_measure || self.primed {
+            return None;
+        }
+        if self.awaiting_measure {
+            return Some(self.shown_height.max(0.0));
+        }
+        if self.measured && (self.target_height - self.shown_height) > UNFOLD_SETTLE_EPSILON {
+            Some(self.shown_height.max(0.0))
+        } else {
+            None
+        }
+    }
+
+    /// Records the true full-width natural height measured by Taffy on prepaint.
+    pub fn record_measured(&mut self, natural_height: f32) {
+        if !natural_height.is_finite() || natural_height <= 0.0 {
+            return;
+        }
+        if self.primed || self.snap_next_measure {
+            self.shown_height = natural_height;
+            self.target_height = natural_height;
+            self.velocity = 0.0;
+            self.measured = true;
+            self.primed = false;
+            self.snap_next_measure = false;
+            self.awaiting_measure = false;
+            self.settle_elapsed_ms = 0;
+            return;
+        }
+        self.target_height = natural_height;
+        self.measured = true;
+        self.awaiting_measure = false;
+        if self.target_height <= self.shown_height + UNFOLD_SETTLE_EPSILON {
+            self.shown_height = self.target_height;
+            self.velocity = 0.0;
+        }
+    }
+
+    /// Whether the tracker still has pending measurement or height to unfold.
+    pub fn is_animating(&self) -> bool {
+        !self.snap_next_measure
+            && !self.primed
+            && (self.awaiting_measure
+                || (self.measured
+                    && (self.target_height - self.shown_height) > UNFOLD_SETTLE_EPSILON))
+    }
+
+    /// Opacity (`0.0..=1.0`) for the soft bottom edge veil masking the active
+    /// clip line during unfolding. Fades cleanly to `0.0` before settling.
+    pub fn veil_opacity(&self) -> f32 {
+        if !self.measured || self.snap_next_measure || self.primed {
+            return 0.0;
+        }
+        let remaining = (self.target_height - self.shown_height).max(0.0);
+        if remaining <= UNFOLD_SETTLE_EPSILON {
+            0.0
+        } else {
+            (remaining / UNFOLD_VEIL_FADE_PX).clamp(0.0, 1.0)
+        }
+    }
+
+    /// Advances the critically-damped unfold spring by `dt_ms`. Returns `true`
+    /// when `shown_height` changed or another frame is required to finish.
+    pub fn advance(&mut self, dt_ms: u64, streaming: bool) -> bool {
+        if self.awaiting_measure {
+            return true;
+        }
+        if !self.measured || self.snap_next_measure || self.primed {
+            return false;
+        }
+        let gap = self.target_height - self.shown_height;
+        if gap <= UNFOLD_SETTLE_EPSILON {
+            let changed = gap.abs() > 0.0 || self.velocity != 0.0;
+            self.shown_height = self.target_height;
+            self.velocity = 0.0;
+            self.settle_elapsed_ms = 0;
+            return changed;
+        }
+
+        if streaming {
+            self.settle_elapsed_ms = 0;
+        } else {
+            self.settle_elapsed_ms = self.settle_elapsed_ms.saturating_add(dt_ms);
+            if self.settle_elapsed_ms >= UNFOLD_MAX_SETTLE_MS {
+                self.shown_height = self.target_height;
+                self.velocity = 0.0;
+                return true;
+            }
+        }
+
+        let dt = (dt_ms as f32 / 1000.0).clamp(0.001, 0.05);
+        let omega = if streaming {
+            UNFOLD_SPRING_OMEGA
+        } else {
+            UNFOLD_SETTLE_OMEGA
+        };
+        let x = self.shown_height - self.target_height;
+        let exp = (-omega * dt).exp();
+        let a = self.velocity + omega * x;
+        let mut next_shown = self.target_height + (x + a * dt) * exp;
+        let mut next_v = (self.velocity - a * omega * dt) * exp;
+
+        if streaming {
+            let max_speed = UNFOLD_BASE_MAX_SPEED + gap * UNFOLD_BURST_SPEED_GAIN;
+            let max_step = max_speed * dt;
+            if next_shown - self.shown_height > max_step {
+                next_shown = self.shown_height + max_step;
+                next_v = next_v.min(max_speed);
+            }
+        } else {
+            // Ensure completed answers glide smoothly to exact target before
+            // `UNFOLD_MAX_SETTLE_MS` regardless of how tall the final block is.
+            let remaining_s =
+                ((UNFOLD_MAX_SETTLE_MS - self.settle_elapsed_ms) as f32 / 1000.0).max(dt);
+            let min_step = (gap / remaining_s) * dt * 0.7;
+            if next_shown - self.shown_height < min_step {
+                next_shown = self.shown_height + min_step;
+            }
+        }
+
+        next_shown = next_shown.clamp(self.shown_height, self.target_height);
+        if (self.target_height - next_shown) <= UNFOLD_SETTLE_EPSILON {
+            self.shown_height = self.target_height;
+            self.velocity = 0.0;
+        } else {
+            self.shown_height = next_shown;
+            self.velocity = next_v.max(0.0);
+        }
+        true
     }
 }
 
