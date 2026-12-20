@@ -303,12 +303,12 @@ pub fn can_submit(state: &AgentControllerState, view: &AgentChatViewModel) -> bo
     let has_submission = !crate::text::trim(&state.draft).is_empty()
         || (!state.references.is_empty() && attachment_only);
     let references_ready = state.references.iter().all(DraftReference::is_ready);
-    let can_send_while_running = view.steer_available || view.queue_available;
     has_submission
         && references_ready
+        && !view.read_only
         && !view.composer_disabled
         && !view.submission_pending
-        && (!view.running || can_send_while_running)
+        && (!view.running || (view.queue_available && !state.stopping))
 }
 
 /// UTF-16 offset → byte offset in `text`.
@@ -597,11 +597,8 @@ impl ComposerView {
             inks: crate::features::ui_templates::inks(&t_),
             focused,
             launcher: false,
-            running: view.running,
-            can_send: view.submittable
-                && !view.composer_disabled
-                && !view.running
-                && !view.submitting,
+            running: view.running && !view.submittable,
+            can_send: view.submittable && !view.composer_disabled && !view.submitting,
             visual,
             editor: composer_prompt(has_visual, &self.skin)
                 .when(self.skin.compact_composer(), |d| d.px_0())

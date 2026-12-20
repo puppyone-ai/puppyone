@@ -307,9 +307,17 @@ fn parse_agent_request_body(channel: &str, value: &Value) -> Contract<Value> {
                     compact_opaque_id(field("commandId"), "commandId")?,
                 );
             if interrupt {
+                let target = if field("queuedCommandId").is_some() {
+                    if field("turnId").is_some() {
+                        return Err(contract_error("queuedCommandId", "cannot accompany turnId"));
+                    }
+                    "queuedCommandId"
+                } else {
+                    "turnId"
+                };
                 body = body
                     .spread(&command_preconditions(&input)?)
-                    .set("turnId", required_opaque_id(field("turnId"), "turnId")?);
+                    .set(target, required_opaque_id(field(target), target)?);
             }
             body.build()
         }

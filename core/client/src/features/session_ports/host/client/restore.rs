@@ -139,6 +139,7 @@ impl HostClient {
         for run in runs.iter().filter(|run| run.state.is_active()) {
             self.ensure_push_subscription(run);
         }
+        self.watch_bound_chat();
         // The session is prepared, but discovery belongs to the active
         // panel. Reading history must not start a model inspection.
         *self.shared.preparation.lock().unwrap() = AgentSessionPreparation::Ready;

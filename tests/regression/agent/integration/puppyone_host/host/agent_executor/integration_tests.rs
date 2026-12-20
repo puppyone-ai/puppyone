@@ -11,6 +11,9 @@ use crate::workspace::hosts::testing::FOLDER;
 use serde_json::json;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+#[path = "shared_chat.rs"]
+mod shared_chat;
+
 struct MockDriver {
     seen_roots: Mutex<Vec<PathBuf>>,
     seen_images: Mutex<Vec<usize>>,
@@ -1678,7 +1681,14 @@ fn send_turn(
             ..SubmitTurn::default()
         })
         .expect("the turn is accepted");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while !run.state.is_terminal() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no terminal event: state={:?}, cursor={}",
+            run.state,
+            run.sequence
+        );
         for event in port.poll_events(&run.id, run.sequence).expect("events") {
             apply_run_event(&mut run, &event);
         }

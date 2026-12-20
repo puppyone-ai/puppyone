@@ -99,10 +99,10 @@ impl SessionFrameDispatcher {
             run_id,
             ActiveStreamRun {
                 command_id,
+                reported: sink.is_queued().then_some(Delivery::Queued),
                 sink,
                 projector: IncrementalRunProjector::new(None),
                 awaiting: None,
-                reported: None,
                 interrupt_warned: false,
             },
         );
@@ -128,6 +128,37 @@ impl SessionFrameDispatcher {
             self.observe(state)
         };
         flush_steps(emissions);
+    }
+
+    /// Queued requests have a command ID, not a native turn. The actor
+    /// checks queue membership again at cancellation, without interrupting
+    /// whatever is currently running.
+    pub(super) fn queued_target(&self, root: &Path, id: &str) -> Option<InterruptTurn> {
+        let subs = self.subscriptions.lock().unwrap();
+        subs.values().find_map(|state| {
+            let pending = state.pending.get(id)?;
+            // A queued receipt can beat its frame. The Core still checks the
+            // exact command and instance before making cancellation effective.
+            if Path::new(&state.root_path) != root
+                || pending.projector.turn_id().is_some()
+                || (pending.awaiting != Some(Delivery::Queued)
+                    && !state.control.queue.iter().any(|command| command == id))
+            {
+                return None;
+            }
+            Some(InterruptTurn {
+                root_path: state.root_path.clone(),
+                session_id: state.agent_session_id.clone(),
+                queued_command_id: Some(id.to_owned()),
+                command_id: Some(format!("stop-{id}")),
+                preconditions: CommandPreconditions {
+                    instance_id: state.instance_id.clone(),
+                    expected_session_epoch: Some(state.control.session_epoch.clone()),
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+        })
     }
 
     /// Controls must still refer to the attached machine, session instance and
@@ -243,13 +274,6 @@ impl SessionFrameDispatcher {
                 match delivery {
                     Some(Delivery::Bound(turn)) => {
                         run.projector.set_turn_id(turn);
-                        if run.awaiting.take().is_some() {
-                            step.events.push(RunEventKind::StateChanged {
-                                state: DurableRunState::Running,
-                                error_code: None,
-                                error_message: None,
-                            });
-                        }
                     }
                     Some(Delivery::Rejected) => {
                         step.terminal = Some(DurableRunState::Failed);
@@ -283,6 +307,15 @@ impl SessionFrameDispatcher {
                 }
             }
             if let Some(turn) = run.projector.turn_id().map(str::to_owned) {
+                // The receipt or the feed can win the native binding race.
+                if run.awaiting.take().is_some() || run.reported == Some(Delivery::Queued) {
+                    run.reported = None;
+                    step.events.push(RunEventKind::StateChanged {
+                        state: DurableRunState::Running,
+                        error_code: None,
+                        error_message: None,
+                    });
+                }
                 let mut bindings = self.bindings.lock().unwrap();
                 bindings.entry(id.clone()).or_insert_with(|| BoundRun {
                     root_path: state.root_path.clone(),

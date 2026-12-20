@@ -175,6 +175,20 @@ impl AgentSessionPort for Machine {
             turns.len()
         };
         self.receipt()?;
+        if self.caps.supports_queue
+            && self.current.lock().unwrap().state == DurableRunState::Running
+        {
+            let waiting = DurableRun {
+                id: format!("sent-{index}"),
+                session_id: "chat".into(),
+                request_id: turn.request_id.clone(),
+                prompt: turn.prompt_text(),
+                state: DurableRunState::Queued,
+                ..Default::default()
+            };
+            self.runs.track(&waiting);
+            return Ok(waiting);
+        }
         Ok(self.push(|run| {
             *run = running();
             run.id = format!("sent-{index}");
@@ -473,6 +487,44 @@ fn edit_while_sending(cx: &mut TestAppContext, refused: bool) {
     assert!(cx.debug_bounds(IMAGE).is_none());
     assert_eq!(chat.machine.turns.lock().unwrap().len(), 1);
     assert!(chat.machine.controls.lock().unwrap().is_empty());
+}
+
+#[gpui::test]
+fn queue_button_sends_a_new_turn_and_a_full_queue_keeps_the_draft(cx: &mut TestAppContext) {
+    let mut caps = MachineCapabilities::remote_host(vec![]);
+    caps.supports_queue = true;
+    let (chat, cx) = setup_on(cx, caps, Some(running()));
+    cx.simulate_input("next");
+    draw(cx);
+    *chat.machine.refuse.lock().unwrap() = Some(SessionPortError::conflict("Queue full"));
+    click(cx, ACTION);
+    assert_eq!(chat.text(cx), "next");
+    assert_eq!(chat.machine.turns.lock().unwrap().len(), 1);
+    assert!(chat.machine.controls.lock().unwrap().is_empty());
+    click(cx, ACTION);
+    assert_eq!(chat.text(cx), "");
+    assert_eq!(
+        chat.ctrl.projection().turns.last().unwrap().status,
+        "queued"
+    );
+    assert_eq!(chat.ctrl.projection().running_turn(), Some("run-1"));
+    click(cx, ACTION);
+    assert_eq!(
+        *chat.machine.controls.lock().unwrap(),
+        [("run-1".into(), SessionControlAction::Stop)]
+    );
+}
+
+#[gpui::test]
+fn steer_alone_does_not_enable_ordinary_sends_during_a_turn(cx: &mut TestAppContext) {
+    let mut caps = MachineCapabilities::remote_host(vec![]);
+    caps.supports_steer = true;
+    let (chat, cx) = setup_on(cx, caps, Some(running()));
+    cx.simulate_input("not a steer");
+    cx.simulate_keystrokes("enter");
+    assert!(chat.machine.turns.lock().unwrap().is_empty());
+    assert!(chat.machine.controls.lock().unwrap().is_empty());
+    assert_eq!(chat.text(cx), "not a steer");
 }
 
 #[gpui::test]

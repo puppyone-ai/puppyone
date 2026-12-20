@@ -184,6 +184,10 @@ pub enum AgentSessionRequest {
         session_id: Option<String>,
         #[serde(default)]
         after_seq: u64,
+        /// Session discovery only: a sequence-zero Reset for each new
+        /// submission. Token deltas retain their per-run cursor and stream.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        admissions_only: bool,
     },
     UnsubscribeEvents {
         subscription_id: String,

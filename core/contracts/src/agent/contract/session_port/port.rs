@@ -2,9 +2,9 @@
 //! application and `DurableRun -> AgentProjection` projection helpers.
 use super::capabilities::MachineCapabilities;
 use super::controls::{SessionBindingMode, SessionControlSpec, SlashCommandSpec};
+use super::display_feed::DisplayRead;
 use super::interaction::SessionDiagnostic;
 use super::session_state::AgentControllerState;
-use super::display_feed::DisplayRead;
 use super::types::{
     ArtifactKind, ArtifactSource, DurableRun, DurableRunState, DurableToolCall, RunArtifact,
     RunEvent, RunEventKind, SessionCommand, SessionCommandOutcome, SessionControlAction,
@@ -80,8 +80,7 @@ pub struct SessionStatus {
 }
 
 /// Receives a [`SessionCommand`]'s outcome.
-pub type CommandReply =
-    Box<dyn FnOnce(Result<SessionCommandOutcome, SessionPortError>) + Send>;
+pub type CommandReply = Box<dyn FnOnce(Result<SessionCommandOutcome, SessionPortError>) + Send>;
 
 /// A draft written by the machine rather than the person (see
 /// [`SessionStatus::draft_override`]).
@@ -134,7 +133,10 @@ pub trait AgentSessionPort: Send + Sync {
     /// Calls `wake` whenever the session's status or display changes, for a
     /// port that knows when they do; returns the unsubscribe. `None`: the
     /// client follows the display by reading it.
-    fn subscribe_wake(&self, _wake: Arc<dyn Fn() + Send + Sync>) -> Option<Box<dyn FnOnce() + Send>> {
+    fn subscribe_wake(
+        &self,
+        _wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> Option<Box<dyn FnOnce() + Send>> {
         None
     }
 
@@ -284,7 +286,9 @@ fn text_layout(run: &DurableRun) -> TextLayout {
     }
     let at = |offset: Option<u64>| {
         let mut at = offset.map_or(text.len(), |offset| {
-            usize::try_from(offset).unwrap_or(usize::MAX).min(text.len())
+            usize::try_from(offset)
+                .unwrap_or(usize::MAX)
+                .min(text.len())
         });
         while !text.is_char_boundary(at) {
             at -= 1;
@@ -414,6 +418,7 @@ fn run_phase(run: Option<&DurableRun>) -> &'static str {
         {
             "waiting"
         }
+        Some(run) if run.state == DurableRunState::Queued => "waiting",
         Some(run) if run.state.is_active() => "running",
         _ => "ready",
     }
@@ -425,6 +430,9 @@ fn presentation_state(run: Option<&DurableRun>) -> &'static str {
     };
     if run.state == DurableRunState::OutcomeUnknown {
         return "outcome-unknown";
+    }
+    if run.state == DurableRunState::Queued {
+        return "idle";
     }
     if run.state.is_active() {
         return "running";
@@ -463,12 +471,10 @@ fn map_tool_status(tool: &DurableToolCall, run: DurableRunState) -> &'static str
 
 /// Projects a slice of unified [`DurableRun`]s into the transcript-ready
 /// [`AgentProjection`] consumed by `TranscriptView` and `ChatSessionShell`.
-pub fn project_durable_runs(
-    runs: &[DurableRun],
-    current_user_id: Option<&str>,
-) -> AgentProjection {
+pub fn project_durable_runs(runs: &[DurableRun], current_user_id: Option<&str>) -> AgentProjection {
     let current = current_run(runs);
-    let active = current.is_some_and(|run| run.state.is_active());
+    let active =
+        current.is_some_and(|run| run.state.is_active() && run.state != DurableRunState::Queued);
     let is_shared_session = runs.iter().any(|r| {
         r.visibility == SessionVisibility::Project
             || r.sender_id
@@ -503,7 +509,7 @@ pub fn project_durable_runs(
             "submissionId": run.request_id.starts_with("host-run-").then_some(&run.request_id),
             "text": run.prompt,
             "streaming": false,
-            "deliveryStatus": "accepted",
+            "deliveryStatus": if run.state == DurableRunState::Queued { "queued" } else { "accepted" },
             "sequence": base_seq,
             "updatedSequence": base_seq,
         });
@@ -684,7 +690,7 @@ pub fn project_durable_runs(
             rest if layout.tail > 0 => rest.trim_start_matches('\n'),
             rest => rest,
         };
-        if !reply.is_empty() || run.state.is_active() {
+        if !reply.is_empty() || (run.state.is_active() && run.state != DurableRunState::Queued) {
             let asst_id = assistant_part_id(&run.id, layout.tail);
             part_ids.push(asst_id.clone());
             messages.push(json!({
@@ -700,7 +706,9 @@ pub fn project_durable_runs(
             }));
         }
 
-        let turn_status = if run.state == DurableRunState::OutcomeUnknown {
+        let turn_status = if run.state == DurableRunState::Queued {
+            "queued"
+        } else if run.state == DurableRunState::OutcomeUnknown {
             "outcome-unknown"
         } else if run.state.is_active() {
             "running"

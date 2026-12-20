@@ -638,6 +638,7 @@ fn requests() -> Vec<(&'static str, AgentSessionRequest)> {
                 run_id: Some(RUN_ID.into()),
                 session_id: None,
                 after_seq: 3,
+                admissions_only: false,
             },
         ),
         (

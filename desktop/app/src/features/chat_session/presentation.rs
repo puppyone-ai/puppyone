@@ -135,6 +135,7 @@ fn agent_state_from_status(
                 streaming_text: true,
                 manual_approvals: snapshot.capabilities.supports_approvals,
                 steer: snapshot.capabilities.supports_steer,
+                queue: snapshot.capabilities.supports_queue,
                 structured_questions: snapshot.capabilities.supports_questions,
                 model_selection,
                 mode_selection,
@@ -201,6 +202,7 @@ pub(crate) fn chat_view(
     // The controller has already reconciled the machine and its display.
     // Provider inspection affects configuration, not the lifetime of this turn.
     view.running = snapshot.running();
+    view.queue_available = snapshot.capabilities.supports_queue;
     view.working = view.running || snapshot.submitting;
     view.presentation.running = view.running;
     if !snapshot.waiting_approval() {
@@ -249,7 +251,7 @@ fn status_decides(
     view.composer_placeholder = if running
         && snapshot.capabilities.machine_kind
             == crate::agent::contract::session_port::MachineKind::RemoteHost
-        && !snapshot.capabilities.supports_steer
+        && !snapshot.capabilities.supports_queue
     {
         t("hosts.agent.remoteRunningHint").into()
     } else {

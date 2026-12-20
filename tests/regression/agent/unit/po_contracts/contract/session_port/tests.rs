@@ -1252,6 +1252,20 @@ fn lifecycle_queue_does_not_hide_the_turn_that_can_be_stopped() {
     assert!(sessions.status(Some("s")).stopping);
     let display = project_durable_runs(&sessions.runs("s"), None);
     assert_eq!(display.running_turn_id.as_deref(), Some("run"));
+    let mut reader = FollowedDisplay::default();
+    assert!(reader.apply(sessions.read_cached_display(Some("s"), 0)));
+    assert_eq!(reader.display.running_turn(), Some("run"));
+    assert_eq!(reader.display.turns[1].status, "queued");
+    let prompt = reader.display.messages.last().unwrap();
+    assert_eq!(prompt.role, "user");
+    assert_eq!(prompt.delivery_status.as_deref(), Some("queued"));
+
+    // There can be a gap between the previous terminal and the next start.
+    // Keep the queue cancellable, but do not invent a live assistant turn.
+    let waiting = project_durable_runs(&[queued], None);
+    assert_eq!(waiting.running_turn(), None);
+    assert_eq!(waiting.turns[0].status, "queued");
+    assert_eq!(waiting.messages.len(), 1);
 }
 
 #[test]

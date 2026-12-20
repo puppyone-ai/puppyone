@@ -447,7 +447,11 @@ pub struct SteerTurn {
 pub struct InterruptTurn {
     pub root_path: String,
     pub session_id: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub turn_id: String,
+    /// A queued start has no native turn yet. Never redirect a late cancellation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub queued_command_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub command_id: Option<String>,
     #[serde(flatten)]
