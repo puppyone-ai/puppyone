@@ -10,8 +10,9 @@ fn block_margins_collapse_like_the_product_document() {
     // p → ul: lead-in paragraph couples tightly to its top-level list (4px);
     // ul → p: exiting a list restores the full paragraph break (14px);
     // ul → table: structured block's 16px wins.
-    let blocks =
-        parse("Two follow-ups:\n\n- one\n- two\n\nNext paragraph.\n\n| A | B |\n| - | - |\n| c | d |");
+    let blocks = parse(
+        "Two follow-ups:\n\n- one\n- two\n\nNext paragraph.\n\n| A | B |\n| - | - |\n| c | d |",
+    );
     assert_eq!(blocks.len(), 4);
     assert!((block_gap(&blocks[0], &blocks[1]) - LEAD_IN_LIST_GAP).abs() < 0.01);
     assert!((block_gap(&blocks[1], &blocks[2]) - 14.).abs() < 0.01);
@@ -775,4 +776,44 @@ fn split_streaming_parse_matches_settled_ast_on_completed_blocks() {
     merged.extend(split.stable.iter().cloned());
     merged.extend(split.tail.iter().cloned());
     assert_eq!(merged, *settled.stable);
+}
+
+#[test]
+fn assistant_bold_and_headings_share_the_same_primary_ink_as_body_prose() {
+    for dark in [false, true] {
+        let t = crate::theme::Theme::new(dark);
+        let palette = inline_palette(&t, None);
+        let expected = crate::theme::alpha(
+            crate::features::chat_session::ui::theme::AgentTheme::new(&t).text,
+            0.94,
+        );
+        assert_eq!(palette.text, expected, "dark={dark}");
+        assert_eq!(
+            palette.strong, palette.text,
+            "bold and headings must use the exact same primary gray as body prose (dark={dark})"
+        );
+
+        let blocks = parse("普通正文 **加粗强调** 正文收尾");
+        let Block::Paragraph { inlines, .. } = &blocks[0] else {
+            panic!("paragraph")
+        };
+        let mut out = Flattened::default();
+        flatten(
+            inlines,
+            true,
+            palette,
+            &mut out,
+            (FontWeight::MEDIUM, false, false, None),
+            crate::theme::sans(),
+        );
+        assert_eq!(out.runs.len(), 3);
+        assert_eq!(out.runs[0].font.weight, FontWeight::MEDIUM);
+        assert_eq!(out.runs[1].font.weight, FontWeight::SEMIBOLD);
+        assert_eq!(out.runs[2].font.weight, FontWeight::MEDIUM);
+        assert_eq!(
+            out.runs[1].color, out.runs[0].color,
+            "strong text must differ only by weight, not color (dark={dark})"
+        );
+        assert_eq!(out.runs[2].color, out.runs[0].color);
+    }
 }
