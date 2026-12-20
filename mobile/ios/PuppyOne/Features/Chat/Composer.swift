@@ -65,7 +65,7 @@ struct Composer: View {
         if working { return String(localized: "Queue a reply…") }
         if computer.status == .asleep { return String(localized: "Sending wakes \(computer.name)") }
         if computer.isPersonalHost, let model = chat.replyModelLabel ?? chat.model {
-            return String(localized: "Reply with \(model)…")
+            return String(localized: "Reply with \(chatModelHint(model))…")
         }
         if chat.turns.isEmpty { return String(localized: "Ask \(chat.agent.name)…") }
         return String(localized: "Reply…")

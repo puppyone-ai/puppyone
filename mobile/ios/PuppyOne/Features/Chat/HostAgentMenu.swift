@@ -1,5 +1,13 @@
 import SwiftUI
 
+/// Only shorten the composer's hint. The picker and the Host retain the full label and ID.
+func chatModelHint(_ label: String) -> String {
+    let parts = label.split(separator: "/", omittingEmptySubsequences: false)
+    guard parts.count == 2, !parts[0].isEmpty,
+          parts[1].lowercased().hasPrefix(parts[0].lowercased() + "-") else { return label }
+    return String(parts[1])
+}
+
 /// Normalize transparent margins in the source marks without changing shared assets.
 struct ChatAgentMark: View {
     let kind: AgentKind

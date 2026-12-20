@@ -194,8 +194,11 @@ struct ComputerChatList: View {
     var body: some View {
         let groups = store.directory.groups(on: c, history: history)
         let chats = groups.flatMap(\.chats)
-        ChatsStrip(c: c, chats: chats, folder: folder, pickFolder: pickFolder)
-            .task(id: c.id) { store.loadMissingCloudHistory(on: c) }
+        let layout = ChatListLayout(c, groups: groups, folder: folder)
+        if layout.showStrip {
+            ChatsStrip(c: c, chats: chats, folder: folder, pickFolder: pickFolder)
+                .task(id: c.id) { store.loadMissingCloudHistory(on: c) }
+        }
         if c.isPersonalHost && (history || store.directory.chats(on: c.id).contains(where: { $0.historyOnly })) {
             Picker("Chat list", selection: $history) {
                 Text("Chats").tag(false)
@@ -220,7 +223,7 @@ struct ComputerChatList: View {
             VStack(alignment: .leading, spacing: 0) {
                 LazyVStack(spacing: 0) {
                     ForEach(groups) { group in
-                        if c.isPersonalHost {
+                        if layout.showGroupNames {
                             PersonalChatGroupHeader(computer: c, group: group)
                         }
                         ForEach(group.chats, id: \.id) { ch in
@@ -238,11 +241,12 @@ struct ComputerChatList: View {
                     }
                 }
             }
+            .padding(.top, layout.showStrip ? 0 : 10)
         }
     }
 }
 
-/// The top strip on Chats: how many chats and what is active on the left; the folder new chats run in on the right.
+/// The folder selector is needed only when there is a choice on a personal computer.
 private struct ChatsStrip: View {
     var c: Computer
     var chats: [ChatModel]
@@ -330,11 +334,7 @@ private struct ComputerChatRow: View {
                 .background(Capsule().fill(PO.surface2))
         case .queued: Text("Waiting")
         default:
-            if let date = chat.updated {
-                Text(date, format: .relative(presentation: .numeric, unitsStyle: .narrow))
-            } else {
-                Text(chat.tm)
-            }
+            Text(ChatListLayout.timestamp(chat.updated, fallback: chat.tm))
         }
     }
 

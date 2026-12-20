@@ -52,6 +52,33 @@ final class ChatModelPickerTests: XCTestCase {
                                     status: .online, folders: ["home"], folderLabels: ["home": "Home"], registration: "one")
     private var place: Place { Place(cid: computer.id, folder: "home") }
 
+    func testOnlyShowFolderContextWhenItDistinguishesChatsOrControlsTheDestination() {
+        let home = ChatDirectory.Group(id: "home", chats: [])
+        let other = ChatDirectory.Group(id: "other", chats: [])
+        let single = ChatListLayout(computer, groups: [home], folder: "home")
+        XCTAssertFalse(single.showStrip)
+        XCTAssertFalse(single.showGroupNames)
+        var multiple = computer
+        multiple.folders.append("other")
+        let same = ChatListLayout(multiple, groups: [home], folder: "home")
+        XCTAssertTrue(same.showStrip)
+        XCTAssertFalse(same.showGroupNames)
+        XCTAssertTrue(ChatListLayout(multiple, groups: [home], folder: "other").showGroupNames)
+        XCTAssertTrue(ChatListLayout(multiple, groups: [home, other], folder: "home").showGroupNames)
+        XCTAssertTrue(ChatListLayout(multiple, groups: [], folder: nil).showStrip)
+    }
+
+    func testShortLabelsKeepProviderDisambiguationAndTimeFallback() {
+        XCTAssertEqual(chatModelHint("deepseek/deepseek-v4.1-flash"), "deepseek-v4.1-flash")
+        XCTAssertEqual(chatModelHint("provider/model"), "provider/model")
+        XCTAssertEqual(chatModelHint("Model A"), "Model A")
+        XCTAssertEqual(ChatListLayout.timestamp(nil, fallback: "1h"), "1h")
+        let now = Date()
+        let time = ChatListLayout.timestamp(now.addingTimeInterval(-259200), fallback: "", now: now)
+        XCTAssertFalse(time.isEmpty)
+        XCTAssertFalse(time.contains("ago"))
+    }
+
     private func load(_ picker: HostAgentPicker, _ feed: ModelFeed) async {
         picker.follow(at: place, registration: computer.registration) { feed }
         feed.publish()
