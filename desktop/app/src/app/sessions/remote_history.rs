@@ -6,6 +6,17 @@ use crate::features::session_ports::HostClient;
 use std::sync::Arc;
 
 impl Sessions {
+    pub(in crate::app) fn loading_remote_card(&self, card: &Card) -> bool {
+        // A completed task stays in the slot to deduplicate this navigation.
+        self.remote_history
+            .as_ref()
+            .is_some_and(|(generation, task)| {
+                self.context().is_current(*generation) && !task.is_ready()
+            })
+            && self.matches_scope(card)
+            && card.is_remote_placeholder()
+    }
+
     pub(in crate::app) fn load_remote_history(
         &mut self,
         device: &str,
@@ -41,6 +52,8 @@ impl Sessions {
                 {
                     return;
                 }
+                // Stop showing placeholders even for an empty, failed or rejected reply.
+                cx.notify();
                 let authorized = crate::features::hosts::current(cx).is_some_and(|catalog| {
                     catalog.hosts().is_some_and(|h| Arc::ptr_eq(&h, &hosts))
                         && catalog
@@ -57,10 +70,10 @@ impl Sessions {
                 };
                 if s.library.merge_remote_history(&device, &folder, &history) {
                     s.persist();
-                    cx.notify();
                 }
             });
         });
         self.remote_history = Some((generation, task));
+        cx.notify();
     }
 }

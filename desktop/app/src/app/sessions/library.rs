@@ -287,6 +287,16 @@ impl Card {
                 .find(|t| !t.is_empty())
         })
     }
+    /// Only a bare status row is a placeholder. Never mask a named card,
+    /// a split workspace, or a Host-confirmed chat with no display metadata.
+    pub(super) fn is_remote_placeholder(&self) -> bool {
+        self.machine.is_remote()
+            && matches!(self.sessions.as_slice(), [session] if session.status_only())
+            && self
+                .title()
+                .and_then(crate::agent::contract::display_state::sanitize_session_title)
+                .is_none()
+    }
     pub fn is_draft(&self) -> bool {
         self.sessions.iter().all(Session::is_draft)
     }

@@ -55,6 +55,7 @@ impl MachineDescriptor {
 /// Resolved presentation data for one sidebar card row across all layouts.
 pub(super) struct CardPresentation {
     pub title: SharedString,
+    pub loading: bool,
     pub draft: bool,
     pub shown: bool,
     pub mark: Option<Mark>,
@@ -292,7 +293,8 @@ impl AgentSidebar {
             .and_then(crate::agent::contract::display_state::sanitize_session_title)
             .map_or_else(|| fallback_title.to_owned(), str::to_owned)
             .into();
-        let shown = (!self.overview || self.overview_chat_open) && s.shown() == Some(card.id.as_str());
+        let shown =
+            (!self.overview || self.overview_chat_open) && s.shown() == Some(card.id.as_str());
         let mark = s.card_mark(card);
         let unread = !draft && mark == Some(Mark::Unread);
         let front = s.focused(card).or(card.sessions.first());
@@ -382,6 +384,7 @@ impl AgentSidebar {
 
         CardPresentation {
             title,
+            loading: agent_icon_key.is_none() && s.loading_remote_card(card),
             draft,
             shown,
             mark,

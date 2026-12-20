@@ -49,6 +49,7 @@ fn history_confirms_a_status_card_without_moving_it_or_overwriting_another_path(
     };
     library.reconcile_remote_host_sessions("studio", &[status], |_| false);
     let id = library.cards[0].id.clone();
+    assert!(library.cards[0].is_remote_placeholder());
     let history = [SessionSummary {
         id: "one".into(),
         title: Some("From Windows".into()),
@@ -56,7 +57,9 @@ fn history_confirms_a_status_card_without_moving_it_or_overwriting_another_path(
         ..Default::default()
     }];
     assert!(!library.merge_remote_history("studio", "other", &history));
+    assert!(library.cards[0].is_remote_placeholder());
     assert!(library.merge_remote_history("studio", "notes", &history));
+    assert!(!library.cards[0].is_remote_placeholder());
     assert!(!library.merge_remote_history("studio", "notes", &history));
     assert!(!library.merge_remote_history("studio", "notes", &[]));
     assert!(
@@ -108,6 +111,8 @@ fn history_ignores_invalid_and_archived_entries_and_leaves_drafts_alone() {
     assert_eq!(library.cards.len(), 2);
     assert_eq!(library.cards[0], draft);
     assert_eq!(library.cards[1].sessions[0].thread_id(), Some("new"));
+    assert!(!draft.is_remote_placeholder());
+    assert!(!library.cards[1].is_remote_placeholder());
     assert!(
         !library
             .reconcile_remote_host_sessions("pc", &[], |_| false)
@@ -134,6 +139,7 @@ fn status_updates_cannot_retarget_an_existing_conversation() {
             .reconcile_remote_host_sessions("studio", &[entry.clone()], |_| false)
             .0
     );
+    assert!(!library.cards[0].is_remote_placeholder());
     entry.folder_id = "other".into();
     entry.title = Some("Unrelated".into());
     assert!(
