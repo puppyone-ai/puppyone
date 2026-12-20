@@ -24,8 +24,14 @@ struct CoreFileView: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }
+                .id(ObjectIdentifier(session))
                 .task(id: session.needsWriter) {
                     if session.needsWriter { await prepare(session) }
+                }
+                .task(id: phase == .active && state == .ready && session.followsChanges) {
+                    if phase == .active, state == .ready, session.followsChanges {
+                        await store.followFile(cid, path: path, session: session)
+                    }
                 }
             } else if state != .ready {
                 ScrollView { FilesWaiting(cid: cid, name: store.directory.computer(cid)?.name ?? "") }

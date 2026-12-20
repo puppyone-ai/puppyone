@@ -9,6 +9,11 @@ struct FileWriter {
     let submit: @MainActor (String, String) async throws -> FileSaveResult
 }
 
+enum FileUpdate {
+    case writable(FileWriter)
+    case readOnly(MobileFilePreview)
+}
+
 @MainActor @Observable
 final class FileSession {
     private struct Frame {
@@ -66,6 +71,44 @@ final class FileSession {
     var format: String { String(describing: kind) }
     var hasPendingChanges: Bool { dirty || saving || uncertain || conflict != nil }
     var needsWriter: Bool { canEdit && !editing && !recoverable }
+    var followsChanges: Bool {
+        !revoked && kind != .preview && !recoverable && conflict == nil && (editing || readOnly != nil)
+    }
+
+    /// Network reads never lock the editor. A keystroke, an undo or a new
+    /// composition during the read makes this result unusable, even if the
+    /// new text has already been saved by the time the read completes.
+    func refresh(_ read: () async throws -> FileUpdate) async throws -> Bool {
+        var available: Bool {
+            followsChanges && !busy && !composing && !hasPendingChanges && !Task.isCancelled
+        }
+        guard available else { return false }
+        let version = serial
+        let update = try await read()
+        guard available, serial == version else { return false }
+        let text: String
+        switch update {
+        case .writable(let next):
+            guard editing, canEdit else { return false }
+            // Even identical text might have a new revision or line endings.
+            writer = next
+            text = next.base
+        case .readOnly(let preview):
+            guard case .text(let value, _, _) = preview.content, preview.editor == kind,
+                  !editing || preview.readOnlyReason != nil else { return false }
+            readOnly = preview.readOnlyReason ?? readOnly
+            text = value
+        }
+        if !base.utf8.elementsEqual(text.utf8) {
+            resetBase(text)
+            message = nil
+        }
+        if !canEdit {
+            writer = nil
+            editing = false
+        }
+        return true
+    }
 
     func load(_ read: () async throws -> MobileFilePreview) async throws {
         guard !revoked, !editing, !busy else { return }

@@ -135,3 +135,24 @@ fn marks_are_utf16_and_opaque_blocks_do_not_emit_nested_styles() {
         assert!(marks.iter().any(|m| m.kind == kind));
     }
 }
+
+#[test]
+fn file_watch_rejects_escape_and_wakes_an_idle_consumer_on_stop() {
+    use std::time::Duration;
+
+    let (root, shared, _ws) = fixture();
+    fs::write(root.path().join("test.txt"), "abc").unwrap();
+    let mobile = Mobile { shared };
+    crate::runtime::get().block_on(async {
+        assert!(mobile.watch_file("project".into(), "../test.txt".into()).await.is_err());
+        let reader = mobile.watch_file("project".into(), "test.txt".into()).await.unwrap();
+        let waiting = reader.clone();
+        let task = tokio::spawn(async move {
+            while waiting.next_change(3).await.unwrap() {}
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!task.is_finished());
+        reader.stop();
+        tokio::time::timeout(Duration::from_secs(1), task).await.unwrap().unwrap();
+    });
+}

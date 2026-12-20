@@ -1,5 +1,7 @@
 import Foundation
 
+extension MobileFileWatch: FileWatch {}
+
 extension CoreBackend {
     var fileAccount: String? { core?.fileAccountScope() }
 
@@ -14,6 +16,15 @@ extension CoreBackend {
             return try await folder.filePreview(path: path.dropFirst().joined(separator: "/"))
         }
         return try await core.filePreview(computerId: computerId, path: path.joined(separator: "/"))
+    }
+
+    func watchFile(computerId: String, path: [String]) async throws -> any FileWatch {
+        guard let core else { throw MobileError.Configuration }
+        if computerId.hasPrefix("device:") {
+            let folder = try personal.folder(computerId, path.first)
+            return try await folder.watchFile(path: path.dropFirst().joined(separator: "/"))
+        }
+        return try await core.watchFile(computerId: computerId, path: path.joined(separator: "/"))
     }
 
     func edit(computerId: String, path: [String]) async throws -> FileWriter {

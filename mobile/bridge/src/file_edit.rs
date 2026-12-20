@@ -5,6 +5,8 @@ use po_contracts::formats::{self, markdown::MarkdownDialect};
 use po_workspace::cloud::auth::model::Binding;
 use po_workspace::workspace::{Document, Workspace, hosts::protocol::Capability};
 use sha2::{Digest, Sha256};
+mod watch;
+pub use watch::MobileFileWatch;
 use std::{
     path::Path,
     sync::{Arc, Mutex, Weak},

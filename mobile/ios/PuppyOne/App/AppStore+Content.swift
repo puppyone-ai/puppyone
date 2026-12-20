@@ -89,6 +89,59 @@ extension AppStore {
         }
     }
 
+    /// The visible file owns one subscription. Returning to the foreground
+    /// starts a new one with an initial invalidation covering missed changes.
+    func followFile(_ cid: String, path: [String], session: FileSession) async {
+        guard let files = backend.files else { return }
+        var delay = 1
+        while !Task.isCancelled, session.followsChanges, filesState[cid] == .ready,
+              (try? fileIdentity(cid, path: path)) == session.id {
+            do {
+                let watch = try await files.watchFile(computerId: cid, path: path)
+                defer { watch.stop() }
+                while !Task.isCancelled, session.followsChanges {
+                    let changed = try await withTaskCancellationHandler {
+                        try await watch.nextChange(visibleBytes: UInt64(session.source.utf8.count))
+                    } onCancel: { watch.stop() }
+                    guard changed else { return }
+                    // Give atomic replacements time to settle. Keep the event
+                    // pending while the keyboard or autosave owns the buffer.
+                    try await Task.sleep(for: .milliseconds(120))
+                    while session.followsChanges {
+                        let applied = try await session.refresh {
+                            try await currentFile(cid, path: path, session: session, files: files)
+                        }
+                        if applied { break }
+                        try await Task.sleep(for: .milliseconds(250))
+                    }
+                    delay = 1
+                }
+            } catch {
+                // Preserve the last good working copy through a transient
+                // disconnect or a save that briefly removes the old path.
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                delay = min(delay * 2, 30)
+            }
+        }
+    }
+
+    private func currentFile(_ cid: String, path: [String], session: FileSession,
+                             files: any FileBrowser) async throws -> FileUpdate {
+        if session.editing {
+            do {
+                return .writable(try await fileWriter(cid, path: path, for: session))
+            } catch {
+                // A replacement can cross an editing limit or become read-only.
+                guard !Task.isCancelled, !session.revoked else { throw error }
+            }
+        }
+        guard try fileIdentity(cid, path: path) == session.id else { throw ServiceUnavailable() }
+        let preview = try await files.preview(computerId: cid, path: path)
+        guard try fileIdentity(cid, path: path) == session.id,
+              !session.editing || preview.readOnlyReason != nil else { throw ServiceUnavailable() }
+        return .readOnly(preview)
+    }
+
     func versions(_ cid: String, more: Bool) async throws -> VersionList {
         guard let files = backend.files else { throw ServiceUnavailable() }
         return try await files.versions(computerId: cid, more: more)

@@ -55,6 +55,80 @@ final class FileAutosaveTests: XCTestCase {
         XCTAssertTrue(s.canRedo)
     }
 
+    func testDesktopRefreshCannotReplaceCompositionDirtyTextOrACompletedNewerSave() async throws {
+        let (_, s) = try await fixture()
+        let next = FileWriter(base: "desktop") { _, _ in
+            XCTFail("Unexpected replacement writer")
+            throw CancellationError()
+        }
+        await s.start {
+            FileWriter(base: "original") { _, text in .saved(text: text) }
+        }
+        s.composing = true
+        let marked = try await s.refresh {
+            XCTFail("Do not fetch while composing")
+            return .writable(next)
+        }
+        XCTAssertFalse(marked)
+        s.composing = false
+        let late = try await s.refresh {
+            s.change("手机")
+            let dirty = try await s.refresh { .writable(next) }
+            XCTAssertFalse(dirty)
+            await s.save()
+            return .writable(next)
+        }
+        XCTAssertFalse(late)
+        XCTAssertEqual(s.source, "手机")
+        XCTAssertFalse(s.hasPendingChanges)
+        let revoked = try await s.refresh {
+            s.revoke()
+            return .writable(next)
+        }
+        XCTAssertFalse(revoked)
+        XCTAssertTrue(s.source.isEmpty)
+    }
+
+    func testDesktopRefreshUpdatesTableRevisionAndReadOnlyAccessWithoutSaving() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let key = FileIdentity(account: "tests", computer: "c", registration: nil, path: ["table.csv"])
+        let s = FileSession(key, drafts: DraftStore(root: root))
+        try await s.load {
+            MobileFilePreview(content: .text(text: "a,b", kind: "csv", language: nil), editor: .csv, readOnlyReason: nil)
+        }
+        var saved = [String]()
+        await s.start {
+            FileWriter(base: "a,b") { _, _ in
+                XCTFail("Stale writer")
+                throw CancellationError()
+            }
+        }
+        let refreshed = try await s.refresh {
+            .writable(FileWriter(base: "a,电脑") { base, next in
+                XCTAssertEqual(base, "a,电脑")
+                saved.append(next)
+                return .saved(text: next)
+            })
+        }
+        XCTAssertTrue(refreshed)
+        XCTAssertEqual(s.table?.value(0, 1), "电脑")
+        XCTAssertFalse(s.canUndo)
+        XCTAssertTrue(saved.isEmpty)
+        s.change("a,手机")
+        await s.save()
+        XCTAssertEqual(saved, ["a,手机"])
+        let locked = try await s.refresh {
+            .readOnly(MobileFilePreview(content: .text(text: "a,锁定", kind: "csv", language: nil),
+                                        editor: .csv, readOnlyReason: "Read only"))
+        }
+        XCTAssertTrue(locked)
+        XCTAssertEqual(s.table?.value(0, 1), "锁定")
+        XCTAssertFalse(s.editing)
+        XCTAssertFalse(s.canEdit)
+        XCTAssertFalse(s.canUndo)
+    }
+
     func testLeaveDuringWriteDrainsLatestInputAndReleasesSession() async throws {
         let (registry, s) = try await fixture()
         var writes = [String]()

@@ -1,4 +1,5 @@
 import SwiftUI
+import Synchronization
 import UIKit
 import XCTest
 @testable import PuppyOne
@@ -6,8 +7,18 @@ import XCTest
 /// Exercise the real file route and its sibling dock. Only the workspace is a fixture.
 @MainActor
 final class FileInlineTests: XCTestCase {
-    private final class Layout {
+    @Observable fileprivate final class Layout {
         var dockHeight: CGFloat?
+        var phase = ScenePhase.active
+    }
+
+    private struct TestScene<Content: View>: View {
+        let layout: Layout
+        let content: Content
+
+        var body: some View {
+            content.environment(\.scenePhase, layout.phase)
+        }
     }
 
     /// A paired device may launch the runner behind the lock screen. Do not
@@ -67,7 +78,8 @@ final class FileInlineTests: XCTestCase {
             NavigationStack { CoreFileView(cid: cid, path: path) }
             ComputerDock().onGeometryChange(for: CGFloat.self) { $0.size.height } action: { layout.dockHeight = $0 }
         }.environment(store)
-        let host = UIHostingController(rootView: root)
+        // A UIHostingController created outside WindowGroup has no scene phase.
+        let host = UIHostingController(rootView: TestScene(layout: layout, content: root))
         window.rootViewController = host
         window.makeKeyAndVisible()
         try await waitFor { self.editor(in: host.view) != nil && (layout.dockHeight ?? 0) > 0 }
@@ -78,11 +90,32 @@ final class FileInlineTests: XCTestCase {
         XCTAssertEqual(text.isEditable, writable)
         XCTAssertEqual(backend.opens, writable ? 1 : 0)
         XCTAssertEqual(backend.writes, 0)
-        guard writable else { return }
+        try await waitFor { backend.watch != nil }
+        if writable {
+            XCTAssertTrue(text.becomeFirstResponder())
+            try await waitFor { layout.dockHeight == 0 }
+        }
+        backend.text = "# 来自电脑\n\n**今天完成**\n"
+        backend.watch?.signal()
+        try await waitFor { text.text.contains("来自电脑") }
+        XCTAssertTrue(self.editor(in: host.view) === text)
+        XCTAssertEqual(text.isFirstResponder, writable)
+        XCTAssertEqual(text.isEditable, writable)
+        XCTAssertEqual(backend.opens, writable ? 2 : 0)
+        XCTAssertEqual(backend.writes, 0)
+        guard writable else {
+            let previous = try XCTUnwrap(backend.watch)
+            layout.phase = .background
+            try await waitFor { previous.stopped }
+            backend.text = "# 新版本\n"
+            layout.phase = .active
+            try await waitFor { text.text.contains("新版本") }
+            XCTAssertFalse(text.isEditable)
+            XCTAssertEqual(backend.opens, 0)
+            return
+        }
         let session = try await store.previewSession(cid, path: path)
         defer { session.discard() }
-        XCTAssertTrue(text.becomeFirstResponder())
-        try await waitFor { layout.dockHeight == 0 }
         text.selectedRange = (text.text as NSString).range(of: "今天")
         text.insertText("明天")
         XCTAssertTrue(session.canSave)
@@ -90,6 +123,12 @@ final class FileInlineTests: XCTestCase {
         try await waitFor { backend.writes == 1 && !session.hasPendingChanges }
         XCTAssertEqual(backend.writes, 1)
         XCTAssertTrue(backend.text.contains("**明天完成**"))
+        XCTAssertTrue(backend.text.contains("来自电脑"))
+        let serial = session.serial
+        backend.watch?.signal()
+        try await waitFor { backend.opens >= 3 }
+        XCTAssertEqual(session.serial, serial)
+        XCTAssertTrue(session.canUndo)
         XCTAssertTrue(text.isEditable)
         XCTAssertFalse(session.hasPendingChanges)
         text.selectedRange = (text.text as NSString).range(of: "明天")
@@ -100,6 +139,21 @@ final class FileInlineTests: XCTestCase {
     }
 }
 
+private final class InlineWatch: FileWatch {
+    private let events = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    private let finished = Mutex(false)
+    var stopped: Bool { finished.withLock { $0 } }
+    func signal() { events.continuation.yield(()) }
+    func stop() {
+        finished.withLock { $0 = true }
+        events.continuation.finish()
+    }
+    func nextChange(visibleBytes: UInt64) async throws -> Bool {
+        for await _ in events.stream { return true }
+        return false
+    }
+}
+
 @MainActor
 private final class InlineWorkspace: Backend, FileBrowser {
     let sample = SampleBackend()
@@ -107,6 +161,7 @@ private final class InlineWorkspace: Backend, FileBrowser {
     var text = "# 项目进展\n\n**今天完成**\n\n- [ ] 核对报告\n"
     var opens = 0
     var writes = 0
+    var watch: InlineWatch?
     let fileAccount: String? = UUID().uuidString
 
     init(writable: Bool) { self.writable = writable }
@@ -134,6 +189,13 @@ private final class InlineWorkspace: Backend, FileBrowser {
     func preview(computerId: String, path: [String]) async throws -> MobileFilePreview {
         MobileFilePreview(content: .text(text: text, kind: "markdown", language: nil), editor: .markdown,
                           readOnlyReason: writable ? nil : "Read only")
+    }
+
+    func watchFile(computerId: String, path: [String]) async throws -> any FileWatch {
+        let current = InlineWatch()
+        if watch != nil { current.signal() }
+        watch = current
+        return current
     }
 
     func edit(computerId: String, path: [String]) async throws -> FileWriter {

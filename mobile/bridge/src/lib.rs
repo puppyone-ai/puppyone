@@ -41,7 +41,7 @@ pub use agents::{
 pub use chat::{
     ApprovalDecision, ApprovalInfo, ChatEvents, ChatInfo, ChatUpdate, LiveChat, StepInfo, StepLane, TurnInfo,
 };
-pub use file_edit::{FileEditorKind, FileSaveResult, MobileFileEdit, MobileFilePreview, OpenFileEdit};
+pub use file_edit::{FileEditorKind, FileSaveResult, MobileFileEdit, MobileFilePreview, MobileFileWatch, OpenFileEdit};
 pub use file_markup::{FileMark, MarkKind, file_markup};
 pub use files::{ChangeKind, ChangedFile, FileContent, FileEntry, FilesState, VersionInfo, VersionList};
 pub use markdown::{
