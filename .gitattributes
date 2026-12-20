@@ -4,3 +4,8 @@
 *.ansi binary
 # Product marks are imported byte for byte (tools/import-integration-marks.py).
 assets/integrations/* binary
+
+# Preserve original line endings of the imported Web icons.
+web/public/assets/icons/integrations/notion.svg -text
+web/public/icons/notion.svg -text
+web/public/icons/pdf.svg -text
