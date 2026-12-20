@@ -273,6 +273,34 @@ fn host_history_preserves_submission_for_chat_attribution() {
 }
 
 #[test]
+fn submission_identity_is_the_request_not_the_run_or_prompt() {
+    let ids = [
+        "550e8400-e29b-41d4-a716-446655440000",
+        "client-request",
+        "",
+        "  ",
+    ];
+    let runs = ids
+        .iter()
+        .enumerate()
+        .map(|(i, id)| DurableRun {
+            id: format!("host-run-{i}"),
+            request_id: (*id).into(),
+            prompt: "again".into(),
+            state: DurableRunState::Succeeded,
+            ..Default::default()
+        })
+        .collect::<Vec<_>>();
+    let display = project_durable_runs(&runs, None);
+    let actual = display
+        .messages
+        .iter()
+        .map(|m| m.submission_id.as_deref())
+        .collect::<Vec<_>>();
+    assert_eq!(actual, [Some(ids[0]), Some(ids[1]), None, None]);
+}
+
+#[test]
 fn session_port_types_roundtrip_json_cleanly() {
     let turn = SubmitTurn {
         request_id: "550e8400-e29b-41d4-a716-446655440000".into(),
