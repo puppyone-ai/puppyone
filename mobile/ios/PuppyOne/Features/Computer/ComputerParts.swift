@@ -156,12 +156,11 @@ struct ComputerChatList: View {
     var c: Computer
     var folder: String?
     var refreshID: Int
-    @Binding var history: Bool
     var pickFolder: (String) -> Void
     var suggest: (String) -> Void
 
     var body: some View {
-        let groups = store.directory.groups(on: c, history: history)
+        let groups = store.directory.groups(on: c, history: false)
         let chats = groups.flatMap(\.chats)
         let layout = ChatListLayout(c, groups: groups, folder: folder)
         TabStrip(tab: .chats) {
@@ -170,15 +169,6 @@ struct ComputerChatList: View {
             }
         }
         .task(id: c.id) { store.loadMissingCloudHistory(on: c) }
-        if c.isPersonalHost && (history || store.directory.chats(on: c.id).contains(where: { $0.historyOnly })) {
-            Picker("Chat list", selection: $history) {
-                Text("Chats").tag(false)
-                Text("History").tag(true)
-            }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, 22)
-            .accessibilityIdentifier("personal-chat-list")
-        }
         if c.isPersonalHost && c.canStartChat {
             PersonalChatHistory(computer: c, refreshID: refreshID, empty: chats.isEmpty,
                                 canStart: c.canSend(in: folder), suggest: suggest)
