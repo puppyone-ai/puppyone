@@ -122,19 +122,33 @@ impl TranscriptModel {
                 .paint
                 .horizontal_inset(),
         );
+        let md_width = (content_width - 2. * visuals::chat().content_inset - inset).max(1.);
+        let unfold = (!reduce_motion && !body.is_empty())
+            .then(|| self.unfold_states.get(&id).cloned())
+            .flatten();
+        let veil_color = (!self.skin.has_background(Region::Layout)
+            && !self.skin.has_background(Region::Workbench)
+            && self
+                .skin
+                .root(Region::AssistantMessage)
+                .paint
+                .background
+                .is_none()
+            && self.skin.root(Region::Markdown).paint.background.is_none())
+        .then_some(a.canvas);
         let markdown_body = (!body.is_empty()).then(|| {
             let reveal = if !reduce_motion && !text.is_empty() {
                 self.reveal_states.get_mut(&id)
             } else {
                 None
             };
-            markdown::render_in_transcript(
+            let rendered = markdown::render_in_transcript(
                 self.skin.root(Region::Markdown),
                 body,
                 palette,
                 &id,
                 row_index,
-                (content_width - 2. * visuals::chat().content_inset - inset).max(1.),
+                md_width,
                 streaming,
                 Some(language.as_ref()),
                 selection,
@@ -143,7 +157,13 @@ impl TranscriptModel {
                 actions,
                 window,
                 cx,
-            )
+            );
+            if let Some(unfold) = unfold {
+                unfold.borrow_mut().observe_content(md_width, body.len());
+                super::unfold::stream_unfold(rendered.into_any_element(), unfold, veil_color)
+            } else {
+                rendered.into_any_element()
+            }
         });
         let body = div()
             .relative()
@@ -209,6 +229,7 @@ impl TranscriptModel {
                             .on_click(on_transcript_click(weak, move |s, _, _, cx| {
                                 {
                                     let mut m = s.model.borrow_mut();
+                                    m.unfold_states.remove(&answer);
                                     if !m.full_answers.remove(&answer) {
                                         m.full_answers.insert(answer.clone());
                                     }
