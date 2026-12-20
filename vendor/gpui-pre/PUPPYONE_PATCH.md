@@ -48,11 +48,3 @@ elements on every frame. `TextLayout::layout` already short-circuits when its
 `TextLayout` across scroll frames when text, runs, style, scale factor, and
 container width are unchanged, avoiding repeated `shape_text` and `resolve_font`
 work on every 120Hz scroll tick.
-
-# Text behind translucent controls
-
-`Window::paint_text_backdrop` in `src/window.rs` adds an eight-sample text
-diffusion pass over an already tinted rectangle. It reuses the visible glyph
-atlas, respects the original clipping masks, and leaves the foreground controls
-and hit targets alone. Images and other non-text content pass through just the
-tint. Replace this helper if upstream adds a native backdrop filter.

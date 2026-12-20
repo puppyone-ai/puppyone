@@ -23,7 +23,7 @@ pub(crate) struct ComposerSlots {
 impl ComposerSlots {
     /// Keep the two actions on the last line as the same editor grows.
     /// Only the card receives the focus border and drag highlight.
-    pub(super) fn mount_reply(self, frame: Div, skin: &Skin, canvas: Rgba) -> (Div, Option<Div>) {
+    pub(super) fn mount_reply(self, frame: Div, skin: &Skin) -> (Div, Option<Div>) {
         let [attach, visibility, sync] = self.leading;
         let spacing = visuals::spacing();
         let row = composer_toolbar()
@@ -48,26 +48,16 @@ impl ComposerSlots {
             .children(self.visual)
             .child(row);
 
-        // The transcript can scroll behind the dock. Cover only the controls
-        // so the text stays readable and the rest of the row stays transparent.
         let controls =
             (visibility.is_some() || sync.is_some() || self.picker.is_some()).then(|| {
-                let control = |element| {
-                    div()
-                        .min_w_0()
-                        .rounded(px(crate::theme::metric::CONTROL_RADIUS))
-                        .bg(canvas)
-                        .block_mouse_except_scroll()
-                        .child(element)
-                };
                 composer_toolbar()
                     .min_w_0()
                     .mt(px(spacing.tight))
                     .gap(px(spacing.tight))
-                    .children(visibility.map(control))
-                    .children(sync.map(control))
+                    .children(visibility)
+                    .children(sync)
                     .child(div().flex_1())
-                    .children(self.picker.map(control))
+                    .children(self.picker)
             });
         (card, controls)
     }

@@ -3,7 +3,6 @@
 //!
 //! The selected template sets shared column metrics. The host retains
 //! the header, status, scrolling transcript, approval and composer lifetimes.
-use super::TranscriptView;
 use crate::theme;
 use crate::ui::appearance::ActiveAppearance;
 use gpui::{prelude::*, *};
@@ -15,12 +14,11 @@ pub struct ChatSessionShell {
     skin: std::sync::Arc<crate::features::ui_templates::Skin>,
     header: Option<AnyElement>,
     status_items: Vec<AnyElement>,
-    transcript: Entity<TranscriptView>,
+    transcript: AnyElement,
     empty_state: Option<AnyElement>,
     dock_banners: Vec<AnyElement>,
     footer: Option<AnyElement>,
     show_dock: bool,
-    readonly: bool,
     announcer: Option<AnyElement>,
 }
 
@@ -39,17 +37,16 @@ impl ChatSessionShell {
     /// `TranscriptListView` while keeping scroll-reactive overlays (fading
     /// vertical scrollbar, top fade, "Jump to latest") as an uncached sibling so
     /// scrollbar animations never stall and never re-render transcript rows.
-    pub fn new(transcript: Entity<TranscriptView>) -> Self {
+    pub fn new(transcript: impl IntoElement) -> Self {
         Self {
             skin: crate::features::ui_templates::official(),
             header: None,
             status_items: Vec::new(),
-            transcript,
+            transcript: transcript.into_any_element(),
             empty_state: None,
             dock_banners: Vec::new(),
             footer: None,
             show_dock: true,
-            readonly: false,
             announcer: None,
         }
     }
@@ -83,11 +80,6 @@ impl ChatSessionShell {
     /// `ReadOnlyTaskDock` for teammate-owned tasks.
     pub fn footer(mut self, footer: Option<AnyElement>) -> Self {
         self.footer = footer;
-        self
-    }
-
-    pub(super) fn readonly(mut self, readonly: bool) -> Self {
-        self.readonly = readonly;
         self
     }
 
@@ -129,19 +121,13 @@ impl ChatSessionShell {
                 )
         });
 
-        // Only the ordinary composer floats. Keep empty-state centring, status
-        // prompts, blocking decisions and custom template slots in normal flow.
-        let floating = self.show_dock
-            && !self.readonly
-            && self.empty_state.is_none()
-            && self.dock_banners.is_empty()
-            && self.skin.floating_composer();
-        let mut probe = TranscriptView::dock_probe(&self.transcript, floating, cx);
         let conversation = div()
             .relative()
             .flex_1()
             .min_h_0()
-            .when(!floating, |d| d.children(probe.take()))
+            // Clip the entire transcript at the dock edge, including the
+            // gutters outside the editor and the space below it.
+            .overflow_hidden()
             .child(self.transcript)
             .children(self.empty_state);
 
@@ -161,9 +147,6 @@ impl ChatSessionShell {
             }
             v_flex()
                 .debug_selector(|| "agent-dock".into())
-                .when(floating, |d| {
-                    d.absolute().bottom_0().left_0().children(probe.take())
-                })
                 .when(fill, |d| d.h_full().min_h_0())
                 .w_full()
                 .flex_shrink_0()

@@ -378,15 +378,7 @@ impl Skin {
             .filter(|v| v.style.compact == Some(true))
             .map(|v| &v.style)
     }
-    /// Preserve explicit template geometry, materials and full-height editors.
-    pub(crate) fn floating_composer(&self) -> bool {
-        self.chat_layout().is_none()
-            && self.root(Region::Layout) == reference(self.dark).root(Region::Layout)
-            && self.root(Region::Composer).paint.background.is_none()
-            && self.regions.composer.is_none()
-    }
-
-    /// A custom composer owns its slot order, even when it also floats.
+    /// A custom composer owns its slot order, including the picker and send button.
     pub(crate) fn default_composer(&self) -> bool {
         self.chat_layout().is_none()
             && self.regions.composer.is_none()

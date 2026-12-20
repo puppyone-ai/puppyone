@@ -405,45 +405,6 @@ impl TranscriptView {
         cx.notify();
     }
 
-    /// Measure the mounted dock, including its gutters and a growing draft.
-    /// A normal text edit at the same height must not invalidate the list.
-    pub(crate) fn dock_probe(view: &Entity<Self>, floating: bool, cx: &App) -> Option<AnyElement> {
-        let scroll = view.read(cx).scroll.clone();
-        if !floating && scroll.dock_height() == 0. {
-            return None;
-        }
-        let weak = view.downgrade();
-        Some(
-            canvas(
-                move |bounds, _, cx| {
-                    let height = if floating {
-                        f32::from(bounds.size.height)
-                    } else {
-                        0.
-                    };
-                    if (height - scroll.dock_height()).abs() < 0.5 {
-                        return;
-                    }
-                    cx.defer(move |cx| {
-                        let _ = weak.update(cx, |s, cx| {
-                            s.scroll.set_dock_height(height);
-                            let count = s.list.item_count();
-                            if count > 0 {
-                                s.list.remeasure_items(count - 1..count);
-                                s.notify_list(cx);
-                                (**cx).notify(s.jump_latest.entity_id());
-                            }
-                        });
-                    });
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .inset_0()
-            .into_any_element(),
-        )
-    }
-
     /// Marks the cached `TranscriptListView` dirty so content mutations repaint it.
     pub(super) fn notify_list(&self, cx: &mut Context<Self>) {
         let list_id = self.list_view.entity_id();

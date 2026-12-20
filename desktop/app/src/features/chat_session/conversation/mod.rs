@@ -587,7 +587,6 @@ impl Render for UnifiedChatConversation {
             .dock_banners(dock_banners)
             .footer(Some(footer))
             .show_dock(show_dock)
-            .readonly(teammate || chat.view.composer_disabled)
             .announcer(announcer)
             .build(cx)
             .on_action(cx.listener(|s, _: &SubmitPrompt, window, cx| s.submit(window, cx)))

@@ -333,7 +333,6 @@ impl ComposerView {
     ) {
         // Change only presentation. Never replace the editor, IME state or draft on a live reload.
         let reconfigure = self.skin.composer_style() != skin.composer_style()
-            || self.skin.floating_composer() != skin.floating_composer()
             || self.skin.default_composer() != skin.default_composer();
         self.skin = skin;
         if reconfigure {
@@ -358,15 +357,12 @@ impl ComposerView {
                     .unwrap_or(size * 1.5)
                     .clamp(size, size * 2.);
                 input.prompt_text = Some((size, line));
-                input.placeholder_color = Some(|t| t.ink_tertiary());
                 input.min_height = line * min_rows as f32;
                 input.set_rows(min_rows, PROMPT_ROWS.1, cx);
             } else {
                 configure_prompt_rows(input, min_rows, cx);
-                if self.skin.floating_composer() {
-                    input.placeholder_color = Some(|t| t.ink_tertiary());
-                }
             }
+            input.placeholder_color = Some(|t| t.ink_tertiary());
             cx.notify();
         });
     }
@@ -385,7 +381,6 @@ impl ComposerView {
                 cx,
             )
         });
-        // The floating card needs one step more contrast over moving text.
         input.update(cx, |input, cx| {
             super::pickers::session_menu::configure_prompt(input, cx);
             input.placeholder_color = Some(|t| t.ink_tertiary());
@@ -635,36 +630,12 @@ impl ComposerView {
         let fill = self.skin.fill_composer();
         let frame = composer_frame(&a, focused)
             .debug_selector(|| "agent-composer-card".into())
-            .when(
-                !view.composer_disabled && self.skin.floating_composer(),
-                |card| {
-                    // Diffuse only the history below the card. The editor, placeholder,
-                    // caret and toolbar are drawn afterwards at their original contrast.
-                    let ink = if a.dark { 0.10 } else { 0.12 };
-                    card.relative()
-                        .block_mouse_except_scroll()
-                        .bg(theme::alpha(a.composer_surface, 0.98))
-                        .shadow(vec![BoxShadow {
-                            color: theme::alpha(t_.shadow, if a.dark { 0.2 } else { 0.07 }).into(),
-                            offset: point(px(0.), px(2.)),
-                            blur_radius: px(12.),
-                            spread_radius: px(0.),
-                            inset: false,
-                        }])
-                        .child(
-                            canvas(
-                                |_, _, _| {},
-                                move |bounds, _, window, _| {
-                                    window.paint_text_backdrop(bounds, px(1.5), ink)
-                                },
-                            )
-                            .absolute()
-                            .inset(px(3.)),
-                        )
-                },
-            );
+            .bg(Rgba {
+                a: 1.,
+                ..a.composer_surface
+            });
         let (card, controls) = if inline_reply {
-            slots.mount_reply(frame, &self.skin, a.canvas)
+            slots.mount_reply(frame, &self.skin)
         } else {
             (slots.mount(frame, &self.skin), None)
         };
