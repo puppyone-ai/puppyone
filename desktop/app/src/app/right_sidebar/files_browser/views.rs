@@ -139,6 +139,18 @@ impl FilesBrowser {
     }
 
     pub(super) fn resolve_machine_label(&self, cx: &App) -> String {
+        if let Some(sessions) = self.sessions.as_ref().and_then(WeakEntity::upgrade)
+            && let crate::app::sessions::Machine::Remote(device) =
+                sessions.read(cx).active_machine()
+        {
+            return crate::features::hosts::current(cx)
+                .and_then(|catalog| {
+                    catalog
+                        .other_device(&device)
+                        .map(|peer| catalog.device_label(peer))
+                })
+                .unwrap_or_else(|| tr("hosts.settings.others").to_owned());
+        }
         let mut cloud_entries: Vec<(String, String)> = self
             .cloud_catalog
             .as_ref()
