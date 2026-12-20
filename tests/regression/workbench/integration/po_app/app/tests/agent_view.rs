@@ -3093,6 +3093,61 @@ fn agent_view_shared_user_account_footer_signs_in_and_opens_account_menu(
 }
 
 #[gpui::test]
+fn cloud_catalog_grid_retry_restores_computers_without_switching_accounts(cx: &mut TestAppContext) {
+    use crate::features::cloud::account;
+    use crate::features::settings::LeftSidebarLayout;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    let down = Arc::new(AtomicBool::new(true));
+    let unavailable = down.clone();
+    let respond = with_catalog(cloud_project_responder());
+    let (broker, browser, _live) =
+        crate::cloud::auth::responding_live_account_fixture(Arc::new(move |request| {
+            if request.path == "/projects/" && unavailable.load(Ordering::SeqCst) {
+                return Err(crate::cloud::auth::Error::Unavailable);
+            }
+            respond(request)
+        }));
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| {
+                    p.experimental.cloud_workspace = true;
+                    p.experimental.left_sidebar_layout = LeftSidebarLayout::ComputerGrid;
+                },
+                cx,
+            )
+        });
+    });
+    cx.update(|_, cx| account::install_fixture(broker, browser, cx));
+    settle_cloud(&view, cx, "catalog failure", &|s, cx| {
+        s.cloud.read(cx).catalog.read(cx).refresh_failed
+    });
+    draw(cx);
+    assert!(
+        cx.debug_bounds("agent-sidebar-grid-machine-local")
+            .is_some()
+    );
+    down.store(false, Ordering::SeqCst);
+    let retry = cx.debug_bounds("agent-sidebar-cloud-retry").unwrap();
+    cx.simulate_click(retry.center(), Modifiers::none());
+    settle_cloud(&view, cx, "cloud computer recovered", &|s, cx| {
+        !s.cloud.read(cx).catalog.read(cx).projects().is_empty()
+    });
+    draw(cx);
+    assert!(
+        cx.debug_bounds("agent-sidebar-grid-machine-project-a")
+            .is_some()
+    );
+    assert!(cx.debug_bounds("agent-sidebar-cloud-retry").is_none());
+}
+
+#[gpui::test]
 fn agent_view_lists_cloud_projects_switches_to_cloud_and_returns_to_this_mac(
     cx: &mut TestAppContext,
 ) {
