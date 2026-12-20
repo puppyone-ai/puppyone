@@ -156,7 +156,14 @@ impl TranscriptView {
                 if common_prefix < previous.len() || common_prefix < next.len() {
                     self.list
                         .splice(common_prefix..previous.len(), next.len() - common_prefix);
-                    if m.skin.turn_layout().is_some() && common_prefix > 0 {
+                    // When a live tail arrives or goes away, transfer the
+                    // composer's clearance to the new final row.
+                    if common_prefix > 0
+                        && (m.skin.turn_layout().is_some()
+                            || (self.scroll.dock_height() > 0.
+                                && (common_prefix == previous.len()
+                                    || common_prefix == next.len())))
+                    {
                         self.list
                             .remeasure_items(m.turn_start(common_prefix - 1)..common_prefix);
                     }

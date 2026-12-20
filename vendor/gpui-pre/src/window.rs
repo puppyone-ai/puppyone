@@ -5008,6 +5008,59 @@ impl Window {
         mode == TextRenderingMode::Subpixel
     }
 
+    /// Diffuse previously painted type through a translucent foreground surface.
+    /// The caller paints the tint first, then this pass, then the foreground ink.
+    /// Only atlas glyphs intersecting this rectangle participate. No framebuffer
+    /// readback, second text layout, or additional hit targets are involved.
+    pub fn paint_text_backdrop(&mut self, bounds: Bounds<Pixels>, radius: Pixels, opacity: f32) {
+        self.invalidator.debug_assert_paint();
+        let clip = self
+            .snap_bounds(bounds)
+            .intersect(&self.snapped_content_mask().bounds);
+        if clip.is_empty() || opacity <= 0. || radius <= px(0.) {
+            return;
+        }
+        let step = (f32::from(radius) * self.scale_factor()).round().max(1.);
+        let alpha = opacity.clamp(0., 1.) * self.element_opacity() / 8.;
+        // Eight samples around the centre already transmitted by the tint.
+        // Integer device pixels keep the atlas samples aligned on both scales.
+        let offsets = [
+            (-1., 0.),
+            (1., 0.),
+            (0., -1.),
+            (0., 1.),
+            (-1., -1.),
+            (1., -1.),
+            (1., 1.),
+            (-1., 1.),
+        ]
+        .map(|(x, y)| point(ScaledPixels(x * step), ScaledPixels(y * step)));
+        self.paint_layer(bounds, |window| {
+            let scene = &mut window.next_frame.scene;
+            // Snapshot only the original lengths: never resample the new taps.
+            macro_rules! diffuse {
+                ($sprites:ident) => {
+                    for index in 0..scene.$sprites.len() {
+                        let mut sprite = scene.$sprites[index];
+                        let mask = sprite.content_mask.bounds.intersect(&clip);
+                        if sprite.bounds.intersect(&mask).is_empty() {
+                            continue;
+                        }
+                        sprite.content_mask.bounds = mask;
+                        sprite.color = sprite.color.opacity(alpha);
+                        let origin = sprite.bounds.origin;
+                        for offset in offsets {
+                            sprite.bounds.origin = origin + offset;
+                            scene.insert_primitive(sprite);
+                        }
+                    }
+                };
+            }
+            diffuse!(monochrome_sprites);
+            diffuse!(subpixel_sprites);
+        });
+    }
+
     /// Paints an emoji glyph into the scene for the next frame at the current z-index.
     ///
     /// The y component of the origin is the baseline of the glyph.

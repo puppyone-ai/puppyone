@@ -43,7 +43,7 @@
 //! `agent-install:<setup id>` (its Install pressed),
 //! `agent-prompt:<text>` (the chat sends it), `agent-idle` (no turn
 //! running), `agent-history` (History with discovery allowed) and
-//! `agent-history-open` (its first chat opens), `chat-fixture` (the new chat
+//! `agent-history-open` (its first chat opens), `chat-fixture[:long]` (the new chat
 //! becomes a recorded conversation), `sidebar-fixture` (the ADE sidebar's
 //! Spaces and cards), `cloud-fixture` (its Cloud Machines),
 //! `cloud-computer:<menu|ready|needs|signing|preparing|nohost|failed>` (a

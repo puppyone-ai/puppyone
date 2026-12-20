@@ -329,6 +329,9 @@ impl TranscriptModel {
             .children(notice)
             .pb(px(gap
                 + tail_padding
+                // Scrollable clearance, not a shorter viewport: earlier lines
+                // can pass all the way behind the composer to the pane edge.
+                + if last { self.scroll.dock_height() } else { 0. }
                 + if last && !self.compact_stream() {
                     visuals::chat().bottom
                 } else {

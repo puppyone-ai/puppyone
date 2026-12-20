@@ -378,6 +378,14 @@ impl Skin {
             .filter(|v| v.style.compact == Some(true))
             .map(|v| &v.style)
     }
+    /// Preserve explicit template geometry, materials and full-height editors.
+    pub(crate) fn floating_composer(&self) -> bool {
+        self.chat_layout().is_none()
+            && self.root(Region::Layout) == reference(self.dark).root(Region::Layout)
+            && self.root(Region::Composer).paint.background.is_none()
+            && self.regions.composer.is_none()
+    }
+
     pub(crate) fn composer_style(&self) -> Option<&po_ui_templates::ui::Style> {
         self.chat_layout()?
             .find(&po_ui_templates::ui::Kind::Composer)
