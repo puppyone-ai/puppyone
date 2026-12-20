@@ -353,10 +353,7 @@ impl ComposerView {
             PROMPT_ROWS.0
         };
         self.input.update(cx, |input, cx| {
-            if let Some(font) = style
-                .and_then(|s| s.font)
-                .or_else(|| self.inline_reply().then(|| theme::ty().ui.body))
-            {
+            if let Some(font) = style.and_then(|s| s.font) {
                 let size = font.clamp(10., 32.);
                 let line = style
                     .and_then(|s| s.line)
@@ -368,11 +365,7 @@ impl ComposerView {
             } else {
                 configure_prompt_rows(input, min_rows, cx);
             }
-            input.placeholder_color = if self.inline_reply() {
-                Some(|t| t.muted)
-            } else {
-                Some(|t| t.ink_tertiary())
-            };
+            input.placeholder_color = Some(|t| t.ink_tertiary());
             cx.notify();
         });
     }
@@ -646,9 +639,6 @@ impl ComposerView {
         let fill = self.skin.fill_composer();
         let frame = composer_frame(&a, focused)
             .debug_selector(|| "agent-composer-card".into())
-            .when(inline_reply && !focused, |d| {
-                d.border_color(a.border_subtle)
-            })
             .bg(Rgba {
                 a: 1.,
                 ..a.composer_surface

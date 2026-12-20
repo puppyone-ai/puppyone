@@ -687,11 +687,22 @@ fn a_reply_grows_from_one_line_and_shrinks_back_without_replacing_the_editor(
 ) {
     let (composer, _, cx) = setup(cx);
     let editor = composer.read_with(cx, |c, _| c.input.entity_id());
+    let editor_style = |cx: &mut VisualTestContext| {
+        composer.read_with(cx, |c, cx| {
+            let input = c.input.read(cx);
+            (
+                input.prompt_text,
+                input.placeholder_color.unwrap()(&cx.palette()),
+            )
+        })
+    };
+    let new_chat_style = editor_style(cx);
     let reply = ComposerInput {
         is_reply: true,
         ..Default::default()
     };
     composer.update_in(cx, |c, window, cx| c.set_input(reply, window, cx));
+    assert_eq!(editor_style(cx), new_chat_style);
     let measure = |cx: &mut VisualTestContext| {
         draw(cx);
         let input = cx.debug_bounds("agent-composer-input").unwrap();

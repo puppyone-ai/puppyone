@@ -279,8 +279,7 @@ fn trigger_button(
     (button, ink)
 }
 
-/// The toolbar shows the Agent mark and any sign-in badge. The reply
-/// footer only needs the model, effort and disclosure arrow.
+/// Keep the Agent mark beside the model at both toolbar and footer sizes.
 #[allow(clippy::too_many_arguments)]
 pub fn session_trigger(
     id: impl Into<ElementId>,
@@ -307,16 +306,22 @@ pub fn session_trigger(
             b.h(px(REPLY_PICKER_HEIGHT))
                 .gap(px(visuals::spacing().tight))
                 .text_size(px(theme::ty().left.meta))
-                .line_height(px(visuals::lines().dense))
         })
-        .when_some(icon_key.filter(|_| !reply), |b, key| {
+        .when_some(icon_key, |b, key| {
+            let mark_size = if reply { theme::ty().left.meta } else { 14. };
             b.child(
                 div()
                     .relative()
                     .flex_shrink_0()
                     .child(
-                        launcher_icon(LauncherIdentity::brand(key), true, t.dark, ink)
-                            .when(open || attention, |d| d.opacity(1.)),
+                        launcher_icon_at(
+                            LauncherIdentity::brand(key),
+                            mark_size,
+                            t.dark,
+                            ink,
+                            false,
+                        )
+                        .when(open || attention, |d| d.opacity(1.)),
                     )
                     .when(attention, |d| {
                         d.child(
@@ -344,7 +349,7 @@ pub fn session_trigger(
         })
         .child(
             Icon::new("chevron-down")
-                .with_size(px(if reply { 10. } else { 12. }))
+                .with_size(px(12.))
                 .stroke(2.)
                 .color(ink),
         )
