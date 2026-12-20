@@ -209,7 +209,7 @@ impl SettingsWorkspaceSurface {
         }
         self.follow_space(cx);
     }
-    /// Keeps `CloudMachine`, `Plan` and `Account` aligned with the active account,
+    /// Keeps `OrganizationMembership`, `Plan` and `Account` aligned with the active account,
     /// flags, and resolved `settings_machine`, clearing stale org data when
     /// signed out or when Cloud / Payments turns off.
     pub(super) fn follow_space(&mut self, cx: &mut Context<Self>) {
@@ -220,12 +220,9 @@ impl SettingsWorkspaceSurface {
                 space.id,
             ))
         });
-        // Members are read for the space's own pages, and for Personal to
-        // know whether anyone else is in it (`Scope::Personal`).
-        let personal = self.settings_machine(cx).is_some_and(|s| s.is_default);
         if expected_space.is_none() && self.space_page.org().is_some() {
             self.space_page.reset(cx);
-        } else if (personal || matches!(self.page, Page::Space | Page::SpaceSettings))
+        } else if matches!(self.page, Page::Space | Page::SpaceSettings)
             && self.space_page.context() != expected_space.as_ref()
         {
             self.load_space(cx);
@@ -246,8 +243,8 @@ impl SettingsWorkspaceSurface {
     pub fn settings_machine(
         &self,
         cx: &App,
-    ) -> Option<crate::workspace::cloud::machines::CloudMachine> {
-        // The CloudMachine group follows Cloud (`requiresCloud`).
+    ) -> Option<crate::workspace::cloud::machines::OrganizationMembership> {
+        // The OrganizationMembership group follows Cloud (`requiresCloud`).
         if !crate::features::flags::cloud_enabled(&self.preferences, cx) {
             return None;
         }
@@ -257,6 +254,9 @@ impl SettingsWorkspaceSurface {
             .cloud_project
             .as_deref()
             .and_then(|project| crate::features::cloud::owner_of(project, cx));
+        if self.cloud_project.is_some() && self.requested_space.is_none() && owner.is_none() {
+            return None;
+        }
         crate::workspace::cloud::machines::settings_machine(
             signed_in,
             spaces,
@@ -440,18 +440,15 @@ impl SettingsWorkspaceSurface {
                 scope: Some(scope),
                 cloud_computer_available: true,
             };
-            if let Some(item) = [
-                all(Scope::Personal { members: true }),
-                all(Scope::Team { owner: true }),
-            ]
-            .into_iter()
-            .flat_map(|v| {
-                groups(v)
-                    .into_iter()
-                    .flat_map(|g| g.items)
-                    .chain(foot(v).items)
-            })
-            .find(|i| format!("{:?}", i.page).eq_ignore_ascii_case(&name))
+            if let Some(item) = [all(Scope { owner: true })]
+                .into_iter()
+                .flat_map(|v| {
+                    groups(v)
+                        .into_iter()
+                        .flat_map(|g| g.items)
+                        .chain(foot(v).items)
+                })
+                .find(|i| format!("{:?}", i.page).eq_ignore_ascii_case(&name))
             {
                 s.capture_page = Some(item.page);
             }
@@ -544,16 +541,8 @@ impl SettingsWorkspaceSurface {
             cloud_enabled: crate::features::flags::cloud_enabled(&self.preferences, cx),
             payments_enabled: crate::features::flags::payments_enabled(&self.preferences, cx),
             account_available: crate::features::flags::account_available(cx),
-            scope: self.settings_machine(cx).map(|space| {
-                if space.is_default {
-                    Scope::Personal {
-                        members: self.space_page.others_in(&space.id),
-                    }
-                } else {
-                    Scope::Team {
-                        owner: space.role.as_deref() == Some("owner") || space.can_manage_space,
-                    }
-                }
+            scope: self.settings_machine(cx).map(|space| Scope {
+                owner: space.role.as_deref() == Some("owner") || space.can_manage_space,
             }),
             cloud_computer_available: crate::features::flags::cloud_computer_settings_enabled(
                 &self.preferences,

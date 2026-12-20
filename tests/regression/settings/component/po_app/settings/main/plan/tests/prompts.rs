@@ -145,7 +145,7 @@ fn member_and_unknown_space_do_not_quote_or_sell() {
     h.wait(|s| s.plan_page.snapshot.can_manage_billing == Some(false));
     h.f.draw();
     h.f.contains("Copy request");
-    h.f.contains("Only the space owner can change the plan or seat count.");
+    h.f.contains("Only the organization owner can change the plan or seat count.");
     h.f.excludes("Only this space’s owner can change its plan and add-ons.");
     click(&mut h, "billing-cancel");
     h.f.surface.update(&mut h.f.cx, |s, cx| {
@@ -293,11 +293,19 @@ fn stale_capacity_and_wrong_space_never_offer_a_purchase() {
     ] {
         let mut h = fixture();
         h.enqueue("summary", Ok(free()));
+        let outside_membership = matches!(&intent, BillingIntent::Projects(_));
         h.f.surface
             .update(&mut h.f.cx, |s, cx| s.open_billing(intent, None, cx));
-        h.wait(|s| {
-            !s.plan_page.snapshot.loading && s.plan_page.controller.operations_loaded.is_some()
-        });
+        if outside_membership {
+            h.f.cx.run_until_parked();
+            assert!(h.requests("summary").is_empty());
+            assert!(h.requests("operations").is_empty());
+            assert!(h.requests("checkout").is_empty());
+        } else {
+            h.wait(|s| {
+                !s.plan_page.snapshot.loading && s.plan_page.controller.operations_loaded.is_some()
+            });
+        }
         h.f.draw();
         h.f.excludes("Continue to payment");
         assert!(h.requests("plan/quote").is_empty());

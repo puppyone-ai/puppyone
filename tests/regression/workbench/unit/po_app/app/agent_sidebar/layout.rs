@@ -113,7 +113,7 @@ fn sticky_header_never_flickers_at_top_and_pushes_out_cleanly() {
 
 #[test]
 fn default_grid_keeps_own_devices_out_of_team_tiles_and_surfaces_unread_groups() {
-    use crate::workspace::cloud::machines::CloudMachine;
+    use crate::workspace::cloud::machines::OrganizationMembership;
     let machine = |machine: Machine, org: Option<&str>| MachineDescriptor {
         key: String::new(),
         entry: org.map(|id| CloudEntry {
@@ -137,7 +137,7 @@ fn default_grid_keeps_own_devices_out_of_team_tiles_and_surfaces_unread_groups()
         machine(Machine::Cloud("team".into()), Some("two")),
         machine(Machine::Cloud("other".into()), Some("three")),
     ];
-    let spaces = ["one", "two", "three"].map(|id| CloudMachine {
+    let spaces = ["one", "two", "three"].map(|id| OrganizationMembership {
         id: id.into(),
         name: "same name".into(),
         is_default: id == "one",

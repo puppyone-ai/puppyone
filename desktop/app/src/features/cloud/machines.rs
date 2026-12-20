@@ -1,10 +1,10 @@
-//! GPUI shell for Cloud Machines (`Personal Machine` and `Team Machine`),
+//! Organization memberships for GPUI,
 //! delegating all state transitions and `cloud-spaces.v1.json` caching to
 //! `po_client::features::cloud::machines_store::CloudMachinesCore`.
 use crate::localization::t;
 use crate::ui::components::MachineMark;
 use crate::workspace::cloud::livery::LiveryFamily;
-use crate::workspace::cloud::machines::{self, CloudMachine};
+use crate::workspace::cloud::machines::{self, OrganizationMembership};
 use gpui::*;
 pub use po_client::features::cloud::machines_store::{CloudMachinesCore, Status};
 use std::ops::{Deref, DerefMut};
@@ -12,15 +12,15 @@ use std::ops::{Deref, DerefMut};
 /// `MachineMark` for `machine`: a tinted rounded square with the Space's
 /// initial letter (per-computer livery lives strictly on each computer's
 /// composer banner and appearance settings, never on Space/Header marks).
-pub fn mark(machine: &CloudMachine) -> MachineMark {
+pub fn mark(machine: &OrganizationMembership) -> MachineMark {
     MachineMark::new(
         machines::mark_tone(&machine.id) as usize,
         machines::mark_initial(&machine.name),
     )
 }
 
-/// Display name: the account's own default Cloud Machine reads "Personal Machine".
-pub fn name(machine: &CloudMachine) -> String {
+/// Preserve the organization name, including the current default.
+pub fn name(machine: &OrganizationMembership) -> String {
     machines::display_name(machine, t("settings.space.personal")).to_owned()
 }
 

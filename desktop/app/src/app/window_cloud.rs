@@ -30,7 +30,7 @@ use crate::features::cloud::{CloudAgents, CloudChats};
 use crate::features::settings::{Page, PreferencesStore};
 use crate::features::source_control::SourceControl;
 use crate::workspace::cloud::livery::{LiverySpec, resolve_machine_livery};
-use crate::workspace::cloud::machines::CloudMachine;
+use crate::workspace::cloud::machines::OrganizationMembership;
 use crate::workspace::cloud::opening::Failure;
 use crate::workspace::cloud::sandbox::{CloudSandbox, SandboxTarget};
 use gpui::{prelude::*, *};
@@ -56,7 +56,7 @@ pub(super) enum CloudEvent {
     WakeWorkspace,
     /// `CloudScreen` entered or left the main editor area.
     ScreenVisibilityChanged,
-    /// Open Settings directly on a CloudMachine's livery picker.
+    /// Open Settings directly on a OrganizationMembership's livery picker.
     OpenSpaceLivery(Option<String>),
 }
 
@@ -77,7 +77,7 @@ pub(super) struct WindowCloud {
     pub repository: Entity<RepositoryCloud>,
     /// Who is in the hosted Project (`useWorkspaceAgents`).
     pub agents: Entity<CloudAgents>,
-    /// Human CloudMachine members currently on this Cloud Computer (`useCloudWorkspacePresence`).
+    /// Human OrganizationMembership members currently on this Cloud Computer (`useCloudWorkspacePresence`).
     pub presence: Entity<CloudPresence>,
     /// The hosted Project's chats (Telegram, Slack, WeCom).
     pub chats: Entity<CloudChats>,
@@ -97,7 +97,7 @@ pub(super) struct WindowCloud {
     pub(super) agents_project_override: Option<(String, String)>,
     /// Where the Header's collaborating human members pill sits.
     pub(super) members_anchor: MembersAnchor,
-    /// Whether the Header's `"On {CloudMachine} now"` members popover is open.
+    /// Whether the Header's `"On {OrganizationMembership} now"` members popover is open.
     pub(super) members_panel: bool,
     /// Active workspace-relative path reported to collaborator presence.
     active_document_path: Option<String>,
@@ -401,9 +401,9 @@ impl WindowCloud {
             )
         });
     }
-    /// Resolve the CloudMachine owning the active (or opening) Cloud Computer project.
-    /// Applies to EVERY Cloud Computer — both Personal CloudMachine and Team Spaces.
-    pub(super) fn active_cloud_space(&self, cx: &App) -> Option<CloudMachine> {
+    /// Resolve the OrganizationMembership owning the active (or opening) Cloud Computer project.
+    /// Applies to EVERY Cloud Computer — both Personal OrganizationMembership and Team Spaces.
+    pub(super) fn active_cloud_space(&self, cx: &App) -> Option<OrganizationMembership> {
         let project = if self.session.opening && self.session.cloud_opening {
             self.session.cloud_project.as_deref()
         } else {
@@ -425,7 +425,7 @@ impl WindowCloud {
         // Fallback before spaces finish hydrating so Cloud opening/booting wears
         // a stable deterministic livery immediately.
         let fallback_id = org_id.unwrap_or_else(|| project.to_owned());
-        Some(CloudMachine {
+        Some(OrganizationMembership {
             id: fallback_id,
             name: crate::localization::t("cloud.home.location.cloud").to_owned(),
             ..Default::default()

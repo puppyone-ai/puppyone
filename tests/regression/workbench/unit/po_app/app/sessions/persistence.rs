@@ -88,11 +88,11 @@ fn recent_sends_survive_restore_without_rewriting_legacy_order_or_spaces() {
 #[test]
 fn a_folded_space_is_saved_folded() {
     let mut l = Library::default();
-    let work = l.add_space(Machine::Local, "Work".into());
-    let home = l.add_space(Machine::Local, "Home".into());
+    let work = l.add_session_group(Machine::Local, "Work".into());
+    let home = l.add_session_group(Machine::Local, "Home".into());
     l.insert_first(card("a"));
-    assert!(l.fold_space(&work, true));
-    assert!(!l.fold_space(&work, true), "already folded");
+    assert!(l.fold_session_group(&work, true));
+    assert!(!l.fold_session_group(&work, true), "already folded");
     let saved = to_saved(&l).unwrap();
     let back = read_library(saved.clone()).unwrap();
     assert!(back.space(&work).unwrap().folded);
@@ -217,13 +217,13 @@ fn v2_local_libraries_migrate_and_v3_roundtrips_cloud_machines() {
         "archived": []
     });
     let restored_v2 = read_library(v2).unwrap();
-    assert_eq!(restored_v2.spaces_of(&Machine::Local).count(), 1);
+    assert_eq!(restored_v2.session_groups_of(&Machine::Local).count(), 1);
     assert_eq!(restored_v2.card("c1").unwrap().machine, Machine::Local);
 
     // v3 saves and restores Cloud Machines (`Personal Machine` / `Team Machine`) with `cloud_project`.
     let mut l = Library::default();
     let team = Machine::cloud("org-team-42");
-    let space = l.add_space(team.clone(), "Release".into());
+    let space = l.add_session_group(team.clone(), "Release".into());
     let mut s = Session::cloud_draft("proj-cloud-7");
     s.title = "Deploy check".into();
     s.saved = session("Deploy check").saved;
@@ -241,7 +241,7 @@ fn v2_local_libraries_migrate_and_v3_roundtrips_cloud_machines() {
     );
 
     let back = read_library(saved).unwrap();
-    assert_eq!(back.spaces_of(&team).count(), 1);
+    assert_eq!(back.session_groups_of(&team).count(), 1);
     let restored = back.card(&card_id).unwrap();
     assert_eq!(restored.machine, team);
     assert_eq!(restored.space.as_deref(), Some(space.as_str()));

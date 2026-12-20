@@ -84,7 +84,7 @@ pub(in crate::features::settings) struct PlanPage {
     /// Captures: `#cloud-plans-visual-smoke`'s space, signed in, with its
     /// fixed readings; nothing is read.
     #[cfg(feature = "dev-capture")]
-    lab: Option<crate::workspace::cloud::machines::CloudMachine>,
+    lab: Option<crate::workspace::cloud::machines::OrganizationMembership>,
 }
 
 impl SettingsWorkspaceSurface {
@@ -149,7 +149,7 @@ impl SettingsWorkspaceSurface {
         cx: &App,
     ) -> (
         bool,
-        Option<crate::workspace::cloud::machines::CloudMachine>,
+        Option<crate::workspace::cloud::machines::OrganizationMembership>,
     ) {
         #[cfg(feature = "dev-capture")]
         if let Some(space) = &self.plan_page.lab {
@@ -233,7 +233,7 @@ impl SettingsWorkspaceSurface {
                 can_manage_billing: Some(true),
                 ..Default::default()
             },
-            lab: Some(crate::workspace::cloud::machines::CloudMachine {
+            lab: Some(crate::workspace::cloud::machines::OrganizationMembership {
                 id: "o1".into(),
                 name: "Acme Research".into(),
                 role: Some("owner".into()),

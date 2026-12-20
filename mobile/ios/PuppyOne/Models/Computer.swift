@@ -142,7 +142,8 @@ struct Computer: Decodable, Identifiable, Hashable {
         return folders.isEmpty ? nil : path.joined(separator: "/")
     }
     var sleepAfter: String? = "1 hour"
-    /// The Space (Cloud Machine) a Cloud Computer sits in.
+    /// Display names may repeat. Only the organization ID identifies the owner.
+    var organizationId: String?
     var space: String?
     var updated: Date?
 
@@ -159,5 +160,15 @@ extension Color {
         if s.hasPrefix("#") { s.removeFirst() }
         let v = UInt64(s, radix: 16) ?? 0x888888
         self.init(.sRGB, red: Double((v >> 16) & 0xFF) / 255, green: Double((v >> 8) & 0xFF) / 255, blue: Double(v & 0xFF) / 255, opacity: 1)
+    }
+}
+
+extension Array where Element == SpaceInfo {
+    /// A refresh may invalidate a choice. It cannot retarget an existing operation.
+    func creationDestination(_ selectedId: String?) -> SpaceInfo? {
+        let matches = filter {
+            $0.canCreateProjects && !$0.id.isEmpty && (selectedId == nil || $0.id == selectedId)
+        }
+        return matches.count == 1 ? matches.first : nil
     }
 }

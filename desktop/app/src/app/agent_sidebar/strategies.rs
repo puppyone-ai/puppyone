@@ -311,7 +311,7 @@ impl AgentSidebar {
                     );
                 }
             } else if !desc.is_remote() {
-                let spaces: Vec<_> = s.library().spaces_of(&desc.machine).cloned().collect();
+                let spaces: Vec<_> = s.library().session_groups_of(&desc.machine).cloned().collect();
                 let saved = self.append_spaces(
                     &mut builder,
                     s,
@@ -538,7 +538,7 @@ impl AgentSidebar {
         &self,
         builder: &mut LayoutBuilder,
         s: &Sessions,
-        spaces: &[Space],
+        spaces: &[SessionGroup],
         row_style: CardRowStyle,
         card_stride: f32,
         section_indent: f32,
@@ -634,7 +634,7 @@ impl AgentSidebar {
         query: Option<&str>,
         display_index: &mut usize,
     ) -> bool {
-        let spaces: Vec<Space> = s.library().spaces_of(machine).cloned().collect();
+        let spaces: Vec<SessionGroup> = s.library().session_groups_of(machine).cloned().collect();
         let section_indent = if align_to_machine {
             SECTION_ICON_ALIGN_INSET
         } else {

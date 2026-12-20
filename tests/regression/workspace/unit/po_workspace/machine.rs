@@ -57,15 +57,15 @@ fn device_id_roundtrips_and_stays_compatible_with_legacy_local() {
 }
 
 #[test]
-fn machine_and_session_classification_covers_all_four_ownership_kinds() {
+fn machine_and_session_classification_separates_computers_from_membership() {
     let machines = vec![
-        CloudMachine {
+        OrganizationMembership {
             id: "org-personal".into(),
             name: "Personal".into(),
             is_default: true,
             ..Default::default()
         },
-        CloudMachine {
+        OrganizationMembership {
             id: "org-team".into(),
             name: "Acme Team".into(),
             is_default: false,
@@ -95,46 +95,51 @@ fn machine_and_session_classification_covers_all_four_ownership_kinds() {
         ConnectionTarget::remote("dev-mac-mini").classify(&entries, &machines),
         MachineKind::OtherComputer
     );
-    // Organization-keyed Cloud Machine IDs resolve directly.
+    // A membership can never be navigated as a computer, even when its
+    // identifier also occurs in the computer ID namespace.
     assert_eq!(
-        ConnectionTarget::cloud("org-personal").classify(&entries, &machines),
-        MachineKind::PersonalCloud
+        ConnectionTarget::cloud("org-personal").classify_known(&entries, &machines),
+        None
     );
+    let collision = CloudEntry {
+        id: "org-personal".into(),
+        org: Some("org-team".into()),
+        ..Default::default()
+    };
     assert_eq!(
-        ConnectionTarget::cloud("org-team").classify(&entries, &machines),
-        MachineKind::TeamCloud
+        ConnectionTarget::cloud("org-personal").classify_known(&[collision], &machines),
+        Some(MachineKind::Cloud)
     );
-    // Project-keyed Cloud Machine IDs resolve via CloudEntry.org.
     assert_eq!(
         ConnectionTarget::cloud("proj-personal").classify(&entries, &machines),
-        MachineKind::PersonalCloud
+        MachineKind::Cloud
     );
     assert_eq!(
         ConnectionTarget::cloud("proj-team").classify(&entries, &machines),
-        MachineKind::TeamCloud
+        MachineKind::Cloud
     );
-    // Unknown Cloud IDs return None for classify_known and TeamCloud for classify.
+    // Unknown Cloud IDs return None for classify_known and Cloud for classify.
     assert_eq!(
         ConnectionTarget::cloud("proj-unknown").classify_known(&entries, &machines),
         None
     );
     assert_eq!(
         ConnectionTarget::cloud("proj-unknown").classify(&entries, &machines),
-        MachineKind::TeamCloud
+        MachineKind::Cloud
     );
 
-    // Session target helpers resolve to the same four kinds.
+    // Session target helpers resolve to the same three kinds.
     assert_eq!(
         ConnectionTarget::classify_session(None, None, &entries, &machines),
         MachineKind::ThisComputer
     );
     assert_eq!(
         ConnectionTarget::classify_session(Some("proj-personal"), None, &entries, &machines),
-        MachineKind::PersonalCloud
+        MachineKind::Cloud
     );
     assert_eq!(
         ConnectionTarget::classify_session(Some("proj-team"), None, &entries, &machines),
-        MachineKind::TeamCloud
+        MachineKind::Cloud
     );
     assert_eq!(
         ConnectionTarget::classify_session(None, Some("dev-mac-mini"), &entries, &machines),

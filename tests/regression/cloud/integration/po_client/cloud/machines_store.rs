@@ -6,7 +6,7 @@ use serde_json::json;
 fn disk_cache_hydrates_on_ensure_persists_livery_and_clears_on_sign_out() {
     let dir = tempfile::tempdir().expect("tempdir");
     let scope = "scope-disk";
-    let initial = vec![CloudMachine {
+    let initial = vec![OrganizationMembership {
         id: "org-1".into(),
         name: "Personal".into(),
         is_default: true,
@@ -101,7 +101,7 @@ fn space_cache_roundtrips_livery_for_personal_and_team_spaces() {
     let dir = tempfile::tempdir().expect("tempdir");
     let scope = "https://api.puppyone.ai|user-1";
     let machines = vec![
-        CloudMachine {
+        OrganizationMembership {
             id: "org-personal".into(),
             name: "Personal".into(),
             is_default: true,
@@ -112,7 +112,7 @@ fn space_cache_roundtrips_livery_for_personal_and_team_spaces() {
             livery_family: Some(LiveryFamily::Stars),
             livery_seed: Some(2048),
         },
-        CloudMachine {
+        OrganizationMembership {
             id: "org-team".into(),
             name: "Design Ops".into(),
             is_default: false,

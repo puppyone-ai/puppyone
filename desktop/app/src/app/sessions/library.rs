@@ -1,5 +1,5 @@
 //! How the user arranged their sessions, as the session store saves it:
-//! each machine's Spaces and loose cards, in the order the user left them.
+//! each computer's session groups and loose cards, in the order the user left them.
 //! A card is a workspace: the sessions (Agent
 //! conversations and terminals) it shows side by side, left to right. A session's folder is one of its own
 //! facts; it never decides where the session sits.
@@ -8,7 +8,7 @@
 //! (`ConnectionTarget::{from_session_target, classify, classify_session}`) and
 //! computer-identity / appearance resolution (`workspace::computer_identity`)
 //! live in `po-workspace`. The remainder of this file stays in `desktop/app`
-//! because `Card`, `Space`, `Place`, `CardPlacement`, multi-pane `Arrangement`
+//! because `Card`, `SessionGroup`, `Place`, `CardPlacement`, multi-pane `Arrangement`
 //! splits (`Edge`), `RetainedItem`, and sidebar drag/drop reconciliation are
 //! desktop ADE workbench layout persistence concepts not used by mobile.
 use super::arrangement::Arrangement;
@@ -36,9 +36,9 @@ pub const CARD_SESSIONS: usize = MAX_PANES;
 /// `<Team> Machine`, or `Other Machine`), shared directly with IDE View.
 pub type Machine = crate::workspace::machine::ConnectionTarget;
 
-/// A group of cards the user made and named inside a [`Machine`].
+/// A group of cards on one computer. Keep the saved `spaces` and `space` keys.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Space {
+pub struct SessionGroup {
     pub id: String,
     pub name: String,
     #[serde(default)]
@@ -352,7 +352,7 @@ pub struct Library {
     #[serde(default)]
     pub(super) version: u8,
     #[serde(default)]
-    pub spaces: Vec<Space>,
+    pub spaces: Vec<SessionGroup>,
     /// Every place's cards, each place in its own order.
     #[serde(default)]
     pub cards: Vec<Card>,
@@ -411,7 +411,7 @@ impl Library {
             session.sent_order = Some(last.saturating_add(1));
         }
         if let Some(space) = &card.space {
-            self.fold_space(space, false);
+            self.fold_session_group(space, false);
         }
         self.insert_first(card);
         true
@@ -518,7 +518,7 @@ impl Library {
             .chain(self.default_identities.0.values())
     }
 
-    /// Cards whose Space is gone fall back to their machine's loose cards.
+    /// Cards whose SessionGroup is gone fall back to their machine's loose cards.
     pub(super) fn normalized(mut self) -> Self {
         let spaces: Vec<String> = self.spaces.iter().map(|s| s.id.clone()).collect();
         for card in &mut self.cards {
@@ -555,15 +555,18 @@ impl Library {
             .flat_map(|c| &mut c.sessions)
             .find(|c| c.id == id)
     }
-    pub fn space(&self, id: &str) -> Option<&Space> {
+    pub fn space(&self, id: &str) -> Option<&SessionGroup> {
         self.spaces.iter().find(|s| s.id == id)
     }
     /// A place's cards, in order.
     pub fn rows<'a>(&'a self, place: &'a Place) -> impl Iterator<Item = &'a Card> + 'a {
         self.cards.iter().filter(move |c| c.place() == *place)
     }
-    /// A machine's Spaces, in order.
-    pub fn spaces_of<'a>(&'a self, machine: &'a Machine) -> impl Iterator<Item = &'a Space> + 'a {
+    /// A computer's session groups, in order.
+    pub fn session_groups_of<'a>(
+        &'a self,
+        machine: &'a Machine,
+    ) -> impl Iterator<Item = &'a SessionGroup> + 'a {
         self.spaces.iter().filter(move |s| &s.machine == machine)
     }
 
@@ -632,7 +635,7 @@ impl Library {
 
     /// Moves card `id` into `place` (on its own machine) at `placement`
     /// (`First`, `Last`, `Before(anchor)`, or `After(anchor)`). Returns `false`
-    /// when rejected (cross-machine / invalid Space) or when order and place
+    /// when rejected (cross-machine / invalid SessionGroup) or when order and place
     /// did not change.
     pub fn move_to_placement(&mut self, id: &str, place: Place, placement: CardPlacement) -> bool {
         if matches!(
@@ -681,7 +684,7 @@ impl Library {
     /// Reconciles server-side Cloud Machine conversations (Team Channels and
     /// private chats) into `Library` under `Machine::Cloud(project_id)`.
     ///
-    /// - Sessions already tracked in any active Card (loose, inside a Space, or
+    /// - Sessions already tracked in any active Card (loose, inside a SessionGroup, or
     ///   inside a multi-pane split Card) keep their user-chosen position and
     ///   only refresh their `shared` flag and title.
     /// - Sessions the user removed stay dismissed.
@@ -705,7 +708,7 @@ impl Library {
             let remote_updated = (!remote.updated_at.is_empty())
                 .then(|| crate::clock::date_parse(&remote.updated_at))
                 .flatten();
-            // 1. Update any existing active session in place without disturbing its Card/Space.
+            // 1. Update any existing active session in place without disturbing its Card/SessionGroup.
             if let Some(existing) = self
                 .cards
                 .iter_mut()
@@ -1100,7 +1103,7 @@ impl Library {
             let updated_ms = (!chat.updated_at.is_empty())
                 .then(|| crate::clock::date_parse(&chat.updated_at))
                 .flatten();
-            // 1. Update an existing session in place without disturbing Card/Space order.
+            // 1. Update an existing session in place without disturbing Card/SessionGroup order.
             if let Some(existing) = self
                 .cards
                 .iter_mut()
@@ -1407,8 +1410,8 @@ impl Library {
         true
     }
 
-    /// A new Space named `name`, first among the machine's Spaces.
-    pub fn add_space(&mut self, machine: Machine, name: String) -> String {
+    /// A new SessionGroup named `name`, first among the computer's session groups.
+    pub fn add_session_group(&mut self, machine: Machine, name: String) -> String {
         let id = new_id();
         let at = self
             .spaces
@@ -1417,7 +1420,7 @@ impl Library {
             .unwrap_or(self.spaces.len());
         self.spaces.insert(
             at,
-            Space {
+            SessionGroup {
                 id: id.clone(),
                 name,
                 machine,
@@ -1426,9 +1429,9 @@ impl Library {
         );
         id
     }
-    /// Space `id` folds to its heading, or opens again. Returns whether it
+    /// SessionGroup `id` folds to its heading, or opens again. Returns whether it
     /// changed.
-    pub fn fold_space(&mut self, id: &str, folded: bool) -> bool {
+    pub fn fold_session_group(&mut self, id: &str, folded: bool) -> bool {
         match self.spaces.iter_mut().find(|s| s.id == id) {
             Some(space) if space.folded != folded => {
                 space.folded = folded;
@@ -1437,7 +1440,7 @@ impl Library {
             _ => false,
         }
     }
-    pub fn rename_space(&mut self, id: &str, name: &str) -> bool {
+    pub fn rename_session_group(&mut self, id: &str, name: &str) -> bool {
         let name = name.trim();
         match self.spaces.iter_mut().find(|s| s.id == id) {
             Some(space) if !name.is_empty() && space.name != name => {
@@ -1474,8 +1477,8 @@ impl Library {
         removed
     }
 
-    /// Removes a Space and all of its cards from the sidebar.
-    pub fn remove_space(&mut self, id: &str) -> bool {
+    /// Removes a SessionGroup and all of its cards from the sidebar.
+    pub fn remove_session_group(&mut self, id: &str) -> bool {
         let Some(at) = self.spaces.iter().position(|s| s.id == id) else {
             return false;
         };
@@ -1563,7 +1566,7 @@ pub(super) mod legacy {
     #[derive(Deserialize)]
     pub(in crate::app::sessions) struct Library {
         #[serde(default)]
-        spaces: Vec<super::Space>,
+        spaces: Vec<super::SessionGroup>,
         #[serde(default)]
         elements: Vec<Element>,
     }

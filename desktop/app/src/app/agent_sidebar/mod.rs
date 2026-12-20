@@ -17,7 +17,7 @@
 //! store as a command. Menus and names being edited are its own.
 use super::agent_bench::CloudConnectionState;
 use super::fill;
-use super::sessions::{Card, CardPlacement, Machine, Mark, PaneDrop, Place, Sessions, Space};
+use super::sessions::{Card, CardPlacement, Machine, Mark, PaneDrop, Place, Sessions, SessionGroup};
 use super::user_account::{self, UserAccountState};
 use crate::theme::visuals;
 use crate::{
@@ -723,9 +723,9 @@ impl AgentSidebar {
         self.sessions.update(cx, |s, cx| s.remove_card(id, cx));
     }
 
-    fn remove_space(&mut self, space: &str, cx: &mut Context<Self>) {
+    fn remove_session_group(&mut self, space: &str, cx: &mut Context<Self>) {
         self.menu = None;
-        self.sessions.update(cx, |s, cx| s.remove_space(space, cx));
+        self.sessions.update(cx, |s, cx| s.remove_session_group(space, cx));
     }
 
     /// A new Space on `machine` (card `with` filed into it), its name open for editing.
@@ -781,7 +781,7 @@ impl AgentSidebar {
         };
         let name = input.read(cx).text().to_owned();
         self.sessions.update(cx, |s, cx| match naming {
-            Naming::Space(id) => s.rename_space(&id, &name, cx),
+            Naming::Space(id) => s.rename_session_group(&id, &name, cx),
             Naming::Card(id) => s.rename_card(&id, &name, cx),
         });
         self.mark_dirty(cx);
@@ -1329,7 +1329,7 @@ impl AgentSidebar {
                 let running = s.card_busy(card);
                 let others: Vec<(String, String)> = s
                     .library()
-                    .spaces_of(&card.machine)
+                    .session_groups_of(&card.machine)
                     .filter(|s| Some(&s.id) != card.space.as_ref())
                     .map(|s| (s.id.clone(), s.name.clone()))
                     .collect();
@@ -1465,7 +1465,7 @@ impl AgentSidebar {
                     .danger()
                     .disabled(running)
                     .on_click(act(
-                        |s, _, cx, space| s.remove_space(space, cx),
+                        |s, _, cx, space| s.remove_session_group(space, cx),
                         space.clone(),
                     ));
                 if running {

@@ -208,6 +208,7 @@ protocol ComputerProvisioning: AnyObject {
     /// Makes the computer and returns its id. `operation` is one id per intent: a retried tap reuses it,
     /// so it never makes two.
     func createComputer(name: String, shape: String, color: String, size: String, region: String,
+                        organizationId: String?,
                         operation: String) async throws -> String
     func createProgress(computerId: String) -> Double?
 }

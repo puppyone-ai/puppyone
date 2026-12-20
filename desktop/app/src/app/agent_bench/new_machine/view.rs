@@ -1,9 +1,9 @@
 //! Rendering for ADE View's "New cloud machine" modal sheet:
 //! calm hero computer logo with a bottom-right pencil badge that toggles an
 //! on-demand appearance picker (shape + color), inline editable name + real
-//! model/year, "For" Private/Team ownership cards with per-computer collaborator
+//! model/year, organization selection with per-computer collaborator
 //! invites, and in-place 3-step live boot card.
-use super::{BootDetail, BootStep, NewCloudMachine, NewMachineSheet, OwnerChoice, Phase};
+use super::{BootDetail, BootStep, NewCloudMachine, NewMachineSheet, Phase, destination};
 use crate::app::dialogs::DialogKey;
 use crate::localization::{Arg, t as tr, tf};
 use crate::theme::visuals;
@@ -12,14 +12,13 @@ use crate::ui::{
     appearance::ActiveAppearance,
     components::{
         Button, ButtonVariant, COMPUTER_COLORS, ComputerMark, ComputerShape, Icon, IconButton,
-        MenuItem, MenuVariant, PersonMark, PopoverMenu, Spinner, SurfaceFrame,
-        computer_color_label_key, tooltip,
+        PersonMark, Spinner, SurfaceFrame, computer_color_label_key, tooltip,
     },
 };
-use crate::workspace::cloud::machines::{CloudMachine, mark_initial, mark_tone};
+use crate::workspace::cloud::machines::{OrganizationMembership, mark_initial, mark_tone};
 use gpui::{prelude::*, *};
 use gpui_kit::{
-    base::{Button as KitButton, Dialog as BaseDialog, Disableable as _, h_flex, v_flex},
+    base::{Dialog as BaseDialog, Disableable as _, h_flex, v_flex},
     component::Sizable as _,
 };
 use std::time::Duration;
@@ -39,13 +38,7 @@ impl NewCloudMachine {
         };
         let t = cx.palette();
         let viewport = window.viewport_size();
-        let (personal, teams) = self.creatable_spaces(cx);
-        let selected_team = sheet
-            .selected_team_id
-            .as_deref()
-            .and_then(|id| teams.iter().find(|m| m.id == id))
-            .or_else(|| teams.first())
-            .cloned();
+        let teams = self.destinations(cx);
         let booting = matches!(sheet.phase, Phase::Booting { .. });
         let store = crate::features::ui_templates::global(cx);
         let choice = self
@@ -71,14 +64,7 @@ impl NewCloudMachine {
         let part = |slot| &node.find(slot).expect("validated sheet part").paint;
 
         let body = match &sheet.phase {
-            Phase::Pick => self.render_pick_body(
-                sheet,
-                personal.as_ref(),
-                selected_team.as_ref(),
-                &teams,
-                &t,
-                cx,
-            ),
+            Phase::Pick => self.render_pick_body(sheet, &teams, &t, cx),
             Phase::Booting {
                 step,
                 detail,
@@ -274,9 +260,7 @@ impl NewCloudMachine {
     fn render_pick_body(
         &self,
         sheet: &NewMachineSheet,
-        personal: Option<&CloudMachine>,
-        selected_team: Option<&CloudMachine>,
-        teams: &[CloudMachine],
+        teams: &[OrganizationMembership],
         t: &Theme,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -286,11 +270,8 @@ impl NewCloudMachine {
         } else {
             name.clone()
         };
-        let can_submit = !name.trim().is_empty()
-            && match &sheet.owner {
-                OwnerChoice::Personal => personal.is_some(),
-                OwnerChoice::Team(_) => selected_team.is_some(),
-            };
+        let chosen = destination(teams, sheet.organization_id.as_deref());
+        let can_submit = !name.trim().is_empty() && chosen.is_some();
 
         // Seamless inline-editable centered title: one always-mounted centered
         // Semibold 15/20 `TextInput` so clicking, typing, and blurring keep the
@@ -452,7 +433,7 @@ impl NewCloudMachine {
             .bg(t.divider)
             .mb(px(visuals::spacing().content));
 
-        // "For" ownership radio cards.
+        // Show each eligible organization by name, including a shared default.
         let mut owner_section = v_flex().w_full().gap(px(visuals::spacing().micro)).child(
             div()
                 .text_size(px(visuals::labels().meta))
@@ -463,40 +444,35 @@ impl NewCloudMachine {
                 .child(tr("ade.newMachine.for")),
         );
 
-        if personal.is_some() || selected_team.is_none() {
-            let is_me = sheet.owner == OwnerChoice::Personal;
-            owner_section = owner_section.child(
-                self.render_owner_option(
-                    "ade-new-machine-owner-me",
-                    is_me,
-                    Icon::new("user-round")
-                        .with_size(px(16.))
-                        .stroke(1.5)
-                        .color(t.muted)
-                        .into_any_element(),
-                    div()
-                        .text_size(px(visuals::labels().body))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(t.text)
-                        .child(tr("ade.newMachine.justMe"))
-                        .into_any_element(),
-                    tr("ade.newMachine.justMeDetail").into(),
-                    t,
-                    cx.listener(|s, _, _, cx| s.select_owner(OwnerChoice::Personal, cx)),
-                ),
-            );
+        if teams.is_empty() {
+            owner_section = owner_section.child(tr("ade.newMachine.noSpaceAvailable"));
         }
 
-        if let Some(team) = selected_team {
-            let is_team = matches!(&sheet.owner, OwnerChoice::Team(_));
+        let mut choices = v_flex()
+            .id("ade-organization-list")
+            .max_h(px(196.))
+            .overflow_y_scroll()
+            .w_full();
+        for team in teams {
+            let selected = chosen.is_some_and(|org| org.id == team.id);
             let team_id = team.id.clone();
             let team_icon = Icon::new("users")
                 .with_size(px(16.))
                 .stroke(1.5)
                 .color(t.muted)
                 .into_any_element();
-            let title_row = self.render_team_title_row(sheet, team, teams, t, cx);
-            let total_invited = sheet.invited_user_ids.len() + sheet.invited_emails.len();
+            let title_row = div()
+                .text_size(px(visuals::labels().body))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(t.text)
+                .truncate()
+                .child(team.name.clone())
+                .into_any_element();
+            let total_invited = if selected {
+                sheet.invited_user_ids.len() + sheet.invited_emails.len()
+            } else {
+                0
+            };
             let detail: SharedString = match total_invited {
                 0 => tr("ade.newMachine.teamPrivateDetail").into(),
                 1 => tr("ade.newMachine.teamSharedOneDetail").into(),
@@ -506,21 +482,22 @@ impl NewCloudMachine {
                 )
                 .into(),
             };
-            owner_section = owner_section.child(self.render_owner_option(
-                "ade-new-machine-owner-team",
-                is_team,
+            choices = choices.child(self.render_owner_option(
+                format!("ade-organization-{team_id}"),
+                selected,
                 team_icon,
                 title_row,
                 detail,
                 t,
                 cx.listener(move |s, _, _, cx| {
-                    s.select_owner(OwnerChoice::Team(team_id.clone()), cx);
+                    s.select_organization(team_id.clone(), cx);
                 }),
             ));
-            if is_team {
-                owner_section =
-                    owner_section.child(self.render_collaborator_picker(sheet, &team.id, t, cx));
-            }
+        }
+        owner_section = owner_section.child(choices);
+        if let Some(org) = chosen {
+            owner_section =
+                owner_section.child(self.render_collaborator_picker(sheet, &org.id, t, cx));
         }
 
         // Footer: clean right-aligned Cancel + "Turn on {name}".
@@ -576,7 +553,7 @@ impl NewCloudMachine {
     #[allow(clippy::too_many_arguments)]
     fn render_owner_option(
         &self,
-        id: &'static str,
+        id: String,
         selected: bool,
         icon: AnyElement,
         title: AnyElement,
@@ -594,8 +571,9 @@ impl NewCloudMachine {
             .when(!selected, |d| d.border(px(1.5)).border_color(t.subtle));
 
         h_flex()
-            .id(id)
-            .debug_selector(move || id.into())
+            .id(SharedString::from(id.clone()))
+            .debug_selector(move || id.clone())
+            .flex_none()
             .w_full()
             .items_center()
             .gap(px(visuals::spacing().content))
@@ -633,108 +611,7 @@ impl NewCloudMachine {
             .into_any_element()
     }
 
-    fn render_team_title_row(
-        &self,
-        sheet: &NewMachineSheet,
-        team: &CloudMachine,
-        teams: &[CloudMachine],
-        t: &Theme,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let heading = div()
-            .text_size(px(visuals::labels().body))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(t.text)
-            .truncate()
-            .child(tr("ade.newMachine.teamTitle"));
-
-        let team_switcher: Option<AnyElement> = (teams.len() > 1).then(|| {
-            let host = cx.weak_entity();
-            let open = sheet.team_menu_open;
-            let teams_list = teams.to_vec();
-            let active_id = team.id.clone();
-            let trigger = KitButton::new("ade-new-machine-team-picker")
-                .debug_selector(|| "ade-new-machine-team-picker".into())
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(visuals::spacing().mark))
-                .rounded(px(visuals::corners().control))
-                .px(px(visuals::spacing().compact))
-                .py(px(visuals::spacing().stroke))
-                .bg(theme::alpha(t.text, 0.06))
-                .cursor(theme::clickable_cursor())
-                .hover({
-                    let bg = theme::alpha(t.text, 0.11);
-                    move |s| s.bg(bg)
-                })
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(
-                    div()
-                        .text_size(px(visuals::labels().note))
-                        .text_color(t.muted)
-                        .max_w(px(110.))
-                        .truncate()
-                        .child(team.name.clone()),
-                )
-                .child(
-                    Icon::new("chevron-down")
-                        .with_size(px(12.))
-                        .stroke(1.5)
-                        .color(t.muted),
-                );
-            let mut popover = PopoverMenu::new("ade-new-machine-team-menu")
-                .anchor(Anchor::TopLeft)
-                .offset(px(4.))
-                .open(open)
-                .on_open_change({
-                    let host = host.clone();
-                    move |opened, _, cx| {
-                        let _ = host.update(cx, |s, cx| {
-                            if let Some(sheet) = s.sheet.as_mut() {
-                                sheet.team_menu_open = *opened;
-                                cx.notify();
-                            }
-                        });
-                    }
-                })
-                .trigger(trigger);
-            if open {
-                popover = popover.menu(move |menu, _, _| {
-                    let mut menu = menu.variant(MenuVariant::SidebarAction).w(px(210.));
-                    for entry in &teams_list {
-                        let id = entry.id.clone();
-                        let host = host.clone();
-                        let mut item = MenuItem::new(entry.name.clone()).icon("users").on_click(
-                            move |_, cx| {
-                                let _ = host.update(cx, |s, cx| {
-                                    s.select_owner(OwnerChoice::Team(id.clone()), cx);
-                                });
-                            },
-                        );
-                        if entry.id == active_id {
-                            item = item.selected(true);
-                        }
-                        menu = menu.item(item);
-                    }
-                    menu
-                });
-            }
-            popover.into_any_element()
-        });
-
-        h_flex()
-            .items_center()
-            .gap(px(visuals::spacing().inline))
-            .min_w_0()
-            .child(heading)
-            .when_some(team_switcher, |d, el| d.child(el))
-            .into_any_element()
-    }
-
-    /// Per-computer collaborator picker shown under `Team computer`: lets the
-    /// creator check specific teammates or enter emails to invite onto this
-    /// private computer instead of exposing it to the whole organization.
+    /// Sharing applies only to the selected organization's new computer.
     fn render_collaborator_picker(
         &self,
         sheet: &NewMachineSheet,

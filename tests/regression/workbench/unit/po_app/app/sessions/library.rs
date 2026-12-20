@@ -161,7 +161,7 @@ fn new_cards_come_first_in_their_place() {
     let mut l = Library::default();
     l.insert_first(card("a"));
     l.insert_first(card("b"));
-    let space = l.add_space(Machine::Local, "work".into());
+    let space = l.add_session_group(Machine::Local, "work".into());
     let mut c = card("c");
     c.space = Some(space.clone());
     l.insert_first(c);
@@ -200,7 +200,7 @@ fn card_tracks_auto_summarized_session_title_until_manually_renamed() {
 #[test]
 fn cards_move_between_places_and_before_others() {
     let mut l = Library::default();
-    let space = l.add_space(Machine::Local, "work".into());
+    let space = l.add_session_group(Machine::Local, "work".into());
     let (a, b, c) = (card("a"), card("b"), card("c"));
     let (ia, ib, ic) = (a.id.clone(), b.id.clone(), c.id.clone());
     l.insert_first(c);
@@ -273,8 +273,8 @@ fn sessions_team_up_rearrange_and_come_out() {
 #[test]
 fn removing_card_and_space_drops_them_directly() {
     let mut l = Library::default();
-    let space = l.add_space(Machine::Local, "work".into());
-    let other = l.add_space(Machine::Local, "home".into());
+    let space = l.add_session_group(Machine::Local, "work".into());
+    let other = l.add_session_group(Machine::Local, "home".into());
     let mut a = card("a");
     a.space = Some(space.clone());
     let ia = a.id.clone();
@@ -291,7 +291,7 @@ fn removing_card_and_space_drops_them_directly() {
     assert!(l.remove_card(&ia));
     assert!(l.card(&ia).is_none());
     assert!(!l.remove_card(&ia));
-    assert!(l.remove_space(&other));
+    assert!(l.remove_session_group(&other));
     assert_eq!(l.spaces.len(), 1);
     assert!(l.cards.is_empty(), "the Space's cards leave with it");
     assert!(l.dismissed_cloud.is_empty());
@@ -303,9 +303,9 @@ fn cloud_and_local_machines_keep_independent_spaces_and_cards() {
     let personal = Machine::cloud("org-personal");
     let team = Machine::cloud("org-team");
 
-    let local_space = l.add_space(Machine::Local, "Local work".into());
-    let cloud_space = l.add_space(personal.clone(), "Cloud sprint".into());
-    let team_space = l.add_space(team.clone(), "Team launch".into());
+    let local_space = l.add_session_group(Machine::Local, "Local work".into());
+    let cloud_space = l.add_session_group(personal.clone(), "Cloud sprint".into());
+    let team_space = l.add_session_group(team.clone(), "Team launch".into());
 
     let local_card = Card::of(Machine::Local, Some(local_space.clone()), session("l1"));
     let cloud_session = {
@@ -320,11 +320,17 @@ fn cloud_and_local_machines_keep_independent_spaces_and_cards() {
     l.insert_first(local_card);
     l.insert_first(cloud_card);
 
-    assert_eq!(l.spaces_of(&Machine::Local).count(), 1);
-    assert_eq!(l.spaces_of(&personal).count(), 1);
-    assert_eq!(l.spaces_of(&team).count(), 1);
-    assert_eq!(l.spaces_of(&personal).next().unwrap().name, "Cloud sprint");
-    assert_eq!(l.spaces_of(&team).next().unwrap().name, "Team launch");
+    assert_eq!(l.session_groups_of(&Machine::Local).count(), 1);
+    assert_eq!(l.session_groups_of(&personal).count(), 1);
+    assert_eq!(l.session_groups_of(&team).count(), 1);
+    assert_eq!(
+        l.session_groups_of(&personal).next().unwrap().name,
+        "Cloud sprint"
+    );
+    assert_eq!(
+        l.session_groups_of(&team).next().unwrap().name,
+        "Team launch"
+    );
 
     // Cards cannot be moved or merged across different Machines.
     assert!(!l.move_to(
@@ -499,7 +505,7 @@ fn reconcile_cloud_sessions_preserves_spaces_splits_and_removals() {
     assert!(!l.card(&priv_card_id).unwrap().sessions[0].shared);
 
     // User creates a Cloud Space, files Team Channel into it, and merges Private Review as a split pane.
-    let space = l.add_space(machine.clone(), "Release Ops".into());
+    let space = l.add_session_group(machine.clone(), "Release Ops".into());
     assert!(l.move_to(
         &team_card_id,
         Place {
@@ -536,7 +542,7 @@ fn rehome_card_moves_unsent_draft_to_target_machine_and_space() {
     l.insert_first(draft);
 
     let cloud = Machine::cloud("project-a");
-    let cloud_space = l.add_space(cloud.clone(), "Sprint".into());
+    let cloud_space = l.add_session_group(cloud.clone(), "Sprint".into());
     assert!(l.rehome_card(&id, cloud.clone(), Some(cloud_space.clone())));
     let moved = l.card(&id).unwrap();
     assert_eq!(moved.machine, cloud);
@@ -947,7 +953,7 @@ fn presence_refresh_does_not_delete_a_chat_started_on_this_client() {
 fn upgrade_keeps_the_chat_and_path_and_never_redirects_another_device() {
     let mut library = Library::default();
     let machine = Machine::remote("old");
-    let space = library.add_space(machine.clone(), "notes".into());
+    let space = library.add_session_group(machine.clone(), "notes".into());
     let draft = Session::remote_draft("old", "folder");
     let original = draft.id.clone();
     library.cards.push(Card::of(machine, Some(space), draft));
@@ -987,4 +993,25 @@ fn directory_dismissals_do_not_cross_folder_boundaries_or_resurrect_on_refresh()
     assert!(!library.merge_remote_history("studio", "one", &[row.clone()]));
     row.history_only = false;
     assert!(library.merge_remote_history("studio", "one", &[row]));
+}
+
+#[test]
+fn old_layout_keeps_its_computer_and_writes_legacy_keys_after_group_changes() {
+    let mut library: Library = serde_json::from_value(serde_json::json!({
+        "version": 3,
+        "spaces": [{"id":"original","name":"Tools","machine":"cloud:pc1","folded":true}]
+    }))
+    .unwrap();
+    assert_eq!(library.spaces[0].machine, Machine::Cloud("pc1".into()));
+    library.rename_session_group("original", "Build");
+    library.add_session_group(Machine::Cloud("pc2".into()), "Build".into());
+    let saved = serde_json::to_value(&library).unwrap();
+    assert_eq!(saved["version"], 3);
+    let rows = saved["spaces"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    let original = rows.iter().find(|row| row["id"] == "original").unwrap();
+    assert_eq!(original["machine"], "cloud:pc1");
+    assert_eq!(original["name"], "Build");
+    assert_eq!(original["folded"], true);
+    assert_eq!(serde_json::from_value::<Library>(saved).unwrap(), library);
 }

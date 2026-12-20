@@ -28,7 +28,7 @@ mod state;
 
 pub(in crate::app) use arrangement::Arrangement;
 pub(in crate::app) use library::{
-    CARD_SESSIONS, Card, CardPlacement, Library, Machine, Place, Session, Space,
+    CARD_SESSIONS, Card, CardPlacement, Library, Machine, Place, Session, SessionGroup,
 };
 pub(in crate::app) use state::{AgentState, Mark, State};
 
@@ -2142,7 +2142,7 @@ impl Sessions {
         cx.notify();
     }
 
-    pub fn remove_space(&mut self, space: &str, cx: &mut Context<Self>) {
+    pub fn remove_session_group(&mut self, space: &str, cx: &mut Context<Self>) {
         let cards: Vec<Card> = self
             .library
             .cards
@@ -2153,7 +2153,7 @@ impl Sessions {
         if cards.iter().any(|c| self.card_busy(c)) {
             return;
         }
-        if !self.library.remove_space(space) {
+        if !self.library.remove_session_group(space) {
             return;
         }
         for session in cards.iter().flat_map(|c| &c.sessions) {
@@ -2287,7 +2287,7 @@ impl Sessions {
         with: Option<String>,
         cx: &mut Context<Self>,
     ) -> String {
-        let space = self.library.add_space(machine.clone(), name);
+        let space = self.library.add_session_group(machine.clone(), name);
         if let Some(id) = with {
             self.library.move_to(
                 &id,
@@ -2303,15 +2303,15 @@ impl Sessions {
         space
     }
 
-    pub fn fold_space(&mut self, id: &str, folded: bool, cx: &mut Context<Self>) {
-        if self.library.fold_space(id, folded) {
+    pub fn fold_session_group(&mut self, id: &str, folded: bool, cx: &mut Context<Self>) {
+        if self.library.fold_session_group(id, folded) {
             self.persist();
         }
         cx.notify();
     }
 
-    pub fn rename_space(&mut self, id: &str, name: &str, cx: &mut Context<Self>) {
-        if self.library.rename_space(id, name) {
+    pub fn rename_session_group(&mut self, id: &str, name: &str, cx: &mut Context<Self>) {
+        if self.library.rename_session_group(id, name) {
             self.persist();
         }
         cx.notify();
@@ -2376,10 +2376,10 @@ impl Sessions {
         self.loaded = false;
         let connect = self
             .library
-            .add_space(Machine::Local, "connect-puppyone-project".into());
+            .add_session_group(Machine::Local, "connect-puppyone-project".into());
         let sidebar = self
             .library
-            .add_space(Machine::Local, "puppy-two-sidebar".into());
+            .add_session_group(Machine::Local, "puppy-two-sidebar".into());
         let lab_session = |title: &str, runtime: Option<Runtime>| {
             let mut session = Session::draft(None);
             session.title = title.into();
@@ -2543,7 +2543,7 @@ impl Sessions {
                 .map(|s| s.name.clone());
             (space, c.sessions.iter().map(|x| x.title.clone()).collect())
         };
-        for space in self.library.spaces_of(&Machine::Local) {
+        for space in self.library.session_groups_of(&Machine::Local) {
             let place = Place {
                 machine: Machine::Local,
                 space: Some(space.id.clone()),
@@ -2569,7 +2569,7 @@ impl Sessions {
             )
         };
         let mut out = Vec::new();
-        for space in self.library.spaces_of(&Machine::Local) {
+        for space in self.library.session_groups_of(&Machine::Local) {
             let place = Place {
                 machine: Machine::Local,
                 space: Some(space.id.clone()),
@@ -2593,7 +2593,7 @@ impl Sessions {
             .sum()
     }
     pub(in crate::app) fn add_space_for_test(&mut self, name: &str) -> String {
-        self.library.add_space(Machine::Local, name.into())
+        self.library.add_session_group(Machine::Local, name.into())
     }
     /// A card of one saved session that sleeps (no tab), first among the
     /// loose cards. Returns the card.
@@ -2677,7 +2677,7 @@ impl Sessions {
         self.remove_card(card, cx);
     }
     pub(in crate::app) fn remove_space_for_test(&mut self, space: &str, cx: &mut Context<Self>) {
-        self.remove_space(space, cx);
+        self.remove_session_group(space, cx);
     }
     /// Whether every session of card `card` runs in a tab.
     pub(in crate::app) fn is_open_for_test(&self, card: &str) -> bool {

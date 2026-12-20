@@ -2491,7 +2491,7 @@ impl AgentBenchLauncher {
     }
 
     /// Resolves whether `project_id` lives on a shared Team Cloud Computer
-    /// (`CloudMachine::is_default == false`) rather than the user's Personal
+    /// (`OrganizationMembership::is_default == false`) rather than the user's Personal
     /// Cloud Computer (`is_default == true`).
     pub(crate) fn is_team_cloud_project(&self, project_id: &str, cx: &App) -> bool {
         let org_id = self

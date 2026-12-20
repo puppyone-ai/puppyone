@@ -89,19 +89,24 @@ fn screen_route_uses_current_registration_not_the_stable_computer_id() {
 #[test]
 fn a_new_computer_goes_to_the_own_space_first() {
     let spaces = [space("team", false, true), space("me", true, true)];
-    assert_eq!(space_for_new(&spaces).map(|s| s.id.as_str()), Some("me"));
+    assert_eq!(space_for_new(&spaces, None).map(|s| s.id.as_str()), Some("me"));
 }
 
 #[test]
-fn without_room_in_the_own_space_it_goes_to_a_team_that_takes_it() {
+fn creation_never_redirects_to_another_organization() {
     let spaces = [
         space("me", true, false),
         space("viewer", false, false),
         space("team", false, true),
     ];
-    assert_eq!(space_for_new(&spaces).map(|s| s.id.as_str()), Some("team"));
-    assert!(space_for_new(&[space("me", true, false)]).is_none());
-    assert!(space_for_new(&[]).is_none());
+    assert!(space_for_new(&spaces, None).is_none());
+    for unavailable in ["me", "viewer", "removed", ""] {
+        assert!(space_for_new(&spaces, Some(unavailable)).is_none());
+    }
+    assert_eq!(space_for_new(&spaces, Some("team")).unwrap().id, "team");
+    assert!(space_for_new(&[], None).is_none());
+    let duplicate = [space("one", true, true), space("two", true, true)];
+    assert!(space_for_new(&duplicate, None).is_none());
 }
 
 #[test]
@@ -116,7 +121,7 @@ fn creation_errors_read_like_desktops() {
     );
     assert_eq!(
         create_error(&services::Error::Status(403)),
-        "You can't make cloud computers in this Space."
+        "You cannot create cloud computers in this organization."
     );
     assert_eq!(
         create_error(&services::Error::Status(500)),
@@ -126,7 +131,7 @@ fn creation_errors_read_like_desktops() {
 
 #[test]
 fn build_computers_sorts_latest_first_and_attaches_space_metadata() {
-    let machines = vec![machines::CloudMachine {
+    let machines = vec![machines::OrganizationMembership {
         id: "org-1".into(),
         name: "Personal".into(),
         is_default: true,
@@ -208,4 +213,15 @@ fn host_session_info_maps_agents_falls_back_title_and_filters_unknown_provider()
         ..Default::default()
     };
     assert!(host_session_info("comp-1", &unknown_chat).is_none());
+}
+
+#[test]
+fn a_named_owner_requires_current_membership_and_cannot_be_replaced_by_the_default() {
+    let entry = catalog::CloudEntry {
+        id: "pc".into(), org: Some("revoked".into()), ..Default::default()
+    };
+    let current = machines::OrganizationMembership {
+        id: "active".into(), is_default: true, ..Default::default()
+    };
+    assert!(build_computers(vec![entry], &[current]).is_empty());
 }

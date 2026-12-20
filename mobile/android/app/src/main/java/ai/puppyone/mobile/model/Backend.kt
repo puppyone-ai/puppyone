@@ -20,8 +20,8 @@ sealed interface Backend {
     class CoreBackend(val client: Mobile?) : Backend {
         override val capabilities = Capabilities(provisioning = client != null)
 
-        suspend fun provision(name: String, shape: String, color: String, operation: String): String =
-            checkNotNull(client).createComputer(name, shape, color, operation)
+        suspend fun provision(name: String, shape: String, color: String, operation: String, organizationId: String): String =
+            checkNotNull(client).createComputerInOrganization(organizationId, name, shape, color, operation)
     }
 }
 

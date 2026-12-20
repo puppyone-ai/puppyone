@@ -142,12 +142,15 @@ extension AppStore {
 
     // MARK: New computers (`capabilities.createComputer`)
 
+    var requiresCreationOrganization: Bool { !(backend is SampleBackend) }
+
     /// Makes a new cloud computer and returns its id. `operation` stays the same across retries of one tap.
     func createComputer(name: String, shape: String, color: String, size: String, region: String,
+                        organizationId: String?,
                         operation: String) async throws -> String {
         guard let provisioning = backend.provisioning else { throw MobileError.Configuration }
         return try await provisioning.createComputer(name: name, shape: shape, color: color, size: size,
-                                                     region: region, operation: operation)
+                                                     region: region, organizationId: organizationId, operation: operation)
     }
 
     /// Whether a new computer's size and region can be chosen.

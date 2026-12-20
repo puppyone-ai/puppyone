@@ -194,8 +194,11 @@ struct ComputerChatList: View {
     var body: some View {
         let groups = store.directory.groups(on: c, history: history)
         let chats = groups.flatMap(\.chats)
-        ChatsStrip(c: c, chats: chats, folder: folder, pickFolder: pickFolder)
-            .task(id: c.id) { store.loadMissingCloudHistory(on: c) }
+        let layout = ChatListLayout(c, groups: groups, folder: folder)
+        if layout.showStrip {
+            ChatsStrip(c: c, chats: chats, folder: folder, pickFolder: pickFolder)
+                .task(id: c.id) { store.loadMissingCloudHistory(on: c) }
+        }
         if c.isPersonalHost && (history || store.directory.chats(on: c.id).contains(where: { $0.historyOnly })) {
             Picker("Chat list", selection: $history) {
                 Text("Chats").tag(false)
@@ -220,7 +223,7 @@ struct ComputerChatList: View {
             VStack(alignment: .leading, spacing: 0) {
                 LazyVStack(spacing: 0) {
                     ForEach(groups) { group in
-                        if c.isPersonalHost {
+                        if layout.showGroupNames {
                             PersonalChatGroupHeader(computer: c, group: group)
                         }
                         ForEach(group.chats, id: \.id) { ch in
@@ -238,11 +241,12 @@ struct ComputerChatList: View {
                     }
                 }
             }
+            .padding(.top, layout.showStrip ? 0 : 10)
         }
     }
 }
 
-/// The top strip on Chats: how many chats and what is active on the left; the folder new chats run in on the right.
+/// The folder selector is needed only when there is a choice on a personal computer.
 private struct ChatsStrip: View {
     var c: Computer
     var chats: [ChatModel]
@@ -297,8 +301,7 @@ private struct ChatsStrip: View {
     }
 }
 
-/// A chat on a computer's page: who works on it; its title (bold while it waits for you); under it, the Agent and
-/// desktop's status language ("is working" with rising dots, amber "needs you", or when it last moved).
+/// Keep the title and right-aligned time on one baseline. VoiceOver also names the Agent.
 private struct ComputerChatRow: View {
     var chat: ChatModel
     var dim = false
@@ -307,32 +310,32 @@ private struct ComputerChatRow: View {
         #if DEBUG
         let _ = RenderCount.tick("ComputerChatRow#\(chat.id)")
         #endif
-        HStack(spacing: 14) {
-            AgentMark(kind: chat.agent, size: 22).opacity(dim ? 0.5 : 1)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(chat.t).font(PO.text).fontWeight(chat.st == .approval ? .semibold : .regular)
-                    .foregroundStyle(dim ? PO.muted : PO.ink).lineLimit(1)
-                HStack(spacing: 6) {
-                    if chat.st == .approval { WaitingDot(size: 6) }
-                    Text(second).lineLimit(1)
-                    if chat.st == .working { RisingDots().padding(.leading, -2) }
-                }
-                .font(PO.note)
-                .foregroundStyle(chat.st == .approval ? PO.amber : PO.subtle)
-            }
-            Spacer(minLength: 8)
-            switch chat.st {
-            case .working: Ring().frame(width: 16)
-            case .approval:
-                Text("Review").font(PO.note.weight(.semibold)).foregroundStyle(PO.ink)
-                    .padding(.horizontal, 12).frame(height: 32)
-                    .background(Capsule().fill(PO.surface2))
-            default: EmptyView()
-            }
+        HStack(spacing: 10) {
+            ChatAgentMark(kind: chat.agent, size: 20).opacity(dim ? 0.5 : 1)
+            Text(chat.t).font(PO.text).fontWeight(chat.st == .approval ? .semibold : .regular)
+                .foregroundStyle(dim ? PO.muted : PO.ink).lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            trailing.font(.subheadline).foregroundStyle(PO.subtle).lineLimit(1).fixedSize()
         }
         .padding(.horizontal, 12)
-        .frame(minHeight: 62)
+        .frame(minHeight: 50)
         .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(chat.t)
+        .accessibilityValue(second)
+    }
+
+    @ViewBuilder private var trailing: some View {
+        switch chat.st {
+        case .working: Ring().frame(width: 16)
+        case .approval:
+            Text("Review").font(PO.note.weight(.semibold)).foregroundStyle(PO.ink)
+                .padding(.horizontal, 12).frame(height: 32)
+                .background(Capsule().fill(PO.surface2))
+        case .queued: Text("Waiting")
+        default:
+            Text(ChatListLayout.timestamp(chat.updated, fallback: chat.tm))
+        }
     }
 
     private var second: String {

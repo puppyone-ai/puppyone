@@ -151,7 +151,7 @@ impl AgentSidebar {
             return true;
         }
         if !flat
-            && (!machine.is_local() || s.library().spaces_of(&machine.machine).next().is_some())
+            && (!machine.is_local() || s.library().session_groups_of(&machine.machine).next().is_some())
         {
             return false;
         }

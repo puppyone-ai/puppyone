@@ -675,7 +675,7 @@ impl HostClient {
     }
 
     /// The Agent this chat runs, once it is chosen or bound.
-    fn chat_runtime(&self) -> Option<String> {
+    pub(crate) fn chat_runtime(&self) -> Option<String> {
         let bound = self
             .shared
             .binding_mode
@@ -686,6 +686,14 @@ impl HostClient {
         bound
             .or_else(|| self.shared.selected.lock().unwrap().provider_id.clone())
             .filter(|id| !id.trim().is_empty())
+    }
+
+    /// An explicit reply selection replaces the pair, including clearing an old
+    /// reasoning level when the next model does not support reasoning.
+    pub(crate) fn select_reply_model(&self, model: String, effort: Option<String>) {
+        let mut selected = self.shared.selected.lock().unwrap();
+        selected.model = Some(model);
+        selected.effort = effort;
     }
 
     /// The capabilities of `runtime_id` alone: the Host inspects only that

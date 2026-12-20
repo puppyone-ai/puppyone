@@ -667,7 +667,7 @@ impl AgentSidebar {
                 .children(trailing_marks)
         });
         let selector = format!("agent-sidebar-heading-{key}");
-        let fold_space = place.space.clone().filter(|_| !ghost && fold.is_some());
+        let fold_session_group = place.space.clone().filter(|_| !ghost && fold.is_some());
         let metrics = self
             .layout
             .mode
@@ -701,11 +701,11 @@ impl AgentSidebar {
                     .text_color(theme::location_ink(t))
             });
         if !ghost {
-            row = row.when_some(fold_space.filter(|_| renaming.is_none()), |d, space| {
+            row = row.when_some(fold_session_group.filter(|_| renaming.is_none()), |d, space| {
                 d.cursor(theme::clickable_cursor())
                     .on_click(cx.listener(move |s, _, _, cx| {
                         s.sessions
-                            .update(cx, |sessions, cx| sessions.fold_space(&space, !folded, cx));
+                            .update(cx, |sessions, cx| sessions.fold_session_group(&space, !folded, cx));
                     }))
             });
         }
@@ -921,7 +921,7 @@ impl AgentSidebar {
     ) -> (Vec<AnyElement>, f32) {
         let mut body = Vec::new();
         let mut height = 0.;
-        let spaces: Vec<Space> = s.library().spaces_of(machine).cloned().collect();
+        let spaces: Vec<SessionGroup> = s.library().session_groups_of(machine).cloned().collect();
         for space in &spaces {
             let place = Place {
                 machine: space.machine.clone(),
@@ -2053,7 +2053,7 @@ impl AgentSidebar {
                 card.machine == *machine && s.listed(card) && Self::card_matches(s, card, q)
             });
         }
-        for space in s.library().spaces_of(machine) {
+        for space in s.library().session_groups_of(machine) {
             let place = Place {
                 machine: space.machine.clone(),
                 space: Some(space.id.clone()),
@@ -2080,7 +2080,7 @@ impl AgentSidebar {
     ) -> (f32, usize) {
         let mut h = 0.;
         let mut card_count = 0usize;
-        let spaces: Vec<Space> = s.library().spaces_of(machine).cloned().collect();
+        let spaces: Vec<SessionGroup> = s.library().session_groups_of(machine).cloned().collect();
         for space in &spaces {
             let place = Place {
                 machine: space.machine.clone(),
@@ -2165,7 +2165,7 @@ impl AgentSidebar {
         }
 
         let body_start = builder.row_len();
-        let spaces: Vec<Space> = s.library().spaces_of(machine).cloned().collect();
+        let spaces: Vec<SessionGroup> = s.library().session_groups_of(machine).cloned().collect();
         let mut shown_spaces = false;
 
         for space in &spaces {

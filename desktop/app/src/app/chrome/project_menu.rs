@@ -699,7 +699,7 @@ impl WindowChrome {
 #[derive(Clone, Debug, PartialEq)]
 enum GroupKind {
     Local,
-    CloudMachine(crate::workspace::cloud::machines::CloudMachine),
+    Organization(crate::workspace::cloud::machines::OrganizationMembership),
     Cloud,
 }
 struct Group {
@@ -710,14 +710,14 @@ struct Group {
 #[derive(Clone, Debug, PartialEq)]
 enum MenuPlace {
     Local,
-    CloudMachine(String),
+    Organization(String),
     Cloud,
 }
 /// `groupProjectsByPlace`: this computer, then each space as the account
 /// orders them, then Cloud projects whose space is not known yet.
 fn groups_by_place(
     items: &[Item],
-    spaces: &[crate::workspace::cloud::machines::CloudMachine],
+    spaces: &[crate::workspace::cloud::machines::OrganizationMembership],
 ) -> Vec<Group> {
     let (local, cloud): (Vec<Item>, Vec<Item>) =
         items.iter().cloned().partition(|i| i.local_path.is_some());
@@ -736,7 +736,7 @@ fn groups_by_place(
             .collect();
         if !held.is_empty() {
             groups.push(Group {
-                kind: GroupKind::CloudMachine(space.clone()),
+                kind: GroupKind::Organization(space.clone()),
                 items: held,
             });
         }
@@ -761,7 +761,7 @@ fn groups_by_place(
 fn menu_place(menu: &crate::app::machine_place::PlaceMenu) -> Option<MenuPlace> {
     use crate::app::machine_place::Place;
     if let Some(space) = &menu.space {
-        return Some(MenuPlace::CloudMachine(space.id.clone()));
+        return Some(MenuPlace::Organization(space.id.clone()));
     }
     match menu.place {
         Place::Computer => None,
@@ -774,7 +774,7 @@ fn in_place(groups: Vec<Group>, place: &MenuPlace) -> Vec<Group> {
     groups
         .into_iter()
         .filter(|g| match (place, &g.kind) {
-            (MenuPlace::CloudMachine(id), GroupKind::CloudMachine(space)) => &space.id == id,
+            (MenuPlace::Organization(id), GroupKind::Organization(space)) => &space.id == id,
             (MenuPlace::Local, GroupKind::Local) | (MenuPlace::Cloud, GroupKind::Cloud) => true,
             _ => false,
         })
@@ -788,7 +788,7 @@ fn needs_headings(groups: &[Group]) -> bool {
 fn group_label(kind: &GroupKind, t: Theme) -> AnyElement {
     let ty = theme::ty().ui;
     let (mark, name): (AnyElement, String) = match kind {
-        GroupKind::CloudMachine(space) => (
+        GroupKind::Organization(space) => (
             crate::features::cloud::machine_mark(space)
                 .size(crate::ui::components::MachineMarkSize::Small)
                 .into_any_element(),
