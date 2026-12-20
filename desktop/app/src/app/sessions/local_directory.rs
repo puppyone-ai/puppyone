@@ -1,10 +1,8 @@
 //! The layout owns panes, not membership. Publish membership changes only;
 //! never replace the Host snapshot with the cards in one window.
 use super::*;
-use po_agent::agent::storage::{
-    chat_directory::{ChatKey, DirectoryChanges},
-    chat_record_store::ChatRecordStore,
-};
+use crate::features::hosts::LocalChatDirectory;
+use po_contracts::agent::contract::chat_directory::{ChatKey, DirectoryChanges};
 
 #[derive(Default)]
 pub(super) struct LocalDirectory {
@@ -67,7 +65,7 @@ impl Sessions {
         let (wake, rx) = async_channel::bounded(1);
         self.directory.wake = Some(wake);
         let opening = cx.background_executor().spawn(async move {
-            ChatRecordStore::open(crate::platform::data_dir().join("agent-runtime/chats.sqlite"))
+            LocalChatDirectory::open()
         });
         cx.spawn(async move |this, cx| {
             let store = opening.await;
@@ -78,7 +76,7 @@ impl Sessions {
                     break;
                 };
                 let batch = edits.iter().map(|(k, v)| (k.clone(), *v)).collect();
-                let result = store.sync_directory(batch, revision).await;
+                let result = store.sync(batch, revision).await;
                 if this
                     .update(cx, |s, cx| match result {
                         Ok(changes) => {
@@ -93,7 +91,7 @@ impl Sessions {
                             }
                             po_platform::diagnosticln!(
                                 "Chat directory refresh failed: {}",
-                                error.message
+                                error
                             );
                         }
                     })

@@ -32,6 +32,7 @@ pub use status_reporter::{
 pub(crate) use bootstrap::adapt_installation_host_factory;
 #[cfg(any(test, feature = "dev-capture"))]
 pub(crate) use bootstrap::downcast_model_service;
+pub(crate) use bootstrap::LocalChatDirectory;
 pub use bootstrap::install as install_host_bootstrap;
 #[cfg(any(test, feature = "dev-capture"))]
 pub use host_engine::in_process as engine_in_process;

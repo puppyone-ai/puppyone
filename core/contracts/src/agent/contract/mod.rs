@@ -2,6 +2,7 @@
 //! the Renderer exchange the plain data these modules describe and check;
 //! nothing here interprets a Harness or renders anything.
 pub mod activity_semantics;
+pub mod chat_directory;
 pub mod constants;
 pub mod display_metrics;
 pub mod display_schema;

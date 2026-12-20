@@ -5,20 +5,7 @@ use crate::rusqlite::{self, Connection, Transaction, TransactionBehavior, params
 use serde_json::Value;
 use std::{collections::HashSet, path::Path};
 
-pub type ChatKey = (String, String); // exact workspace root, opaque session id
-
-#[derive(Debug)]
-pub struct DirectoryEntry {
-    pub key: ChatKey,
-    pub listed: bool,
-    pub record: Option<(String, String, String)>, // provider, title, updated_at
-}
-
-#[derive(Debug, Default)]
-pub struct DirectoryChanges {
-    pub revision: i64,
-    pub entries: Vec<DirectoryEntry>,
-}
+pub use crate::agent::contract::chat_directory::{ChatKey, DirectoryChanges, DirectoryEntry};
 
 pub(super) fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     // Replace the last change for each key. Clients only need the final value
