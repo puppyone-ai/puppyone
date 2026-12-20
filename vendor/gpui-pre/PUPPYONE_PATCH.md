@@ -48,3 +48,15 @@ elements on every frame. `TextLayout::layout` already short-circuits when its
 `TextLayout` across scroll frames when text, runs, style, scale factor, and
 container width are unchanged, avoiding repeated `shape_text` and `resolve_font`
 work on every 120Hz scroll tick.
+
+# Tail append motion for existing chats
+
+`ListState::animate_tail_append` opts a single send into a short transition.
+The list measures the displacement of the previous last row during its usual
+bottom-up layout. It fills the extra visible area above that row as the new
+rows enter. The previous item keeps its identity through the receipt, and
+streaming growth follows normally. A reset or manual scroll cancels motion.
+Other lists keep the default behavior.
+
+The native chat integration tests in `send_stability.rs` use the test clock
+and `Window::simulate_next_frame` to exercise the transition.

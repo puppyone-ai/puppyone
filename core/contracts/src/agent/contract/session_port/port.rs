@@ -272,15 +272,46 @@ struct TextLayout {
     tail: usize,
 }
 
+/// The old Host flattened every activity into a tool, even its own
+/// recoverable display notice. Do this before splitting the reply: a
+/// non-step must not break a paragraph or change its stable message id.
+fn transcript_step(tool: &DurableToolCall) -> bool {
+    if tool.call_id.starts_with("provider-notice:")
+        && tool.is_error
+        && tool.name == "An Agent content item could not be displayed."
+        && tool.input.get("recoverable").and_then(Value::as_bool) == Some(true)
+        && tool.input.get("message").and_then(Value::as_str) == Some(tool.name.as_str())
+    {
+        return false;
+    }
+    // Automatic submission and shutdown hooks are covered by the turn's
+    // progress. Keep actual tool results, blocked hooks and failures.
+    !(tool.call_id.starts_with("hook:")
+        && !tool.is_error
+        && matches!(tool.state.as_str(), "executing" | "completed" | "rejected")
+        && tool.input.get("kind").and_then(Value::as_str) == Some("hook")
+        && matches!(
+            tool.input
+                .pointer("/metadata/hookEvent")
+                .and_then(Value::as_str),
+            Some("userPromptSubmit" | "stop" | "interrupt")
+        ))
+}
+
 /// Cuts a run's text where its steps began ([`DurableToolCall::text_offset`]).
 /// A record without offsets (an older machine, the Cloud) keeps its old
 /// shape: every step, then the whole text. A step without an offset in a
 /// record that has them stands at the end of the text so far.
 fn text_layout(run: &DurableRun) -> TextLayout {
     let text = run.assistant_text.as_str();
-    if !run.tools.iter().any(|tool| tool.text_offset.is_some()) {
+    let visible = run
+        .tools
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| transcript_step(t));
+    if !visible.clone().any(|(_, tool)| tool.text_offset.is_some()) {
         return TextLayout {
-            pieces: (0..run.tools.len()).map(Piece::Tool).collect(),
+            pieces: visible.map(|(index, _)| Piece::Tool(index)).collect(),
             tail: 0,
         };
     }
@@ -295,10 +326,7 @@ fn text_layout(run: &DurableRun) -> TextLayout {
         }
         at
     };
-    let mut steps: Vec<(usize, usize)> = run
-        .tools
-        .iter()
-        .enumerate()
+    let mut steps: Vec<(usize, usize)> = visible
         .map(|(index, tool)| (at(tool.text_offset), index))
         .collect();
     steps.sort_unstable();
@@ -691,7 +719,14 @@ pub fn project_durable_runs(runs: &[DurableRun], current_user_id: Option<&str>) 
             rest if layout.tail > 0 => rest.trim_start_matches('\n'),
             rest => rest,
         };
-        if !reply.is_empty() || (run.state.is_active() && run.state != DurableRunState::Queued) {
+        // Keep the same status slot when a run is stopped before any
+        // visible output. No empty reply is added after real steps.
+        let stopped_before_output =
+            run.state == DurableRunState::Stopped && text.is_empty() && layout.pieces.is_empty();
+        if !reply.is_empty()
+            || stopped_before_output
+            || (run.state.is_active() && run.state != DurableRunState::Queued)
+        {
             let asst_id = assistant_part_id(&run.id, layout.tail);
             part_ids.push(asst_id.clone());
             messages.push(json!({
