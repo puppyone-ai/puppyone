@@ -109,10 +109,12 @@ struct QuietButtonStyle: ButtonStyle {
 
 /// A flat row: nothing behind it until your finger is on it.
 struct FlatRowStyle: ButtonStyle {
+    static let inset: CGFloat = 8
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(configuration.isPressed ? PO.press : .clear))
-            .padding(.horizontal, 8)
+            .padding(.horizontal, Self.inset)
     }
 }
 
