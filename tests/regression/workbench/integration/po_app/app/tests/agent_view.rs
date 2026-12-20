@@ -2587,7 +2587,9 @@ fn chat_title_follows_the_directory_while_open_and_after_reopening(cx: &mut Test
     check(cx, "First question", "First question");
     publish(cx, "Summary");
     check(cx, "Summary", "Summary");
-    publish(cx, "Codex session");
+    publish(cx, "New Codex session");
+    check(cx, "New Codex session", "New Codex session");
+    publish(cx, "Summary");
     publish(cx, " ");
     let tab = check(cx, "Summary", "Summary");
     bench.update(cx, |b, cx| b.close_tab(tab, cx));

@@ -191,19 +191,6 @@ impl Session {
     }
 }
 
-pub(super) fn chat_record_title<'a>(raw: &'a str, provider: &str) -> Option<&'a str> {
-    use crate::agent::contract::{display_state, provider_catalog};
-    let title = display_state::sanitize_session_title(raw)?;
-    if title.ends_with(" session") {
-        let label = provider_catalog::canonical_display_name(provider);
-        if display_state::is_placeholder_session_title(title, label.as_deref().unwrap_or(provider))
-        {
-            return None;
-        }
-    }
-    Some(title)
-}
-
 /// One row: a workspace showing its sessions split as the user arranged them.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Card {
