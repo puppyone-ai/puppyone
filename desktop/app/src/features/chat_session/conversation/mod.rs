@@ -586,6 +586,7 @@ impl Render for UnifiedChatConversation {
             .empty_state(empty)
             .dock_banners(dock_banners)
             .footer(Some(footer))
+            .reply_footer(!teammate && self.composer.read(cx).inline_reply())
             .show_dock(show_dock)
             .announcer(announcer)
             .build(cx)

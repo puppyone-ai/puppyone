@@ -62,6 +62,7 @@
   "ade.switch.connectingMachine": "Connecting to {machine}…",
   "agent.chip.openInBrowser": "Click to open in right sidebar browser",
   "agent.chip.openInPreview": "Click to view in right sidebar",
+  "agent.composer.placeholder.reply": "Reply",
   "agent.compute.checkoutUnavailable": "Could not open the payment page. Please retry.",
   "agent.compute.topUpCredited": "Payment received: {amount} added.",
   "agent.compute.topUpNotYet": "No payment seen yet. If you paid, the credit is added automatically within a few minutes.",

@@ -62,6 +62,7 @@
   "ade.switch.connectingMachine": "Connexion à {machine}…",
   "agent.chip.openInBrowser": "Cliquer pour ouvrir dans le navigateur de la barre latérale droite",
   "agent.chip.openInPreview": "Cliquer pour afficher dans la barre latérale droite",
+  "agent.composer.placeholder.reply": "Répondre",
   "agent.compute.checkoutUnavailable": "Impossible d’ouvrir la page de paiement. Veuillez réessayer.",
   "agent.compute.topUpCredited": "Paiement reçu : {amount} ajoutés.",
   "agent.compute.topUpNotYet": "Aucun paiement reçu pour l’instant. Si vous avez payé, le crédit sera ajouté automatiquement d’ici quelques minutes.",
