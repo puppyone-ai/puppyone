@@ -25,13 +25,12 @@ impl<'a> CloudComputerRef<'a> {
             Some(value) if !value.is_null() => Some(OrganizationId(segment(value.as_str()?).ok()?)),
             _ => None,
         };
-        if let Some(computer) = row.get("computer") {
-            if computer["kind"] != "cloud"
+        if let Some(computer) = row.get("computer")
+            && (computer["kind"] != "cloud"
                 || computer["id"].as_str()? != id
-                || computer["organization_id"].as_str()? != owner?.0
-            {
-                return None;
-            }
+                || computer["organization_id"].as_str()? != owner?.0)
+        {
+            return None;
         }
         Some(Self {
             id: ComputerId(id),
