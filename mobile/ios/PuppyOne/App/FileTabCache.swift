@@ -1,8 +1,9 @@
 import Foundation
+import Observation
 
 /// Bounded snapshots and pending reads for a single Files visit.
 /// Replacing this object ends the visit, so a late read can only write to the old cache.
-@MainActor
+@MainActor @Observable
 final class FileTabCache {
     let folderReads = FileReads<[FileItem]>()
     let fileReads = FileReads<FileContent>()

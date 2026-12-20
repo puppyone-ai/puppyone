@@ -6,13 +6,13 @@ struct CoreFileView: View {
     @Environment(AppStore.self) private var store
     var cid: String
     var path: [String]
-    @State private var content: FileContent?
+    @State private var uncachedContent: FileContent?
     @State private var error: String?
     private var files: WorkspaceFiles { store.workspace(cid).files }
 
     var body: some View {
         let state = files.state ?? .closed
-        let visible = content ?? files.cache.file(cid, path)
+        let visible = files.cache.file(cid, path) ?? uncachedContent
         Group {
             if state != .ready {
                 ScrollView { FilesWaiting(cid: cid, name: store.directory.computer(cid)?.name ?? "") }
@@ -95,7 +95,7 @@ struct CoreFileView: View {
         do {
             let fresh = try await files.preview(path)
             guard !Task.isCancelled, cache === files.cache else { return }
-            content = fresh
+            uncachedContent = fresh.fitsTabCache ? nil : fresh
             error = nil
         } catch {
             guard !Task.isCancelled, cache === files.cache else { return }

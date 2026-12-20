@@ -209,14 +209,15 @@ private struct FolderContents: View {
     var query = ""
     var refreshID = 0
     var enter: (String) -> Void
-    @State private var items: [FileItem]?
+    @State private var uncachedRows: [FileItem]?
     @State private var error: String?
 
     private var files: WorkspaceFiles { store.workspace(cid).files }
 
     var body: some View {
-        Group {
-            if let all = items ?? files.cache.rows(cid, path) {
+        // Keep one task owner when the spinner is replaced by the list or a warning.
+        VStack(alignment: .leading, spacing: 0) {
+            if let all = files.cache.rows(cid, path) ?? uncachedRows {
                 if let error { CachedReadWarning(error: error) { await load() } }
                 let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
                 let items = q.isEmpty ? all : all.filter { $0.name.localizedCaseInsensitiveContains(q) }
@@ -258,7 +259,7 @@ private struct FolderContents: View {
         do {
             let rows = try await files.rows(path)
             guard !Task.isCancelled, cache === files.cache else { return }
-            items = rows
+            uncachedRows = cache.rows(cid, path) == nil ? rows : nil
             error = nil
         } catch {
             guard !Task.isCancelled, cache === files.cache else { return }
