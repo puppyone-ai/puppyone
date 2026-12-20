@@ -92,9 +92,8 @@ impl TranscriptModel {
         row.row.turn_id.is_some() || next.row.turn_id.is_some()
     }
 
-    /// Whether row `index` is a streaming assistant placeholder whose gated
-    /// text is still empty (no visible text or terminal state yet).
-    pub(super) fn is_empty_streaming_assistant(&self, index: usize) -> bool {
+    /// The empty slot stays collapsed while a stop is awaiting confirmation.
+    pub(super) fn is_empty_assistant(&self, index: usize) -> bool {
         let Some(row) = self.rows.get(index) else {
             return false;
         };
@@ -104,9 +103,9 @@ impl TranscriptModel {
         let Some(part) = row.part_ids.first().and_then(|id| self.parts.get(id)) else {
             return false;
         };
-        part.streaming
-            && part.terminal_state.is_none()
-            && self.presented_text(&part.id, &part.text, true).is_empty()
+        part.terminal_state.is_none()
+            && (part.text.is_empty()
+                || (part.streaming && self.stream_text.get(&part.id).is_some_and(String::is_empty)))
     }
 
     /// Space under row `index` (its bottom padding): the semantic timeline
@@ -116,8 +115,20 @@ impl TranscriptModel {
         let Some(row) = self.rows.get(index) else {
             return 0.;
         };
-        if self.is_empty_streaming_assistant(index) {
+        if self.is_empty_assistant(index) {
             return 0.;
+        }
+        if row.row.kind == "assistant"
+            && row
+                .part_ids
+                .first()
+                .and_then(|id| self.parts.get(id))
+                .is_some_and(|part| {
+                    part.text.is_empty() && part.terminal_state.as_deref() == Some("interrupted")
+                })
+            && !self.is_new_turn_after(index)
+        {
+            return super::transcript_layout::AGENT_TIMELINE_SPACING.work_handoff as f32;
         }
         let raw_gap = self.gaps.get(index).copied().unwrap_or(0.);
         if self.answer_follows_steps(index) {

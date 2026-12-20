@@ -259,7 +259,7 @@ impl TranscriptModel {
         hasher.update(&self.row_gap(index).to_le_bytes());
         hasher.update(&[
             u8::from(self.reply_continues_after(index)),
-            u8::from(self.is_empty_streaming_assistant(index)),
+            u8::from(self.is_empty_assistant(index)),
         ]);
         for id in &row.part_ids {
             hasher.update(id.as_bytes());

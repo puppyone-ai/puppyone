@@ -196,7 +196,7 @@ impl UnifiedChatConversation {
         if self.session.capabilities().supports_compute_wake && !self.session.has_live_compute() {
             cx.emit(UnifiedChatEvent::ComputeIntent { submit: true });
         }
-        self.transcript.update(cx, |t, _| t.follow_latest());
+        self.transcript.update(cx, |t, _| t.follow_submission());
         self.send_user_draft(cx);
         self.on_state_change(window, cx);
     }

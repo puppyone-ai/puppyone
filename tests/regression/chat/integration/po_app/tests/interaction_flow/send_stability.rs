@@ -17,12 +17,19 @@ fn history(cx: &mut TestAppContext) -> (Chat, &mut VisualTestContext) {
     (chat, cx)
 }
 
+fn advance(cx: &mut VisualTestContext, ms: u64) {
+    cx.executor().advance_clock(Duration::from_millis(ms));
+    cx.simulate_animation_frame();
+    draw(cx);
+}
+
 fn submit(cx: &mut TestAppContext, push_first: bool) {
     let (chat, cx) = history(cx);
     let card = cx.debug_bounds(CARD).unwrap();
     let release = chat.machine.delay(cx);
     cx.simulate_keystrokes("enter");
     draw(cx);
+    advance(cx, 240);
     let state = chat.ctrl.snapshot();
     assert!(state.submitting);
     let id = state.pending_request_id.unwrap();
@@ -80,6 +87,7 @@ fn visible_answer_grows_without_rebounding_on_completion(cx: &mut TestAppContext
     let card = cx.debug_bounds(CARD).unwrap();
     cx.simulate_keystrokes("enter");
     draw(cx);
+    advance(cx, 240);
     let mut y = cx.debug_bounds(CONFIRMED).unwrap().top();
     chat.machine.push(|r| r.append_reply("A short answer.\n\n"));
     for _ in 0..32 {
@@ -106,9 +114,10 @@ fn tool_activity_and_reply_do_not_reclaim_a_scrolled_view(cx: &mut TestAppContex
     let (chat, cx) = history(cx);
     cx.simulate_keystrokes("enter");
     draw(cx);
+    advance(cx, 64);
     let sent = cx.debug_bounds(CONFIRMED).unwrap();
     cx.simulate_event(ScrollWheelEvent {
-        position: sent.center(),
+        position: point(px(260.), px(260.)),
         delta: ScrollDelta::Pixels(point(px(0.), px(40.))),
         ..Default::default()
     });
@@ -139,4 +148,95 @@ fn tool_activity_and_reply_do_not_reclaim_a_scrolled_view(cx: &mut TestAppContex
     draw(cx);
     assert_eq!(cx.debug_bounds(CONFIRMED), Some(anchor));
     assert!(cx.debug_bounds("agent-jump-latest").is_some());
+}
+
+fn old_display_notice() -> DurableToolCall {
+    let message = "An Agent content item could not be displayed.";
+    DurableToolCall {
+        call_id: "provider-notice:turn-1:old".into(),
+        name: message.into(),
+        input: json!({"message":message,"recoverable":true}),
+        text_offset: Some(0),
+        state: "failed".into(),
+        is_error: true,
+        ..Default::default()
+    }
+}
+
+#[gpui::test]
+fn a_legacy_notice_and_a_fast_multiline_reply_never_reverse_the_send(cx: &mut TestAppContext) {
+    let (chat, cx) = history(cx);
+    let top = |cx: &mut VisualTestContext| cx.debug_bounds(CONFIRMED).unwrap().top();
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    let mut frames = vec![top(cx)];
+    chat.machine.push(|r| r.tools.push(old_display_notice()));
+    draw(cx);
+    assert_eq!(top(cx), frames[0]);
+    assert!(
+        cx.debug_bounds("agent-step:sent-1:tool:provider-notice:turn-1:old")
+            .is_none()
+    );
+    chat.machine
+        .push(|r| r.append_reply("我的意思是，**第一次改完是什么，第二次就接着改什么**。\n\n"));
+    for i in 0..36 {
+        if i == 6 {
+            chat.machine.push(|r|{
+                r.append_reply("先收到 3 元，手里就有 13 元。后来又收到 5 元，这 5 元自然加在现在的 13 元上。\n\n字母也一样。现在手里是 D，第二次改的就是 D。");
+                r.state=DurableRunState::Succeeded;
+            });
+            draw(cx);
+            assert_eq!(top(cx), *frames.last().unwrap());
+        }
+        advance(cx, 16);
+        frames.push(top(cx));
+    }
+    assert!(frames.windows(2).all(|p| p[1] <= p[0]), "{frames:?}");
+    assert_eq!(frames[32], frames[36]);
+}
+
+#[gpui::test]
+fn stopped_before_any_output(cx: &mut TestAppContext) {
+    let (chat, cx) = history(cx);
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    let check = |cx: &mut VisualTestContext| {
+        draw(cx);
+        cx.debug_bounds(CONFIRMED).unwrap().top()
+    };
+    advance(cx, 240);
+    let running = check(cx);
+    chat.machine.push(|r| r.stop_requested = true);
+    let stop = check(cx);
+    chat.machine.push(|r| r.state = DurableRunState::Stopped);
+    let done = check(cx);
+    assert_eq!(running, stop);
+    assert_eq!(stop, done);
+}
+
+#[gpui::test]
+fn sending_moves_history_gradually_and_the_receipt_does_not_restart_it(cx: &mut TestAppContext) {
+    let (chat, cx) = history(cx);
+    let previous = "agent-assistant-body:run-1:assistant";
+    let y = |cx: &mut VisualTestContext| cx.debug_bounds(previous).unwrap().top();
+    let start = y(cx);
+    let release = chat.machine.delay(cx);
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    let mut frames = vec![y(cx)];
+    for i in 0..16 {
+        advance(cx, 16);
+        frames.push(y(cx));
+        if i == 3 {
+            chat.release_and_follow(cx, release.clone());
+            assert_eq!(y(cx), *frames.last().unwrap());
+        }
+    }
+    assert_eq!(frames[0], start, "{frames:?}");
+    assert!(
+        frames[0] > frames[2] && frames[2] > frames[6] && frames[6] > frames[14],
+        "{frames:?}"
+    );
+    assert!(frames.windows(2).all(|p| p[0] >= p[1]), "{frames:?}");
+    assert_eq!(frames[14], frames[16]);
 }

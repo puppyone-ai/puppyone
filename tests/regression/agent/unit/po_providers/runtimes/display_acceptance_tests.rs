@@ -759,3 +759,44 @@ fn restored_and_live_file_change_paths_become_workspace_relative() {
         assert_eq!(sent.get(), 0, "nothing is sent to a renderer directly");
     });
 }
+
+#[test]
+fn submit_hooks_with_path_ids_are_opaque_and_distinct_per_turn() {
+    let actor = actor();
+    let mut ids = Vec::new();
+    for turn in ["turn-1", "turn-2"] {
+        append(
+            &actor,
+            "codex",
+            json!({
+                "type":"turn.started", "turnId":turn, "payload":{"status":"running"}
+            }),
+        );
+        for (method, status) in [("hook/started", "running"), ("hook/completed", "completed")] {
+            let raw = json!({"method":method,"params":{
+                "threadId":"native-session","turnId":turn,
+                "run":{"scope":"turn","eventName":"userPromptSubmit","status":status,
+                    "id":"user-prompt-submit:0:/Users/private/.codex/hooks.json"}
+            }});
+            let events = normalize_codex_notification(&raw);
+            assert_eq!(events.len(), 1);
+            let event = events[0].clone();
+            assert!(!event.to_string().contains("private"));
+            ids.push(event["itemId"].clone());
+            append(&actor, "codex", event);
+        }
+        append(
+            &actor,
+            "codex",
+            json!({
+                "type":"turn.completed","turnId":turn,"payload":{"status":"completed"}
+            }),
+        );
+    }
+    assert_eq!(ids[0], ids[1]);
+    assert_eq!(ids[2], ids[3]);
+    assert_ne!(ids[0], ids[2]);
+    let snapshot = actor.snapshot();
+    assert_eq!(snapshot.display.activities.len(), 2);
+    assert_display(&snapshot.display).unwrap();
+}

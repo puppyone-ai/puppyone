@@ -1865,3 +1865,54 @@ fn a_failed_runs_words_reach_the_chat_and_leave_with_the_next_good_run() {
     assert_eq!(status.exceptional_state, None);
     assert_eq!(status.exceptional_message, None);
 }
+
+#[test]
+fn automatic_hooks_and_legacy_display_notices_do_not_split_an_answer() {
+    let message = "An Agent content item could not be displayed.";
+    let mut run = DurableRun {
+        id: "run".into(),
+        state: DurableRunState::Running,
+        assistant_text: "abcdef".into(),
+        tools: vec![
+            DurableToolCall {
+                call_id: "provider-notice:turn:old".into(),
+                name: message.into(),
+                input: json!({"message":message,"recoverable":true}),
+                is_error: true,
+                state: "failed".into(),
+                text_offset: Some(2),
+                ..Default::default()
+            },
+            DurableToolCall {
+                call_id: "hook:opaque".into(),
+                name: "Hook · userPromptSubmit".into(),
+                input: json!({"kind":"hook","metadata":{"hookEvent":"userPromptSubmit"}}),
+                state: "executing".into(),
+                text_offset: Some(3),
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+    let show = |run: &DurableRun| project_durable_runs(std::slice::from_ref(run), None);
+    for state in ["executing", "completed"] {
+        run.tools[1].state = state.into();
+        let display = show(&run);
+        assert!(display.activities.is_empty());
+        assert_eq!(display.messages.len(), 2);
+        assert_eq!(display.messages[1].text, "abcdef");
+        assert_eq!(display.messages[1].id, "run:assistant");
+    }
+    run.tools[1].state = "failed".into();
+    run.tools[1].is_error = true;
+    assert_eq!(show(&run).activities.len(), 1);
+    run.tools[0].call_id = "real-call".into();
+    assert_eq!(show(&run).activities.len(), 2);
+    for tool in &mut run.tools {
+        tool.text_offset = None;
+    }
+    run.tools[0].call_id = "provider-notice:turn:old".into();
+    assert_eq!(show(&run).activities.len(), 1);
+    run.tools[0].name = "The requested file cannot be read.".into();
+    assert_eq!(show(&run).activities.len(), 2);
+}

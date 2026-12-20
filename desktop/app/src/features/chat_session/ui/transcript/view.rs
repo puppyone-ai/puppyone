@@ -505,6 +505,16 @@ impl TranscriptView {
         }));
     }
 
+    /// Only the local send action eases an append. Loading a conversation
+    /// and choosing Jump to latest still go straight to the final position.
+    pub fn follow_submission(&mut self) {
+        if !self.model.borrow().reduce_motion {
+            self.list
+                .animate_tail_append(std::time::Duration::from_millis(200));
+        }
+        self.follow_latest();
+    }
+
     /// A submission follows the latest row again.
     pub fn follow_latest(&mut self) {
         self.scroll.clear_unread();
