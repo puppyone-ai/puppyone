@@ -103,11 +103,11 @@ pub(super) fn block_gap(prev: &Block, next: &Block) -> f32 {
 }
 
 /// Inline ink palette for assistant Markdown prose. Body text, bold runs, and
-/// headings share the single primary answer ink so emphasis comes from weight
-/// alone without introducing an extra darker gray tier.
+/// headings share the single softened primary answer ink so emphasis comes from
+/// weight alone without introducing an extra darker gray tier.
 pub(super) fn inline_palette(t: &Theme, ink_override: Option<Rgba>) -> Palette {
     let a = super::super::theme::AgentTheme::new(t);
-    let primary = ink_override.unwrap_or(theme::alpha(a.text, 0.94));
+    let primary = ink_override.unwrap_or_else(|| a.prose_ink());
     let link = if t.dark { t.accent } else { t.accent_text };
     Palette {
         text: primary,

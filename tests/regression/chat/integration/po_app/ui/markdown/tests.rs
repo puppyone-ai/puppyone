@@ -783,10 +783,7 @@ fn assistant_bold_and_headings_share_the_same_primary_ink_as_body_prose() {
     for dark in [false, true] {
         let t = crate::theme::Theme::new(dark);
         let palette = inline_palette(&t, None);
-        let expected = crate::theme::alpha(
-            crate::features::chat_session::ui::theme::AgentTheme::new(&t).text,
-            0.94,
-        );
+        let expected = crate::features::chat_session::ui::theme::AgentTheme::new(&t).prose_ink();
         assert_eq!(palette.text, expected, "dark={dark}");
         assert_eq!(
             palette.strong, palette.text,

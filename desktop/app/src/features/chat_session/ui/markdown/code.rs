@@ -170,7 +170,10 @@ pub(super) fn code_block(
         diff_body(&source, font, code, line_height, t, &a, cx, path)
     } else {
         cx.order += 1;
-        let base_ink = theme::alpha(code_ink, 0.94);
+        let base_ink = theme::alpha(
+            code_ink,
+            super::super::theme::AgentTheme::PRIMARY_PROSE_ALPHA,
+        );
         let prepared = cache::cached_prepared_code(
             text,
             language,

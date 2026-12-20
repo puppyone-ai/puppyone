@@ -84,7 +84,7 @@ impl TranscriptModel {
             .and_then(|s| s.ink)
             .or_else(|| face.ink())
             .map(gpui::rgba)
-            .unwrap_or(a.text);
+            .unwrap_or_else(|| a.prose_ink());
         let face_key = authored
             .and_then(|s| s.family.as_deref())
             .or_else(|| face.family())
@@ -272,7 +272,7 @@ impl TranscriptModel {
                         .max_w_full()
                         .text_size(px(content_size))
                         .line_height(px(line_height))
-                        .text_color(a.text)
+                        .text_color(ink)
                         .child(body),
                 )
             })
