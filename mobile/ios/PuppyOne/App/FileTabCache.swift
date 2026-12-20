@@ -5,6 +5,7 @@ import Observation
 /// Replacing this object ends the visit, so a late read can only write to the old cache.
 @MainActor @Observable
 final class FileTabCache {
+    let editorReads = FileReads<FileSession>()
     let folderReads = FileReads<[FileItem]>()
     let fileReads = FileReads<FileContent>()
     private var folders: [(Route, [FileItem])] = []

@@ -67,6 +67,9 @@ extension AppStore {
     func navigationChanged() {
         guard signedIn, !signingOut else { return }
         let routes = navigator.retainedRoutes
+        if !routes.contains(where: { if case .file = $0 { return true } else { return false } }) {
+            fileRegistry.releasePreview()
+        }
         var active: [String: Set<String>] = [:]
         for route in routes {
             if case .chat(let id) = route, let chat = directory.chat(id) {

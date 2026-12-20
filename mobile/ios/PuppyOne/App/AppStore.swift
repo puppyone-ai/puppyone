@@ -43,6 +43,7 @@ final class AppStore: BackendSink {
     var pickerOrder: [String]
     var quietColors: [String]
 
+    @ObservationIgnored let fileRegistry = FileRegistry()
     var computerAgents: [String: ComputerAgentsInfo] = [:]
     var copiedDeviceCode: String?
 
@@ -213,6 +214,7 @@ final class AppStore: BackendSink {
         }
         if signedIn && !wasIn { Task { await registerPush() } }
         guard !signedIn && wasIn && a.state != .restoring else { return }
+        fileRegistry.clear()
         resetPush()
         workspaces.values.forEach { $0.shutdown() }
         workspaces.removeAll()
@@ -231,6 +233,7 @@ final class AppStore: BackendSink {
 
     func backendDidUpdateComputers(_ next: [Computer], spaces: [SpaceInfo], loadState: LoadState) {
         self.loadState = loadState
+        reconcileFileAccess(next, loadState: loadState)
         reconcilePlaces(next)
         directory.updateComputers(next, spaces: spaces) { [weak self] id in
             self?.canDecide(id) ?? false
