@@ -4,6 +4,9 @@
 //! Every payload type comes directly from [`crate::agent::contract::session_port`]
 //! and [`crate::agent::contract::dto`] so Local, Remote Host, and Cloud share
 //! one identical Channel 1 vocabulary.
+use crate::agent::contract::chat_directory::{
+    ChatKey, DirectoryChanges, ProjectDirectory, ProjectEdit,
+};
 use crate::agent::contract::dto::DraftReference;
 use crate::agent::contract::session_port::{
     BackgroundProcessInfo, BackgroundProcessOutput, CHANNEL1_PROTOCOL_VERSION, DurableRun,
@@ -29,7 +32,11 @@ pub const AGENT_SESSION_V1_OPS: &[&str] = &[
     "control",
 ];
 
-/// Full Channel 1 v2 operation catalog advertised in
+/// Common Channel 1 v2 catalog (including Cloud). Personal directory operations
+/// are opt-in extensions, not operations on cloud computers or Guest channels.
+pub const PERSONAL_DIRECTORY_OPS: &[&str] = &["project_directory", "local_directory"];
+
+/// Common Channel 1 v2 operation catalog advertised in
 /// [`MachineCapabilities::supported_ops`].
 pub const AGENT_SESSION_V2_OPS: &[&str] = &[
     "capabilities",
@@ -70,6 +77,17 @@ fn default_true() -> bool {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum AgentSessionRequest {
+    /// Personal owner extension. Older Hosts return Unsupported, never acknowledge an edit.
+    ProjectDirectory {
+        edits: Vec<ProjectEdit>,
+        offset: usize,
+        revision: String,
+    },
+    /// IPC only. SSH never has access to unscoped chat keys.
+    LocalDirectory {
+        edits: Vec<(ChatKey, bool)>,
+        after: i64,
+    },
     // --- v1 operations ---
     /// The machine's manifest. With `runtime_id`, only that runtime is
     /// inspected (and `refresh` rereads it past the Host's caches); its
@@ -195,9 +213,44 @@ pub enum AgentSessionRequest {
 }
 
 impl AgentSessionRequest {
+    /// A new chat cannot borrow the working directory of an unrelated saved chat.
+    pub(crate) fn workspace_target<'a>(
+        &'a self,
+        hint: Option<&'a str>,
+    ) -> Option<Result<&'a str, SessionPortError>> {
+        let explicit = match self {
+            Self::GetRuns { session_id }
+            | Self::ForkSession { session_id, .. }
+            | Self::ArchiveSession { session_id, .. }
+            | Self::DeleteSession { session_id, .. }
+            | Self::CompactSession { session_id } => Some(session_id.as_str()),
+            Self::Submit { turn } => turn.session_id.as_deref(),
+            Self::SubscribeEvents { session_id, .. }
+            | Self::ListBackgroundProcesses { session_id } => session_id.as_deref().or(hint),
+            Self::ListSessions { .. }
+            | Self::Receipt { .. }
+            | Self::PollEvents { .. }
+            | Self::Control { .. }
+            | Self::StageReferences { .. }
+            | Self::RevokeReferences { .. }
+            | Self::ResolveWorkspaceReferences { .. }
+            | Self::ReadBackgroundProcessOutput { .. }
+            | Self::StopBackgroundProcess { .. } => hint,
+            _ => return None,
+        };
+        if hint.is_some() && hint != explicit {
+            return Some(Err(SessionPortError::conflict(
+                "This tab belongs to another chat.",
+            )));
+        }
+        explicit.map(Ok)
+    }
+
     /// Wire operation tag matching `#[serde(tag = "op", rename_all = "snake_case")]`.
     pub const fn op_name(&self) -> &'static str {
         match self {
+            Self::ProjectDirectory { .. } => "project_directory",
+            Self::LocalDirectory { .. } => "local_directory",
             Self::Capabilities { .. } => "capabilities",
             Self::ListSessions { .. } => "list_sessions",
             Self::GetRuns { .. } => "get_runs",
@@ -241,6 +294,13 @@ impl AgentSessionRequest {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AgentSessionResponse {
+    Projects {
+        directory: ProjectDirectory,
+        next: usize,
+    },
+    LocalDirectory {
+        changes: DirectoryChanges,
+    },
     // --- v1 responses ---
     Capabilities {
         capabilities: MachineCapabilities,
@@ -324,6 +384,8 @@ pub enum AgentSessionResponse {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum WirePush {
+    /// Sent only after an authorized personal directory subscription.
+    ProjectDirectoryChanged,
     AgentCatalogChanged,
     RunEvents {
         subscription_id: String,
@@ -340,6 +402,9 @@ pub enum WirePush {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WireRequest {
     pub id: u64,
+    /// The saved conversation whose actual root the Host must resolve inside its grant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_session: Option<String>,
     pub request: AgentSessionRequest,
 }
 
@@ -349,6 +414,8 @@ pub struct WireRequest {
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct RawWireRequest {
     pub id: u64,
+    #[serde(default)]
+    pub workspace_session: Option<String>,
     pub request: serde_json::Value,
 }
 

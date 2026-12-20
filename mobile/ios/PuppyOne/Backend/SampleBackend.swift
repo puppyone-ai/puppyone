@@ -384,7 +384,7 @@ extension SampleBackend: PersonalHistory {
         }
         let row = SessionInfo(id: "same-id", computerId: computer, title: "From \(folder)", agentId: "antigravity",
                               ownerName: nil, updatedAt: "2026-12-14T00:00:00Z", shared: false, activity: nil)
-        return PersonalHistoryPage(historyOnly: [], rows: [row], complete: true)
+        return PersonalHistoryPage(projects: [], historyOnly: [], rows: [row], complete: true)
     }
 }
 #endif

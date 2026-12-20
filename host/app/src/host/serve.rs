@@ -24,8 +24,9 @@ use super::publish::install_cloud_publisher;
 use super::records::records_location;
 use super::steward::{InstallLayout, Npm, Outcome, Runner, tend};
 use crate::agent::contract::protocol::{AgentRequest, RuntimeQuery};
-use crate::agent::host::agent_host::AgentHostHandle;
+use crate::agent::host::agent_host::{AgentHostHandle, RecordsLocation};
 use crate::agent::model_connections::ModelConnectionService;
+use crate::agent::storage::chat_record_store::ChatRecordStore;
 use crate::workspace::hosts::access::AgentAuthority;
 use crate::workspace::hosts::agent_session::LocalChannel1Server;
 use crate::workspace::hosts::process::{HostProcessOptions, keys, run_host, state_dir};
@@ -126,6 +127,12 @@ fn serve(config: &HostConfig, seams: Seams, stop_on_signals: bool) -> i32 {
             return 1;
         }
     };
+    let directory = (agent_authority == AgentAuthority::PersonalOwner)
+        .then(|| ChatRecordStore::open(config.data_dir.join("agent-runtime/chats.sqlite")));
+    let records = directory
+        .clone()
+        .map(RecordsLocation::SharedLocal)
+        .unwrap_or(records);
     let host: HostSlot = HostSlot::default();
     let _publisher_guard = install_cloud_publisher(config, keys.clone());
     let access = host_access(config, keys.clone(), host.clone());
@@ -153,6 +160,8 @@ fn serve(config: &HostConfig, seams: Seams, stop_on_signals: bool) -> i32 {
         remote_turns(agent_authority),
         revision.clone(),
     );
+    let local_service = local_service.with_personal_directory(directory.clone());
+    let remote_service = remote_service.with_personal_directory(directory);
     let local_root_resolver = Arc::new(|folder_id: &str| {
         let candidate = PathBuf::from(folder_id);
         if !candidate.is_absolute() {

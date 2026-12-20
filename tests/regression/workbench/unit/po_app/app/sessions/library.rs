@@ -33,6 +33,62 @@ fn sessions(library: &Library, card: &str) -> Vec<String> {
 }
 
 #[test]
+fn applying_host_groups_preserves_layout_and_fold_and_publishes_only_user_edits() {
+    use crate::app::sessions::projects::ProjectView;
+    use po_contracts::agent::contract::chat_directory::{
+        ChatProject, ProjectDirectory, ProjectEdit, ProjectKind,
+    };
+    use po_contracts::agent::contract::session_port::SessionSummary;
+    let mut library = Library::default();
+    let mut row = card("notes");
+    row.sessions[0].folder = Some("/work".into());
+    let id = row.id.clone();
+    let original = row.sessions.clone();
+    library.insert_first(row);
+    let mut view = ProjectView::default();
+    let (wake, _rx) = async_channel::bounded(1);
+    view.wake = Some(wake);
+    let index = ProjectDirectory {
+        projects: vec![ChatProject {
+            id: "project".into(),
+            name: "Review".into(),
+            kind: ProjectKind::Custom,
+        }],
+        sessions: vec![SessionSummary {
+            id: "thread-notes".into(),
+            project_id: Some("project".into()),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    view.install(&Machine::Local, &mut library, index.clone());
+    library.fold_session_group("project", true);
+    view.capture(&Machine::Local, &library);
+    assert!(view.pending.is_empty());
+    view.install(&Machine::Local, &mut library, index);
+    assert!(library.space("project").unwrap().folded);
+    assert_eq!(library.card(&id).unwrap().space.as_deref(), Some("project"));
+    library.rename_session_group("project", "New");
+    library.move_to(&id, Place::loose(Machine::Local), None);
+    view.capture(&Machine::Local, &library);
+    view.capture(&Machine::Local, &library);
+    assert_eq!(
+        view.pending,
+        vec![
+            ProjectEdit::Rename {
+                id: "project".into(),
+                name: "New".into()
+            },
+            ProjectEdit::Assign {
+                session: "thread-notes".into(),
+                project: None
+            }
+        ]
+    );
+    assert_eq!(library.card(&id).unwrap().sessions, original);
+}
+
+#[test]
 fn history_confirms_a_status_card_without_moving_it_or_overwriting_another_path() {
     use crate::agent::contract::session_port::SessionSummary;
     use crate::workspace::hosts::status_client::{RemoteSessionEntry, RemoteSessionState};

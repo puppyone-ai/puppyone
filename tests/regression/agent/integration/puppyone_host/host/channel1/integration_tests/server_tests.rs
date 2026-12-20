@@ -1475,6 +1475,115 @@ mod lifecycle {
 }
 
 #[test]
+fn personal_projects_page_legacy_catalog_chats_but_never_trust_a_layout_alone() {
+    use super::protocol::{AgentSessionRequest, AgentSessionResponse};
+    use crate::agent::contract::chat_directory::ProjectEdit;
+    use crate::agent::contract::session_port::SessionSummary;
+    use crate::agent::storage::chat_record_store::ChatRecordStore;
+    struct Legacy;
+    impl HostAgentExecutor for Legacy {
+        fn providers(&self) -> Vec<ProviderCapability> {
+            panic!("no Agent discovery")
+        }
+        fn execute(
+            &self,
+            _: HostExecutionContext,
+        ) -> Result<HostExecutionOutput, SessionPortError> {
+            panic!("no Agent startup")
+        }
+        fn list_sessions(
+            &self,
+            _: &str,
+            root: Option<&std::path::Path>,
+            limit: usize,
+        ) -> Result<Option<Vec<SessionSummary>>, SessionPortError> {
+            assert_eq!(root.unwrap().file_name().unwrap(), "source");
+            assert_eq!(limit, 0);
+            Ok(Some(
+                (0..103)
+                    .map(|n| SessionSummary {
+                        id: format!("old-{n}"),
+                        provider_id: Some("claude".into()),
+                        ..Default::default()
+                    })
+                    .collect(),
+            ))
+        }
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let home = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
+    let root = home.join("source");
+    std::fs::create_dir(&root).unwrap();
+    let store = ChatRecordStore::open(home.join("chats.sqlite"));
+    let edits = (0..104)
+        .map(|i| {
+            (
+                (root.to_string_lossy().to_string(), format!("old-{i}")),
+                true,
+            )
+        })
+        .collect();
+    crate::workspace::hosts::remote::runtime()
+        .block_on(store.sync_directory(edits, 0))
+        .unwrap();
+    let (_, remote) = HostAgentSessionService::paired_owners(Arc::new(Legacy), Arc::new(Legacy));
+    let remote = remote.with_fixture_directory(store, home.clone());
+    let page = |offset, revision, edits| {
+        remote.handle_with_root(
+            "grant",
+            Some(home.clone()),
+            AgentSessionRequest::ProjectDirectory {
+                offset,
+                revision,
+                edits,
+            },
+        )
+    };
+    let AgentSessionResponse::Projects { directory, next } =
+        page(0, String::new(), vec![]).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(next, 100);
+    assert_eq!(directory.projects[0].name, "source");
+    assert_eq!(directory.sessions.len(), 100);
+    let AgentSessionResponse::Projects {
+        directory: tail,
+        next: 0,
+    } = page(next, directory.revision.clone(), vec![]).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(tail.sessions.len(), 3);
+    assert_eq!(directory.revision, tail.revision);
+    let assign = |id: &str| ProjectEdit::Assign {
+        session: id.to_owned(),
+        project: None,
+    };
+    assert!(page(0, String::new(), vec![assign("old-103")]).is_err());
+    let id = uuid::Uuid::new_v4().to_string();
+    page(
+        0,
+        String::new(),
+        vec![
+            ProjectEdit::Create {
+                id: id.clone(),
+                name: "Review".into(),
+            },
+            ProjectEdit::Assign {
+                session: "old-10".into(),
+                project: Some(id),
+            },
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        page(next, directory.revision, vec![]).unwrap_err().code,
+        SessionPortErrorCode::Conflict
+    );
+}
+
+#[test]
 fn chat_directory_paginates_after_filtering_and_rejects_mixed_snapshots() {
     use super::protocol::{AgentSessionRequest, AgentSessionResponse};
     use crate::agent::contract::session_port::SessionSummary;

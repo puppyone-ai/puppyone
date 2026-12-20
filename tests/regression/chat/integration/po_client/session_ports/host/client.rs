@@ -635,6 +635,7 @@ fn a_catalog_push_between_request_chunks_preserves_the_request() {
             let frame = |id, catalog| {
                 let mut bytes = serde_json::to_vec(&WireRequest {
                     id,
+                    workspace_session: None,
                     request: AgentSessionRequest::Capabilities {
                         runtime_id: None,
                         refresh: false,

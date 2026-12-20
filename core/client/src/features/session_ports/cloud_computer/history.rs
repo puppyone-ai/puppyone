@@ -19,6 +19,7 @@ use std::collections::HashMap;
 pub fn session_record_to_summary(record: &HostChatSessionRecord) -> SessionSummary {
     let provider_id = (!record.provider_id.trim().is_empty()).then(|| record.provider_id.clone());
     SessionSummary {
+        project_id: None,
         history_only: false,
         id: record.id.clone(),
         title: record

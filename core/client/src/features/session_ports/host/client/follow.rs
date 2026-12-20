@@ -38,7 +38,7 @@ impl Follow {
                 .as_ref()
                 .filter(|c| c.is_open())
             {
-                return Some(client.clone());
+                return Some(owner.scoped_client(client.clone()));
             }
             owner.connector.clone()
         };
@@ -46,10 +46,10 @@ impl Follow {
         let owner = shared.upgrade()?;
         let mut slot = owner.client.lock().unwrap();
         if let Some(client) = slot.as_ref().filter(|c| c.is_open()) {
-            return Some(client.clone());
+            return Some(owner.scoped_client(client.clone()));
         }
         *slot = Some(opened.clone());
-        Some(opened)
+        Some(owner.scoped_client(opened))
     }
 
     fn apply(&self, event: &RunEvent) -> bool {

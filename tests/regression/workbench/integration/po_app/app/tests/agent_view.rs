@@ -5506,12 +5506,10 @@ fn every_row_names_its_provider_and_no_computer_has_a_default(cx: &mut TestAppCo
         if !layout.is_empty() {
             switch_layout(&view, cx, layout);
         }
-        // The grouped grid previews three cards. Its complete search results
-        // must still render every original provider, including the oldest.
+        // The complete group and its search results both preserve each provider.
         if !layout.is_empty() {
             assert!(cx.debug_bounds("agent-sidebar-group-count-home").is_some());
-            assert!(cx.debug_bounds(leak(format!("agent-sidebar-card-mark-{}", cards[0]))).is_none());
-            for card in &cards[3..] {
+            for card in &cards {
                 assert!(cx.debug_bounds(leak(format!("agent-sidebar-card-mark-{card}"))).is_some());
             }
             command(&view, cx, Command::SearchSessions);

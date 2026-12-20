@@ -404,7 +404,7 @@ pub(super) fn sync_list_state(
 /// Helper for assembling rows with monotonic `top` coordinates and post-pass
 /// continuous vertical guide caps.
 pub(super) struct LayoutBuilder {
-    mode: ListMode,
+    pub(super) mode: ListMode,
     rows: Vec<SidebarRow>,
     machines: Vec<MachineMeta>,
     rail_machines: Vec<MachineDescriptor>,

@@ -28,6 +28,20 @@ const PUBLISHED_FIXTURES: &[SchemaFixture] = &[
         expected_session_id: "fixture-v1-session-1",
         expected_event_count: 7,
     },
+    SchemaFixture {
+        version: 3,
+        sql: concat!(
+            include_str!(
+                "../../../../../../core/agent/src/agent/storage/fixtures/chat_records_v2.sql"
+            ),
+            "\n",
+            include_str!(
+                "../../../../../../core/agent/src/agent/storage/fixtures/chat_records_v3.sql"
+            ),
+        ),
+        expected_session_id: "fixture-v1-session-1",
+        expected_event_count: 7,
+    },
 ];
 
 #[test]
@@ -442,7 +456,15 @@ fn directory_migrates_split_cards_once_and_preserves_the_full_history() {
     let workbench = dir.path().join("workbench");
     std::fs::create_dir(&workbench).unwrap();
     let layout = workbench.join(format!("{hash}.json"));
-    std::fs::write(&layout, json!({"version":3,"cards":cards}).to_string()).unwrap();
+    cards[0]["space"] = json!("group-a");
+    cards[0]["chats"][0]["sent_order"] = json!(42);
+    let spaces = json!([{"id":"group-a","name":"Work","machine":"local","folded":true},
+                       {"id":"ignore","name":"Other","machine":"remote:x"}]);
+    std::fs::write(
+        &layout,
+        json!({"version":3,"cards":cards,"spaces":spaces}).to_string(),
+    )
+    .unwrap();
     let OpenOutcome::ReadWrite {
         mut conn,
         backup_created,
@@ -452,6 +474,25 @@ fn directory_migrates_split_cards_once_and_preserves_the_full_history() {
         panic!()
     };
     assert!(backup_created.unwrap().is_file());
+    let projects = super::super::chat_projects::sync(&mut conn, None, &[])
+        .unwrap()
+        .unwrap();
+    assert_eq!(projects.groups, vec![("group-a".into(), "Work".into())]);
+    assert_eq!(projects.rows[0].key.1, "thread-0");
+    assert_eq!(projects.rows[0].group.as_deref(), Some("group-a"));
+    assert!(
+        super::super::chat_projects::sync(
+            &mut conn,
+            Some(projects.revision - 1),
+            &[
+                crate::agent::contract::chat_directory::ProjectEdit::Remove {
+                    id: "group-a".into()
+                }
+            ]
+        )
+        .unwrap()
+        .is_none()
+    );
     let snapshot = sync(&mut conn, &[], 0, Some(&home)).unwrap();
     assert_eq!(snapshot.entries.len(), 25);
     assert_eq!(snapshot.entries.iter().filter(|e| e.listed).count(), 20);

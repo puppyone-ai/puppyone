@@ -23,7 +23,9 @@ pub(in crate::app) enum ChatNotice {
 mod library;
 mod local_directory;
 mod persistence;
+mod projects;
 mod remote_history;
+pub(in crate::app) use projects::ProjectView;
 mod state;
 
 pub(in crate::app) use arrangement::Arrangement;
@@ -128,7 +130,8 @@ pub(in crate::app) struct Sessions {
     launcher: Entity<AgentBenchLauncher>,
     library: Library,
     directory: local_directory::LocalDirectory,
-    remote_history: Option<(u64, Task<()>)>,
+    projects: HashMap<Machine, projects::ProjectView>,
+    remote_history: Option<remote_history::RemoteHistory>,
     /// The saved library has been read (nothing is saved before).
     loaded: bool,
     /// The automatic blank tab must not navigate to the OS home directory
@@ -240,6 +243,7 @@ impl Sessions {
             launcher,
             library: Library::default(),
             directory: Default::default(),
+            projects: HashMap::new(),
             remote_history: None,
             loaded: false,
             waiting_for_launch: false,
@@ -274,11 +278,25 @@ impl Sessions {
                 _ => None,
             })
             .collect();
+        self.projects
+            .retain(|machine, _| !machine.remote_id().is_some_and(&revoked));
+        if self
+            .remote_history
+            .as_ref()
+            .is_some_and(|h| revoked(&h.device))
+        {
+            self.remote_history = None;
+        }
+        let groups_before = self.library.spaces.len();
+        self.library
+            .spaces
+            .retain(|g| !g.machine.remote_id().is_some_and(&revoked));
         let before = self.library.dismissed_remote.len();
         self.library
             .dismissed_remote
             .retain(|(device, _)| !revoked(device));
-        let mut changed = before != self.library.dismissed_remote.len();
+        let mut changed = before != self.library.dismissed_remote.len()
+            || groups_before != self.library.spaces.len();
         for id in devices {
             for sid in self.library.remove_remote_threads(&id, |_, _| true) {
                 self.unread.remove(&sid);
@@ -522,6 +540,9 @@ impl Sessions {
             return;
         }
         self.directory.capture(&self.library);
+        for (machine, view) in &mut self.projects {
+            view.capture(machine, &self.library);
+        }
         let Some(value) = persistence::to_saved(&self.library) else {
             return;
         };
@@ -2133,6 +2154,22 @@ impl Sessions {
     }
 
     pub fn remove_session_group(&mut self, space: &str, cx: &mut Context<Self>) {
+        if self
+            .library
+            .space(space)
+            .is_some_and(|group| self.project_view(&group.machine).is_some())
+        {
+            // Removing a label must not dismiss chats, close panes or change an execution root.
+            self.library.spaces.retain(|g| g.id != space);
+            for card in &mut self.library.cards {
+                if card.space.as_deref() == Some(space) {
+                    card.space = None;
+                }
+            }
+            self.persist();
+            cx.notify();
+            return;
+        }
         let cards: Vec<Card> = self
             .library
             .cards
@@ -2277,7 +2314,16 @@ impl Sessions {
         with: Option<String>,
         cx: &mut Context<Self>,
     ) -> String {
-        let space = self.library.add_session_group(machine.clone(), name);
+        let mut space = self.library.add_session_group(machine.clone(), name);
+        if let Some(device) = machine.remote_id()
+            && self.project_view(&machine).is_some()
+        {
+            let scoped = format!("host:{device}:{space}");
+            if let Some(group) = self.library.spaces.iter_mut().find(|g| g.id == space) {
+                group.id = scoped.clone();
+            }
+            space = scoped;
+        }
         if let Some(id) = with {
             self.library.move_to(
                 &id,
