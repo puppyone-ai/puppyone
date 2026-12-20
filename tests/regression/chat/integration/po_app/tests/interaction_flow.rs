@@ -19,6 +19,8 @@ mod close_dialog;
 mod combined;
 #[path = "interaction_flow/recovery.rs"]
 mod recovery;
+#[path = "interaction_flow/send_stability.rs"]
+mod send_stability;
 #[path = "interaction_flow/transitions.rs"]
 mod transitions;
 
@@ -166,7 +168,9 @@ impl AgentSessionPort for Machine {
         Ok(self.runs.read_cached_display(session, after))
     }
     fn status(&self, session: Option<&str>) -> SessionStatus {
-        self.runs.status(session)
+        let mut status = self.runs.status(session);
+        status.runtime_id = self.current.lock().unwrap().provider_id.clone();
+        status
     }
     fn submit(&self, turn: SubmitTurn) -> Result<DurableRun, SessionPortError> {
         let index = {
@@ -193,6 +197,7 @@ impl AgentSessionPort for Machine {
             *run = running();
             run.id = format!("sent-{index}");
             run.prompt = turn.prompt_text();
+            run.provider_id = turn.provider_id;
             run.request_id = turn.request_id;
         }))
     }

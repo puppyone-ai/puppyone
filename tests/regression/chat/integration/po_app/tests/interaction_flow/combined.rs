@@ -305,7 +305,7 @@ fn afterglow_permission_actions_fit_and_are_clickable_after_resize(cx: &mut Test
     geometry(cx, afterglow_skin(), false);
 }
 
-fn models() -> MachineCapabilities {
+pub(super) fn models() -> MachineCapabilities {
     let provider = ProviderCapability {
         id: "codex".into(),
         display_name: "Codex".into(),

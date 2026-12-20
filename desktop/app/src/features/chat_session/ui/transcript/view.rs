@@ -449,7 +449,7 @@ impl TranscriptView {
     /// `splice_row` (1000ms when collapsed, 150ms when its live swimlane chart is
     /// expanded), avoiding full timeline rebuilds, full-history hashing, and
     /// unread-counter noise.
-    fn sync_live_timeline_ticker(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn sync_live_timeline_ticker(&mut self, cx: &mut Context<Self>) {
         let has_live = self
             .model
             .borrow()

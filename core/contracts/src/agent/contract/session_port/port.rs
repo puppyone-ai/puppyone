@@ -504,9 +504,10 @@ pub fn project_durable_runs(runs: &[DurableRun], current_user_id: Option<&str>) 
             "turnId": run.id,
             "itemId": null,
             "role": "user",
-            // Host history projects the original command as request_id, not
-            // turnId. Keep both identities through the display projection.
-            "submissionId": run.request_id.starts_with("host-run-").then_some(&run.request_id),
+            // A push can arrive before submit returns. Preserve the caller's
+            // opaque request id so the preview and this row have one identity.
+            // Older history can omit the id; never match turns by their text.
+            "submissionId": (!run.request_id.trim().is_empty()).then_some(&run.request_id),
             "text": run.prompt,
             "streaming": false,
             "deliveryStatus": if run.state == DurableRunState::Queued { "queued" } else { "accepted" },
