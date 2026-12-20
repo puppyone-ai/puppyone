@@ -109,7 +109,10 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
         #if DEBUG
         if environment["PUPPYONE_SAMPLE_LONG_READING"] == "1" {
             let sections = (1...50).map { Block(t: "p", text: "Section \($0)") }
-            models.first { $0.id == "c1" }?.turns = [Turn(u: "Review the document", a: sections)]
+            let previous = [2, 22, 1, 11, 3, 26, 1].enumerated().map { index, count in
+                Turn(u: "Earlier question \(index)", a: (1...count).map { Block(t: "p", text: "Earlier answer \($0)") })
+            }
+            models.first { $0.id == "c1" }?.turns = previous + [Turn(u: "Review the document", a: sections)]
             bodiesByKey["todo:workspace/README.md"] = FileBody(kind: "md", blocks: sections)
         }
         #endif

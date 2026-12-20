@@ -42,6 +42,8 @@ final class ChatModel: Identifiable {
     // Switching tabs pops the view, not its unsent reply.
     var replyDraft = ""
     var replyAttachments: [String] = []
+    /// Measured inside the turn. A lazy stack can estimate a different height for earlier answers on re-entry.
+    @ObservationIgnored var readingTurn: (id: String, distance: CGFloat)?
 
     // MARK: UI expansion state (persists across visits)
     var expandedSteps: Set<String> = []
