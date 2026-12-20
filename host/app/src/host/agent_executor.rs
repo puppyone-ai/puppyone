@@ -212,7 +212,7 @@ pub trait HostRuntimeDriver: Send + Sync {
         _root_path: &Path,
         _folder_id: &str,
         _session_id: &str,
-    ) -> Result<Option<Vec<DurableRun>>, SessionPortError> {
+    ) -> Result<Option<(Option<SessionSummary>, Vec<DurableRun>)>, SessionPortError> {
         Ok(None)
     }
 
@@ -267,6 +267,17 @@ pub trait HostRuntimeDriver: Send + Sync {
         _message_id: Option<&str>,
     ) -> Result<Option<SessionSummary>, SessionPortError> {
         Ok(None)
+    }
+
+    fn rename_session(
+        &self,
+        _root_path: &Path,
+        _session_id: &str,
+        _title: &str,
+    ) -> Result<String, SessionPortError> {
+        Err(SessionPortError::unsupported(
+            "This Host cannot rename chats.",
+        ))
     }
 
     fn archive_session(
@@ -592,10 +603,10 @@ impl HostAgentExecutor for RuntimeHostAgentExecutor {
         folder_id: &str,
         folder_root: Option<&Path>,
         session_id: &str,
-    ) -> Result<Option<Vec<DurableRun>>, SessionPortError> {
+    ) -> Result<Option<(Option<SessionSummary>, Vec<DurableRun>)>, SessionPortError> {
         let canonical = self.validate_root(folder_root)?;
         let runs = self.driver.get_runs(&canonical, folder_id, session_id)?;
-        if let Some(runs) = &runs {
+        if let Some((_, runs)) = &runs {
             let mut roots = self.run_roots.lock().unwrap();
             for run in runs {
                 roots.insert(run.id.clone(), canonical.clone());
@@ -672,6 +683,16 @@ impl HostAgentExecutor for RuntimeHostAgentExecutor {
         let canonical = self.validate_root(folder_root)?;
         self.driver
             .fork_session(&canonical, folder_id, session_id, message_id)
+    }
+
+    fn rename_session(
+        &self,
+        folder_root: Option<&Path>,
+        session_id: &str,
+        title: &str,
+    ) -> Result<String, SessionPortError> {
+        let root = self.validate_root(folder_root)?;
+        self.driver.rename_session(&root, session_id, title)
     }
 
     fn archive_session(
@@ -1674,7 +1695,7 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
         root_path: &Path,
         folder_id: &str,
         session_id: &str,
-    ) -> Result<Option<Vec<DurableRun>>, SessionPortError> {
+    ) -> Result<Option<(Option<SessionSummary>, Vec<DurableRun>)>, SessionPortError> {
         let root_str = self.ensure_root_authorized(root_path)?;
         let runtime_id = self.saved_runtime(&root_str, folder_id, session_id)?;
         let opened = self.request(AgentRequest::OpenSession(OpenSession {
@@ -1704,6 +1725,14 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
                 "Host Agent session snapshot failed projection: {err}"
             ))
         })?;
+        let header = SessionSummary {
+            id: session_id.to_owned(),
+            provider_id: Some(runtime_id.clone()),
+            title: (!snapshot.session.title.trim().is_empty())
+                .then(|| snapshot.session.title.clone()),
+            updated_at: snapshot.session.updated_at.clone(),
+            ..Default::default()
+        };
         let real_session_id = snapshot.session.id.clone();
         let control = snapshot.control.clone();
         let mut runs = project_projection_to_durable_runs(
@@ -1725,7 +1754,7 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
         };
         self.dispatcher
             .restore_bindings(folder_id, &bound, &control, &mut runs);
-        Ok(Some(runs))
+        Ok(Some((Some(header), runs)))
     }
 
     fn start_resolve_question(
@@ -1814,6 +1843,23 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
         };
         let _ = self.bind_snapshot(folder_id, &summary.id, &root_str, snapshot);
         Ok(Some(summary))
+    }
+
+    fn rename_session(
+        &self,
+        root_path: &Path,
+        session_id: &str,
+        title: &str,
+    ) -> Result<String, SessionPortError> {
+        let root = self.ensure_root_authorized(root_path)?;
+        let reply = self.request_transport(
+            AgentOperation::RenameSession,
+            serde_json::json!({"rootPath":root, "sessionId":session_id, "title":title}),
+        )?;
+        reply["title"]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| SessionPortError::unavailable("Missing chat title."))
     }
 
     fn archive_session(

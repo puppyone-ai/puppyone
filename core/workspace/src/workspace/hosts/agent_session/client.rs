@@ -573,6 +573,26 @@ impl RemoteAgentSessionClient {
         }
     }
 
+    pub async fn rename_session(
+        &self,
+        session_id: String,
+        title: String,
+    ) -> Result<String, SessionPortError> {
+        match self
+            .request_negotiated(AgentSessionRequest::RenameSession {
+                session_id: session_id.clone(),
+                title,
+            })
+            .await?
+        {
+            AgentSessionResponse::Session { session } if session.id == session_id => session
+                .title
+                .filter(|t| !t.trim().is_empty())
+                .ok_or_else(|| SessionPortError::conflict("Missing chat title.")),
+            _ => Err(SessionPortError::conflict("Unexpected chat rename reply.")),
+        }
+    }
+
     pub async fn archive_session(
         &self,
         session_id: String,

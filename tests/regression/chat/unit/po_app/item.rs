@@ -74,7 +74,7 @@ fn remote_restore_never_presents_a_new_chat_during_loading_or_failure() {
         runtime_id: "codex".into(),
     };
     snapshot.selected_provider_id = Some("codex".into());
-    snapshot.title_hint = Some("Saved conversation".into());
+    snapshot.record_title = Some("Saved conversation".into());
     snapshot.runs_empty = false;
     let (ready, tab) = read(&snapshot);
     assert!(show_chat_dock(&snapshot, &ready));

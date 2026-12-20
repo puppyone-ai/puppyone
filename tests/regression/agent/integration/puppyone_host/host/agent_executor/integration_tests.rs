@@ -1779,6 +1779,58 @@ fn personal_owner_and_local_channel_can_reopen_each_others_live_chats() {
 /// follow-up. The follow-up resumes the conversation and continues it,
 /// instead of reaching a session with no Agent process and failing at once.
 #[test]
+fn chat_title_rename_without_opening_survives_restart_and_next_turn() {
+    let (_temp, root, db_path) = restartable_host_dirs();
+    let host = start_recording_host(db_path.clone(), false);
+    let port = local_port(&host, &root);
+    let sid = send_turn(&port, "title-1", None, "First question").session_id;
+    runtime().block_on(host.shutdown());
+
+    let host = start_recording_host(db_path.clone(), false);
+    let port = local_port(&host, &root);
+    assert!(port.rename_session(sid.clone(), "   ".into()).is_err());
+    assert!(
+        port.rename_session(sid.clone(), "bad\nname".into())
+            .is_err()
+    );
+    assert_eq!(
+        port.rename_session(sid.clone(), "  My chat  ".into())
+            .unwrap(),
+        "My chat"
+    );
+    assert_eq!(port.get_runs(&sid).unwrap().len(), 1);
+    assert_eq!(
+        port.status(Some(&sid)).record_title.as_deref(),
+        Some("My chat")
+    );
+    assert_eq!(
+        port.rename_session(sid.clone(), "Final name".into())
+            .unwrap(),
+        "Final name"
+    );
+    assert_eq!(
+        port.status(Some(&sid)).record_title.as_deref(),
+        Some("Final name")
+    );
+    let reply = send_turn(&port, "title-2", Some(sid.clone()), "Second question");
+    assert_eq!(reply.state, DurableRunState::Succeeded);
+    runtime().block_on(host.shutdown());
+
+    let host = start_recording_host(db_path, false);
+    let port = local_port(&host, &root);
+    let row = port
+        .list_sessions(10)
+        .unwrap()
+        .into_iter()
+        .find(|s| s.id == sid)
+        .unwrap();
+    assert_eq!(row.title.as_deref(), Some("Final name"));
+    assert_eq!(port.get_runs(&sid).unwrap().len(), 2);
+    assert_eq!(port.status(Some(&sid)).record_title, row.title);
+    runtime().block_on(host.shutdown());
+}
+
+#[test]
 fn a_follow_up_in_a_conversation_read_after_a_restart_continues_it() {
     let (_temp, root, db_path) = restartable_host_dirs();
 

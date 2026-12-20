@@ -226,27 +226,30 @@ async fn bridge_forwards_channel1_roundtrip_and_preserves_socket_permissions() {
             _folder_id: &str,
             _folder_root: Option<&std::path::Path>,
             session_id: &str,
-        ) -> Result<Option<Vec<DurableRun>>, SessionPortError> {
+        ) -> Result<Option<(Option<SessionSummary>, Vec<DurableRun>)>, SessionPortError> {
             if session_id == "11111111-1111-4111-8111-111111111111" {
-                return Ok(Some(vec![DurableRun {
-                    id: "turn-a-1".into(),
-                    session_id: session_id.to_owned(),
-                    prompt: "Deploy?".into(),
-                    state: DurableRunState::Running,
-                    questions: vec![Question {
-                        request_id: "q-1".into(),
-                        turn_id: "turn-a-1".into(),
-                        questions: vec![QuestionPrompt {
-                            header: "Target".into(),
-                            question: "Which env?".into(),
-                            multiple: false,
-                            custom: true,
-                            options: vec![],
+                return Ok(Some((
+                    None,
+                    vec![DurableRun {
+                        id: "turn-a-1".into(),
+                        session_id: session_id.to_owned(),
+                        prompt: "Deploy?".into(),
+                        state: DurableRunState::Running,
+                        questions: vec![Question {
+                            request_id: "q-1".into(),
+                            turn_id: "turn-a-1".into(),
+                            questions: vec![QuestionPrompt {
+                                header: "Target".into(),
+                                question: "Which env?".into(),
+                                multiple: false,
+                                custom: true,
+                                options: vec![],
+                            }],
+                            ..Default::default()
                         }],
                         ..Default::default()
                     }],
-                    ..Default::default()
-                }]));
+                )));
             }
             Ok(None)
         }
@@ -1266,7 +1269,7 @@ async fn channel1_v2_client_negotiates_and_gracefully_degrades_against_v1_host()
 mod lifecycle {
     use super::protocol::{AgentSessionRequest as Request, AgentSessionResponse as Response};
     use super::*;
-    use crate::agent::contract::session_port::DurableRun;
+    use crate::agent::contract::session_port::{DurableRun, SessionSummary};
     use std::sync::atomic::Ordering;
 
     #[derive(Default)]
@@ -1313,8 +1316,13 @@ mod lifecycle {
             _: &str,
             _: Option<&std::path::Path>,
             _: &str,
-        ) -> Result<Option<Vec<DurableRun>>, SessionPortError> {
-            Ok(self.history.lock().unwrap().clone())
+        ) -> Result<Option<(Option<SessionSummary>, Vec<DurableRun>)>, SessionPortError> {
+            Ok(self
+                .history
+                .lock()
+                .unwrap()
+                .clone()
+                .map(|runs| (None, runs)))
         }
     }
 

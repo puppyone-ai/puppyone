@@ -117,6 +117,14 @@ impl LazyRemoteAgentSessionPort {
         self.inner.restore_saved_session(session, expected)
     }
 
+    pub fn rename_session(
+        &self,
+        session_id: String,
+        title: String,
+    ) -> Result<String, SessionPortError> {
+        self.inner.rename_session(session_id, title)
+    }
+
     pub fn new(hosts: Arc<Hosts>, folder_id: String, device_name: String) -> Self {
         Self {
             inner: HostClient::remote_ssh(hosts, folder_id, device_name),

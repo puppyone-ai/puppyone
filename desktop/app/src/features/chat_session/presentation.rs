@@ -357,7 +357,7 @@ fn status_presentation(snapshot: &UnifiedSessionState) -> AgentChatTabPresentati
         .or_else(|| provider.and_then(|p| p.icon_key.clone()))
         .or_else(|| snapshot.selected_provider_id.clone());
     let title = snapshot
-        .title_hint
+        .record_title
         .as_deref()
         .and_then(crate::agent::contract::display_state::sanitize_session_title)
         .map(str::to_owned)

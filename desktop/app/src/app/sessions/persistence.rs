@@ -16,7 +16,17 @@ pub(super) fn read_library(saved: Value) -> Option<Library> {
         2 | 3 => serde_json::from_value::<Library>(saved).ok()?,
         _ => return None,
     };
-    Some(library.normalized())
+    let mut library = library.normalized();
+    for card in &mut library.cards {
+        if card.single_chat().is_some()
+            && let Some(name) = card.name.take().filter(|name| !name.trim().is_empty())
+        {
+            let chat = &mut card.sessions[0];
+            chat.title = name;
+            chat.import_name = true;
+        }
+    }
+    Some(library)
 }
 
 /// Serializes `library` for storage, dropping unsent drafts and empty cards.
@@ -106,12 +116,11 @@ pub(super) fn import_conversations(records: &Value, home: &Path) -> Vec<Card> {
                 );
             }
             let mut session = Session::draft(folder);
-            session.title = title.clone();
+            session.title = title;
             session.updated_at_ms = text("updatedAt").and_then(crate::clock::date_parse);
             session.saved = Some(RetainedItem::Chat {
                 runtime,
                 thread: Some(thread.to_owned()),
-                title,
                 runtime_id: Some(runtime_id.to_owned()),
             });
             Some((

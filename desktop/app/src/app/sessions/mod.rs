@@ -25,6 +25,7 @@ mod local_directory;
 mod persistence;
 mod projects;
 mod remote_history;
+mod rename;
 pub(in crate::app) use projects::ProjectView;
 mod state;
 
@@ -131,6 +132,8 @@ pub(in crate::app) struct Sessions {
     library: Library,
     directory: local_directory::LocalDirectory,
     projects: HashMap<Machine, projects::ProjectView>,
+    renaming: HashSet<String>,
+    rename_issue: Option<(Machine, String)>,
     remote_history: Option<remote_history::RemoteHistory>,
     denied_directories: HashMap<Machine, HashSet<String>>,
     /// The saved library has been read (nothing is saved before).
@@ -245,6 +248,8 @@ impl Sessions {
             library: Library::default(),
             directory: Default::default(),
             projects: HashMap::new(),
+            renaming: HashSet::new(),
+            rename_issue: None,
             remote_history: None,
             denied_directories: HashMap::new(),
             loaded: false,
@@ -454,6 +459,7 @@ impl Sessions {
                         self.sync_cloud_appearances(&catalog_entries, cx);
                     }
                     self.start_directory(cx);
+                    self.import_titles(&Machine::Local, cx);
                     self.upgrade_remote_addresses(cx);
                     self.refresh(cx);
                     self.ensure_started(window, cx);
@@ -637,6 +643,9 @@ impl Sessions {
         let mut changed = false;
         let computer_chats = self.launcher.read(cx).all_cloud_computer_chats(cx);
         for (project_id, chats) in computer_chats {
+            if self.is_cloud_live(&project_id, cx) {
+                self.import_titles(&Machine::cloud(&project_id), cx);
+            }
             changed |= self
                 .library
                 .reconcile_cloud_computer_chats(&project_id, &chats);
@@ -1377,17 +1386,8 @@ impl Sessions {
         })
     }
 
-    /// A manual name belongs to the whole card. In a split, each pane
-    /// continues to identify its own chat.
     pub(in crate::app) fn chat_title_for_tab(&self, tab: Id) -> Option<&str> {
-        let card = self.library.card(self.shown()?)?;
-        let session = self.visible_session_for_tab(tab)?;
-        if card.sessions.len() == 1
-            && let Some(name) = card.name.as_deref()
-        {
-            return Some(name);
-        }
-        session.chat_title()
+        self.visible_session_for_tab(tab)?.chat_title()
     }
 
     fn session_of_tab(&self, tab: Id) -> Option<String> {
@@ -2371,13 +2371,6 @@ impl Sessions {
         }
         cx.notify();
     }
-
-    pub fn rename_card(&mut self, id: &str, name: &str, cx: &mut Context<Self>) {
-        if self.library.rename_card(id, name) {
-            self.persist();
-        }
-        cx.notify();
-    }
 }
 
 #[cfg(feature = "dev-capture")]
@@ -2442,7 +2435,6 @@ impl Sessions {
                 Some(runtime) => RetainedItem::Chat {
                     runtime: runtime.to_provider_id(),
                     thread: Some(format!("lab-{title}")),
-                    title: title.into(),
                     runtime_id: Some(runtime.icon_key()),
                 },
                 None => RetainedItem::Terminal {
@@ -2663,7 +2655,6 @@ impl Sessions {
             runtime: crate::agent::contract::runtime::Runtime::from_static("codex")
                 .to_provider_id(),
             thread: Some(format!("thread-{title}")),
-            title: title.into(),
             runtime_id: Some("codex".into()),
         });
         let card = Card::of(Machine::Local, None, session);
@@ -2772,7 +2763,6 @@ impl Sessions {
         session.saved = Some(RetainedItem::Chat {
             runtime: crate::agent::contract::runtime::Runtime::PUPPYONE.to_provider_id(),
             thread: Some(session_id.into()),
-            title: title.into(),
             runtime_id: Some(crate::features::cloud::agent_compute::built_in_agent()),
         });
         let card = Card::of(Machine::cloud(project_id), None, session);
@@ -2814,20 +2804,15 @@ fn follow_tab(
         session.folder = folder;
         changed = true;
     }
-    // Normalize both titles on the incoming snapshot before comparing it
-    // with the saved one. A status refresh must not trigger another save.
-    // A different machine, folder or thread starts a new binding.
+    // Tab snapshots carry binding and layout state. Once a chat is bound,
+    // only the Host directory or a confirmed rename updates its title.
+    let same_chat = !changed
+        && session.thread_id().is_some_and(|bound| {
+            matches!(&tab.retained, Some(RetainedItem::Chat { thread, .. })
+            if thread.as_deref().is_none_or(|id| id == bound))
+        });
     if allow_save_retained
-        && !changed
-        && let Some(bound) = session.thread_id()
-        && let Some(RetainedItem::Chat { thread, title, .. }) = &mut tab.retained
-        && thread.as_deref().is_none_or(|id| id == bound)
-        && let Some(name) = session.chat_title()
-    {
-        name.clone_into(&mut tab.title);
-        name.clone_into(title);
-    }
-    if allow_save_retained
+        && (!same_chat || session.title.is_empty())
         && tab.own_title
         && !tab.title.trim().is_empty()
         && session.title != tab.title

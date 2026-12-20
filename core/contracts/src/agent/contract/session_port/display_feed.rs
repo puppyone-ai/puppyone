@@ -183,6 +183,7 @@ pub struct RunSessions {
 
 #[derive(Default)]
 struct RunSession {
+    title: Option<String>,
     runs: Vec<DurableRun>,
     /// The machine's list of the session's runs was read.
     listed: bool,
@@ -497,6 +498,17 @@ impl RunSessions {
     }
 
     /// The status of `session_id` as its runs tell it.
+    pub fn install_title(&self, session_id: &str, title: Option<String>) {
+        if let Some(title) = title.filter(|t| !t.trim().is_empty()) {
+            self.sessions
+                .lock()
+                .unwrap()
+                .entry(session_id.to_owned())
+                .or_default()
+                .title = Some(title);
+        }
+    }
+
     pub fn status(&self, session_id: Option<&str>) -> SessionStatus {
         let Some(session_id) = session_id.filter(|id| !id.is_empty()) else {
             return SessionStatus {
@@ -518,11 +530,7 @@ impl RunSessions {
                 state: run.state,
                 display_revision: session.feed.revision(),
             }),
-            // A session is named by its first prompt (with any chat-app
-            // `[Slack · #channel · Name]` attribution header stripped).
-            title_hint: first.and_then(|r| {
-                crate::agent::contract::display_state::session_title_from_prompt(&r.prompt)
-            }),
+            record_title: session.and_then(|s| s.title.clone()),
             runs_empty: runs.is_empty(),
             running: active,
             stopping: last.is_some_and(DurableRun::stop_pending),

@@ -672,7 +672,7 @@ pub trait HostAgentExecutor: Send + Sync {
         _folder_id: &str,
         _folder_root: Option<&std::path::Path>,
         _session_id: &str,
-    ) -> Result<Option<Vec<DurableRun>>, SessionPortError> {
+    ) -> Result<Option<(Option<SessionSummary>, Vec<DurableRun>)>, SessionPortError> {
         Ok(None)
     }
 
@@ -739,6 +739,17 @@ pub trait HostAgentExecutor: Send + Sync {
         _message_id: Option<&str>,
     ) -> Result<Option<SessionSummary>, SessionPortError> {
         Ok(None)
+    }
+
+    fn rename_session(
+        &self,
+        _folder_root: Option<&std::path::Path>,
+        _session_id: &str,
+        _title: &str,
+    ) -> Result<String, SessionPortError> {
+        Err(SessionPortError::unsupported(
+            "This Host cannot rename chats.",
+        ))
     }
 
     fn archive_session(
@@ -1604,6 +1615,7 @@ impl HostAgentSessionService {
                 | AgentSessionRequest::Submit { .. }
                 | AgentSessionRequest::Control { .. }
                 | AgentSessionRequest::ForkSession { .. }
+                | AgentSessionRequest::RenameSession { .. }
                 | AgentSessionRequest::ArchiveSession { .. }
                 | AgentSessionRequest::DeleteSession { .. }
                 | AgentSessionRequest::CompactSession { .. } => {
@@ -1667,24 +1679,13 @@ impl HostAgentSessionService {
             AgentSessionRequest::GetRuns { session_id } => {
                 let admission = self.admission(folder_id, &session_id);
                 let _guard = admission.lock().unwrap();
-                if let Some(live_runs) =
+                if let Some((header, live_runs)) =
                     self.executor
                         .get_runs(folder_id, folder_root.as_deref(), &session_id)?
                 {
-                    let runtime = self.executor.session_runtime(
-                        folder_id,
-                        folder_root.as_deref(),
-                        &session_id,
-                    )?;
                     let mut folders = self.folders.lock().unwrap();
                     let store = folders.entry(folder_id.to_owned()).or_default();
-                    let session = runtime
-                        .map(|provider| SessionSummary {
-                            id: session_id.clone(),
-                            provider_id: Some(provider),
-                            ..SessionSummary::default()
-                        })
-                        .or_else(|| store.sessions.get(&session_id).cloned());
+                    let session = header.or_else(|| store.sessions.get(&session_id).cloned());
                     let mut out = Vec::with_capacity(live_runs.len());
                     let mut positions = HashMap::with_capacity(live_runs.len());
                     // Channel 1 owns the cursor of submitted runs. Native
@@ -1866,6 +1867,29 @@ impl HostAgentSessionService {
                     .insert(fork_id.clone(), forked_run_ids);
                 store.sessions.insert(fork_id, forked.clone());
                 Ok(AgentSessionResponse::Session { session: forked })
+            }
+            AgentSessionRequest::RenameSession { session_id, title } => {
+                if session_id.trim().is_empty() || title.trim().is_empty() {
+                    return Err(SessionPortError::invalid_input(
+                        "A chat and title are required.",
+                    ));
+                }
+                let admission = self.admission(folder_id, &session_id);
+                let _guard = admission.lock().unwrap();
+                let title =
+                    self.executor
+                        .rename_session(folder_root.as_deref(), &session_id, &title)?;
+                let mut folders = self.folders.lock().unwrap();
+                let store = folders.entry(folder_id.to_owned()).or_default();
+                let session = SessionSummary {
+                    id: session_id.clone(),
+                    title: Some(title),
+                    ..Default::default()
+                };
+                if let Some(row) = store.sessions.get_mut(&session_id) {
+                    row.title = session.title.clone();
+                }
+                Ok(AgentSessionResponse::Session { session })
             }
             AgentSessionRequest::ArchiveSession {
                 session_id,
@@ -2511,7 +2535,7 @@ impl HostAgentSessionService {
                 .and_modify(|s| s.updated_at = now.clone())
                 .or_insert_with(|| SessionSummary {
                     id: session_id.clone(),
-                    title: Some(prompt.chars().take(80).collect()),
+                    title: crate::agent::contract::display_state::clean_provisional_title(&prompt),
                     provider_id: turn.provider_id.clone(),
                     updated_at: now.clone(),
                     ..SessionSummary::default()

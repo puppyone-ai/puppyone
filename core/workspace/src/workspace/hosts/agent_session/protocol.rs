@@ -48,6 +48,7 @@ pub const AGENT_SESSION_V2_OPS: &[&str] = &[
     "poll_events",
     "control",
     "fork_session",
+    "rename_session",
     "archive_session",
     "delete_session",
     "compact_session",
@@ -137,6 +138,10 @@ pub enum AgentSessionRequest {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         message_id: Option<String>,
     },
+    RenameSession {
+        session_id: String,
+        title: String,
+    },
     ArchiveSession {
         session_id: String,
         #[serde(default = "default_true")]
@@ -222,6 +227,7 @@ impl AgentSessionRequest {
         let explicit = match self {
             Self::GetRuns { session_id }
             | Self::ForkSession { session_id, .. }
+            | Self::RenameSession { session_id, .. }
             | Self::ArchiveSession { session_id, .. }
             | Self::DeleteSession { session_id, .. }
             | Self::CompactSession { session_id } => Some(session_id.as_str()),
@@ -260,6 +266,7 @@ impl AgentSessionRequest {
             Self::PollEvents { .. } => "poll_events",
             Self::Control { .. } => "control",
             Self::ForkSession { .. } => "fork_session",
+            Self::RenameSession { .. } => "rename_session",
             Self::ArchiveSession { .. } => "archive_session",
             Self::DeleteSession { .. } => "delete_session",
             Self::CompactSession { .. } => "compact_session",

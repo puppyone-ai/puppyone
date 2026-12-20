@@ -357,7 +357,7 @@ impl LiveChat {
             .flatten();
         let info = ChatInfo {
             session_id: state.session_id.clone(),
-            title: state.title_hint.clone().filter(|t| !t.trim().is_empty()),
+            title: state.record_title.clone().filter(|t| !t.trim().is_empty()),
             turns,
             pending_prompt: state.pending_prompt.clone().filter(|p| !p.trim().is_empty()).or(sent),
             reach: if state.submitting { *self.reach.lock().unwrap() } else { None },
