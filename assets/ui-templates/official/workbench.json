@@ -226,7 +226,7 @@
             "slot": "dock",
             "paint": {
               "padding": [
-                8,
+                null,
                 null,
                 20,
                 null
