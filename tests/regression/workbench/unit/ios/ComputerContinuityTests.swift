@@ -3,6 +3,9 @@ import Testing
 @testable import PuppyOne
 
 private final class PickerResult: HostAgentCatalog, @unchecked Sendable {
+    override func draftDefault() -> HostAgentChoice? {
+        HostAgentChoice(provider: "test-agent", model: nil, effort: nil, mode: nil)
+    }
     override func rows() -> [HostAgent] {
         [HostAgent(id: "test-agent", label: "Test", iconKey: nil, state: .ready, models: [], modes: ["plan"])]
     }
@@ -48,6 +51,7 @@ struct ComputerContinuityTests {
         opened[0].publish()
         let deadline = ContinuousClock.now + .seconds(2)
         while picker.loading && ContinuousClock.now < deadline { await Task.yield() }
+        #expect(picker.picked?.id == "test-agent")
         picker.choose(try #require(picker.agents.ready.first))
         picker.setMode("plan")
         nav.selectTab(.screen, on: place.cid)

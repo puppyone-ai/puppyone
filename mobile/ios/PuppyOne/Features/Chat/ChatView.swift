@@ -125,7 +125,7 @@ struct ChatView: View {
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     } else {
                         Composer(chat: ch, computer: c, draft: $ch.replyDraft, attachments: $ch.replyAttachments, typing: $typing,
-                                 attach: { sheet = .attach })
+                                 attach: { sheet = .attach }, pickModel: { sheet = .agent })
                     }
                 }
                 .computerBarBackground()
@@ -138,7 +138,12 @@ struct ChatView: View {
             .toolbar { toolbar(ch, c) }
             .sheet(item: $sheet) { s in
                 switch s {
-                case .agent: AgentPicker(chatId: id).presentationDetents([.medium, .large])
+                case .agent:
+                    if c.isPersonalHost {
+                        HostReplyPicker(chat: ch, registration: c.registration)
+                    } else {
+                        AgentPicker(chatId: id).presentationDetents([.medium, .large])
+                    }
                 case .attach: AttachSheet(computer: c) { ch.replyAttachments.append($0) }.presentationDetents([.height(360)])
                 }
             }

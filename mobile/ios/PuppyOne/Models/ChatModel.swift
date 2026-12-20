@@ -11,6 +11,7 @@ final class ChatModel: Identifiable {
     var f: String?
     var a: String
     var model: String?
+    var replyModelLabel: String?
     var effort: String?
     var hostMode: String?
     var t: String

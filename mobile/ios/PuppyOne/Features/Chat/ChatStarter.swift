@@ -196,8 +196,10 @@ struct ChatStarter: View {
     private var prompt: String {
         if let placeholder { return placeholder }
         if personal {
-            guard currentPick != nil, let picked = picker.picked else { return String(localized: "Choose an Agent…") }
-            return String(localized: "Ask \(picked.label)…")
+            guard currentPick != nil, let picked = picker.picked else {
+                return picker.needsSelection ? String(localized: "Choose a model…") : String(localized: "Ask…")
+            }
+            return String(localized: "Ask \(picker.modelLabel ?? picked.label)…")
         }
         // At accessibility sizes the full name would be cut off. The menu still names the Agent.
         if typeSize.isAccessibilitySize { return String(localized: "Ask…") }
