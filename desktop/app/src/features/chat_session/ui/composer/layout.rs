@@ -45,7 +45,6 @@ impl ComposerSlots {
             .root(Region::Composer)
             .paint
             .apply(frame, false)
-            .rounded(px(visuals::corners().dialog))
             .children(self.visual)
             .child(row);
 
