@@ -94,6 +94,21 @@ pub(crate) struct SidebarView {
 }
 
 impl SidebarView {
+    /// Arc shares the official grid template, including its header and path
+    /// grouping. Never move a picker placed by an explicit third-party view.
+    pub(crate) fn arc_dock(&self, prefs: &Preferences) -> bool {
+        let exp = &prefs.experimental;
+        exp.left_sidebar_layout == LeftSidebarLayout::Arc
+            && exp.left_sidebar_template.is_none()
+            && matches!(
+                exp.workbench_template.as_deref(),
+                None | Some("default" | "official")
+            )
+            && self
+                .layout
+                .contains(po_ui_templates::sidebar::Kind::ComputerGrid)
+    }
+
     pub(crate) fn groups_by_path(&self) -> bool {
         self.machine_header
             .as_ref()
@@ -139,7 +154,7 @@ fn builtin(id: &str) -> Option<&'static Arc<SidebarView>> {
 
 fn official_id(layout: LeftSidebarLayout) -> &'static str {
     match layout {
-        LeftSidebarLayout::ComputerGrid => "computer_grid",
+        LeftSidebarLayout::ComputerGrid | LeftSidebarLayout::Arc => "computer_grid",
         LeftSidebarLayout::ComputerRail => "computer_rail",
         LeftSidebarLayout::Tree => "tree",
         LeftSidebarLayout::MachineSections => "machine_sections",
@@ -350,6 +365,7 @@ impl TemplateStore {
             Source::SelectedMachine if view.layout.contains(Kind::ComputerRail) => {
                 LeftSidebarLayout::ComputerRail
             }
+            Source::SelectedMachine if view.arc_dock(prefs) => LeftSidebarLayout::Arc,
             Source::SelectedMachine => LeftSidebarLayout::ComputerGrid,
             Source::MachineTree => LeftSidebarLayout::Tree,
             Source::MachineSections if view.rows == Rows::TwoLine => LeftSidebarLayout::TwoLine,

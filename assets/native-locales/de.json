@@ -1269,6 +1269,7 @@
   "settings.experimental.leftSidebarComputerLogo.hide": "Ausblenden",
   "settings.experimental.leftSidebarComputerLogo.show": "Anzeigen",
   "settings.experimental.leftSidebarComputerLogo.title": "Computer-Symbol",
+  "settings.experimental.leftSidebarLayout.arc": "Arc",
   "settings.experimental.leftSidebarLayout.computerGrid": "Raster",
   "settings.experimental.leftSidebarLayout.computerRail": "Leiste",
   "settings.experimental.leftSidebarLayout.machineSections": "Abschnitte",

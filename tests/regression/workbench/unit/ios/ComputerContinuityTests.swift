@@ -29,6 +29,58 @@ struct ComputerContinuityTests {
                  folders: ["a", "b"], folderLabels: ["a": "Notes", "b": "Notes", "view": "Shared"], registration: "r1")
     }
 
+    @Test func filesHaveASynchronousFirstFrameAndLateReadsCannotRepopulateAfterRevocation() {
+        let nav = Navigator()
+        let c = computer()
+        nav.openComputer(c.id, tab: .files)
+        let cache = nav.fileCache
+        let path = ["a", "notes.md"]
+        let before = FileContent.text(text: "one", kind: "markdown", language: nil)
+        let after = FileContent.text(text: "two", kind: "markdown", language: nil)
+        let row = FileItem(name: "notes.md", kind: "markdown", folder: false, when: "now")
+        #expect(cache.rows(c.id, ["a"]) == nil)
+        cache.remember([row], on: c.id, path: ["a"])
+        nav.path.append(.file(c.id, path))
+        cache.remember(before, on: c.id, path: path)
+        nav.selectTab(.screen, on: c.id)
+        nav.selectTab(.chats, on: c.id)
+        nav.selectTab(.files, on: c.id)
+        #expect(nav.fileCache.rows(c.id, ["a"]) == [row])
+        #expect(nav.fileCache.file(c.id, path) == before)
+        #expect(nav.fileCache.file(c.id, ["b", "notes.md"]) == nil)
+        #expect(nav.fileCache.file("other", path) == nil)
+        cache.remember(after, on: c.id, path: path)
+        #expect(nav.fileCache.file(c.id, path) == after)
+        nav.revokeFolders(on: c, paths: ["a"], agents: [])
+        cache.remember(before, on: c.id, path: path)
+        #expect(nav.fileCache.file(c.id, path) == nil)
+        #expect(nav.fileCache.rows(c.id, ["a"]) == nil)
+        nav.fileCache.remember(after, on: c.id, path: path)
+        nav.switchComputer(from: c.id, to: "other")
+        #expect(nav.fileCache.file(c.id, path) == nil)
+        nav.fileCache.remember(after, on: "other", path: path)
+        nav.reset()
+        #expect(nav.fileCache.file("other", path) == nil)
+    }
+
+    @Test func filesKeepOnlyBoundedRecentSnapshots() {
+        let cache = FileTabCache()
+        let row = FileItem(name: "test", kind: "text", folder: false, when: "now")
+        for i in 0..<4 { cache.remember([row], on: "c", path: ["\(i)"]) }
+        #expect(cache.rows("c", ["0"]) == nil)
+        #expect(cache.rows("c", ["1"]) == [row])
+        cache.remember(Array(repeating: row, count: 2_001), on: "c", path: ["1"])
+        #expect(cache.rows("c", ["1"]) == nil)
+        cache.remember([], on: "c", path: ["1"])
+        #expect(cache.rows("c", ["1"]) == [])
+        let file = FileContent.text(text: "a", kind: "markdown", language: nil)
+        cache.remember(file, on: "c", path: ["a"])
+        cache.remember(file, on: "c", path: ["b"])
+        #expect(cache.file("c", ["a"]) == nil)
+        cache.remember(.bytes(bytes: Data(count: 4_194_305), mime: "application/pdf", kind: "pdf"), on: "c", path: ["b"])
+        #expect(cache.file("c", ["b"]) == nil)
+    }
+
     @Test func eachTabOwnsItsBackStackAndAnExplicitPopSticks() {
         let nav = Navigator()
         let chat = Route.chat("one")

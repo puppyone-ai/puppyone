@@ -205,10 +205,15 @@ private struct FolderContents: View {
     var enter: (String) -> Void
     @State private var items: [FileItem]?
     @State private var error: String?
+    private struct Request: Equatable {
+        let refresh: Int
+        let visit: ObjectIdentifier
+    }
 
     var body: some View {
         Group {
-            if let all = items {
+            if let all = items ?? store.navigator.fileCache.rows(cid, path) {
+                if let error { CachedReadWarning(error: error) { await load() } }
                 let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
                 let items = q.isEmpty ? all : all.filter { $0.name.localizedCaseInsensitiveContains(q) }
                 if !q.isEmpty {
@@ -241,20 +246,38 @@ private struct FolderContents: View {
                 Ring().frame(maxWidth: .infinity).padding(.top, 120)
             }
         }
-        .task(id: refreshID) { await load() }
+        .task(id: Request(refresh: refreshID, visit: ObjectIdentifier(store.navigator.fileCache))) { await load() }
     }
 
     private func load() async {
+        let cache = store.navigator.fileCache
         do {
             let rows = try await store.folderItems(cid, path)
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, cache === store.navigator.fileCache else { return }
+            cache.remember(rows, on: cid, path: path)
             items = rows
             error = nil
         } catch {
-            guard !Task.isCancelled else { return }
-            items = nil
+            guard !Task.isCancelled, cache === store.navigator.fileCache else { return }
             self.error = (error as? MobileError).map(\.text) ?? error.localizedDescription
         }
+    }
+}
+
+struct CachedReadWarning: View {
+    let error: String
+    let retry: () async -> Void
+
+    var body: some View {
+        HStack {
+            Label("Couldn’t refresh. Showing the last copy.", systemImage: "exclamationmark.circle")
+                .accessibilityHint(error)
+            Spacer()
+            Button("Retry") { Task { await retry() } }
+        }
+        .font(.footnote)
+        .padding(.horizontal, 20).padding(.vertical, 6)
+        .background(PO.canvas)
     }
 }
 

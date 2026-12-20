@@ -331,7 +331,7 @@ impl AgentSidebar {
     ) -> Stateful<Div> {
         use po_ui_templates::surface::Region;
         let root = self.card_skin.root(Region::ComputerTile);
-        let rest = selected.then(|| {
+        let rest = (selected && self.dock.is_none()).then(|| {
             root.states
                 .selected
                 .map(gpui::rgba)
@@ -558,8 +558,14 @@ impl AgentSidebar {
                 })
             };
             let tip = m.display_name.to_string();
-            let mark = ComputerMark::from_identity(&m.identity)
-                .size(tile.mark)
+            let quiet = self.dock.is_some() && !selected;
+            let mark = ComputerMark::from_identity(&m.identity);
+            let mark = match (self.dock.is_some(), selected) {
+                (true, true) => mark.size(tile.mark + 2.),
+                (true, false) => mark.size(tile.mark).ink(t.ink_tertiary(), t.dark),
+                (false, _) => mark.size(tile.mark),
+            };
+            let mark = mark
                 .busy(m.working(), format!("computer-busy-grid-{}", m.key))
                 .into_any_element();
             let click_machine = m.machine.clone();
@@ -578,6 +584,9 @@ impl AgentSidebar {
                 t,
             )
             .group(tile_group.clone())
+            .when(self.dock.is_some(), |d| {
+                d.flex_shrink(1.).min_w(px(tile.mark + 2.))
+            })
             .tooltip(tooltip(tip))
             .on_click(cx.listener(move |s, e: &ClickEvent, window, cx| {
                 s.select_rail_machine(click_machine.clone(), e.position(), window, cx);
@@ -594,6 +603,10 @@ impl AgentSidebar {
                     .flex()
                     .items_center()
                     .justify_center()
+                    .when(quiet, |d| {
+                        d.opacity(0.8)
+                            .group_hover(tile_group.clone(), |s| s.opacity(1.))
+                    })
                     .when(m.remote_online == Some(false), |d| {
                         d.opacity(0.4).group_hover(tile_group, |s| s.opacity(0.58))
                     })
@@ -606,6 +619,30 @@ impl AgentSidebar {
         };
 
         let tiles: Vec<AnyElement> = machines.iter().map(build_grid_tile).collect();
+        if let Some(dock) = &self.dock {
+            let strip = h_flex()
+                .id("agent-sidebar-arc-strip")
+                .min_w_0()
+                .overflow_x_scroll()
+                .track_scroll(&dock.scroll)
+                .children(tiles);
+            return h_flex()
+                .id("agent-sidebar-arc-dock")
+                .debug_selector(|| "agent-sidebar-arc-dock".into())
+                .w_full()
+                .flex_shrink_0()
+                .items_center()
+                .justify_between()
+                .px(px(tile.left))
+                .pb(px(visuals::spacing().normal))
+                .focusable()
+                .tab_stop(true)
+                .on_key_down(cx.listener(Self::on_dock_key))
+                .child(self.overview_tile(tile.edge, t, cx))
+                .child(strip)
+                .child(add_tile)
+                .into_any_element();
+        }
 
         v_flex()
             .id("agent-sidebar-computer-grid")

@@ -1269,6 +1269,7 @@
   "settings.experimental.leftSidebarComputerLogo.hide": "隐藏",
   "settings.experimental.leftSidebarComputerLogo.show": "显示",
   "settings.experimental.leftSidebarComputerLogo.title": "电脑图标",
+  "settings.experimental.leftSidebarLayout.arc": "Arc",
   "settings.experimental.leftSidebarLayout.computerGrid": "电脑格",
   "settings.experimental.leftSidebarLayout.computerRail": "电脑竖栏",
   "settings.experimental.leftSidebarLayout.machineSections": "电脑分区",

@@ -19,6 +19,11 @@ extension AppStore {
                 return item
             }
         }
+        #if DEBUG
+        if !path.isEmpty, ProcessInfo.processInfo.environment["PUPPYONE_SAMPLE_SLOW_FOLDER"] == "1" {
+            try await Task.sleep(for: .seconds(5))
+        }
+        #endif
         let nodes = path.isEmpty ? rootFolders(cid) : (fileNode(cid, path: path)?.kids ?? [])
         return nodes.map(FileItem.init(sample:))
     }

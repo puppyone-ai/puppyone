@@ -2866,6 +2866,7 @@ fn agent_sidebar_settings_reaches_appearance_without_an_account(cx: &mut TestApp
         LeftSidebarLayout::TwoLine,
         LeftSidebarLayout::ComputerRail,
         LeftSidebarLayout::ComputerGrid,
+        LeftSidebarLayout::Arc,
     ] {
         view.update(cx, |s, cx| {
             s.prefs.store.update(cx, |p, cx| {
@@ -5893,7 +5894,27 @@ fn left_sidebar_layout_routes_between_grid_tree_rail_sections_and_two_line_via_e
         "ComputerGrid supports Two-line row style sub-option"
     );
 
-    // 5. Switch back to Tree: vertical tree guides return live.
+    // Arc changes only the picker. The path header and grid row preference survive.
+    switch_layout(&view, cx, "experimental-left-sidebar-layout-arc");
+    let dock = cx.debug_bounds("agent-sidebar-arc-dock").unwrap();
+    let footer = cx.debug_bounds("agent-sidebar-account-footer").unwrap();
+    let local = cx.debug_bounds("agent-sidebar-grid-machine-local").unwrap();
+    let overview = cx.debug_bounds("agent-sidebar-overview").unwrap();
+    let add = cx.debug_bounds("agent-sidebar-grid-add").unwrap();
+    let header = cx.debug_bounds("agent-sidebar-rail-header-local").unwrap();
+    assert!(cx.debug_bounds("agent-sidebar-computer-grid").is_none());
+    assert!(header.top() < grid_header.top());
+    assert_eq!(header.size, grid_header.size);
+    assert!(footer.bottom() <= dock.top());
+    assert!(local.top() >= dock.top() && local.bottom() <= dock.bottom());
+    assert!(overview.right() < local.left() && local.right() < add.left());
+    assert_eq!(overview.center().y, add.center().y);
+    assert!(
+        cx.debug_bounds(leak(format!("agent-sidebar-two-line-row-{}", cards[3])))
+            .is_some()
+    );
+
+    // Switch back to Tree: vertical tree guides return live.
     switch_layout(&view, cx, "experimental-left-sidebar-layout-tree");
     view.read_with(cx, |s, cx| {
         assert_eq!(
@@ -5902,6 +5923,7 @@ fn left_sidebar_layout_routes_between_grid_tree_rail_sections_and_two_line_via_e
         );
     });
     assert!(cx.debug_bounds("agent-sidebar-guide-local").is_some());
+    assert!(cx.debug_bounds("agent-sidebar-arc-dock").is_none());
     assert!(cx.debug_bounds("agent-sidebar-section-heading-local").is_none());
 }
 
@@ -6279,6 +6301,126 @@ fn a_grouped_grid_can_restyle_the_launcher_and_machine_type_without_losing_navig
     assert!(cx.debug_bounds("place-machine-local").is_some());
     command(&view, cx, Command::Escape);
     assert_eq!(measure(cx, false), original);
+}
+
+#[gpui::test]
+fn arc_dock_swipes_the_visible_machines_and_preserves_the_draft(cx: &mut TestAppContext) {
+    use crate::app::sessions::Machine;
+    use crate::features::cloud::{CatalogState, account};
+    use crate::features::settings::LeftSidebarLayout;
+
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    let (broker, browser, _live) = crate::cloud::auth::responding_live_account_fixture(
+        with_catalog(cloud_project_responder()),
+    );
+    let layout = |choice, cx: &mut VisualTestContext| {
+        view.update(cx, |s, cx| {
+            s.prefs.store.update(cx, |p, cx| {
+                p.change(
+                    |p| {
+                        p.experimental.cloud_workspace = true;
+                        p.experimental.left_sidebar_layout = choice;
+                    },
+                    cx,
+                )
+            });
+        });
+        draw(cx);
+    };
+    layout(LeftSidebarLayout::Arc, cx);
+    cx.update(|_, cx| account::install_fixture(broker, browser, cx));
+    settle_cloud(&view, cx, "cloud catalog ready", &|s, cx| {
+        account::has_account(cx)
+            && matches!(s.cloud.read(cx).catalog.read(cx).state,
+                CatalogState::Ready(ref entries) if !entries.is_empty())
+    });
+    draw(cx);
+    let draft = view.read_with(cx, |s, cx| {
+        s.agent.sessions.read(cx).shown().unwrap().to_owned()
+    });
+    let machine = |cx: &VisualTestContext| {
+        view.read_with(cx, |s, cx| s.agent.sessions.read(cx).active_machine())
+    };
+    let wheel = |cx: &mut VisualTestContext, position, touch_phase, x, y| {
+        cx.simulate_event(ScrollWheelEvent {
+            position,
+            touch_phase,
+            delta: ScrollDelta::Pixels(point(px(x), px(y))),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        draw(cx);
+    };
+    use gpui::TouchPhase::{Ended, Moved, Started};
+    let list = cx
+        .debug_bounds("agent-sidebar-scroll-frame")
+        .unwrap()
+        .center();
+    wheel(cx, list, Started, 0., 0.);
+    wheel(cx, list, Moved, -3., -28.);
+    wheel(cx, list, Moved, -120., 0.);
+    wheel(cx, list, Ended, 0., 0.);
+    assert_eq!(
+        machine(cx),
+        Machine::Local,
+        "vertical scrolling stays in the list"
+    );
+    wheel(cx, list, Started, 0., 0.);
+    wheel(cx, list, Moved, -45., 0.);
+    wheel(cx, list, Moved, -50., 0.);
+    assert_eq!(machine(cx), Machine::cloud("project-a"));
+    view.read_with(cx, |s, cx| {
+        assert_eq!(s.sidebar.read(cx).hosted_project(cx), Some("project-a"))
+    });
+    wheel(cx, list, Moved, 120., 0.);
+    wheel(cx, list, Ended, 0., 0.);
+    wheel(cx, list, Moved, 120., 0.);
+    assert_eq!(
+        machine(cx),
+        Machine::cloud("project-a"),
+        "no double step on momentum"
+    );
+    let dock = cx.debug_bounds("agent-sidebar-arc-dock").unwrap().center();
+    wheel(cx, dock, Started, 0., 0.);
+    wheel(cx, dock, Moved, 100., 0.);
+    wheel(cx, dock, Ended, 0., 0.);
+    assert_eq!(machine(cx), Machine::Local);
+    view.read_with(cx, |s, cx| {
+        assert_eq!(s.agent.sessions.read(cx).shown(), Some(draft.as_str()));
+        assert_eq!(s.sidebar.read(cx).hosted_project(cx), None);
+    });
+    let tile = cx
+        .debug_bounds("agent-sidebar-grid-machine-project-a")
+        .unwrap();
+    cx.simulate_click(tile.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    assert_eq!(machine(cx), Machine::cloud("project-a"));
+
+    // Give the dock focus in the gap beside the overview button.
+    let overview = cx.debug_bounds("agent-sidebar-overview").unwrap();
+    let gap = point(overview.right() + px(4.), overview.center().y);
+    cx.simulate_click(gap, Modifiers::none());
+    cx.simulate_keystrokes("left");
+    draw(cx);
+    assert_eq!(machine(cx), Machine::Local);
+    cx.simulate_click(gap, Modifiers::none());
+    cx.simulate_keystrokes("right");
+    draw(cx);
+    assert_eq!(machine(cx), Machine::cloud("project-a"));
+
+    layout(LeftSidebarLayout::ComputerGrid, cx);
+    assert!(cx.debug_bounds("agent-sidebar-arc-dock").is_none());
+    assert!(cx.debug_bounds("agent-sidebar-computer-grid").is_some());
+    wheel(cx, list, Started, 0., 0.);
+    wheel(cx, list, Moved, 120., 0.);
+    wheel(cx, list, Ended, 0., 0.);
+    assert_eq!(
+        machine(cx),
+        Machine::cloud("project-a"),
+        "default layout is unchanged"
+    );
 }
 
 #[gpui::test]

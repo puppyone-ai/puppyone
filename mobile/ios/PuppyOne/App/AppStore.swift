@@ -77,6 +77,7 @@ final class AppStore: BackendSink {
         self.quietColors = initial.quietColors
         recomputePresence()
         navigator.releaseInput = { [weak self] id in _ = self?.screenFeed(id)?.control(false) }
+        navigator.releaseChat = { [weak self] id in self?.closeChat(id) }
         backend.attach(sink: self)
         #if DEBUG
         if StressFeed.targetChatId != nil {
@@ -149,7 +150,8 @@ final class AppStore: BackendSink {
     }
 
     func closeChat(_ id: String) {
-        guard let live = open[id] else { return }
+        // A fresh remote handle initially publishes empty history, resetting the reader on every tab switch.
+        guard let live = open[id], !navigator.isSuspendedChat(id) else { return }
         let st = directory.chat(id)?.st
         guard st != .working && st != .approval else {
             retiring.insert(id)
