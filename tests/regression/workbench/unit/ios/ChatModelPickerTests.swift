@@ -56,16 +56,16 @@ final class ChatModelPickerTests: XCTestCase {
         let home = ChatDirectory.Group(id: "home", chats: [])
         let other = ChatDirectory.Group(id: "other", chats: [])
         let single = ChatListLayout(computer, groups: [home], folder: "home")
-        XCTAssertFalse(single.showStrip)
+        XCTAssertFalse(single.showFolderPicker)
         XCTAssertFalse(single.showGroupNames)
         var multiple = computer
         multiple.folders.append("other")
         let same = ChatListLayout(multiple, groups: [home], folder: "home")
-        XCTAssertTrue(same.showStrip)
+        XCTAssertTrue(same.showFolderPicker)
         XCTAssertFalse(same.showGroupNames)
         XCTAssertTrue(ChatListLayout(multiple, groups: [home], folder: "other").showGroupNames)
         XCTAssertTrue(ChatListLayout(multiple, groups: [home, other], folder: "home").showGroupNames)
-        XCTAssertTrue(ChatListLayout(multiple, groups: [], folder: nil).showStrip)
+        XCTAssertTrue(ChatListLayout(multiple, groups: [], folder: nil).showFolderPicker)
     }
 
     func testShortLabelsKeepProviderDisambiguationAndTimeFallback() {

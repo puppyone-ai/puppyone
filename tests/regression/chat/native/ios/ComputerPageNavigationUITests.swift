@@ -48,6 +48,9 @@ final class ComputerPageNavigationUITests: XCTestCase {
         XCTAssertTrue(app.buttons["chat-c1"].exists, "No chats on the Chats tab")
         XCTAssertTrue(app.buttons["chats-folder"].exists, "No folder picker in the Chats top strip")
         XCTAssertTrue(any["starter-composer"].exists, "The box on Chats does not start a chat")
+        let title = app.staticTexts["page-title-Chats"]
+        XCTAssertEqual(title.label, "Chats")
+        let anchor = title.frame
         attach("chats")
 
         let files = app.buttons["tab-Files"]
@@ -55,6 +58,11 @@ final class ComputerPageNavigationUITests: XCTestCase {
         files.tap()
         XCTAssertTrue(files.wait(for: \.isSelected, toEqual: true, timeout: 5))
         XCTAssertTrue(app.buttons["computer-history"].waitForExistence(timeout: 5), "No History at the top of Files")
+        let filesTitle = app.staticTexts["page-title-Files"]
+        XCTAssertEqual(filesTitle.frame.minX, anchor.minX, accuracy: 1)
+        XCTAssertEqual(filesTitle.frame.midY, anchor.midY, accuracy: 1)
+        XCTAssertTrue(app.buttons["file-README.md"].waitForExistence(timeout: 5))
+        attach("files aligned")
         let search = any["files-search"]
         XCTAssertTrue(search.exists, "The box on Files does not search")
         XCTAssertFalse(any["starter-composer"].exists, "Files still has the new-chat box")
@@ -69,6 +77,9 @@ final class ComputerPageNavigationUITests: XCTestCase {
         app.buttons["tab-Screen"].tap()
         XCTAssertTrue(app.buttons["screen-input"].waitForExistence(timeout: 5), "The Screen tab shows no screen")
         XCTAssertTrue(app.buttons["screen-fullscreen"].exists, "No Full screen action in the Screen top strip")
+        let screenTitle = app.staticTexts["page-title-Screen"]
+        XCTAssertEqual(screenTitle.frame.minX, anchor.minX, accuracy: 1)
+        XCTAssertEqual(screenTitle.frame.midY, anchor.midY, accuracy: 1)
         XCTAssertTrue(any["screen-box"].exists, "The box on Screen does not talk to the Agent")
         XCTAssertFalse(app.buttons["screen-keyboard"].exists)
         app.buttons["screen-input"].tap()
@@ -172,6 +183,9 @@ final class ComputerPageNavigationUITests: XCTestCase {
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Load chats")).firstMatch.exists)
         XCTAssertFalse(rows["history-retry"].exists)
         XCTAssertEqual(app.buttons["chats-folder"].label, "Choose folder")
+        XCTAssertEqual(rows["chat-folder-one"].label, "One")
+        XCTAssertEqual(rows["chat-folder-two"].label, "Two")
+        attach("groups aligned")
     }
 
     func testPersonalHistoryRetryDisappearsAfterRecoveryWithoutDuplicatingRows() {
@@ -238,13 +252,17 @@ final class ComputerPageNavigationUITests: XCTestCase {
         XCTAssertLessThan(edit.frame.maxY, search.frame.minY)
         attach("Folder with floating action")
         app.buttons["Archived"].tap()
-        XCTAssertTrue(app.staticTexts["Archived"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["files-location"].wait(for: \.label, toEqual: "workspace / Archived", timeout: 4))
         edit.tap()
         let chip = app.buttons["workspace-file-workspace/Archived"]
         XCTAssertTrue(chip.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["tab-Chats"].isSelected)
         app.buttons["tab-Files"].tap()
-        XCTAssertTrue(app.staticTexts["Archived"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["files-location"].wait(for: \.label, toEqual: "workspace / Archived", timeout: 4))
+        app.buttons["files-location"].tap()
+        app.buttons["workspace"].tap()
+        XCTAssertTrue(app.buttons["files-location"].wait(for: \.label, toEqual: "workspace", timeout: 4))
+        XCTAssertTrue(app.buttons["Archived"].waitForExistence(timeout: 4))
         search.tap()
         search.typeText("x")
         XCTAssertTrue(waitGone(edit, timeout: 3))
@@ -274,7 +292,7 @@ final class ComputerPageNavigationUITests: XCTestCase {
         let up = app.buttons["files-up"]
         XCTAssertTrue(archived.waitForExistence(timeout: 4))
         archived.tap()
-        XCTAssertTrue(app.staticTexts["Archived"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["files-location"].wait(for: \.label, toEqual: "workspace / Archived", timeout: 3))
         drag(from: CGVector(dx: 0.42, dy: 0.48), to: CGVector(dx: 0.95, dy: 0.48))
         XCTAssertTrue(archived.waitForExistence(timeout: 3), "Middle swipe skipped workspace")
         XCTAssertTrue(up.exists)

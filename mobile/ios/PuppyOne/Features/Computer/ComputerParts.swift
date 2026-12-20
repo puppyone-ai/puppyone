@@ -2,7 +2,7 @@ import SwiftUI
 
 // The parts of a computer's page (v6): the title (the computer and its name with ⌄, tap to see the others), the
 // other computers that show above the page, the icon tabs at the bottom, the count of what waits elsewhere, its
-// chats (two lines each), and what an empty computer says.
+// chats, and what an empty computer says.
 
 extension ComputerTab {
     var glyph: TabGlyphKind {
@@ -165,10 +165,12 @@ struct ComputerChatList: View {
         let groups = store.directory.groups(on: c, history: history)
         let chats = groups.flatMap(\.chats)
         let layout = ChatListLayout(c, groups: groups, folder: folder)
-        if layout.showStrip {
-            ChatsStrip(c: c, chats: chats, folder: folder, pickFolder: pickFolder)
-                .task(id: c.id) { store.loadMissingCloudHistory(on: c) }
+        TabStrip(tab: .chats) {
+            if layout.showFolderPicker {
+                ChatFolderPicker(c: c, folder: folder, pickFolder: pickFolder)
+            }
         }
+        .task(id: c.id) { store.loadMissingCloudHistory(on: c) }
         if c.isPersonalHost && (history || store.directory.chats(on: c.id).contains(where: { $0.historyOnly })) {
             Picker("Chat list", selection: $history) {
                 Text("Chats").tag(false)
@@ -211,63 +213,38 @@ struct ComputerChatList: View {
                     }
                 }
             }
-            .padding(.top, layout.showStrip ? 0 : 10)
         }
     }
 }
 
-/// The folder selector is needed only when there is a choice on a personal computer.
-private struct ChatsStrip: View {
+/// Selecting a destination for the draft does not filter the visible conversations.
+private struct ChatFolderPicker: View {
     var c: Computer
-    var chats: [ChatModel]
     var folder: String?
     var pickFolder: (String) -> Void
 
     var body: some View {
-        let working = chats.filter { $0.st == .working }.count
-        let waiting = chats.filter { $0.st == .approval }.count
-        TabStrip {
-            HStack(spacing: 6) {
-                Text(chats.count == 1 ? String(localized: "1 chat") : String(localized: "\(chats.count) chats"))
-                    .fontWeight(.semibold).foregroundStyle(PO.ink)
-                if working > 0 {
-                    Text("·").foregroundStyle(PO.subtle.opacity(0.6))
-                    Text(String(localized: "\(working) working")).foregroundStyle(PO.subtle)
-                }
-                if waiting > 0 {
-                    Text("·").foregroundStyle(PO.subtle.opacity(0.6))
-                    Text(String(localized: "\(waiting) needs you")).foregroundStyle(PO.amber)
+        let name = folder.map(c.label(for:))
+        Menu {
+            ForEach(c.folders, id: \.self) { id in
+                Button { pickFolder(id) } label: {
+                    if id == folder { Label(c.label(for: id), systemImage: "checkmark") }
+                    else { Text(c.label(for: id)) }
                 }
             }
-            .lineLimit(1)
-        } trailing: {
-            if !c.folders.isEmpty {
-                if c.folders.count > 1 || folder == nil {
-                    Menu {
-                        ForEach(c.folders, id: \.self) { name in
-                            Button { pickFolder(name) } label: {
-                                if name == folder { Label(c.label(for: name), systemImage: "checkmark") } else { Text(c.label(for: name)) }
-                            }
-                        }
-                    } label: {
-                        HStack(spacing: 5) {
-                            FileTile(kind: "folder", size: 17)
-                            Text(folder.map(c.label(for:)) ?? String(localized: "Choose folder")).foregroundStyle(PO.ink).lineLimit(1).frame(maxWidth: 140)
-                            Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(PO.subtle)
-                        }
-                        .frame(minHeight: 22).padding(.vertical, 11).contentShape(Rectangle())
-                    }
-                    .padding(.vertical, -11)
-                    .accessibilityLabel(folder.map(c.label(for:)) ?? String(localized: "Choose folder"))
-                    .accessibilityIdentifier("chats-folder")
-                } else if let folder {
-                    HStack(spacing: 5) {
-                        FileTile(kind: "folder", size: 17)
-                        Text(c.label(for: folder)).foregroundStyle(PO.ink).lineLimit(1).frame(maxWidth: 140)
-                    }
-                }
+        } label: {
+            HStack(spacing: 5) {
+                Text(name.map { String(localized: "New in \($0)") } ?? String(localized: "Choose folder"))
+                    .lineLimit(1).truncationMode(.middle)
+                Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
             }
+            .foregroundStyle(PO.muted)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
+        .accessibilityLabel(name ?? String(localized: "Choose folder"))
+        .accessibilityHint("Choose where a new chat starts")
+        .accessibilityIdentifier("chats-folder")
     }
 }
 
@@ -280,16 +257,12 @@ private struct ComputerChatRow: View {
         #if DEBUG
         let _ = RenderCount.tick("ComputerChatRow#\(chat.id)")
         #endif
-        HStack(spacing: 10) {
+        ComputerListRow(title: Text(chat.t).fontWeight(chat.st == .approval ? .semibold : .regular)) {
             ChatAgentMark(kind: chat.agent, size: 20).opacity(dim ? 0.5 : 1)
-            Text(chat.t).font(PO.text).fontWeight(chat.st == .approval ? .semibold : .regular)
-                .foregroundStyle(dim ? PO.muted : PO.ink).lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            trailing.font(.subheadline).foregroundStyle(PO.subtle).lineLimit(1).fixedSize()
+        } trailing: {
+            trailing
         }
-        .padding(.horizontal, 12)
-        .frame(minHeight: 50)
-        .contentShape(Rectangle())
+        .foregroundStyle(dim ? PO.muted : PO.ink)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(chat.t)
         .accessibilityValue(second)

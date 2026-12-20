@@ -70,24 +70,25 @@ struct ComputerFiles: View {
     var body: some View {
         let path = store.navigator.filesPath[c.id]
         VStack(alignment: .leading, spacing: 0) {
-            TabStrip {
-                if let path, store.filesReady(c.id) {
-                    PathRow(parts: [c.name] + c.displayPath(path), horizontalPadding: 0) { n in go(Array(path.prefix(n))) }
-                }
-            } trailing: {
-                if c.status != .creating && !c.isPersonalHost {
-                    NavigationLink(value: Route.history(c.id)) {
-                        HStack(spacing: 5) {
-                            Image(systemName: "clock.arrow.circlepath").font(.system(size: 14)).foregroundStyle(PO.muted)
-                            Text(c.isCloud ? "History" : "Changes").foregroundStyle(PO.ink)
-                        }
-                        .frame(minHeight: 22)
-                        .padding(.vertical, 11)
-                        .contentShape(Rectangle())
+            TabStrip(tab: .files) {
+                HStack(spacing: 12) {
+                    if let path, store.filesReady(c.id) {
+                        FolderLocation(parts: c.displayPath(path)) { depth in go(Array(path.prefix(depth))) }
                     }
-                    .buttonStyle(.plain)
-                    .padding(.vertical, -11)
-                    .accessibilityIdentifier("computer-history")
+                    if c.status != .creating && !c.isPersonalHost {
+                        NavigationLink(value: Route.history(c.id)) {
+                            ViewThatFits(in: .horizontal) {
+                                Label(c.isCloud ? "History" : "Changes", systemImage: "clock.arrow.circlepath")
+                                    .fixedSize()
+                                Image(systemName: "clock.arrow.circlepath")
+                            }
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(c.isCloud ? "History" : "Changes")
+                        .accessibilityIdentifier("computer-history")
+                    }
                 }
             }
             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { region.top = $0 }
@@ -259,15 +260,12 @@ private struct FolderContents: View {
 struct FileItemRow: View {
     var item: FileItem
     var body: some View {
-        HStack(spacing: 14) {
+        ComputerListRow(title: Text(item.name), truncation: .middle) {
             FileTile(kind: item.kind, size: 30)
-            Text(item.name).font(PO.text).foregroundStyle(PO.ink).lineLimit(1).truncationMode(.middle)
-            Spacer(minLength: 8)
-            Text(item.when).font(PO.note).foregroundStyle(PO.subtle).monospacedDigit()
+        } trailing: {
+            Text(item.when).monospacedDigit()
         }
-        .padding(.horizontal, 16)
-        .frame(height: 52)
-        .contentShape(Rectangle())
+        .foregroundStyle(PO.ink)
     }
 }
 

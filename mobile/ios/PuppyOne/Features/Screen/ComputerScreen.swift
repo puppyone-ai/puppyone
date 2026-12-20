@@ -10,23 +10,30 @@ struct ComputerScreen: View {
     var body: some View {
         let status = store.screenStatus(c.id)
         VStack(alignment: .leading, spacing: 0) {
-            TabStrip {
-                HStack(spacing: 7) {
+            TabStrip(tab: .screen) {
+                HStack(spacing: 10) {
                     if status.live {
                         Circle().fill(PO.ok).frame(width: 7, height: 7)
+                        ViewThatFits(in: .horizontal) {
+                            if let resolution = status.resolution {
+                                Text("\(status.label) · \(resolution)").monospacedDigit().fixedSize()
+                            }
+                            Text(status.label)
+                        }
+                        Button(action: openFullScreen) {
+                            ViewThatFits(in: .horizontal) {
+                                Label("Full screen", systemImage: "arrow.up.left.and.arrow.down.right").fixedSize()
+                                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            }
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Full screen")
+                        .accessibilityIdentifier("screen-fullscreen")
+                    } else {
+                        Text(status.label).lineLimit(2)
                     }
-                    Text(status.label).fontWeight(.semibold).foregroundStyle(PO.ink)
-                    if let resolution = status.resolution {
-                        Text(resolution).monospacedDigit().foregroundStyle(PO.muted)
-                    }
-                }.lineLimit(1)
-            } trailing: {
-                if status.live {
-                    Button(action: openFullScreen) {
-                        Label("Full screen", systemImage: "arrow.up.left.and.arrow.down.right")
-                            .font(PO.note).foregroundStyle(PO.ink).frame(minHeight: 44)
-                    }
-                    .buttonStyle(.plain).accessibilityIdentifier("screen-fullscreen")
                 }
             }
             VStack(spacing: 12) {

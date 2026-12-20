@@ -67,12 +67,11 @@ struct PersonalChatHistory: View {
 /// distinguish where a new chat will go from where existing chats belong.
 @MainActor
 struct ChatListLayout {
-    let showStrip: Bool
+    let showFolderPicker: Bool
     let showGroupNames: Bool
 
     init(_ computer: Computer, groups: [ChatDirectory.Group], folder: String?) {
-        let needsChoice = computer.folders.count > 1 || (folder == nil && !computer.folders.isEmpty)
-        showStrip = !computer.isPersonalHost || needsChoice
+        showFolderPicker = computer.folders.count > 1 || (folder == nil && !computer.folders.isEmpty)
         showGroupNames = computer.isPersonalHost && !groups.isEmpty &&
             (groups.count > 1 || groups.first?.id != folder)
     }
@@ -99,13 +98,16 @@ struct PersonalChatGroupHeader: View {
     let group: ChatDirectory.Group
 
     var body: some View {
-        HStack {
-            Label(computer.label(for: group.id), systemImage: "folder")
-            Spacer()
-            Text(group.chats.count, format: .number).monospacedDigit()
+        HStack(spacing: ComputerListGrid.gap) {
+            Image(systemName: "folder")
+                .frame(width: ComputerListGrid.iconWidth)
+                .accessibilityHidden(true)
+            Text(computer.label(for: group.id))
+                .lineLimit(1).truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .font(PO.note).foregroundStyle(PO.muted)
-        .padding(.horizontal, 22).padding(.top, 14).padding(.bottom, 4)
+        .font(PO.note.weight(.medium)).foregroundStyle(PO.muted)
+        .padding(.horizontal, ComputerListGrid.margin).padding(.top, 12).padding(.bottom, 4)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
         .accessibilityIdentifier("chat-folder-\(group.id)")
