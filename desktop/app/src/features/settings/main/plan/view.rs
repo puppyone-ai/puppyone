@@ -396,6 +396,31 @@ impl SettingsWorkspaceSurface {
                         }))
                         .into_any_element(),
                 );
+            } else if holding.cancel_at_period_end
+                && sellable
+                && view.plans.iter().any(|p| p.purchasable)
+                && controller.target.is_none()
+                && !matches!(
+                    summary.as_ref().map(|s| s.status.as_str()),
+                    Some("past_due" | "disputed")
+                )
+            {
+                actions.push(
+                    Button::new("plan-resume-renewal")
+                        .label(tr(if controller.resume_requested {
+                            "native.plan.confirming"
+                        } else {
+                            "native.plan.resumeRenewal"
+                        }))
+                        .disabled(
+                            controller.acting
+                                || snapshot.loading
+                                || controller.polling.is_some()
+                                || controller.resume_requested,
+                        )
+                        .on_click(cx.listener(|s, _, _, cx| s.resume_renewal(cx)))
+                        .into_any_element(),
+                );
             }
             if portal {
                 actions.push(
