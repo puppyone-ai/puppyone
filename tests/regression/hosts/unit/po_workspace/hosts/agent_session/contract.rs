@@ -124,6 +124,8 @@ const CONTROL_ACTIONS: [&str; 9] = [
 
 fn response_kind_name(response: &AgentSessionResponse) -> &'static str {
     match response {
+        AgentSessionResponse::Projects { .. } => "projects",
+        AgentSessionResponse::LocalDirectory { .. } => "local_directory",
         AgentSessionResponse::Capabilities { .. } => "capabilities",
         AgentSessionResponse::Sessions { .. } => "sessions",
         AgentSessionResponse::Runs { .. } => "runs",
@@ -194,6 +196,7 @@ const EVENT_KINDS: [&str; 9] = [
 
 fn push_kind_name(push: &WirePush) -> &'static str {
     match push {
+        WirePush::ProjectDirectoryChanged => "project_directory_changed",
         WirePush::AgentCatalogChanged => "agent_catalog_changed",
         WirePush::RunEvents { .. } => "run_events",
         WirePush::SubscriptionClosed { .. } => "subscription_closed",
@@ -888,7 +891,11 @@ fn responses() -> Vec<(&'static str, WireResponse)> {
 fn document() -> Value {
     let mut request_map = Map::new();
     for (name, request) in requests() {
-        let wire = WireRequest { id: 1, request };
+        let wire = WireRequest {
+            id: 1,
+            workspace_session: None,
+            request,
+        };
         request_map.insert(name.into(), serde_json::to_value(wire).unwrap());
     }
     let mut response_map = Map::new();
@@ -1096,6 +1103,90 @@ mod unit_tests {
             .collect();
         assert_eq!(pushes, PUSH_KINDS.into_iter().collect());
         assert!(replies.iter().any(|(_, wire)| wire.error.is_some()));
+    }
+
+    #[test]
+    fn workspace_hints_cannot_redirect_typed_operations_or_place_new_chats() {
+        let read = AgentSessionRequest::GetRuns {
+            session_id: SESSION_ID.into(),
+        };
+        assert_eq!(read.workspace_target(None).unwrap().unwrap(), SESSION_ID);
+        assert!(read.workspace_target(Some("other")).unwrap().is_err());
+        let receipt = AgentSessionRequest::Receipt {
+            request_id: "request".into(),
+        };
+        assert_eq!(
+            receipt.workspace_target(Some(SESSION_ID)).unwrap().unwrap(),
+            SESSION_ID
+        );
+        let mut create = requests()
+            .into_iter()
+            .map(|(_, r)| r)
+            .find(|r| matches!(r, AgentSessionRequest::Submit { .. }))
+            .unwrap();
+        if let AgentSessionRequest::Submit { turn } = &mut create {
+            turn.session_id = None;
+        }
+        assert!(create.workspace_target(None).is_none());
+        assert!(create.workspace_target(Some(SESSION_ID)).unwrap().is_err());
+    }
+
+    #[test]
+    fn personal_extensions_round_trip_without_changing_the_cloud_contract() {
+        use crate::agent::contract::chat_directory::ProjectEdit;
+        use crate::workspace::hosts::agent_session::protocol::PERSONAL_DIRECTORY_OPS;
+        let requests = [
+            AgentSessionRequest::ProjectDirectory {
+                edits: vec![ProjectEdit::Assign {
+                    session: SESSION_ID.into(),
+                    project: None,
+                }],
+                offset: 0,
+                revision: String::new(),
+            },
+            AgentSessionRequest::LocalDirectory {
+                edits: vec![],
+                after: 23,
+            },
+        ];
+        assert_eq!(
+            requests.each_ref().map(|r| r.op_name()),
+            PERSONAL_DIRECTORY_OPS
+        );
+        for request in requests {
+            let wire = WireRequest {
+                id: 1,
+                workspace_session: Some(SESSION_ID.into()),
+                request,
+            };
+            assert_eq!(
+                serde_json::from_value::<WireRequest>(serde_json::to_value(&wire).unwrap())
+                    .unwrap(),
+                wire
+            );
+        }
+        for reply in [
+            WireResponse::ok(
+                1,
+                AgentSessionResponse::Projects {
+                    directory: Default::default(),
+                    next: 0,
+                },
+            ),
+            WireResponse::ok(
+                2,
+                AgentSessionResponse::LocalDirectory {
+                    changes: Default::default(),
+                },
+            ),
+            WireResponse::push(WirePush::ProjectDirectoryChanged),
+        ] {
+            assert_eq!(
+                serde_json::from_value::<WireResponse>(serde_json::to_value(&reply).unwrap())
+                    .unwrap(),
+                reply
+            );
+        }
     }
 
     /// The Python client only speaks v1 operations, so it works against v1

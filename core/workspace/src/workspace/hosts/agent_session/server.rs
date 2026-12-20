@@ -27,6 +27,24 @@ pub trait Channel1Handler: Send + Sync {
         None
     }
 
+    fn project_changes(&self, _grant: Option<&std::path::Path>) -> Option<watch::Receiver<i64>> {
+        None
+    }
+
+    fn uses_saved_workspaces(&self) -> bool {
+        false
+    }
+
+    /// Called on a worker, after resolving the live folder grant. The client
+    /// provides a saved session ID, never a path, project label or principal.
+    fn session_root(
+        &self,
+        grant: Option<PathBuf>,
+        _session: &str,
+    ) -> Result<Option<PathBuf>, SessionPortError> {
+        Ok(grant)
+    }
+
     /// Explicit withdrawal of consent, never an ordinary network disconnect.
     /// None covers the remote endpoint's entire device. A late submit can
     /// be interrupted by ID without interrupting a new grant for this folder.
@@ -161,6 +179,7 @@ pub(crate) async fn serve_until<S>(
     // Keep the bytes already consumed even when the read future is dropped.
     let mut pending = Vec::new();
     let mut catalog: Option<watch::Receiver<u64>> = None;
+    let mut projects: Option<watch::Receiver<i64>> = None;
 
     loop {
         let raw = tokio::select! {
@@ -172,6 +191,14 @@ pub(crate) async fn serve_until<S>(
                 } else if let Ok(text) = serde_json::to_string(
                     &WireResponse::push(WirePush::AgentCatalogChanged),
                 ) {
+                    let _ = send.send(text);
+                }
+                continue;
+            }
+            changed = async { projects.as_mut().unwrap().changed().await }, if projects.is_some() => {
+                if changed.is_err() || !allow(Capability::Agent) || resolve_root(&folder).is_none() {
+                    projects = None;
+                } else if let Ok(text) = serde_json::to_string(&WireResponse::push(WirePush::ProjectDirectoryChanged)) {
                     let _ = send.send(text);
                 }
                 continue;
@@ -213,6 +240,54 @@ pub(crate) async fn serve_until<S>(
             }
         };
 
+        if projects.is_none() && matches!(request, AgentSessionRequest::ProjectDirectory { .. }) {
+            projects = service.project_changes(resolve_root(&folder).as_deref());
+        }
+        // History and management requests may come from an unbound browser.
+        // The operation's own ID takes precedence; a tab hint can only fill in
+        // requests such as receipts, controls and reference staging without one.
+        let resolve_root = if service.uses_saved_workspaces()
+            && let Some(session) = request.workspace_target(raw_frame.workspace_session.as_deref())
+        {
+            let session = match session {
+                Ok(session) => session.to_owned(),
+                Err(error) => {
+                    if let Ok(text) = serde_json::to_string(&WireResponse::err(id, error)) {
+                        let _ = send.send(text);
+                    }
+                    continue;
+                }
+            };
+            let resolver = resolve_root.clone();
+            let handler = service.clone();
+            let grant_id = folder.clone();
+            let root = tokio::task::spawn_blocking(move || {
+                let grant = resolver(&grant_id);
+                let root = handler.session_root(grant.clone(), &session)?;
+                Ok::<_, SessionPortError>((grant, root))
+            })
+            .await
+            .unwrap_or_else(|_| {
+                Err(SessionPortError::unavailable(
+                    "Cannot resolve chat workspace.",
+                ))
+            });
+            let (grant, root) = match root {
+                Ok(pair) => pair,
+                Err(error) => {
+                    if let Ok(text) = serde_json::to_string(&WireResponse::err(id, error)) {
+                        let _ = send.send(text);
+                    }
+                    continue;
+                }
+            };
+            let resolver = resolve_root.clone();
+            Arc::new(move |folder: &str| {
+                (resolver(folder) == grant).then(|| root.clone()).flatten()
+            }) as RootResolver
+        } else {
+            resolve_root.clone()
+        };
         if catalog.is_none()
             && matches!(
                 request,

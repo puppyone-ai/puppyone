@@ -1,6 +1,9 @@
 //! Unified Channel 1 [`HostClient`] implementing [`AgentSessionPort`] and
 //! [`RunSource`] identically across local Unix socket, remote SSH relay, and
 //! in-process duplex Host transports.
+use crate::agent::contract::chat_directory::{
+    ChatKey, DirectoryChanges, ProjectDirectory, ProjectEdit,
+};
 use crate::agent::contract::dto::{
     AttachmentInputCapability, Capabilities, DraftReference, ReferenceInputCapabilities,
     RuntimeInspection, RuntimeReadiness, SessionControl, SessionMetadata, WorkspaceInputCapability,
@@ -14,6 +17,7 @@ use crate::agent::contract::session_port::{
     SessionControlAction, SessionPortError, SessionPortErrorCode, SessionStatus, SessionSummary,
     StageReferenceInput, SubmitTurn,
 };
+use crate::workspace::hosts::agent_session::protocol::{AgentSessionRequest, AgentSessionResponse};
 use crate::workspace::hosts::agent_session::server::RootResolver;
 use crate::workspace::hosts::agent_session::{
     AgentSessionClient, Channel1Handler, connect_local_socket_with_welcome, server,
@@ -368,6 +372,22 @@ pub struct HostClient {
     shared: Arc<Shared>,
 }
 
+impl Shared {
+    fn scoped_client(&self, client: AgentSessionClient) -> AgentSessionClient {
+        if self.connector.machine_kind() == MachineKind::RemoteHost {
+            client.for_session(
+                self.binding_mode
+                    .lock()
+                    .unwrap()
+                    .session_id()
+                    .map(str::to_owned),
+            )
+        } else {
+            client
+        }
+    }
+}
+
 impl HostClient {
     pub fn from_connector(connector: Arc<dyn Channel1Connector>) -> Self {
         let draft = Arc::new(DraftAttachments {
@@ -565,7 +585,39 @@ impl HostClient {
         self.with_client(|c| async move { c.read_account(runtime_id, refresh).await })
     }
 
-    /// Lists sessions including archived ones when `include_archived` is true.
+    /// Register the invalidation listener before requesting page one, including on reconnect.
+    pub fn projects(
+        &self,
+        edits: Vec<ProjectEdit>,
+    ) -> Result<(ProjectDirectory, tokio::sync::watch::Receiver<()>), SessionPortError> {
+        self.with_client(|client| async move {
+            let changes = client.project_changes();
+            let directory = client.project_directory(edits).await?;
+            Ok((directory, changes))
+        })
+    }
+
+    pub fn sync_local_directory(
+        &self,
+        edits: Vec<(ChatKey, bool)>,
+        after: i64,
+    ) -> Result<DirectoryChanges, SessionPortError> {
+        if self.shared.connector.machine_kind() != MachineKind::Local {
+            return Err(SessionPortError::permission_denied("Local IPC required."));
+        }
+        self.with_client(|client| async move {
+            match client
+                .request(AgentSessionRequest::LocalDirectory { edits, after })
+                .await?
+            {
+                AgentSessionResponse::LocalDirectory { changes } => Ok(changes),
+                _ => Err(SessionPortError::unavailable(
+                    "Unexpected local directory response.",
+                )),
+            }
+        })
+    }
+
     pub fn chat_directory(&self) -> Result<(Vec<SessionSummary>, bool), SessionPortError> {
         self.with_client(|c| async move { c.chat_directory().await })
     }
@@ -647,11 +699,11 @@ impl HostClient {
         if let Some(existing) = self.shared.client.lock().unwrap().clone()
             && existing.is_open()
         {
-            return Ok(existing);
+            return Ok(self.shared.scoped_client(existing));
         }
         let opened = self.run_async(self.shared.connector.connect())?;
         *self.shared.client.lock().unwrap() = Some(opened.clone());
-        Ok(opened)
+        Ok(self.shared.scoped_client(opened))
     }
 
     fn map_and_reset_on_disconnect(&self, err: SessionPortError) -> SessionPortError {

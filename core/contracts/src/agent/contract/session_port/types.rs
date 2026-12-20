@@ -49,6 +49,9 @@ impl SessionVisibility {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SessionSummary {
+    /// Opaque Host grouping, never an execution root or a folder grant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
     /// Kept in recoverable history but absent from this Host's main directory.
     #[serde(default, skip_serializing_if = "is_false")]
     pub history_only: bool,

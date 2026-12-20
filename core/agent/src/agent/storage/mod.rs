@@ -4,6 +4,7 @@ pub mod agent_attachment_store;
 pub mod agent_conversation_catalog;
 pub mod agent_session_repository;
 pub mod chat_directory;
+pub mod chat_projects;
 pub mod chat_record_migrations;
 pub mod chat_record_store;
 pub mod remote_chat_records;

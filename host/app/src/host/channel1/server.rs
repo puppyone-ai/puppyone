@@ -4,6 +4,7 @@
 //! Enforces `Capability::Agent` on every request, isolates durable session/run
 //! state strictly per `folder_id`, deduplicates retries by `request_id`, and
 //! serves cursor-ordered (`after_seq`) events across reconnects.
+mod projects;
 use super::artifact_discovery::{
     PendingArtifactSnapshot, WorkspaceArtifactSnapshot, can_scan, diff_turn_artifacts,
 };
@@ -1201,7 +1202,8 @@ pub struct HostAgentSessionService {
     subscribers: SubscriberMap,
     next_sub_id: Arc<AtomicU64>,
     paired: bool,
-    remote_roots: Mutex<HashMap<String, PathBuf>>,
+    remote_roots: Mutex<HashMap<String, HashSet<PathBuf>>>,
+    directory: Option<projects::PersonalDirectory>,
 }
 
 impl HostAgentSessionService {
@@ -1229,6 +1231,7 @@ impl HostAgentSessionService {
             next_sub_id: Arc::new(AtomicU64::new(1)),
             paired: false,
             remote_roots: Mutex::default(),
+            directory: None,
         }
     }
 
@@ -1310,6 +1313,12 @@ impl HostAgentSessionService {
             .iter()
             .map(|op| (*op).to_owned())
             .collect();
+        if self.directory.is_some() {
+            caps.supported_ops.push("project_directory".into());
+            if self.machine_kind == MachineKind::Local {
+                caps.supported_ops.push("local_directory".into());
+            }
+        }
         caps
     }
 
@@ -1600,6 +1609,14 @@ impl HostAgentSessionService {
             folder_id
         };
         match request {
+            AgentSessionRequest::ProjectDirectory {
+                edits,
+                offset,
+                revision,
+            } => self.project_page(folder_root.as_deref(), edits, offset, revision),
+            AgentSessionRequest::LocalDirectory { edits, after } => {
+                self.local_directory(edits, after)
+            }
             AgentSessionRequest::Capabilities {
                 runtime_id: None,
                 refresh,
@@ -2938,6 +2955,27 @@ impl crate::workspace::hosts::agent_session::Channel1Handler for HostAgentSessio
         self.executor.catalog_changes()
     }
 
+    fn project_changes(
+        &self,
+        grant: Option<&std::path::Path>,
+    ) -> Option<tokio::sync::watch::Receiver<i64>> {
+        self.project_store(grant)
+            .ok()
+            .map(|dir| dir.store.project_changes())
+    }
+
+    fn uses_saved_workspaces(&self) -> bool {
+        self.machine_kind == MachineKind::RemoteHost && self.directory.is_some()
+    }
+
+    fn session_root(
+        &self,
+        grant: Option<PathBuf>,
+        session: &str,
+    ) -> Result<Option<PathBuf>, SessionPortError> {
+        self.resolve_saved_root(grant, session)
+    }
+
     fn revoke_remote(&self, folder: Option<&str>, late_run: Option<&str>) {
         if self.machine_kind != MachineKind::RemoteHost {
             return;
@@ -2951,12 +2989,12 @@ impl crate::workspace::hosts::agent_session::Channel1Handler for HostAgentSessio
                 let mut granted = self.remote_roots.lock().unwrap();
                 granted.retain(|id, root| {
                     if folder.is_none_or(|fid| fid == id) {
-                        roots.insert(root.clone());
+                        roots.extend(root.iter().cloned());
                         return false;
                     }
                     true
                 });
-                for other in granted.values() {
+                for other in granted.values().flatten() {
                     roots.remove(other);
                 }
             }
@@ -3008,7 +3046,9 @@ impl crate::workspace::hosts::agent_session::Channel1Handler for HostAgentSessio
             self.remote_roots
                 .lock()
                 .unwrap()
-                .insert(folder.to_owned(), path.clone());
+                .entry(folder.to_owned())
+                .or_default()
+                .insert(path.clone());
         }
         self.handle_with_root(folder, root, request)
     }

@@ -97,6 +97,8 @@ pub struct RemoteAgentSessionClient {
     negotiated: Arc<Mutex<Option<MachineCapabilities>>>,
     negotiated_protocol: NegotiatedProtocol,
     catalog_changes: watch::Receiver<()>,
+    project_changes: watch::Receiver<()>,
+    workspace_session: Option<String>,
     next_id: Arc<AtomicU64>,
     closed: Arc<AtomicBool>,
 }
@@ -108,7 +110,10 @@ impl RemoteAgentSessionClient {
     {
         let (read, write) = tokio::io::split(stream);
         let (catalog_tx, catalog_changes) = watch::channel(());
+        let (project_tx, project_changes) = watch::channel(());
         let client = Self {
+            project_changes,
+            workspace_session: None,
             catalog_changes,
             send: spawn_writer(write),
             pending: Arc::default(),
@@ -132,6 +137,9 @@ impl RemoteAgentSessionClient {
                 };
                 if let Some(push) = frame.push {
                     match push {
+                        WirePush::ProjectDirectoryChanged => {
+                            project_tx.send_replace(());
+                        }
                         WirePush::AgentCatalogChanged => {
                             catalog_tx.send_replace(());
                         }
@@ -198,6 +206,17 @@ impl RemoteAgentSessionClient {
             subscriptions.lock().unwrap().clear();
         });
         client
+    }
+
+    pub fn for_session(mut self, session: Option<String>) -> Self {
+        self.workspace_session = session;
+        self
+    }
+
+    pub fn project_changes(&self) -> watch::Receiver<()> {
+        let mut changes = self.project_changes.clone();
+        changes.mark_unchanged();
+        changes
     }
 
     pub fn is_open(&self) -> bool {
@@ -281,8 +300,12 @@ impl RemoteAgentSessionClient {
             &request,
             AgentSessionRequest::Submit { .. } | AgentSessionRequest::Control { .. }
         );
-        let wire = serde_json::to_string(&WireRequest { id, request })
-            .map_err(|err| SessionPortError::invalid_input(err.to_string()))?;
+        let wire = serde_json::to_string(&WireRequest {
+            id,
+            workspace_session: self.workspace_session.clone(),
+            request,
+        })
+        .map_err(|err| SessionPortError::invalid_input(err.to_string()))?;
         if wire.len() > MAX_AGENT_SESSION_LINE_BYTES {
             return Err(SessionPortError::payload_too_large(
                 "Channel 1 request exceeds wire frame limit.",
@@ -376,6 +399,46 @@ impl RemoteAgentSessionClient {
             _ => Err(SessionPortError::unavailable(
                 "Unexpected capabilities reply.",
             )),
+        }
+    }
+
+    pub async fn project_directory(
+        &self,
+        mut edits: Vec<crate::agent::contract::chat_directory::ProjectEdit>,
+    ) -> Result<crate::agent::contract::chat_directory::ProjectDirectory, SessionPortError> {
+        use crate::agent::contract::chat_directory::ProjectDirectory;
+        let mut all = ProjectDirectory::default();
+        loop {
+            let offset = all.sessions.len();
+            let reply = self
+                .request(AgentSessionRequest::ProjectDirectory {
+                    edits: std::mem::take(&mut edits),
+                    offset,
+                    revision: all.revision.clone(),
+                })
+                .await?;
+            let AgentSessionResponse::Projects { directory, next } = reply else {
+                return Err(SessionPortError::unavailable(
+                    "Unexpected project directory response.",
+                ));
+            };
+            if directory.revision.is_empty() || (offset != 0 && all.revision != directory.revision)
+            {
+                return Err(SessionPortError::conflict("Project directory changed."));
+            }
+            if offset == 0 {
+                all.projects = directory.projects;
+                all.revision = directory.revision;
+            }
+            all.sessions.extend(directory.sessions);
+            if next == 0 {
+                return Ok(all);
+            }
+            if next <= offset || next != all.sessions.len() {
+                return Err(SessionPortError::conflict(
+                    "Invalid project directory cursor.",
+                ));
+            }
         }
     }
 

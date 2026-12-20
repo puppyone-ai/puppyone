@@ -82,6 +82,163 @@ fn recorded(root: &Path, db: &Path) -> String {
 }
 
 #[test]
+fn personal_directory_shares_groups_without_changing_the_saved_execution_root() {
+    use crate::agent::contract::chat_directory::{ProjectEdit, ProjectKind};
+    use crate::agent::storage::chat_record_store::ChatRecordStore;
+    let (_tmp, home, db) = restartable_host_dirs();
+    let child = home.join("nested").join("project");
+    let outside = home.with_file_name("project-sibling");
+    std::fs::create_dir_all(&child).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    let sid = recorded(&child, &db);
+    let private = recorded(&outside, &db);
+    #[cfg(unix)]
+    let redirected = {
+        let root = home.join("changed");
+        std::fs::create_dir(&root).unwrap();
+        let id = recorded(&root, &db);
+        std::fs::rename(&root, home.join("original")).unwrap();
+        std::os::unix::fs::symlink(&outside, &root).unwrap();
+        id
+    };
+    let calls = Sandboxes::default();
+    let host = start_observed_host(db.clone(), false, calls.clone());
+    let store = ChatRecordStore::open(db.clone());
+    let (local, remote) = channel_services(
+        host.clone(),
+        None,
+        RemoteTurns::PersonalOwner,
+        CatalogRevision::default(),
+    );
+    let ([owner, peer], service) = clients(
+        &home,
+        local.with_fixture_directory(store.clone(), home.clone()),
+        remote.with_fixture_directory(store, home.clone()),
+    );
+    let (index, watch) = owner.projects(vec![]).unwrap();
+    let (first, _) = peer.projects(vec![]).unwrap();
+    assert_eq!(first.sessions.len(), 1);
+    assert_eq!(first.sessions[0].id, sid);
+    assert_eq!(first.projects[0].kind, ProjectKind::Workspace);
+    assert_eq!(
+        first.sessions[0].project_id,
+        index
+            .sessions
+            .iter()
+            .find(|s| s.id == sid)
+            .unwrap()
+            .project_id
+    );
+    let wire = serde_json::to_string(&first).unwrap();
+    assert!(!wire.contains(&private) && !wire.contains("nested"));
+    assert!(
+        peer.projects(vec![ProjectEdit::Assign {
+            session: private.clone(),
+            project: None
+        }])
+        .is_err()
+    );
+    assert!(service.session_root(Some(home.clone()), &private).is_err());
+    #[cfg(unix)]
+    assert!(
+        service
+            .session_root(Some(home.clone()), &redirected)
+            .is_err()
+    );
+    use crate::workspace::hosts::agent_session::protocol::AgentSessionRequest;
+    assert!(
+        service
+            .handle_with_root(
+                FOLDER,
+                Some(child.clone()),
+                AgentSessionRequest::ProjectDirectory {
+                    edits: vec![],
+                    offset: 0,
+                    revision: String::new()
+                },
+            )
+            .is_err()
+    );
+    assert!(
+        service
+            .handle_with_root(
+                FOLDER,
+                Some(home.clone()),
+                AgentSessionRequest::LocalDirectory {
+                    edits: vec![],
+                    after: 0
+                },
+            )
+            .is_err()
+    );
+    // A history browser is not yet bound to any tab. The typed session ID
+    // still has to select the recorded child workspace, never the home root.
+    assert_eq!(peer.get_runs(&sid).unwrap().len(), 1);
+    assert!(peer.get_runs(&private).is_err());
+    let id = uuid::Uuid::new_v4().to_string();
+    peer.projects(vec![
+        ProjectEdit::Create {
+            id: id.clone(),
+            name: "Alpha".into(),
+        },
+        ProjectEdit::Assign {
+            session: sid.clone(),
+            project: Some(id.clone()),
+        },
+    ])
+    .unwrap();
+    wait_until("owner receives the directory push", || {
+        watch.has_changed().unwrap()
+    });
+    assert_eq!(
+        owner
+            .projects(vec![])
+            .unwrap()
+            .0
+            .sessions
+            .iter()
+            .find(|s| s.id == sid)
+            .unwrap()
+            .project_id
+            .as_ref(),
+        Some(&id)
+    );
+    owner
+        .projects(vec![ProjectEdit::Rename {
+            id: id.clone(),
+            name: "Beta".into(),
+        }])
+        .unwrap();
+    assert!(
+        peer.projects(vec![])
+            .unwrap()
+            .0
+            .projects
+            .iter()
+            .any(|g| g.name == "Beta")
+    );
+    assert!(calls.lock().unwrap().is_empty());
+    let local = local_port(&host, &child);
+    peer.open_saved_session(&sid, Some("codex")).unwrap();
+    assert_eq!(peer.get_runs(&sid).unwrap().len(), 1);
+    let reply = send_turn(&peer, "continue", Some(sid.clone()), "Second");
+    assert_eq!(reply.state, DurableRunState::Succeeded, "{reply:?}");
+    assert_eq!(local.get_runs(&sid).unwrap().len(), 2);
+    let (restored, _) = owner.projects(vec![ProjectEdit::Remove { id }]).unwrap();
+    assert_eq!(
+        restored
+            .sessions
+            .iter()
+            .find(|s| s.id == sid)
+            .unwrap()
+            .project_id,
+        first.sessions[0].project_id
+    );
+    assert_eq!(calls.lock().unwrap().len(), 1);
+    runtime().block_on(host.shutdown());
+}
+
+#[test]
 fn either_owner_can_read_first_then_each_can_continue_the_same_record_after_restart() {
     for (read, write) in [(0, 1), (1, 0), (0, 0), (1, 1)] {
         let (_tmp, root, db) = restartable_host_dirs();
