@@ -228,6 +228,7 @@ impl AgentSidebar {
                     .gap(px(visuals::spacing().tight))
                     .items_center()
                     .children(cloud_tiles)
+                    .children(self.catalog_retry_tile(tile.edge, t, cx))
                     .child(add_tile),
             )
             .into_any_element()
@@ -262,6 +263,39 @@ impl AgentSidebar {
                     .color(t.ink_tertiary())
                     .group_hover_color(group, t.text),
             )
+    }
+
+    fn catalog_retry_tile(
+        &self,
+        edge: f32,
+        t: &Theme,
+        cx: &Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        if !self.catalog.read(cx).refresh_failed
+            || !crate::features::flags::cloud_enabled(&self.preferences, cx)
+            || !crate::features::cloud::account::has_account(cx)
+        {
+            return None;
+        }
+        let label = format!(
+            "{} · {}",
+            tr("cloud.catalog.loadFailed"),
+            tr("common.action.retry")
+        );
+        let id = "agent-sidebar-cloud-retry";
+        Some(
+            self.tile_frame(id.into(), id.into(), edge, false, t)
+                .aria_label(label.clone())
+                .tooltip(tooltip(label))
+                .on_click(
+                    cx.listener(|_, _, _, cx| cx.emit(AgentSidebarEvent::RefreshCloudCatalog)),
+                )
+                .child(
+                    Icon::product(ProductIcon::CloudOff)
+                        .with_size(px(visuals::sidebar().rail_icon))
+                        .color(t.ink_secondary()),
+                ),
+        )
     }
 
     fn overview_tile(&self, edge: f32, t: &Theme, cx: &Context<Self>) -> Option<Stateful<Div>> {
@@ -622,7 +656,10 @@ impl AgentSidebar {
             .into_any_element()
         };
 
-        let tiles: Vec<AnyElement> = machines.iter().map(build_grid_tile).collect();
+        let mut tiles: Vec<AnyElement> = machines.iter().map(build_grid_tile).collect();
+        if let Some(retry) = self.catalog_retry_tile(tile.edge, t, cx) {
+            tiles.push(retry.into_any_element());
+        }
         if let Some(dock) = &self.dock {
             let strip = h_flex()
                 .id("agent-sidebar-arc-strip")
