@@ -561,6 +561,36 @@ fn resumes_immediately_from_the_retired_in_memory_snapshot_after_provider_exit()
 }
 
 #[test]
+fn a_new_chat_on_the_same_channel_does_not_discard_another_views_idle_session() {
+    use crate::agent::runtime::sender::Sender;
+    run(async {
+        let h = create_service_harness(HarnessOptions::default());
+        let a = Sender::channel(11, Rc::new(|_| {}), Some(12));
+        let b = Sender::channel(12, Rc::new(|_| {}), Some(11));
+        let root = "/workspace";
+        let create = json!({"runtimeId":"codex"});
+        let first = h.service.create_session(&a, &create, root).await.unwrap();
+        let open = json!({"sessionId": first["session"]["id"], "runtimeId":"codex"});
+        h.adapter(0)
+            .exit(json!({"expected":false,"diagnostics":"idle transport closed"}));
+        settle().await;
+        let previous = h.service.open_session(&b, &open, root).await.unwrap();
+        let sibling = h.service.create_session(&a, &create, root).await.unwrap();
+        assert_ne!(sibling["session"]["id"], first["session"]["id"]);
+        let next = h.service.open_session(&b, &open, root).await.unwrap();
+        assert_eq!(
+            next["snapshot"]["session"]["instanceId"],
+            first["session"]["instanceId"]
+        );
+        assert_eq!(
+            previous["snapshot"]["session"]["instanceId"],
+            first["session"]["instanceId"]
+        );
+        assert_eq!(h.adapters.borrow().len(), 2);
+    });
+}
+
+#[test]
 fn concurrent_owner_resumes_wait_for_native_readiness_and_recheck_the_original_identity() {
     use crate::agent::runtime::sender::Sender;
     run(async {

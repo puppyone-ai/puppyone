@@ -78,12 +78,17 @@ impl AgentSessionLifecycle {
         let lease_owner = normalize_optional_id(request.get("itemId"))
             .or_else(|| normalize_optional_id(request.get("controllerId")));
         let store = self.runtime.store();
-        store.discard_retired(
-            owner_id,
-            workspace_root,
-            (!selected_runtime_id.is_empty()).then_some(selected_runtime_id),
-            lease_owner.as_deref(),
-        );
+        // A paired channel serves many independent chats and has no implicit
+        // tab lease. Creating a sibling must not evict an idle actor while
+        // another viewer is reading it or resolving its native runtime.
+        if !sender.is_owner_channel() || lease_owner.is_some() {
+            store.discard_retired(
+                owner_id,
+                workspace_root,
+                (!selected_runtime_id.is_empty()).then_some(selected_runtime_id),
+                lease_owner.as_deref(),
+            );
+        }
         let session = create_agent_session_record(SessionRecordInput {
             id: uuid::Uuid::new_v4().to_string(),
             owner_id,

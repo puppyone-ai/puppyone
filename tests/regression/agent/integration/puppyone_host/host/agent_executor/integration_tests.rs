@@ -1683,7 +1683,12 @@ fn send_turn(
         .expect("the turn is accepted");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while !run.state.is_terminal() {
-        assert!(std::time::Instant::now() < deadline, "no terminal event: {run:?}");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no terminal event: state={:?}, cursor={}",
+            run.state,
+            run.sequence
+        );
         for event in port.poll_events(&run.id, run.sequence).expect("events") {
             apply_run_event(&mut run, &event);
         }
