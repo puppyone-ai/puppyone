@@ -757,6 +757,7 @@ impl HostClient {
             local_caps.reports_session_state = true;
             local_caps.supports_model_connections = true;
             local_caps.attachments.staging = true;
+            local_caps.supports_queue = caps.supports_queue;
             local_caps.protocol_version = caps.protocol_version;
             local_caps.supported_ops = caps.supported_ops.clone();
             local_caps.runtime_readiness = caps.runtime_readiness.clone();
@@ -1017,6 +1018,7 @@ pub fn inspection_from_capabilities(
         resume: true,
         fork: true,
         steer: caps.supports_steer,
+        queue: caps.supports_queue,
         attachments: true,
         context_references: true,
         model_selection: !inspection.models.is_empty(),

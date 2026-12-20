@@ -1304,6 +1304,7 @@ impl HostAgentSessionService {
                 caps
             }
         };
+        caps.supports_queue = self.paired;
         caps.protocol_version = AGENT_SESSION_PROTOCOL_VERSION;
         caps.supported_ops = AGENT_SESSION_V2_OPS
             .iter()

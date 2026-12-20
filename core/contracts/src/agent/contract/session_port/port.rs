@@ -418,6 +418,7 @@ fn run_phase(run: Option<&DurableRun>) -> &'static str {
         {
             "waiting"
         }
+        Some(run) if run.state == DurableRunState::Queued => "waiting",
         Some(run) if run.state.is_active() => "running",
         _ => "ready",
     }
@@ -429,6 +430,9 @@ fn presentation_state(run: Option<&DurableRun>) -> &'static str {
     };
     if run.state == DurableRunState::OutcomeUnknown {
         return "outcome-unknown";
+    }
+    if run.state == DurableRunState::Queued {
+        return "idle";
     }
     if run.state.is_active() {
         return "running";
@@ -469,7 +473,8 @@ fn map_tool_status(tool: &DurableToolCall, run: DurableRunState) -> &'static str
 /// [`AgentProjection`] consumed by `TranscriptView` and `ChatSessionShell`.
 pub fn project_durable_runs(runs: &[DurableRun], current_user_id: Option<&str>) -> AgentProjection {
     let current = current_run(runs);
-    let active = current.is_some_and(|run| run.state.is_active());
+    let active =
+        current.is_some_and(|run| run.state.is_active() && run.state != DurableRunState::Queued);
     let is_shared_session = runs.iter().any(|r| {
         r.visibility == SessionVisibility::Project
             || r.sender_id

@@ -167,21 +167,34 @@ fn concurrent_cold_opens_and_replays_share_one_admission_without_changing_provid
 fn other_views_discover_new_runs_show_failures_and_catch_up_after_detach() {
     let (_tmp, root, db) = restartable_host_dirs();
     let host = start_recording_host(db, false);
-    let ([local, peer], _) = pair(&host, &root);
+    let ([local, peer], remote) = pair(&host, &root);
+    // A second SSH client, not a clone sharing the first one's display or socket.
+    let phone = HostClient::remote_ssh(
+        Hosts::new(fake_with_handler(root.clone(), Some(remote))),
+        FOLDER.into(),
+        "phone".into(),
+    );
     local.select_provider("codex");
     let sid = send_turn(&local, "a", None, "A").session_id;
+    let off = phone.subscribe_wake(Arc::new(|| {})).unwrap();
+    phone.open_saved_session(&sid, Some("codex")).unwrap();
     let detach = local.subscribe_wake(Arc::new(|| {})).unwrap();
     let leave = peer.subscribe_wake(Arc::new(|| {})).unwrap();
     peer.open_saved_session(&sid, Some("codex")).unwrap();
     send_turn(&peer, "b", Some(sid.clone()), "B");
-    wait_until("local observes B", || {
-        answers(&local, &sid) == ["Answer to A", "Answer to B"]
+    wait_until("local and second SSH connection observe B", || {
+        [&local, &phone]
+            .iter()
+            .all(|tab| answers(tab, &sid) == ["Answer to A", "Answer to B"])
     });
     send_turn(&local, "c", Some(sid.clone()), "C");
     wait_until("peer observes C", || answers(&peer, &sid).len() == 3);
     leave();
     peer.close_session();
-    send_turn(&local, "d", Some(sid.clone()), "D");
+    send_turn(&phone, "d", Some(sid.clone()), "D");
+    wait_until("leaving one SSH view does not detach the other", || {
+        answers(&local, &sid).len() == 4 && answers(&phone, &sid).len() == 4
+    });
     let rejoin = peer.subscribe_wake(Arc::new(|| {})).unwrap();
     wait_until("peer reconciles missed turn", || {
         answers(&peer, &sid)
@@ -195,9 +208,12 @@ fn other_views_discover_new_runs_show_failures_and_catch_up_after_detach() {
         "fail with: service unavailable",
     );
     assert_eq!(failed.state, DurableRunState::Failed);
-    wait_until("peer error is visible on local", || {
-        local.status(Some(&sid)).exceptional_message.as_deref() == Some("service unavailable")
+    wait_until("failure reaches both other views", || {
+        [&local, &phone].iter().all(|tab| {
+            tab.status(Some(&sid)).exceptional_message.as_deref() == Some("service unavailable")
+        })
     });
+    off();
     detach();
     rejoin();
     runtime().block_on(host.shutdown());
@@ -212,6 +228,8 @@ fn ordinary_submits_queue_instead_of_steering_and_controls_do_not_wait_behind_th
     local.select_provider("codex");
     let sid = send_turn(&local, "a", None, "A").session_id;
     peer.open_saved_session(&sid, Some("codex")).unwrap();
+    assert!(local.discover(false).unwrap().supports_queue);
+    assert!(peer.discover(false).unwrap().supports_queue);
     let detach = local.subscribe_wake(Arc::new(|| {})).unwrap();
     let leave = peer.subscribe_wake(Arc::new(|| {})).unwrap();
     let active = local.submit(prompt(&sid, "long", "endless")).unwrap();

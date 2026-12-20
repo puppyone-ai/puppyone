@@ -91,7 +91,9 @@ impl ComposerView {
         a: &AgentTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let running = view.running;
+        // Keep Stop for an empty draft. An accepted follow-up always asks
+        // for a new turn; never silently steer or interrupt the current one.
+        let running = view.running && !view.submittable;
         let action_label = if running {
             tf(
                 if view.stopping {
