@@ -4,6 +4,7 @@
 //! computer's header and chat list on the right.
 use super::model::MachineDescriptor;
 use super::*;
+use crate::app::chrome::window_frame::title_bar;
 use crate::theme::visuals;
 use crate::ui::motion::{Loop, LoopExt};
 use po_ui_templates::sidebar::{Button as HeaderButton, Header};
@@ -50,6 +51,35 @@ impl TileLed {
     }
 }
 
+/// Width breakpoints for the standard first row. The sidebar can keep its
+/// cached list while the right edge moves between these breakpoints.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct TitlebarSlots {
+    regular: usize,
+    compact: usize,
+}
+
+impl TitlebarSlots {
+    const GAP: f32 = 4.;
+    const TIGHT_GAP: f32 = 2.;
+
+    fn leading() -> f32 {
+        title_bar::leading_inset(0.) + metric::TITLEBAR_CONTENT_START
+    }
+
+    fn edge() -> f32 {
+        theme::control_compact().min(28.)
+    }
+
+    pub(super) fn new(width: f32) -> Self {
+        let room = width.floor() - Self::leading() - metric::TITLEBAR_CONTENT_END;
+        let capacity = |gap: f32| ((room + gap) / (Self::edge() + gap)).floor() as usize;
+        Self {
+            regular: capacity(Self::GAP),
+            compact: capacity(Self::TIGHT_GAP),
+        }
+    }
+}
 impl AgentSidebar {
     /// Selects a computer in `ComputerRail` / `ComputerGrid` mode and atomically
     /// switches both the center Chat (`Sessions::open_machine`) and the right
@@ -523,6 +553,61 @@ impl AgentSidebar {
         )
     }
 
+    pub(super) fn computer_overflow_menu(
+        &self,
+        mut menu: Menu,
+        hidden: &[Machine],
+        retry: bool,
+        at: Point<Pixels>,
+        cx: &Context<Self>,
+    ) -> Menu {
+        let mark = self.card_skin.resolve_computer_tile().mark;
+        for m in &self.layout.rail_machines {
+            if !hidden.contains(&m.machine) {
+                continue;
+            }
+            let this = cx.weak_entity();
+            let machine = m.machine.clone();
+            let creating = m.creating;
+            let mut item = MenuItem::new(m.display_name.clone())
+                .selector(format!("agent-sidebar-overflow-{}", m.key))
+                .icon_element(ComputerMark::from_identity(&m.identity).size(mark))
+                .on_click(move |window, cx| {
+                    let _ = this.update(cx, |s, cx| {
+                        s.menu = None;
+                        if creating {
+                            cx.emit(AgentSidebarEvent::ShowCreatingMachineStatus);
+                        } else {
+                            s.select_rail_machine(machine.clone(), at, window, cx);
+                        }
+                        cx.notify();
+                    });
+                });
+            if creating {
+                item = item.detail_below(tr("ade.newMachine.creatingBadge"));
+            } else if let Some(dot) =
+                Self::attention_dot(m, format!("overflow-{}", m.key), &cx.palette())
+            {
+                item = item.trailing(dot);
+            }
+            menu = menu.item(item);
+        }
+        if retry {
+            let this = cx.weak_entity();
+            menu = menu.item(
+                MenuItem::new(tr("common.action.retry"))
+                    .icon("refresh-cw")
+                    .on_click(move |_, cx| {
+                        let _ = this.update(cx, |s, cx| {
+                            s.menu = None;
+                            cx.emit(AgentSidebarEvent::RefreshCloudCatalog);
+                            cx.notify();
+                        });
+                    }),
+            );
+        }
+        menu
+    }
     pub(super) fn render_computer_grid(
         &self,
         t: &Theme,
@@ -533,7 +618,10 @@ impl AgentSidebar {
         let active_machine = self.sessions.read(cx).active_machine();
 
         let badges = self.card_skin.visuals.components.computer_tile.badges;
-        let tile = self.card_skin.resolve_computer_tile();
+        let mut tile = self.card_skin.resolve_computer_tile();
+        if self.titlebar.get().is_some() {
+            tile.edge = TitlebarSlots::edge();
+        }
         let add_tile = self.add_computer_tile("agent-sidebar-grid-add", tile.edge, t, cx);
 
         let build_grid_tile = |m: &MachineDescriptor| -> AnyElement {
@@ -656,8 +744,111 @@ impl AgentSidebar {
             .into_any_element()
         };
 
+        let retry = self.catalog_retry_tile(tile.edge, t, cx);
+        let overview = self.overview_tile(tile.edge, t, cx);
+        if let Some(slots) = self.titlebar.get() {
+            let fixed = 1 + usize::from(overview.is_some()); // Add and optional Home
+            let total = fixed + machines.len() + usize::from(retry.is_some());
+            let overflow = total > slots.compact;
+            let mut buttons = Vec::new();
+            // A closing pane can be narrower than its minimum. Never draw
+            // part of a control while it crosses that range.
+            if slots.compact >= total.min(fixed + 2) {
+                buttons.extend(overview.map(|d| d.into_any_element()));
+                let room = slots.compact.saturating_sub(fixed + usize::from(overflow));
+                let active = machines.iter().position(|m| m.machine == active_machine);
+                let keep_active = active.is_some_and(|i| i >= room);
+                let leading = room.saturating_sub(usize::from(keep_active));
+                let mut hidden = Vec::new();
+                let mut attention = false;
+                for (i, m) in machines.iter().enumerate() {
+                    if i < leading || Some(i) == active {
+                        buttons.push(build_grid_tile(m));
+                    } else {
+                        hidden.push(m.machine.clone());
+                        attention |= m.needs_attention();
+                    }
+                }
+                if overflow {
+                    let id = "agent-sidebar-grid-more";
+                    let target = MenuTarget::MoreComputers {
+                        hidden,
+                        retry: retry.is_some(),
+                    };
+                    let label = tr("puppytwo.sidebar.more");
+                    let more = self
+                        .tile_frame(id.into(), id.into(), tile.edge, false, t)
+                        .aria_label(label)
+                        .tooltip(tooltip(label))
+                        .on_click(cx.listener(move |s, e: &ClickEvent, _, cx| {
+                            s.open_menu(target.clone(), e.position(), cx);
+                        }))
+                        .child(
+                            Icon::new("ellipsis")
+                                .with_size(px(visuals::sidebar().rail_icon))
+                                .color(t.ink_secondary()),
+                        )
+                        .when(attention, |d| {
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .top(px(2.))
+                                    .right(px(2.))
+                                    .size(px(visuals::sidebar().attention_dot))
+                                    .rounded_full()
+                                    .bg(theme::sidebar_unread()),
+                            )
+                        });
+                    buttons.push(more.into_any_element());
+                } else {
+                    buttons.extend(retry.map(|d| d.into_any_element()));
+                }
+                buttons.push(add_tile.into_any_element());
+            }
+            let gap = if buttons.len() <= slots.regular {
+                TitlebarSlots::GAP
+            } else {
+                TitlebarSlots::TIGHT_GAP
+            };
+            let inset = px(self.card_skin.visuals.components.sidebar.divider);
+            return h_flex()
+                .id("agent-sidebar-computer-grid")
+                .debug_selector(|| "agent-sidebar-computer-grid".into())
+                .relative()
+                .w_full()
+                .h(px(theme::HEADER))
+                .flex_shrink_0()
+                .items_center()
+                .child(
+                    title_bar::drag_area("header-drag-sidebar-leading")
+                        .w(px(TitlebarSlots::leading()))
+                        .flex_shrink_0(),
+                )
+                .child(
+                    h_flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .gap(px(gap))
+                        .children(buttons),
+                )
+                .child(
+                    title_bar::drag_area("header-drag-sidebar")
+                        .flex_1()
+                        .min_w_0(),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .left(inset)
+                        .right(inset)
+                        .h(px(visuals::spacing().stroke))
+                        .bg(t.sidebar_divider),
+                )
+                .into_any_element();
+        }
         let mut tiles: Vec<AnyElement> = machines.iter().map(build_grid_tile).collect();
-        if let Some(retry) = self.catalog_retry_tile(tile.edge, t, cx) {
+        if let Some(retry) = retry {
             tiles.push(retry.into_any_element());
         }
         if let Some(dock) = &self.dock {
@@ -679,7 +870,7 @@ impl AgentSidebar {
                 .focusable()
                 .tab_stop(true)
                 .on_key_down(cx.listener(Self::on_dock_key))
-                .children(self.overview_tile(tile.edge, t, cx))
+                .children(overview)
                 .child(strip)
                 .child(add_tile)
                 .into_any_element();
@@ -710,7 +901,7 @@ impl AgentSidebar {
                             .min_w_0()
                             .flex_wrap()
                             .gap(gap)
-                            .children(self.overview_tile(tile.edge, t, cx))
+                            .children(overview)
                             .children(tiles)
                             .child(add_tile),
                     ),

@@ -1234,6 +1234,11 @@ fn right_sidebar_toggle_button_expands_and_collapses_from_same_top_right_spot(
     cx: &mut TestAppContext,
 ) {
     let (view, cx) = setup_agent_view(cx);
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(|p| p.experimental.left_sidebar_layout = Default::default(), cx)
+        })
+    });
     cx.update(|_, cx| cx.set_reduce_motion(true));
     cx.simulate_resize(size(px(1280.), px(800.)));
     let dir = tempfile::tempdir().unwrap();
@@ -1360,6 +1365,13 @@ fn right_sidebar_toggle_button_expands_and_collapses_from_same_top_right_spot(
         );
     }
 
+    // The two sidebars share one window row, both with and without the drawer.
+    let local = cx.debug_bounds("agent-sidebar-grid-machine-local").unwrap();
+    let add = cx.debug_bounds("agent-sidebar-grid-add").unwrap();
+    for control in [closed_toggle, computer_chip, files_tab_bounds, add] {
+        assert!((local.center().y - control.center().y).abs() <= px(0.5));
+    }
+
     // Hovering over the computer name/chip morphs its logo into the collapse button.
     cx.simulate_mouse_move(computer_chip.center(), None, Modifiers::none());
     draw(cx);
@@ -1408,6 +1420,9 @@ fn right_sidebar_toggle_button_expands_and_collapses_from_same_top_right_spot(
         .debug_bounds("toggle-right-sidebar")
         .expect("normal Header mode renders top-right computer logo trigger while collapsed");
     assert!(header_toggle.bottom() <= header);
+    let grid_tile = cx.debug_bounds("agent-sidebar-grid-machine-local").unwrap();
+    assert!(grid_tile.top() >= header);
+    assert_eq!(grid_tile.size, size(px(32.), px(32.)));
     assert!((header_toggle.right() - expected_right).abs() <= px(1.0));
 
     cx.simulate_click(header_toggle.center(), Modifiers::none());
@@ -5990,16 +6005,16 @@ fn left_sidebar_layout_routes_between_grid_tree_rail_sections_and_two_line_via_e
     let grid_card_mark = cx
         .debug_bounds(leak(format!("agent-sidebar-card-mark-{}", cards[3])))
         .expect("First chat row Provider logo renders directly under header");
-    assert!(
-        (f32::from(grid_local.size.width) - f32::from(grid_local.size.height)).abs() <= 0.5
-            && (f32::from(grid_local.size.width) - 32.).abs() <= 0.5,
-        "ComputerGrid tile must be a 32×32 icon-only square: tile={grid_local:?}"
-    );
+    let edge = px(crate::theme::control_compact());
+    assert_eq!(grid_local.size, size(edge, edge));
     assert_eq!(grid_header.size.height, px(32.));
-    assert!(
-        (grid_local.center().x - grid_card_mark.center().x).abs() < px(0.5),
-        "The local computer leads the row on the same axis as chat icons"
-    );
+    let inset = px(crate::app::chrome::window_frame::title_bar::leading_inset(0.)
+        + crate::theme::metric::TITLEBAR_CONTENT_START);
+    let add = cx.debug_bounds("agent-sidebar-grid-add").unwrap();
+    assert_eq!(grid_local.left(), grid_bounds.left() + inset);
+    assert!(grid_local.right() <= add.left() && add.right() <= grid_bounds.right());
+    assert_eq!(grid_local.center().y, px(crate::theme::HEADER / 2.));
+    assert_eq!(grid_bounds.bottom(), px(crate::theme::HEADER));
     assert!(
         grid_local.top() - grid_bounds.top() <= px(8.),
         "ComputerGrid starts directly with square tiles (no Computers header row): grid={grid_bounds:?}, tile={grid_local:?}"
@@ -6032,7 +6047,7 @@ fn left_sidebar_layout_routes_between_grid_tree_rail_sections_and_two_line_via_e
     let add = cx.debug_bounds("agent-sidebar-grid-add").unwrap();
     let header = cx.debug_bounds("agent-sidebar-rail-header-local").unwrap();
     assert!(cx.debug_bounds("agent-sidebar-computer-grid").is_none());
-    assert!(header.top() < grid_header.top());
+    assert_eq!(header.top(), grid_header.top());
     assert_eq!(header.size, grid_header.size);
     assert!(footer.bottom() <= dock.top());
     assert!(local.top() >= dock.top() && local.bottom() <= dock.bottom());
@@ -6308,7 +6323,7 @@ fn selected_computer_keeps_home_chats_and_flat_path_and_saved_groups(cx: &mut Te
         s.panes.read(cx).explorer().width
     });
     let default_grid = |cx: &mut VisualTestContext| {
-        assert_eq!(tile(cx), px(32.));
+        assert_eq!(tile(cx), px(crate::theme::control_compact()));
         assert_eq!(width(cx), 290.);
         assert_eq!(crate::theme::ty().left.content, 13.);
         assert_eq!(
@@ -6553,6 +6568,92 @@ fn arc_dock_swipes_the_visible_machines_and_preserves_the_draft(cx: &mut TestApp
 }
 
 #[gpui::test]
+fn computer_picker_resizes_before_mouse_up_and_reveals_the_selected_machine(
+    cx: &mut TestAppContext,
+) {
+    use crate::app::panes::Side;
+    use crate::features::cloud::{CatalogState, account};
+
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_resize(size(px(1400.), px(800.)));
+    let fallback = cloud_project_responder();
+    let (broker, browser, _live) =
+        crate::cloud::auth::responding_live_account_fixture(std::sync::Arc::new(move |request| {
+            if request.path == "/projects/" {
+                return Ok(serde_json::json!({"code": 0, "data": [
+                    {"id": "project-b", "name": "B"}, {"id": "project-c", "name": "C"},
+                    {"id": "project-d", "name": "D"}, {"id": "project-e", "name": "E"},
+                    {"id": "project-f", "name": "F"}, {"id": "project-a", "name": "Z"}
+                ]}));
+            }
+            fallback(request)
+        }));
+    let panes = view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| {
+                    p.experimental.cloud_workspace = true;
+                    p.experimental.left_sidebar_layout = Default::default();
+                },
+                cx,
+            )
+        });
+        s.panes.clone()
+    });
+    cx.update(|_, cx| account::install_fixture(broker, browser, cx));
+    settle_cloud(
+        &view,
+        cx,
+        "six cloud computers",
+        &|s, cx| matches!(&s.cloud.read(cx).catalog.read(cx).state, CatalogState::Ready(v) if v.len() == 6),
+    );
+    let resize = |width: f32, cx: &mut VisualTestContext| {
+        panes.update(cx, |p, cx| {
+            p.begin_drag(Side::Start, point(px(p.explorer().width), px(100.)), cx);
+            p.move_drag(point(px(width), px(100.)), cx);
+        });
+        draw(cx);
+    };
+    let release = |cx: &mut VisualTestContext| {
+        panes.update(cx, |p, cx| {
+            p.end_drag(true, cx);
+        });
+        draw(cx);
+    };
+    let more = "agent-sidebar-grid-more";
+    let last = "agent-sidebar-grid-machine-project-a";
+    resize(380., cx);
+    release(cx);
+    let local = cx.debug_bounds("agent-sidebar-grid-machine-local").unwrap();
+    assert!(cx.debug_bounds(last).is_some() && cx.debug_bounds(more).is_none());
+    resize(220., cx);
+    assert!(cx.debug_bounds(last).is_none());
+    assert_eq!(
+        cx.debug_bounds("agent-sidebar-grid-machine-local").unwrap(),
+        local
+    );
+    let button = cx.debug_bounds(more).expect("overflow before mouse up");
+    let add = cx.debug_bounds("agent-sidebar-grid-add").unwrap();
+    assert!(button.right() <= add.left() && add.right() <= px(220.));
+    release(cx);
+    cx.simulate_click(button.center(), Modifiers::none());
+    draw(cx);
+    let choice = cx.debug_bounds("agent-sidebar-overflow-project-a").unwrap();
+    cx.simulate_click(choice.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds(last).unwrap().right() <= button.left());
+    assert!(
+        cx.debug_bounds("agent-sidebar-overflow-project-a")
+            .is_none()
+    );
+    resize(380., cx);
+    assert!(cx.debug_bounds(last).is_some() && cx.debug_bounds(more).is_none());
+    release(cx);
+}
+
+#[gpui::test]
 fn computer_grid_tile_click_switches_chat_and_right_computer_atomically(
     cx: &mut TestAppContext,
 ) {
@@ -6758,11 +6859,8 @@ fn creating_cloud_machine_shows_loading_and_blocks_entry_in_grid_rail_and_sideba
     let placeholder_tile = cx
         .debug_bounds("agent-sidebar-grid-machine-__creating__")
         .expect("placeholder creating square renders in ComputerGrid");
-    assert!(
-        (placeholder_tile.size.width - px(32.)).abs() < px(0.5)
-            && (placeholder_tile.size.height - px(32.)).abs() < px(0.5),
-        "ComputerGrid creating tile MUST stay a 32×32 square (never a rectangle): {placeholder_tile:?}"
-    );
+    let edge = px(crate::theme::control_compact());
+    assert_eq!(placeholder_tile.size, size(edge, edge));
     cx.simulate_click(placeholder_tile.center(), Modifiers::none());
     cx.run_until_parked();
     draw(cx);
@@ -6813,11 +6911,7 @@ fn creating_cloud_machine_shows_loading_and_blocks_entry_in_grid_rail_and_sideba
     let grid_creating_tile = cx
         .debug_bounds("agent-sidebar-grid-machine-project-a")
         .expect("bound creating square in ComputerGrid");
-    assert!(
-        (grid_creating_tile.size.width - px(32.)).abs() < px(0.5)
-            && (grid_creating_tile.size.height - px(32.)).abs() < px(0.5),
-        "bound ComputerGrid creating tile MUST stay a 32×32 square: {grid_creating_tile:?}"
-    );
+    assert_eq!(grid_creating_tile.size, placeholder_tile.size);
     cx.simulate_click(grid_creating_tile.center(), Modifiers::none());
     cx.run_until_parked();
     draw(cx);

@@ -192,6 +192,7 @@ const STATUS_MARK: f32 = 16.;
 #[derive(Clone, Debug, PartialEq)]
 enum MenuTarget {
     AddComputer,
+    MoreComputers { hidden: Vec<Machine>, retry: bool },
     Card(String),
     Space(String),
     LocalMachine,
@@ -212,6 +213,7 @@ enum Naming {
 
 pub(super) struct AgentSidebar {
     dock: Option<arc_dock::Dock>,
+    titlebar: std::cell::Cell<Option<rail::TitlebarSlots>>,
     overview: bool,
     overview_chat_open: bool,
     sessions: Entity<Sessions>,
@@ -316,6 +318,7 @@ impl AgentSidebar {
         let view = templates.read(cx).resolve(&preferences.read(cx).state);
         let sidebar = Self {
             dock: None,
+            titlebar: Default::default(),
             overview: false,
             overview_chat_open: false,
             sessions,
@@ -1256,6 +1259,9 @@ impl AgentSidebar {
             .variant(MenuVariant::SidebarAction)
             .w(px(204.));
         match &open.target {
+            MenuTarget::MoreComputers { hidden, retry } => {
+                menu = self.computer_overflow_menu(menu, hidden, *retry, open.at, cx);
+            }
             MenuTarget::AddComputer => {
                 let cloud = this.clone();
                 let settings = this.clone();
@@ -2063,27 +2069,41 @@ fn add_to_chat_item(project: String, weak: WeakEntity<AgentSidebar>, cx: &App) -
 #[derive(IntoElement)]
 pub(in crate::app) struct AgentSidebarColumn {
     header: Option<AnyElement>,
+    visible_width: f32,
     sidebar: Entity<AgentSidebar>,
 }
 impl AgentSidebarColumn {
     pub fn new(sidebar: Entity<AgentSidebar>) -> Self {
         Self {
             header: None,
+            visible_width: 0.,
             sidebar,
         }
     }
-    pub fn header(mut self, header: Option<AnyElement>) -> Self {
+    pub fn header(mut self, header: Option<AnyElement>, visible_width: f32) -> Self {
         self.header = header;
+        self.visible_width = visible_width;
         self
     }
 }
 impl RenderOnce for AgentSidebarColumn {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let has_header = self.header.is_some();
+        // During a resize the cached plane can be wider than the visible pane.
+        // Rebuild only when a whole button fits or drops out, in the same frame.
+        let sidebar = self.sidebar.read(cx);
+        let slots = (self.header.is_some()
+            && sidebar
+                .templates
+                .read(cx)
+                .uses_default_grid(&sidebar.preferences.read(cx).state))
+            .then(|| rail::TitlebarSlots::new(self.visible_width));
+        let changed = sidebar.titlebar.replace(slots) != slots;
+        let header = self.header.filter(|_| slots.is_none());
+        let has_header = header.is_some();
         v_flex()
             .size_full()
             .bg(cx.palette().sidebar)
-            .when_some(self.header, |d, header| {
+            .when_some(header, |d, header| {
                 d.child(
                     div()
                         .flex_shrink_0()
@@ -2098,7 +2118,11 @@ impl RenderOnce for AgentSidebarColumn {
                     .flex_1()
                     .min_h_0()
                     .when(!has_header, |d| d.size_full())
-                    .child(self.sidebar.cached(fill())),
+                    .child(if changed {
+                        self.sidebar.into_any_element()
+                    } else {
+                        self.sidebar.cached(fill()).into_any_element()
+                    }),
             )
     }
 }

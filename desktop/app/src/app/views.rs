@@ -630,7 +630,7 @@ fn render_agent_body(
     if let Some(plane) = frame.plane {
         let visible = frame.panes.start.unwrap_or(plane);
         let column = AgentSidebarColumn::new(handles.agent_sidebar.clone())
-            .header(bar.map(|b| b.agent_sidebar_bar(plane, cx)));
+            .header(bar.map(|b| b.agent_sidebar_bar(plane, cx)), visible.w);
         stack = stack.start(plane, visible, column);
     }
     if let Some(visible) = frame.panes.end {
