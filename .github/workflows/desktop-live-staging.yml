@@ -28,6 +28,17 @@ on:
   # Use the existing protected staging environment. A release caller cannot opt
   # into billable inference or destructive space flows via workflow_call.
   workflow_call:
+    # The cloud job resolves these from staging-live-tests. Callers without
+    # account access can still request the standalone screen or agent suites.
+    secrets:
+      STAGING_ACCOUNT_EMAIL:
+        required: false
+      STAGING_ACCOUNT_PASSWORD:
+        required: false
+      STAGING_SUPABASE_URL:
+        required: false
+      STAGING_SUPABASE_ANON_KEY:
+        required: false
     inputs:
       suite:
         type: string

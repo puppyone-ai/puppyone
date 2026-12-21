@@ -74,6 +74,12 @@ jobs:
     needs: freeze
     if: inputs.publish_release
     uses: ./.github/workflows/desktop-live-staging.yml
+    # Bind the protected staging names without inheriting R2 publishing keys.
+    secrets:
+      STAGING_ACCOUNT_EMAIL: ${{ secrets.STAGING_ACCOUNT_EMAIL }}
+      STAGING_ACCOUNT_PASSWORD: ${{ secrets.STAGING_ACCOUNT_PASSWORD }}
+      STAGING_SUPABASE_URL: ${{ secrets.STAGING_SUPABASE_URL }}
+      STAGING_SUPABASE_ANON_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
 
   resolve:
     name: Resolve shared Internal release identity
