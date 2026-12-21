@@ -24,7 +24,7 @@
   "rows": "single_line",
   "machine_header": {
     "group_by_path": true,
-    "title_size_half_px": 25,
+    "title_size_half_px": 28,
     "count_size_half_px": 23,
     "height_px": 32,
     "after_title": [
