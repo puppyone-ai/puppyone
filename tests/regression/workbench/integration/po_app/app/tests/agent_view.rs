@@ -45,6 +45,101 @@ fn sidebar_setting(cx: &mut VisualTestContext, selector: &'static str) -> Bounds
 }
 
 #[gpui::test]
+fn sidebar_chats_fade_under_fixed_controls_only_while_more_rows_remain(cx: &mut TestAppContext) {
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_resize(size(px(1200.), px(500.)));
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| p.experimental.left_sidebar_layout = Default::default(),
+                cx,
+            )
+        });
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let frame = cx.debug_bounds("agent-sidebar-scroll-frame").unwrap();
+    let surface = cx.debug_bounds("agent-sidebar-scroll-surface").unwrap();
+    let heading = cx.debug_bounds("agent-sidebar-rail-header-local").unwrap();
+    let footer = cx.debug_bounds("agent-sidebar-account-footer").unwrap();
+    assert!(surface.top() < heading.bottom() && heading.bottom() <= frame.top());
+    assert!(frame.bottom() <= footer.top() && surface.bottom() > footer.top());
+    let fades = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            let ground = cx.palette().sidebar;
+            let painted = |angle: f32, y| {
+                let sample = point(surface.center().x, y).scale(window.scale_factor());
+                let gradient = gpui::linear_gradient(
+                    angle,
+                    gpui::linear_color_stop(crate::theme::alpha(ground, 1.), 0.),
+                    gpui::linear_color_stop(crate::theme::alpha(ground, 0.78), 1.),
+                );
+                window.painted_quads().iter().any(|quad| {
+                    quad.background == gradient
+                        && quad.bounds.contains(&sample)
+                        && quad.content_mask.bounds.contains(&sample)
+                })
+            };
+            (
+                painted(180., surface.top() + px(1.)),
+                painted(0., surface.bottom() - px(1.)),
+            )
+        })
+    };
+    assert_eq!(fades(cx), (false, false), "short list");
+    let sessions = view.read_with(cx, |s, _| s.agent.sessions.clone());
+    sessions.update(cx, |s, cx| {
+        for n in 0..22 {
+            s.add_saved_session_for_test(&format!("Chat {n}"), None);
+        }
+        cx.notify();
+    });
+    cx.run_until_parked();
+    draw(cx);
+    assert_eq!(fades(cx), (false, true), "top");
+    let first = cx.debug_bounds("agent-sidebar-row-0").unwrap();
+    assert!(first.top() >= frame.top());
+    let wheel = |cx: &mut VisualTestContext, dy: Pixels| {
+        cx.simulate_event(ScrollWheelEvent {
+            position: frame.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), dy)),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        draw(cx);
+    };
+    wheel(cx, frame.top() - first.center().y - px(5.));
+    assert_eq!(fades(cx), (true, true), "middle");
+    let row = cx.debug_bounds("agent-sidebar-row-0").unwrap();
+    assert!(row.center().y < frame.top() && row.center().y > surface.top());
+    assert_eq!(
+        cx.debug_bounds("agent-sidebar-rail-header-local"),
+        Some(heading)
+    );
+    assert_eq!(
+        cx.debug_bounds("agent-sidebar-account-footer"),
+        Some(footer)
+    );
+    let selected = sessions.read_with(cx, |s, _| s.shown_for_test());
+    cx.simulate_click(
+        point(frame.right() - px(55.), row.center().y),
+        Modifiers::none(),
+    );
+    cx.run_until_parked();
+    assert_eq!(sessions.read_with(cx, |s, _| s.shown_for_test()), selected);
+    for _ in 0..5 {
+        wheel(cx, px(-400.));
+    }
+    assert_eq!(fades(cx), (true, false), "bottom");
+    let last = cx.debug_bounds("agent-sidebar-row-21").unwrap();
+    assert!(last.bottom() <= frame.bottom());
+    wheel(cx, px(2000.));
+    assert_eq!(fades(cx), (false, true), "returned to top");
+    assert_eq!(cx.debug_bounds("agent-sidebar-row-0"), Some(first));
+}
+
+#[gpui::test]
 fn the_ade_view_opens_on_the_computer_grid(cx: &mut TestAppContext) {
     use crate::features::settings::LeftSidebarLayout;
     let (view, cx) = setup_agent_view(cx);

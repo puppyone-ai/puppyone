@@ -1,7 +1,7 @@
 //! Three native list strategies shared by all sidebar templates.
 use super::layout::ListMode;
 use super::layout::{
-    BOTTOM_PAD, CardRowStyle, LayoutBuilder, MACHINE_GAP, MachineBlockSpan, MachineMeta,
+    CardRowStyle, LayoutBuilder, MACHINE_GAP, MachineBlockSpan, MachineMeta,
     SECTION_GAP, SECTION_PREVIEW_LIMIT, SECTION_TOP_PAD, SHOW_MORE_HEIGHT, SidebarLayout,
     SidebarRowKind, Summary, TOP_PAD,
 };
@@ -267,7 +267,7 @@ impl AgentSidebar {
                 SidebarRowKind::NoMatches,
             );
         }
-        builder.push_row("list:bottom-pad".into(), BOTTOM_PAD, SidebarRowKind::BottomPad);
+        builder.push_bottom_pad();
         builder.finish()
     }
 
@@ -290,6 +290,11 @@ impl AgentSidebar {
             LayoutBuilder::new(mode, stride, heading_height).with_rail_machines(machines.to_vec());
         let mut display_index = 0usize;
 
+        // GPUI starts painting at the first visible item. A spacer (unlike
+        // top padding) keeps the previous row alive until it fully fades.
+        if mode.under_controls {
+            builder.push_row("list:top-pad".into(), edges::TOP, SidebarRowKind::TopPad);
+        }
         if let Some(desc) = machines.iter().find(|d| d.machine == target_machine) {
             Self::append_directory_issue(&mut builder, s, desc, cx);
             if mode.group_heading.is_some()
@@ -366,7 +371,7 @@ impl AgentSidebar {
                 SidebarRowKind::NoMatches,
             );
         }
-        builder.push_row("list:bottom-pad".into(), BOTTOM_PAD, SidebarRowKind::BottomPad);
+        builder.push_bottom_pad();
         builder.finish()
     }
 
@@ -548,11 +553,7 @@ impl AgentSidebar {
                 SidebarRowKind::NoMatches,
             );
         }
-        builder.push_row(
-            "list:bottom-pad".into(),
-            BOTTOM_PAD,
-            SidebarRowKind::BottomPad,
-        );
+        builder.push_bottom_pad();
         builder.finish()
     }
 
