@@ -2,10 +2,20 @@
 
 Upstream: `gpui-pre` 0.3.9 (Zed snapshot `93d745668805029476e6d7fbb19652116fed51de`).
 The source and Apache-2.0 license are vendored unchanged except for
-`src/text_system/line_wrapper.rs`, `src/text_system/line_layout.rs`, and
-`src/elements/text.rs` below. The crate's examples are left out
+`src/text_system/line_wrapper.rs`, `src/text_system/line_layout.rs`,
+`src/elements/text.rs`, `src/window.rs` and `src/platform.rs` below.
+The crate's examples are left out
 (with their `[[example]]` tables in `Cargo.toml`), except the one image a
 platform unit test reads.
+
+## Native window buttons
+
+The shared title bar calls `Window::set_traffic_light_position` when a window
+uses leading controls. Expose the method on every target so this call compiles
+on Linux and Windows too. Their `PlatformWindow` implementations inherit the
+existing empty default. AppKit continues to handle the native buttons on macOS.
+
+## Line wrapping
 
 `LineWrapper::wrap_line` and `LineLayout::compute_wrap_boundaries` (the multi-run
 shaping path used by `StyledText` / `RichText`) treat every non-word character as
