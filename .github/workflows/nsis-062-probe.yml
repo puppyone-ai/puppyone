@@ -1,0 +1,34 @@
+name: Verify Windows installer fixture on a disposable runner
+on:
+  push:
+    branches: [try/nsis-062-probe]
+permissions:
+  contents: read
+jobs:
+  windows-light-fixtures:
+    name: Prepare tiny signed payloads with the production NSIS template
+    runs-on: windows-2025
+    timeout-minutes: 15
+    outputs:
+      digest: ${{ steps.pair.outputs.digest }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.snapshot || github.sha }}
+          persist-credentials: false
+      - run: ./tools/ci_nsis_tools.ps1
+      - id: pair
+        # Match the full installer jobs. A pwsh parent exports its own
+        # PSModulePath to the Windows PowerShell 5.1 certificate scripts.
+        shell: bash
+        run: python3 -B tests/smoke/installation/windows/light_nsis.py prepare "$RUNNER_TEMP/mini"
+      - name: Validate and remove the temporary test root in a new session
+        shell: bash
+        run: |
+          PYTHONPATH=tests/smoke/installation/windows python3 -B - <<'PY'
+          import os
+          from pathlib import Path
+          import smoke_windows_nsis as smoke
+          thumb = smoke.trust_pair(Path(os.environ['RUNNER_TEMP']) / 'mini')
+          smoke.remove_ci_signing_cert(thumb)
+          PY
