@@ -568,8 +568,6 @@ impl AgentSidebar {
             .pr(px(visuals::spacing().tight))
             .items_center()
             .gap(px(visuals::spacing().tight))
-            .text_size(px((theme::ty().left.content - 1.).max(11.)))
-            .text_color(theme::location_ink(t))
             .when_some(space.clone(), |d, space| {
                 d.on_mouse_down(
                     MouseButton::Right,
@@ -602,9 +600,16 @@ impl AgentSidebar {
                         }
                         this.mark_dirty(cx);
                     }))
-                    .child(div().min_w_0().truncate().child(section.name.clone()))
+                    .child(self.group_label(section.name.clone(), t))
                     .when_some(section.parent.clone(), |d, parent| {
-                        d.child(div().min_w_0().truncate().text_color(ink).child(parent))
+                        d.child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(theme::ty().left.meta))
+                                .text_color(ink)
+                                .child(parent),
+                        )
                     })
                     .when(!self.search_open, |d| {
                         d.child(

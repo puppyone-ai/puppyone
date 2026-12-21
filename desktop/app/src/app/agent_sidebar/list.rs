@@ -586,6 +586,20 @@ impl AgentSidebar {
         }
     }
 
+    /// Only the group name takes the chat title size. Counts, parent paths
+    /// and actions keep their own type, even when the name is truncated.
+    pub(super) fn group_label(&self, name: impl IntoElement, t: &Theme) -> Div {
+        div()
+            .min_w_0()
+            .truncate()
+            .when(self.layout.mode.group_heading.is_some(), |d| {
+                d.text_size(px(theme::conversation_size()))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme::location_ink(t))
+            })
+            .child(name)
+    }
+
     /// A quiet heading inside a computer — a Space's name, or "Chats".
     #[allow(clippy::too_many_arguments)]
     fn render_heading(
@@ -625,7 +639,7 @@ impl AgentSidebar {
                 .text_color(t.text)
                 .child(input)
                 .into_any_element(),
-            None => div().min_w_0().truncate().child(name).into_any_element(),
+            None => self.group_label(name, t).into_any_element(),
         };
         let folded = fold.is_some_and(|(folded, _, _)| folded);
         let inline_count = fold
@@ -696,11 +710,7 @@ impl AgentSidebar {
             .rounded(px(metric::SIDEBAR_ROW_RADIUS))
             .text_size(px(theme::ty().left.meta))
             .text_color(t.ink_tertiary())
-            .when_some(metrics, |d, h| {
-                d.pl(px(h.padding))
-                    .text_size(px(theme::ty().left.content - 1.))
-                    .text_color(theme::location_ink(t))
-            });
+            .when_some(metrics, |d, h| d.pl(px(h.padding)));
         if !ghost {
             row = row.when_some(fold_session_group.filter(|_| renaming.is_none()), |d, space| {
                 d.cursor(theme::clickable_cursor())
