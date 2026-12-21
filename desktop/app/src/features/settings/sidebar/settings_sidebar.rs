@@ -174,8 +174,10 @@ impl SettingsWorkspaceSurface {
         let left = theme::scale().agent_metrics().left;
         let on_page = pages.iter().any(|item| item.page == self.page);
         let page = self.page;
-        let spaces = crate::features::cloud::global_machines_read(cx)
-            .map(|s| s.machines().to_vec())
+        let memberships = crate::features::cloud::current_memberships(cx);
+        let authority = memberships.and_then(|m| m.authority()).map(str::to_owned);
+        let spaces = memberships
+            .map(|m| m.machines().to_vec())
             .unwrap_or_default();
         let entity = cx.entity();
         let current_id = current.id.clone();
@@ -214,14 +216,19 @@ impl SettingsWorkspaceSurface {
                     let id = space.id.clone();
                     let entity = entity.clone();
                     let chosen = space.id == current_id;
+                    let authority = authority.clone();
                     let mut item = MenuItem::new(crate::features::cloud::machine_name(space))
                         .icon_element(
                             crate::features::cloud::machine_mark(space).into_any_element(),
                         )
                         .detail_below(role_and_plan(space))
                         .on_click(move |_, cx| {
-                            let id = id.clone();
-                            entity.update(cx, |s, cx| s.switch_scope(id, cx));
+                            if crate::features::cloud::current_memberships(cx)
+                                .and_then(|m| m.authority())
+                                == authority.as_deref()
+                            {
+                                entity.update(cx, |s, cx| s.switch_scope(id.clone(), cx));
+                            }
                         });
                     if chosen {
                         item = item

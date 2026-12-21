@@ -241,10 +241,13 @@ impl SettingsWorkspaceSurface {
             self.dismiss_billing(cx);
         }
         let expected_plan = self.plan_scope_context(cx);
-        if expected_plan.is_none() && self.plan_context().is_some() {
+        if self.page == Page::Plan {
+            if expected_plan.is_none() || self.plan_context() != expected_plan.as_ref() {
+                self.load_plan(false, cx);
+            }
+        } else if self.plan_context() != expected_plan.as_ref() && self.plan_context().is_some() {
+            // Drop quotes and pending actions even when Plan is not on screen.
             self.reset_plan();
-        } else if self.page == Page::Plan && self.plan_context() != expected_plan.as_ref() {
-            self.load_plan(false, cx);
         }
         cx.notify();
     }
@@ -349,6 +352,11 @@ impl SettingsWorkspaceSurface {
         let cloud = crate::features::cloud::account::account(cx);
         if let Some(cloud) = &cloud {
             cx.observe(cloud, |s, _, cx| {
+                // Settings can be the only open surface. A new login needs its
+                // own membership read before any billing requests are eligible.
+                let enabled = crate::features::flags::cloud_enabled(&s.preferences, cx);
+                crate::features::cloud::global_machines(cx)
+                    .update(cx, |m, cx| m.ensure(enabled, true, false, cx));
                 if s.page == Page::Account {
                     s.refresh_compute(cx);
                 }

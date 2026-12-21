@@ -36,9 +36,9 @@ fn responder(seen: Arc<Mutex<Vec<String>>>, project: &str) -> Responder {
             return Err(AuthError::Http(403));
         }
         Ok(if path.ends_with("/organizations/") {
-            json!([{"id":"org-personal", "name":"Personal", "is_default":true}])
+            json!([{"id":"org-personal", "name":"Personal", "is_default":true,"can_create_projects":true}])
         } else if path == "/projects/" {
-            json!([{"id": project, "name": "Fixture Cloud", "org_id": "org-personal"}])
+            json!({"code":0, "data":[{"id": project, "name": "Fixture Cloud", "org_id": "org-personal"}]})
         } else if path.ends_with("/repository-context") {
             json!({"code": 0, "data": {
                 "target": {"kind": "project_root", "project_id": project},
@@ -123,6 +123,9 @@ fn signed_in(
         s.workspace_root(cx).as_deref() == Some(root.as_path())
     });
     command(&view, cx, Command::Home);
+    settle_cloud(&view, cx, "signed-in organization and computers", &|s, cx| {
+        !s.cloud.read(cx).catalog.read(cx).visible_projects(cx).is_empty()
+    });
     assert!(view.read_with(cx, |s, cx| s.on_home(cx)));
     (view, cx, temp, comp)
 }

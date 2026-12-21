@@ -463,6 +463,24 @@ impl Shell {
                 crate::features::settings::BillingIntent::Projects(org.clone()),
                 cx,
             ),
+            home::HomeEvent::CloudCreated {
+                project,
+                organization,
+                authority,
+            } => {
+                // The create endpoint already validated this exact ID and
+                // destination. Do not wait on an eventually consistent listing.
+                let current = crate::features::cloud::current_memberships(cx);
+                if current.is_some_and(|m| {
+                    m.authority() == Some(authority.as_str())
+                        && m.active_organization()
+                            .is_some_and(|org| org.id == *organization)
+                }) && self.home_visible(cx)
+                {
+                    self.set_popover(None, cx);
+                    self.open_cloud(project.clone(), cx);
+                }
+            }
             home::HomeEvent::OpenCloud(project) => {
                 if self.cloud.read(cx).catalog.read(cx).is_creating(project) {
                     self.show_creating_cloud_machine_status(window, cx);
@@ -606,6 +624,11 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !invite
+            && !crate::features::cloud::active_organization(cx).is_some_and(|org| org.id == space)
+        {
+            return;
+        }
         let page = crate::features::settings::Page::Space;
         self.show_settings(Some(page), Some(space), invite, window, cx);
     }

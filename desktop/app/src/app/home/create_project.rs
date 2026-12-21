@@ -584,7 +584,16 @@ impl Homepage {
                             s.close_dialog(DialogKey::CreateProject, cx);
                             s.catalog.update(cx, |c, cx| c.ensure(true, true, cx));
                             s.window_focus.focus(w, cx);
-                            cx.emit(HomeEvent::OpenCloud(project.id));
+                            if let Some(authority) = crate::features::cloud::current_memberships(cx)
+                                .and_then(|m| m.authority())
+                                .map(str::to_owned)
+                            {
+                                cx.emit(HomeEvent::CloudCreated {
+                                    project: project.id,
+                                    organization: selected,
+                                    authority,
+                                });
+                            }
                         }
                         Err(CloudCreateError::Project(error)) => {
                             create.error = Some(create_error(&error));

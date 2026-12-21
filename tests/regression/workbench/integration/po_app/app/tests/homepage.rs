@@ -37,9 +37,9 @@ fn the_homepage_lists_a_linked_folder_and_its_cloud_project_as_two_entries(
     let responder: crate::cloud::auth::Responder = std::sync::Arc::new(move |request| {
         if request.path.ends_with("/projects/") {
             return Ok(serde_json::json!({"code": 0, "data": [
-                {"id": "project-a", "name": "Fixture Cloud", "updated_at": "2026-01-01T00:00:00Z",
+                {"id": "project-a", "name": "Fixture Cloud", "org_id": "org-personal", "updated_at": "2026-01-01T00:00:00Z",
                  "capabilities": ["project.settings.manage"]},
-                {"id": "project-b", "name": "Hosted only"}
+                {"id": "project-b", "name": "Hosted only", "org_id": "org-personal"}
             ]}));
         }
         if request.path.ends_with("/commits") {
@@ -208,6 +208,9 @@ fn a_cloud_entry_renames_and_deletes_its_project(cx: &mut TestAppContext) {
             .push(format!("{} {}", request.method, request.path));
         let mut project = server.lock().unwrap();
         Ok(match (request.method.as_str(), request.path.as_str()) {
+            ("GET", "/organizations/") => serde_json::json!([{
+                "id": "org-personal", "name": "Personal", "is_default": true, "can_create_projects": true
+            }]),
             ("PUT", "/projects/project-a") => {
                 assert_eq!(request.body, Some(serde_json::json!({"name": "Renamed"})));
                 *project = Some("Renamed".into());
@@ -221,7 +224,7 @@ fn a_cloud_entry_renames_and_deletes_its_project(cx: &mut TestAppContext) {
                 let data: Vec<_> = project
                     .iter()
                     .map(|name| {
-                        serde_json::json!({"id": "project-a", "name": name,
+                        serde_json::json!({"id": "project-a", "name": name, "org_id": "org-personal",
                             "capabilities": ["project.settings.manage", "project.delete"]})
                     })
                     .collect();
