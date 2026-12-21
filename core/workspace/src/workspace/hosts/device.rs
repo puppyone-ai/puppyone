@@ -136,6 +136,7 @@ struct Hub {
 }
 
 pub struct DeviceFolder {
+    conditional_remove: AtomicBool,
     hosts: Arc<Hosts>,
     opened: Opened,
     descriptor: Descriptor,
@@ -186,6 +187,7 @@ pub fn workspace(hosts: Arc<Hosts>, opened: Opened) -> Result<Arc<Workspace>> {
             )
         })?;
     let provider = Arc::new(DeviceFolder {
+        conditional_remove: AtomicBool::new(false),
         hosts,
         opened,
         descriptor,
@@ -427,6 +429,45 @@ impl Drop for DeviceFolder {
     }
 }
 impl DataPort for DeviceFolder {
+    fn read_bytes_for_transfer(&self, path: &RelativePath) -> Result<Arc<[u8]>> {
+        self.read_bytes(path).map(|(bytes, _)| bytes.into())
+    }
+    fn create_bytes(&self, path: &RelativePath, bytes: &[u8]) -> Result<()> {
+        let receipt = self.mutate(Request::Write {
+            path: wire(path)?,
+            content_base64: STANDARD.encode(bytes),
+            expected_revision: Some(None),
+        })?;
+        if receipt["revision"].as_str() != Some(&super::files::revision(bytes))
+            || receipt["size"].as_u64() != Some(bytes.len() as u64)
+        {
+            return Err(Error::new(
+                ErrorKind::OutcomeUnknown,
+                "Unverified file creation",
+            ));
+        }
+        Ok(())
+    }
+    fn supports_conditional_remove(&self) -> bool {
+        self.conditional_remove.load(Ordering::Acquire)
+    }
+    fn remove_if_revision(&self, path: &RelativePath, revision: &str) -> Result<()> {
+        if !self.supports_conditional_remove() {
+            return Err(Error::unsupported());
+        }
+        let receipt = self.mutate(Request::RemoveIfRevision {
+            path: wire(path)?,
+            expected_revision: revision.to_owned(),
+        })?;
+        if receipt["removed_revision"].as_str() != Some(revision) {
+            return Err(Error::new(
+                ErrorKind::OutcomeUnknown,
+                "Unverified source removal",
+            ));
+        }
+        Ok(())
+    }
+
     fn workspace_target(&self) -> Option<crate::workspace::machine::WorkspaceTarget> {
         Some(crate::workspace::machine::WorkspaceTarget::Remote {
             device_id: self.opened.device.clone(),
@@ -445,6 +486,10 @@ impl DataPort for DeviceFolder {
     }
     fn list(&self, path: &RelativePath) -> Result<Vec<Entry>> {
         let result = self.call(Request::List { path: wire(path)? })?;
+        self.conditional_remove.store(
+            result["remove_if_revision"].as_bool() == Some(true),
+            Ordering::Release,
+        );
         let entries = result["entries"]
             .as_array()
             .filter(|e| e.len() <= self.descriptor.limits.directory_entries)

@@ -142,6 +142,24 @@ fn provider(
 }
 
 impl DataPort for LocalProvider {
+    fn read_bytes_for_transfer(&self, path: &RelativePath) -> Result<Arc<[u8]>> {
+        let (parent, leaf) = self.inner.parent(path.as_path())?;
+        super::transfer::read(&parent, &leaf).map(Into::into)
+    }
+    fn create_bytes(&self, path: &RelativePath, bytes: &[u8]) -> Result<()> {
+        let (parent, leaf) = self.inner.parent(path.as_path())?;
+        super::transfer::create(&parent, &leaf, bytes)
+    }
+    fn supports_conditional_remove(&self) -> bool {
+        true
+    }
+    fn remove_if_revision(&self, path: &RelativePath, revision: &str) -> Result<()> {
+        let lock = super::write_lock(self.inner.path.join(path.as_path()));
+        let _held = lock.lock().unwrap();
+        let (parent, leaf) = self.inner.parent(path.as_path())?;
+        super::transfer::remove_matching(&parent, &leaf, revision, || Ok(())).map_err(Error::from)
+    }
+
     fn descriptor(&self) -> Descriptor {
         self.descriptor.clone()
     }

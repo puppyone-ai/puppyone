@@ -385,6 +385,13 @@ impl Cloud {
     }
 }
 impl DataPort for Cloud {
+    fn read_bytes_for_transfer(&self, path: &RelativePath) -> Result<Arc<[u8]>> {
+        Ok(self.shared.file(path)?.bytes)
+    }
+    fn create_bytes(&self, path: &RelativePath, bytes: &[u8]) -> Result<()> {
+        self.write_new(path, bytes).map(|_| ())
+    }
+
     fn workspace_target(&self) -> Option<super::machine::WorkspaceTarget> {
         Some(super::machine::WorkspaceTarget::Cloud(
             self.shared.runtime.project_id.clone(),

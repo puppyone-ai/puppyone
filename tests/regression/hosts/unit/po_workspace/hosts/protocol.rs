@@ -12,7 +12,7 @@ fn the_host_protocol_is_the_pinned_contract() {
         .collect();
     assert_eq!(
         digest,
-        "7caecfa68de18e5b43b9bfdec13a7ae0a6df6b792d45424a937681d490661569"
+        "7fdb7d6c4adcfb19a1f3ae07ffbb18783044b4618abc013cf29019c373f22be7"
     );
     let contract: serde_json::Value = serde_json::from_str(CONTRACT).unwrap();
     let limits = &contract["limits"];

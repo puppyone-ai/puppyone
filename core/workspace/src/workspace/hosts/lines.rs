@@ -172,6 +172,9 @@ pub async fn serve<S>(
                             }
                             return Ok(result);
                         }
+                        if request.mutating() && !allow(Capability::Write) {
+                            return Err("folder_unavailable");
+                        }
                         files.run(&folder, &request)
                     })
                     .await
