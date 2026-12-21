@@ -242,7 +242,10 @@ jobs:
           persist-credentials: false
       - run: ./tools/ci_nsis_tools.ps1
       - id: pair
-        run: python -B tests/smoke/installation/windows/light_nsis.py prepare "$env:RUNNER_TEMP/mini"
+        # Match the full installer jobs. A pwsh parent exports its own
+        # PSModulePath to the Windows PowerShell 5.1 certificate scripts.
+        shell: bash
+        run: python3 -B tests/smoke/installation/windows/light_nsis.py prepare "$RUNNER_TEMP/mini"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: nsis-mini
@@ -271,11 +274,12 @@ jobs:
           name: windows-update-probe
           path: target/ci-binaries
       - name: Time the signed mechanism, including negative trust checks
+        shell: bash
         env:
           PYTHONUTF8: '1'
           PUPPYONE_CI_UPDATE_PROBE: '1'
           NSIS_PAIR_DIGEST: ${{ needs.windows-light-fixtures.outputs.digest }}
-        run: python -B tests/smoke/installation/windows/light_nsis.py exercise "$env:RUNNER_TEMP/mini"
+        run: python3 -B tests/smoke/installation/windows/light_nsis.py exercise "$RUNNER_TEMP/mini"
 
   windows-nsis-smoke:
     name: Windows NSIS install, update & uninstall smoke
