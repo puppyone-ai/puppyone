@@ -1,0 +1,13 @@
+name: Check the motion preference of a hosted Mac
+on:
+  push:
+    branches: [try/nsis-062-probe]
+permissions: {}
+jobs:
+  motion:
+    runs-on: macos-15
+    timeout-minutes: 4
+    steps:
+      - name: Read the native AppKit setting without changing it
+        run: |
+          swift -e 'import AppKit; print("ReduceMotion:", NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)'
