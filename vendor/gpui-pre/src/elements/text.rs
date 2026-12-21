@@ -384,6 +384,24 @@ impl IntoElement for SharedString {
     }
 }
 
+// Reusing a measured layout still needs the original styles if a later
+// measure pass supplies a different wrap width. Keep those runs shared.
+enum StyledRuns {
+    Owned(Vec<TextRun>),
+    Shared(Arc<Vec<TextRun>>),
+}
+
+impl Deref for StyledRuns {
+    type Target = [TextRun];
+
+    fn deref(&self) -> &[TextRun] {
+        match self {
+            Self::Owned(runs) => runs,
+            Self::Shared(runs) => runs,
+        }
+    }
+}
+
 /// Renders text with runs of different styles.
 ///
 /// Callers are responsible for setting the correct style for each run.
@@ -391,7 +409,7 @@ impl IntoElement for SharedString {
 /// and just pass text directly.
 pub struct StyledText {
     text: SharedString,
-    runs: Option<Vec<TextRun>>,
+    runs: Option<StyledRuns>,
     delayed_highlights: Option<Vec<(Range<usize>, HighlightStyle)>>,
     delayed_font_family_overrides: Option<Vec<(Range<usize>, SharedString)>>,
     layout: TextLayout,
@@ -414,11 +432,11 @@ impl StyledText {
         &self.layout
     }
 
-    /// PuppyOne patch: attach a previously measured [`TextLayout`] so scrolling
-    /// virtualized rows can skip `shape_text` and font resolution when content,
-    /// style, and wrap width are unchanged.
-    pub fn with_layout(mut self, layout: TextLayout) -> Self {
+    /// PuppyOne patch: reuse a layout with the same validated runs that created
+    /// it. The actual wrap width is only known when the parent measures us.
+    pub fn with_cached_layout(mut self, layout: TextLayout, runs: Arc<Vec<TextRun>>) -> Self {
         self.layout = layout;
+        self.runs = Some(StyledRuns::Shared(runs));
         self
     }
 
@@ -543,7 +561,7 @@ impl StyledText {
             });
         }
         assert!(text.is_empty(), "invalid text run");
-        self.runs = Some(runs);
+        self.runs = Some(StyledRuns::Owned(runs));
         self
     }
 }
@@ -570,13 +588,22 @@ impl Element for StyledText {
         let font_family_overrides = self.delayed_font_family_overrides.take();
         let mut runs = self.runs.take().or_else(|| {
             self.delayed_highlights.take().map(|delayed_highlights| {
-                Self::compute_runs(&self.text, &window.text_style(), delayed_highlights)
+                StyledRuns::Owned(Self::compute_runs(
+                    &self.text,
+                    &window.text_style(),
+                    delayed_highlights,
+                ))
             })
         });
 
         if let Some(ref overrides) = font_family_overrides {
-            let runs =
-                runs.get_or_insert_with(|| vec![window.text_style().to_run(self.text.len())]);
+            let runs = runs.get_or_insert_with(|| {
+                StyledRuns::Owned(vec![window.text_style().to_run(self.text.len())])
+            });
+            let runs = match runs {
+                StyledRuns::Owned(runs) => runs,
+                StyledRuns::Shared(runs) => Arc::make_mut(runs),
+            };
             Self::apply_font_family_overrides(runs, overrides);
         }
 
@@ -643,7 +670,7 @@ impl TextLayout {
     fn layout(
         &self,
         text: SharedString,
-        runs: Option<Vec<TextRun>>,
+        runs: Option<StyledRuns>,
         window: &mut Window,
         _: &mut App,
     ) -> LayoutId {
@@ -658,7 +685,7 @@ impl TextLayout {
         let runs = if let Some(runs) = runs {
             runs
         } else {
-            vec![text_style.to_run(text.len())]
+            StyledRuns::Owned(vec![text_style.to_run(text.len())])
         };
         window.request_measured_layout(Default::default(), {
             let element_state = self.clone();
@@ -954,6 +981,19 @@ impl TextLayout {
         }
 
         None
+    }
+
+    /// Retrieve the decorations used for paint in source order for rendering tests.
+    #[cfg(feature = "test-support")]
+    pub fn decoration_runs(&self) -> Vec<crate::DecorationRun> {
+        self.0
+            .borrow()
+            .as_ref()
+            .expect("measurement has not been performed")
+            .lines
+            .iter()
+            .flat_map(|line| line.decoration_runs.iter().cloned())
+            .collect()
     }
 
     /// Retrieve all line layouts in source order.
