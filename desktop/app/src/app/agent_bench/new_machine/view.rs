@@ -1,7 +1,7 @@
 //! Rendering for ADE View's "New cloud machine" modal sheet:
 //! calm hero computer logo with a bottom-right pencil badge that toggles an
 //! on-demand appearance picker (shape + color), inline editable name + real
-//! model/year, organization selection with per-computer collaborator
+//! model/year, current organization with per-computer collaborator
 //! invites, and in-place 3-step live boot card.
 use super::{BootDetail, BootStep, NewCloudMachine, NewMachineSheet, Phase, destination};
 use crate::app::dialogs::DialogKey;
@@ -433,71 +433,30 @@ impl NewCloudMachine {
             .bg(t.divider)
             .mb(px(visuals::spacing().content));
 
-        // Show each eligible organization by name, including a shared default.
-        let mut owner_section = v_flex().w_full().gap(px(visuals::spacing().micro)).child(
-            div()
-                .text_size(px(visuals::labels().meta))
-                .text_color(t.muted)
-                .mx(px(visuals::spacing().micro))
-                .mt(px(visuals::spacing().micro))
-                .mb(px(visuals::spacing().tight))
-                .child(tr("ade.newMachine.for")),
-        );
-
-        if teams.is_empty() {
-            owner_section = owner_section.child(tr("ade.newMachine.noSpaceAvailable"));
+        let mut owner_section = v_flex().w_full().gap(px(visuals::spacing().micro));
+        if let Some(org) = teams.first() {
+            let id = org.id.clone();
+            owner_section = owner_section.child(
+                h_flex()
+                    .debug_selector(move || format!("ade-current-organization-{id}"))
+                    .gap(px(visuals::spacing().inline))
+                    .child(crate::features::cloud::machine_mark(org))
+                    .child(
+                        div()
+                            .text_color(t.muted)
+                            .text_size(px(visuals::labels().meta))
+                            .child(tf(
+                                "ade.newMachine.forTeam",
+                                &[("team", Arg::Text(crate::features::cloud::machine_name(org)))],
+                            )),
+                    ),
+            );
         }
-
-        let mut choices = v_flex()
-            .id("ade-organization-list")
-            .max_h(px(196.))
-            .overflow_y_scroll()
-            .w_full();
-        for team in teams {
-            let selected = chosen.is_some_and(|org| org.id == team.id);
-            let team_id = team.id.clone();
-            let team_icon = Icon::new("users")
-                .with_size(px(16.))
-                .stroke(1.5)
-                .color(t.muted)
-                .into_any_element();
-            let title_row = div()
-                .text_size(px(visuals::labels().body))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(t.text)
-                .truncate()
-                .child(team.name.clone())
-                .into_any_element();
-            let total_invited = if selected {
-                sheet.invited_user_ids.len() + sheet.invited_emails.len()
-            } else {
-                0
-            };
-            let detail: SharedString = match total_invited {
-                0 => tr("ade.newMachine.teamPrivateDetail").into(),
-                1 => tr("ade.newMachine.teamSharedOneDetail").into(),
-                n => tf(
-                    "ade.newMachine.teamSharedManyDetail",
-                    &[("count", Arg::Text(n.to_string()))],
-                )
-                .into(),
-            };
-            choices = choices.child(self.render_owner_option(
-                format!("ade-organization-{team_id}"),
-                selected,
-                team_icon,
-                title_row,
-                detail,
-                t,
-                cx.listener(move |s, _, _, cx| {
-                    s.select_organization(team_id.clone(), cx);
-                }),
-            ));
-        }
-        owner_section = owner_section.child(choices);
         if let Some(org) = chosen {
             owner_section =
                 owner_section.child(self.render_collaborator_picker(sheet, &org.id, t, cx));
+        } else {
+            owner_section = owner_section.child(tr("ade.newMachine.noSpaceAvailable"));
         }
 
         // Footer: clean right-aligned Cancel + "Turn on {name}".
@@ -547,67 +506,6 @@ impl NewCloudMachine {
                 )
             })
             .child(footer)
-            .into_any_element()
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn render_owner_option(
-        &self,
-        id: String,
-        selected: bool,
-        icon: AnyElement,
-        title: AnyElement,
-        detail: SharedString,
-        t: &Theme,
-        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> AnyElement {
-        let hover_bg = t.hover;
-        let sel_bg = t.selected;
-        let radio = div()
-            .size(px(16.))
-            .flex_none()
-            .rounded_full()
-            .when(selected, |d| d.border(px(5.)).border_color(t.text))
-            .when(!selected, |d| d.border(px(1.5)).border_color(t.subtle));
-
-        h_flex()
-            .id(SharedString::from(id.clone()))
-            .debug_selector(move || id.clone())
-            .flex_none()
-            .w_full()
-            .items_center()
-            .gap(px(visuals::spacing().content))
-            .px(px(visuals::spacing().normal))
-            .py(px(visuals::spacing().control))
-            .rounded(px(visuals::bench().owner_radius))
-            .cursor(theme::clickable_cursor())
-            .when(selected, |d| d.bg(sel_bg))
-            .when(!selected, |d| d.hover(move |s| s.bg(hover_bg)))
-            .on_click(on_click)
-            .child(
-                div()
-                    .w(px(20.))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(icon),
-            )
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(visuals::spacing().micro))
-                    .child(title)
-                    .child(
-                        div()
-                            .text_size(px(visuals::labels().meta))
-                            .line_height(relative(1.45))
-                            .text_color(t.muted)
-                            .child(detail),
-                    ),
-            )
-            .child(radio)
             .into_any_element()
     }
 

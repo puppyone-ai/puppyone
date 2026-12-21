@@ -15,7 +15,7 @@ use crate::app::{
     dialogs::{DialogKey, DialogLayer},
     sessions::Sessions,
 };
-use crate::features::cloud::{CatalogState, CloudCatalog, CreatingCloudMachine};
+use crate::features::cloud::{self, CloudCatalog, CreatingCloudMachine};
 use crate::localization::t as tr;
 use crate::ui::{
     components::{ComputerIdentity, ComputerShape},
@@ -173,6 +173,7 @@ pub(in crate::app) struct NewCloudMachine {
     launcher: Entity<AgentBenchLauncher>,
     dialogs: WeakEntity<DialogLayer>,
     pub(super) sheet: Option<NewMachineSheet>,
+    member_authority: Option<String>,
     pub(super) team_members: HashMap<String, Vec<Member>>,
     loading_members: HashSet<String>,
     next_attempt: u64,
@@ -219,6 +220,7 @@ impl NewCloudMachine {
             launcher,
             dialogs: dialogs.downgrade(),
             sheet: None,
+            member_authority: None,
             team_members: HashMap::new(),
             loading_members: HashSet::new(),
             next_attempt: 0,
@@ -252,7 +254,7 @@ impl NewCloudMachine {
             cx.notify();
             return;
         }
-        let Some(cm) = self.catalog.read(cx).creating.clone() else {
+        let Some(cm) = self.catalog.read(cx).visible_creation(cx).cloned() else {
             return;
         };
         let (step, detail) = cm
@@ -302,7 +304,7 @@ impl NewCloudMachine {
             color: cm.color,
             customizing_appearance: false,
             swap_gen: 0,
-            organization_id: None,
+            organization_id: cloud::active_organization(cx).map(|m| m.id.clone()),
             invited_user_ids: HashSet::new(),
             invite_input,
             invited_emails: Vec::new(),
@@ -331,7 +333,7 @@ impl NewCloudMachine {
     /// booting in the background (user previously clicked "Keep working"),
     /// brings its live boot progress card back to the foreground.
     pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // Refresh spaces & catalog so ownership options and owned shapes stay fresh.
+        // Read the current membership and catalog before pinning the draft.
         crate::features::cloud::global_machines(cx)
             .update(cx, |m, cx| m.ensure(true, true, false, cx));
         self.catalog.update(cx, |c, cx| c.ensure(true, false, cx));
@@ -431,7 +433,7 @@ impl NewCloudMachine {
         .detach();
 
         let organizations = self.destinations(cx);
-        let organization_id = Self::initial_destination(&organizations);
+        let organization_id = organizations.first().map(|org| org.id.clone());
 
         let focus = cx.focus_handle();
         focus.focus(window, cx);
@@ -455,8 +457,8 @@ impl NewCloudMachine {
             minimized: false,
             attempt: self.next_attempt,
         });
-        if let Some(team_id) = organization_id {
-            self.ensure_team_members(team_id, cx);
+        if let Some(org) = destination(&organizations, organization_id.as_deref()) {
+            self.ensure_team_members(org.id.clone(), cx);
         }
         self.present_on_dialog_layer(cx);
         cx.notify();
@@ -528,24 +530,13 @@ impl NewCloudMachine {
     /// reuse any computer logo as long as the computer name is distinct.
     fn unique_default_name(&self, shape: ComputerShape, cx: &App) -> String {
         let base = tr(shape.label_key()).to_owned();
-        let mut existing: HashSet<String> = match &self.catalog.read(cx).state {
-            CatalogState::Ready(entries) => entries
-                .iter()
-                .map(|e| e.name.trim().to_lowercase())
-                .collect(),
-            _ => HashSet::new(),
-        };
-        for identity in self
-            .sessions
+        let existing: HashSet<String> = self
+            .catalog
             .read(cx)
-            .library()
-            .computer_identities
-            .values()
-        {
-            if let Some(name) = identity.name.as_deref() {
-                existing.insert(name.trim().to_lowercase());
-            }
-        }
+            .visible_projects(cx)
+            .iter()
+            .map(|e| e.name.trim().to_lowercase())
+            .collect();
         if !existing.contains(&base.to_lowercase()) {
             return base;
         }
@@ -559,39 +550,48 @@ impl NewCloudMachine {
     }
 
     fn destinations(&self, cx: &App) -> Vec<OrganizationMembership> {
-        crate::features::cloud::global_machines_read(cx)
-            .map(|cache| {
-                cache
-                    .machines()
-                    .iter()
-                    .filter(|org| org.can_create_projects)
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default()
-    }
-
-    fn initial_destination(orgs: &[OrganizationMembership]) -> Option<String> {
-        match orgs {
-            [only] => Some(only.id.clone()),
-            _ => {
-                let mut defaults = orgs.iter().filter(|org| org.is_default);
-                let org = defaults.next()?;
-                defaults.next().is_none().then(|| org.id.clone())
-            }
-        }
+        cloud::active_organization(cx)
+            .cloned()
+            .into_iter()
+            .collect()
     }
 
     fn sync_organizations(&mut self, cx: &mut Context<Self>) {
         let organizations = self.destinations(cx);
+        let active = organizations.first().map(|m| m.id.as_str());
+        let authority = cloud::current_memberships(cx)
+            .and_then(|m| m.authority())
+            .map(str::to_owned);
+        if self.member_authority != authority {
+            self.team_members.clear();
+            self.loading_members.clear();
+            self.member_authority = authority;
+        }
+        self.team_members
+            .retain(|id, _| Some(id.as_str()) == active);
         let Some(sheet) = self.sheet.as_mut() else {
             return;
         };
+        // Never transfer a draft, its invitations or an in-flight creation to
+        // another organization. A submitted request keeps its original ID.
+        if sheet.organization_id.is_some() && sheet.organization_id.as_deref() != active {
+            let attempt = sheet.attempt;
+            let minimized = sheet.minimized;
+            self.sheet = None;
+            self.catalog.update(cx, |c, cx| {
+                c.clear_creating(attempt, cx);
+                c.ensure(true, true, cx);
+            });
+            if !minimized {
+                self.close_on_dialog_layer(cx);
+            }
+            return;
+        }
         if !matches!(sheet.phase, Phase::Pick) {
             return;
         }
         if sheet.organization_id.is_none() {
-            sheet.organization_id = Self::initial_destination(&organizations);
+            sheet.organization_id = active.map(str::to_owned);
         }
         let Some(org) = destination(&organizations, sheet.organization_id.as_deref()) else {
             sheet.invited_user_ids.clear();
@@ -608,6 +608,9 @@ impl NewCloudMachine {
         let Some(client) = crate::features::cloud::services_client(cx) else {
             return;
         };
+        let Some((_, binding)) = cloud::account::broker_and_binding(cx) else {
+            return;
+        };
         self.loading_members.insert(org_id.clone());
         let id = org_id.clone();
         let task = cx
@@ -616,8 +619,14 @@ impl NewCloudMachine {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |s, cx| {
+                if !cloud::account::binding_is_current(cx, &binding) {
+                    return;
+                }
                 s.loading_members.remove(&org_id);
-                if let Ok(members) = result {
+                if cloud::active_organization(cx)
+                    .is_some_and(|org| org.id == org_id && org.can_create_projects)
+                    && let Ok(members) = result
+                {
                     s.team_members.insert(org_id, members);
                     cx.notify();
                 }
@@ -714,29 +723,6 @@ impl NewCloudMachine {
             }
             cx.notify();
         }
-    }
-
-    pub(super) fn select_organization(&mut self, id: String, cx: &mut Context<Self>) {
-        let fetch_team = {
-            let Some(sheet) = self.sheet.as_mut() else {
-                return;
-            };
-            if !matches!(sheet.phase, Phase::Pick) {
-                return;
-            }
-            if sheet.organization_id.as_deref() != Some(id.as_str()) {
-                sheet.invited_user_ids.clear();
-                sheet.invited_emails.clear();
-                sheet.cloud_operation = None;
-            }
-            sheet.organization_id = Some(id);
-            sheet.error = None;
-            sheet.organization_id.clone()
-        };
-        if let Some(team_id) = fetch_team {
-            self.ensure_team_members(team_id, cx);
-        }
-        cx.notify();
     }
 
     /// Teammates in `team_id` other than the signed-in account, sorted by label.
@@ -897,8 +883,10 @@ impl NewCloudMachine {
         let create_name = name.clone();
         let create_space = space_id.clone();
         let scope = crate::features::cloud::account::broker_and_binding(cx).map(|(_, b)| b);
+        let expected_org = space_id.clone();
         let same_account = move |cx: &App| {
-            scope.is_some()
+            cloud::active_organization(cx).is_some_and(|org| org.id == expected_org)
+                && scope.is_some()
                 && scope == crate::features::cloud::account::broker_and_binding(cx).map(|(_, b)| b)
         };
         let create_task = cx.background_executor().spawn(async move {

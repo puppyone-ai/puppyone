@@ -120,7 +120,8 @@ impl SettingsWorkspaceSurface {
         if page == Page::Plan {
             self.load_plan(false, cx);
         }
-        if matches!(page, Page::Space | Page::SpaceSettings) && self.settings_machine(cx).is_some() {
+        if matches!(page, Page::Space | Page::SpaceSettings) && self.settings_machine(cx).is_some()
+        {
             self.load_space(cx);
         }
         if page == Page::OtherComputers
@@ -167,6 +168,15 @@ impl SettingsWorkspaceSurface {
         space: String,
         cx: &mut Context<Self>,
     ) {
+        let Some(key) = crate::features::cloud::current_memberships(cx)
+            .and_then(|s| s.authority())
+            .map(str::to_owned)
+        else {
+            return;
+        };
+        if !crate::features::cloud::switch_organization(&key, &space, cx) {
+            return;
+        }
         self.space_page.focus_invite = None;
         self.requested_space = Some(space);
         self.follow_space(cx);
@@ -178,13 +188,9 @@ impl SettingsWorkspaceSurface {
         };
         self.select_page(page, cx);
     }
-    /// The account's own space, once the spaces are known.
-    pub(super) fn personal_space(&self, cx: &App) -> Option<String> {
-        crate::features::cloud::global_machines_read(cx)?
-            .machines()
-            .iter()
-            .find(|s| s.is_default)
-            .map(|s| s.id.clone())
+    /// A purchase always targets the organization shown in the account menu.
+    pub(super) fn purchase_organization(&self, cx: &App) -> Option<String> {
+        crate::features::cloud::active_organization(cx).map(|s| s.id.clone())
     }
     /// What the window opening Settings shows and which space, if any, the
     /// control that opened it named; `invite` (a space just made) puts the
@@ -252,22 +258,13 @@ impl SettingsWorkspaceSurface {
         if !crate::features::flags::cloud_enabled(&self.preferences, cx) {
             return None;
         }
-        let signed_in = crate::features::cloud::account::broker_and_binding(cx).is_some();
-        let spaces = crate::features::cloud::global_machines_read(cx)?.machines();
-        let owner = self
-            .cloud_project
-            .as_deref()
-            .and_then(|project| crate::features::cloud::owner_of(project, cx));
-        if self.cloud_project.is_some() && self.requested_space.is_none() && owner.is_none() {
+        let org = crate::features::cloud::active_organization(cx)?;
+        if self.space_page.focus_invite.is_some()
+            && self.requested_space.as_deref() != Some(&org.id)
+        {
             return None;
         }
-        crate::workspace::cloud::machines::settings_machine(
-            signed_in,
-            spaces,
-            owner.as_deref(),
-            self.requested_space.as_deref(),
-        )
-        .cloned()
+        Some(org.clone())
     }
     /// `AccountAICredits`: read the wallet when Account shows, then every
     /// 30 s while it stays on screen.

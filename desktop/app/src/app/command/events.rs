@@ -341,7 +341,7 @@ impl Shell {
             // Members, ready for an invitation.
             CloudEvent::SpaceCreated(space) => {
                 crate::features::cloud::global_machines(cx)
-                    .update(cx, |spaces, cx| spaces.ensure(true, true, true, cx));
+                    .update(cx, |spaces, cx| spaces.after_creation(space.clone(), cx));
                 return self.open_space_settings(space.clone(), true, window, cx);
             }
             CloudEvent::WakeWorkspace => {
@@ -643,15 +643,7 @@ impl Shell {
     ) -> (String, crate::ui::components::ComputerIdentity) {
         let mut cloud_entries: Vec<(String, String)> = {
             let catalog = self.cloud.read(cx).catalog.read(cx);
-            let mut list = match &catalog.state {
-                crate::features::cloud::CatalogState::Ready(entries) => entries.clone(),
-                _ => Vec::new(),
-            };
-            list.sort_by(|a, b| {
-                let at = catalog.activity.get(&a.id).copied().or(a.updated);
-                let bt = catalog.activity.get(&b.id).copied().or(b.updated);
-                bt.cmp(&at).then_with(|| a.name.cmp(&b.name))
-            });
+            let list = catalog.visible_projects(cx);
             list.into_iter().map(|e| (e.id, e.name)).collect()
         };
         if !cloud_entries.iter().any(|(id, _)| id == project_id) {
@@ -2048,6 +2040,10 @@ impl Shell {
                 window,
                 cx,
             ),
+            AgentSidebarEvent::CreateOrganization => {
+                self.cloud
+                    .update(cx, |c, cx| c.open_create_space(window, cx));
+            }
             AgentSidebarEvent::OpenSettings(page) => {
                 return self.open_settings(*page, window, cx);
             }
@@ -2448,6 +2444,14 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self
+            .agent
+            .sessions
+            .read(cx)
+            .machine_visible(&sessions::Machine::cloud(&project_id))
+        {
+            return;
+        }
         self.set_popover(None, cx);
         let actions = self.chrome.read(cx).project_actions.clone();
         actions.update(cx, |a, cx| {
@@ -2544,6 +2548,19 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if crate::features::cloud::account::broker_and_binding(cx).is_some()
+            && !self
+                .agent
+                .sessions
+                .read(cx)
+                .machine_visible(&sessions::Machine::cloud(&project))
+        {
+            use crate::workspace::cloud::opening::{Failure, Recovery};
+            let failure = Failure::new("project-access-denied", Recovery::None);
+            self.cloud
+                .update(cx, |c, cx| c.show_recovery(project, failure, cx));
+            return;
+        }
         self.set_popover(None, cx);
         if self.is_agent_view(cx)
             && !self.file_mode()
@@ -2593,6 +2610,14 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self
+            .agent
+            .sessions
+            .read(cx)
+            .machine_visible(&sessions::Machine::cloud(&project))
+        {
+            return;
+        }
         if !self.is_agent_view(cx)
             || self.file_mode()
             || crate::features::cloud::account::broker_and_binding(cx).is_none()

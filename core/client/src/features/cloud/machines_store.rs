@@ -149,6 +149,9 @@ pub struct CloudMachinesCore {
     own: Option<(String, Vec<OrganizationMembership>, bool)>,
     /// `[api, user]`'s Cloud Machines as the account last saw them.
     cached: Option<(String, Vec<OrganizationMembership>)>,
+    // A navigation preference, never a grant. Bind it to the account, not the
+    // session generation, and resolve it only against that account's memberships.
+    selection: Option<(String, Option<String>)>,
     epoch: u64,
     /// The authority a read is on its way for.
     reading: Option<String>,
@@ -163,6 +166,7 @@ impl CloudMachinesCore {
             own: None,
             cached: None,
             epoch: 0,
+            selection: None,
             reading: None,
             cache_dir,
         }
@@ -181,6 +185,7 @@ impl CloudMachinesCore {
             own,
             cached,
             epoch,
+            selection: None,
             reading: None,
             cache_dir,
         }
@@ -242,6 +247,7 @@ impl CloudMachinesCore {
                 cache::clear(dir);
                 self.cached = None;
             }
+            self.selection = None;
             if self.authority.take().is_some() {
                 self.own = None;
                 self.reading = None;
@@ -253,6 +259,10 @@ impl CloudMachinesCore {
             }
             return MachinesStep::default();
         };
+        if self.selection.as_ref().map(|(key, _)| key) != Some(&scope) {
+            let preferred = self.preferences().remove(&scope);
+            self.selection = Some((scope.clone(), preferred));
+        }
         if self.cached.as_ref().map(|(s, _)| s) != Some(&scope) {
             self.cached = self
                 .cache_dir
@@ -297,6 +307,12 @@ impl CloudMachinesCore {
                 }
                 self.cached = Some((done.scope, spaces.clone()));
                 self.own = Some((done.authority, spaces, false));
+                // Forget a revoked preference only on a successful directory read.
+                if let Some((_, Some(id))) = &self.selection
+                    && !self.machines().iter().any(|org| &org.id == id)
+                {
+                    self.save_selection(None);
+                }
             }
             // Keep what this account already answered.
             Err(_) => {
@@ -310,6 +326,73 @@ impl CloudMachinesCore {
             }
         }
         true
+    }
+
+    fn preferences(&self) -> std::collections::BTreeMap<String, String> {
+        self.cache_dir
+            .as_ref()
+            .and_then(|dir| std::fs::read(dir.join("active-organization.v1.json")).ok())
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    }
+
+    /// Do not choose a different organization just because the user has
+    /// permission to create computers there. Even a read-only org can be active.
+    pub fn active_organization(&self) -> Option<&OrganizationMembership> {
+        let memberships = self.machines();
+        let preferred = self.selection.as_ref().and_then(|(_, id)| id.as_deref());
+        if let Some(id) = preferred
+            && let Some(org) = memberships.iter().find(|m| m.id == id)
+        {
+            return Some(org);
+        }
+        if let [only] = memberships {
+            return Some(only);
+        }
+        let mut defaults = memberships.iter().filter(|m| m.is_default);
+        let org = defaults.next()?;
+        defaults.next().is_none().then_some(org)
+    }
+
+    /// A menu action can outlive a logout, membership revocation or re-login.
+    pub fn select_organization(&mut self, authority: &str, id: &str) -> bool {
+        if self.authority() != Some(authority)
+            || id.is_empty()
+            || self.machines().iter().filter(|m| m.id == id).count() != 1
+        {
+            return false;
+        }
+        if self.selection.is_none() {
+            return false;
+        }
+        self.save_selection(Some(id.to_owned()));
+        true
+    }
+
+    fn save_selection(&mut self, id: Option<String>) {
+        let Some((scope, selected)) = &mut self.selection else {
+            return;
+        };
+        if *selected == id {
+            return;
+        }
+        *selected = id.clone();
+        let scope = scope.clone();
+        if let Some(dir) = &self.cache_dir {
+            let mut choices = self.preferences();
+            if let Some(id) = id {
+                choices.insert(scope, id);
+            } else {
+                choices.remove(&scope);
+            }
+            let tmp = dir.join("active-organization.v1.tmp");
+            if std::fs::create_dir_all(dir).is_ok()
+                && let Ok(bytes) = serde_json::to_vec(&choices)
+                && std::fs::write(&tmp, bytes).is_ok()
+            {
+                let _ = std::fs::rename(tmp, dir.join("active-organization.v1.json"));
+            }
+        }
     }
 
     /// The Cloud Machines (`Personal Machine` first, then Team Machines): this

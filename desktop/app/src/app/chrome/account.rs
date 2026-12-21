@@ -60,8 +60,18 @@ impl WindowChrome {
         };
         let on_account = go(navigation::Navigate::OpenAccount);
         let on_settings = go(navigation::Navigate::OpenSettings);
+        let organizations =
+            user_account::organization_items(cx, go(navigation::Navigate::CreateSpace));
         move |menu| {
-            user_account::fill_account_menu(menu, email, muted, None, on_account, on_settings)
+            user_account::fill_account_menu(
+                menu,
+                email,
+                muted,
+                None,
+                organizations,
+                on_account,
+                on_settings,
+            )
         }
     }
 }

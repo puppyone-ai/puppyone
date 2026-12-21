@@ -1,4 +1,4 @@
-use super::{OrganizationMembership, CloudMachines, CloudMachinesCore};
+use super::{CloudMachines, CloudMachinesCore, OrganizationMembership};
 use crate::workspace::cloud::livery::{LiveryFamily, LiverySpec};
 use gpui::{AppContext as _, TestAppContext};
 use po_client::features::cloud::machines_store::cache;
@@ -38,6 +38,7 @@ fn set_space_livery_updates_optimistically_and_persists_to_cache(cx: &mut TestAp
     let initial = fixture_machines();
 
     let entity = cx.new(|_| CloudMachines {
+        created: None,
         core: CloudMachinesCore::with_seeded(
             Some(authority.into()),
             Some((authority.into(), initial.clone(), false)),

@@ -53,8 +53,9 @@ pub use home_details_cache::{
     global_home_details, now_millis as home_details_now_millis, read_home_details,
 };
 pub use machines::{
-    CloudMachines, Status as MachinesStatus, global as global_machines, mark as machine_mark,
-    name as machine_name, read as global_machines_read,
+    CloudMachines, Status as MachinesStatus, active as active_organization,
+    current as current_memberships, global as global_machines, mark as machine_mark,
+    name as machine_name, read as global_machines_read, switch as switch_organization,
 };
 pub use repository::RepositoryCloud;
 pub use screen::{CloudScreen, CloudScreenEvent, Glance, ScreenLayout, ScreenState};
@@ -64,3 +65,6 @@ pub use workspace_agents::Invite;
 pub use workspace_agents::lab_client as lab_agents_client;
 pub use workspace_agents::{CloudAgents, CopyStatus, InvitePhase, Opener, status as agent_status};
 pub use workspace_presence::CloudPresence;
+
+#[cfg(test)]
+pub(crate) use catalog::projects_in;

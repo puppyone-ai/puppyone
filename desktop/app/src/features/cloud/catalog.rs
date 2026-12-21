@@ -49,6 +49,7 @@ pub struct CloudCatalog {
     /// Cloud Computer currently being created & provisioned (shared across
     /// Sidebar Grid/Rail/Tree views, Composer Place menu, and Homepage Grid).
     pub creating: Option<CreatingCloudMachine>,
+    creating_org: Option<String>,
     /// This session's own listing and history have arrived, so the order is
     /// the real one (`fresh`).
     pub fresh: bool,
@@ -142,6 +143,14 @@ mod cache {
         }
     }
 }
+pub(crate) fn projects_in(entries: &[CloudEntry], org: &str) -> Vec<CloudEntry> {
+    entries
+        .iter()
+        .filter(|e| !org.is_empty() && e.org.as_deref() == Some(org))
+        .cloned()
+        .collect()
+}
+
 struct Service(Entity<CloudCatalog>);
 impl Global for Service {}
 
@@ -153,6 +162,7 @@ pub fn global(cx: &mut App) -> Entity<CloudCatalog> {
         state: State::Idle,
         activity: HashMap::new(),
         creating: None,
+        creating_org: None,
         fresh: false,
         refresh_failed: false,
         epoch: 0,
@@ -190,8 +200,8 @@ pub fn name_of(project: &str, cx: &App) -> Option<String> {
 }
 
 // The listing's request and parsing live in core, shared with the phone app.
-use crate::workspace::cloud::catalog::{parse_time, projects_request};
 pub use crate::workspace::cloud::catalog::parse_projects;
+use crate::workspace::cloud::catalog::{parse_time, projects_request};
 
 /// `main.log`: a Cloud Machine's look reached the cloud after `attempts` tries.
 pub fn log_appearance_saved(project_id: &str, attempts: u32) {
@@ -223,6 +233,34 @@ pub fn log_appearance_save_failed(
 
 impl CloudCatalog {
     /// Loaded project entries (`State::Ready`), or an empty slice otherwise.
+    pub fn visible_projects(&self, cx: &App) -> Vec<CloudEntry> {
+        let Some(org) = super::active_organization(cx) else {
+            return Vec::new();
+        };
+        if self
+            .loaded_for
+            .as_ref()
+            .is_some_and(|b| !super::account::binding_is_current(cx, b))
+        {
+            return Vec::new();
+        }
+        let mut entries = projects_in(self.projects(), &org.id);
+        entries.sort_by(|a, b| {
+            let at = self.activity.get(&a.id).copied().or(a.updated);
+            let bt = self.activity.get(&b.id).copied().or(b.updated);
+            bt.cmp(&at).then_with(|| a.name.cmp(&b.name))
+        });
+        entries
+    }
+
+    pub fn visible_creation(&self, cx: &App) -> Option<&CreatingCloudMachine> {
+        let org = super::active_organization(cx).map(|m| m.id.as_str());
+        self.creating
+            .as_ref()
+            .filter(|_| self.creating_org.as_deref() == org)
+    }
+
+    /// Account-wide source for reconciliation and background connections only.
     pub fn projects(&self) -> &[CloudEntry] {
         match &self.state {
             State::Ready(entries) => entries,
@@ -233,15 +271,13 @@ impl CloudCatalog {
     /// Whether `project_id` is currently being created & provisioned (should
     /// render in loading/"Creating…" state and not be entered yet).
     pub fn is_creating(&self, project_id: &str) -> bool {
-        self.creating
-            .as_ref()
-            .and_then(|c| c.project_id.as_deref())
-            == Some(project_id)
+        self.creating.as_ref().and_then(|c| c.project_id.as_deref()) == Some(project_id)
     }
 
     /// Marks a new Cloud Computer as creating/provisioning across all views.
     pub fn set_creating(&mut self, machine: CreatingCloudMachine, cx: &mut Context<Self>) {
         if self.creating.as_ref() != Some(&machine) {
+            self.creating_org = super::active_organization(cx).map(|org| org.id.clone());
             self.creating = Some(machine);
             cx.notify();
         }
@@ -266,11 +302,7 @@ impl CloudCatalog {
     /// Clears the in-flight creating marker for `attempt` (on `Live`, failure,
     /// or cancellation).
     pub fn clear_creating(&mut self, attempt: u64, cx: &mut Context<Self>) {
-        if self
-            .creating
-            .as_ref()
-            .is_some_and(|c| c.attempt == attempt)
-        {
+        if self.creating.as_ref().is_some_and(|c| c.attempt == attempt) {
             self.creating = None;
             cx.notify();
         }

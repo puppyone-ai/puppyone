@@ -429,7 +429,9 @@ impl Homepage {
         {
             return vec![];
         }
-        creatable_teams(self.spaces.read(cx).machines())
+        crate::features::cloud::active_organization(cx)
+            .map(|org| creatable_teams(std::slice::from_ref(org)))
+            .unwrap_or_default()
     }
     /// The audiences the dialog offers now.
     pub(in crate::app) fn create_audiences(&self, cx: &App) -> Vec<Audience> {

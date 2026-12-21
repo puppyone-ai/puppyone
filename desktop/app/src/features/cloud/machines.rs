@@ -26,6 +26,8 @@ pub fn name(machine: &OrganizationMembership) -> String {
 
 pub struct CloudMachines {
     core: CloudMachinesCore,
+    // Creation can finish before the new membership is discoverable.
+    created: Option<(String, String)>,
 }
 
 impl Deref for CloudMachines {
@@ -49,6 +51,7 @@ pub fn global(cx: &mut App) -> Entity<CloudMachines> {
         return service.0.clone();
     }
     let machines = cx.new(|_| CloudMachines {
+        created: None,
         core: CloudMachinesCore::new(
             (!cfg!(test)).then(|| crate::platform::data_dir().join("cloud")),
         ),
@@ -62,7 +65,37 @@ pub fn read(cx: &App) -> Option<&CloudMachines> {
     cx.try_global::<Service>().map(|s| s.0.read(cx))
 }
 
+/// Resolve against this login before exposing a cached organization to a view.
+pub fn current(cx: &App) -> Option<&CloudMachines> {
+    let (_, binding) = super::account::broker_and_binding(cx)?;
+    let store = read(cx)?;
+    (store.authority()? == CloudMachinesCore::authority_key(&binding)).then_some(store)
+}
+
+pub fn active(cx: &App) -> Option<&OrganizationMembership> {
+    current(cx)?.active_organization()
+}
+
+pub fn switch(authority: &str, id: &str, cx: &mut App) -> bool {
+    if current(cx).and_then(|m| m.authority()) != Some(authority) {
+        return false;
+    }
+    global(cx).update(cx, |m, cx| {
+        if !m.core.select_organization(authority, id) {
+            return false;
+        }
+        m.created = None;
+        cx.notify();
+        true
+    })
+}
+
 impl CloudMachines {
+    pub fn after_creation(&mut self, id: String, cx: &mut Context<Self>) {
+        self.ensure(true, true, true, cx);
+        self.created = self.authority().map(|key| (key.to_owned(), id));
+    }
+
     /// Reads the spaces for the signed-in account once per authority while
     /// `enabled` and `visible`; `retry` reads again.
     pub fn ensure(&mut self, enabled: bool, visible: bool, retry: bool, cx: &mut Context<Self>) {
@@ -85,6 +118,9 @@ impl CloudMachines {
                         crate::features::cloud::account::binding_is_current(cx, binding)
                     }) && s.core.finish(done)
                     {
+                        if let Some((key, id)) = s.created.take() {
+                            s.core.select_organization(&key, &id);
+                        }
                         cx.notify();
                     }
                 });

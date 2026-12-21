@@ -14,8 +14,7 @@ use crate::{
     ui::{
         appearance::ActiveAppearance,
         components::{
-            Icon, MenuItem, PopoverMenu, RowVariant, SidebarRow, SurfaceCorners,
-            SurfaceStyledExt,
+            Icon, MenuItem, PopoverMenu, RowVariant, SidebarRow, SurfaceCorners, SurfaceStyledExt,
         },
     },
     workspace::cloud::machines::{OrganizationMembership, PlanKey},
@@ -216,7 +215,9 @@ impl SettingsWorkspaceSurface {
                     let entity = entity.clone();
                     let chosen = space.id == current_id;
                     let mut item = MenuItem::new(crate::features::cloud::machine_name(space))
-                        .icon_element(crate::features::cloud::machine_mark(space).into_any_element())
+                        .icon_element(
+                            crate::features::cloud::machine_mark(space).into_any_element(),
+                        )
                         .detail_below(role_and_plan(space))
                         .on_click(move |_, cx| {
                             let id = id.clone();
@@ -267,7 +268,7 @@ impl SettingsWorkspaceSurface {
                 }
                 let entity = entity.clone();
                 menu.separator().item(
-                    MenuItem::new(tr("settings.space.create"))
+                    MenuItem::new(tr("native.organization.create"))
                         .icon_sized(Icon::new("plus").with_size(px(15.)).stroke(2.))
                         .on_click(move |_, cx| {
                             entity.update(cx, |_, cx| cx.emit(SettingsEvent::CreateSpace))

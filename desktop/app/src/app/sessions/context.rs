@@ -105,7 +105,7 @@ impl Sessions {
     /// A browse intent may have no chat. Leave the outgoing card and its
     /// native views alive, but detach them from focus, read receipts and input.
     pub fn browse_workspace(&mut self, target: WorkspaceTarget, cx: &mut Context<Self>) {
-        if self.context().workspace() == Some(&target) {
+        if !self.machine_visible(&target.machine()) || self.context().workspace() == Some(&target) {
             return;
         }
         if target.machine() != Machine::Local {

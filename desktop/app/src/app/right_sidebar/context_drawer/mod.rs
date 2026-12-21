@@ -21,7 +21,7 @@ use crate::{
         sessions::{Machine, Sessions},
     },
     features::{
-        cloud::{CatalogState, CloudCatalog, ScreenState},
+        cloud::{CloudCatalog, ScreenState},
         settings::PreferencesStore,
     },
     localization::t as tr,
@@ -433,37 +433,17 @@ impl ContextDrawer {
         hosted_fallback: bool,
         cx: &App,
     ) -> ResolvedComputer {
-        let mut cloud_entries: Vec<(String, String, bool)> = self
+        let cloud_entries: Vec<(String, String, bool)> = self
             .cloud_catalog
             .as_ref()
             .map(|catalog| {
                 let catalog = catalog.read(cx);
-                let mut list = match &catalog.state {
-                    CatalogState::Ready(entries) => entries.clone(),
-                    _ => Vec::new(),
-                };
-                list.sort_by(|a, b| {
-                    let at = catalog.activity.get(&a.id).copied().or(a.updated);
-                    let bt = catalog.activity.get(&b.id).copied().or(b.updated);
-                    bt.cmp(&at).then_with(|| a.name.cmp(&b.name))
-                });
+                let list = catalog.visible_projects(cx);
                 list.into_iter()
                     .map(|e| (e.id, e.name, e.can_delete))
                     .collect()
             })
             .unwrap_or_default();
-        if let Some(pid) = hosted_project
-            && !cloud_entries.iter().any(|(id, _, _)| id == pid)
-        {
-            cloud_entries.insert(
-                0,
-                (
-                    pid.to_owned(),
-                    tr("cloud.home.location.cloud").to_owned(),
-                    false,
-                ),
-            );
-        }
         let cloud_ids: Vec<&str> = cloud_entries.iter().map(|(id, _, _)| id.as_str()).collect();
         let sessions_entity = self.sessions.as_ref().and_then(WeakEntity::upgrade);
         let identities = if let Some(sessions) = &sessions_entity {

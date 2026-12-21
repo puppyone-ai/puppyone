@@ -106,9 +106,13 @@ pub(in crate::app) enum SessionsEvent {
     },
     /// A card came to the front; the window's files/ContextDrawer follow the
     /// Machine (and local folder) of the focused session.
-    Activated { generation: u64 },
+    Activated {
+        generation: u64,
+    },
     /// Unlike activation, an accepted local prompt reveals its preview.
-    LocalSubmitted { session: String },
+    LocalSubmitted {
+        session: String,
+    },
 }
 
 /// A sleeping Cloud Card clicked while its Cloud Machine was still `Cold` or
@@ -144,6 +148,10 @@ pub(in crate::app) struct Sessions {
     workbench: Entity<AgentBench>,
     launcher: Entity<AgentBenchLauncher>,
     library: Library,
+    // Keep the library and running sessions intact. Only its UI projection
+    // and activation are scoped to this login and its current organization.
+    visible_cloud: Option<HashSet<String>>,
+    organization: Option<(String, String)>,
     directory: local_directory::LocalDirectory,
     projects: HashMap<Machine, projects::ProjectView>,
     renaming: HashSet<String>,
@@ -211,7 +219,14 @@ impl Sessions {
         })
         .detach();
         let cloud_catalog = crate::features::cloud::global_catalog(cx);
-        cx.observe(&cloud_catalog, |s, catalog, cx| {
+        let memberships = crate::features::cloud::global_machines(cx);
+        cx.observe_in(&memberships, window, |s, _, window, cx| {
+            s.sync_organization(window, cx)
+        })
+        .detach();
+        cx.defer_in(window, |s, window, cx| s.sync_organization(window, cx));
+        cx.observe_in(&cloud_catalog, window, |s, catalog, window, cx| {
+            s.sync_organization(window, cx);
             let entries = catalog.read(cx).projects().to_vec();
             if !entries.is_empty() {
                 s.sync_cloud_appearances(&entries, cx);
@@ -261,6 +276,8 @@ impl Sessions {
             workbench,
             launcher,
             library: Library::default(),
+            visible_cloud: None,
+            organization: None,
             directory: Default::default(),
             projects: HashMap::new(),
             renaming: HashSet::new(),
@@ -288,6 +305,66 @@ impl Sessions {
             appearance_outbox: Default::default(),
             #[cfg(feature = "dev-capture")]
             lab: HashMap::new(),
+        }
+    }
+
+    fn sync_organization(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::features::cloud;
+        let catalog = cloud::global_catalog(cx);
+        let memberships = cloud::current_memberships(cx);
+        let organization = memberships.and_then(|m| {
+            Some((
+                m.authority()?.to_owned(),
+                m.active_organization()?.id.clone(),
+            ))
+        });
+        let catalog = catalog.read(cx);
+        let next: HashSet<_> = catalog
+            .visible_projects(cx)
+            .into_iter()
+            .map(|e| e.id)
+            .chain(
+                catalog
+                    .visible_creation(cx)
+                    .and_then(|m| m.project_id.clone()),
+            )
+            .collect();
+        let changed = self.organization != organization;
+        let enforce = self.visible_cloud.is_some()
+            || memberships.is_some()
+            || cloud::account::broker_and_binding(cx).is_some();
+        if !enforce {
+            return;
+        }
+        if !changed && self.visible_cloud.as_ref() == Some(&next) {
+            return;
+        }
+        self.organization = organization;
+        self.visible_cloud = Some(next);
+        // Switching organizations changes focus, never the lifecycle or owner
+        // of a computer. Avoid opening or waking a machine in the new org.
+        if (changed || catalog.fresh)
+            && (!self.machine_visible(&self.active_machine())
+                || self
+                    .pending_cloud_card
+                    .as_ref()
+                    .is_some_and(|p| !self.cloud_visible(&p.project_id)))
+        {
+            self.open_session_on(Machine::Local, None, true, window, cx);
+        }
+        cx.notify();
+    }
+
+    fn cloud_visible(&self, project: &str) -> bool {
+        self.visible_cloud
+            .as_ref()
+            .is_none_or(|ids| ids.contains(project))
+    }
+
+    pub(in crate::app) fn machine_visible(&self, machine: &Machine) -> bool {
+        match machine {
+            Machine::Cloud(id) => self.cloud_visible(id),
+            Machine::Local | Machine::Remote(_) => true,
         }
     }
 
@@ -702,6 +779,9 @@ impl Sessions {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if project_id.is_some_and(|id| !self.cloud_visible(id)) {
+            return;
+        }
         self.launcher
             .update(cx, |l, cx| l.new_hosted_team_chat(project_id, window, cx));
     }
@@ -716,6 +796,9 @@ impl Sessions {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.cloud_visible(&project_id) {
+            return;
+        }
         if new_team_chat
             && self
                 .launcher
@@ -777,6 +860,9 @@ impl Sessions {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.cloud_visible(project_id) {
+            return;
+        }
         let (card_id, local_session_id, changed) = self
             .library
             .ensure_cloud_session_card(project_id, session_id);
@@ -792,6 +878,9 @@ impl Sessions {
     /// saved cards yet. Emits [`SessionsEvent::Activated`] so `ActiveContext`,
     /// `RightSidebar`, and the top-right computer badge switch atomically.
     pub fn open_machine(&mut self, machine: Machine, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.machine_visible(&machine) {
+            return;
+        }
         let selected = match &machine {
             Machine::Remote(id) => {
                 let Some(folder) = self.remote_chat_folder(id, cx) else {
@@ -862,7 +951,9 @@ impl Sessions {
 
     /// Whether card `card` is listed: one of its sessions has started.
     pub fn listed(&self, card: &Card) -> bool {
-        !self.directory_denied(card) && card.sessions.iter().any(|c| self.started(c))
+        self.machine_visible(&card.machine)
+            && !self.directory_denied(card)
+            && card.sessions.iter().any(|c| self.started(c))
     }
 
     /// `place`'s listed cards, in order.
@@ -1574,6 +1665,13 @@ impl Sessions {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self
+            .library
+            .card(id)
+            .is_some_and(|c| !self.machine_visible(&c.machine))
+        {
+            return;
+        }
         if let Some(card) = self.library.card(id)
             && let Machine::Remote(device) = &card.machine
             && card.sessions.iter().any(|s| {
@@ -1851,9 +1949,11 @@ impl Sessions {
         let Some(id) = self.session_of_tab(tab) else {
             return;
         };
-        if !self.library.card_of(&id).is_some_and(|c| {
-            c.machine.is_local() && c.space.is_none() && !self.listed(c)
-        }) {
+        if !self
+            .library
+            .card_of(&id)
+            .is_some_and(|c| c.machine.is_local() && c.space.is_none() && !self.listed(c))
+        {
             return;
         }
         let slot = super::agent_bench::LauncherSlot::of(group, Some(tab));
@@ -1893,6 +1993,9 @@ impl Sessions {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.machine_visible(&machine) {
+            return;
+        }
         self.pending_cloud_card = None;
         self.workbench
             .update(cx, |w, cx| w.set_pending_card(None, cx));
