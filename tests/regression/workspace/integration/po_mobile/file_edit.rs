@@ -94,6 +94,35 @@ fn nonuniform_text_stale_binding_deleted_file_and_replaced_lease_fail_closed() {
 }
 
 #[test]
+fn file_watch_filters_named_changes_but_honors_rescans() {
+    use po_workspace::workspace::{contracts::RelativePath, ports::WatchEvent, testing::Resources};
+    use std::{path::Path, time::Duration};
+    use tokio::time::timeout;
+
+    let (_root, shared, _ws) = fixture();
+    let provider = Arc::new(Resources::default());
+    files::install_fixture(&shared, Workspace::from_provider(provider.clone()).unwrap());
+    let mobile = Mobile { shared };
+    let changed = |path: &str| {
+        WatchEvent::Changed(vec![RelativePath::new(Path::new(path)).unwrap()])
+    };
+    crate::runtime::get().block_on(async {
+        let watch = mobile.watch_file("project".into(), "docs/note.md".into()).await.unwrap();
+        let next = || timeout(Duration::from_secs(1), watch.next_change(8));
+        assert!(next().await.unwrap().unwrap()); // registration
+        assert_eq!(provider.subscribers(), 1);
+        provider.publish(changed("docs/unrelated.md"));
+        assert!(timeout(Duration::from_millis(450), watch.next_change(8)).await.is_err());
+        for event in [changed("docs/note.md"), changed("docs"), WatchEvent::Invalidated] {
+            provider.publish(event);
+            assert!(next().await.unwrap().unwrap());
+        }
+        watch.stop();
+        assert!(!next().await.unwrap().unwrap());
+    });
+}
+
+#[test]
 fn file_watch_rejects_escape_and_wakes_an_idle_consumer_on_stop() {
     use std::time::Duration;
 

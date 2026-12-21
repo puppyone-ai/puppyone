@@ -358,24 +358,20 @@ fn open_phone_file_observes_desktop_replacement_then_writes_the_new_revision() {
         tokio::time::timeout(Duration::from_secs(5), watch.next_change(8)).await.unwrap().unwrap()
     });
     assert!(next()); // local subscription registered
-    // The local registration, Host baseline and filesystem startup events
-    // can arrive separately or coalesce. Require a quiet reconciliation
-    // interval before attributing a wake to the unrelated write below.
-    rt.block_on(async {
-        tokio::time::timeout(Duration::from_secs(8), async {
-            while let Ok(event) =
-                tokio::time::timeout(Duration::from_secs(2), watch.next_change(8)).await
-            {
-                assert!(event.unwrap(), "file watch stopped during registration");
-            }
-        })
-        .await
-        .expect("file watch never settled after registration");
-    });
+    // A real Host may request a full rescan on registration or when the
+    // directory changes. Even then a sibling write must leave this file
+    // untouched. The path-specific notification contract is tested with
+    // explicit events in file_watch_filters_named_changes_but_honors_rescans.
     std::fs::write(root.join("unrelated.md"), "ignore").unwrap();
-    assert!(rt.block_on(async {
-        tokio::time::timeout(Duration::from_millis(450), watch.next_change(8)).await.is_err()
-    }));
+    rt.block_on(async {
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(450);
+        while let Ok(event) = tokio::time::timeout_at(deadline, watch.next_change(8)).await {
+            assert!(event.unwrap(), "watch stopped before replacement");
+            let observed = folder.clone().edit_file("note.md".into()).await.unwrap();
+            assert_eq!(observed.text, "original");
+        }
+    });
+    assert_eq!(edit().text, "original");
     let replacement = root.join("staged.tmp");
     std::fs::write(&replacement, "desktop").unwrap();
     std::fs::rename(replacement, &path).unwrap();
