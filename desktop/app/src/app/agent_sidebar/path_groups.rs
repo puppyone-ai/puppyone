@@ -314,10 +314,7 @@ impl AgentSidebar {
             .gap(px(visuals::spacing().inline))
             .items_center()
             .rounded(px(visuals::corners().button))
-            .when(flat, |d| {
-                d.text_size(px((theme::ty().left.content - 1.).max(11.)))
-                    .text_color(theme::location_ink(t))
-            })
+            .text_size(px(theme::ty().left.meta))
             .when(!flat, |d| {
                 let (active, tip) = match heading {
                     PathHeading::Remote { device, folder, .. } => (
@@ -331,11 +328,10 @@ impl AgentSidebar {
                         path.display().to_string(),
                     ),
                 };
-                d.text_size(px(theme::ty().left.meta))
-                    .text_color(if active { t.ink_secondary() } else { t.muted })
+                d.text_color(if active { t.ink_secondary() } else { t.muted })
                     .tooltip(tooltip(tip))
             })
-            .child(div().min_w_0().truncate().child(name.clone()))
+            .child(self.group_label(name.clone(), t))
             .when_some(parent.filter(|_| flat), |d, label| {
                 d.child(
                     div()
