@@ -31,12 +31,16 @@ impl Transfers {
                 Stage::Done(path, _timeout) => (true, path.clone()),
                 _ => unreachable!(),
             };
-            let message = match (done, panel.action) {
-                (false, _) => tr("ade.transfer.running"),
-                (_, Action::Download) => tr("ade.transfer.downloaded"),
-                (_, Action::Upload) => tr("ade.transfer.uploaded"),
-                (_, Action::Copy) => tr("ade.transfer.copied"),
-                (_, Action::Move) => tr("ade.transfer.moved"),
+            let message = if done && panel.folder {
+                tr("ade.transfer.folderDone")
+            } else {
+                match (done, panel.action) {
+                    (false, _) => tr("ade.transfer.running"),
+                    (_, Action::Download) => tr("ade.transfer.downloaded"),
+                    (_, Action::Upload | Action::UploadFolder) => tr("ade.transfer.uploaded"),
+                    (_, Action::Copy) => tr("ade.transfer.copied"),
+                    (_, Action::Move) => tr("ade.transfer.moved"),
+                }
             };
             return Some(
                 h_flex()
@@ -112,12 +116,16 @@ impl Transfers {
                     )
                     .child(div().flex_1().truncate().child(title)),
             );
-        } else if picker.local_only {
+        } else if picker.local_only && !loading {
             dialog = dialog.child(
                 div()
                     .text_color(t.muted)
                     .text_size(px(ty.caption))
-                    .child(tr("ade.transfer.sameOnly")),
+                    .child(tr(if picker.too_large {
+                        "ade.transfer.large"
+                    } else {
+                        "ade.transfer.sameOnly"
+                    })),
             );
         }
         let list = if loading || count == 0 {
@@ -142,6 +150,7 @@ impl Transfers {
                 cx.processor(|s, range: std::ops::Range<usize>, _, cx| {
                     let Some(Panel {
                         stage: Stage::Choose(picker),
+                        ws,
                         ..
                     }) = &s.transfer
                     else {
@@ -166,6 +175,7 @@ impl Transfers {
                                     };
                                 (place.title.clone(), icon, Navigate::Open(place))
                             };
+                            let blocked = matches!(&nav, Navigate::Open(place) if picker.blocked(place.target.as_ref(),ws));
                             let t = cx.palette();
                             let spacing = visuals::spacing();
                             Some(
@@ -176,14 +186,16 @@ impl Transfers {
                                     .gap(px(spacing.inline))
                                     .px(px(spacing.normal))
                                     .rounded(px(visuals::corners().field))
-                                    .cursor_pointer()
-                                    .hover(move |r| r.bg(t.hover))
                                     .child(Icon::new(icon))
                                     .child(div().flex_1().truncate().child(title))
-                                    .child(Icon::new("chevron-right"))
-                                    .on_click(cx.listener(move |s, _, _, cx| {
-                                        s.navigate_transfer(nav.clone(), cx)
-                                    })),
+                                    .when(blocked, |row| row.text_color(t.muted))
+                                    .when(!blocked, |row| row
+                                        .cursor_pointer()
+                                        .hover(move |r| r.bg(t.hover))
+                                        .child(Icon::new("chevron-right"))
+                                        .on_click(cx.listener(move |s, _, _, cx| {
+                                            s.navigate_transfer(nav.clone(), cx)
+                                        }))),
                             )
                         })
                         .collect::<Vec<_>>()
@@ -205,8 +217,30 @@ impl Transfers {
                 .label(tr("native.editor.externalDrop.cancel"))
                 .on_click(cx.listener(|s, _, _, cx| s.dismiss_picker(cx))),
         );
+        if !loading && picker.local_only && !picker.too_large && picker.current.is_none() {
+            dialog = dialog.footer(
+                Button::new("transfer-use-copy")
+                    .label(Action::Copy.label())
+                    .disabled(loading)
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        if let Some(Panel {
+                            action,
+                            stage: Stage::Choose(p),
+                            ..
+                        }) = &mut s.transfer
+                        {
+                            *action = Action::Copy;
+                            p.local_only = false;
+                            p.error = None;
+                            cx.notify();
+                        }
+                    })),
+            );
+        }
         if let Some(cur) = &picker.current {
-            let same = Arc::ptr_eq(&cur.ws, &panel.ws) && panel.path.parent() == Some(&cur.path);
+            let same = Arc::ptr_eq(&cur.ws, &panel.ws)
+                && (panel.path.parent() == Some(&cur.path)
+                    || (panel.folder && cur.path.starts_with(&panel.path)));
             dialog = dialog.footer(
                 Button::new("transfer-confirm")
                     .debug_selector(|| "transfer-confirm".into())

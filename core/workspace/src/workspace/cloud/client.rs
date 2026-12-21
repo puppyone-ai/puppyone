@@ -35,6 +35,7 @@ pub(super) struct Shared {
     pub sandbox: Arc<Mutex<super::sandbox::CloudSandbox>>,
     pub descriptor: Descriptor,
     pub epoch: AtomicU64,
+    pub guarded_moves: AtomicBool,
     pub mutations: super::mutations::Mutations,
     files: Flights<model::File>,
     lists: Flights<Vec<Entry>>,
@@ -59,6 +60,7 @@ impl Shared {
             sandbox,
             descriptor,
             epoch: AtomicU64::new(0),
+            guarded_moves: AtomicBool::new(false),
             mutations: Default::default(),
             files: Flights::default(),
             lists: Flights::default(),
@@ -207,7 +209,8 @@ impl Shared {
         {
             Ok(value) => {
                 check_fenced()?;
-                model::entries(value, &root).map_err(VerifyError::Contract)
+                self.parse_listing(value, &root, false)
+                    .map_err(VerifyError::Contract)
             }
             Err(error) => {
                 let elapsed = started.elapsed();
@@ -231,10 +234,27 @@ impl Shared {
     /// Snapshot safety checks must consult storage on each observation: a
     /// live Explorer listing can legitimately precede an unreceived SSE event.
     pub fn fresh_list(&self, path: &RelativePath) -> Result<Vec<Entry>> {
-        model::entries(
-            self.request(self.endpoint("/files", Some(path), Method::GET, None)?)?,
-            path,
-        )
+        self.live_listing(path, false)
+    }
+    pub fn live_listing(&self, path: &RelativePath, strict: bool) -> Result<Vec<Entry>> {
+        let value = self.request(self.endpoint("/files", Some(path), Method::GET, None)?)?;
+        self.parse_listing(value, path, strict)
+    }
+    fn parse_listing(&self, value: Value, path: &RelativePath, strict: bool) -> Result<Vec<Entry>> {
+        self.guarded_moves.store(
+            value["remove_if_revision"] == true && value["remove_empty_dir"] == true,
+            Ordering::Release,
+        );
+        if strict
+            && (value["incomplete"] == true
+                || value["entries"].as_array().is_none_or(|rows| {
+                    rows.iter()
+                        .any(|row| !matches!(row["kind"].as_str(), Some("file" | "directory")))
+                }))
+        {
+            return Err(Error::unsupported());
+        }
+        model::entries(value, path)
     }
     pub fn file(&self, path: &RelativePath) -> Result<model::File> {
         let key = model::path(path, false)?.to_owned();
@@ -308,6 +328,30 @@ impl Shared {
         path: &RelativePath,
         destination: Option<&RelativePath>,
     ) -> Result<()> {
+        self.mutate(action, path, destination, None)
+    }
+    pub fn remove_guarded(&self, path: &RelativePath, revision: Option<&str>) -> Result<()> {
+        if !self.guarded_moves.load(Ordering::Acquire) {
+            return Err(Error::unsupported());
+        }
+        self.mutate(
+            if revision.is_some() {
+                "remove_if_revision"
+            } else {
+                "remove_empty_dir"
+            },
+            path,
+            None,
+            revision,
+        )
+    }
+    fn mutate(
+        &self,
+        action: &str,
+        path: &RelativePath,
+        destination: Option<&RelativePath>,
+        revision: Option<&str>,
+    ) -> Result<()> {
         let mut paths = vec![path];
         paths.extend(destination);
         let _serial = self.mutations.acquire(&paths, || self.check())?;
@@ -322,11 +366,19 @@ impl Shared {
         if let Some(destination) = destination {
             body["destination"] = model::path(destination, false)?.into();
         }
+        let receipt = if let Some(revision) = revision {
+            body["expected_revision"] = revision.into();
+            json!({"removed_revision": revision})
+        } else if action == "remove_empty_dir" {
+            json!({"removed_empty_dir":true})
+        } else {
+            json!({})
+        };
         let changed: Vec<_> = paths.into_iter().cloned().collect();
         self.invalidate_paths(&changed, true);
         let result = self.request(self.endpoint("/files", Some(path), Method::POST, Some(body))?);
         self.invalidate_paths(&changed, true);
-        if result? != json!({}) {
+        if result? != receipt {
             return Err(Error::new(
                 ErrorKind::OutcomeUnknown,
                 "Cloud operation receipt could not be verified",

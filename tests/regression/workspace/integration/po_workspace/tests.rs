@@ -475,3 +475,46 @@ fn transfer_boundary_cancellation_collision_and_revocation_preserve_the_original
     assert_eq!(pending.finish().unwrap_err().kind, ErrorKind::StaleLease);
     assert!(original.exists() && dest.exists());
 }
+
+#[test]
+fn transfer_folder_preserves_hidden_and_empty_entries_and_keeps_changed_sources() {
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let source = Workspace::open(a.path()).unwrap();
+    let target = Workspace::open(b.path()).unwrap();
+    let dir = Path::new("tree");
+    let root = a.path().join(dir);
+    std::fs::create_dir_all(root.join("nested/empty")).unwrap();
+    std::fs::write(root.join("nested/.hidden"), [0, 255]).unwrap();
+    let from = || source.transfer_file(dir).unwrap();
+    let to = |name: &str| target.transfer_file(Path::new(name)).unwrap();
+    assert!(
+        from()
+            .transfer_folder(
+                source.transfer_file(Path::new("tree/nested/tree")).unwrap(),
+                false
+            )
+            .is_err()
+    );
+    let pending = from().transfer_folder(to("copy"), true).unwrap().unwrap();
+    assert!(b.path().join("copy/nested/empty").is_dir());
+    assert_eq!(
+        std::fs::read(b.path().join("copy/nested/.hidden")).unwrap(),
+        [0, 255]
+    );
+    std::fs::write(root.join("new"), "new").unwrap();
+    assert!(pending.finish().is_err());
+    assert!(root.join("nested/.hidden").exists());
+    assert!(from().transfer_folder(to("copy"), true).is_err());
+    assert!(!b.path().join("copy/new").exists());
+    let pending = from().transfer_folder(to("next"), true).unwrap().unwrap();
+    std::fs::write(root.join("new"), "changed").unwrap();
+    assert!(pending.finish().is_err());
+    assert_eq!(std::fs::read(root.join("new")).unwrap(), b"changed");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(a.path(), root.join("loop")).unwrap();
+        assert!(from().transfer_folder(to("looped"), false).is_err());
+        assert!(!b.path().join("looped").exists());
+    }
+}

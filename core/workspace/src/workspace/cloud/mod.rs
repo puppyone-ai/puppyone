@@ -477,6 +477,21 @@ impl DataPort for Cloud {
         self.shared.change("move", from, Some(&destination))?;
         Ok(destination)
     }
+    fn list_for_transfer(&self, path: &RelativePath) -> Result<Vec<Entry>> {
+        self.shared.live_listing(path, true)
+    }
+    fn supports_conditional_remove(&self) -> bool {
+        self.shared.guarded_moves.load(Ordering::Acquire)
+    }
+    fn supports_empty_remove(&self) -> bool {
+        self.supports_conditional_remove()
+    }
+    fn remove_if_revision(&self, path: &RelativePath, revision: &str) -> Result<()> {
+        self.shared.remove_guarded(path, Some(revision))
+    }
+    fn remove_empty_dir(&self, path: &RelativePath) -> Result<()> {
+        self.shared.remove_guarded(path, None)
+    }
     fn remove(&self, path: &RelativePath) -> Result<()> {
         self.shared.change("remove", path, None)
     }

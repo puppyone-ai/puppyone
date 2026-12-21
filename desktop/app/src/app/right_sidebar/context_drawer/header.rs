@@ -397,27 +397,33 @@ impl ContextDrawer {
                 }
                 if files_selected {
                     if let Some(id) = upload.clone() {
-                        let host = host.clone();
-                        let explorer = explorer.clone();
-                        menu = menu
-                            .item(
-                                MenuItem::new(Action::Upload.label())
-                                    .selector("inspector-menu-upload")
-                                    .icon("upload")
+                        for (action, selector, icon) in [
+                            (Action::Upload, "inspector-menu-upload", "upload"),
+                            (
+                                Action::UploadFolder,
+                                "inspector-menu-upload-folder",
+                                "folder-plus",
+                            ),
+                        ] {
+                            let host = host.clone();
+                            let explorer = explorer.clone();
+                            let id = id.clone();
+                            menu = menu.item(
+                                MenuItem::new(action.label())
+                                    .selector(selector)
+                                    .icon(icon)
                                     .on_click(move |_, cx| {
                                         let _ = host.update(cx, |s, cx| {
                                             s.actions_menu_open = false;
                                             cx.notify();
                                         });
                                         explorer.update(cx, |_, cx| {
-                                            cx.emit(ExplorerEvent::Transfer(
-                                                Action::Upload,
-                                                id.clone(),
-                                            ))
+                                            cx.emit(ExplorerEvent::Transfer(action, id.clone()))
                                         });
                                     }),
-                            )
-                            .separator();
+                            );
+                        }
+                        menu = menu.separator();
                     }
                     for (mode, selector, icon_name, label_key) in [
                         (

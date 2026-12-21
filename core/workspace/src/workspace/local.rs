@@ -17,7 +17,7 @@ mod adapter;
 mod rename;
 mod session_reader;
 pub(super) mod transfer;
-pub(super) use adapter::{open, open_file_parent};
+pub(super) use adapter::{open, open_file_parent, open_transfer_parent};
 
 use super::MAX_TEXT_BYTES;
 

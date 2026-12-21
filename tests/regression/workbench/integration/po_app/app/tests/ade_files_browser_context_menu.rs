@@ -150,6 +150,17 @@ fn ade_files_browser_icons_list_search_and_nested_folder_right_click_reuse_explo
         .unwrap()
         .center();
     right_click(cx, nested_tile);
+    for key in [
+        "ade.transfer.copy",
+        "ade.transfer.move",
+        "ade.transfer.upload",
+        "ade.transfer.uploadFolder",
+    ] {
+        assert!(
+            cx.debug_bounds(menu_item_selector(key)).is_some(),
+            "missing folder action {key}"
+        );
+    }
     assert!(
         cx.debug_bounds(new_entry_sel).is_some(),
         "nested folder inside a collapsed Tree parent must still show folder actions"
