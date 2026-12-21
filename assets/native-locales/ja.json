@@ -231,6 +231,7 @@
   "cloud.sandbox.screen.controlHint": "画面をクリックして操作",
   "cloud.sandbox.screen.displayAsleep": "ディスプレイはスリープ中 · クリックして復帰",
   "cloud.sandbox.screen.displayOptions": "表示オプション",
+  "cloud.sandbox.screen.expand": "画面を拡大",
   "cloud.sandbox.screen.powerSleep": "ディスプレイをスリープ",
   "cloud.sandbox.screen.powerWake": "ディスプレイを復帰",
   "cloud.sandbox.screen.reconnect": "再接続",

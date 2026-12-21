@@ -3,7 +3,7 @@
 //! lives inside `···` and `Settings`):
 //! - Row 2 (38px nav bar): `<` Back / `>` Forward, interactive folder path
 //!   breadcrumbs (collapsing deep trails into a clickable `…` ancestor menu),
-//!   and inline Search (`🔍` expands the search pill right in Row 2 with `Esc`).
+//!   and inline search (the drawer header opens the field in Row 2).
 //! - `Icons` (Grid) view using canonical `48×48` v1.2.3 tactile skeuomorphic
 //!   [`FileTileIcon`] tiles with fixed `82px` width + `4px` gap and smooth
 //!   `240ms` Plan A FLIP column-reflow glide.
@@ -42,6 +42,57 @@ use po_ui_templates::surface::{Region, Slot};
 use std::{path::PathBuf, time::Instant};
 
 impl FilesBrowser {
+    /// Only move Search when both rows use the built-in layout. Authored
+    /// toolbars keep their slots and never acquire a second search button.
+    pub(in crate::app::right_sidebar) fn search_in_header(&self) -> bool {
+        self.skin.regions.drawer_header.is_none()
+            && self.skin.regions.files_toolbar.is_none()
+            && self
+                .skin
+                .root(Region::Drawer)
+                .find(Slot::DrawerHeader)
+                .is_some()
+            && self
+                .skin
+                .root(Region::Files)
+                .find(Slot::FilesToolbar)
+                .is_some()
+    }
+
+    pub(in crate::app::right_sidebar) fn search_button(
+        browser: Entity<Self>,
+        cx: &App,
+    ) -> AnyElement {
+        let metrics = visuals::drawer();
+        let t = cx.palette();
+        let hover = t.drawer_colors().hover;
+        let label = tr("ade.files.search");
+        gpui_kit::base::Button::new("ade-files-search-toggle")
+            .group("ade-files-search-toggle")
+            .debug_selector(|| "ade-files-search-toggle".into())
+            .accessibility_label(label)
+            .tooltip(crate::ui::components::tooltip(label))
+            .size(px(metrics.controls.button))
+            .flex_none()
+            .rounded(px(visuals::corners().field))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor(theme::clickable_cursor())
+            .hover(move |s| s.bg(hover))
+            .on_click(move |_, window, cx| {
+                browser.update(cx, |s, cx| s.toggle_search(window, cx));
+            })
+            .child(
+                Icon::new("search")
+                    .with_size(px(metrics.controls.icon))
+                    .stroke(metrics.lines.icon)
+                    .color(t.muted)
+                    .group_hover_color("ade-files-search-toggle", t.text),
+            )
+            .into_any_element()
+    }
+
     fn entry_selected(&self, path: &std::path::Path, cx: &App) -> bool {
         let tree = self.session.read(cx).tree();
         tree.selected == path || tree.selection.contains(path)
@@ -490,28 +541,7 @@ impl FilesBrowser {
             );
         }
 
-        let search_btn = div()
-            .id("ade-files-search-toggle")
-            .group("ade-files-search-toggle")
-            .debug_selector(|| "ade-files-search-toggle".into())
-            .w(px(drawer_metrics.controls.button))
-            .h(px(drawer_metrics.controls.button))
-            .flex_none()
-            .rounded(px(visuals::corners().field))
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor(theme::clickable_cursor())
-            .hover(move |s| s.bg(hover_bg))
-            .on_click(cx.listener(|s, _, window, cx| s.toggle_search(window, cx)))
-            .child(
-                Icon::new("search")
-                    .with_size(px(drawer_metrics.controls.icon))
-                    .stroke(drawer_metrics.lines.icon)
-                    .color(t.ink_tertiary())
-                    .group_hover_color("ade-files-search-toggle", t.text),
-            );
-
+        let search_btn = || Self::search_button(cx.entity(), cx);
         let root = self.skin.root(Region::Files);
         let switcher = || {
             h_flex()
@@ -568,7 +598,7 @@ impl FilesBrowser {
                 back: Some(back_btn.into_any_element()),
                 forward: Some(fwd_btn.into_any_element()),
                 breadcrumb: Some(trail.into_any_element()),
-                search: Some(search_btn.into_any_element()),
+                search: Some(search_btn()),
                 switcher: Some(switcher()),
             };
             let custom = render(&mut ui);
@@ -587,7 +617,7 @@ impl FilesBrowser {
                 bar.child(back_btn)
                     .child(fwd_btn)
                     .child(trail)
-                    .child(search_btn),
+                    .when(!self.search_in_header(), |bar| bar.child(search_btn())),
             );
             return parts::children(root, |n| match n.slot {
                 Slot::FilesToolbar => Some(
@@ -603,7 +633,7 @@ impl FilesBrowser {
         let mut back = Some(back_btn.into_any_element());
         let mut forward = Some(fwd_btn.into_any_element());
         let mut crumbs = Some(trail.into_any_element());
-        let mut search = Some(search_btn.into_any_element());
+        let mut search = Some(search_btn());
         parts::children(root, |n| {
             let control = match n.slot {
                 Slot::FileViewport => return Some(parts::viewport(n, body.take()?)),

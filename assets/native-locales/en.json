@@ -231,6 +231,7 @@
   "cloud.sandbox.screen.controlHint": "Click anywhere to take control",
   "cloud.sandbox.screen.displayAsleep": "Display asleep · Click to wake",
   "cloud.sandbox.screen.displayOptions": "Display options",
+  "cloud.sandbox.screen.expand": "Expand screen",
   "cloud.sandbox.screen.powerSleep": "Sleep display",
   "cloud.sandbox.screen.powerWake": "Wake display",
   "cloud.sandbox.screen.reconnect": "Reconnect",

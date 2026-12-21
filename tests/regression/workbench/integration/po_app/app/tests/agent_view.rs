@@ -904,22 +904,25 @@ fn inspector_drawer_toggles_files_preview_changes_and_auto_opens_on_file_open(
         .expect("inspector drawer header");
     let computer_bounds = cx
         .debug_bounds("inspector-computer-identity")
-        .expect("v3 Design B leading computer identity");
+        .expect("trailing computer toggle");
     let files_bounds = cx.debug_bounds("inspector-tab-files").expect("Files tab");
     assert!(cx.debug_bounds("inspector-tab-screen").is_none());
     let more_bounds = cx
         .debug_bounds("inspector-computer-more")
         .expect("Computer actions overflow button");
+    let search = cx
+        .debug_bounds("ade-files-search-toggle")
+        .expect("Files search");
     assert!(
-        computer_bounds.right() <= more_bounds.left()
-            && more_bounds.right() < files_bounds.left()
-            && header_bounds.right() - files_bounds.right() <= px(12.),
-        "identity and menu on the left; Files at the trailing edge"
+        files_bounds.left() - header_bounds.left() <= px(12.)
+            && files_bounds.right() < search.left()
+            && search.right() <= more_bounds.left()
+            && more_bounds.right() <= computer_bounds.left()
+            && header_bounds.right() - computer_bounds.right() <= px(12.),
+        "Files leads, followed by search, overflow and the computer toggle"
     );
-    assert!(
-        more_bounds.right() <= header_bounds.right(),
-        "computer actions button fits inside header bounds"
-    );
+    assert_eq!(computer_bounds.size.width, computer_bounds.size.height);
+    assert_eq!(search.center().y, header_bounds.center().y);
     assert!(
         cx.debug_bounds("inspector-tab-changes").is_none()
             && cx.debug_bounds("inspector-tab-settings").is_none()
@@ -945,6 +948,7 @@ fn inspector_drawer_toggles_files_preview_changes_and_auto_opens_on_file_open(
         assert!(s.right_shows(Surface::ComputerSettings, cx));
     });
     assert!(cx.debug_bounds("inspector-computer-settings").is_some());
+    assert!(cx.debug_bounds("ade-files-search-toggle").is_none());
     assert!(
         cx.debug_bounds("ade-files-toolbar").is_none(),
         "Row 2 files bar only appears inside Files"
@@ -1411,7 +1415,7 @@ fn right_sidebar_toggle_button_expands_and_collapses_from_same_top_right_spot(
     assert!(cx.debug_bounds("inspector-drawer-header").is_some());
 
     // Open in headerless mode: no collapse button sits outside the right drawer;
-    // instead, the leading computer identity chip inside the drawer shows the
+    // instead, the trailing computer button inside the drawer shows the
     // computer logo at rest, morphs its logo into the collapse button on hover,
     // and collapses the drawer on click.
     let open_header = cx
@@ -1429,6 +1433,12 @@ fn right_sidebar_toggle_button_expands_and_collapses_from_same_top_right_spot(
             && computer_chip.right() <= open_header.right(),
         "computer collapse chip lives inside the right drawer header: chip={computer_chip:?}, header={open_header:?}"
     );
+    assert!(
+        (computer_chip.center().x - closed_toggle.center().x).abs() <= px(1.),
+        "the computer must stay at the same position across the toggle: {closed_toggle:?} / {computer_chip:?}"
+    );
+    cx.simulate_mouse_move(point(px(640.), px(200.)), None, Modifiers::none());
+    draw(cx);
     assert!(
         cx.debug_bounds("inspector-computer-mark").is_some()
             && cx.debug_bounds("inspector-computer-collapse-icon").is_none(),
@@ -1467,7 +1477,7 @@ fn right_sidebar_toggle_button_expands_and_collapses_from_same_top_right_spot(
         assert!((local.center().y - control.center().y).abs() <= px(0.5));
     }
 
-    // Hovering over the computer name/chip morphs its logo into the collapse button.
+    // Hovering over the computer button morphs its logo into the collapse button.
     cx.simulate_mouse_move(computer_chip.center(), None, Modifiers::none());
     draw(cx);
     assert!(
@@ -1496,6 +1506,13 @@ fn right_sidebar_toggle_button_expands_and_collapses_from_same_top_right_spot(
         "clicking inspector-computer-identity collapses right sidebar"
     );
     assert!(cx.debug_bounds("inspector-drawer-header").is_none());
+    assert!(
+        cx.debug_bounds("toggle-right-sidebar-expand-icon")
+            .is_some(),
+        "the button under the pointer immediately offers to reopen the drawer"
+    );
+    cx.simulate_mouse_move(point(px(640.), px(200.)), None, Modifiers::none());
+    draw(cx);
     assert!(
         cx.debug_bounds("toggle-right-sidebar").is_some()
             && cx.debug_bounds("toggle-right-sidebar-mark").is_some(),

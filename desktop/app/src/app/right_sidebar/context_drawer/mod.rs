@@ -642,6 +642,8 @@ impl Render for ContextDrawer {
         use po_ui_templates::surface::{Region, Slot};
         let skin = self.files_browser.read(cx).skin.clone();
         let root = skin.root(Region::Drawer);
+        let showing_files = (self.surface == Surface::Files && empty_remote.is_none())
+            || (self.surface == Surface::Screen && !self.screen_tab_available(cx));
         let body = match self.surface {
             _ if self.surface != Surface::Screen && empty_remote.is_some() => {
                 empty_remote.expect("checked empty machine")
@@ -701,7 +703,7 @@ impl Render for ContextDrawer {
         root.paint
             .without_background()
             .apply(frame, false)
-            .children(self.render_frame(root, body, cx))
+            .children(self.render_frame(root, body, showing_files, cx))
             .into_any_element()
     }
 }
