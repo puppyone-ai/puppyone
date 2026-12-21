@@ -141,6 +141,27 @@ describe("Rust desktop acceptance workflow", () => {
 });
 
 describe("macOS internal release workflow", () => {
+  it("binds only the four protected staging credentials for the live checks", () => {
+    const readWorkflow = (name) => readFileSync(
+      new URL(`../../../../.github/workflows/${name}.yml`, import.meta.url), "utf8",
+    );
+    const caller = readWorkflow("desktop-internal-build").split("\n  live:\n")[1].split("\n  resolve:")[0];
+    const callee = readWorkflow("desktop-live-staging");
+    const contract = callee.split("\n  workflow_call:\n")[1].split("\n  schedule:")[0];
+    const cloud = callee.split("\n  cloud-staging:\n")[1].split("\n  agent-runtimes:")[0];
+    expect(caller).toContain("uses: ./.github/workflows/desktop-live-staging.yml");
+    expect(caller).toContain("    secrets:\n");
+    expect(caller.includes("secrets: inherit")).toBe(false);
+    expect(cloud).toContain("environment: staging-live-tests");
+    const names = ["STAGING_ACCOUNT_EMAIL", "STAGING_ACCOUNT_PASSWORD", "STAGING_SUPABASE_URL", "STAGING_SUPABASE_ANON_KEY"];
+    expect([...caller.matchAll(/\bsecrets\.(\w+)/g)].map(match => match[1]).sort()).toEqual([...names].sort());
+    for (const name of names) {
+      expect(caller).toContain(name + ": ${{ secrets." + name + " }}");
+      expect(contract).toContain("      " + name + ":");
+      expect(cloud).toContain("secrets." + name + " != ''");
+    }
+  });
+
   it("builds once and delegates atomic publication", () => {
     const workflow = readFileSync(
       new URL("../../../../.github/workflows/desktop-internal-build.yml", import.meta.url),
