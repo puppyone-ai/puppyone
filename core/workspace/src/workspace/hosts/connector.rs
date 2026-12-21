@@ -18,6 +18,7 @@ use super::{
     remote::{Socket, runtime},
     ssh::HostSsh,
 };
+use crate::cloud::auth::Routes;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_util::{SinkExt, StreamExt, future::BoxFuture};
 use serde_json::{Value, json};
@@ -751,31 +752,32 @@ async fn serve(
 /// The device connection through the Cloud's own endpoints.
 pub struct HttpGateway {
     deployment: String,
-    client: reqwest::Client,
+    routes: Routes,
 }
 impl HttpGateway {
     pub fn new(deployment: &str) -> Self {
         Self {
             deployment: deployment.trim_end_matches('/').to_owned(),
-            client: crate::platform::proxy::system(reqwest::Client::builder())
-                .redirect_policy(reqwest::redirect::Policy::none())
-                .timeout(Duration::from_secs(15))
-                .build()
-                .expect("HTTP client"),
+            routes: Routes::new().expect("HTTP client"),
         }
     }
 }
 impl Gateway for HttpGateway {
     fn challenge(&self, device: &str, body: Value) -> BoxFuture<'static, Result<Value, Refused>> {
-        let request = self
-            .client
-            .post(format!(
-                "{}/hosts/devices/{device}/device-challenge",
-                self.deployment
-            ))
-            .json(&body);
+        let url = format!(
+            "{}/hosts/devices/{device}/device-challenge",
+            self.deployment
+        );
+        let routes = self.routes.clone();
         Box::pin(async move {
-            let response = request.send().await.map_err(|_| Refused::default())?;
+            let url = url::Url::parse(&url).map_err(|_| Refused::default())?;
+            let response = routes
+                .client(&url)
+                .post(url)
+                .json(&body)
+                .send()
+                .await
+                .map_err(|_| Refused::default())?;
             let status = response.status().as_u16();
             let body: Value = response.json().await.unwrap_or_default();
             if (200..300).contains(&status) {
@@ -785,19 +787,26 @@ impl Gateway for HttpGateway {
         })
     }
     fn connect(&self, url: url::Url) -> BoxFuture<'static, Result<Box<dyn Socket>, String>> {
+        let routes = self.routes.clone();
         Box::pin(async move {
-            let (socket, _) = tokio_tungstenite::connect_async(url.as_str())
+            let socket = routes
+                .websocket(&url, None, &[], Duration::from_secs(15))
                 .await
                 .map_err(|e| e.to_string())?;
             Ok(Box::new(socket) as Box<dyn Socket>)
         })
     }
     fn authorities(&self) -> BoxFuture<'static, Result<Vec<String>, String>> {
-        let request = self
-            .client
-            .get(format!("{}/hosts/ssh-authority", self.deployment));
+        let url = format!("{}/hosts/ssh-authority", self.deployment);
+        let routes = self.routes.clone();
         Box::pin(async move {
-            let response = request.send().await.map_err(|e| e.to_string())?;
+            let url = url::Url::parse(&url).map_err(|_| "Invalid SSH authority address.")?;
+            let response = routes
+                .client(&url)
+                .get(url)
+                .send()
+                .await
+                .map_err(|_| "SSH authority unavailable.")?;
             if !response.status().is_success() {
                 return Err(format!(
                     "SSH authority unavailable ({}).",

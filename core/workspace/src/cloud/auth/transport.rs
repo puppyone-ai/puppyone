@@ -80,8 +80,7 @@ pub enum ServiceCode {
     OperationRejected,
 }
 /// A folder's byte tunnel (`openHostTunnelSocket`).
-pub type HostTunnel =
-    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+pub type HostTunnel = tokio_tungstenite::WebSocketStream<reqwest::Upgraded>;
 
 /// Binary WebSocket channel for a Cloud Computer screen session (`VncScreenViewer`).
 /// Bridged inside the transport runtime so callers never depend on a specific async reactor.
