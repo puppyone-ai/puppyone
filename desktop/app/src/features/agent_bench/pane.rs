@@ -12,7 +12,7 @@
 use super::header::window_drag_area;
 use super::*;
 use crate::theme::visuals;
-use crate::ui::agent_brand_mark::{LauncherIdentity, monochrome_mark};
+use crate::ui::agent_brand_mark::{LauncherIdentity, navigation_mark};
 use crate::ui::components::{Icon, IconButton};
 use gpui_kit::component::Sizable as _;
 
@@ -85,13 +85,12 @@ const PANE_ACTION_STROKE: f32 = 1.4;
 /// Quiet icon size for secondary pane header controls (`22×22px` button).
 const PANE_ACTION_ICON: f32 = 13.;
 
-/// An Agent's monochrome product mark, the shell's (`LauncherIdentity::brand`
-/// reads any other key as the shell), or a chat bubble for none: tinted to the
-/// exact `color` of the chat header title so logo and title share one quiet tone.
+/// Provider marks share their ink with sidebar rows. Shell and placeholder
+/// symbols keep the pane's own foreground.
 fn agent_mark(icon_key: Option<&str>, color: Rgba, t: &Theme, edge: f32) -> AnyElement {
     match icon_key.map(LauncherIdentity::brand) {
         Some(LauncherIdentity::Brand(runtime)) => {
-            monochrome_mark(runtime, t.dark, edge, color, t.agent()).into_any_element()
+            navigation_mark(runtime, edge, t).into_any_element()
         }
         Some(LauncherIdentity::Shell) => Icon::new("square-terminal")
             .with_size(px(edge))
@@ -431,8 +430,8 @@ impl AgentBench {
                     let menu = IconButton::new(
                         ("pane-menu", group),
                         Icon::new("chevron-down")
-                            .with_size(px(PANE_ACTION_ICON))
-                            .stroke(PANE_ACTION_STROKE),
+                            .with_size(px(visuals::sidebar().mark_size))
+                            .stroke(visuals::sidebar().detail_stroke),
                     )
                     .xsmall()
                     .color(t.muted)
