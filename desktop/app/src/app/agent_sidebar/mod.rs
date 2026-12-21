@@ -56,6 +56,7 @@ mod card_mark;
 mod card_row;
 mod customize;
 mod drag;
+mod edges;
 mod group_history;
 mod layout;
 mod list;
@@ -509,7 +510,12 @@ impl AgentSidebar {
             Some(row) => row.top + f32::from(top.offset_in_item),
             None => self.layout.total_height,
         };
-        scroll_y + (f32::from(position.y) - f32::from(frame_bounds.origin.y))
+        let origin = if self.layout.mode.under_controls {
+            frame_bounds.origin.y - px(edges::TOP)
+        } else {
+            frame_bounds.origin.y
+        };
+        scroll_y + f32::from(position.y - origin)
     }
 
     fn on_card_drag_move(
@@ -1907,8 +1913,7 @@ impl Render for AgentSidebar {
                 s.render_virtual_row(index, &t, cx)
             })
             .unwrap_or_else(|_| div().into_any_element())
-        })
-        .size_full();
+        });
         let s = self.sessions.read(cx);
         let menu = self.render_menu(s, cx);
         let history = self.render_group_history(window, cx);
@@ -1933,7 +1938,7 @@ impl Render for AgentSidebar {
             .on_drop(cx.listener(|s, drag: &PaneDrag, window, cx| {
                 s.handle_pane_drop(drag, window, cx);
             }))
-            .child(list_el)
+            .child(self.scroll_surface(list_el, &t))
             .children(pinned)
             .child(crate::ui::scrollbar::vertical(
                 "agent-sidebar-scrollbar",
