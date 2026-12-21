@@ -492,7 +492,7 @@ fn html_blocks_reduce_unsafe_parts_and_keep_the_rest() {
     assert_eq!(start("<ol start=\"1e9\"><li>x</li></ol>"), 1);
 }
 
-const CENTERED_README_HEADER: &str = "<div align=\"center\">\n  <img src=\"public/assets/brand/puppy/puppy-dark.svg\" alt=\"puppyone Logo\" width=\"72\" height=\"72\" />\n\n  <h1>puppyone</h1>\n\n  <p><b>A local-first editor. Built for you and your agents.</b></p>\n\n  <p>\n    <a href=\"https://www.puppyone.ai\"><img src=\"https://img.shields.io/badge/Website-puppyone.ai-39BC66?style=flat-square\" alt=\"Website\" /></a>\n    <a href=\"https://www.puppyone.ai/doc\"><img src=\"https://img.shields.io/badge/Docs-Read-D7F3FF?style=flat-square&logo=readthedocs&logoColor=black\" alt=\"Documentation\" /></a>\n    <a href=\"https://discord.gg/zwJ9Y3Uvpd\"><img src=\"https://img.shields.io/badge/Discord-Join-5865F2?style=flat-square&logo=discord&logoColor=white\" alt=\"Discord\" /></a>\n    <a href=\"https://x.com/puppyone_ai\"><img src=\"https://img.shields.io/badge/X-(Twitter)-000000?style=flat-square&logo=x&logoColor=white\" alt=\"X\" /></a>\n  </p>\n</div>";
+const CENTERED_README_HEADER: &str = "<div align=\"center\">\n  <img src=\"public/assets/brand/puppy/puppy-dark.svg\" alt=\"puppyone Logo\" width=\"72\" height=\"72\" />\n\n  <h1>puppyone</h1>\n\n  <p><b>A local-first editor. Built for you and your agents.</b></p>\n\n  <p>\n    <a href=\"https://www.puppyone.ai\"><img src=\"https://readme-badges.example/badge/Website-puppyone.ai-39BC66?style=flat-square\" alt=\"Website\" /></a>\n    <a href=\"https://www.puppyone.ai/doc\"><img src=\"https://readme-badges.example/badge/Docs-Read-D7F3FF?style=flat-square&logo=readthedocs&logoColor=black\" alt=\"Documentation\" /></a>\n    <a href=\"https://discord.gg/zwJ9Y3Uvpd\"><img src=\"https://readme-badges.example/badge/Discord-Join-5865F2?style=flat-square&logo=discord&logoColor=white\" alt=\"Discord\" /></a>\n    <a href=\"https://x.com/puppyone_ai\"><img src=\"https://readme-badges.example/badge/X-(Twitter)-000000?style=flat-square&logo=x&logoColor=white\" alt=\"X\" /></a>\n  </p>\n</div>";
 
 /// `markdownHtmlConformance.test.ts`: `mounts the complete README header
 /// instead of raw fragments` (editable and read-only) — one HTML widget
@@ -501,6 +501,10 @@ const CENTERED_README_HEADER: &str = "<div align=\"center\">\n  <img src=\"publi
 /// … image is unavailable` (an unresolved local or a plain-HTTP image).
 #[gpui::test]
 fn the_readme_header_mounts_whole_and_missing_images_keep_their_alt(cx: &mut TestAppContext) {
+    use crate::file_bench::viewers::markdown::platform::policy::network::fake;
+
+    // Exercise remote image layout without waiting for public DNS or a badge server.
+    fake::set_host("readme-badges.example", None, &[]);
     for read_only in [false, true] {
         let (view, cx) = setup_with_focus(cx, CENTERED_README_HEADER, false);
         view.update_in(cx, |v, _, cx| v.set_read_only(read_only, cx));
