@@ -71,21 +71,11 @@ pub struct TranscriptInput {
 
 impl TranscriptInput {
     /// The transcript's part of a chat's state and view model.
-    pub fn of(state: &AgentControllerState, view: &AgentChatViewModel) -> Self {
-        let pending = (state
-            .pending_prompt
-            .as_deref()
-            .is_some_and(|p| !p.is_empty())
-            || !view.pending_references.is_empty())
-        .then(|| PendingTranscriptSubmission {
-            id: view
-                .pending_submission_id
-                .clone()
-                .unwrap_or_else(|| "pending-submission".into()),
-            prompt: state.pending_prompt.clone().unwrap_or_default(),
-            references: view.pending_references.clone(),
-            prompt_mentions: view.pending_prompt_mentions.clone(),
-        });
+    pub fn of(
+        state: &AgentControllerState,
+        view: &AgentChatViewModel,
+        pending: Option<PendingTranscriptSubmission>,
+    ) -> Self {
         Self {
             projection: state.projection.clone(),
             pending,

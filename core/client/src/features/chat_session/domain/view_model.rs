@@ -3,8 +3,8 @@
 use super::history_presentation::agent_history_notice;
 use super::panel_presentation::{readiness_status_code, session_status_code};
 use crate::agent::contract::dto::{
-    Approval, Capability, DraftReference, Model, PromptMention, Question,
-    ReferenceInputCapabilities, RuntimeCatalogEntry, RuntimeReadiness, SlashCommand,
+    Approval, Capability, Model, Question, ReferenceInputCapabilities, RuntimeCatalogEntry,
+    RuntimeReadiness, SlashCommand,
 };
 use crate::agent::contract::session_port::ErrorDescriptor;
 use crate::agent::contract::session_port::{
@@ -89,9 +89,6 @@ pub struct AgentChatViewModel {
     pub commands: Vec<SlashCommand>,
     pub steer_available: bool,
     pub queue_available: bool,
-    pub pending_submission_id: Option<String>,
-    pub pending_references: Vec<DraftReference>,
-    pub pending_prompt_mentions: Vec<PromptMention>,
     pub approval: Option<Approval>,
     pub approval_resolving: bool,
     pub question: Option<Question>,
@@ -219,8 +216,6 @@ pub fn derive_agent_chat_view_model(
         reply_in_flight(question.as_ref().and_then(|q| q.reply_status.as_deref()));
     let (session_controls, commands, steer_available, queue_available) =
         derive_composer_configuration(state);
-    let (pending_submission_id, pending_references, pending_prompt_mentions) =
-        derive_pending_transcript(state);
     AgentChatViewModel {
         presentation: derive_presentation(state, &runtime, degraded_recovery.is_some()),
         composer_placeholder: composer_placeholder(state, &runtime, &activity, &policy),
@@ -242,9 +237,6 @@ pub fn derive_agent_chat_view_model(
         commands,
         steer_available,
         queue_available,
-        pending_submission_id,
-        pending_references,
-        pending_prompt_mentions,
         degraded_recovery,
         readiness,
         runtime,
@@ -555,23 +547,6 @@ fn derive_composer_configuration(
         commands,
         state.capability(Capability::Steer),
         state.capability(Capability::Queue),
-    )
-}
-
-fn derive_pending_transcript(
-    state: &AgentControllerState,
-) -> (Option<String>, Vec<DraftReference>, Vec<PromptMention>) {
-    let intent = state.pending_intent.as_ref();
-    let mut references = intent.map(|i| i.references.clone()).unwrap_or_default();
-    if state.pending_prompt.is_none() {
-        references = Vec::new();
-    }
-    (
-        intent.and_then(|i| non_empty(Some(i.id.as_str()))),
-        references,
-        intent
-            .map(|i| i.prompt_mentions.clone())
-            .unwrap_or_default(),
     )
 }
 
