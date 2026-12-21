@@ -164,7 +164,7 @@ fn project_plus_reuses_the_place_picker_without_creating_a_chat(cx: &mut TestApp
     assert!(cx.debug_bounds("launcher-folder").is_some());
     assert!(cx.debug_bounds("launcher-composer-input").is_some());
     cx.simulate_input("keep this draft");
-    click(cx, "agent-sidebar-group-new-home");
+    click(cx, "agent-sidebar-rail-new-wrap-local");
     let home = launcher(cx);
     assert_eq!(home.1, original.1);
     assert_eq!(home.2, crate::platform::paths::home_dir());

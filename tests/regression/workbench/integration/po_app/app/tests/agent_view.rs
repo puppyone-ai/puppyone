@@ -2584,7 +2584,7 @@ fn pane_header_actions_stay_steady_on_typing_and_react_to_narrow_width_immediate
         Box::leak(format!("workbench-pane-{name}-{group}").into_boxed_str())
     };
 
-    // Visible immediately without hovering, and stays visible after keyboard input.
+    // Hover reveals the actions without moving the title or changing hit targets.
     cx.simulate_keystrokes("a");
     draw(cx);
     let right = cx
@@ -6159,12 +6159,8 @@ fn left_sidebar_layout_routes_between_grid_tree_rail_sections_and_two_line_via_e
     let add = cx.debug_bounds("agent-sidebar-grid-add").unwrap();
     assert_eq!(grid_local.left(), grid_bounds.left() + inset);
     assert!(grid_local.right() <= add.left() && add.right() <= grid_bounds.right());
-    assert_eq!(grid_local.center().y, px(crate::theme::HEADER / 2.));
-    assert_eq!(grid_bounds.bottom(), px(crate::theme::HEADER));
-    assert!(
-        grid_local.top() - grid_bounds.top() <= px(8.),
-        "ComputerGrid starts directly with square tiles (no Computers header row): grid={grid_bounds:?}, tile={grid_local:?}"
-    );
+    assert_eq!(grid_bounds.size.height, px(48.));
+    assert_eq!(grid_local.center().y, grid_bounds.center().y);
     assert!(
         grid_bounds.bottom() <= grid_header.top() + px(6.)
             && grid_header.bottom() <= grid_card_mark.top() + px(12.),
@@ -6447,7 +6443,24 @@ fn selected_computer_keeps_home_chats_and_flat_path_and_saved_groups(cx: &mut Te
     assert_eq!(mark(&saved).left(), mark(&path).left());
     assert_eq!(mark(&path).left(), mark(&home).left());
     let first = mark(&home);
-    assert!(cx.debug_bounds("agent-sidebar-heading-rail-chats-local").unwrap().bottom() <= first.top());
+    let arrow = cx.debug_bounds("agent-sidebar-group-chevron-home").unwrap();
+    let label = cx.debug_bounds("agent-sidebar-group-label-home").unwrap();
+    let machine = cx.debug_bounds("agent-sidebar-rail-header-title").unwrap();
+    assert_eq!(arrow.center().x, first.center().x);
+    assert_eq!(label.left(), machine.left());
+    let search = cx.debug_bounds("agent-sidebar-group-search").unwrap();
+    let pencil = cx
+        .debug_bounds("agent-sidebar-rail-new-wrap-local")
+        .unwrap();
+    assert_eq!(search.center().x, pencil.center().x);
+    let count = cx.debug_bounds("agent-sidebar-group-count-home").unwrap();
+    assert!(count.left() >= label.right() && count.left() - label.right() <= px(8.));
+    assert!(
+        cx.debug_bounds("agent-sidebar-heading-rail-chats-local")
+            .unwrap()
+            .bottom()
+            <= first.top()
+    );
     assert!(cx.debug_bounds("agent-sidebar-machine-scope").is_none());
 
     // A missing or sparse style inherits the same Default grid in both
@@ -6473,7 +6486,7 @@ fn selected_computer_keeps_home_chats_and_flat_path_and_saved_groups(cx: &mut Te
     });
     let default_grid = |cx: &mut VisualTestContext| {
         assert_eq!(tile(cx), px(crate::theme::control_compact()));
-        assert_eq!(width(cx), 290.);
+        assert_eq!(width(cx), 250.);
         assert_eq!(crate::theme::ty().left.content, 13.);
         assert_eq!(
             cx.debug_bounds("launcher-folder").unwrap().size.height,
@@ -6488,7 +6501,15 @@ fn selected_computer_keeps_home_chats_and_flat_path_and_saved_groups(cx: &mut Te
     switch(cx, None);
     default_grid(cx);
     assert!(cx.debug_bounds(path_key).is_some());
-    assert!(cx.debug_bounds("agent-sidebar-heading-rail-chats-local").is_some());
+    assert!(
+        cx.debug_bounds("agent-sidebar-heading-rail-chats-local")
+            .is_some()
+    );
+    let search = cx.debug_bounds("agent-sidebar-group-search").unwrap();
+    cx.simulate_click(search.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("agent-sidebar-search").is_some());
 }
 
 #[gpui::test]
@@ -8508,7 +8529,7 @@ fn native_pane_header_preserves_drag_context_split_and_close(cx: &mut TestAppCon
     assert!(cx.debug_bounds(key("location")).is_some());
     let bar = cx.debug_bounds(key("bar")).unwrap();
     let grip = cx.debug_bounds(key("grip")).unwrap();
-    assert_eq!(bar.size.height, px(40.));
+    assert_eq!(bar.size.height, px(48.));
     assert_eq!(grip.size.width, px(22.));
     assert!(cx.debug_bounds(key("name")).unwrap().left() < grip.left());
     let split = cx.debug_bounds(key("split-right")).unwrap();
@@ -8538,7 +8559,16 @@ fn native_pane_header_preserves_drag_context_split_and_close(cx: &mut TestAppCon
     assert!(cx.debug_bounds("native-chat-card").is_none());
     assert!(cx.debug_bounds(key("location")).is_none());
     let chat_bar = cx.debug_bounds(key("bar")).unwrap();
-    assert_eq!(chat_bar.size.height, px(40.));
+    assert_eq!(chat_bar.size.height, px(48.));
+    let menu = cx.debug_bounds(key("menu")).unwrap();
+    assert_eq!(menu.center().y, chat_bar.center().y);
+    cx.simulate_click(menu.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("workbench-menu-close-tab").is_some());
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    draw(cx);
     assert!(
         cx.debug_bounds(key("grip")).unwrap().left() < cx.debug_bounds(key("name")).unwrap().left()
     );
@@ -8547,7 +8577,7 @@ fn native_pane_header_preserves_drag_context_split_and_close(cx: &mut TestAppCon
         draw(cx);
     }
     let drawer_header = cx.debug_bounds("inspector-drawer-header").unwrap();
-    assert_eq!(drawer_header.size.height, px(40.));
+    assert_eq!(drawer_header.size.height, px(48.));
     // Headerless Windows and Linux CSD reserve the first row for caption buttons.
     let chat_bar = cx.debug_bounds(key("bar")).unwrap();
     let captions = cx
@@ -8647,7 +8677,7 @@ fn user_width_survives_a_style_switch_even_at_the_old_default(cx: &mut TestAppCo
     let width =
         |cx: &mut VisualTestContext| view.read_with(cx, |s, cx| s.panes.read(cx).explorer().width);
     set_layout(cx, LeftSidebarLayout::ComputerGrid);
-    assert_eq!(width(cx), 290.);
+    assert_eq!(width(cx), 250.);
     command(&view, cx, Command::ToggleExplorer);
     command(&view, cx, Command::ToggleExplorer);
     view.update(cx, |s, cx| {
@@ -8659,8 +8689,8 @@ fn user_width_survives_a_style_switch_even_at_the_old_default(cx: &mut TestAppCo
     switch(cx, true);
     assert_eq!(width(cx), 378.);
     switch(cx, false);
-    assert_eq!(width(cx), 290.);
-    drag(&view, cx, (292., 400.), &[(322., 400.)], true);
+    assert_eq!(width(cx), 250.);
+    drag(&view, cx, (252., 400.), &[(322., 400.)], true);
     assert_eq!(width(cx), 320.);
     assert_eq!(
         prefs.read_with(cx, |p, _| p.state.explorer_width),

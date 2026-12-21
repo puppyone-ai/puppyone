@@ -278,20 +278,25 @@ fn reading_type_survives_a_renamed_copy_and_keeps_compact_controls(cx: &mut gpui
                     assert_eq!(theme::visuals::conversation().unwrap().unread, compact);
                     assert_eq!(theme::ty().left.content, compact, "composer and table");
                     let components = theme::visuals::components();
-                    assert_eq!(components.pane_header.height, 40.);
+                    assert_eq!(components.pane_header.height, 48.);
+                    assert_eq!(
+                        components.pane_header.height,
+                        theme::visuals::drawer().controls.header
+                    );
                     assert_eq!(
                         components.drawer.divider,
                         po_theme::visuals::DrawerDivider::Inset(14.)
                     );
-                    assert!(components.drawer.header_secondary);
+                    assert_eq!(theme::visuals::drawer().files.toolbar, 44.);
+                    assert!(!components.drawer.header_secondary);
                     let drawer = components
                         .drawer
                         .reading
                         .expect("Default drawer reading")
                         .at(scale.index());
                     assert_eq!(drawer.title, body);
-                    assert_eq!(drawer.title_weight, 430.);
-                    assert_eq!(drawer.tile_name, compact);
+                    assert_eq!(drawer.title_weight, 600.);
+                    assert_eq!(drawer.tile_name, body);
                     assert_eq!(drawer.list_name, body);
                     assert_eq!(drawer.body, body);
                     if scale == Scale::Medium {

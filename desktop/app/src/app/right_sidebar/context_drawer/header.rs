@@ -66,9 +66,13 @@ impl ContextDrawer {
                 .rounded(px(visuals::corners().button))
                 .bg(bg)
                 .flex_none()
-                .text_size(px(ty.content))
-                .line_height(px(ty.line_height))
-                .font_weight(FontWeight::NORMAL)
+                .text_size(px(drawer_ty.map_or(ty.content, |d| d.title)))
+                .line_height(px(drawer_ty.map_or(ty.line_height, |d| d.title_line_height)))
+                .font_weight(if drawer_ty.is_some() {
+                    FontWeight::MEDIUM
+                } else {
+                    FontWeight::NORMAL
+                })
                 .text_color(fg)
                 .cursor(theme::navigation_cursor())
                 .hover(move |s| s.bg(hover_bg).text_color(t.text))

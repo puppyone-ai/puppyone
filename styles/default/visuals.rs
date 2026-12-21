@@ -215,7 +215,7 @@ pub fn visuals(dark: bool) -> Visuals {
             linux_rgb: 0x9c7c57,
         },
         sidebar: Sidebar {
-            row_inset: 14.,
+            row_inset: 10.,
             trailing_inset: 10.,
             mark_gap: 3.,
             unread_weight: 600.,

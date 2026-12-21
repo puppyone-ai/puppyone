@@ -100,6 +100,8 @@ pub struct Shell {
 /// The window as a frame: its own focus, where everything sits this frame
 /// (pane motion included), and the capture taken of it.
 struct WindowFrame {
+    /// Only reposition native window buttons when the active title row changes.
+    title_row_height: f32,
     focus: FocusHandle,
     layout: Layout,
     captured: bool,
@@ -288,19 +290,7 @@ impl Shell {
             dialogs,
             file: None,
             applied_view: initial_view,
-            frame: WindowFrame {
-                focus,
-                captured: false,
-                layout: Layout::new(1280., 800., theme::pane::DEFAULT_EXPLORER_WIDTH, 0., 0.),
-                #[cfg(feature = "dev-capture")]
-                capture_scenario: if cfg!(test) {
-                    None
-                } else {
-                    dev::capture_scenario::CaptureScenario::from_env()
-                },
-                #[cfg(test)]
-                frames: 0,
-            },
+            frame: WindowFrame::new(focus),
         };
         s.wire(&s.session.docs.clone(), Self::woke, window, cx);
         s.wire(&s.session.project.clone(), Self::project_event, window, cx);
@@ -630,6 +620,8 @@ impl Render for Shell {
         let rail = self.active_rail_width(cx);
         let headerless =
             !home && !file && self.prefs.store.read(cx).state.experimental.hidden_header;
+        self.frame
+            .align_window_buttons(window, is_agent && headerless);
         let header_h = if headerless { 0. } else { theme::HEADER };
         let settle = cx.reduce_motion() || self.agent.overview.flying_in();
         let mut panes = self

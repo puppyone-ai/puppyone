@@ -208,6 +208,14 @@ impl FilesBrowser {
         let drawer_metrics = visuals::drawer();
         let t = cx.palette();
         let ty = theme::ty();
+        let (crumb_size, crumb_line) = self
+            .skin
+            .resolve_drawer()
+            .reading
+            .map(|reading| reading.at(theme::scale().index()))
+            .map_or((ty.left.content, ty.left.line_height), |d| {
+                (d.list_name, d.list_line_height)
+            });
         let tree_mode = view_mode == AdeFilesView::Tree;
         let colors = t.drawer_colors();
         let hover_bg = colors.hover;
@@ -356,8 +364,8 @@ impl FilesBrowser {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(ty.left.content))
-                .line_height(px(ty.left.line_height))
+                .text_size(px(crumb_size))
+                .line_height(px(crumb_line))
                 .text_color(t.muted)
                 .cursor(theme::clickable_cursor())
                 .when(self.crumbs_menu_open, |d| d.bg(hover_bg).text_color(t.text))
@@ -412,8 +420,8 @@ impl FilesBrowser {
             trail = trail.child(ellipsis_menu).child(
                 div()
                     .flex_shrink_0()
-                    .text_size(px(ty.left.content))
-                    .line_height(px(ty.left.line_height))
+                    .text_size(px(crumb_size))
+                    .line_height(px(crumb_line))
                     .text_color(sep_color)
                     .child("›"),
             );
@@ -425,8 +433,8 @@ impl FilesBrowser {
                 trail = trail.child(
                     div()
                         .flex_shrink_0()
-                        .text_size(px(ty.left.content))
-                        .line_height(px(ty.left.line_height))
+                        .text_size(px(crumb_size))
+                        .line_height(px(crumb_line))
                         .text_color(sep_color)
                         .child("›"),
                 );
@@ -465,8 +473,8 @@ impl FilesBrowser {
                     .px(px(visuals::spacing().compact))
                     .py(px(visuals::spacing().stroke))
                     .rounded(px(visuals::corners().control))
-                    .text_size(px(ty.left.content))
-                    .line_height(px(ty.left.line_height))
+                    .text_size(px(crumb_size))
+                    .line_height(px(crumb_line))
                     .font_weight(if is_here {
                         FontWeight::MEDIUM
                     } else {
