@@ -8288,7 +8288,22 @@ fn native_pane_header_preserves_drag_context_split_and_close(cx: &mut TestAppCon
     }
     let drawer_header = cx.debug_bounds("inspector-drawer-header").unwrap();
     assert_eq!(drawer_header.size.height, px(40.));
-    assert_eq!(chat_bar.center().y, drawer_header.center().y);
+    // Headerless Windows and Linux CSD reserve the first row for caption buttons.
+    let chat_bar = cx.debug_bounds(key("bar")).unwrap();
+    let captions = cx
+        .update(|window, _| crate::app::chrome::window_frame::window_controls::should_show(window));
+    let caption_height = if captions {
+        let close = cx.debug_bounds("window-control-close").unwrap();
+        assert_eq!(close.top(), chat_bar.top());
+        assert_eq!(close.size.height, px(40.));
+        close.size.height
+    } else {
+        px(0.)
+    };
+    assert_eq!(
+        drawer_header.center().y,
+        chat_bar.center().y + caption_height
+    );
     let divider = cx.debug_bounds("inspector-drawer-header-divider").unwrap();
     assert_eq!(divider.left() - drawer_header.left(), px(14.));
     assert_eq!(drawer_header.right() - divider.right(), px(14.));
