@@ -1017,7 +1017,6 @@ impl AgentSidebar {
             .group(settings_group.clone())
             .flex_shrink_0()
             .size(px(theme::control()))
-            .when(compact, |d| d.mr(px(visuals::spacing().tight)))
             .rounded(px(metric::SIDEBAR_ROW_RADIUS))
             .flex()
             .items_center()
@@ -1042,7 +1041,12 @@ impl AgentSidebar {
                     .color(t.sidebar_text)
                     .group_hover_color(settings_group, t.text),
             );
-        let left = match self.render_account_control(account, t, cx) {
+        let inset = if compact && !sharing {
+            visuals::spacing().normal
+        } else {
+            metric::SIDEBAR_ROW_LEFT_GAP
+        };
+        let left = match self.render_account_control(account, inset, t, cx) {
             Some(control) => div().flex_1().min_w_0().child(control),
             None => div().flex_1().min_w_0(),
         };
@@ -1058,7 +1062,7 @@ impl AgentSidebar {
             .debug_selector(|| "agent-sidebar-account-footer".into())
             .w_full()
             .flex_shrink_0()
-            .px(px(metric::SIDEBAR_ROW_LEFT_GAP))
+            .px(px(inset))
             .py(px(visuals::spacing().inline))
             .when(sharing, |d| {
                 d.child(
@@ -1072,11 +1076,7 @@ impl AgentSidebar {
                         })),
                 )
             })
-            .when(compact && !sharing, |d| {
-                d.h(px(52.))
-                    .px(px(visuals::spacing().normal))
-                    .justify_center()
-            })
+            .when(compact && !sharing, |d| d.h(px(52.)).justify_center())
             .child(footer_row)
             .into_any_element()
     }
@@ -1084,6 +1084,7 @@ impl AgentSidebar {
     fn render_account_control(
         &self,
         account: UserAccountState,
+        inset: f32,
         t: &Theme,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
@@ -1122,6 +1123,7 @@ impl AgentSidebar {
                         }
                     });
                 let avatar = div()
+                    .debug_selector(|| "agent-sidebar-account-avatar".into())
                     .size(px(metric::SIDEBAR_ICON_SLOT))
                     .flex_shrink_0()
                     .flex()
@@ -1134,7 +1136,7 @@ impl AgentSidebar {
                     .open(self.account_menu_open)
                     .when(compact, |button| {
                         button
-                            .pl(px(self.machine_mark_left() - metric::SIDEBAR_ROW_LEFT_GAP
+                            .pl(px(self.machine_mark_left() - inset
                                 + (ROW_MARK - metric::SIDEBAR_ICON_SLOT) / 2.))
                             .gap(px(
                                 self.identity_gap() + (ROW_MARK - metric::SIDEBAR_ICON_SLOT) / 2.
@@ -1151,10 +1153,17 @@ impl AgentSidebar {
                                     .min_w_0()
                                     .items_center()
                                     .gap(px(visuals::spacing().tight))
-                                    .child(div().min_w_0().truncate().child(display_label))
+                                    .child(
+                                        div()
+                                            .debug_selector(|| "agent-sidebar-account-name".into())
+                                            .min_w_0()
+                                            .truncate()
+                                            .child(display_label),
+                                    )
                                     .child(
                                         Icon::new("chevron-down")
-                                            .with_size(px(visuals::sidebar().detail_icon))
+                                            .with_size(px(visuals::sidebar().rail_icon))
+                                            .stroke(visuals::sidebar().disclosure_stroke)
                                             .color(t.ink_tertiary()),
                                     ),
                             )

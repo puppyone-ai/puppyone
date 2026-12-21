@@ -550,7 +550,9 @@ impl AgentSidebar {
         let history = fold.clone();
         // The computer's pencil already starts a home chat. Other groups
         // retain their own target-specific Add button, including remote roots.
-        let search = matches!(section.key, Group::Chats)
+        let home = matches!(section.key, Group::Chats)
+            || matches!(&section.key, Group::Remote { project, .. } if project == "home");
+        let search = home
             && self.view.machine_header.as_ref().is_some_and(|header| {
                 use po_ui_templates::sidebar::Button;
                 let buttons = header.after_title.iter().chain(&header.trailing);
@@ -615,7 +617,8 @@ impl AgentSidebar {
                         div()
                             .debug_selector(move || arrow.clone())
                             .flex_none()
-                            .size(px(ROW_MARK))
+                            .w(px(ROW_MARK))
+                            .h(px(visuals::sidebar().mark_size))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -627,7 +630,7 @@ impl AgentSidebar {
                                         } else {
                                             std::f32::consts::FRAC_PI_2
                                         })
-                                        .with_size(px(visuals::sidebar().detail_icon))
+                                        .with_size(px(visuals::sidebar().mark_size))
                                         .stroke(visuals::sidebar().disclosure_stroke)
                                         .color(theme::location_ink(t)),
                                 )
@@ -725,7 +728,7 @@ impl AgentSidebar {
             // A folder label is not an executable grant. Never launch a child
             // project's new chat in the parent home by mistake.
             .when(
-                !search && !matches!(&new, Group::Remote { project, .. } if project != "home"),
+                !search && (home || !matches!(&new, Group::Remote { .. })),
                 |d| {
                     d.child(
                         div().debug_selector(move || new_id.clone()).child(

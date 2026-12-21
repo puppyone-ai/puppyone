@@ -3132,6 +3132,14 @@ fn agent_view_shared_user_account_footer_signs_in_and_opens_account_menu(
     let account_row = cx
         .debug_bounds("agent-sidebar-account")
         .expect("ADE sidebar paints shared signed-in Account footer");
+    let avatar = cx.debug_bounds("agent-sidebar-account-avatar").unwrap();
+    let os = cx
+        .debug_bounds("agent-sidebar-rail-header-os-local")
+        .unwrap();
+    assert_eq!(avatar.center().x, os.center().x);
+    let account_name = cx.debug_bounds("agent-sidebar-account-name").unwrap();
+    let machine_name = cx.debug_bounds("agent-sidebar-rail-header-title").unwrap();
+    assert_eq!(account_name.left(), machine_name.left());
     let settings_btn = cx
         .debug_bounds("agent-sidebar-settings")
         .expect("Settings button sits directly beside the account trigger in the footer");
@@ -6447,12 +6455,17 @@ fn selected_computer_keeps_home_chats_and_flat_path_and_saved_groups(cx: &mut Te
     let label = cx.debug_bounds("agent-sidebar-group-label-home").unwrap();
     let machine = cx.debug_bounds("agent-sidebar-rail-header-title").unwrap();
     assert_eq!(arrow.center().x, first.center().x);
+    assert_eq!(arrow.size.height, px(18.));
     assert_eq!(label.left(), machine.left());
     let search = cx.debug_bounds("agent-sidebar-group-search").unwrap();
     let pencil = cx
         .debug_bounds("agent-sidebar-rail-new-wrap-local")
         .unwrap();
     assert_eq!(search.center().x, pencil.center().x);
+    assert_eq!(
+        cx.debug_bounds("agent-sidebar-settings").unwrap().center().x,
+        pencil.center().x
+    );
     let count = cx.debug_bounds("agent-sidebar-group-count-home").unwrap();
     assert!(count.left() >= label.right() && count.left() - label.right() <= px(8.));
     assert!(
