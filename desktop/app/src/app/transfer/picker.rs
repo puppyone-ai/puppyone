@@ -22,41 +22,44 @@ pub(super) struct Picker {
     pub pending: Option<Task<()>>,
     pub error: Option<&'static str>,
     pub local_only: bool,
-    cancel: Cancellation,
-}
-
-impl Drop for Picker {
-    fn drop(&mut self) {
-        self.cancel.cancel();
-    }
+    pub too_large: bool,
 }
 
 impl Picker {
+    pub(super) fn blocked(&self, target: Option<&WorkspaceTarget>, source: &Workspace) -> bool {
+        self.local_only
+            && match target {
+                None => source.local_root().is_none(),
+                Some(target) => source.target().as_ref() != Some(target),
+            }
+    }
+
     pub fn new(
         machines: Vec<(Machine, String)>,
-        ws: &Workspace,
+        ws: &Arc<Workspace>,
         action: Action,
         too_large: bool,
-        cx: &mut App,
+        folder: bool,
+        cx: &mut Context<Transfers>,
     ) -> Self {
-        let current = ws.target();
         let mut places = Vec::new();
-        let local_only = action == Action::Move && (!ws.can_move_out() || too_large);
+        let guarded = if folder {
+            ws.can_move_folder_out()
+        } else {
+            ws.can_move_out()
+        };
+        let local_only = action == Action::Move && (!guarded || too_large);
         for (machine, title) in machines {
             match machine {
                 Machine::Local => {
-                    if !local_only || ws.local_root().is_some() {
-                        places.push(Place {
-                            title,
-                            target: None,
-                        });
-                    }
+                    places.push(Place {
+                        title,
+                        target: None,
+                    });
                 }
                 Machine::Cloud(id) => {
                     let target = Some(WorkspaceTarget::Cloud(id));
-                    if !local_only || target == current {
-                        places.push(Place { title, target });
-                    }
+                    places.push(Place { title, target });
                 }
                 Machine::Remote(device_id) => {
                     let Some(catalog) = hosts::current(cx) else {
@@ -70,24 +73,53 @@ impl Picker {
                             device_id: host.id.clone(),
                             folder_id: folder.id.clone(),
                         });
-                        if !local_only || target == current {
-                            places.push(Place {
-                                title: format!("{} · {}", title, host.path_label(folder)),
-                                target,
-                            });
-                        }
+                        places.push(Place {
+                            title: format!("{} · {}", title, host.path_label(folder)),
+                            target,
+                        });
                     }
                 }
             }
         }
+        // A cached Cloud opening root contains entries only. Refresh the
+        // source once on Move before deciding whether guarded removal exists.
+        let pending =
+            if local_only && !too_large && matches!(ws.target(), Some(WorkspaceTarget::Cloud(_))) {
+                let source = ws.clone();
+                Some(cx.spawn(async move |this, cx| {
+                    let enabled = cx
+                        .background_spawn(async move {
+                            source.list(std::path::Path::new("")).is_ok()
+                                && if folder {
+                                    source.can_move_folder_out()
+                                } else {
+                                    source.can_move_out()
+                                }
+                        })
+                        .await;
+                    let _ = this.update(cx, |s, cx| {
+                        if let Some(Panel {
+                            stage: Stage::Choose(picker),
+                            ..
+                        }) = &mut s.transfer
+                        {
+                            picker.pending = None;
+                            picker.local_only = !enabled;
+                            cx.notify();
+                        }
+                    });
+                }))
+            } else {
+                None
+            };
         Self {
             places,
             local_only,
+            too_large,
             focus: cx.focus_handle(),
             current: None,
-            pending: None,
+            pending,
             error: None,
-            cancel: Cancellation::default(),
         }
     }
 }
@@ -143,6 +175,20 @@ pub(super) enum Navigate {
 }
 
 impl Transfers {
+    #[cfg(test)]
+    pub(in crate::app) fn test_destination(&self, folder: &str) -> Option<usize> {
+        let Stage::Choose(picker) = &self.transfer.as_ref()?.stage else {
+            return None;
+        };
+        if picker.pending.is_some() {
+            return None;
+        }
+        if let Some(current) = &picker.current {
+            return (current.path == std::path::Path::new(folder)).then_some(0);
+        }
+        picker.places.iter().position(|p| matches!(&p.target,Some(WorkspaceTarget::Remote{folder_id,..}) if folder_id == folder))
+    }
+
     pub(super) fn navigate_transfer(&mut self, nav: Navigate, cx: &mut Context<Self>) {
         let Some(panel) = &mut self.transfer else {
             return;
@@ -160,13 +206,16 @@ impl Transfers {
         picker.error = None;
         let (title, ws, path) = match nav {
             Navigate::Open(Place { title, target }) => {
+                if picker.blocked(target.as_ref(), &panel.ws) {
+                    return;
+                }
                 let Some(target) = target else {
                     self.pick_native(cx);
                     return;
                 };
                 let same = panel.ws.target().as_ref() == Some(&target);
                 if !same {
-                    let Some(load) = open_destination(target, picker.cancel.clone(), cx) else {
+                    let Some(load) = open_destination(target, panel.cancel.clone(), cx) else {
                         picker.error = Some(tr("ade.transfer.unavailable"));
                         cx.notify();
                         return;

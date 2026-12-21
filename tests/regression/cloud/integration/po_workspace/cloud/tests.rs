@@ -726,7 +726,11 @@ fn connection(mut stream: TcpStream, state: Arc<State>, origin: &str) {
     }
     if method == "GET" && path.ends_with("/files") {
         let values: Vec<_> = state.files.lock().unwrap().iter().filter(|(p,_)| Path::new(p).parent() == Some(Path::new(&name))).map(|(p,b)| json!({"name":Path::new(p).file_name().unwrap().to_str().unwrap(),"kind":if b.is_some(){"file"}else{"directory"},"size":b.as_ref().map_or(0,Vec::len)})).collect();
-        reply(&mut stream, 200, json!({"entries":values}));
+        reply(
+            &mut stream,
+            200,
+            json!({"entries":values, "remove_if_revision":true, "remove_empty_dir":true, "incomplete":false}),
+        );
         return;
     }
     if method == "PUT" && path.ends_with("/file") {
@@ -776,6 +780,27 @@ fn connection(mut stream: TcpStream, state: Arc<State>, origin: &str) {
                     return;
                 }
                 files.insert(name.into(), None);
+            }
+            "remove_if_revision" => {
+                let Some(Some(data)) = files.get(name) else {
+                    failure(&mut stream, 404, "file_not_found");
+                    return;
+                };
+                let revision = model::digest(data);
+                if body["expected_revision"] != revision {
+                    failure(&mut stream, 409, "file_conflict");
+                    return;
+                }
+                files.remove(name);
+                reply(&mut stream, 200, json!({"removed_revision":revision}));
+                return;
+            }
+            "remove_empty_dir" => {
+                assert!(matches!(files.get(name), Some(None)));
+                assert!(!files.keys().any(|p| Path::new(p).parent() == Some(Path::new(name))));
+                files.remove(name);
+                reply(&mut stream, 200, json!({"removed_empty_dir":true}));
+                return;
             }
             "remove" => {
                 if files.remove(name).is_none() {
@@ -1859,4 +1884,52 @@ fn a_readonly_cloud_grant_refuses_imports() {
     f.state.readonly.store(true, Ordering::SeqCst);
     let ws = f.open();
     assert!(!ws.capabilities().import);
+}
+
+#[test]
+fn transfer_cloud_tree_cleanup_requires_version_and_empty_directory_receipts() {
+    let f = Fixture::new();
+    {
+        let mut files = f.state.files.lock().unwrap();
+        files.insert("tree".into(), None);
+        files.insert("tree/empty".into(), None);
+        files.insert("tree/bytes".into(), Some(vec![0, 255]));
+    }
+    let ws = f.open();
+    assert!(ws.can_move_folder_out());
+    let local = tempfile::tempdir().unwrap();
+    let target = Workspace::open(local.path()).unwrap();
+    let send = |name: &str| {
+        ws.transfer_file(p("tree"))
+            .unwrap()
+            .transfer_folder(target.transfer_file(p(name)).unwrap(), true)
+            .unwrap()
+            .unwrap()
+    };
+    let pending = send("one");
+    assert_eq!(
+        std::fs::read(local.path().join("one/bytes")).unwrap(),
+        [0, 255]
+    );
+    assert!(local.path().join("one/empty").is_dir());
+    assert_eq!(f.state.count("POST", "/files"), 0);
+    pending.finish().unwrap();
+    assert_eq!(f.state.count("POST", "/files"), 3);
+    assert!(!f.state.files.lock().unwrap().contains_key("tree"));
+    let mut files = f.state.files.lock().unwrap();
+    files.insert("original".into(), Some(vec![1]));
+    drop(files);
+    let pending = ws
+        .transfer_file(p("original"))
+        .unwrap()
+        .begin_move(target.transfer_file(p("saved")).unwrap())
+        .unwrap();
+    f.state
+        .files
+        .lock()
+        .unwrap()
+        .insert("original".into(), Some(vec![2]));
+    assert!(pending.finish().is_err());
+    assert_eq!(f.state.files.lock().unwrap()["original"], Some(vec![2]));
+    assert_eq!(std::fs::read(local.path().join("saved")).unwrap(), [1]);
 }

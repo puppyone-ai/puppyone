@@ -158,6 +158,10 @@ pub enum Request {
         path: String,
         destination: String,
     },
+    #[serde(rename = "remove_empty_dir")]
+    RemoveEmptyDir {
+        path: String,
+    },
     /// A separate action: old Hosts must reject it, never ignore a precondition.
     #[serde(rename = "remove_if_revision")]
     RemoveIfRevision {

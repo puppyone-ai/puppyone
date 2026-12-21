@@ -445,18 +445,19 @@ impl Explorer {
                             }))),
                     ));
                 };
+            if hosted {
+                transfer(Download, "download", capabilities.read);
+            }
+            transfer(Copy, "copy-plus", capabilities.read);
+            transfer(
+                Move,
+                "folder-input",
+                capabilities.move_entry || ws.can_move_out(),
+            );
             if folder {
-                transfer(Upload, "upload", capabilities.create && capabilities.write);
-            } else {
-                if hosted {
-                    transfer(Download, "download", capabilities.read);
-                }
-                transfer(Copy, "copy-plus", capabilities.read);
-                transfer(
-                    Move,
-                    "folder-input",
-                    capabilities.move_entry || ws.can_move_out(),
-                );
+                let writable = capabilities.create && capabilities.write;
+                transfer(Upload, "upload", writable);
+                transfer(UploadFolder, "folder-plus", writable);
             }
         }
         rows.push(None);

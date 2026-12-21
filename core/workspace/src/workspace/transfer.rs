@@ -1,4 +1,4 @@
-//! Single-file transfers. The client owns both endpoints. Providers never
+//! File and folder transfers. The client owns both endpoints. Providers never
 //! see the other endpoint's path, credentials or workspace handle.
 use super::{Error, ResourceId, Result, Workspace, hosts, local};
 use std::{
@@ -6,12 +6,26 @@ use std::{
     sync::Arc,
 };
 
+mod folder;
+
 pub const MAX_BYTES: u64 = hosts::protocol::MAX_FILE_BYTES;
 
 impl Workspace {
     pub fn can_move_out(&self) -> bool {
         let caps = self.capabilities();
         caps.read && caps.remove && caps.write && self.provider.supports_conditional_remove()
+    }
+
+    fn create_transfer_bytes(
+        &self,
+        path: &super::contracts::RelativePath,
+        bytes: &[u8],
+    ) -> Result<()> {
+        self.admit(self.capabilities().create && self.capabilities().write)?;
+        if bytes.len() as u64 > MAX_BYTES {
+            return Err(crate::localization::t("native.workspace.fileTooLarge").into());
+        }
+        self.mutated(self.provider.create_bytes(path, bytes))
     }
 
     pub fn transfer_file(self: &Arc<Self>, path: &Path) -> Result<File> {
@@ -35,18 +49,26 @@ pub struct File(Endpoint);
 pub struct PendingRemoval {
     source: Arc<Workspace>,
     id: ResourceId,
-    revision: String,
+    contents: Contents,
+}
+
+enum Contents {
+    File(String),
+    Folder(folder::Manifest),
 }
 
 impl PendingRemoval {
     pub fn finish(self) -> Result<()> {
         self.source.check_identity(&self.id)?;
         self.source.admit(self.source.can_move_out())?;
-        self.source.mutated(
-            self.source
-                .provider
-                .remove_if_revision(&self.id.path, &self.revision),
-        )
+        match self.contents {
+            Contents::File(revision) => self.source.mutated(
+                self.source
+                    .provider
+                    .remove_if_revision(&self.id.path, &revision),
+            ),
+            Contents::Folder(manifest) => manifest.remove(&self.source, self.id.path.as_path()),
+        }
     }
 }
 
@@ -101,7 +123,7 @@ impl File {
         match destination.0 {
             Endpoint::Workspace(ws, id) => {
                 ws.check_identity(&id)?;
-                ws.mutated(ws.provider.create_bytes(&id.path, &bytes))?;
+                ws.create_transfer_bytes(&id.path, &bytes)?;
             }
             Endpoint::Picked(path) => {
                 let (dir, leaf) = local::transfer::picked(&path)?;
@@ -112,7 +134,7 @@ impl File {
             return Ok(Some(PendingRemoval {
                 source,
                 id,
-                revision: hosts::files::revision(&bytes),
+                contents: Contents::File(hosts::files::revision(&bytes)),
             }));
         }
         Ok(None)

@@ -316,4 +316,21 @@ fn transfer_between_two_ssh_hosts_dispatches_each_mutation_once_and_keeps_source
     assert!(original.exists());
     pending.finish().unwrap();
     assert!(!original.exists());
+    let root = Path::new("相册");
+    std::fs::create_dir_all(a.path().join(root).join("nested/empty")).unwrap();
+    std::fs::write(a.path().join(root).join("nested/photo.bin"), [255, 0]).unwrap();
+    let pending = source
+        .transfer_file(root)
+        .unwrap()
+        .transfer_folder(target.transfer_file(root).unwrap(), true)
+        .unwrap()
+        .unwrap();
+    assert!(b.path().join(root).join("nested/empty").is_dir());
+    assert_eq!(
+        std::fs::read(b.path().join(root).join("nested/photo.bin")).unwrap(),
+        [255, 0]
+    );
+    assert!(a.path().join(root).is_dir());
+    pending.finish().unwrap();
+    assert!(!a.path().join(root).exists());
 }

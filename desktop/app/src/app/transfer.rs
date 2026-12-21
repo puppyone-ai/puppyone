@@ -27,14 +27,20 @@ use picker::Picker;
 pub(super) enum Action {
     Download,
     Upload,
+    UploadFolder,
     Copy,
     Move,
 }
 impl Action {
+    fn uploading(self) -> bool {
+        matches!(self, Self::Upload | Self::UploadFolder)
+    }
+
     pub(super) fn label(self) -> &'static str {
         tr(match self {
             Self::Download => "ade.transfer.download",
             Self::Upload => "ade.transfer.upload",
+            Self::UploadFolder => "ade.transfer.uploadFolder",
             Self::Copy => "ade.transfer.copy",
             Self::Move => "ade.transfer.move",
         })
@@ -43,7 +49,9 @@ impl Action {
         tr(match self {
             Self::Move => "ade.transfer.moveHere",
             Self::Copy => "ade.transfer.copyHere",
-            _ => "ade.transfer.upload",
+            Self::Download => "ade.transfer.saveHere",
+            Self::UploadFolder => "ade.transfer.uploadFolder",
+            Self::Upload => "ade.transfer.upload",
         })
     }
 }
@@ -59,6 +67,10 @@ pub(super) struct Failure(pub &'static str);
 impl EventEmitter<Failure> for Transfers {}
 
 struct Panel {
+    // A Cloud workspace inherits this cancellation. Confirming dismisses
+    // the picker, but the destination must stay live through publication.
+    cancel: Cancellation,
+    folder: bool,
     ws: Arc<Workspace>,
     path: PathBuf,
     action: Action,
@@ -71,6 +83,12 @@ enum Stage {
     Native,
     Running,
     Done(Option<PathBuf>, Task<()>),
+}
+
+impl Drop for Panel {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+    }
 }
 
 impl Panel {
@@ -129,7 +147,7 @@ impl Transfers {
             return;
         };
         let path = id.path.as_path().to_owned();
-        if (action != Action::Upload && path.file_name().is_none())
+        if (!action.uploading() && path.file_name().is_none())
             || session.busy()
             || ws.resource_id(&path).as_ref() != Ok(id)
             || ws.lost()
@@ -139,7 +157,7 @@ impl Transfers {
         }
         let caps = ws.capabilities();
         if !(match action {
-            Action::Upload => caps.create && caps.write,
+            Action::Upload | Action::UploadFolder => caps.create && caps.write,
             Action::Download => caps.read && ws.local_root().is_none(),
             Action::Move => caps.move_entry || ws.can_move_out(),
             Action::Copy => caps.read,
@@ -147,7 +165,7 @@ impl Transfers {
             self.transfer_error(tr("ade.transfer.unavailable"), cx);
             return;
         }
-        let too_large = action != Action::Upload
+        let too_large = !action.uploading()
             && session
                 .tree()
                 .find(&path)
@@ -157,24 +175,32 @@ impl Transfers {
             self.transfer_error(tr("ade.transfer.large"), cx);
             return;
         }
+        let folder =
+            action == Action::UploadFolder || (!action.uploading() && session.is_folder(&path));
         let stage = match action {
-            Action::Download | Action::Upload => Stage::Native,
+            Action::Download | Action::Upload | Action::UploadFolder => Stage::Native,
             Action::Copy | Action::Move => Stage::Choose(Picker::new(
                 self.sidebar.read(cx).transfer_machines(cx),
                 &ws,
                 action,
                 too_large,
+                folder,
                 cx,
             )),
         };
         self.transfer = Some(Panel {
+            cancel: Cancellation::default(),
+            folder,
             ws,
             path,
             action,
             account: cloud_authority::account_key(cx),
             stage,
         });
-        if matches!(action, Action::Download | Action::Upload) {
+        if matches!(
+            action,
+            Action::Download | Action::Upload | Action::UploadFolder
+        ) {
             self.pick_native(cx);
         }
         cx.notify();
@@ -186,7 +212,7 @@ impl Transfers {
         };
         let action = panel.action;
         panel.stage = Stage::Native;
-        if action == Action::Download {
+        if action == Action::Download && !panel.folder {
             let Some(name) = panel.path.file_name().and_then(|n| n.to_str()) else {
                 self.transfer_error(tr("ade.transfer.failed"), cx);
                 return;
@@ -232,7 +258,7 @@ impl Transfers {
             cx.notify();
             return;
         };
-        if panel.action == Action::Upload {
+        if panel.action.uploading() {
             let Some(name) = picked.file_name() else {
                 self.transfer_error(tr("ade.transfer.failed"), cx);
                 return;
@@ -249,7 +275,7 @@ impl Transfers {
             self.choose_folder(panel.ws.clone(), folder.to_owned(), cx);
             return;
         }
-        let dest = if panel.action == Action::Download {
+        let dest = if panel.action == Action::Download && !panel.folder {
             picked
         } else {
             picked.join(panel.path.file_name().expect("file"))
@@ -304,7 +330,9 @@ impl Transfers {
                     doc.workspace
                         .as_ref()
                         .is_some_and(|ws| Arc::ptr_eq(ws, &panel.ws))
-                        && doc.opened().is_some_and(|(_, path)| path == panel.path)
+                        && doc.opened().is_some_and(|(_, path)| {
+                            path == panel.path || (panel.folder && path.starts_with(&panel.path))
+                        })
                         && (doc.dirty
                             || doc.saving()
                             || doc.busy()
@@ -323,6 +351,7 @@ impl Transfers {
     ) {
         let Some(panel) = &self.transfer else { return };
         let moving = panel.action == Action::Move;
+        let folder = panel.folder;
         if !panel.active(self.session.read(cx), cx) || (moving && !self.safe_to_remove(panel, cx)) {
             self.transfer_error(tr("ade.transfer.changed"), cx);
             return;
@@ -332,7 +361,9 @@ impl Transfers {
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
-                    if moving {
+                    if folder {
+                        source?.transfer_folder(target?, moving)
+                    } else if moving {
                         source?.begin_move(target?).map(Some)
                     } else {
                         source?.copy_to(target?).map(|_| None)
@@ -358,7 +389,7 @@ impl Transfers {
                         cx.background_spawn(async move { pending.finish() })
                             .await
                             .map_err(|error| {
-                                if error.kind == ErrorKind::OutcomeUnknown {
+                                if folder || error.kind == ErrorKind::OutcomeUnknown {
                                     tr("ade.transfer.removeUnknown")
                                 } else {
                                     tr("ade.transfer.retained")
@@ -419,6 +450,11 @@ fn transfer_error(error: &Error) -> &'static str {
         _ if error.detail == tr("native.workspace.fileTooLarge") || error.detail == "too_large" => {
             tr("ade.transfer.large")
         }
+        _ if error.detail == tr("native.workspace.moveIntoSelf") => {
+            tr("native.workspace.moveIntoSelf")
+        }
+        _ if error.detail == "too_many_entries" => tr("ade.transfer.tooMany"),
+        ErrorKind::Unsupported => tr("ade.transfer.unsupported"),
         _ => tr("ade.transfer.failed"),
     }
 }

@@ -1186,6 +1186,36 @@ fn transfer_remote_download_and_upload_use_the_native_choices_without_changing_w
         [0xff, 0, 13, 10]
     );
     assert_eq!(std::fs::read(root.join("note.md")).unwrap(), b"hello");
+    let tree = local.path().join("Album");
+    std::fs::create_dir_all(tree.join("2026/empty")).unwrap();
+    std::fs::write(tree.join("2026/photo.bin"), [255, 0, 1]).unwrap();
+    start(Action::UploadFolder, "", cx);
+    assert!(cx.did_prompt_for_paths());
+    cx.simulate_path_prompt_response(|options| {
+        assert!(options.directories && !options.files && !options.multiple);
+        Some(vec![tree.clone()])
+    });
+    settle_cloud(&view, cx, "uploaded tree listed", &|s, cx| {
+        s.explorer
+            .session
+            .read(cx)
+            .tree()
+            .find(std::path::Path::new("Album"))
+            .is_some()
+    });
+    assert!(root.join("Album/2026/empty").is_dir());
+    let saved = local.path().join("Saved");
+    std::fs::create_dir(&saved).unwrap();
+    start(Action::Download, "Album", cx);
+    assert!(cx.did_prompt_for_paths());
+    cx.simulate_path_prompt_response(|_| Some(vec![saved.clone()]));
+    settle_cloud(&view, cx, "saved tree", &|_, _| {
+        saved.join("Album/2026/empty").is_dir()
+    });
+    assert_eq!(
+        std::fs::read(saved.join("Album/2026/photo.bin")).unwrap(),
+        [255, 0, 1]
+    );
     // The upload and a cross-computer move use the same picker, while the
     // original document and the current workspace stay selected.
     let moved = local.path().join("moved");
@@ -1225,4 +1255,177 @@ fn transfer_remote_download_and_upload_use_the_native_choices_without_changing_w
                 .matches_remote(&folder.device, &folder.folder)
         );
     });
+}
+
+#[gpui::test]
+fn transfer_move_from_local_to_another_computers_subfolder(cx: &mut TestAppContext) {
+    use crate::app::transfer::Action;
+    let (remote, view, cx, folder) = open_remote_fixture(cx);
+    std::fs::create_dir(remote.path().join("Inbox")).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
+    std::fs::write(root.join("one.txt"), "hello").unwrap();
+    std::fs::create_dir_all(root.join("tree/empty")).unwrap();
+    std::fs::write(root.join("tree/two.txt"), "world").unwrap();
+    view.update_in(cx, |s, w, cx| {
+        s.session
+            .docs
+            .update(cx, |d, _| d.begin(Intent::OpenFolder(root.clone())));
+        s.receive(w, cx);
+    });
+    settle_cloud(&view, cx, "local source listed", &|s, cx| {
+        s.workspace_root(cx).as_deref() == Some(root.as_path())
+            && s.explorer
+                .session
+                .read(cx)
+                .tree()
+                .find(std::path::Path::new("tree"))
+                .is_some()
+    });
+    for path in ["one.txt", "tree"] {
+        view.update_in(cx, |s, w, cx| {
+            let id = s
+                .explorer
+                .session
+                .read(cx)
+                .workspace()
+                .unwrap()
+                .resource_id(std::path::Path::new(path))
+                .unwrap();
+            s.explorer_event(&explorer::ExplorerEvent::Transfer(Action::Move, id), w, cx);
+        });
+        let index = view
+            .read_with(cx, |s, cx| {
+                s.transfers.read(cx).test_destination(&folder.folder)
+            })
+            .expect("remote machine missing");
+        let click = |cx: &mut VisualTestContext, selector: &'static str| {
+            draw(cx);
+            let bounds = cx
+                .debug_bounds(selector)
+                .unwrap_or_else(|| panic!("missing {selector}"));
+            cx.simulate_click(bounds.center(), Modifiers::none());
+            cx.run_until_parked();
+        };
+        click(
+            cx,
+            [
+                "transfer-location-0",
+                "transfer-location-1",
+                "transfer-location-2",
+                "transfer-location-3",
+            ][index],
+        );
+        settle_cloud(&view, cx, "remote destination opened", &|s, cx| {
+            s.transfers.read(cx).test_destination("").is_some()
+        });
+        click(cx, "transfer-location-0");
+        settle_cloud(&view, cx, "remote subfolder opened", &|s, cx| {
+            s.transfers.read(cx).test_destination("Inbox").is_some()
+        });
+        click(cx, "transfer-confirm");
+        settle_cloud(&view, cx, "local original removed", &|s, cx| {
+            !root.join(path).exists()
+                && s.explorer
+                    .session
+                    .read(cx)
+                    .tree()
+                    .find(std::path::Path::new(path))
+                    .is_none()
+        });
+    }
+    assert_eq!(
+        std::fs::read(remote.path().join("Inbox/one.txt")).unwrap(),
+        b"hello"
+    );
+    assert_eq!(
+        std::fs::read(remote.path().join("Inbox/tree/two.txt")).unwrap(),
+        b"world"
+    );
+    assert!(remote.path().join("Inbox/tree/empty").is_dir());
+}
+
+#[gpui::test]
+fn transfer_confirm_keeps_cloud_destination_live_through_the_write(cx: &mut TestAppContext) {
+    use crate::app::transfer::Action;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let writes = Arc::new(AtomicUsize::new(0));
+    let calls = writes.clone();
+    let base = cloud_project_responder();
+    let (view, cx, local) = linked_checkout(
+        cx,
+        with_catalog(Arc::new(move |request| {
+            if request.path.ends_with("/workbench/file") && request.method == reqwest::Method::PUT {
+                let body = request.body.as_ref().unwrap();
+                assert_eq!(body["path"], "local.md");
+                assert_eq!(
+                    body["content_base64"],
+                    cloud_file(b"# Local\n")["content_base64"]
+                );
+                assert!(body["expected_revision"].is_null());
+                calls.fetch_add(1, Ordering::SeqCst);
+                return Ok(
+                    serde_json::json!({"revision":cloud_file(b"# Local\n")["revision"],"size":8}),
+                );
+            }
+            base(request)
+        })),
+    );
+    command(&view, cx, Command::Home);
+    settle_cloud(&view, cx, "Cloud catalog", &|s, cx| {
+        !s.cloud
+            .read(cx)
+            .catalog
+            .read(cx)
+            .visible_projects(cx)
+            .is_empty()
+    });
+    view.update_in(cx, |s, w, cx| {
+        s.session
+            .docs
+            .update(cx, |d, _| d.begin(Intent::OpenFolder(local.root.clone())));
+        s.receive(w, cx);
+    });
+    settle_cloud(&view, cx, "local checkout", &|s, cx| {
+        !s.on_home(cx)
+            && s.explorer
+                .session
+                .read(cx)
+                .tree()
+                .find(std::path::Path::new("local.md"))
+                .is_some()
+    });
+    view.update_in(cx, |s, w, cx| {
+        let id = s
+            .explorer
+            .session
+            .read(cx)
+            .workspace()
+            .unwrap()
+            .resource_id(std::path::Path::new("local.md"))
+            .unwrap();
+        s.explorer_event(&explorer::ExplorerEvent::Transfer(Action::Move, id), w, cx);
+    });
+    draw(cx);
+    let row = cx
+        .debug_bounds("transfer-location-1")
+        .expect("Cloud destination");
+    cx.simulate_click(row.center(), Modifiers::none());
+    settle_cloud(&view, cx, "Cloud root opened", &|s, cx| {
+        s.transfers.read(cx).test_destination("").is_some()
+    });
+    let button = cx.debug_bounds("transfer-confirm").unwrap();
+    cx.simulate_click(button.center(), Modifiers::none());
+    settle_cloud(&view, cx, "move finished", &|s, cx| {
+        s.transfers.read(cx).idle() || !local.root.join("local.md").exists()
+    });
+    assert_eq!(
+        writes.load(Ordering::SeqCst),
+        1,
+        "destination must survive picker dismissal"
+    );
+    assert!(!local.root.join("local.md").exists());
 }
