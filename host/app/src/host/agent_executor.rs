@@ -33,6 +33,7 @@ use crate::agent::contract::session_port::{
     SubmitTurn, turn_failure_reason,
 };
 use crate::agent::model_connections::ModelConnectionService;
+use crate::host::channel1::server::SessionRunHistory;
 use crate::host::channel1::{
     HostAgentExecutor, HostAgentSessionService, HostExecutionContext, HostExecutionMode,
     HostExecutionOutput, HostRunSink,
@@ -212,7 +213,7 @@ pub trait HostRuntimeDriver: Send + Sync {
         _root_path: &Path,
         _folder_id: &str,
         _session_id: &str,
-    ) -> Result<Option<(Option<SessionSummary>, Vec<DurableRun>)>, SessionPortError> {
+    ) -> Result<Option<SessionRunHistory>, SessionPortError> {
         Ok(None)
     }
 
@@ -603,7 +604,7 @@ impl HostAgentExecutor for RuntimeHostAgentExecutor {
         folder_id: &str,
         folder_root: Option<&Path>,
         session_id: &str,
-    ) -> Result<Option<(Option<SessionSummary>, Vec<DurableRun>)>, SessionPortError> {
+    ) -> Result<Option<SessionRunHistory>, SessionPortError> {
         let canonical = self.validate_root(folder_root)?;
         let runs = self.driver.get_runs(&canonical, folder_id, session_id)?;
         if let Some((_, runs)) = &runs {
@@ -1695,7 +1696,7 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
         root_path: &Path,
         folder_id: &str,
         session_id: &str,
-    ) -> Result<Option<(Option<SessionSummary>, Vec<DurableRun>)>, SessionPortError> {
+    ) -> Result<Option<SessionRunHistory>, SessionPortError> {
         let root_str = self.ensure_root_authorized(root_path)?;
         let runtime_id = self.saved_runtime(&root_str, folder_id, session_id)?;
         let opened = self.request(AgentRequest::OpenSession(OpenSession {

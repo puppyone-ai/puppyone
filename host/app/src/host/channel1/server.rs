@@ -46,6 +46,9 @@ const MAX_CHANNEL1_REFERENCES: usize = 32;
 /// Maximum single & aggregate staged reference bytes (25 MiB).
 const MAX_CHANNEL1_REFERENCE_BYTES: usize = 25 * 1024 * 1024;
 
+/// Session metadata, when available, and the runs in that session.
+pub type SessionRunHistory = (Option<SessionSummary>, Vec<DurableRun>);
+
 /// Callback invoked when `StopBackgroundProcess` targets an in-memory managed
 /// background process registered on [`HostAgentSessionService`].
 pub type BackgroundStopCallback = Arc<dyn Fn(bool) -> Result<(), SessionPortError> + Send + Sync>;
@@ -672,7 +675,7 @@ pub trait HostAgentExecutor: Send + Sync {
         _folder_id: &str,
         _folder_root: Option<&std::path::Path>,
         _session_id: &str,
-    ) -> Result<Option<(Option<SessionSummary>, Vec<DurableRun>)>, SessionPortError> {
+    ) -> Result<Option<SessionRunHistory>, SessionPortError> {
         Ok(None)
     }
 
