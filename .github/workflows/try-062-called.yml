@@ -1,5 +1,9 @@
 name: Disposable called workflow
-on: workflow_call
+on:
+  workflow_call:
+    secrets:
+      STAGING_ACCOUNT_EMAIL:
+        required: false
 permissions:
   contents: read
 jobs:
