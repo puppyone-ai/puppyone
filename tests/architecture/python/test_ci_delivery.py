@@ -132,6 +132,22 @@ class Delivery(unittest.TestCase):
             with self.assertRaises(ValueError):
                 product_upgrade.previous(release, version)
 
+    def test_windows_certificate_provider_is_ready_in_each_fresh_shell(self):
+        smoke = light_nsis.smoke
+        with patch.object(smoke, 'run') as run:
+            run.return_value.stdout = 'ABCDEF\n'
+            smoke.create_ci_signing_cert(Path("user's path/ci.pfx"), 'fixture-password')
+            smoke.trust_pair(Path('pair'))
+            smoke.remove_ci_signing_cert('ABCDEF')
+        self.assertEqual(run.call_count, 3)
+        for call in run.call_args_list:
+            script = call.args[0][-1]
+            self.assertLess(script.index('Import-Module Microsoft.PowerShell.Security'),
+                            script.index('Get-PSDrive -Name Cert'))
+            self.assertLess(script.index('Get-PSDrive -Name Cert'), script.index('Cert:\\'))
+            self.assertNotIn('fixture-password', script)
+        self.assertEqual(run.call_args_list[0].kwargs['env']['CI_PFX_PASSWORD'], 'fixture-password')
+
     def test_light_fixture_uses_real_template_and_feed_without_a_cargo_build(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, WINDIR=tmp), \
                 patch.object(light_nsis.smoke, 'create_ci_signing_cert', return_value='thumb'), \

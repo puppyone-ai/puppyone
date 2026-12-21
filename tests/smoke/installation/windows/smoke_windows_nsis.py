@@ -40,6 +40,14 @@ if sys.platform == 'win32':
 
 ROOT = Path(__file__).resolve().parents[4]
 
+# Each -NoProfile process starts a fresh session. The PKI cmdlets can be
+# available before the Security module has mounted the Cert: provider.
+CERT_SESSION = """
+$ErrorActionPreference = 'Stop'
+Import-Module Microsoft.PowerShell.Security -ErrorAction Stop
+Get-PSDrive -Name Cert -PSProvider Certificate -ErrorAction Stop | Out-Null
+"""
+
 
 def run(cmd, *, env=None, check=True, capture=False, timeout=None):
     print(f"+ {' '.join(str(c) for c in cmd)}", flush=True)
@@ -65,18 +73,18 @@ def run(cmd, *, env=None, check=True, capture=False, timeout=None):
 def create_ci_signing_cert(pfx_path: Path, password: str) -> str:
     # Install the temporary CI root certificate into LocalMachine\Root (non-interactive;
     # CurrentUser\Root pops up a confirmation dialog that fails in headless CI).
-    script = f"""
-$ErrorActionPreference = 'Stop'
+    script = CERT_SESSION + """
 $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=PuppyOne' -CertStoreLocation 'Cert:\\CurrentUser\\My' -NotAfter (Get-Date).AddDays(2)
-$pwd = ConvertTo-SecureString -String '{password}' -Force -AsPlainText
-Export-PfxCertificate -Cert $cert -FilePath '{pfx_path}' -Password $pwd | Out-Null
-$cer = Join-Path (Split-Path '{pfx_path}') 'ci-signing.cer'
+$pwd = ConvertTo-SecureString -String $env:CI_PFX_PASSWORD -Force -AsPlainText
+Export-PfxCertificate -Cert $cert -FilePath $env:CI_PFX_PATH -Password $pwd | Out-Null
+$cer = Join-Path (Split-Path $env:CI_PFX_PATH) 'ci-signing.cer'
 Export-Certificate -Cert $cert -FilePath $cer | Out-Null
 Import-Certificate -FilePath $cer -CertStoreLocation 'Cert:\\LocalMachine\\Root' | Out-Null
 Write-Output $cert.Thumbprint
 """
     res = run(
         ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+        env={**os.environ, 'CI_PFX_PATH': str(pfx_path), 'CI_PFX_PASSWORD': password},
         capture=True,
         timeout=60,
     )
@@ -90,7 +98,7 @@ Write-Output $cert.Thumbprint
 def remove_ci_signing_cert(thumbprint: str) -> None:
     if not thumbprint:
         return
-    script = f"""
+    script = CERT_SESSION + f"""
 Get-ChildItem 'Cert:\\CurrentUser\\My\\{thumbprint}' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
 Get-ChildItem 'Cert:\\LocalMachine\\Root\\{thumbprint}' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
 """
@@ -300,8 +308,7 @@ def pair_digest(folder: Path, kind='full') -> str:
 def trust_pair(folder: Path) -> str:
     # Accept only this job's CI leaf on a disposable Windows runner. The public
     # certificate is never persisted in a release artifact or a dependency cache.
-    script = r'''
-$ErrorActionPreference = 'Stop'
+    script = CERT_SESSION + r'''
 $path = Join-Path $env:PAIR_DIR 'ci-signing.cer'
 $cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($path)
 if ($cert.Subject -ne 'CN=PuppyOne' -or $cert.Issuer -ne $cert.Subject) { throw 'Unexpected test identity' }
