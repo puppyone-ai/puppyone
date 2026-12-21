@@ -85,17 +85,18 @@ impl Panel {
 }
 
 impl Transfers {
-    pub(super) fn new(
-        session: Entity<ExplorerSession>,
-        docs: Entity<DocumentSession>,
-        sidebar: Entity<AgentSidebar>,
-    ) -> Self {
-        Self {
-            session,
-            docs,
-            sidebar,
+    pub(super) fn attach(
+        session: &Entity<ExplorerSession>,
+        docs: &Entity<DocumentSession>,
+        sidebar: &Entity<AgentSidebar>,
+        cx: &mut App,
+    ) -> Entity<Self> {
+        cx.new(|_| Self {
+            session: session.clone(),
+            docs: docs.clone(),
+            sidebar: sidebar.clone(),
             transfer: None,
-        }
+        })
     }
 
     pub(super) fn choosing(&self) -> bool {

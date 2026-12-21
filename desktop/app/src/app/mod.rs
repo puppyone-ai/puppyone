@@ -274,13 +274,8 @@ impl Shell {
             s.command(*command, w, cx)
         })
         .detach();
-        let transfers = cx.new(|_| {
-            transfer::Transfers::new(explorer_session.clone(), docs.clone(), agent.sidebar.clone())
-        });
-        cx.subscribe(&transfers, |s, _, error, cx| s.show_error(error.0, cx))
-            .detach();
         let mut s = Self {
-            transfers,
+            transfers: transfer::Transfers::attach(&explorer_session, &docs, &agent.sidebar, cx),
             session: session::WindowSession::new(docs, project, key.clone()),
             agent,
             explorer: explorer::ExplorerPane {
@@ -312,6 +307,7 @@ impl Shell {
         s.wire(&s.panes.clone(), Self::pane_event, window, cx);
         s.wire(&s.explorer.session.clone(), Self::explorer_session_event, window, cx);
         s.wire(&s.explorer.view.clone(), Self::explorer_event, window, cx);
+        s.wire(&s.transfers, |s, err, _, cx| s.show_error(err.0, cx), window, cx);
         s.wire(&s.prefs.store.clone(), Self::preferences_event, window, cx);
         s.wire_core_preferences(cx);
         cx.observe_in(&s.editor, window, |s, _, w, cx| s.sync_window_title(w, cx))
