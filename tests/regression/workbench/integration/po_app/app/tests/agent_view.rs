@@ -907,6 +907,7 @@ fn inspector_drawer_toggles_files_preview_changes_and_auto_opens_on_file_open(
         .expect("trailing computer toggle");
     let files_bounds = cx.debug_bounds("inspector-tab-files").expect("Files tab");
     assert!(cx.debug_bounds("inspector-tab-screen").is_none());
+    assert!(cx.debug_bounds("inspector-tab-indicator").is_none());
     let more_bounds = cx
         .debug_bounds("inspector-computer-more")
         .expect("Computer actions overflow button");
