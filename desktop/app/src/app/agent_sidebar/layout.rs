@@ -17,6 +17,7 @@ pub(super) struct ListMode {
     pub source: Source,
     pub rail: bool,
     pub two_line: bool,
+    pub under_controls: bool,
     // Cache key and paint snapshot. Spacing-only changes must reflow the list.
     pub group_heading: Option<po_theme::visuals::PathHeading>,
 }
@@ -25,6 +26,7 @@ impl ListMode {
         source: Source::MachineTree,
         rail: false,
         two_line: false,
+        under_controls: false,
         group_heading: None,
     };
     pub fn aligns_with_machine(self) -> bool {
@@ -37,7 +39,7 @@ pub(super) const TOP_PAD: f32 = 8.;
 /// Tighter vertical breathing room below `New chat` in `MachineSections` and `TwoLine`.
 pub(super) const SECTION_TOP_PAD: f32 = 4.;
 /// Vertical breathing room below the last row.
-pub(super) const BOTTOM_PAD: f32 = 12.;
+const BOTTOM_PAD: f32 = 12.;
 /// Vertical breathing room between consecutive computer blocks.
 pub(super) const MACHINE_GAP: f32 = 14.;
 /// Compact vertical breathing room between computer sections in experimental
@@ -248,6 +250,7 @@ pub(super) enum SidebarRowKind {
         start_index: usize,
     },
     NoMatches,
+    TopPad,
     BottomPad,
 }
 
@@ -375,6 +378,20 @@ impl LayoutBuilder {
 
     pub(super) fn row_len(&self) -> usize {
         self.rows.len()
+    }
+
+    // Use a measured row so the scrollbar and the wheel have the same range.
+    pub(super) fn push_bottom_pad(&mut self) {
+        let extra = if self.mode.under_controls {
+            edges::BOTTOM
+        } else {
+            0.
+        };
+        self.push_row(
+            "list:bottom-pad".into(),
+            BOTTOM_PAD + extra,
+            SidebarRowKind::BottomPad,
+        );
     }
 
     pub(super) fn push_machine(&mut self, meta: MachineMeta) -> usize {

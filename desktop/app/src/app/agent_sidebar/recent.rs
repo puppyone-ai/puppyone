@@ -1,6 +1,6 @@
 //! A projection of the library, not a second collection of sessions.
 //! The virtual list, not a per-project cap, limits the number of mounted rows.
-use super::layout::{BOTTOM_PAD, CardRowStyle, LayoutBuilder, SidebarLayout, SidebarRowKind};
+use super::layout::{CardRowStyle, LayoutBuilder, SidebarLayout, SidebarRowKind};
 use super::path_groups::PathHeading;
 use super::*;
 use std::path::PathBuf;
@@ -514,11 +514,7 @@ impl AgentSidebar {
                 SidebarRowKind::NoMatches,
             );
         }
-        builder.push_row(
-            "list:bottom-pad".into(),
-            BOTTOM_PAD,
-            SidebarRowKind::BottomPad,
-        );
+        builder.push_bottom_pad();
         let mut layout = builder.finish();
         layout.sections = sections;
         layout

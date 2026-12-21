@@ -4,7 +4,7 @@
 //! `ListState::logical_scroll_top()` in the exact same frame (zero `canvas`
 //! probes, zero 1-frame lag, zero top flicker).
 use super::layout::{
-    BOTTOM_PAD, CardRowStyle, GuideCap, GuideLine, LayoutBuilder, MachineMeta, SHOW_MORE_HEIGHT,
+    CardRowStyle, GuideCap, GuideLine, LayoutBuilder, MachineMeta, SHOW_MORE_HEIGHT,
     SidebarRow, SidebarRowKind, Summary,
 };
 use super::*;
@@ -2668,7 +2668,9 @@ impl AgentSidebar {
                         .child(tr("puppytwo.sidebar.noMatches")),
                 )
                 .into_any_element(),
-            SidebarRowKind::BottomPad => div().w_full().h(px(BOTTOM_PAD)).into_any_element(),
+            SidebarRowKind::TopPad | SidebarRowKind::BottomPad => {
+                div().w_full().h(px(row.height)).into_any_element()
+            }
         }
     }
 
