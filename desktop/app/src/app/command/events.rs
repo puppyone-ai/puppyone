@@ -1664,6 +1664,9 @@ impl Shell {
                 crate::features::settings::BillingIntent::SeatReview(org.clone()),
                 cx,
             ),
+            NewCloudMachineEvent::BackgroundConnect(project_id) => {
+                self.prewarm_cloud_machine(project_id.clone(), cx);
+            }
             NewCloudMachineEvent::Connect { project_id } => {
                 self.cloud.update(cx, |c, cx| c.close_screen(cx));
                 if self.is_agent_view(cx) {

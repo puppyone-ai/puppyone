@@ -41,6 +41,9 @@ pub(in crate::app) enum NewCloudMachineEvent {
     Connect {
         project_id: String,
     },
+    /// The user left the organization after submitting. Finish provisioning
+    /// without changing the visible machine, screen or focus.
+    BackgroundConnect(String),
     /// Machine reached `Live`: flash its heading in `AgentSidebar`, and switch
     /// the composer tray to it when `switch_on_ready` is true (user stayed on
     /// the boot dialog rather than dismissing via "Keep working").
@@ -562,6 +565,7 @@ impl NewCloudMachine {
         let authority = cloud::current_memberships(cx)
             .and_then(|m| m.authority())
             .map(str::to_owned);
+        let account_changed = self.member_authority.is_some() && self.member_authority != authority;
         if self.member_authority != authority {
             self.team_members.clear();
             self.loading_members.clear();
@@ -574,7 +578,9 @@ impl NewCloudMachine {
         };
         // Never transfer a draft, its invitations or an in-flight creation to
         // another organization. A submitted request keeps its original ID.
-        if sheet.organization_id.is_some() && sheet.organization_id.as_deref() != active {
+        if account_changed
+            || (sheet.organization_id.is_some() && sheet.organization_id.as_deref() != active)
+        {
             let attempt = sheet.attempt;
             let minimized = sheet.minimized;
             self.sheet = None;
@@ -883,10 +889,8 @@ impl NewCloudMachine {
         let create_name = name.clone();
         let create_space = space_id.clone();
         let scope = crate::features::cloud::account::broker_and_binding(cx).map(|(_, b)| b);
-        let expected_org = space_id.clone();
         let same_account = move |cx: &App| {
-            cloud::active_organization(cx).is_some_and(|org| org.id == expected_org)
-                && scope.is_some()
+            scope.is_some()
                 && scope == crate::features::cloud::account::broker_and_binding(cx).map(|(_, b)| b)
         };
         let create_task = cx.background_executor().spawn(async move {
@@ -915,6 +919,8 @@ impl NewCloudMachine {
                                 s.present_on_dialog_layer(cx);
                             } else if matches!(error, ServiceError::ProjectLimitReached)
                                 && same_account(cx)
+                                && cloud::active_organization(cx)
+                                    .is_some_and(|org| org.id == space_id)
                             {
                                 cx.emit(NewCloudMachineEvent::ProjectLimit(space_id.clone()));
                             }
@@ -939,11 +945,19 @@ impl NewCloudMachine {
             let still_active = this
                 .update(cx, |s, cx| {
                     if !same_account(cx)
+                        || !cloud::current_memberships(cx)
+                            .is_some_and(|m| m.machines().iter().any(|org| org.id == space_id))
+                    {
+                        return false;
+                    }
+                    // Completing the submitted access policy belongs to the original
+                    // organization even if the visible dialog has been dismissed.
+                    if !cloud::active_organization(cx).is_some_and(|org| org.id == space_id)
                         || s.sheet
                             .as_ref()
                             .is_none_or(|sheet| sheet.attempt != attempt)
                     {
-                        return false;
+                        return true;
                     }
                     s.sessions.update(cx, |sess, cx| {
                         sess.set_computer_identity_local(project_id.clone(), identity, cx);
@@ -1010,11 +1024,20 @@ impl NewCloudMachine {
             // Refresh catalog & start Compute Plane provisioning; steps now track
             // real server `operation.phase` transitions via `observe_boot_connection`.
             let _ = this.update(cx, |s, cx| {
-                let Some(sheet) = s
-                    .sheet
-                    .as_mut()
-                    .filter(|v| v.attempt == attempt && same_account(cx))
-                else {
+                if !same_account(cx) {
+                    return;
+                }
+                s.catalog.update(cx, |c, cx| c.ensure(true, true, cx));
+                let Some(sheet) = s.sheet.as_mut().filter(|v| {
+                    v.attempt == attempt
+                        && cloud::active_organization(cx).is_some_and(|org| org.id == space_id)
+                }) else {
+                    if matches!(access, Ok(false))
+                        && cloud::current_memberships(cx)
+                            .is_some_and(|m| m.machines().iter().any(|org| org.id == space_id))
+                    {
+                        cx.emit(NewCloudMachineEvent::BackgroundConnect(project_id));
+                    }
                     return;
                 };
                 let Phase::Booting {
@@ -1031,7 +1054,6 @@ impl NewCloudMachine {
                 if *id != project_id {
                     return;
                 }
-                s.catalog.update(cx, |c, cx| c.ensure(true, true, cx));
                 if let Err(ref failure) = access {
                     *shared_count = None;
                     *error = Some(create_error(failure));
