@@ -1375,12 +1375,17 @@ fn right_sidebar_toggle_button_expands_and_collapses_from_same_top_right_spot(
     let right_open =
         |cx: &mut VisualTestContext| view.read_with(cx, |s, cx| s.panes.read(cx).right().open);
     let header = px(crate::theme::HEADER);
-    let expected_right = cx
+    let has_captions =
+        cx.update(|window, _| crate::app::chrome::window_frame::window_controls::should_show(window));
+    let captions = cx
         .debug_bounds("window-control-minimize")
         .or_else(|| cx.debug_bounds("window-control-maximize"))
-        .or_else(|| cx.debug_bounds("window-control-close"))
+        .or_else(|| cx.debug_bounds("window-control-close"));
+    assert_eq!(captions.is_some(), has_captions);
+    let content_end = px(1280. - crate::theme::metric::TITLEBAR_CONTENT_END);
+    let expected_right = captions
         .map(|controls| controls.origin.x - px(crate::theme::metric::TITLEBAR_CAPTION_ACTIONS_GAP))
-        .unwrap_or_else(|| px(1280. - crate::theme::metric::TITLEBAR_CONTENT_END));
+        .unwrap_or(content_end);
 
     // Default headerless mode: right sidebar starts closed, with the active
     // computer's logo trigger pinned flush with the trailing titlebar inset.
@@ -1451,10 +1456,21 @@ fn right_sidebar_toggle_button_expands_and_collapses_from_same_top_right_spot(
             && computer_chip.right() <= open_header.right(),
         "computer collapse chip lives inside the right drawer header: chip={computer_chip:?}, header={open_header:?}"
     );
-    assert!(
-        (computer_chip.center().x - closed_toggle.center().x).abs() <= px(1.),
-        "the computer must stay at the same position across the toggle: {closed_toggle:?} / {computer_chip:?}"
-    );
+    // PaneChrome::end_pane reserves a separate caption strip on Windows
+    // and Linux CSD. Its buttons must never cover the drawer's controls.
+    let drawer_top = if has_captions {
+        let close = cx.debug_bounds("window-control-close").unwrap();
+        assert_eq!(close.bottom(), header);
+        assert!((computer_chip.right() - content_end).abs() <= px(1.));
+        header
+    } else {
+        assert!(
+            (computer_chip.center().x - closed_toggle.center().x).abs() <= px(1.),
+            "the computer must stay at the same position across the toggle: {closed_toggle:?} / {computer_chip:?}"
+        );
+        px(0.)
+    };
+    assert_eq!(open_header.top(), drawer_top);
     cx.simulate_mouse_move(point(px(640.), px(200.)), None, Modifiers::none());
     draw(cx);
     assert!(
@@ -1488,11 +1504,14 @@ fn right_sidebar_toggle_button_expands_and_collapses_from_same_top_right_spot(
         );
     }
 
-    // The two sidebars share one window row, both with and without the drawer.
+    // Both sides align within their respective first content rows.
     let local = cx.debug_bounds("agent-sidebar-grid-machine-local").unwrap();
     let add = cx.debug_bounds("agent-sidebar-grid-add").unwrap();
-    for control in [closed_toggle, computer_chip, files_tab_bounds, add] {
+    for control in [closed_toggle, add] {
         assert!((local.center().y - control.center().y).abs() <= px(0.5));
+    }
+    for control in [computer_chip, files_tab_bounds] {
+        assert!((local.center().y + drawer_top - control.center().y).abs() <= px(0.5));
     }
 
     // Hovering over the computer button morphs its logo into the collapse button.
@@ -1524,6 +1543,14 @@ fn right_sidebar_toggle_button_expands_and_collapses_from_same_top_right_spot(
         "clicking inspector-computer-identity collapses right sidebar"
     );
     assert!(cx.debug_bounds("inspector-drawer-header").is_none());
+    assert_eq!(cx.debug_bounds("toggle-right-sidebar"), Some(closed_toggle));
+    if has_captions {
+        // The pointer remains below the caption strip after clicking the chip.
+        assert!(cx.debug_bounds("toggle-right-sidebar-mark").is_some());
+        assert!(cx.debug_bounds("toggle-right-sidebar-expand-icon").is_none());
+        cx.simulate_mouse_move(closed_toggle.center(), None, Modifiers::none());
+        draw(cx);
+    }
     assert!(
         cx.debug_bounds("toggle-right-sidebar-expand-icon")
             .is_some(),
