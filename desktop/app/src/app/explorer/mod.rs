@@ -124,6 +124,7 @@ pub(in crate::app) enum ExplorerEvent {
         change_type: bool,
         folder: bool,
     },
+    Transfer(super::transfer::Action, crate::workspace::ResourceId),
     /// Cloud Explorer "Copy Link": the hosted resource URL of `path`.
     CopyLink { path: PathBuf, folder: bool },
     /// A notice.

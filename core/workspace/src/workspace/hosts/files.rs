@@ -354,6 +354,10 @@ impl FileService {
             },
             Request::Mkdir { path } => self.mkdir(folder, path),
             Request::Move { path, destination } => self.move_entry(folder, path, destination),
+            Request::RemoveIfRevision {
+                path,
+                expected_revision,
+            } => self.remove_if_revision(folder, path, expected_revision),
             Request::Remove { path } => self.remove(folder, path),
             // Git is the host's Git service's, never the file service's.
             Request::Git(_) => Err("folder_unavailable"),
@@ -401,7 +405,7 @@ impl FileService {
                 .cmp(&(b.kind == Kind::File, b.name.as_bytes()))
         });
         self.recheck(folder, &dir, Capability::Read)?;
-        let mut result = json!({ "entries": entries });
+        let mut result = json!({ "entries": entries, "remove_if_revision": true });
         // Only an admitted root listing, inside the encrypted files channel,
         // carries this optional presentation hint. It never enters GET /hosts.
         if name.is_empty() {
@@ -537,6 +541,21 @@ impl FileService {
         platform_fs::exclusive_rename(&source, leaf, &dest, next).map_err(io)?;
         Ok(json!({}))
     }
+    fn remove_if_revision(&self, folder: &str, requested: &str, expected: &str) -> Outcome {
+        let name = relative_path(requested, false)?;
+        let lock = self.lock(folder.to_owned());
+        let _held = lock.lock().unwrap();
+        let dir = self.admit(folder, Capability::Write)?;
+        self.recheck(folder, &dir, Capability::Read)?;
+        Self::entry(&dir, &name)?;
+        let (parent, leaf) = parent_dir(&dir, &name)?;
+        crate::workspace::local::transfer::remove_matching(&parent, leaf, expected, || {
+            self.recheck(folder, &dir, Capability::Read)?;
+            self.recheck(folder, &dir, Capability::Write)
+        })?;
+        Ok(json!({ "removed_revision": expected }))
+    }
+
     pub fn remove(&self, folder: &str, requested: &str) -> Outcome {
         let name = relative_path(requested, false)?;
         let lock = self.lock(folder.to_owned());

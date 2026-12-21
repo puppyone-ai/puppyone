@@ -435,3 +435,43 @@ fn stat_entry_and_read_head_work_on_files_exceeding_text_limit() {
     assert_eq!(head.len(), 64);
     assert!(head.starts_with(b"%PDF-1.7\nheader-bytes\n"));
 }
+
+#[test]
+fn transfer_boundary_cancellation_collision_and_revocation_preserve_the_original() {
+    use transfer::{File, MAX_BYTES};
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let source = Workspace::open(a.path()).unwrap();
+    let target = Workspace::open(b.path()).unwrap();
+    let file = Path::new("bytes.bin");
+    let from = || source.transfer_file(file).unwrap();
+    let to = || target.transfer_file(file).unwrap();
+    let original = a.path().join(file);
+    let dest = b.path().join(file);
+    let bytes = vec![0xf1; MAX_BYTES as usize];
+    std::fs::write(&original, &bytes).unwrap();
+    from().copy_to(to()).unwrap();
+    assert_eq!(std::fs::read(&dest).unwrap().len(), bytes.len());
+    std::fs::write(&dest, b"keep").unwrap();
+    assert!(from().begin_move(to()).is_err());
+    assert_eq!(std::fs::read(&dest).unwrap(), b"keep");
+    assert_eq!(std::fs::read_dir(b.path()).unwrap().count(), 1);
+    std::fs::remove_file(&dest).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&original)
+        .unwrap()
+        .set_len(MAX_BYTES + 1)
+        .unwrap();
+    assert!(from().copy_to(File::picked(dest.clone())).is_err());
+    assert!(!dest.exists());
+    std::fs::write(&original, b"").unwrap();
+    drop(from().begin_move(to()).unwrap());
+    assert!(original.exists());
+    assert_eq!(std::fs::metadata(&dest).unwrap().len(), 0);
+    std::fs::remove_file(&dest).unwrap();
+    let pending = from().begin_move(to()).unwrap();
+    source.revoke();
+    assert_eq!(pending.finish().unwrap_err().kind, ErrorKind::StaleLease);
+    assert!(original.exists() && dest.exists());
+}

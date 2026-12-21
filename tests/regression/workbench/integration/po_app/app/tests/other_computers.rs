@@ -249,7 +249,12 @@ fn afterglow_remote_tools_keep_capabilities_and_do_not_restart_the_terminal(
     check_remote_folder(cx, true);
 }
 
-fn check_remote_folder(cx: &mut TestAppContext, custom: bool) {
+fn open_remote_fixture(cx: &mut TestAppContext) -> (
+    tempfile::TempDir,
+    Entity<Shell>,
+    &mut VisualTestContext,
+    crate::workspace::cloud::catalog::RemoteFolder,
+) {
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     std::fs::write(root.join("note.md"), "hello").unwrap();
@@ -302,6 +307,11 @@ fn check_remote_folder(cx: &mut TestAppContext, custom: bool) {
     settle_cloud(&view, cx, "the folder", &|s, cx| {
         s.session.project.read(cx).device(cx).is_some() && !s.files(cx).busy()
     });
+    (temp, view, cx, folder)
+}
+
+fn check_remote_folder(cx: &mut TestAppContext, custom: bool) {
+    let (_temp, view, cx, folder) = open_remote_fixture(cx);
     // Its files, named by their computer.
     let names = view.read_with(cx, |s, cx| {
         s.files(cx)
@@ -1124,4 +1134,95 @@ fn only_a_share_whose_folder_has_gone_is_withdrawn_once_found_elsewhere(cx: &mut
         );
     });
     here.host.dispose();
+}
+
+#[gpui::test]
+fn transfer_remote_download_and_upload_use_the_native_choices_without_changing_workspace(
+    cx: &mut TestAppContext,
+) {
+    let (temp, view, cx, folder) = open_remote_fixture(cx);
+    let root = temp.path();
+
+    use crate::app::transfer::Action;
+    let local = tempfile::tempdir().unwrap();
+    let destination = local.path().join("chosen-name.txt");
+    let input = local.path().join("binary.bin");
+    std::fs::write(&input, [0xff, 0, 13, 10]).unwrap();
+    let start = |action, path: &str, cx: &mut VisualTestContext| {
+        view.update_in(cx, |s, w, cx| {
+            let id = s
+                .explorer
+                .session
+                .read(cx)
+                .workspace()
+                .unwrap()
+                .resource_id(std::path::Path::new(path))
+                .unwrap();
+            s.explorer_event(&explorer::ExplorerEvent::Transfer(action, id), w, cx);
+        });
+        cx.run_until_parked();
+    };
+    start(Action::Download, "note.md", cx);
+    assert!(cx.did_prompt_for_new_path());
+    cx.simulate_new_path_selection(|_| Some(destination.clone()));
+    settle_cloud(&view, cx, "download", &|_, _| destination.exists());
+    assert_eq!(std::fs::read(&destination).unwrap(), b"hello");
+    start(Action::Upload, "", cx);
+    assert!(cx.did_prompt_for_paths());
+    cx.simulate_path_prompt_response(|options| {
+        assert!(options.files && !options.directories && !options.multiple);
+        Some(vec![input.clone()])
+    });
+    settle_cloud(&view, cx, "uploaded file listed", &|s, cx| {
+        s.explorer
+            .session
+            .read(cx)
+            .tree()
+            .find(std::path::Path::new("binary.bin"))
+            .is_some()
+    });
+    assert_eq!(
+        std::fs::read(root.join("binary.bin")).unwrap(),
+        [0xff, 0, 13, 10]
+    );
+    assert_eq!(std::fs::read(root.join("note.md")).unwrap(), b"hello");
+    // The upload and a cross-computer move use the same picker, while the
+    // original document and the current workspace stay selected.
+    let moved = local.path().join("moved");
+    std::fs::create_dir(&moved).unwrap();
+    start(Action::Move, "binary.bin", cx);
+    draw(cx);
+    let local_row = cx
+        .debug_bounds("transfer-location-0")
+        .expect("local computer");
+    cx.simulate_click(local_row.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.did_prompt_for_paths());
+    cx.simulate_path_prompt_response(|options| {
+        assert!(options.directories && !options.files);
+        Some(vec![moved.clone()])
+    });
+    settle_cloud(&view, cx, "source removed", &|s, cx| {
+        s.explorer
+            .session
+            .read(cx)
+            .tree()
+            .find(std::path::Path::new("binary.bin"))
+            .is_none()
+            && !root.join("binary.bin").exists()
+    });
+    assert_eq!(
+        std::fs::read(moved.join("binary.bin")).unwrap(),
+        [0xff, 0, 13, 10]
+    );
+    view.read_with(cx, |s, cx| {
+        assert!(
+            s.explorer
+                .session
+                .read(cx)
+                .workspace()
+                .unwrap()
+                .matches_remote(&folder.device, &folder.folder)
+        );
+    });
 }

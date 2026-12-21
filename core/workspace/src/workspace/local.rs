@@ -16,6 +16,7 @@ use uuid::Uuid;
 mod adapter;
 mod rename;
 mod session_reader;
+pub(super) mod transfer;
 pub(super) use adapter::{open, open_file_parent};
 
 use super::MAX_TEXT_BYTES;

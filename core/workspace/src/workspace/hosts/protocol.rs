@@ -158,6 +158,12 @@ pub enum Request {
         path: String,
         destination: String,
     },
+    /// A separate action: old Hosts must reject it, never ignore a precondition.
+    #[serde(rename = "remove_if_revision")]
+    RemoveIfRevision {
+        path: String,
+        expected_revision: String,
+    },
     Remove {
         path: String,
     },

@@ -15,6 +15,7 @@ mod local;
 pub mod ports;
 mod preview;
 pub mod screen;
+pub mod transfer;
 pub use preview::PreviewReader;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;

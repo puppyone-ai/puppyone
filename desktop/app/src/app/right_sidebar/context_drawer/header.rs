@@ -1,5 +1,6 @@
 //! Resource tabs, contextual actions and computer toggle for the ADE drawer.
 use super::{ContextDrawer, ContextDrawerEvent, inspector_header_height};
+use crate::app::{explorer::ExplorerEvent, transfer::Action};
 use crate::features::ui_templates as parts;
 use crate::theme::visuals;
 use crate::{
@@ -127,11 +128,45 @@ impl ContextDrawer {
         let current_view = browser.view_mode(cx);
         let screen = self.context.cloud_screen.clone();
         let show_display_actions = screen_selected && screen.read(cx).display_actions_available(cx);
+        let explorer = self.context.explorer.clone();
+        let session = explorer.read(cx).session().read(cx);
+        let workspace = session.workspace();
+        let download = workspace
+            .filter(|ws| {
+                standard
+                    && self.surface == Surface::Preview
+                    && ws.local_root().is_none()
+                    && ws.capabilities().read
+            })
+            .and_then(|ws| ws.resource_id(&self.preview_path(cx)?).ok());
+        let upload = workspace
+            .filter(|ws| showing_files && ws.capabilities().create && ws.capabilities().write)
+            .and_then(|ws| ws.resource_id(browser.current_directory()).ok());
         let primary_action = if standard && showing_files && browser.search_in_header() {
             Some(super::FilesBrowser::search_button(
                 self.files_browser.clone(),
                 cx,
             ))
+        } else if let Some(id) = download {
+            let explorer = explorer.clone();
+            Some(
+                IconButton::new(
+                    "inspector-download",
+                    Icon::new("download")
+                        .with_size(px(drawer_metrics.controls.icon))
+                        .stroke(drawer_metrics.lines.icon),
+                )
+                .debug_selector(|| "inspector-download".into())
+                .small()
+                .color(t.muted)
+                .label(Action::Download.label())
+                .on_click(move |_, _, cx| {
+                    explorer.update(cx, |_, cx| {
+                        cx.emit(ExplorerEvent::Transfer(Action::Download, id.clone()))
+                    });
+                })
+                .into_any_element(),
+            )
         } else if standard && show_display_actions {
             let screen = screen.clone();
             Some(
@@ -361,6 +396,29 @@ impl ContextDrawer {
                         .separator();
                 }
                 if files_selected {
+                    if let Some(id) = upload.clone() {
+                        let host = host.clone();
+                        let explorer = explorer.clone();
+                        menu = menu
+                            .item(
+                                MenuItem::new(Action::Upload.label())
+                                    .selector("inspector-menu-upload")
+                                    .icon("upload")
+                                    .on_click(move |_, cx| {
+                                        let _ = host.update(cx, |s, cx| {
+                                            s.actions_menu_open = false;
+                                            cx.notify();
+                                        });
+                                        explorer.update(cx, |_, cx| {
+                                            cx.emit(ExplorerEvent::Transfer(
+                                                Action::Upload,
+                                                id.clone(),
+                                            ))
+                                        });
+                                    }),
+                            )
+                            .separator();
+                    }
                     for (mode, selector, icon_name, label_key) in [
                         (
                             AdeFilesView::Grid,
