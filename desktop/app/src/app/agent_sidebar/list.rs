@@ -2626,7 +2626,7 @@ impl AgentSidebar {
             } => h_pad(div())
                 .when(self.view.groups_by_path(), |d| {
                     d.pl(px(
-                        visuals::spacing().panel - metric::SIDEBAR_ROW_CONTENT_LEFT
+                        self.machine_name_left() - metric::SIDEBAR_ROW_CONTENT_LEFT
                     ))
                 })
                 .child(
