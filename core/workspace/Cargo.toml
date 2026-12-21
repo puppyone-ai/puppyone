@@ -48,6 +48,11 @@ url = "2.5"
 uuid = { version = "1", features = ["v4", "serde"] }
 # Cloud Computer Screen WebRTC H.264 transport (pure Rust ICE/STUN/TURN/DTLS/SRTP/SCTP).
 webrtc = { version = "0.17", optional = true }
+hyper-rustls = { version = "0.27", default-features = false, features = ["http1"], optional = true }
+hyper-util = { version = "0.1", features = ["client-legacy", "tokio"], optional = true }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"], optional = true }
+tower-service = { version = "0.3", optional = true }
+webpki-roots = { version = "1", optional = true }
 zeroize = "1"
 
 [target.'cfg(unix)'.dev-dependencies]
@@ -66,4 +71,4 @@ dev-capture = ["po-platform/dev-capture"]
 test-support = ["po-platform/test-support"]
 native-probes = ["dev-capture", "po-platform/native-probes"]
 live-tests = ["test-support"]
-screen-webrtc = ["dep:webrtc"]
+screen-webrtc = ["dep:webrtc", "dep:hyper-rustls", "dep:hyper-util", "dep:tokio-rustls", "dep:tower-service", "dep:webpki-roots"]

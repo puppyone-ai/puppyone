@@ -38,6 +38,7 @@ yarn-error.log*
 !/vendor/gpui-base/
 !/vendor/russh/
 !/vendor/puppyone-stream/
+!/vendor/webrtc-ice/
 !/vendor/vt100/
 !/vendor/gpui-pre-scheduler/
 !/vendor/gpui-pre/
