@@ -320,6 +320,10 @@ impl FilesBrowser {
     }
 
     /// Display label for the workspace root segment in Row 2 breadcrumbs.
+    pub(in crate::app) fn current_directory(&self) -> &std::path::Path {
+        &self.nav.current
+    }
+
     pub fn root_display_name(&self, cx: &App) -> String {
         self.root_name(cx)
     }

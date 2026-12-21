@@ -428,6 +428,37 @@ impl Explorer {
                     }))),
             ));
         }
+        if single
+            && let Some(ws) = workspace
+            && let Ok(id) = ws.resource_id(&primary)
+        {
+            use crate::app::transfer::Action::*;
+            let mut transfer =
+                |action: crate::app::transfer::Action, icon: &'static str, enabled: bool| {
+                    let id = id.clone();
+                    rows.push(Some(
+                        MenuItem::new(action.label())
+                            .icon(icon)
+                            .disabled(!enabled || session.busy())
+                            .on_click(act(Box::new(move |_, _, cx| {
+                                cx.emit(ExplorerEvent::Transfer(action, id.clone()));
+                            }))),
+                    ));
+                };
+            if folder {
+                transfer(Upload, "upload", capabilities.create && capabilities.write);
+            } else {
+                if hosted {
+                    transfer(Download, "download", capabilities.read);
+                }
+                transfer(Copy, "copy-plus", capabilities.read);
+                transfer(
+                    Move,
+                    "folder-input",
+                    capabilities.move_entry || ws.can_move_out(),
+                );
+            }
+        }
         rows.push(None);
         if folder {
             let parent = primary.clone();

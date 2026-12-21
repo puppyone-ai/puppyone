@@ -29,6 +29,7 @@ mod editor_area;
 mod editor_start;
 mod editor_workbench;
 mod explorer;
+mod transfer;
 mod file_mode;
 mod file_sheet;
 mod header;
@@ -77,6 +78,7 @@ pub struct Shell {
     agent: agent_bench::AgentCore,
     /// First-class Context core: per-project Explorer session and view.
     explorer: explorer::ExplorerPane,
+    transfers: Entity<transfer::Transfers>,
     /// First-class Context core: editor area (main canvas in Files view, Context Drawer Preview in Agent view).
     editor: Entity<editor_area::EditorArea>,
     /// First-class Context core auxiliaries: Git source control, Cloud history, and remote host tools.
@@ -272,7 +274,13 @@ impl Shell {
             s.command(*command, w, cx)
         })
         .detach();
+        let transfers = cx.new(|_| {
+            transfer::Transfers::new(explorer_session.clone(), docs.clone(), agent.sidebar.clone())
+        });
+        cx.subscribe(&transfers, |s, _, error, cx| s.show_error(error.0, cx))
+            .detach();
         let mut s = Self {
+            transfers,
             session: session::WindowSession::new(docs, project, key.clone()),
             agent,
             explorer: explorer::ExplorerPane {
@@ -479,6 +487,7 @@ impl Shell {
     }
     fn modal(&self, cx: &App) -> bool {
         !self.dialogs.read(cx).is_empty()
+            || self.transfers.read(cx).choosing()
             || (self.files(cx).error.is_some() && !self.files(cx).cloud_conflict())
     }
     fn show_error(&mut self, error: impl Into<String>, cx: &mut Context<Self>) {
@@ -783,7 +792,9 @@ impl Render for Shell {
                 cx,
             )
         };
-        root.children(layers).child(self.dialogs.clone())
+        root.children(layers)
+            .child(self.transfers.clone())
+            .child(self.dialogs.clone())
     }
 }
 
