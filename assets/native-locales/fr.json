@@ -231,6 +231,7 @@
   "cloud.sandbox.screen.controlHint": "Cliquez où vous voulez pour prendre le contrôle",
   "cloud.sandbox.screen.displayAsleep": "Écran en veille · Cliquer pour réveiller",
   "cloud.sandbox.screen.displayOptions": "Options d'affichage",
+  "cloud.sandbox.screen.expand": "Agrandir l’écran",
   "cloud.sandbox.screen.powerSleep": "Mettre l'écran en veille",
   "cloud.sandbox.screen.powerWake": "Réveiller l'écran",
   "cloud.sandbox.screen.reconnect": "Reconnecter",

@@ -231,6 +231,7 @@
   "cloud.sandbox.screen.controlHint": "点击画面任意位置即可控制",
   "cloud.sandbox.screen.displayAsleep": "屏幕已息屏 · 点击亮屏",
   "cloud.sandbox.screen.displayOptions": "显示设置",
+  "cloud.sandbox.screen.expand": "放大屏幕",
   "cloud.sandbox.screen.powerSleep": "息屏（后台继续运行）",
   "cloud.sandbox.screen.powerWake": "亮屏",
   "cloud.sandbox.screen.reconnect": "重新连接",

@@ -231,6 +231,7 @@
   "cloud.sandbox.screen.controlHint": "화면을 클릭하여 제어",
   "cloud.sandbox.screen.displayAsleep": "화면 꺼짐 · 클릭하여 켜기",
   "cloud.sandbox.screen.displayOptions": "디스플레이 옵션",
+  "cloud.sandbox.screen.expand": "화면 확대",
   "cloud.sandbox.screen.powerSleep": "화면 끄기",
   "cloud.sandbox.screen.powerWake": "화면 켜기",
   "cloud.sandbox.screen.reconnect": "다시 연결",

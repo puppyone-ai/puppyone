@@ -231,6 +231,7 @@
   "cloud.sandbox.screen.controlHint": "Zum Steuern ins Bild klicken",
   "cloud.sandbox.screen.displayAsleep": "Bildschirm im Ruhezustand · Klicken zum Aufwecken",
   "cloud.sandbox.screen.displayOptions": "Anzeigeoptionen",
+  "cloud.sandbox.screen.expand": "Bildschirm vergrößern",
   "cloud.sandbox.screen.powerSleep": "Bildschirm ausschalten",
   "cloud.sandbox.screen.powerWake": "Bildschirm aufwecken",
   "cloud.sandbox.screen.reconnect": "Neu verbinden",
