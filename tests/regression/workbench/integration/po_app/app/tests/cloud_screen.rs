@@ -1114,17 +1114,15 @@ fn check_agent_screen(cx: &mut TestAppContext, custom: bool) {
     let files = cx.debug_bounds("inspector-tab-files").unwrap();
     let screen = cx.debug_bounds("inspector-tab-screen").unwrap();
     let more = cx.debug_bounds("inspector-computer-more").unwrap();
-    let assert_selected = |cx: &mut VisualTestContext, selected: Bounds<Pixels>| {
+    use super::agent_view::drawer_tab_fill;
+    let assert_selected = |cx: &mut VisualTestContext, selected, other| {
         assert_eq!(cx.debug_bounds("inspector-tab-files"), Some(files));
         assert_eq!(cx.debug_bounds("inspector-tab-screen"), Some(screen));
-        let line = cx.debug_bounds("inspector-tab-indicator").unwrap();
-        assert!((line.center().x - selected.center().x).abs() <= px(0.5));
-        assert!(line.left() > selected.left() && line.right() < selected.right());
-        assert_eq!(line.bottom(), selected.bottom());
-        assert!(line.size.height >= px(2.));
+        let fill = drawer_tab_fill(cx, selected).expect("active tab keeps its rounded fill");
+        assert_ne!(Some(fill), drawer_tab_fill(cx, other));
     };
     if !custom {
-        assert_selected(cx, files);
+        assert_selected(cx, files, screen);
         let search = cx.debug_bounds("ade-files-search-toggle").unwrap();
         let toggle = cx.debug_bounds("inspector-computer-identity").unwrap();
         assert!(
@@ -1148,7 +1146,7 @@ fn check_agent_screen(cx: &mut TestAppContext, custom: bool) {
     if !custom {
         cx.simulate_mouse_move(files.center(), None, Modifiers::none());
         draw(cx);
-        assert_selected(cx, screen);
+        assert_selected(cx, screen, files);
         assert!(cx.debug_bounds("ade-files-search-toggle").is_none());
         assert!(cx.debug_bounds("inspector-expand-screen").is_some());
         click_selector(cx, "inspector-computer-more");
@@ -1365,7 +1363,7 @@ fn check_agent_screen(cx: &mut TestAppContext, custom: bool) {
     });
 
     if !custom {
-        assert_selected(cx, files);
+        assert_selected(cx, files, screen);
     }
 
     // Reopen Screen, then simulate a Cloud Computer whose Screen is not yet

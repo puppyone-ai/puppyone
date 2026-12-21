@@ -49,45 +49,33 @@ impl ContextDrawer {
         let selected_hover_bg = colors.selected_hover;
         let unselected_hover_bg = colors.hover;
 
-        let switchable = standard && show_screen_tab;
-        let tab_padding = px(visuals::spacing().normal);
         let resource_tab =
             |id: &'static str, selector: &'static str, selected: bool, label: String| {
-                let fg = if selected { t.text } else { t.muted };
+                let hover_bg = if selected {
+                    selected_hover_bg
+                } else {
+                    unselected_hover_bg
+                };
                 h_flex()
                     .id(id)
                     .debug_selector(move || selector.into())
-                    .relative()
                     .h(px(theme::control_compact()))
-                    .px(tab_padding)
+                    .px(px(visuals::spacing().normal))
                     .items_center()
                     .rounded(px(visuals::corners().button))
+                    .when(selected, |tab| tab.bg(selected_bg))
                     .min_w_0()
                     .text_size(px(ty.content))
                     .line_height(px(ty.line_height))
-                    // Keep both labels the same width as the selection moves.
-                    .font_weight(if switchable || (selected && show_screen_tab) {
+                    .font_weight(if show_screen_tab && (standard || selected) {
                         FontWeight::MEDIUM
                     } else {
                         FontWeight::NORMAL
                     })
-                    .text_color(fg)
+                    .text_color(if selected { t.text } else { t.muted })
                     .cursor(theme::navigation_cursor())
-                    .hover(move |s| s.bg(unselected_hover_bg).text_color(t.text))
+                    .hover(move |s| s.bg(hover_bg).text_color(t.text))
                     .active(move |s| s.bg(selected_hover_bg).text_color(t.text))
-                    .when(switchable && selected, |tab| {
-                        tab.child(
-                            div()
-                                .debug_selector(|| "inspector-tab-indicator".into())
-                                .absolute()
-                                .bottom_0()
-                                .left(tab_padding)
-                                .right(tab_padding)
-                                .h(px(visuals::spacing().micro))
-                                .rounded_full()
-                                .bg(t.text),
-                        )
-                    })
                     .child(
                         div()
                             .max_w(px(drawer_metrics.widths.tab))
