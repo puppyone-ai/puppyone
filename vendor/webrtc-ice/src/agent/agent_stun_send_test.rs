@@ -79,6 +79,41 @@ fn binding_request() -> Message {
 }
 
 #[tokio::test]
+async fn relay_write_waits_for_permission_but_is_still_bounded() -> Result<()> {
+    use crate::candidate::candidate_relay::CandidateRelayConfig;
+
+    let a = Agent::new(AgentConfig::default()).await?;
+    let relay: Arc<dyn Candidate + Send + Sync> = Arc::new(
+        CandidateRelayConfig {
+            base_config: CandidateBaseConfig {
+                network: "udp".to_owned(),
+                address: "192.0.2.1".to_owned(),
+                port: 5000,
+                component: 1,
+                conn: Some(Arc::new(NeverWritableConn {
+                    local: "192.0.2.1:5000".parse().unwrap(),
+                })),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+        .new_candidate_relay()?,
+    );
+    let peer = host_candidate("192.0.2.2:5001".parse().unwrap(), None);
+    let request = binding_request();
+    let write = a.internal.send_stun(&request, &relay, &peer);
+    tokio::pin!(write);
+    assert!(tokio::time::timeout(Duration::from_millis(250), &mut write)
+        .await
+        .is_err());
+    assert!(tokio::time::timeout(Duration::from_secs(2), write)
+        .await
+        .is_ok());
+    a.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn test_send_stun_on_a_socket_that_never_becomes_writable_returns_within_the_bound(
 ) -> Result<()> {
     let a = Agent::new(AgentConfig::default()).await?;

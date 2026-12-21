@@ -1025,10 +1025,18 @@ impl AgentInternal {
     ) {
         let write = local.write_to(&msg.raw, &**remote);
         // A framed TCP write cannot be cancelled halfway, so only UDP writes are bounded.
+        let deadline = if local.candidate_type() == CandidateType::Relay {
+            // The first send to a peer awaits TURN CreatePermission. Cancelling
+            // at the socket-write deadline discards a successful but slower reply
+            // and starts the same transaction from scratch on every ICE check.
+            Duration::from_millis(1500)
+        } else {
+            STUN_SEND_TIMEOUT
+        };
         let result = if local.network_type().is_tcp() {
             Ok(write.await)
         } else {
-            tokio::time::timeout(STUN_SEND_TIMEOUT, write).await
+            tokio::time::timeout(deadline, write).await
         };
         match result {
             Ok(Ok(_)) => {}
@@ -1045,7 +1053,7 @@ impl AgentInternal {
                     self.get_name(),
                     local,
                     remote,
-                    STUN_SEND_TIMEOUT
+                    deadline
                 );
             }
         }
