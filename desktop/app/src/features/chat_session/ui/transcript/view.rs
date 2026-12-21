@@ -333,7 +333,8 @@ impl TranscriptView {
                     seen_parts: HashSet::new(),
                     seeded: false,
                     entering: HashMap::new(),
-                    reduce_motion: crate::platform::accessibility::reduce_motion(),
+                    // Startup and activation synchronize the app's motion preference.
+                    reduce_motion: cx.reduce_motion(),
                     #[cfg(test)]
                     render_row_calls,
                 }));

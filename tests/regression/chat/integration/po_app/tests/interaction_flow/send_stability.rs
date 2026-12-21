@@ -5,6 +5,14 @@ const CARD: &str = "agent-composer-card";
 const CONFIRMED: &str = "agent-user-message:sent-1:user";
 
 fn history(cx: &mut TestAppContext) -> (Chat, &mut VisualTestContext) {
+    history_with_motion_preference(cx, false)
+}
+
+fn history_with_motion_preference(
+    cx: &mut TestAppContext,
+    reduce_motion: bool,
+) -> (Chat, &mut VisualTestContext) {
+    cx.update(|cx| cx.set_reduce_motion(reduce_motion));
     let mut previous = running();
     previous.provider_id = Some("codex".into());
     previous.prompt = "继续".into();
@@ -214,6 +222,28 @@ fn stopped_before_any_output(cx: &mut TestAppContext) {
     let done = check(cx);
     assert_eq!(running, stop);
     assert_eq!(stop, done);
+}
+
+#[gpui::test]
+fn reduced_motion_moves_history_immediately_and_never_restarts_on_receipt(cx: &mut TestAppContext) {
+    let (chat, cx) = history_with_motion_preference(cx, true);
+    let y = |cx: &mut VisualTestContext| {
+        cx.debug_bounds("agent-assistant-body:run-1:assistant")
+            .unwrap()
+            .top()
+    };
+    let start = y(cx);
+    let release = chat.machine.delay(cx);
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    let settled = y(cx);
+    assert!(settled < start, "expected a single immediate move");
+    advance(cx, 64);
+    assert_eq!(y(cx), settled);
+    chat.release_and_follow(cx, release);
+    assert_eq!(y(cx), settled);
+    advance(cx, 240);
+    assert_eq!(y(cx), settled);
 }
 
 #[gpui::test]
