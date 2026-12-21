@@ -71,11 +71,7 @@ impl UnifiedChatConversation {
                 .first()
                 .map(|q| q.as_ref().clone());
             docks.question_resolving = true;
-            docks.approval = agent
-                .projection
-                .approvals
-                .first()
-                .map(|a| a.as_ref().clone());
+            docks.approvals = agent.projection.approvals.clone();
             docks.approval_resolving = true;
         }
         if let (Some(sync), Some(approval)) = (&chat_sync, &view.approval)

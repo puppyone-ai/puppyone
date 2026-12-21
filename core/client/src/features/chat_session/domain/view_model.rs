@@ -6,8 +6,11 @@ use crate::agent::contract::dto::{
     Approval, Capability, DraftReference, Model, PromptMention, Question,
     ReferenceInputCapabilities, RuntimeCatalogEntry, RuntimeReadiness, SlashCommand,
 };
-use crate::agent::contract::session_port::{AgentControllerPhase, AgentControllerState, AgentDisplayRecoveryStage, AgentSessionPreparation, AgentSubmissionStage, ReplicaStatus};
 use crate::agent::contract::session_port::ErrorDescriptor;
+use crate::agent::contract::session_port::{
+    AgentControllerPhase, AgentControllerState, AgentDisplayRecoveryStage, AgentSessionPreparation,
+    AgentSubmissionStage, ReplicaStatus,
+};
 use crate::features::chat_session::domain::backend_routing::{
     list_agent_runtimes, list_visible_agent_runtimes,
 };
@@ -573,6 +576,6 @@ fn derive_pending_transcript(
 }
 
 /// `replyInFlight(status)`.
-fn reply_in_flight(status: Option<&str>) -> bool {
+pub fn reply_in_flight(status: Option<&str>) -> bool {
     status.is_some_and(|status| ["dispatching", "accepted", "outcome-unknown"].contains(&status))
 }
