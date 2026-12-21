@@ -311,6 +311,19 @@ impl TemplateStore {
         }
         self.catalog.packages.get(id)
     }
+    /// A missing style inherits the built-in grid, including its window chrome.
+    /// Custom sidebar templates keep their own picker placement.
+    pub(crate) fn uses_default_grid(&self, prefs: &Preferences) -> bool {
+        let exp = &prefs.experimental;
+        exp.left_sidebar_layout == LeftSidebarLayout::ComputerGrid
+            && exp.left_sidebar_template.is_none()
+            && self
+                .views("default")
+                .and_then(|views| views.get("computer_grid"))
+                .or_else(|| builtin("computer_grid"))
+                .is_some_and(|grid| Arc::ptr_eq(grid, &self.resolve(prefs)))
+    }
+
     pub(crate) fn resolve(&self, prefs: &Preferences) -> Arc<SidebarView> {
         let exp = &prefs.experimental;
         // Explicit sidebar selection is a user preference. A developer
