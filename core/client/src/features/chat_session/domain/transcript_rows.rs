@@ -34,6 +34,40 @@ pub struct PendingTranscriptSubmission {
     pub prompt_mentions: Vec<PromptMention>,
 }
 
+fn uses_native_timeline_rows(projection: &AgentProjection) -> bool {
+    !projection.rows.is_empty() && !projection.parts.is_empty()
+}
+
+/// Match the user message in the same representation the timeline will draw.
+/// The request is known even before submit returns a run. A receipt can also
+/// identify a turn from older history that carries no submission identity.
+pub(crate) fn shows_submission(
+    projection: &AgentProjection,
+    request: &str,
+    run: Option<&str>,
+) -> bool {
+    let matches = |submission: Option<&str>, turn: Option<&str>| {
+        (!request.is_empty() && submission == Some(request))
+            || run.is_some_and(|id| !id.is_empty() && turn == Some(id))
+    };
+    if uses_native_timeline_rows(projection) {
+        projection.parts.iter().rev().any(|part| {
+            part.kind == "user"
+                && matches(part.submission_id.as_deref(), part.turn_id.as_deref())
+                && projection
+                    .rows
+                    .iter()
+                    .rev()
+                    .any(|row| row.part_id == part.id)
+        })
+    } else {
+        projection.messages.iter().rev().any(|message| {
+            message.role == "user"
+                && matches(message.submission_id.as_deref(), message.turn_id.as_deref())
+        })
+    }
+}
+
 /// `buildAgentTimeline(projection, compactRowHeight, pending)`.
 pub fn build_agent_timeline(
     projection: &AgentProjection,
@@ -41,7 +75,7 @@ pub fn build_agent_timeline(
     pending: Option<&PendingTranscriptSubmission>,
 ) -> AgentTimeline {
     let (parts, mut rows): (Vec<Arc<Part>>, Vec<TimelineRow>) =
-        if !projection.rows.is_empty() && !projection.parts.is_empty() {
+        if uses_native_timeline_rows(projection) {
             let rows = projection
                 .rows
                 .iter()
@@ -98,9 +132,7 @@ pub fn build_agent_timeline(
         }
     }
     if let Some(pending) = pending
-        && !part_map.values().any(|part| {
-            part.kind == "user" && part.submission_id.as_deref() == Some(pending.id.as_str())
-        })
+        && !shows_submission(projection, &pending.id, None)
     {
         let id = format!("pending:{}", pending.id);
         let part = Part {

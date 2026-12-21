@@ -165,7 +165,8 @@ impl UnifiedChatConversation {
     /// Shows the conversation, with this computer's files for a session
     /// in a workspace here.
     pub(super) fn sync_transcript(&mut self, chat: &ChatRead, cx: &mut Context<Self>) {
-        let mut transcript = TranscriptInput::of(&chat.agent, &chat.view);
+        let mut transcript =
+            TranscriptInput::of(&chat.agent, &chat.view, chat.session.pending_transcript());
         let root = self.session.workspace_root().unwrap_or_default();
         if !root.is_empty() {
             let root_path = PathBuf::from(&root);

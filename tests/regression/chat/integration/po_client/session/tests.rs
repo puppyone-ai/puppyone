@@ -182,23 +182,102 @@ fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
 /// How many times the chat shows `text` as the person's message: in the
 /// display, plus once more while it is still going out.
 fn shown(client: &super::UnifiedSessionController, text: &str) -> usize {
-    let in_display = || {
-        client
-            .projection()
-            .messages
-            .iter()
-            .filter(|m| m.role == "user" && m.text == text)
-            .count()
+    let (state, display) = client.snapshot_with_display();
+    display
+        .messages
+        .iter()
+        .filter(|m| m.role == "user" && m.text == text)
+        .count()
+        + usize::from(state.pending_prompt.as_deref() == Some(text))
+}
+
+#[test]
+fn a_host_preview_retires_only_when_its_user_row_is_visible() {
+    use crate::agent::contract::dto::{AgentProjection, Part, SubmissionIntent, TimelineRow};
+    use crate::agent::contract::session_port::AgentControllerState;
+
+    let mut state = super::UnifiedSessionState {
+        submitting: true,
+        pending_request_id: Some("request".into()),
+        pending_prompt: Some("continue".into()),
+        agent: Some(Box::new(AgentControllerState {
+            pending_intent: Some(SubmissionIntent {
+                id: "request".into(),
+                references: vec![Default::default()],
+                ..Default::default()
+            }),
+            ..Default::default()
+        })),
+        ..Default::default()
     };
-    loop {
-        // Read the display on both sides of the status, so both describe
-        // the same moment.
-        let before = in_display();
-        let state = client.snapshot();
-        if in_display() == before {
-            return before + usize::from(state.pending_prompt.as_deref() == Some(text));
-        }
-    }
+    let mut display = AgentProjection::default();
+    display.parts.push(Arc::new(Part {
+        id: "user".into(),
+        kind: "user".into(),
+        submission_id: Some("request".into()),
+        ..Default::default()
+    }));
+    display.parts.push(Arc::new(Part {
+        id: "other".into(),
+        kind: "user".into(),
+        text: "continue".into(),
+        submission_id: Some("other".into()),
+        ..Default::default()
+    }));
+    display.rows.push(Arc::new(TimelineRow {
+        part_id: "other".into(),
+        ..Default::default()
+    }));
+    state.reconcile_submission(&display);
+    let preview = state.pending_transcript().unwrap();
+    assert_eq!(preview.id, "request");
+    assert_eq!(preview.references.len(), 1);
+    assert_eq!(
+        state.agent.as_ref().unwrap().pending_prompt.as_deref(),
+        Some("continue")
+    );
+
+    display.rows.push(Arc::new(TimelineRow {
+        part_id: "user".into(),
+        ..Default::default()
+    }));
+    state.reconcile_submission(&display);
+    assert!(state.submitting);
+    assert!(state.pending_transcript().is_none());
+    let agent = state.agent.unwrap();
+    assert!(agent.pending_prompt.is_none() && agent.pending_intent.is_none());
+}
+
+#[test]
+fn a_receipt_and_an_empty_turn_do_not_remove_a_legacy_preview() {
+    use crate::agent::contract::dto::{AgentProjection, TranscriptMessage, Turn};
+
+    let mut state = super::UnifiedSessionState {
+        pending_request_id: Some("request".into()),
+        pending_run_id: Some("run".into()),
+        pending_prompt: Some("continue".into()),
+        ..Default::default()
+    };
+    let mut display = AgentProjection::default();
+    display.turns.push(Arc::new(Turn {
+        id: "run".into(),
+        ..Default::default()
+    }));
+    display.messages.push(Arc::new(TranscriptMessage {
+        role: "assistant".into(),
+        turn_id: Some("run".into()),
+        submission_id: Some("request".into()),
+        ..Default::default()
+    }));
+    assert_eq!(state.reconcile_submission(&display), None);
+    assert!(state.pending_transcript().is_some());
+    display.messages.push(Arc::new(TranscriptMessage {
+        role: "user".into(),
+        turn_id: Some("run".into()),
+        ..Default::default()
+    }));
+    assert_eq!(state.reconcile_submission(&display).as_deref(), Some("run"));
+    assert!(state.pending_transcript().is_none());
 }
 
 /// The message shows the moment it is sent, before the machine answers, and
