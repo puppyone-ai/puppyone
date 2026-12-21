@@ -120,7 +120,9 @@ impl SettingsWorkspaceSurface {
     /// binding prevents stale async replies from taking effect if they wake
     /// before `CloudAccount`'s async observer has processed an account swap.
     fn plan_scope_current(&self, scope_epoch: u64, namespace: &str, cx: &App) -> bool {
-        if self.plan_page.scope_epoch != scope_epoch {
+        if self.plan_page.scope_epoch != scope_epoch
+            || self.plan_scope_context(cx).as_ref() != self.plan_context()
+        {
             return false;
         }
         let Some((broker, _)) = crate::features::cloud::account::broker_and_binding(cx) else {
@@ -285,6 +287,8 @@ impl SettingsWorkspaceSurface {
         }
         let Some((client, namespace, org)) = self.plan_scope(cx) else {
             self.reset_plan();
+            self.plan_page.snapshot.loading = crate::features::cloud::current_memberships(cx)
+                .is_some_and(|m| m.status() == crate::features::cloud::MachinesStatus::Loading);
             return;
         };
         let context = (namespace.clone(), org.clone());

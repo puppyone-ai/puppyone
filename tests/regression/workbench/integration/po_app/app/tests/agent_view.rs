@@ -436,8 +436,8 @@ fn overview_all_in_one_workbench_splits_chat_and_zooms_screens_independently(
             && !request.path.contains("/projects/project-b")
         {
             return Ok(serde_json::json!({"code": 0, "data": [
-                {"id": "project-a", "name": "Design Studio", "updated_at": "2026-10-02T00:00:00Z"},
-                {"id": "project-b", "name": "Build Box", "updated_at": "2026-10-01T00:00:00Z"}
+                {"id": "project-a", "name": "Design Studio", "org_id": "org-personal", "updated_at": "2026-10-02T00:00:00Z"},
+                {"id": "project-b", "name": "Build Box", "org_id": "org-personal", "updated_at": "2026-10-01T00:00:00Z"}
             ]}));
         }
         base(request)
@@ -705,7 +705,7 @@ fn default_cloud_access_goes_from_sign_in_to_the_personal_machine_sheet(cx: &mut
                 .is_some_and(|m| m.machines().len() == 2)
         },
     );
-    assert!(cx.debug_bounds("ade-organization-me").is_some());
+    assert!(cx.debug_bounds("ade-current-organization-me").is_some());
     assert!(cx.debug_bounds("ade-organization-other").is_none());
     view.read_with(cx, |s, cx| {
         assert!(!s.has_dialog("Task(Settings)", cx));
@@ -4025,6 +4025,16 @@ fn ade_team_cloud_visibility_badges_composer_toggle_and_lock_unlock_flow(
     );
     draw(cx);
 
+    assert!(
+        cx.debug_bounds("agent-sidebar-cloud-project-project-a")
+            .is_none()
+    );
+    switch_organization_from_footer(cx, "account-organization-org-team");
+    assert!(
+        cx.debug_bounds("agent-sidebar-cloud-project-project-personal")
+            .is_none()
+    );
+
     // 1. Open Team Cloud Computer (`project-a`): composer shows Team visible | Only me toggle.
     let team_row = cx
         .debug_bounds("agent-sidebar-cloud-project-project-a")
@@ -4129,6 +4139,32 @@ fn ade_team_cloud_visibility_badges_composer_toggle_and_lock_unlock_flow(
     );
     assert!(patch_calls.lock().unwrap().is_empty());
 
+    switch_organization_from_footer(cx, "account-organization-org-personal");
+    assert!(
+        cx.debug_bounds("agent-sidebar-cloud-project-project-a")
+            .is_none()
+    );
+    view.read_with(cx, |s, cx| {
+        let sessions = s.agent.sessions.read(cx);
+        assert!(!sessions.machine_visible(&Machine::cloud("project-a")));
+        assert!(
+            sessions
+                .listed_rows(&Place::loose(Machine::cloud("project-a")))
+                .is_empty()
+        );
+        assert!(sessions.active_machine().is_local());
+    });
+    switch_organization_from_footer(cx, "account-organization-org-team");
+    view.read_with(cx, |s, cx| {
+        let sessions = s.agent.sessions.read(cx);
+        assert_eq!(
+            sessions
+                .listed_rows(&Place::loose(Machine::cloud("project-a")))
+                .len(),
+            3
+        );
+    });
+    switch_organization_from_footer(cx, "account-organization-org-personal");
     // 3. Switch to Personal Cloud Computer (`project-personal`): also no visibility toggle.
     let personal_row = cx
         .debug_bounds("agent-sidebar-cloud-project-project-personal")
@@ -4671,6 +4707,20 @@ fn ade_new_cloud_machine_keeps_the_form_on_project_limit_and_does_not_replay_blo
     new_machine_creation(cx, true);
 }
 
+fn switch_organization_from_footer(cx: &mut VisualTestContext, row: &'static str) {
+    let trigger = cx
+        .debug_bounds("agent-sidebar-account")
+        .expect("account menu");
+    cx.simulate_click(trigger.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    draw(cx);
+    let choice = cx.debug_bounds(row).expect("organization in account menu");
+    cx.simulate_click(choice.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+}
+
 fn new_machine_creation(cx: &mut TestAppContext, denials: bool) {
     use crate::features::cloud::{CatalogState, account};
     use crate::ui::components::ComputerShape;
@@ -4838,6 +4888,12 @@ fn new_machine_creation(cx: &mut TestAppContext, denials: bool) {
     });
     draw(cx);
 
+    // Acme has no computers yet. Choose it once, before opening the form.
+    switch_organization_from_footer(cx, "account-organization-org-acme");
+    assert!(
+        cx.debug_bounds("agent-sidebar-cloud-project-project-bondi")
+            .is_none()
+    );
     // 1. Click "New cloud machine…" in the ADE place menu.
     let trigger = cx.debug_bounds("launcher-folder").expect("place trigger");
     cx.simulate_click(trigger.center(), Modifiers::none());
@@ -4937,11 +4993,13 @@ fn new_machine_creation(cx: &mut TestAppContext, denials: bool) {
     draw(cx);
     assert!(cx.debug_bounds("ade-new-machine-appearance-panel").is_none());
 
-    // 3. Switch the owning organization, then wait for its own members.
-    let choice = cx.debug_bounds("ade-organization-org-acme").expect("Acme organization");
-    cx.simulate_click(choice.center(), Modifiers::none());
-    cx.run_until_parked();
-    draw(cx);
+    // 3. A read-only destination label replaces the per-creation picker.
+    assert!(
+        cx.debug_bounds("ade-current-organization-org-acme")
+            .is_some()
+    );
+    assert!(cx.debug_bounds("ade-organization-org-acme").is_none());
+    assert!(cx.debug_bounds("ade-organization-org-personal").is_none());
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
     while cx.debug_bounds("ade-new-machine-member-0").is_none() {
         assert!(std::time::Instant::now() < deadline, "missing Acme members");
@@ -6673,9 +6731,9 @@ fn computer_picker_resizes_before_mouse_up_and_reveals_the_selected_machine(
         crate::cloud::auth::responding_live_account_fixture(std::sync::Arc::new(move |request| {
             if request.path == "/projects/" {
                 return Ok(serde_json::json!({"code": 0, "data": [
-                    {"id": "project-b", "name": "B"}, {"id": "project-c", "name": "C"},
-                    {"id": "project-d", "name": "D"}, {"id": "project-e", "name": "E"},
-                    {"id": "project-f", "name": "F"}, {"id": "project-a", "name": "Z – Linux workspace with a very long computer name"}
+                    {"id": "project-b", "name": "B", "org_id": "org-personal"}, {"id": "project-c", "name": "C", "org_id": "org-personal"},
+                    {"id": "project-d", "name": "D", "org_id": "org-personal"}, {"id": "project-e", "name": "E", "org_id": "org-personal"},
+                    {"id": "project-f", "name": "F", "org_id": "org-personal"}, {"id": "project-a", "name": "Z – Linux workspace with a very long computer name", "org_id": "org-personal"}
                 ]}));
             }
             fallback(request)

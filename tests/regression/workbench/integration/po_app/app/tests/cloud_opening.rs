@@ -817,6 +817,7 @@ fn a_refused_association_leaves_the_account_catalog_usable(cx: &mut TestAppConte
                 crate::workspace::cloud::catalog::CloudEntry {
                     id: "project-a".into(),
                     name: "Fixture Cloud".into(),
+                    org: Some("org-personal".into()),
                     updated: Some(1_790_812_800_000),
                     ..Default::default()
                 }

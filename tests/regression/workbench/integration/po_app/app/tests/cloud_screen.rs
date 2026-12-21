@@ -260,7 +260,11 @@ fn open_cloud_project_window(
     screen: ScreenResponder,
 ) -> (Entity<Shell>, &mut VisualTestContext) {
     let (view, cx) = setup(cx);
-    let (broker, browser) = responding_screen_account_fixture(with_catalog(api), screen);
+    let directory = cloud_project_responder();
+    let api = with_catalog(Arc::new(move |request| {
+        if request.path == "/organizations/" { directory(request) } else { api(request) }
+    }));
+    let (broker, browser) = responding_screen_account_fixture(api, screen);
     view.update(cx, |s, cx| {
         s.prefs.store.update(cx, |p, _| {
             p.state.experimental.cloud_workspace = true;

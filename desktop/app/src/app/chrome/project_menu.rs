@@ -562,9 +562,10 @@ impl WindowChrome {
             .place_menu(&items, cx)
             .filter(|_| !opening);
         let spaces = if crate::features::flags::cloud_enabled(&self.owners.preferences, cx) {
-            crate::features::cloud::global_machines_read(cx)
-                .map(|s| s.machines().to_vec())
-                .unwrap_or_default()
+            crate::features::cloud::active_organization(cx)
+                .cloned()
+                .into_iter()
+                .collect::<Vec<_>>()
         } else {
             vec![]
         };

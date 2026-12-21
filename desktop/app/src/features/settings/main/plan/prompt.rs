@@ -198,7 +198,7 @@ impl Surface {
                         Screen {
                             target: ConnectionTarget::Remote(_),
                             ..
-                        } => self.personal_space(cx).as_ref() == Some(id),
+                        } => self.purchase_organization(cx).as_ref() == Some(id),
                         _ => true,
                     }
             })
@@ -235,7 +235,7 @@ impl Surface {
                 target: ConnectionTarget::Remote(_),
                 ..
             } => {
-                let Some(org) = self.personal_space(cx) else {
+                let Some(org) = self.purchase_organization(cx) else {
                     self.show_unresolved(cx);
                     return;
                 };
@@ -251,8 +251,9 @@ impl Surface {
                 .as_ref()
                 .is_none_or(|m| &m.id != id)
             {
-                self.requested_space = Some(id.clone());
-                self.follow_space(cx);
+                // A late prompt from another organization must never redirect billing.
+                self.show_unresolved(cx);
+                return;
             }
             if self.plan_scope_context(cx) != Some((ns.clone(), id.clone())) {
                 self.show_unresolved(cx);

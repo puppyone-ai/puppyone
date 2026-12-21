@@ -712,13 +712,17 @@ impl AgentSidebar {
             .text_color(t.ink_tertiary())
             .when_some(metrics, |d, h| d.pl(px(h.padding)));
         if !ghost {
-            row = row.when_some(fold_session_group.filter(|_| renaming.is_none()), |d, space| {
-                d.cursor(theme::clickable_cursor())
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.sessions
-                            .update(cx, |sessions, cx| sessions.fold_session_group(&space, !folded, cx));
-                    }))
-            });
+            row = row.when_some(
+                fold_session_group.filter(|_| renaming.is_none()),
+                |d, space| {
+                    d.cursor(theme::clickable_cursor())
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.sessions.update(cx, |sessions, cx| {
+                                sessions.fold_session_group(&space, !folded, cx)
+                            });
+                        }))
+                },
+            );
         }
         div()
             .w_full()
@@ -1874,49 +1878,17 @@ impl AgentSidebar {
     }
 
     /// Visible Cloud Computer entries in sidebar display order.
-    pub(super) fn visible_cloud_entries(&self, s: &Sessions, cx: &App) -> Vec<CloudEntry> {
+    pub(super) fn visible_cloud_entries(&self, _s: &Sessions, cx: &App) -> Vec<CloudEntry> {
         #[cfg(feature = "dev-capture")]
         if let Some((entries, _)) = &self.lab_cloud {
             return entries.clone();
         }
         let cloud_on = crate::features::flags::cloud_enabled(&self.preferences, cx);
         let signed_in = matches!(user_account::state(cx), UserAccountState::SignedIn { .. });
-        let active_hosted = s.hosted_project(cx);
-        if !(cloud_on && signed_in) && active_hosted.is_none() {
+        if !(cloud_on && signed_in) {
             return Vec::new();
         }
-        let catalog = self.catalog.read(cx);
-        let mut entries: Vec<CloudEntry> = match &catalog.state {
-            CatalogState::Ready(list) => list.clone(),
-            _ => Vec::new(),
-        };
-        entries.sort_by(|a, b| {
-            let at = catalog.activity.get(&a.id).copied().or(a.updated);
-            let bt = catalog.activity.get(&b.id).copied().or(b.updated);
-            bt.cmp(&at).then_with(|| a.name.cmp(&b.name))
-        });
-        if let Some(active_id) = &active_hosted
-            && !entries.iter().any(|e| &e.id == active_id)
-        {
-            let name = self
-                .active_cloud_name
-                .clone()
-                .filter(|n| !n.trim().is_empty())
-                .unwrap_or_else(|| tr("cloud.home.location.cloud").to_owned());
-            entries.insert(
-                0,
-                CloudEntry {
-                    id: active_id.clone(),
-                    name,
-                    org: None,
-                    updated: None,
-                    can_rename: false,
-                    can_delete: false,
-                    appearance: None,
-                },
-            );
-        }
-        entries
+        self.catalog.read(cx).visible_projects(cx)
     }
 
     // ------------------------------------------------------------ layout sync
@@ -1971,7 +1943,7 @@ impl AgentSidebar {
             window.request_animation_frame();
         }
 
-        let mut next_layout = {
+        let next_layout = {
             let s = self.sessions.read(cx);
             let machines = if self.overview {
                 self.overview_scope(s, &cloud_entries, cx)
@@ -1989,12 +1961,6 @@ impl AgentSidebar {
                 cx,
             )
         };
-        if self.view.groups_by_path()
-            && self.preferences.read(cx).state.experimental.left_sidebar_template.is_none()
-            && let Some(spaces) = crate::features::cloud::global_machines_read(cx)
-        {
-            next_layout.group_computers(&self.sessions.read(cx).active_machine(), spaces.machines());
-        }
         let anchor = (self.layout.mode != mode).then(|| self.list_state.logical_scroll_top());
         layout::sync_list_state(
             &self.list_state,

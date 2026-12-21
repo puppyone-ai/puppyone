@@ -144,7 +144,7 @@ impl AgentSidebar {
         let feed = crate::features::hosts::read_status_feed(cx);
         let cloud_ids: Vec<&str> = cloud_entries.iter().map(|e| e.id.as_str()).collect();
         let identities = s.library().resolve_computer_identities(&cloud_ids);
-        let creating_machine = self.catalog.read(cx).creating.clone();
+        let creating_machine = self.catalog.read(cx).visible_creation(cx).cloned();
         let mut creating_matched = false;
         let fallback = ComputerIdentity::local_default();
         let mut out = Vec::with_capacity(1 + cloud_entries.len() + registry.devices().len());

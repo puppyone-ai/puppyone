@@ -17,7 +17,9 @@
 //! store as a command. Menus and names being edited are its own.
 use super::agent_bench::CloudConnectionState;
 use super::fill;
-use super::sessions::{Card, CardPlacement, Machine, Mark, PaneDrop, Place, Sessions, SessionGroup};
+use super::sessions::{
+    Card, CardPlacement, Machine, Mark, PaneDrop, Place, SessionGroup, Sessions,
+};
 use super::user_account::{self, UserAccountState};
 use crate::theme::visuals;
 use crate::{
@@ -82,6 +84,7 @@ pub(in crate::app) enum InspectComputerSurface {
 /// What Puppy Two's Agent sidebar asks of the window shell.
 pub(in crate::app) enum AgentSidebarEvent {
     ToggleOverview,
+    CreateOrganization,
     EnterComputer(Machine),
     /// Opens a fresh chat on the active card's computer (or `This Mac` when nothing is selected).
     NewThread,
@@ -290,8 +293,15 @@ impl AgentSidebar {
         let computers = crate::features::cloud::global_computer_agents(cx);
         cx.observe(&computers, |s, _, cx| s.mark_dirty(cx)).detach();
         let cloud_machines = crate::features::cloud::global_machines(cx);
-        cx.observe(&cloud_machines, |s, _, cx| s.mark_dirty(cx))
-            .detach();
+        cx.observe(&cloud_machines, |s, _, cx| {
+            s.menu = None;
+            s.customizing = None;
+            if s.account_menu_open {
+                s.load_account_billing(cx);
+            }
+            s.mark_dirty(cx);
+        })
+        .detach();
         let host_catalog = crate::features::hosts::global(cx);
         cx.observe(&host_catalog, |s, _, cx| s.mark_dirty(cx))
             .detach();
@@ -732,7 +742,8 @@ impl AgentSidebar {
 
     fn remove_session_group(&mut self, space: &str, cx: &mut Context<Self>) {
         self.menu = None;
-        self.sessions.update(cx, |s, cx| s.remove_session_group(space, cx));
+        self.sessions
+            .update(cx, |s, cx| s.remove_session_group(space, cx));
     }
 
     /// A new Space on `machine` (card `with` filed into it), its name open for editing.
@@ -1101,30 +1112,15 @@ impl AgentSidebar {
                 }))
                 .into_any_element(),
             UserAccountState::SignedIn { email } => {
-                let groups = &self.layout.computer_groups;
-                let display_label = if let Some(group) = groups.iter().find(|group| group.active) {
-                    group.name.clone()
-                } else if compact {
-                    // Email, space switching, and account actions stay in the
-                    // account popover; Settings sits directly beside it.
-                    use crate::features::cloud;
-                    let team = match self.sessions.read(cx).active_machine() {
-                        Machine::Cloud(project) => cloud::owner_of(&project, cx)
-                            .and_then(|org| {
-                                cloud::global_machines_read(cx)?
-                                    .machines()
-                                    .iter()
-                                    .find(|m| m.id == org && !m.is_default)
-                            })
-                            .map(|m| m.name.clone()),
-                        _ => None,
-                    };
-                    team.unwrap_or_else(|| tr("settings.space.personal").to_owned())
-                } else if email.is_empty() {
-                    tr("settings.sidebar.account").to_owned()
-                } else {
-                    email.clone()
-                };
+                let display_label = crate::features::cloud::active_organization(cx)
+                    .map(crate::features::cloud::machine_name)
+                    .unwrap_or_else(|| {
+                        if email.is_empty() {
+                            tr("settings.sidebar.account").to_owned()
+                        } else {
+                            email.clone()
+                        }
+                    });
                 let avatar = div()
                     .size(px(metric::SIDEBAR_ICON_SLOT))
                     .flex_shrink_0()
@@ -1145,15 +1141,7 @@ impl AgentSidebar {
                             .text_color(t.sidebar_text)
                     })
                     .leading(avatar)
-                    .label(display_label)
-                    .when(groups.iter().any(|g| !g.active && g.attention), |button| {
-                        button.child(
-                            div()
-                                .size(px(visuals::sidebar().account_attention_dot))
-                                .rounded_full()
-                                .bg(theme::sidebar_unread()),
-                        )
-                    });
+                    .label(display_label);
                 let host = cx.weak_entity();
                 let open = self.account_menu_open;
                 #[cfg(feature = "dev-capture")]
@@ -1203,44 +1191,48 @@ impl AgentSidebar {
                             });
                         }
                     };
-                    let groups = groups.clone();
+                    let mut organizations = user_account::organization_items(cx, {
+                        let host = host.clone();
+                        move |_, cx| {
+                            let _ = host.update(cx, |s, cx| {
+                                s.account_menu_open = false;
+                                cx.emit(AgentSidebarEvent::CreateOrganization);
+                                cx.notify();
+                            });
+                        }
+                    });
+                    if let Some(active) = crate::features::cloud::active_organization(cx) {
+                        let org = active.id.clone();
+                        let host = host.clone();
+                        organizations.push(
+                            MenuItem::new(tr("home.menu.spaceSettings"))
+                                .icon("settings")
+                                .on_click(move |_, cx| {
+                                    if crate::features::cloud::active_organization(cx)
+                                        .is_some_and(|m| m.id == org)
+                                    {
+                                        let _ = host.update(cx, |s, cx| {
+                                            s.account_menu_open = false;
+                                            cx.emit(AgentSidebarEvent::OpenSettings(
+                                                Page::SpaceSettings,
+                                            ));
+                                            cx.notify();
+                                        });
+                                    }
+                                }),
+                        );
+                    }
                     let billing = self.account_billing_view(t, cx);
                     popover = popover.menu(move |mut menu, _, _| {
-                        if billing.is_some() {
+                        if billing.is_some() || !organizations.is_empty() {
                             menu = menu.w(px(280.));
-                        }
-                        if !groups.is_empty() {
-                            for group in groups {
-                                let host = host.clone();
-                                menu = menu.item(
-                                    MenuItem::new(group.name).selected(group.active).on_click(
-                                        move |window, cx| {
-                                            let _ =
-                                                host.update(cx, |s, cx| {
-                                                    s.account_menu_open = false;
-                                                    if s.layout.computer_groups.iter().any(|g| {
-                                                        !g.active && g.target == group.target
-                                                    }) {
-                                                        s.select_rail_machine(
-                                                            group.target.clone(),
-                                                            Point::default(),
-                                                            window,
-                                                            cx,
-                                                        );
-                                                    }
-                                                    cx.notify();
-                                                });
-                                        },
-                                    ),
-                                );
-                            }
-                            menu = menu.separator();
                         }
                         user_account::fill_account_menu(
                             menu,
                             email,
                             muted,
                             billing,
+                            organizations,
                             on_account,
                             on_settings,
                         )
@@ -2101,7 +2093,7 @@ impl RenderOnce for AgentSidebarColumn {
                 .templates
                 .read(cx)
                 .uses_default_grid(&sidebar.preferences.read(cx).state))
-            .then(|| rail::TitlebarSlots::new(self.visible_width));
+        .then(|| rail::TitlebarSlots::new(self.visible_width));
         let changed = sidebar.titlebar.replace(slots) != slots;
         let header = self.header.filter(|_| slots.is_none());
         let has_header = header.is_some();

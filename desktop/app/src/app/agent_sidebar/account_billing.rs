@@ -18,14 +18,7 @@ pub(super) struct Readings {
 }
 impl AgentSidebar {
     fn billing_space(&self, cx: &App) -> Option<String> {
-        match self.sessions.read(cx).active_machine() {
-            Machine::Cloud(id) => cloud::owner_of(&id, cx),
-            _ => cloud::global_machines_read(cx)?
-                .machines()
-                .iter()
-                .find(|m| m.is_default)
-                .map(|m| m.id.clone()),
-        }
+        cloud::active_organization(cx).map(|org| org.id.clone())
     }
     pub(super) fn load_account_billing(&mut self, cx: &mut Context<Self>) {
         self.account_billing = None;

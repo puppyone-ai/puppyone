@@ -1133,6 +1133,8 @@ fn removing_a_member_waits_for_its_confirmation(cx: &mut TestAppContext) {
     use crate::features::settings::Page;
     let removed = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let (view, cx, settings) = plan_window(cx, two_spaces_responder(removed.clone()));
+    settings.update(cx, |s, cx| s.switch_scope_for_test("org-2", cx));
+    cx.update(|_, cx| assert_eq!(crate::features::cloud::active_organization(cx).unwrap().id, "org-2"));
     view.update_in(cx, |s, w, cx| {
         s.open_space_settings("org-2".into(), false, w, cx)
     });

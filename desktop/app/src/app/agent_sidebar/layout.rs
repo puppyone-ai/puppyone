@@ -254,16 +254,6 @@ pub(super) enum SidebarRowKind {
     BottomPad,
 }
 
-/// One account-menu destination per visible organization with computers.
-/// Destinations use the same navigation path as a tile, never a new workspace.
-#[derive(Clone)]
-pub(super) struct ComputerGroup {
-    pub name: String,
-    pub target: Machine,
-    pub active: bool,
-    pub attention: bool,
-}
-
 /// Complete cached flat snapshot of the sidebar list.
 #[derive(Default)]
 pub(super) struct SidebarLayout {
@@ -275,7 +265,6 @@ pub(super) struct SidebarLayout {
     /// Resolved computers in sidebar display order (used by `ComputerRail` and
     /// section status rendering without re-resolving on every paint).
     pub rail_machines: Vec<MachineDescriptor>,
-    pub computer_groups: Vec<ComputerGroup>,
     pub blocks: Vec<MachineBlockSpan>,
     // Reuse a measured row only when its logical height is unchanged.
     pub row_keys: Vec<(String, f32)>,
@@ -285,66 +274,6 @@ pub(super) struct SidebarLayout {
 }
 
 impl SidebarLayout {
-    /// Only the default grid splits Personal from team machines. Resolve once
-    /// per layout from the account catalog, keeping each group's tile order.
-    pub fn group_computers(
-        &mut self,
-        active: &Machine,
-        spaces: &[crate::workspace::cloud::machines::OrganizationMembership],
-    ) {
-        let teams: HashMap<_, _> = spaces
-            .iter()
-            .filter(|s| !s.is_default)
-            .map(|s| (s.id.as_str(), s.name.as_str()))
-            .collect();
-        if teams.is_empty() {
-            return;
-        }
-        let team = |m: &MachineDescriptor| {
-            m.entry
-                .as_ref()?
-                .org
-                .clone()
-                .filter(|id| teams.contains_key(id.as_str()))
-        };
-        let selected = self
-            .rail_machines
-            .iter()
-            .find(|m| &m.machine == active)
-            .and_then(team);
-        let mut groups = vec![ComputerGroup {
-            name: tr("settings.space.personal").to_owned(),
-            target: Machine::Local,
-            active: selected.is_none(),
-            attention: false,
-        }];
-        let mut indices = HashMap::<String, usize>::new();
-        self.rail_machines.retain(|m| {
-            if m.creating && m.entry.is_none() {
-                return selected.is_none() || &m.machine == active;
-            }
-            let id = team(m);
-            let index = if let Some(id) = &id {
-                *indices.entry(id.clone()).or_insert_with(|| {
-                    groups.push(ComputerGroup {
-                        name: teams[id.as_str()].to_owned(),
-                        target: m.machine.clone(),
-                        active: selected.as_ref() == Some(id),
-                        attention: false,
-                    });
-                    groups.len() - 1
-                })
-            } else {
-                0
-            };
-            groups[index].attention |= m.needs_attention();
-            groups[index].active
-        });
-        if groups.len() > 1 {
-            self.computer_groups = groups;
-        }
-    }
-
     /// Returns `(machine_idx, push_y)` for the open computer block whose
     /// heading has scrolled past the viewport top while its rows remain in
     /// view. Computed directly from GPUI's already-clamped `ListOffset` in the
@@ -532,7 +461,6 @@ impl LayoutBuilder {
             rows: self.rows,
             machines: self.machines,
             rail_machines: self.rail_machines,
-            computer_groups: Vec::new(),
             blocks: self.blocks,
             row_keys,
             total_height: self.cursor_y,

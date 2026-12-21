@@ -429,7 +429,9 @@ impl Homepage {
         {
             return vec![];
         }
-        creatable_teams(self.spaces.read(cx).machines())
+        crate::features::cloud::active_organization(cx)
+            .map(|org| creatable_teams(std::slice::from_ref(org)))
+            .unwrap_or_default()
     }
     /// The audiences the dialog offers now.
     pub(in crate::app) fn create_audiences(&self, cx: &App) -> Vec<Audience> {
@@ -582,7 +584,16 @@ impl Homepage {
                             s.close_dialog(DialogKey::CreateProject, cx);
                             s.catalog.update(cx, |c, cx| c.ensure(true, true, cx));
                             s.window_focus.focus(w, cx);
-                            cx.emit(HomeEvent::OpenCloud(project.id));
+                            if let Some(authority) = crate::features::cloud::current_memberships(cx)
+                                .and_then(|m| m.authority())
+                                .map(str::to_owned)
+                            {
+                                cx.emit(HomeEvent::CloudCreated {
+                                    project: project.id,
+                                    organization: selected,
+                                    authority,
+                                });
+                            }
                         }
                         Err(CloudCreateError::Project(error)) => {
                             create.error = Some(create_error(&error));
