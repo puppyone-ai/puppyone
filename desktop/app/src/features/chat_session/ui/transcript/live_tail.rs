@@ -39,7 +39,7 @@ fn updated(part: &Arc<Part>) -> i64 {
 /// fabricates model content or Harness history.
 pub fn agent_run_status_code(projection: &AgentProjection, working: bool) -> Option<RunStatus> {
     use crate::features::chat_session::domain::turn_feedback::{TurnFeedback, turn_feedback};
-    if !working {
+    if !working || projection.presentation.as_ref().is_some_and(|p| p.stopping) {
         return None;
     }
     match turn_feedback(projection) {
@@ -249,7 +249,7 @@ impl TranscriptModel {
             .rows
             .iter()
             .any(|row| row.row.kind == super::turn_header::TURN_LIVE_KIND);
-        let tail = live_tail_for(&self.input, has_turn_live);
+        let tail = live_tail_for(&self.input, has_turn_live || self.tool_owns_progress);
         let mut column = v_flex().gap(px(visuals::spacing().inline));
         if let Some(status) = tail.connection {
             // `AgentConnectionStatus`.

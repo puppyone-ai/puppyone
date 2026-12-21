@@ -235,9 +235,13 @@ impl HostRunSink {
         emitted
     }
 
-    /// Message completion is not a run terminal. Use the existing reset frame
-    /// so pre-boundary clients need no new wire-event discriminator.
-    pub(crate) fn complete_reply(&self, bytes: usize) {
+    /// Send changed non-tool records and message boundaries together using
+    /// the existing snapshot event. Older readers ignore the additive fields.
+    pub(crate) fn update_display(
+        &self,
+        activities: Option<Vec<crate::agent::contract::session_port::DurableActivity>>,
+        completed_bytes: Option<usize>,
+    ) {
         use crate::agent::contract::session_port::ReplyPhase;
         let mut folders = self.folders.lock().unwrap();
         let Some(store) = folders.get_mut(&self.folder_id) else {
@@ -246,13 +250,25 @@ impl HostRunSink {
         let Some(run) = store.runs_by_id.get_mut(&self.run_id) else {
             return;
         };
-        if run.state.is_terminal()
-            || run.assistant_text.len() != bytes
-            || run.reply_phase == Some(ReplyPhase::Completed)
-        {
+        if run.state.is_terminal() {
             return;
         }
-        run.reply_phase = Some(ReplyPhase::Completed);
+        let mut changed = false;
+        if let Some(records) = activities
+            && records != run.activities
+        {
+            run.activities = records;
+            changed = true;
+        }
+        if completed_bytes == Some(run.assistant_text.len())
+            && run.reply_phase != Some(ReplyPhase::Completed)
+        {
+            run.reply_phase = Some(ReplyPhase::Completed);
+            changed = true;
+        }
+        if !changed {
+            return;
+        }
         let mut snapshot = Box::new(run.clone());
         snapshot.sequence += 1;
         let (event, session) =

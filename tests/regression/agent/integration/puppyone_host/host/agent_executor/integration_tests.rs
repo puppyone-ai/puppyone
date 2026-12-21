@@ -2,8 +2,8 @@ use super::*;
 use crate::agent::contract::display_types::AgentDisplay;
 use crate::agent::contract::dto::ActivityMedia;
 use crate::agent::contract::session_port::{
-    AgentSessionPort, AttachmentKind, InlineAttachment, InputPart, RunSource, SessionControlAction,
-    SessionPortErrorCode, SubmitTurn,
+    AgentSessionPort, AttachmentKind, DurableToolCall, InlineAttachment, InputPart, RunSource,
+    SessionControlAction, SessionPortErrorCode, SubmitTurn,
 };
 use crate::host::channel1::fake_with_agent_executor;
 use crate::workspace::hosts::remote::Hosts;
@@ -77,6 +77,7 @@ impl HostRuntimeDriver for MockDriver {
                     media: Vec::new(),
                     is_error: false,
                     text_offset: None,
+                    origin: None,
                 }],
                 state: DurableRunState::WaitingApproval,
                 error_code: None,
@@ -101,6 +102,7 @@ impl HostRuntimeDriver for MockDriver {
                 }],
                 is_error: false,
                 text_offset: None,
+                origin: None,
             }],
             state: DurableRunState::Succeeded,
             error_code: None,
@@ -129,6 +131,7 @@ impl HostRuntimeDriver for MockDriver {
                 media: Vec::new(),
                 is_error: false,
                 text_offset: None,
+                origin: None,
             }],
             state: if allow {
                 DurableRunState::Succeeded
@@ -911,8 +914,10 @@ fn session_frame_dispatcher_streams_delta_patches_with_zero_resume_calls_and_ack
             "text": "Checking ", "streaming": true, "terminalState": null,
             "sequence": 1, "updatedSequence": 1
         }],
-        "activities": [], "approvals": [], "questions": [],
-        "turns": [{ "id": "turn-1", "status": "running", "startedAtSequence": 1, "completedAtSequence": null, "partIds": ["m-1"] }],
+        "activities": [{"id":"thinking","turnId":"turn-1","itemId":"r","kind":"reasoning",
+            "label":"","status":"running","detail":{"delta":"","boundary":true},"output":"","sequence":2}],
+        "approvals": [], "questions": [],
+        "turns": [{ "id": "turn-1", "status": "running", "startedAtSequence": 1, "completedAtSequence": null, "partIds": ["m-1","thinking"] }],
         "parts": [], "rows": [], "connectionStatus": null,
         "runningTurnId": "turn-1", "terminalState": null, "usage": null,
         "presentation": { "phase": "running", "terminalState": "running", "pendingPrompt": null, "submitting": false, "stopping": false }
@@ -1002,6 +1007,13 @@ fn session_frame_dispatcher_streams_delta_patches_with_zero_resume_calls_and_ack
             ..
         }
     )));
+    assert!(mid_events.iter().any(|e| matches!(&e.kind, RunEventKind::Reset { run }
+        if run.activities.iter().any(|record| record.activity.kind == "reasoning") && run.tools.is_empty())));
+    assert!(
+        !mid_events
+            .iter()
+            .any(|e| matches!(&e.kind, RunEventKind::ToolStarted { tool } if tool.call_id == "r"))
+    );
     let mid_cursor = mid_events.last().unwrap().seq;
 
     // Approve & resume streaming (non-blocking).

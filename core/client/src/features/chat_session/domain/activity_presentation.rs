@@ -47,6 +47,8 @@ pub fn agent_activity_tool_id<A: ActivityFields + ?Sized>(activity: &A) -> Strin
     let detail = activity.detail();
     let source = if detail.truthy("tool") {
         detail.text("tool")
+    } else if activity.kind() == "tool" && detail.truthy("toolName") {
+        detail.text("toolName")
     } else {
         Some(activity.kind())
     };

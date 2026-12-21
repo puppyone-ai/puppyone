@@ -173,6 +173,8 @@ pub fn step_line(props: StepLine<'_>, a: &AgentTheme) -> Stateful<Div> {
 pub fn work_summary_line(
     id: impl Into<SharedString>,
     summary: String,
+    active: bool,
+    expandable: bool,
     disclosure: DisclosureFrame,
     a: &AgentTheme,
 ) -> Stateful<Div> {
@@ -192,23 +194,28 @@ pub fn work_summary_line(
         .text_size(px(visuals::tools().step_font))
         .line_height(px(visuals::tools().step_line))
         .text_color(a.text_meta)
-        .cursor(theme::clickable_cursor())
-        .hover(move |s| s.bg(a.row_hover))
+        .when(expandable, |d| {
+            d.cursor(theme::clickable_cursor())
+                .hover(move |s| s.bg(a.row_hover))
+        })
         .child(
             div()
+                .when(active, |d| d.debug_selector(|| "agent-tool-active".into()))
                 .min_w_0()
                 .truncate()
                 .group_hover(group.clone(), move |s| s.text_color(a.text_muted))
                 .child(summary),
         )
-        .child(
-            Icon::new("chevron-right")
-                .with_size(px(visuals::tools().icon - 1.))
-                .stroke(1.7)
-                .color(a.text_meta)
-                .group_hover_color(group, a.text_muted)
-                .when(angle > 0.001, |icon| icon.rotate(angle)),
-        )
+        .when(expandable, |d| {
+            d.child(
+                Icon::new("chevron-right")
+                    .with_size(px(visuals::tools().icon - 1.))
+                    .stroke(1.7)
+                    .color(a.text_meta)
+                    .group_hover_color(group, a.text_muted)
+                    .when(angle > 0.001, |icon| icon.rotate(angle)),
+            )
+        })
 }
 
 /// `AgentToolStepPath` / `AgentToolStepCode` / `AgentToolStepText`.

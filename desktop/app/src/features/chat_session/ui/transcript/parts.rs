@@ -273,7 +273,11 @@ impl TranscriptModel {
                     .iter()
                     .filter_map(|id| self.parts.get(id).cloned())
                     .collect();
-                let entrance = self.entrance(&row.row.id, &parts, window);
+                let entrance = if row.tool_group {
+                    None
+                } else {
+                    self.entrance(&row.row.id, &parts, window)
+                };
                 let body = if row.row.kind == TURN_LIVE_KIND {
                     self.render_turn_timeline(
                         &row.row.id,
@@ -508,7 +512,9 @@ impl TranscriptModel {
         } else {
             summary_duration_ms.unwrap_or(model.total_ms)
         };
-        let header_label = if live {
+        let header_label = if live && self.input.projection.presentation.as_ref().is_some_and(|p| p.stopping) {
+            crate::localization::t("agent.composer.stopping").to_owned()
+        } else if live {
             let status_key = match super::live_tail::agent_run_status_code(
                 &self.input.projection,
                 true,

@@ -16,6 +16,7 @@ use super::transcript_rows::PendingTranscriptSubmission;
 use crate::agent::contract::dto::{AgentProjection, Part};
 use crate::agent::contract::session_port::{AgentControllerState, AgentSubmissionStage};
 use crate::features::chat_session::domain::history_presentation::agent_history_notice;
+use crate::features::chat_session::domain::tool_progress::ToolProgress;
 use crate::features::chat_session::domain::view_model::AgentChatViewModel;
 use crate::theme::visuals;
 use crate::ui::appearance::ActiveAppearance;
@@ -114,7 +115,8 @@ pub(super) struct TranscriptModel {
     pub(super) skin: std::sync::Arc<crate::features::ui_templates::Skin>,
     pub(super) input: TranscriptInput,
     /// At most one verb moves, even when several groups or all steps are visible.
-    pub(super) tool_focus: Option<String>,
+    pub(super) progress: ToolProgress,
+    pub(super) tool_owns_progress: bool,
     pub(super) selection: DocumentSelection,
     pub(super) scroll: ScrollBridge,
     pub(super) scroll_latch: crate::ui::scroll_axis::ScrollGestureLatch,
@@ -246,6 +248,7 @@ pub struct TranscriptView {
     pub(super) jump_latest: Entity<JumpLatestOverlay>,
     pub(super) stream_frames: Option<Task<()>>,
     /// 1s refresh timer active only while a live `Working for …` header row is mounted.
+    progress_tick: Option<(std::time::Instant, Task<()>)>,
     pub(super) live_timeline_tick: Option<Task<()>>,
     pub(super) copied_reset: Option<Task<()>>,
     #[cfg(test)]
@@ -301,7 +304,8 @@ impl TranscriptView {
                 let model = Rc::new(RefCell::new(TranscriptModel {
                     skin: crate::features::ui_templates::official(),
                     input: TranscriptInput::default(),
-                    tool_focus: None,
+                    progress: ToolProgress::default(),
+                    tool_owns_progress: false,
                     selection: selection.clone(),
                     scroll: scroll.clone(),
                     scroll_latch,
@@ -366,6 +370,7 @@ impl TranscriptView {
             list_view,
             jump_latest,
             stream_frames: None,
+            progress_tick: None,
             live_timeline_tick: None,
             copied_reset: None,
             #[cfg(test)]
@@ -430,6 +435,7 @@ impl TranscriptView {
             prev
         };
         let changed = self.refresh();
+        self.sync_tool_progress(cx);
         self.sync_stream_presentation(cx);
         self.sync_live_timeline_ticker(cx);
         let empty_changed = {
@@ -444,6 +450,61 @@ impl TranscriptView {
             (**cx).notify(jump_id);
             cx.notify();
         }
+    }
+
+    // One cancelable deadline per view. A turn change, disconnect, or
+    // approval cancels the previous focus without mutating any tool record.
+    fn sync_tool_progress(&mut self, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        let next = {
+            let mut m = self.model.borrow_mut();
+            let m = &mut *m;
+            let p = &m.input.projection;
+            let turn = p.running_turn().filter(|turn| {
+                m.input.working
+                    && m.input.submission_stage.is_none()
+                    && p.connection_status.is_none()
+                    && !p.presentation.as_ref().is_some_and(|p| p.stopping)
+                    && !p
+                        .approvals
+                        .iter()
+                        .any(|a| a.turn_id.is_empty() || a.turn_id == *turn)
+                    && !p
+                        .questions
+                        .iter()
+                        .any(|a| a.turn_id.is_empty() || a.turn_id == *turn)
+            });
+            let steps = m
+                .rows
+                .iter()
+                .filter(|r| r.tool_group && r.row.turn_id.as_deref() == turn)
+                .flat_map(|r| &r.part_ids)
+                .filter_map(|id| m.parts.get(id).map(Arc::as_ref));
+            m.progress.observe(turn, steps, now)
+        };
+        if self.progress_tick.as_ref().map(|(due, _)| *due) == next {
+            return;
+        }
+        self.progress_tick = next.map(|due| {
+            let timer = cx
+                .background_executor()
+                .timer(due.saturating_duration_since(now));
+            (
+                due,
+                cx.spawn(async move |this, cx| {
+                    timer.await;
+                    let _ = this.update(cx, |s, cx| {
+                        if s.progress_tick
+                            .as_ref()
+                            .is_some_and(|(deadline, _)| *deadline == due)
+                        {
+                            s.sync_tool_progress(cx);
+                            s.notify_list(cx);
+                        }
+                    });
+                }),
+            )
+        });
     }
 
     /// Keeps the live `Working for X s` header row ticking locally via single-row

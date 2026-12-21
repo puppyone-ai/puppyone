@@ -1425,6 +1425,7 @@ impl UnifiedChatConversation {
                         media: Vec::new(),
                         is_error: false,
                         text_offset: None,
+                        origin: None,
                     }],
                     created_at: "2026-12-08T00:02:00Z".into(),
                     updated_at: "2026-12-08T00:02:30Z".into(),
