@@ -1114,7 +1114,17 @@ fn check_agent_screen(cx: &mut TestAppContext, custom: bool) {
     let files = cx.debug_bounds("inspector-tab-files").unwrap();
     let screen = cx.debug_bounds("inspector-tab-screen").unwrap();
     let more = cx.debug_bounds("inspector-computer-more").unwrap();
+    let assert_selected = |cx: &mut VisualTestContext, selected: Bounds<Pixels>| {
+        assert_eq!(cx.debug_bounds("inspector-tab-files"), Some(files));
+        assert_eq!(cx.debug_bounds("inspector-tab-screen"), Some(screen));
+        let line = cx.debug_bounds("inspector-tab-indicator").unwrap();
+        assert!((line.center().x - selected.center().x).abs() <= px(0.5));
+        assert!(line.left() > selected.left() && line.right() < selected.right());
+        assert_eq!(line.bottom(), selected.bottom());
+        assert!(line.size.height >= px(2.));
+    };
     if !custom {
+        assert_selected(cx, files);
         let search = cx.debug_bounds("ade-files-search-toggle").unwrap();
         let toggle = cx.debug_bounds("inspector-computer-identity").unwrap();
         assert!(
@@ -1136,6 +1146,9 @@ fn check_agent_screen(cx: &mut TestAppContext, custom: bool) {
     });
 
     if !custom {
+        cx.simulate_mouse_move(files.center(), None, Modifiers::none());
+        draw(cx);
+        assert_selected(cx, screen);
         assert!(cx.debug_bounds("ade-files-search-toggle").is_none());
         assert!(cx.debug_bounds("inspector-expand-screen").is_some());
         click_selector(cx, "inspector-computer-more");
@@ -1350,6 +1363,10 @@ fn check_agent_screen(cx: &mut TestAppContext, custom: bool) {
         assert!(s.right_shows(Surface::Files, cx));
         assert!(!s.cloud.read(cx).screen_shown(cx));
     });
+
+    if !custom {
+        assert_selected(cx, files);
+    }
 
     // Reopen Screen, then simulate a Cloud Computer whose Screen is not yet
     // activated: the Screen tab stays beside Files and shows the Activate Screen
