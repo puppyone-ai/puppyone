@@ -1,0 +1,23 @@
+name: Disposable environment presence test
+on:
+  push:
+    branches: ['try/release-062-environment']
+permissions:
+  contents: read
+jobs:
+  direct:
+    environment: try-062-config
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate only a synthetic value
+        env:
+          PRESENT: ${{ secrets.STAGING_ACCOUNT_EMAIL != '' }}
+          TEST_VALUE: ${{ secrets.STAGING_ACCOUNT_EMAIL }}
+        run: |
+          echo "Direct presence $PRESENT"
+          test "$TEST_VALUE" = throwaway-presence-canary
+  called:
+    uses: ./.github/workflows/try-062-called.yml
+  inherited:
+    uses: ./.github/workflows/try-062-called.yml
+    secrets: inherit

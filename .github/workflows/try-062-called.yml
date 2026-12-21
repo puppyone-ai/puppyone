@@ -1,0 +1,16 @@
+name: Disposable called workflow
+on: workflow_call
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    environment: try-062-config
+    steps:
+      - name: Validate only a synthetic value
+        env:
+          PRESENT: ${{ secrets.STAGING_ACCOUNT_EMAIL != '' }}
+          TEST_VALUE: ${{ secrets.STAGING_ACCOUNT_EMAIL }}
+        run: |
+          echo "Called presence $PRESENT"
+          test "$TEST_VALUE" = throwaway-presence-canary
