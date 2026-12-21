@@ -182,6 +182,11 @@ fn selecting_a_read_only_windows_computer_switches_files_without_starting_chat(
         let files = workspace.list(std::path::Path::new("")).unwrap();
         assert_eq!(files[0].name, "from-windows.txt");
     });
+    let os = cx
+        .debug_bounds("agent-sidebar-rail-header-os-0d9b7f61-1111-4c2a-8b2e-7a6b5c4d3e2f")
+        .expect("A Windows computer keeps its system mark in file-only mode");
+    let title = cx.debug_bounds("agent-sidebar-rail-header-title").unwrap();
+    assert!(os.right() < title.left());
     assert!(cx.debug_bounds("ade-workspace-notice").is_some());
     command(&view, cx, Command::NewThread);
     view.update_in(cx, |s, w, cx| {

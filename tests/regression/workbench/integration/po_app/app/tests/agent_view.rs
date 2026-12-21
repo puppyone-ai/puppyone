@@ -6010,10 +6010,7 @@ fn left_sidebar_layout_routes_between_grid_tree_rail_sections_and_two_line_via_e
         "ComputerRail single-computer view supports Two-line sub-option"
     );
 
-    // 5. Computer Grid (Scheme I): top transparent 32×32 square icon-only
-    // computer grid (no "Computers" label), selected computer header
-    // `This Mac <count> ⋮ ··· ✎` (no search icon, no separate New chat row),
-    // and chats directly underneath aligned on the shared x=30 icon axis.
+    // The selected system mark shares the chat icon column below the picker.
     switch_layout(&view, cx, "experimental-left-sidebar-layout-computer-grid");
     view.read_with(cx, |s, cx| {
         assert_eq!(
@@ -6047,13 +6044,9 @@ fn left_sidebar_layout_routes_between_grid_tree_rail_sections_and_two_line_via_e
             .is_none(),
         "Computer header omits the chat count number"
     );
-    let grid_os = cx.debug_bounds("agent-sidebar-rail-header-os-local");
-    if let Some(os_bounds) = grid_os {
-        assert!(
-            os_bounds.size.width >= px(14.) && os_bounds.size.height >= px(14.),
-            "OS logo uses the unified larger header icon size: os={os_bounds:?}"
-        );
-    }
+    let grid_os = cx
+        .debug_bounds("agent-sidebar-rail-header-os-local")
+        .expect("This computer always shows a system mark");
     let grid_more = cx
         .debug_bounds("agent-sidebar-rail-more-wrap-local")
         .expect("Three-dot menu renders inside header");
@@ -6082,13 +6075,16 @@ fn left_sidebar_layout_routes_between_grid_tree_rail_sections_and_two_line_via_e
             && grid_header.bottom() <= grid_card_mark.top() + px(12.),
         "Vertical order is Grid -> This Mac header -> chats immediately below: grid={grid_bounds:?}, header={grid_header:?}, card={grid_card_mark:?}"
     );
-    let after_anchor = grid_os.map_or(grid_title.right(), |b| b.right());
+    assert_eq!(grid_os.size, size(px(16.), px(16.)));
+    assert_eq!(grid_os.center().x, grid_card_mark.center().x);
+    assert_eq!(grid_os.center().y, grid_header.center().y);
     assert!(
-        after_anchor >= grid_title.right()
-            && grid_more.left() >= after_anchor - px(1.)
-            && grid_more.left() - after_anchor <= px(10.)
+        grid_os.right() < grid_title.left()
+            && grid_title.left() - grid_os.right() <= px(10.)
+            && grid_more.left() >= grid_title.right() - px(1.)
+            && grid_more.left() - grid_title.right() <= px(10.)
             && grid_more.right() + px(10.) < grid_new.left(),
-        "Header order is Title -> (OS mark) -> adjacent ⋯ ... far-right ✎: title={grid_title:?}, os={grid_os:?}, more={grid_more:?}, new={grid_new:?}"
+        "System mark, name, menu, then New chat: {grid_os:?} {grid_title:?} {grid_more:?} {grid_new:?}"
     );
     switch_layout(&view, cx, "experimental-left-sidebar-grid-row-two-line");
     assert!(
@@ -6642,7 +6638,7 @@ fn computer_picker_resizes_before_mouse_up_and_reveals_the_selected_machine(
                 return Ok(serde_json::json!({"code": 0, "data": [
                     {"id": "project-b", "name": "B", "org_id": "org-personal"}, {"id": "project-c", "name": "C", "org_id": "org-personal"},
                     {"id": "project-d", "name": "D", "org_id": "org-personal"}, {"id": "project-e", "name": "E", "org_id": "org-personal"},
-                    {"id": "project-f", "name": "F", "org_id": "org-personal"}, {"id": "project-a", "name": "Z", "org_id": "org-personal"}
+                    {"id": "project-f", "name": "F", "org_id": "org-personal"}, {"id": "project-a", "name": "Z – Linux workspace with a very long computer name", "org_id": "org-personal"}
                 ]}));
             }
             fallback(request)
@@ -6706,6 +6702,19 @@ fn computer_picker_resizes_before_mouse_up_and_reveals_the_selected_machine(
         cx.debug_bounds("agent-sidebar-overflow-project-a")
             .is_none()
     );
+    let mark = cx
+        .debug_bounds("agent-sidebar-rail-header-os-project-a")
+        .unwrap();
+    let name = cx.debug_bounds("agent-sidebar-rail-header-title").unwrap();
+    let menu = cx
+        .debug_bounds("agent-sidebar-rail-more-wrap-project-a")
+        .unwrap();
+    let new_chat = cx
+        .debug_bounds("agent-sidebar-rail-new-wrap-project-a")
+        .unwrap();
+    assert!(mark.right() < name.left() && name.size.width > px(0.));
+    assert!(name.right() <= menu.left() && menu.right() <= new_chat.left());
+    assert!(new_chat.right() <= px(220.));
     resize(380., cx);
     assert!(cx.debug_bounds(last).is_some() && cx.debug_bounds(more).is_none());
     release(cx);
@@ -6754,6 +6763,7 @@ fn computer_grid_tile_click_switches_chat_and_right_computer_atomically(
     });
     assert!(cx.debug_bounds("toggle-right-sidebar-local").is_some());
 
+    let local_os = cx.debug_bounds("agent-sidebar-rail-header-os-local").unwrap();
     // 1. Clicking the Cloud Computer tile in ComputerGrid switches left list,
     //    center Chat, AND right computer badge/context together.
     let cloud_tile = cx
@@ -6766,10 +6776,13 @@ fn computer_grid_tile_click_switches_chat_and_right_computer_atomically(
         cx.debug_bounds("agent-sidebar-rail-header-project-a").is_some(),
         "left sidebar header switches to clicked Cloud Computer"
     );
-    if let (Some(header_title), Some(empty_row)) = (
-        cx.debug_bounds("agent-sidebar-rail-header-title"),
-        cx.debug_bounds("agent-sidebar-machine-empty-project-a"),
-    ) {
+    let cloud_os = cx
+        .debug_bounds("agent-sidebar-rail-header-os-project-a")
+        .unwrap();
+    assert_eq!(cloud_os.center().x, local_os.center().x);
+    let header_title = cx.debug_bounds("agent-sidebar-rail-header-title").unwrap();
+    assert!(cloud_os.right() < header_title.left());
+    if let Some(empty_row) = cx.debug_bounds("agent-sidebar-machine-empty-project-a") {
         // In ComputerGrid, Empty aligns flush-left with the selected computer
         // header (empty_row includes SIDEBAR_ROW_CONTENT_LEFT inner padding).
         let empty_text_x = empty_row.origin.x + px(crate::theme::metric::SIDEBAR_ROW_CONTENT_LEFT);
