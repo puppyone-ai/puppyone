@@ -11,7 +11,7 @@ impl services::Transport for FakeTransport {
     }
 }
 
-fn client_returning(result: Result<Value, services::Error>) -> services::Client {
+pub(super) fn client_returning(result: Result<Value, services::Error>) -> services::Client {
     services::Client::new(Arc::new(FakeTransport(Mutex::new(result))))
 }
 
@@ -68,51 +68,4 @@ fn ensure_discover_finish_and_error_preserve_prior_machines() {
     assert!(out.notify && out.job.is_none());
     assert_eq!(store.status(), Status::SignedOut);
     assert!(store.machines().is_empty());
-}
-
-#[test]
-fn active_organization_is_a_membership_not_a_creation_destination() {
-    let tmp = tempfile::tempdir().unwrap();
-    let mut store = CloudMachinesCore::new(Some(tmp.path().to_owned()));
-    let memberships = json!([
-        {"id":"a","name":"Personal","is_default":true,"can_create_projects":true},
-        {"id":"b","name":"Read only","is_default":false,"can_create_projects":false}
-    ]);
-    let load = |store: &mut CloudMachinesCore, auth: &str, scope: &str, orgs: Value| {
-        let step = store.ensure(
-            true,
-            true,
-            true,
-            false,
-            Some((auth.into(), scope.into(), client_returning(Ok(orgs)))),
-        );
-        assert!(store.finish(step.job.unwrap().run()));
-    };
-    load(&mut store, "one", "account", memberships.clone());
-    assert_eq!(store.active_organization().unwrap().id, "a");
-    assert!(!store.select_organization("one", "unknown"));
-    assert!(store.select_organization("one", "b"));
-    assert!(!store.active_organization().unwrap().can_create_projects);
-    store.ensure(true, true, false, true, None);
-    assert!(store.active_organization().is_none());
-    let mut store = CloudMachinesCore::new(Some(tmp.path().to_owned()));
-    load(&mut store, "two", "another-account", memberships.clone());
-    assert_eq!(store.active_organization().unwrap().id, "a");
-    load(&mut store, "three", "account", memberships.clone());
-    assert_eq!(store.active_organization().unwrap().id, "b");
-    assert!(!store.select_organization("one", "a"));
-    load(&mut store, "three", "account", json!([memberships[0]]));
-    assert_eq!(store.active_organization().unwrap().id, "a");
-    assert!(!store.select_organization("three", "b"));
-    load(&mut store, "three", "account", memberships.clone());
-    assert_eq!(store.active_organization().unwrap().id, "a");
-    // Discovery normally provisions a missing default. Also cover an empty
-    // authoritative response without the transport's default-space fallback.
-    assert!(store.finish(MachinesDone {
-        epoch: store.epoch,
-        authority: "three".into(),
-        scope: "account".into(),
-        result: Ok(Vec::new()),
-    }));
-    assert!(store.active_organization().is_none());
 }

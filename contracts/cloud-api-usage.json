@@ -224,7 +224,7 @@
       "path": "/api/v1/content/{param}/commits",
       "sources": [
         "core/workspace/src/workspace/cloud/history.rs:131",
-        "desktop/app/src/features/cloud/catalog.rs:538"
+        "desktop/app/src/features/cloud/catalog.rs:570"
       ]
     },
     {
