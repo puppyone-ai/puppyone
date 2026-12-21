@@ -866,6 +866,23 @@ fn agent_view_mounts_agent_sidebar_main_workbench_and_closed_inspector(cx: &mut 
     );
 }
 
+/// Inspect the actual rounded tab fill, excluding the full-width drawer surface.
+pub(super) fn drawer_tab_fill(
+    cx: &mut VisualTestContext,
+    tab: Bounds<Pixels>,
+) -> Option<gpui::Background> {
+    cx.update(|window, _| {
+        let tab = tab.scale(window.scale_factor());
+        window.painted_quads().iter().find_map(|quad| {
+            (quad.bounds.contains(&tab.center())
+                && quad.bounds.size.height == tab.size.height
+                && quad.corner_radii.top_left > Default::default()
+                && !quad.background.is_transparent())
+                .then_some(quad.background)
+        })
+    })
+}
+
 #[gpui::test]
 fn inspector_drawer_toggles_files_preview_changes_and_auto_opens_on_file_open(
     cx: &mut TestAppContext,
@@ -907,7 +924,7 @@ fn inspector_drawer_toggles_files_preview_changes_and_auto_opens_on_file_open(
         .expect("trailing computer toggle");
     let files_bounds = cx.debug_bounds("inspector-tab-files").expect("Files tab");
     assert!(cx.debug_bounds("inspector-tab-screen").is_none());
-    assert!(cx.debug_bounds("inspector-tab-indicator").is_none());
+    assert!(drawer_tab_fill(cx, files_bounds).is_some());
     let more_bounds = cx
         .debug_bounds("inspector-computer-more")
         .expect("Computer actions overflow button");
