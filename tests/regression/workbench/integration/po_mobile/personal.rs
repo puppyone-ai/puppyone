@@ -358,9 +358,19 @@ fn open_phone_file_observes_desktop_replacement_then_writes_the_new_revision() {
         tokio::time::timeout(Duration::from_secs(5), watch.next_change(8)).await.unwrap().unwrap()
     });
     assert!(next()); // local subscription registered
-    // Host may have coalesced its own baseline with the first event.
+    // The local registration, Host baseline and filesystem startup events
+    // can arrive separately or coalesce. Require a quiet reconciliation
+    // interval before attributing a wake to the unrelated write below.
     rt.block_on(async {
-        let _ = tokio::time::timeout(Duration::from_secs(2), watch.next_change(8)).await;
+        tokio::time::timeout(Duration::from_secs(8), async {
+            while let Ok(event) =
+                tokio::time::timeout(Duration::from_secs(2), watch.next_change(8)).await
+            {
+                assert!(event.unwrap(), "file watch stopped during registration");
+            }
+        })
+        .await
+        .expect("file watch never settled after registration");
     });
     std::fs::write(root.join("unrelated.md"), "ignore").unwrap();
     assert!(rt.block_on(async {
