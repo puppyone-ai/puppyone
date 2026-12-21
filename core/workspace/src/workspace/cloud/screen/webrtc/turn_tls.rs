@@ -3,10 +3,10 @@
 //! Each adapter belongs to one peer and one Cloud-issued destination.
 use super::{IceServerSpec, RTCIceServer};
 use crate::platform::{diagnostics::note, proxy};
+use core::net::{IpAddr, Ipv4Addr};
 use hyper_util::{client::legacy::connect::proxy::Tunnel, rt::TokioIo};
 use std::{
     io,
-    net::Ipv4Addr,
     sync::{Arc, Weak},
     time::Duration,
 };
@@ -45,7 +45,7 @@ fn endpoint(raw: &str) -> Option<Url> {
     // HTTPS here is only for OS proxy selection (including PAC) and CONNECT.
     // Keep DNS resolution with the proxy and verify the original TLS server name.
     let mut target = Url::parse("https://localhost").ok()?;
-    if let Ok(ip) = url.host.parse::<std::net::IpAddr>() {
+    if let Ok(ip) = url.host.parse::<IpAddr>() {
         target.set_ip_host(ip).ok()?;
     } else {
         target.set_host(Some(&url.host)).ok()?;
