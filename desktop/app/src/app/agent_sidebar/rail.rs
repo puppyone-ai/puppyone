@@ -9,6 +9,15 @@ use crate::theme::visuals;
 use crate::ui::motion::{Loop, LoopExt};
 use po_ui_templates::sidebar::{Button as HeaderButton, Header};
 
+fn system_icon(platform: Option<&str>) -> &'static str {
+    match platform {
+        Some("darwin" | "macos") => "os-apple",
+        Some("win32" | "windows") => "os-win",
+        Some("linux") => "os-linux",
+        _ => "monitor",
+    }
+}
+
 /// Hardware-inspired status indicator LED ("小灯") tucked on the corner of a
 /// `32×32` computer tile (`ComputerGrid` & `ComputerRail`), replacing cramped
 /// corner spinners with a quiet, color-coded dot.
@@ -915,12 +924,27 @@ impl AgentSidebar {
             .into_any_element()
     }
 
-    /// Renders the focused computer header above the chat list in `ComputerRail`
-    /// and `ComputerGrid` modes: the selected computer's name in its own soft
-    /// tone + chat count + quiet adjacent `⋮` (brightening on row hover), and
-    /// the primary `✎` New chat button on the far right aligned with the chat
-    /// rows' hover `⋮` column (`ComputerRail` also keeps its search trigger;
-    /// `ComputerGrid` relies on `⌘K` so the header stays focused on one primary action).
+    // Follow the leading mark of the chat rows even when a style changes
+    // the outer selection margin or the padding inside that selection.
+    fn machine_mark_left(&self) -> f32 {
+        if self.view.groups_by_path() {
+            visuals::spacing().normal + visuals::sidebar().row_inset
+        } else {
+            let left = metric::SIDEBAR_ROW_LEFT_GAP + metric::SIDEBAR_ROW_CONTENT_LEFT;
+            if self.layout.mode.rail {
+                left
+            } else {
+                left + SECTION_ICON_ALIGN_INSET
+            }
+        }
+    }
+
+    pub(super) fn machine_name_left(&self) -> f32 {
+        self.machine_mark_left() + ROW_MARK + visuals::spacing().inline
+    }
+
+    /// The system mark and name share one inspection target. Header actions
+    /// remain separate so a truncated name cannot displace New chat.
     pub(super) fn render_rail_list_header(
         &self,
         t: &Theme,
@@ -986,13 +1010,9 @@ impl AgentSidebar {
             Machine::Remote(device) => crate::features::hosts::current(cx)
                 .and_then(|c| c.other_device(device))
                 .map(|d| d.platform.as_str()),
-            Machine::Cloud(_) => None,
+            Machine::Cloud(_) => Some("linux"),
         };
-        let os = match platform {
-            Some("darwin" | "macos") => Some("os-apple"),
-            Some("win32" | "windows") => Some("os-win"),
-            _ => None,
-        };
+        let os = system_icon(platform);
         let detail = match &m.machine {
             Machine::Remote(device) => crate::features::hosts::current(cx).and_then(|catalog| {
                 let host = catalog.other_device(device)?;
@@ -1094,15 +1114,7 @@ impl AgentSidebar {
         } else {
             (!m.is_remote() || m.remote_can_chat).then(|| new_btn.into_any_element())
         };
-        let header_pl = if details {
-            16.
-        } else if self.layout.mode.rail {
-            metric::SIDEBAR_ROW_LEFT_GAP + metric::SIDEBAR_ROW_CONTENT_LEFT
-        } else {
-            metric::SIDEBAR_ROW_LEFT_GAP
-                + metric::SIDEBAR_ROW_CONTENT_LEFT
-                + SECTION_ICON_ALIGN_INSET
-        };
+        let header_pl = self.machine_mark_left();
         let selector = format!("agent-sidebar-rail-header-{}", m.key);
         let heading = h_flex()
             .id("agent-sidebar-rail-header")
@@ -1121,23 +1133,21 @@ impl AgentSidebar {
             .gap(px(visuals::spacing().inline))
             .items_center()
             .justify_between();
+        let os_sel = format!("agent-sidebar-rail-header-os-{}", m.key);
         let identity = h_flex()
             .flex_1()
             .min_w_0()
             .items_center()
             .gap(px(visuals::spacing().micro))
             .child(
-                div()
+                h_flex()
                     .id("agent-sidebar-rail-header-inspect")
-                    .debug_selector(|| "agent-sidebar-rail-header-title".into())
                     .when_some(detail.filter(|_| details), |d, text| {
                         d.tooltip(tooltip(text))
                     })
                     .min_w_0()
-                    .truncate()
-                    .text_size(px(title_size))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(name_color)
+                    .items_center()
+                    .gap(px(visuals::spacing().inline))
                     .cursor(theme::clickable_cursor())
                     .on_click(cx.listener(move |s, e: &ClickEvent, _, cx| {
                         s.menu = None;
@@ -1151,25 +1161,32 @@ impl AgentSidebar {
                             surface: InspectComputerSurface::Screen,
                         });
                     }))
-                    .child(title),
-            )
-            .when_some(os.filter(|_| details), |row, icon| {
-                let os_sel = format!("agent-sidebar-rail-header-os-{}", m.key);
-                row.child(
-                    div()
-                        .debug_selector(move || os_sel.clone())
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .ml(px(visuals::spacing().tight))
-                        .opacity(if offline { 0.5 } else { 1. })
-                        .child(
-                            Icon::new(icon)
-                                .with_size(px(visuals::sidebar().rail_icon))
-                                .color(t.ink_tertiary()),
-                        ),
-                )
-            });
+                    .child(
+                        div()
+                            .debug_selector(move || os_sel.clone())
+                            .flex_none()
+                            .size(px(ROW_MARK))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .opacity(if offline { 0.5 } else { 1. })
+                            .child(
+                                Icon::new(os)
+                                    .with_size(px(visuals::sidebar().rail_icon))
+                                    .color(t.ink_tertiary()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .debug_selector(|| "agent-sidebar-rail-header-title".into())
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(title_size))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(name_color)
+                            .child(title),
+                    ),
+            );
         let heading = if let Some(render) = self.card_skin.regions.machine_header {
             let mut ui = po_ui_templates::native::MachineHeaderUi {
                 inks: crate::features::ui_templates::inks(t),
@@ -1223,7 +1240,7 @@ impl AgentSidebar {
             .child(
                 div()
                     .debug_selector(|| "agent-sidebar-machine-scope".into())
-                    .pl(px(header_pl))
+                    .pl(px(self.machine_name_left()))
                     .pr(px(metric::SIDEBAR_ROW_RIGHT_GAP))
                     .text_size(px(theme::ty().left.meta))
                     .text_color(t.muted)
