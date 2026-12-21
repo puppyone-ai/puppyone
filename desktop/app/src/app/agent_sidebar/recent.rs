@@ -548,6 +548,17 @@ impl AgentSidebar {
         let fold = section.key.clone();
         let new = fold.clone();
         let history = fold.clone();
+        // The computer's pencil already starts a home chat. Other groups
+        // retain their own target-specific Add button, including remote roots.
+        let search = matches!(section.key, Group::Chats)
+            && self.view.machine_header.as_ref().is_some_and(|header| {
+                use po_ui_templates::sidebar::Button;
+                let buttons = header.after_title.iter().chain(&header.trailing);
+                buttons.clone().any(|b| *b == Button::NewChat)
+                    && !buttons.clone().any(|b| *b == Button::Search)
+            });
+        let arrow = format!("agent-sidebar-group-chevron-{id}");
+        let label = format!("agent-sidebar-group-label-{id}");
         let count = section.chat_count;
         let count_id = format!("agent-sidebar-group-count-{id}");
         let new_id = format!("agent-sidebar-group-new-{id}");
@@ -582,8 +593,8 @@ impl AgentSidebar {
                     .id(SharedString::from(format!("agent-sidebar-group-fold-{id}")))
                     .h_full()
                     .min_w_0()
-                    .flex_1()
                     .items_center()
+                    .flex_1()
                     .gap(px(visuals::spacing().tight))
                     .cursor(theme::clickable_cursor())
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -600,7 +611,37 @@ impl AgentSidebar {
                         }
                         this.mark_dirty(cx);
                     }))
-                    .child(self.group_label(section.name.clone(), t))
+                    .child(
+                        div()
+                            .debug_selector(move || arrow.clone())
+                            .flex_none()
+                            .size(px(ROW_MARK))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .when(!self.search_open, |d| {
+                                d.child(
+                                    Icon::new("chevron-right")
+                                        .rotate(if folded {
+                                            0.
+                                        } else {
+                                            std::f32::consts::FRAC_PI_2
+                                        })
+                                        .with_size(px(visuals::sidebar().detail_icon))
+                                        .stroke(visuals::sidebar().disclosure_stroke)
+                                        .color(theme::location_ink(t)),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .pl(px((self.identity_gap() - visuals::spacing().tight).max(0.)))
+                            .child(
+                                self.group_label(section.name.clone(), t)
+                                    .debug_selector(move || label.clone()),
+                            ),
+                    )
                     .when_some(section.parent.clone(), |d, parent| {
                         d.child(
                             div()
@@ -611,17 +652,33 @@ impl AgentSidebar {
                                 .child(parent),
                         )
                     })
-                    .when(!self.search_open, |d| {
+                    .when(count > 0, |d| {
                         d.child(
-                            Icon::new("chevron-right")
-                                .rotate(if folded {
-                                    0.
-                                } else {
-                                    std::f32::consts::FRAC_PI_2
-                                })
-                                .with_size(px(visuals::sidebar().detail_icon))
-                                .stroke(visuals::sidebar().disclosure_stroke)
-                                .color(ink),
+                            h_flex()
+                                .id(SharedString::from(count_id.clone()))
+                                .debug_selector(move || count_id.clone())
+                                .h_full()
+                                .flex_shrink_0()
+                                .items_center()
+                                .px(px(visuals::spacing().tight))
+                                .rounded(px(visuals::corners().button))
+                                .hover(move |d| d.bg(hover))
+                                .text_color(ink)
+                                .text_size(px(theme::ty().left.meta))
+                                .cursor(theme::clickable_cursor())
+                                .child(count.to_string())
+                                .tooltip(tooltip(tr("native.launcher.allHistory")))
+                                .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
+                                    cx.stop_propagation();
+                                    if this.sessions.read(cx).context().is_current(generation) {
+                                        this.open_group_history(
+                                            history.clone(),
+                                            e.position(),
+                                            window,
+                                            cx,
+                                        );
+                                    }
+                                })),
                         )
                     }),
             )
@@ -632,27 +689,23 @@ impl AgentSidebar {
                     visuals::sidebar().detail_icon,
                 ))
             })
-            .when(count > 0, |d| {
+            .when(search && !self.search_open, |d| {
                 d.child(
-                    h_flex()
-                        .id(SharedString::from(count_id.clone()))
-                        .debug_selector(move || count_id.clone())
-                        .h_full()
-                        .flex_shrink_0()
-                        .items_center()
-                        .px(px(visuals::spacing().tight))
-                        .rounded(px(visuals::corners().button))
-                        .hover(move |d| d.bg(hover))
-                        .text_color(ink)
-                        .text_size(px(theme::ty().left.meta))
-                        .cursor(theme::clickable_cursor())
-                        .child(count.to_string())
-                        .tooltip(tooltip(tr("native.launcher.allHistory")))
-                        .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
-                            if this.sessions.read(cx).context().is_current(generation) {
-                                this.open_group_history(history.clone(), e.position(), window, cx);
-                            }
-                        })),
+                    div()
+                        .debug_selector(|| "agent-sidebar-group-search".into())
+                        .child(
+                            RowActionButton::new(
+                                "agent-sidebar-chats-search",
+                                Icon::new("search")
+                                    .small()
+                                    .stroke(visuals::sidebar().action_stroke),
+                            )
+                            .quiet()
+                            .label(tr("puppytwo.sidebar.search"))
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.focus_search(window, cx)),
+                            ),
+                        ),
                 )
             })
             .when_some(space, |d, space| {
@@ -672,7 +725,7 @@ impl AgentSidebar {
             // A folder label is not an executable grant. Never launch a child
             // project's new chat in the parent home by mistake.
             .when(
-                !matches!(&new, Group::Remote { project, .. } if project != "home"),
+                !search && !matches!(&new, Group::Remote { project, .. } if project != "home"),
                 |d| {
                     d.child(
                         div().debug_selector(move || new_id.clone()).child(

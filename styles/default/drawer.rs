@@ -4,7 +4,7 @@ use super::*;
 pub fn drawer(dark: bool) -> DrawerVisuals {
     DrawerVisuals {
         controls: DrawerControls {
-            header: 40.,
+            header: 48.,
             button: 26.,
             mark: 18.,
             icon: 15.,
@@ -43,7 +43,7 @@ pub fn drawer(dark: bool) -> DrawerVisuals {
             settings_value: 220.,
         },
         files: DrawerFileControls {
-            toolbar: 38.,
+            toolbar: 44.,
             search: 28.,
             view_button: 24.,
             empty_icon: 24.,

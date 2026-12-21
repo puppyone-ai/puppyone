@@ -257,8 +257,10 @@ impl AgentBench {
         let ink = header.and_then(|s| s.ink).map(theme::template_color);
         let has_leading = leading.is_some();
         let has_trailing = trailing.is_some();
+        let hover_group = SharedString::from(format!("workbench-pane-bar-{group}"));
         let mut bar = h_flex()
             .id(("pane-bar", group))
+            .group(hover_group.clone())
             .when_some(header.and_then(|s| s.bg), |bar, bg| {
                 bar.bg(theme::template_color(bg))
             })
@@ -270,6 +272,7 @@ impl AgentBench {
             .items_center()
             .children(leading);
         let mut has_pane_actions = false;
+        let mut reveal_actions = false;
         if let Some(tab) = tab {
             let content = self.project().and_then(|p| p.content.get(&tab));
             // An empty, unsent launcher page carries no provider logo or title
@@ -287,6 +290,7 @@ impl AgentBench {
                 content,
                 Some(Content::Retained(RetainedItem::Terminal { .. }))
             );
+            let chat_header = !compact && content.and_then(Content::kind) == Some(ItemKind::Chat);
             let action_color = if let Some(ink) = ink {
                 ink
             } else if active || panes <= 1 {
@@ -421,7 +425,46 @@ impl AgentBench {
                     crate::features::ui_templates::pane_title(&t)
                 }
                 .text_color(header_color)
+                .when(chat_header, |d| d.font_weight(FontWeight::MEDIUM))
                 .child(name_text.clone());
+                let name = if chat_header {
+                    let menu = IconButton::new(
+                        ("pane-menu", group),
+                        Icon::new("chevron-down")
+                            .with_size(px(PANE_ACTION_ICON))
+                            .stroke(PANE_ACTION_STROKE),
+                    )
+                    .xsmall()
+                    .color(t.muted)
+                    .debug_selector(move || format!("workbench-pane-menu-{group}"))
+                    .label(crate::localization::t("puppytwo.sidebar.more"))
+                    .on_click(cx.listener(
+                        move |s, event: &ClickEvent, window, cx| {
+                            cx.stop_propagation();
+                            s.open_context_menu(
+                                super::menus::ContextMenu::Tab {
+                                    tab,
+                                    at: event.position(),
+                                    previous_focus: window.focused(cx),
+                                },
+                                cx,
+                            );
+                        },
+                    ));
+                    h_flex()
+                        .min_w_0()
+                        .items_center()
+                        .gap(px(visuals::spacing().tight))
+                        .child(name)
+                        .child(
+                            div()
+                                .flex_none()
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .child(menu),
+                        )
+                } else {
+                    name
+                };
                 let location = location.map(|place| {
                     // A narrow pane can fit a machine name, but not a string of
                     // individually ellipsized path segments. Keep a single label.
@@ -568,9 +611,9 @@ impl AgentBench {
                     );
                 }
             } else {
-                // Quiet persistent controls, right to left: close the pane,
-                // split under, split beside (omitting directions that do not
-                // fit the pane's current frame bounds).
+                // Keep the title's available width stable while revealing the
+                // split and close controls. Multi-pane controls stay visible.
+                reveal_actions = chat_header && panes == 1;
                 has_pane_actions = true;
                 let beside = self
                     .can_split_pane(group, Edge::Right, content_size)
@@ -623,6 +666,10 @@ impl AgentBench {
                         .flex_none()
                         .items_center()
                         .gap(px(ui.control_gap))
+                        .when(reveal_actions, |row| {
+                            row.opacity(0.)
+                                .group_hover(hover_group.clone(), |row| row.opacity(1.))
+                        })
                         .children(restart)
                         .child(actions)
                         .into_any_element(),
@@ -653,6 +700,9 @@ impl AgentBench {
             bar = bar.child(
                 div()
                     .debug_selector(move || format!("workbench-pane-trailing-divider-{group}"))
+                    .when(reveal_actions, |d| {
+                        d.opacity(0.).group_hover(hover_group, |d| d.opacity(1.))
+                    })
                     .flex_none()
                     .w(px(1.))
                     .h(px(14.))

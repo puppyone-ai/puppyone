@@ -120,11 +120,11 @@ impl<'a> AdeChrome<'a> {
         )
     }
 
-    /// Headerless ADE left sidebar's top 40px bar: traffic-light drag clearance
+    /// Headerless ADE left sidebar's top bar: traffic-light drag clearance
     /// (`rail == 0` invariant in ADE View) and pure window drag strip.
     pub(in crate::app) fn sidebar_bar(self, width: f32) -> AnyElement {
         h_flex()
-            .h(px(theme::HEADER))
+            .h(px(theme::visuals::components().pane_header.height))
             .w(px(width))
             .flex_shrink_0()
             .overflow_hidden()
@@ -221,7 +221,7 @@ impl<'a> AdeChrome<'a> {
         )
     }
 
-    /// Headerless ADE fallback top 40px bar when `AgentBench` does not own Row 1.
+    /// Headerless ADE fallback top bar when `AgentBench` does not own Row 1.
     pub(in crate::app) fn main_bar(
         self,
         leading: bool,
@@ -239,7 +239,7 @@ impl<'a> AdeChrome<'a> {
         };
         h_flex()
             .relative()
-            .h(px(theme::HEADER))
+            .h(px(theme::visuals::components().pane_header.height))
             .w_full()
             .flex_shrink_0()
             .items_center()
@@ -279,14 +279,19 @@ impl<'a> AdeChrome<'a> {
             .relative()
             .size_full()
             .bg(cx.palette().canvas)
-            .child(div().size_full().pt(px(theme::HEADER)).child(content))
+            .child(
+                div()
+                    .size_full()
+                    .pt(px(theme::visuals::components().pane_header.height))
+                    .child(content),
+            )
             .child(
                 div()
                     .absolute()
                     .top_0()
                     .left_0()
                     .right_0()
-                    .h(px(theme::HEADER))
+                    .h(px(theme::visuals::components().pane_header.height))
                     .occlude()
                     .cursor(CursorStyle::Arrow)
                     .child(self.main_bar(leading, !end_open, home_chat, window, cx)),

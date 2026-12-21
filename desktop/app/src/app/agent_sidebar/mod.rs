@@ -1134,14 +1134,34 @@ impl AgentSidebar {
                     .open(self.account_menu_open)
                     .when(compact, |button| {
                         button
-                            .pl(px(visuals::spacing().normal))
-                            .gap(px(visuals::spacing().normal))
+                            .pl(px(self.machine_mark_left() - metric::SIDEBAR_ROW_LEFT_GAP
+                                + (ROW_MARK - metric::SIDEBAR_ICON_SLOT) / 2.))
+                            .gap(px(
+                                self.identity_gap() + (ROW_MARK - metric::SIDEBAR_ICON_SLOT) / 2.
+                            ))
                             .text_size(px(visuals::conversation()
                                 .map_or_else(|| theme::ty().left.content - 0.5, |ty| ty.content)))
                             .text_color(t.sidebar_text)
                     })
                     .leading(avatar)
-                    .label(display_label);
+                    .map(|row| {
+                        if compact {
+                            row.child(
+                                h_flex()
+                                    .min_w_0()
+                                    .items_center()
+                                    .gap(px(visuals::spacing().tight))
+                                    .child(div().min_w_0().truncate().child(display_label))
+                                    .child(
+                                        Icon::new("chevron-down")
+                                            .with_size(px(visuals::sidebar().detail_icon))
+                                            .color(t.ink_tertiary()),
+                                    ),
+                            )
+                        } else {
+                            row.label(display_label)
+                        }
+                    });
                 let host = cx.weak_entity();
                 let open = self.account_menu_open;
                 #[cfg(feature = "dev-capture")]

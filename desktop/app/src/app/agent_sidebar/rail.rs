@@ -825,7 +825,7 @@ impl AgentSidebar {
                 .debug_selector(|| "agent-sidebar-computer-grid".into())
                 .relative()
                 .w_full()
-                .h(px(theme::HEADER))
+                .h(px(self.card_skin.visuals.components.pane_header.height))
                 .flex_shrink_0()
                 .items_center()
                 .child(
@@ -926,7 +926,7 @@ impl AgentSidebar {
 
     // Follow the leading mark of the chat rows even when a style changes
     // the outer selection margin or the padding inside that selection.
-    fn machine_mark_left(&self) -> f32 {
+    pub(super) fn machine_mark_left(&self) -> f32 {
         if self.view.groups_by_path() {
             visuals::spacing().normal + visuals::sidebar().row_inset
         } else {
@@ -939,8 +939,20 @@ impl AgentSidebar {
         }
     }
 
+    /// Align the computer, disclosure and chat title to the same columns.
+    pub(super) fn identity_gap(&self) -> f32 {
+        if self.view.groups_by_path() {
+            self.card_skin
+                .root(po_ui_templates::surface::Region::ChatCard)
+                .gap_px()
+                .into()
+        } else {
+            visuals::spacing().inline
+        }
+    }
+
     pub(super) fn machine_name_left(&self) -> f32 {
-        self.machine_mark_left() + ROW_MARK + visuals::spacing().inline
+        self.machine_mark_left() + ROW_MARK + self.identity_gap()
     }
 
     /// The system mark and name share one inspection target. Header actions
@@ -1026,7 +1038,13 @@ impl AgentSidebar {
             }),
             _ => None,
         };
-        let name_color = if offline { t.muted } else { t.ink_secondary() };
+        let name_color = if offline {
+            t.muted
+        } else if self.view.groups_by_path() {
+            t.text
+        } else {
+            t.ink_secondary()
+        };
         // Author at Medium; follow each ADE type role's own scale steps.
         let left = &theme::ty().left;
         let medium = &crate::typography::Scale::Medium.agent_metrics().left;
@@ -1124,12 +1142,14 @@ impl AgentSidebar {
             .w_full()
             .min_w_0()
             .h(px(header.height_px as f32))
-            .mt(px(visuals::spacing().tight))
+            .mt(px(visuals::spacing().normal))
             .mb(px(visuals::spacing().micro))
             .pl(px(header_pl))
-            .pr(px(
+            .pr(px(if self.view.groups_by_path() {
+                metric::SIDEBAR_ROW_RIGHT_GAP
+            } else {
                 metric::SIDEBAR_ROW_RIGHT_GAP + metric::TREE_ROW_ACTION_INSET
-            ))
+            }))
             .gap(px(visuals::spacing().inline))
             .items_center()
             .justify_between();
@@ -1147,7 +1167,7 @@ impl AgentSidebar {
                     })
                     .min_w_0()
                     .items_center()
-                    .gap(px(visuals::spacing().inline))
+                    .gap(px(self.identity_gap()))
                     .cursor(theme::clickable_cursor())
                     .on_click(cx.listener(move |s, e: &ClickEvent, _, cx| {
                         s.menu = None;
@@ -1173,7 +1193,7 @@ impl AgentSidebar {
                             .child(
                                 Icon::new(os)
                                     .with_size(px(visuals::sidebar().rail_icon))
-                                    .color(t.ink_tertiary()),
+                                    .color(t.ink_secondary()),
                             ),
                     )
                     .child(
