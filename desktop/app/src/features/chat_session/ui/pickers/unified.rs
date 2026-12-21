@@ -1,9 +1,9 @@
 //! The open conversation's session trigger and menu: the shared
 //! [`super::session_menu`]. Model and reasoning choices leave as
 //! [`PickerEvent::Select`]. An optional Agent rail belongs to the host.
-use super::session_menu::{SessionMenu, session_trigger, trigger_summary};
+use super::session_menu::{SessionMenu, SessionTriggerStyle, session_trigger, trigger_summary};
 use super::{PickerEvent, SessionPickers};
-use crate::features::chat_session::domain::session_controls::AgentSessionControl;
+use crate::features::chat_session::ComposerInput;
 use crate::localization::t;
 use crate::ui::components::PopoverMenu;
 use gpui::{prelude::*, *};
@@ -14,37 +14,36 @@ impl SessionPickers {
     /// it opens (below it when the composer sits high, above otherwise).
     pub fn unified_picker(
         &self,
-        controls: &[AgentSessionControl],
-        runtime_label: &str,
-        icon_key: Option<&str>,
+        view: &ComposerInput,
+        style: SessionTriggerStyle,
         disabled: bool,
         skin: std::sync::Arc<crate::features::ui_templates::Skin>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let fallback = if runtime_label.is_empty() {
-            t("agent.model.placeholder").to_owned()
+        let fallback = if view.runtime_label.is_empty() {
+            t("agent.model.placeholder")
         } else {
-            runtime_label.to_owned()
+            &view.runtime_label
         };
-        let summary = trigger_summary(controls, &fallback);
+        let summary = trigger_summary(&view.session_controls, fallback);
         let open = self.open.is_some();
         let selector = SharedString::from(format!("agent-unified-picker:{}", summary.0));
         let trigger = session_trigger(
             "agent-unified-picker-trigger",
             selector,
-            icon_key,
+            view.runtime_icon_key.as_deref(),
             summary,
             open,
             disabled,
+            style,
             cx,
         );
         let toggle = cx.weak_entity();
         let host = cx.weak_entity();
-        let controls = controls.to_vec();
+        let controls = view.session_controls.clone();
         let rail = self.rail.clone();
         PopoverMenu::new("agent-unified-popover-menu")
-            // The trigger sits beside send at the composer's right edge, so
-            // the menu hangs from the trigger's right edge.
+            // Keep the menu aligned with the trigger's right edge in both layouts.
             .anchor(if self.anchor_below {
                 Anchor::TopRight
             } else {

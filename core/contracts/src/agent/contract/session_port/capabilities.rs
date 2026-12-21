@@ -413,6 +413,9 @@ pub struct MachineCapabilities {
     #[serde(default)]
     pub collaboration: CollaborationCapabilities,
     pub supports_steer: bool,
+    /// Ordinary Submit while busy is a new queued turn, not a Steer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub supports_queue: bool,
     pub supports_questions: bool,
     pub supports_approvals: bool,
     pub supports_durable_cursor: bool,
@@ -452,6 +455,7 @@ impl Default for MachineCapabilities {
             attachments: AttachmentCapabilities::default(),
             collaboration: CollaborationCapabilities::default(),
             supports_steer: false,
+            supports_queue: false,
             supports_questions: false,
             supports_approvals: true,
             supports_durable_cursor: true,
@@ -484,6 +488,7 @@ impl MachineCapabilities {
             },
             collaboration: CollaborationCapabilities::default(),
             supports_steer,
+            supports_queue: false,
             supports_questions,
             supports_approvals: true,
             supports_durable_cursor: false,
@@ -515,6 +520,7 @@ impl MachineCapabilities {
             },
             collaboration: CollaborationCapabilities::default(),
             supports_steer: false,
+            supports_queue: false,
             supports_questions: true,
             supports_approvals: true,
             supports_durable_cursor: true,
@@ -549,6 +555,7 @@ impl MachineCapabilities {
                 multi_sender: true,
             },
             supports_steer: false,
+            supports_queue: false,
             supports_questions: true,
             supports_approvals: true,
             supports_durable_cursor: true,

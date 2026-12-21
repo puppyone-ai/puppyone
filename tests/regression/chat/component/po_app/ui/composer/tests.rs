@@ -551,12 +551,47 @@ fn failed_mentions_retry_in_place_or_remove(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn capsule_composer_places_session_controls_below_the_circular_action(cx: &mut TestAppContext) {
+fn an_idle_reply_replaces_the_place_prompt_without_changing_a_new_chat(cx: &mut TestAppContext) {
+    crate::localization::set_current("en");
+    let (composer, log, cx) = setup(cx);
+    let mut show = |is_reply, running, hide_placeholder, prompt: &str| {
+        composer.update_in(cx, |c, window, cx| {
+            c.set_input(
+                ComposerInput {
+                    is_reply,
+                    running,
+                    hide_placeholder,
+                    placeholder: prompt.into(),
+                    ..Default::default()
+                },
+                window,
+                cx,
+            );
+            c.input.read(cx).placeholder().to_owned()
+        })
+    };
+    assert_eq!(show(false, false, false, "Ask This Mac"), "Ask This Mac");
+    assert_eq!(show(true, false, false, "Ask This Mac"), "Reply");
+    assert_eq!(show(true, true, false, "Running"), "Running");
+    assert_eq!(show(true, false, true, "Ask in project"), "");
+    assert_eq!(
+        show(false, false, false, "Ask in project"),
+        "Ask in project"
+    );
+    assert_eq!(show(true, false, false, "Ask in project"), "Reply");
+    draw(cx);
+    let action = cx.debug_bounds("agent-composer-action").unwrap();
+    cx.simulate_click(action.center(), Modifiers::none());
+    assert!(log.borrow().is_empty());
+}
+
+#[gpui::test]
+fn replies_keep_actions_inline_and_model_and_effort_below_the_card(cx: &mut TestAppContext) {
     use crate::features::chat_session::domain::session_controls::{
         AgentSessionControl, AgentSessionControlId, AgentSessionControlOption,
     };
     crate::localization::set_current("en");
-    let (composer, _log, cx) = setup(cx);
+    let (composer, log, cx) = setup(cx);
     let control = |id, value: &str, label: &str| AgentSessionControl {
         id,
         value: Some(value.into()),
@@ -573,6 +608,8 @@ fn capsule_composer_places_session_controls_below_the_circular_action(cx: &mut T
     composer.update_in(cx, |c, window, cx| {
         c.set_input(
             ComposerInput {
+                is_reply: true,
+                accepts_files: true,
                 draft: "Hello".into(),
                 submittable: true,
                 session_controls: vec![
@@ -585,29 +622,33 @@ fn capsule_composer_places_session_controls_below_the_circular_action(cx: &mut T
             cx,
         )
     });
-    draw(cx);
-    let action = cx
-        .debug_bounds("agent-composer-action")
-        .expect("circular send action");
-    let unified = cx
-        .debug_bounds("agent-unified-picker:GPT-5")
-        .expect("unified model/effort pill sits inside composer toolbar");
-    assert_eq!(action.size.width, action.size.height, "circular action");
-    assert!(
-        unified.right() < action.origin.x,
-        "unified picker sits inline left of send action inside the composer: unified={unified:?} action={action:?}"
-    );
-    assert!(
-        cx.debug_bounds("agent-picker-Effort").is_none(),
-        "no dangling effort chip below the composer"
-    );
+    for width in [320., 900.] {
+        cx.simulate_resize(size(px(width), px(480.)));
+        draw(cx);
+        let card = cx.debug_bounds("agent-composer-card").unwrap();
+        let attach = cx.debug_bounds("agent-template-attach").unwrap();
+        let editor = cx.debug_bounds("agent-composer-input").unwrap();
+        let send = cx.debug_bounds("agent-composer-action").unwrap();
+        let picker = cx.debug_bounds("agent-unified-picker:GPT-5").unwrap();
+        assert!(attach.right() <= editor.left() && editor.right() <= send.left());
+        assert_eq!(attach.center().y, send.center().y);
+        assert!((editor.center().y - send.center().y).abs() <= px(1.));
+        assert!(card.size.height <= px(48.), "{card:?}");
+        assert!(picker.top() > card.bottom(), "{picker:?} {card:?}");
+        assert_eq!(picker.size.height, px(24.));
+        assert!(picker.size.height < send.size.height);
+        assert!(picker.left() >= card.left() && (picker.right() - card.right()).abs() <= px(1.));
+        assert!(cx.debug_bounds("agent-picker-Effort").is_none());
+    }
+    let attach = cx.debug_bounds("agent-template-attach").unwrap();
+    let send = cx.debug_bounds("agent-composer-action").unwrap();
+    cx.simulate_click(attach.center(), Modifiers::none());
+    cx.simulate_click(send.center(), Modifiers::none());
+    assert_eq!(*log.borrow(), ["pick files", "submit"]);
 }
 
-/// The conversation's composer is the first screen's card: the prompt, two
-/// rows tall at rest, over `[+] … [send]`, whatever the draft holds, and
-/// typing keeps focus.
 #[gpui::test]
-fn the_composer_is_one_card_with_two_rows_at_rest(cx: &mut TestAppContext) {
+fn a_new_chat_keeps_two_rows_above_the_actions(cx: &mut TestAppContext) {
     crate::localization::set_current("en");
     let (composer, _log, cx) = setup(cx);
     draw(cx);
@@ -638,6 +679,50 @@ fn the_composer_is_one_card_with_two_rows_at_rest(cx: &mut TestAppContext) {
     });
     draw(cx);
     assert_eq!(layout(cx), empty);
+}
+
+#[gpui::test]
+fn a_reply_grows_from_one_line_and_shrinks_back_without_replacing_the_editor(
+    cx: &mut TestAppContext,
+) {
+    let (composer, _, cx) = setup(cx);
+    let editor = composer.read_with(cx, |c, _| c.input.entity_id());
+    let editor_style = |cx: &mut VisualTestContext| {
+        composer.read_with(cx, |c, cx| {
+            let input = c.input.read(cx);
+            (
+                input.prompt_text,
+                input.placeholder_color.unwrap()(&cx.palette()),
+            )
+        })
+    };
+    let new_chat_style = editor_style(cx);
+    let reply = ComposerInput {
+        is_reply: true,
+        ..Default::default()
+    };
+    composer.update_in(cx, |c, window, cx| c.set_input(reply, window, cx));
+    assert_eq!(editor_style(cx), new_chat_style);
+    let measure = |cx: &mut VisualTestContext| {
+        draw(cx);
+        let input = cx.debug_bounds("agent-composer-input").unwrap();
+        let action = cx.debug_bounds("agent-composer-action").unwrap();
+        assert!(input.right() <= action.left());
+        input.size
+    };
+    let empty = measure(cx);
+    assert!(empty.height < px(crate::theme::ty().left.content * 3.));
+    cx.simulate_input("你好");
+    assert_eq!(measure(cx), empty);
+    cx.simulate_keystrokes("shift-enter");
+    cx.simulate_input("世界");
+    let two = measure(cx);
+    assert!(two.height > empty.height);
+    assert_eq!(two.width, empty.width);
+    assert_eq!(text(&composer, cx), "你好\n世界");
+    cx.simulate_keystrokes("secondary-a backspace");
+    assert_eq!(measure(cx), empty);
+    assert_eq!(composer.read_with(cx, |c, _| c.input.entity_id()), editor);
 }
 
 #[gpui::test]
@@ -677,7 +762,7 @@ fn afterglow_split_controls_preserve_editor_and_submit_once(cx: &mut TestAppCont
 
 #[gpui::test]
 fn template_inline_editor_keeps_the_draft_and_restores_normal_metrics(cx: &mut TestAppContext) {
-    use po_ui_templates::ui::{Scene, Overrides};
+    use po_ui_templates::ui::{Overrides, Scene};
     let mut skin = (*crate::features::ui_templates::official()).clone();
     let scene = Scene::render(
         &Default::default(),

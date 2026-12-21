@@ -1364,6 +1364,19 @@ fn gb18030_round_trip_fidelity_guard_and_local_version_helpers() {
 }
 
 #[test]
+fn listing_home_defers_child_occupancy_until_a_folder_is_opened() {
+    let temp = tempdir().unwrap();
+    std::fs::create_dir_all(temp.path().join("Desktop/empty")).unwrap();
+    let ws = local::Workspace::open_with(temp.path(), false).unwrap();
+    let root = ws.list_with_home(Path::new(""), &ws.path).unwrap();
+    let desktop = root.iter().find(|e| e.name == "Desktop").unwrap();
+    assert!(desktop.folder);
+    assert_eq!(desktop.empty, None);
+    let contents = ws.list_with_home(&desktop.path, &ws.path).unwrap();
+    assert_eq!(contents[0].empty, Some(true));
+}
+
+#[test]
 fn list_reports_empty_and_populated_folder_occupancy_ignoring_os_junk() {
     let temp = tempdir().unwrap();
     std::fs::create_dir(temp.path().join("truly_empty")).unwrap();

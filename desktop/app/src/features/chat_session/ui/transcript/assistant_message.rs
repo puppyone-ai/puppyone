@@ -46,9 +46,24 @@ impl TranscriptModel {
         // `…`, no top padding, no reserved 26px footer) so no phantom gap opens
         // underneath the live status header.
         let body: &str = shown.as_ref();
-        if body.is_empty() && streaming && part.terminal_state.is_none() {
+        if body.is_empty() && part.terminal_state.is_none() {
             return div()
                 .debug_selector(move || format!("agent-assistant-body:{id}"))
+                .into_any_element();
+        }
+        // A stop before the first token replaces the waiting line. It has
+        // neither an answer body nor a message footer.
+        if body.is_empty() && part.terminal_state.as_deref() == Some("interrupted") {
+            let label = t("agent.turn.status.interrupted").to_string();
+            return div()
+                .debug_selector(move || format!("agent-reply-state:{label}"))
+                .h(px(super::super::elements::turn_status_height()))
+                .px(px(visuals::chat().content_inset))
+                .flex()
+                .items_center()
+                .text_size(px(m.left.meta))
+                .text_color(a.text_muted)
+                .child(t("agent.turn.status.interrupted"))
                 .into_any_element();
         }
         let language = self.resolved_language(&id, &part.text);
@@ -122,19 +137,33 @@ impl TranscriptModel {
                 .paint
                 .horizontal_inset(),
         );
+        let md_width = (content_width - 2. * visuals::chat().content_inset - inset).max(1.);
+        let unfold = (!reduce_motion && !body.is_empty())
+            .then(|| self.unfold_states.get(&id).cloned())
+            .flatten();
+        let veil_color = (!self.skin.has_background(Region::Layout)
+            && !self.skin.has_background(Region::Workbench)
+            && self
+                .skin
+                .root(Region::AssistantMessage)
+                .paint
+                .background
+                .is_none()
+            && self.skin.root(Region::Markdown).paint.background.is_none())
+        .then_some(a.canvas);
         let markdown_body = (!body.is_empty()).then(|| {
             let reveal = if !reduce_motion && !text.is_empty() {
                 self.reveal_states.get_mut(&id)
             } else {
                 None
             };
-            markdown::render_in_transcript(
+            let rendered = markdown::render_in_transcript(
                 self.skin.root(Region::Markdown),
                 body,
                 palette,
                 &id,
                 row_index,
-                (content_width - 2. * visuals::chat().content_inset - inset).max(1.),
+                md_width,
                 streaming,
                 Some(language.as_ref()),
                 selection,
@@ -143,7 +172,13 @@ impl TranscriptModel {
                 actions,
                 window,
                 cx,
-            )
+            );
+            if let Some(unfold) = unfold {
+                unfold.borrow_mut().observe_content(md_width, body.len());
+                super::unfold::stream_unfold(rendered.into_any_element(), unfold, veil_color)
+            } else {
+                rendered.into_any_element()
+            }
         });
         let body = div()
             .relative()
@@ -209,6 +244,7 @@ impl TranscriptModel {
                             .on_click(on_transcript_click(weak, move |s, _, _, cx| {
                                 {
                                     let mut m = s.model.borrow_mut();
+                                    m.unfold_states.remove(&answer);
                                     if !m.full_answers.remove(&answer) {
                                         m.full_answers.insert(answer.clone());
                                     }

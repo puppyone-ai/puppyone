@@ -164,7 +164,7 @@ pub struct Chat {
     pub used_today_units: u32,
     #[serde(default)]
     pub working: bool,
-    /// The space ran out of Agent hours on this chat's last question.
+    /// The space ran out of cloud computer hours on this chat's last question.
     #[serde(default)]
     pub no_hours: bool,
     #[serde(default)]

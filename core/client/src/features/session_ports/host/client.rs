@@ -1,6 +1,9 @@
 //! Unified Channel 1 [`HostClient`] implementing [`AgentSessionPort`] and
 //! [`RunSource`] identically across local Unix socket, remote SSH relay, and
 //! in-process duplex Host transports.
+use crate::agent::contract::chat_directory::{
+    ChatKey, DirectoryChanges, ProjectDirectory, ProjectEdit,
+};
 use crate::agent::contract::dto::{
     AttachmentInputCapability, Capabilities, DraftReference, ReferenceInputCapabilities,
     RuntimeInspection, RuntimeReadiness, SessionControl, SessionMetadata, WorkspaceInputCapability,
@@ -14,6 +17,7 @@ use crate::agent::contract::session_port::{
     SessionControlAction, SessionPortError, SessionPortErrorCode, SessionStatus, SessionSummary,
     StageReferenceInput, SubmitTurn,
 };
+use crate::workspace::hosts::agent_session::protocol::{AgentSessionRequest, AgentSessionResponse};
 use crate::workspace::hosts::agent_session::server::RootResolver;
 use crate::workspace::hosts::agent_session::{
     AgentSessionClient, Channel1Handler, connect_local_socket_with_welcome, server,
@@ -27,6 +31,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use tokio::task::JoinHandle;
+
+mod follow;
+mod restore;
+mod watch;
 
 type WakeListener = Arc<dyn Fn() + Send + Sync>;
 
@@ -127,25 +135,17 @@ impl SshHostTransport {
         if err.code == "app_not_running" {
             return self.localized_app_not_running();
         }
-        if err.status == 401 || err.status == 403 || err.code == "folder_unavailable" {
+        use crate::workspace::hosts::device::Availability;
+        let availability = Availability::of(&err);
+        if availability != Availability::Online {
             return SessionPortError::new(
-                SessionPortErrorCode::PermissionDenied,
-                crate::localization::t("hosts.folder.denied"),
-                false,
-            );
-        }
-        if matches!(
-            err.code.as_str(),
-            "device_offline" | "device_disconnected" | "device_timeout" | "network_unavailable"
-        ) || err.status == 0
-        {
-            return SessionPortError::new(
-                SessionPortErrorCode::Unavailable,
-                crate::localization::tf(
-                    "hosts.folder.offline",
-                    &[("computer", self.device_name.clone().into())],
-                ),
-                true,
+                if availability.retryable() || availability == Availability::Protocol {
+                    SessionPortErrorCode::Unavailable
+                } else {
+                    SessionPortErrorCode::PermissionDenied
+                },
+                availability.message(&self.device_name),
+                availability.retryable(),
             );
         }
         SessionPortError::unavailable(err.code)
@@ -299,6 +299,7 @@ struct Shared {
     selected: Mutex<SelectedControls>,
     bound_session_id: Mutex<Option<String>>,
     binding_mode: Mutex<SessionBindingMode>,
+    restore_error: Mutex<Option<SessionPortError>>,
     initialized: Mutex<bool>,
     preparation: Mutex<AgentSessionPreparation>,
     draft: Arc<DraftAttachments>,
@@ -306,6 +307,7 @@ struct Shared {
     listeners: Mutex<Vec<(u64, WakeListener)>>,
     next_listener: AtomicU64,
     subscriptions: Mutex<HashMap<String, JoinHandle<()>>>,
+    watch: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     listing_sessions: Mutex<std::collections::HashSet<String>>,
 }
 
@@ -341,6 +343,13 @@ impl CatalogUpdates {
     }
 }
 
+pub(super) fn needs_login_recheck(caps: &MachineCapabilities) -> bool {
+    caps.agent_list
+        .iter()
+        .flatten()
+        .any(|row| row.availability == AgentAvailability::SignInRequired)
+}
+
 fn normalize_catalog(caps: &mut MachineCapabilities) {
     let mut ids = std::collections::HashSet::new();
     if let Some(rows) = &mut caps.agent_list {
@@ -361,6 +370,22 @@ fn normalize_catalog(caps: &mut MachineCapabilities) {
 #[derive(Clone)]
 pub struct HostClient {
     shared: Arc<Shared>,
+}
+
+impl Shared {
+    fn scoped_client(&self, client: AgentSessionClient) -> AgentSessionClient {
+        if self.connector.machine_kind() == MachineKind::RemoteHost {
+            client.for_session(
+                self.binding_mode
+                    .lock()
+                    .unwrap()
+                    .session_id()
+                    .map(str::to_owned),
+            )
+        } else {
+            client
+        }
+    }
 }
 
 impl HostClient {
@@ -388,6 +413,7 @@ impl HostClient {
                 selected: Mutex::default(),
                 bound_session_id: Mutex::new(None),
                 binding_mode: Mutex::new(SessionBindingMode::Unbound),
+                restore_error: Mutex::new(None),
                 initialized: Mutex::new(false),
                 preparation: Mutex::new(AgentSessionPreparation::Idle),
                 draft,
@@ -395,6 +421,7 @@ impl HostClient {
                 listeners: Mutex::default(),
                 next_listener: AtomicU64::new(1),
                 subscriptions: Mutex::default(),
+                watch: Mutex::default(),
                 listing_sessions: Mutex::default(),
             }),
         }
@@ -456,59 +483,26 @@ impl HostClient {
     /// Pre-selects a runtime/provider id (e.g., when opening a tab for `"codex"`).
     pub fn select_provider(&self, provider_id: impl Into<String>) {
         let pid = provider_id.into();
-        let mut selected = self.shared.selected.lock().unwrap();
-        selected.provider_id = Some(pid.clone());
-        drop(selected);
         let mut mode = self.shared.binding_mode.lock().unwrap();
-        if matches!(*mode, SessionBindingMode::Unbound) {
-            *mode = SessionBindingMode::BoundNew { runtime_id: pid };
+        if mode.is_locked() || pid.trim().is_empty() {
+            return;
         }
+        self.shared.selected.lock().unwrap().provider_id = Some(pid.clone());
+        *mode = SessionBindingMode::BoundNew { runtime_id: pid };
         drop(mode);
         self.notify_listeners();
-    }
-
-    /// Pre-binds this client to an existing saved `session_id` and `provider_id`.
-    pub fn bind_saved_session(&self, session_id: String, provider_id: Option<String>) {
-        *self.shared.bound_session_id.lock().unwrap() = Some(session_id.clone());
-        *self.shared.binding_mode.lock().unwrap() = SessionBindingMode::BoundSaved {
-            session_id: session_id.clone(),
-            runtime_id: provider_id.clone().unwrap_or_default(),
-        };
-        if let Some(pid) = provider_id {
-            self.shared.selected.lock().unwrap().provider_id = Some(pid);
-        }
-        let _ = self.shared.sessions.ensure_listed(self, &session_id);
-        let active_runs = self.shared.sessions.runs(&session_id);
-        for run in active_runs {
-            if run.state.is_active() {
-                self.ensure_push_subscription(run.session_id.clone(), run.id.clone(), run.sequence);
-            }
-        }
-        *self.shared.initialized.lock().unwrap() = true;
-        *self.shared.preparation.lock().unwrap() = AgentSessionPreparation::Ready;
-        self.notify_listeners();
-    }
-
-    /// Opens a saved conversation by loading its runs from the Host over
-    /// Channel 1 and binding the session locally.
-    pub fn open_saved_session(
-        &self,
-        session_id: &str,
-        provider_id: Option<&str>,
-    ) -> Result<(), SessionPortError> {
-        if let Some(pid) = provider_id.filter(|p| !p.trim().is_empty()) {
-            self.select_provider(pid);
-        }
-        let _ = self.fetch_capabilities(false);
-        let _ = self.shared.sessions.ensure_listed(self, session_id)?;
-        self.bind_saved_session(session_id.to_owned(), provider_id.map(str::to_owned));
-        Ok(())
     }
 
     /// Returns the currently bound session id (from `bind_saved_session` or
     /// the last submitted turn).
     pub fn bound_session_id(&self) -> Option<String> {
-        self.shared.bound_session_id.lock().unwrap().clone()
+        self.shared
+            .binding_mode
+            .lock()
+            .unwrap()
+            .session_id()
+            .map(str::to_owned)
+            .or_else(|| self.shared.bound_session_id.lock().unwrap().clone())
     }
 
     /// A retained chat can be inspected on every workbench notification.
@@ -525,9 +519,28 @@ impl HostClient {
         mode: AgentCatalogMode,
         refresh: bool,
     ) -> Result<HostCatalog, SessionPortError> {
+        self.read_catalog(mode, refresh, false)
+    }
+
+    pub(super) fn read_catalog(
+        &self,
+        mode: AgentCatalogMode,
+        refresh: bool,
+        opening: bool,
+    ) -> Result<HostCatalog, SessionPortError> {
         let (mut caps, changes) = self.with_client(move |client| async move {
             let changes = client.catalog_changes();
-            let caps = client.query_capabilities(None, refresh, Some(mode)).await?;
+            let mut caps = client.query_capabilities(None, refresh, Some(mode)).await?;
+            // A CLI login outside PuppyOne need not invalidate a cached negative.
+            // Recheck it once on picker entry, before publishing a default. A
+            // refresh itself invalidates the catalog, so never do this on push.
+            if opening
+                && !refresh
+                && mode == AgentCatalogMode::Detailed
+                && needs_login_recheck(&caps)
+            {
+                caps = client.query_capabilities(None, true, Some(mode)).await?;
+            }
             Ok((caps, changes))
         })?;
         normalize_catalog(&mut caps);
@@ -572,7 +585,83 @@ impl HostClient {
         self.with_client(|c| async move { c.read_account(runtime_id, refresh).await })
     }
 
-    /// Lists sessions including archived ones when `include_archived` is true.
+    // Never expose a peer's raw protocol error in a sidebar. Keep typed codes
+    // intact for authorization, retry and diagnostics on both desktop and mobile.
+    fn directory_error(mut error: SessionPortError, editing: bool) -> SessionPortError {
+        let key = match error.code {
+            SessionPortErrorCode::Unsupported => "hosts.groups.unsupported",
+            SessionPortErrorCode::PermissionDenied | SessionPortErrorCode::Unauthorized => {
+                "hosts.groups.denied"
+            }
+            _ if editing => "hosts.groups.editFailed",
+            SessionPortErrorCode::AppNotRunning => return error,
+            _ => "hosts.groups.failed",
+        };
+        error.message = crate::localization::t(key).to_owned();
+        error
+    }
+
+    /// Register the invalidation listener before requesting page one, including on reconnect.
+    /// An unsupported directory is an error, never an invitation to query list_sessions.
+    pub fn projects(
+        &self,
+        edits: Vec<ProjectEdit>,
+    ) -> Result<(ProjectDirectory, tokio::sync::watch::Receiver<()>), SessionPortError> {
+        let editing = !edits.is_empty();
+        self.with_client(|client| async move {
+            let changes = client.project_changes();
+            let directory = client.project_directory(edits).await?;
+            Ok((directory, changes))
+        })
+        .map_err(|e| Self::directory_error(e, editing))
+    }
+
+    /// The catalog is an expectation, not authority. Only the Host selects
+    /// the actual scope. Never paint a wrong-scope reply as an empty computer.
+    pub fn projects_for_grant(
+        &self,
+        is_home: bool,
+        edits: Vec<ProjectEdit>,
+    ) -> Result<(ProjectDirectory, tokio::sync::watch::Receiver<()>), SessionPortError> {
+        if !is_home && !edits.is_empty() {
+            return Err(Self::directory_error(
+                SessionPortError::permission_denied("Folder projects are read-only."),
+                true,
+            ));
+        }
+        let result = self.projects(edits)?;
+        if result.0.is_single_folder() == is_home {
+            return Err(Self::directory_error(
+                SessionPortError::permission_denied("Directory scope changed."),
+                false,
+            ));
+        }
+        Ok(result)
+    }
+
+    pub fn sync_local_directory(
+        &self,
+        edits: Vec<(ChatKey, bool)>,
+        after: i64,
+    ) -> Result<DirectoryChanges, SessionPortError> {
+        if self.shared.connector.machine_kind() != MachineKind::Local {
+            return Err(SessionPortError::permission_denied("Local IPC required."));
+        }
+        let editing = !edits.is_empty();
+        self.with_client(|client| async move {
+            match client
+                .request(AgentSessionRequest::LocalDirectory { edits, after })
+                .await?
+            {
+                AgentSessionResponse::LocalDirectory { changes } => Ok(changes),
+                _ => Err(SessionPortError::unavailable(
+                    "Unexpected local directory response.",
+                )),
+            }
+        })
+        .map_err(|e| Self::directory_error(e, editing))
+    }
+
     pub fn list_sessions_with_options(
         &self,
         limit: usize,
@@ -581,6 +670,19 @@ impl HostClient {
         self.with_client(
             |c| async move { c.list_sessions_with_options(limit, include_archived).await },
         )
+    }
+
+    pub fn rename_session(
+        &self,
+        session_id: String,
+        title: String,
+    ) -> Result<String, SessionPortError> {
+        let id = session_id.clone();
+        let saved = self.with_client(|c| async move { c.rename_session(id, title).await })?;
+        self.shared
+            .sessions
+            .install_title(&session_id, Some(saved.clone()));
+        Ok(saved)
     }
 
     /// Archives or unarchives a session over Channel 1 v2.
@@ -650,11 +752,11 @@ impl HostClient {
         if let Some(existing) = self.shared.client.lock().unwrap().clone()
             && existing.is_open()
         {
-            return Ok(existing);
+            return Ok(self.shared.scoped_client(existing));
         }
         let opened = self.run_async(self.shared.connector.connect())?;
         *self.shared.client.lock().unwrap() = Some(opened.clone());
-        Ok(opened)
+        Ok(self.shared.scoped_client(opened))
     }
 
     fn map_and_reset_on_disconnect(&self, err: SessionPortError) -> SessionPortError {
@@ -678,15 +780,25 @@ impl HostClient {
     }
 
     /// The Agent this chat runs, once it is chosen or bound.
-    fn chat_runtime(&self) -> Option<String> {
-        let bound = match &*self.shared.binding_mode.lock().unwrap() {
-            SessionBindingMode::BoundNew { runtime_id }
-            | SessionBindingMode::BoundSaved { runtime_id, .. } => Some(runtime_id.clone()),
-            SessionBindingMode::Unbound => None,
-        };
+    pub(crate) fn chat_runtime(&self) -> Option<String> {
+        let bound = self
+            .shared
+            .binding_mode
+            .lock()
+            .unwrap()
+            .runtime_id()
+            .map(str::to_owned);
         bound
             .or_else(|| self.shared.selected.lock().unwrap().provider_id.clone())
             .filter(|id| !id.trim().is_empty())
+    }
+
+    /// An explicit reply selection replaces the pair, including clearing an old
+    /// reasoning level when the next model does not support reasoning.
+    pub(crate) fn select_reply_model(&self, model: String, effort: Option<String>) {
+        let mut selected = self.shared.selected.lock().unwrap();
+        selected.model = Some(model);
+        selected.effort = effort;
     }
 
     /// The capabilities of `runtime_id` alone: the Host inspects only that
@@ -750,6 +862,7 @@ impl HostClient {
             local_caps.reports_session_state = true;
             local_caps.supports_model_connections = true;
             local_caps.attachments.staging = true;
+            local_caps.supports_queue = caps.supports_queue;
             local_caps.protocol_version = caps.protocol_version;
             local_caps.supported_ops = caps.supported_ops.clone();
             local_caps.runtime_readiness = caps.runtime_readiness.clone();
@@ -761,56 +874,6 @@ impl HostClient {
 
     fn notify_listeners(&self) {
         notify_shared(&self.shared);
-    }
-
-    fn ensure_push_subscription(&self, session_id: String, run_id: String, after_seq: u64) {
-        if session_id.is_empty() || run_id.is_empty() {
-            return;
-        }
-        let Ok(client) = self.client() else {
-            return;
-        };
-        let mut subs = self.shared.subscriptions.lock().unwrap();
-        if let Some(existing) = subs.get(&run_id)
-            && !existing.is_finished()
-        {
-            return;
-        }
-        let weak: Weak<Shared> = Arc::downgrade(&self.shared);
-        let run_key = run_id.clone();
-        let handle = runtime().spawn(async move {
-            let Ok(mut sub) = client.subscribe_run_events(run_id.clone(), after_seq).await else {
-                return;
-            };
-            let sub_id = sub.subscription_id.clone();
-            let is_push = sub.is_push;
-            while let Some(event) = sub.events.recv().await {
-                let Some(shared) = weak.upgrade() else {
-                    break;
-                };
-                let terminal = matches!(
-                    event.kind,
-                    crate::agent::contract::session_port::RunEventKind::Terminal { .. }
-                ) || matches!(
-                    event.kind,
-                    crate::agent::contract::session_port::RunEventKind::StateChanged { state, .. }
-                        if state.is_terminal()
-                );
-                if shared.sessions.apply_pushed_event(&session_id, &event) {
-                    notify_shared(&shared);
-                }
-                if terminal {
-                    break;
-                }
-            }
-            if is_push {
-                let _ = client.unsubscribe_events(sub_id).await;
-            }
-            if let Some(shared) = weak.upgrade() {
-                shared.subscriptions.lock().unwrap().remove(&run_id);
-            }
-        });
-        subs.insert(run_key, handle);
     }
 
     fn stage_files_command(
@@ -944,10 +1007,12 @@ impl HostClient {
     ) -> AgentControllerState {
         let initialized = *self.shared.initialized.lock().unwrap();
         let preparation = *self.shared.preparation.lock().unwrap();
-        let selected_runtime_id = selected
-            .provider_id
-            .clone()
-            .or_else(|| caps.providers.first().map(|p| p.id.clone()));
+        let selected_runtime_id = selected.provider_id.clone().or_else(|| {
+            caps.providers
+                .first()
+                .filter(|_| session_id.is_none())
+                .map(|p| p.id.clone())
+        });
         let inspection = inspection_from_capabilities(
             caps,
             selected_runtime_id.as_deref(),
@@ -967,7 +1032,7 @@ impl HostClient {
             runtime_id: selected_runtime_id.clone(),
             provider: selected_runtime_id.clone().unwrap_or_default(),
             workspace_root: self.shared.connector.workspace_root().unwrap_or_default(),
-            title: status.title_hint.clone().unwrap_or_default(),
+            title: status.record_title.clone().unwrap_or_default(),
             ..SessionMetadata::default()
         });
         let control = Some(SessionControl {
@@ -1058,6 +1123,7 @@ pub fn inspection_from_capabilities(
         resume: true,
         fork: true,
         steer: caps.supports_steer,
+        queue: caps.supports_queue,
         attachments: true,
         context_references: true,
         model_selection: !inspection.models.is_empty(),
@@ -1123,6 +1189,20 @@ impl AgentSessionPort for HostClient {
     fn submit(&self, mut turn: SubmitTurn) -> Result<DurableRun, SessionPortError> {
         // A stale picker or a late controller update cannot reroute a bound
         // conversation, even if the replacement is a valid provider here.
+        let binding = self.shared.binding_mode.lock().unwrap().clone();
+        if matches!(binding, SessionBindingMode::Restoring { .. }) {
+            return Err(SessionPortError::conflict(
+                "Wait for the Host to confirm the chat's Agent.",
+            ));
+        }
+        if let Some(sid) = binding.session_id() {
+            if turn.session_id.as_deref().is_some_and(|id| id != sid) {
+                return Err(SessionPortError::conflict(
+                    "This tab belongs to another chat.",
+                ));
+            }
+            turn.session_id = Some(sid.to_owned());
+        }
         if let Some(bound) = self.chat_runtime() {
             if turn.provider_id.as_ref().is_some_and(|id| id != &bound) {
                 return Err(SessionPortError::conflict(
@@ -1160,27 +1240,8 @@ impl AgentSessionPort for HostClient {
         {
             turn.session_id = Some(bound);
         }
-        // When the session already has an active running turn and the user
-        // submits a prompt (UI composer steer), route it through Channel 1
-        // `SessionControlAction::Steer` so `UnifiedSessionController::submit_draft`
-        // steers live turns identically to the legacy local controller.
-        if self.shared.connector.machine_kind() == MachineKind::Local
-            && let Some(sid) = turn.session_id.as_deref()
-        {
-            let active_run = self.shared.sessions.runs(sid).into_iter().rev().find(|r| {
-                r.state == DurableRunState::Running
-                    && !r.stop_requested
-                    && !r.awaiting_confirmation()
-                    && r.questions.is_empty()
-            });
-            let prompt_text = turn.prompt_text();
-            if let Some(active) = active_run
-                && active.request_id != turn.request_id
-                && !prompt_text.trim().is_empty()
-            {
-                return self.control(&active.id, SessionControlAction::Steer { text: prompt_text });
-            }
-        }
+        // Submit always means a new request. Only an explicit Steer control
+        // may change the active turn, even if this client is on the Host.
         let staged: Vec<DraftReference> = {
             let mut guard = self.shared.draft.references.lock().unwrap();
             std::mem::take(&mut *guard)
@@ -1198,6 +1259,8 @@ impl AgentSessionPort for HostClient {
             }
         }
         let request_id = turn.request_id.clone();
+        let expected_session = turn.session_id.clone();
+        let expected_agent = turn.provider_id.clone();
         let result = self
             .with_client(|c| async move { c.submit(turn).await })
             .or_else(|error| {
@@ -1212,21 +1275,42 @@ impl AgentSessionPort for HostClient {
                     .flatten()
                     .filter(|r| r.request_id == request_id)
                     .ok_or(error)
+            })
+            .and_then(|run| {
+                if run.request_id != request_id
+                    || run.session_id.trim().is_empty()
+                    || expected_session
+                        .as_ref()
+                        .is_some_and(|sid| sid != &run.session_id)
+                    || matches!((&expected_agent, &run.provider_id), (Some(a), Some(b)) if a != b)
+                {
+                    // It may have run. Never adopt a foreign receipt or encourage a resend.
+                    return Err(SessionPortError::outcome_unknown(
+                        "Unexpected chat or Agent in submit reply.",
+                    ));
+                }
+                Ok(run)
             });
         match result {
             Ok(run) => {
                 if !run.session_id.is_empty() {
-                    *self.shared.bound_session_id.lock().unwrap() = Some(run.session_id.clone());
+                    let mut mode = self.shared.binding_mode.lock().unwrap();
+                    if let SessionBindingMode::BoundNew { runtime_id } = &*mode {
+                        *mode = SessionBindingMode::BoundSaved {
+                            session_id: run.session_id.clone(),
+                            runtime_id: runtime_id.clone(),
+                        };
+                    } else if !mode.is_locked() {
+                        *self.shared.bound_session_id.lock().unwrap() =
+                            Some(run.session_id.clone());
+                    }
                 }
                 self.shared.draft.previews.lock().unwrap().clear();
                 self.shared.sessions.track(&run);
                 if run.state.is_active() {
-                    self.ensure_push_subscription(
-                        run.session_id.clone(),
-                        run.id.clone(),
-                        run.sequence,
-                    );
+                    self.ensure_push_subscription(&run);
                 }
+                self.watch_bound_chat();
                 self.notify_listeners();
                 Ok(run)
             }
@@ -1244,6 +1328,11 @@ impl AgentSessionPort for HostClient {
         run_id: &str,
         action: SessionControlAction,
     ) -> Result<DurableRun, SessionPortError> {
+        if self.restoring() {
+            return Err(SessionPortError::conflict(
+                "Wait for the Host to confirm the chat's Agent.",
+            ));
+        }
         if let SessionControlAction::SetControls {
             model,
             effort,
@@ -1265,13 +1354,7 @@ impl AgentSessionPort for HostClient {
             if run_id.trim().is_empty() {
                 return Ok(DurableRun {
                     id: String::new(),
-                    session_id: self
-                        .shared
-                        .bound_session_id
-                        .lock()
-                        .unwrap()
-                        .clone()
-                        .unwrap_or_default(),
+                    session_id: self.bound_session_id().unwrap_or_default(),
                     state: DurableRunState::Succeeded,
                     ..DurableRun::default()
                 });
@@ -1281,28 +1364,43 @@ impl AgentSessionPort for HostClient {
         let run = self.with_client(|c| async move { c.control(owned_run_id, action).await })?;
         self.shared.sessions.track(&run);
         if run.state.is_active() {
-            self.ensure_push_subscription(run.session_id.clone(), run.id.clone(), run.sequence);
+            self.ensure_push_subscription(&run);
         }
         self.notify_listeners();
         Ok(run)
     }
 
     fn status(&self, session_id: Option<&str>) -> SessionStatus {
-        let bound = self.shared.bound_session_id.lock().unwrap().clone();
-        let effective_sid = session_id.or(bound.as_deref());
+        let binding = self.shared.binding_mode.lock().unwrap().clone();
+        let last = self.shared.bound_session_id.lock().unwrap().clone();
+        let effective_sid = binding.session_id().or(session_id).or(last.as_deref());
         let mut status = self.shared.sessions.status(effective_sid);
-        let selected = self.shared.selected.lock().unwrap().clone();
+        let mut selected = self.shared.selected.lock().unwrap().clone();
         let caps = self.shared.cached_capabilities.lock().unwrap().clone();
-        if status.runtime_id.is_none() {
-            status.runtime_id = selected.provider_id.clone();
+        if binding.is_locked() {
+            selected.provider_id = binding.runtime_id().map(str::to_owned);
         }
-        status.binding_mode = self.shared.binding_mode.lock().unwrap().clone();
+        status.runtime_id = selected.provider_id.clone();
+        if matches!(binding, SessionBindingMode::Restoring { .. }) {
+            let error = self.shared.restore_error.lock().unwrap().clone();
+            status.loading = error.is_none();
+            status.diagnostic =
+                error.map(
+                    |error| crate::agent::contract::session_port::SessionDiagnostic {
+                        summary: error.message,
+                        blocking: true,
+                        retryable: true,
+                        ..Default::default()
+                    },
+                );
+        }
         if status.controls.is_empty()
             && let Some(caps) = caps.as_ref()
         {
             let provider = match selected.provider_id.as_deref() {
                 Some(pid) => caps.providers.iter().find(|p| p.id == pid),
-                None => caps.providers.first(),
+                None if effective_sid.is_none() => caps.providers.first(),
+                None => None,
             };
             if let Some(provider) = provider {
                 status.controls = provider.session_controls(
@@ -1337,6 +1435,7 @@ impl AgentSessionPort for HostClient {
                 refs,
             )));
         }
+        status.binding_mode = binding;
         status
     }
 
@@ -1345,10 +1444,23 @@ impl AgentSessionPort for HostClient {
         session_id: Option<&str>,
         after_revision: u64,
     ) -> Result<DisplayRead, SessionPortError> {
-        let bound = self.shared.bound_session_id.lock().unwrap().clone();
+        let bound = self.bound_session_id();
+        if let Some(sid) = self.shared.binding_mode.lock().unwrap().session_id()
+            && session_id.is_some_and(|id| id != sid)
+        {
+            return Err(SessionPortError::conflict(
+                "This tab belongs to another chat.",
+            ));
+        }
         let Some(effective_sid) = session_id.or(bound.as_deref()).filter(|s| !s.is_empty()) else {
             return Ok(DisplayRead::Unchanged);
         };
+        if self.restoring() {
+            return Ok(self
+                .shared
+                .sessions
+                .read_cached_display(Some(effective_sid), after_revision));
+        }
         let has_listeners = !self.shared.listeners.lock().unwrap().is_empty();
         if has_listeners {
             // Push-driven callers (`UnifiedSessionController` on the UI thread)
@@ -1371,11 +1483,7 @@ impl AgentSessionPort for HostClient {
                     if let Ok(runs) = loader.shared.sessions.ensure_listed(&loader, &sid) {
                         for run in &runs {
                             if run.state.is_active() {
-                                loader.ensure_push_subscription(
-                                    run.session_id.clone(),
-                                    run.id.clone(),
-                                    run.sequence,
-                                );
+                                loader.ensure_push_subscription(run);
                             }
                         }
                     }
@@ -1391,11 +1499,7 @@ impl AgentSessionPort for HostClient {
             let runs = self.shared.sessions.ensure_listed(self, effective_sid)?;
             for run in &runs {
                 if run.state.is_active() {
-                    self.ensure_push_subscription(
-                        run.session_id.clone(),
-                        run.id.clone(),
-                        run.sequence,
-                    );
+                    self.ensure_push_subscription(run);
                 }
             }
             self.shared
@@ -1404,17 +1508,22 @@ impl AgentSessionPort for HostClient {
         }
     }
 
+    fn retry(&self) -> Result<(), SessionPortError> {
+        self.retry_restore()
+    }
+
     fn subscribe_wake(&self, wake: Arc<dyn Fn() + Send + Sync>) -> Option<Box<dyn FnOnce() + Send>> {
         let id = self.shared.next_listener.fetch_add(1, Ordering::SeqCst);
         self.shared.listeners.lock().unwrap().push((id, wake));
+        self.watch_bound_chat();
         let weak = Arc::downgrade(&self.shared);
         Some(Box::new(move || {
             if let Some(shared) = weak.upgrade() {
-                shared
-                    .listeners
-                    .lock()
-                    .unwrap()
-                    .retain(|(lid, _)| *lid != id);
+                let mut listeners = shared.listeners.lock().unwrap();
+                listeners.retain(|(lid, _)| *lid != id);
+                if listeners.is_empty() {
+                    shared.watch.lock().unwrap().take();
+                }
             }
         }))
     }
@@ -1426,7 +1535,9 @@ impl AgentSessionPort for HostClient {
     fn command(&self, command: SessionCommand) -> Result<SessionCommandOutcome, SessionPortError> {
         match command {
             SessionCommand::Discover { refresh } => {
-                let _ = self.discover(refresh)?;
+                if !self.restoring() {
+                    let _ = self.discover(refresh)?;
+                }
                 Ok(SessionCommandOutcome::Done)
             }
             SessionCommand::Prepare => {
@@ -1444,6 +1555,18 @@ impl AgentSessionPort for HostClient {
                 Ok(SessionCommandOutcome::Done)
             }
             SessionCommand::StartModelConnection { model } => {
+                if self
+                    .shared
+                    .binding_mode
+                    .lock()
+                    .unwrap()
+                    .session_id()
+                    .is_some()
+                {
+                    return Err(SessionPortError::conflict(
+                        "Start a new chat to change the connection.",
+                    ));
+                }
                 self.shared.selected.lock().unwrap().model = Some(model);
                 *self.shared.bound_session_id.lock().unwrap() = None;
                 self.notify_listeners();
@@ -1498,6 +1621,7 @@ impl AgentSessionPort for HostClient {
     }
 
     fn close_session(&self) {
+        self.shared.watch.lock().unwrap().take();
         let mut subs = self.shared.subscriptions.lock().unwrap();
         for (_, task) in subs.drain() {
             task.abort();
@@ -1508,7 +1632,11 @@ impl AgentSessionPort for HostClient {
 impl RunSource for HostClient {
     fn get_runs(&self, session_id: &str) -> Result<Vec<DurableRun>, SessionPortError> {
         let sid = session_id.to_owned();
-        self.with_client(|c| async move { c.get_runs(sid).await })
+        let (header, runs) = self.with_client(|c| async move { c.session_runs(sid).await })?;
+        self.shared
+            .sessions
+            .install_title(session_id, header.and_then(|s| s.title));
+        Ok(runs)
     }
 
     fn poll_events(&self, run_id: &str, after_seq: u64) -> Result<Vec<RunEvent>, SessionPortError> {

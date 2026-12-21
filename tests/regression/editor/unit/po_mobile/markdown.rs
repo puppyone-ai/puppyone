@@ -148,3 +148,29 @@ Contact [Support](mailto:help@puppyone.ai)[^1]\n\n\
             if spans.iter().any(|s| s.text.contains("First footnote line."))
     )));
 }
+
+#[test]
+fn preserves_math_identity_and_delimiters_without_reclassifying_code_or_prices() {
+    let blocks = parse_markdown(r"Use \(n\), $x$, \[\Delta x>0\], $$y$$, `$x$` and $5-$10.".into());
+    let MdBlockInfo::Paragraph { spans, .. } = &blocks[0] else {
+        panic!("expected paragraph");
+    };
+    let math: Vec<_> = spans
+        .iter()
+        .filter_map(|s| s.math_display.map(|display| (s.text.as_str(), display)))
+        .collect();
+    assert_eq!(
+        math,
+        [
+            (r"\(n\)", false),
+            ("$x$", false),
+            (r"\[\Delta x>0\]", true),
+            ("$$y$$", true),
+        ]
+    );
+    assert!(
+        spans
+            .iter()
+            .any(|s| s.kind == MdSpanKind::Code && s.text == "$x$")
+    );
+}

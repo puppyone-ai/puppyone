@@ -1,17 +1,6 @@
-//! `planPricing.ts`: Cloud pricing as decided on 2026-11-08 (puppy-issues
-//! `document/puppypay/product.md`, "云端套餐").
-//!
-//! Three plans: Free, Team ($20 per person a month) and Enterprise ($40 per
-//! person a month), each including cloud projects, storage and cloud agent
-//! hours. The headline is the price; hours and storage are the allowance
-//! printed under it, never a unit price.
-//!
-//! - Hours are agent time only.
-//! - No machine specs, no runtime units: hours are the only time unit a
-//!   person sees.
-//! - No price per GB: storage ships inside the plan and grows in packs.
-//! - Amounts charged come from the catalog. The local offers below are
-//!   indicative and only shown until the billing service answers.
+//! V4 Space plans. Historical provider IDs are not display names: in particular,
+//! the old `pro` alias is a $40 plan, never the new single-seat $20 product.
+//! Local offers are indicative only. Actual grants include any unexpired legacy rights.
 use super::billing::{AddOn, Catalog, Plan, Summary, Usage};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -25,24 +14,24 @@ const DEFAULT_UNIT_SECONDS: u64 = 60;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PlanId {
     Free,
+    Pro,
     Team,
-    Enterprise,
 }
-pub const PLAN_ORDER: [PlanId; 3] = [PlanId::Free, PlanId::Team, PlanId::Enterprise];
+pub const PLAN_ORDER: [PlanId; 3] = [PlanId::Free, PlanId::Pro, PlanId::Team];
 impl PlanId {
     pub fn key(self) -> &'static str {
         match self {
             Self::Free => "free",
+            Self::Pro => "pro",
             Self::Team => "team",
-            Self::Enterprise => "enterprise",
         }
     }
-    /// The plan's id in the 2026-11-09.2 catalog.
+    /// The plan's id in the V4 catalog.
     fn catalog_id(self) -> &'static str {
         match self {
             Self::Free => "free",
-            Self::Team => "team_v2",
-            Self::Enterprise => "enterprise_v2",
+            Self::Pro => "team_v2",
+            Self::Team => "enterprise_v2",
         }
     }
 }
@@ -60,11 +49,13 @@ pub struct PlanOffer {
     pub per_person: bool,
     /// Fewest people the plan can be bought for.
     pub minimum_seats: u64,
-    /// Cloud projects included; `None` means no cap.
+    /// Cloud computers in the user’s list (one per Cloud project); `None` means no cap.
     pub projects: Option<u64>,
+    /// Maximum single upload in bytes, independent of the pooled storage limit.
+    pub upload_bytes: u64,
     /// Storage included, in bytes.
     pub storage_bytes: Option<u64>,
-    /// Cloud agent hours a month.
+    /// Cloud computer hours a month.
     pub agent_hours: f64,
     /// History kept, in days.
     pub history_days: Option<u64>,
@@ -99,8 +90,8 @@ pub struct AddOnOffer {
 fn local_plan(id: PlanId) -> PlanOffer {
     let (price_cents, per_person, projects, gb, agent_hours, history_days, team) = match id {
         PlanId::Free => (0, false, 1, 1, 5., 30, false),
-        PlanId::Team => (2000, true, 20, 10, 40., 30, true),
-        PlanId::Enterprise => (4000, true, 20, 20, 40., 365, true),
+        PlanId::Pro => (2000, false, 5, 10, 40., 30, false),
+        PlanId::Team => (4000, true, 20, 20, 100., 365, true),
     };
     PlanOffer {
         id,
@@ -109,46 +100,19 @@ fn local_plan(id: PlanId) -> PlanOffer {
         per_person,
         minimum_seats: 1,
         projects: Some(projects),
+        upload_bytes: if id == PlanId::Free {
+            100_000_000
+        } else {
+            BYTES_PER_GB
+        },
         storage_bytes: Some(gb * BYTES_PER_GB),
         agent_hours,
         history_days: Some(history_days),
         team_features: team,
-        purchasable: id != PlanId::Free,
+        purchasable: false,
         catalog_plan: None,
     }
 }
-fn local_add_ons() -> Vec<AddOnOffer> {
-    let on = || {
-        ["team_v2", "enterprise_v2", "personal", "team"]
-            .map(str::to_owned)
-            .to_vec()
-    };
-    vec![
-        AddOnOffer {
-            id: "agent_hours_100".into(),
-            kind: AddOnKind::Hours,
-            price_cents: 500,
-            currency: LOCAL_CURRENCY.into(),
-            hours: 100.,
-            storage_bytes: 0,
-            max_quantity: 20,
-            available_on: on(),
-            catalog_add_on: None,
-        },
-        AddOnOffer {
-            id: "storage_10gb".into(),
-            kind: AddOnKind::Storage,
-            price_cents: 500,
-            currency: LOCAL_CURRENCY.into(),
-            hours: 0.,
-            storage_bytes: 10 * BYTES_PER_GB,
-            max_quantity: 50,
-            available_on: on(),
-            catalog_add_on: None,
-        },
-    ]
-}
-
 /// `PlanCatalogView`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CatalogView {
@@ -163,22 +127,26 @@ impl CatalogView {
     }
 }
 
-/// `resolvePlanCatalog`: the three plans and the add-ons, from the catalog
+/// `resolvePlanCatalog`: the three plans, from the catalog
 /// when it carries all three; an older price list is not this pricing, so
 /// the indicative offers stay instead of mixing two lists.
 pub fn resolve_catalog(catalog: Option<&Catalog>) -> CatalogView {
     let indicative = || CatalogView {
         plans: PLAN_ORDER.map(local_plan).to_vec(),
-        add_ons: local_add_ons(),
+        add_ons: vec![],
         authoritative: false,
     };
     let Some(catalog) = catalog else {
         return indicative();
     };
-    let unit_seconds = match catalog.runtime.unit_seconds {
-        0 => DEFAULT_UNIT_SECONDS,
-        seconds => seconds,
-    };
+    if catalog.schema_version != "1.2"
+        || catalog.runtime.unit_seconds != 60
+        || catalog.plans.len() != 3
+        || catalog.add_ons.as_ref().is_some_and(|a| !a.is_empty())
+    {
+        return indicative();
+    }
+    let unit_seconds = catalog.runtime.unit_seconds;
     let plans: Option<Vec<PlanOffer>> = PLAN_ORDER
         .iter()
         .map(|id| {
@@ -192,21 +160,32 @@ pub fn resolve_catalog(catalog: Option<&Catalog>) -> CatalogView {
     let Some(plans) = plans else {
         return indicative();
     };
+    if plans.iter().any(|p| {
+        let expected = local_plan(p.id);
+        let Some(raw) = &p.catalog_plan else {
+            return true;
+        };
+        p.currency != expected.currency
+            || p.price_cents != expected.price_cents
+            || p.agent_hours != expected.agent_hours
+            || p.storage_bytes != expected.storage_bytes
+            || p.projects != expected.projects
+            || p.upload_bytes != expected.upload_bytes
+            || raw.seats.minimum != 1
+            || raw.seats.maximum != (p.id != PlanId::Team).then_some(1)
+    }) {
+        return indicative();
+    }
     CatalogView {
         plans,
-        add_ons: catalog
-            .add_ons
-            .iter()
-            .flatten()
-            .map(|add_on| add_on_from_catalog(add_on, unit_seconds))
-            .collect(),
+        add_ons: vec![],
         authoritative: true,
     }
 }
 
 fn plan_from_catalog(id: PlanId, plan: &Plan, unit_seconds: u64) -> PlanOffer {
-    let per_person = plan.seats.minimum > 1 || plan.runtime.units_per_seat > 0;
-    let units = if per_person {
+    let per_person = id == PlanId::Team;
+    let units = if plan.runtime.units_per_seat > 0 {
         plan.runtime.units_per_seat
     } else {
         plan.runtime.fixed_units
@@ -218,32 +197,20 @@ fn plan_from_catalog(id: PlanId, plan: &Plan, unit_seconds: u64) -> PlanOffer {
         per_person,
         minimum_seats: plan.seats.minimum.max(1),
         projects: limit_of(plan, "projects.max"),
+        upload_bytes: plan
+            .fixed_limits
+            .get("upload.max_single_file_bytes")
+            .and_then(Value::as_u64)
+            .unwrap_or_default(),
         storage_bytes: limit_of(plan, "storage.max_bytes"),
         agent_hours: units_to_hours(units as f64, unit_seconds),
         history_days: limit_of(plan, "history.retention_days"),
-        team_features: TEAM_FEATURES
-            .iter()
-            .any(|f| plan.features.get(*f) == Some(&true)),
+        team_features: per_person
+            && TEAM_FEATURES
+                .iter()
+                .any(|f| plan.features.get(*f) == Some(&true)),
         purchasable: plan.purchasable,
         catalog_plan: Some(plan.clone()),
-    }
-}
-
-fn add_on_from_catalog(add_on: &AddOn, unit_seconds: u64) -> AddOnOffer {
-    AddOnOffer {
-        id: add_on.id.clone(),
-        kind: if add_on.runtime_units > 0 {
-            AddOnKind::Hours
-        } else {
-            AddOnKind::Storage
-        },
-        price_cents: add_on.price_cents,
-        currency: add_on.currency.clone(),
-        hours: units_to_hours(add_on.runtime_units as f64, unit_seconds),
-        storage_bytes: add_on.storage_bytes(),
-        max_quantity: add_on.max_quantity,
-        available_on: add_on.available_on_plans.clone(),
-        catalog_add_on: Some(add_on.clone()),
     }
 }
 
@@ -273,8 +240,8 @@ pub struct Scheduled {
 pub struct PlanHolding {
     /// Whether a paid plan is held right now.
     pub subscribed: bool,
-    /// The plan in effect: `free` when nothing paid is held; `team` or
-    /// `enterprise` for every name those plans had.
+    /// The plan in effect: `free` when nothing paid is held; `pro` or
+    /// `team` for every name those plans had.
     pub plan_id: String,
     pub seats: u64,
     /// Monthly total in cents for the plan, or `None` while unknown.
@@ -350,8 +317,8 @@ pub fn resolve_holding(summary: Option<&Summary>, catalog: Option<&Catalog>) -> 
 /// `canonicalPlanId`.
 fn canonical_plan_id(plan_id: &str) -> String {
     match plan_id {
-        "personal" | "plus" | "team_v2" => "team",
-        "business" | "pro" | "team" | "enterprise_v2" => "enterprise",
+        "personal" | "plus" | "team_v2" => "pro",
+        "business" | "pro" | "team" | "enterprise_v2" | "enterprise" => "team",
         other => other,
     }
     .to_owned()
@@ -382,17 +349,22 @@ pub fn resolve_computer_hours(usage: Option<&Usage>) -> Option<ComputerHours> {
         .allowance
         .as_ref()
         .map_or(DEFAULT_UNIT_SECONDS, |a| a.unit_seconds);
-    let mut hours = ComputerHours::default();
+    // Sum metered units before rounding for display, even across short runs.
+    let (mut personal, mut project) = (0_u64, 0_u64);
+    let mut exhausted = false;
     for computer in &usage.computers {
-        let spent = units_to_hours(computer.units as f64, seconds);
         if computer.kind == "computer.personal" {
-            hours.personal += spent;
+            personal = personal.saturating_add(computer.units);
         } else {
-            hours.project += spent;
+            project = project.saturating_add(computer.units);
         }
-        hours.exhausted |= computer.running && computer.state.as_deref() == Some("exhausted");
+        exhausted |= computer.running && computer.state.as_deref() == Some("exhausted");
     }
-    Some(hours)
+    Some(ComputerHours {
+        personal: units_to_hours(personal as f64, seconds),
+        project: units_to_hours(project as f64, seconds),
+        exhausted,
+    })
 }
 
 pub fn resolve_agent_hours(usage: Option<&Usage>) -> AgentHours {
@@ -415,9 +387,13 @@ pub fn resolve_agent_hours(usage: Option<&Usage>) -> AgentHours {
             hours(runtime.reserved_units as f64),
         ),
     };
-    let remaining = match (allowance, total, used) {
-        (Some(_), Some(total), Some(used)) => Some((total - used - reserved.unwrap_or(0.)).max(0.)),
-        _ => hours(runtime.available_units as f64),
+    let remaining = match allowance {
+        Some(a) => hours(
+            a.granted_units
+                .saturating_sub(a.consumed_units)
+                .saturating_sub(a.reserved_units) as f64,
+        ),
+        None => hours(runtime.available_units as f64),
     };
     AgentHours {
         used,
@@ -447,7 +423,11 @@ pub fn resolve_allowance(
     let held = |add_on: &AddOnOffer| holding.add_ons.get(&add_on.id).copied().unwrap_or(0);
     let extra_hours: f64 = add_ons.iter().map(|a| a.hours * held(a) as f64).sum();
     let extra_bytes: u64 = add_ons.iter().map(|a| a.storage_bytes * held(a)).sum();
-    let seats = if offer.per_person { holding.seats } else { 1 };
+    let seats = if offer.id == PlanId::Free {
+        1
+    } else {
+        holding.seats
+    };
     let plan_hours = offer.agent_hours * seats as f64 + extra_hours;
     let plan_bytes = offer.storage_bytes.map(|b| b * seats + extra_bytes);
     let allowance = usage.and_then(|u| u.runtime.allowance.as_ref());

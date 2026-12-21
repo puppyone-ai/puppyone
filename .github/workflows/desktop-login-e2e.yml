@@ -12,6 +12,7 @@ on:
     paths:
       - 'core/**'
       - 'desktop/**'
+      - 'web/**'
       - 'tests/regression/cloud/**'
       - 'tests/smoke/cloud/**'
       - 'Cargo.*'
@@ -22,6 +23,7 @@ on:
     paths:
       - 'core/**'
       - 'desktop/**'
+      - 'web/**'
       - 'tests/regression/cloud/**'
       - 'tests/smoke/cloud/**'
       - 'Cargo.*'

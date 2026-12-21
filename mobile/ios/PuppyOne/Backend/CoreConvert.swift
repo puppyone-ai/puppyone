@@ -48,7 +48,7 @@ struct TurnCache {
         infoById = nextInfo
         turnById = nextTurn
 
-        if let pending = pendingPrompt, !result.contains(where: { $0.u == pending && $0.live != nil }) {
+        if let pending = pendingPrompt, !result.contains(where: { $0.u == pending && ($0.live != nil || $0.queued) }) {
             if lastPendingPrompt != pending || pendingTurnId == nil {
                 pendingTurnId = "pending-\(UUID().uuidString)"
                 pendingStartedAt = now()
@@ -63,8 +63,9 @@ struct TurnCache {
             lastPendingPrompt = nil
         }
 
-        if let a = approval, !result.isEmpty {
-            result[result.count - 1].ask = Ask(
+        // Later queued prompts and the local draft cannot own this approval.
+        if let a = approval, let active = rawTurns.lastIndex(where: { $0.running && $0.status != "queued" }) {
+            result[active].ask = Ask(
                 cmd: a.command ?? a.title,
                 d: a.reason ?? a.cwd.map { "In \($0)" } ?? a.title
             )
@@ -94,6 +95,7 @@ extension Computer {
         case .asleep: status = .asleep
         case .waking: status = .waking
         }
+        organizationId = v.spaceId
         space = v.spaceName
         updated = v.updatedMs.map { Date(timeIntervalSince1970: Double($0) / 1000) }
     }
@@ -106,7 +108,7 @@ extension Chat {
             id: v.id,
             c: v.computerId,
             f: nil,
-            a: AgentKind(agentId: v.agentId).rawValue,
+            a: AgentKind(cloudId: v.agentId).rawValue,
             model: nil,
             t: v.title,
             tm: updated.map(Chat.compactTime) ?? "",
@@ -138,17 +140,6 @@ extension Chat {
     }
 }
 
-extension AgentKind {
-    /// The Agent a session runs (`cloud_pi` sessions run the built-in PuppyOne Agent).
-    init(agentId: String) {
-        let id = agentId.lowercased()
-        if id.contains("claude") { self = .claude }
-        else if id.contains("codex") { self = .codex }
-        else if id.contains("copilot") { self = .copilot }
-        else { self = .puppy }
-    }
-}
-
 extension Turn {
     init(core t: TurnInfo) {
         self.init(
@@ -160,7 +151,8 @@ extension Turn {
             startedAt: t.running ? t.startedAtMs.map { Date(timeIntervalSince1970: $0 / 1000) } ?? .now : nil
         )
         id = t.id
-        live = t.running ? "working" : nil
+        queued = t.status == "queued"
+        live = t.running && !queued ? "working" : nil
         answerText = t.answer
         status = t.status
         worked = t.running ? nil : t.durationMs.map { ($0 / 100).rounded() / 10 }
@@ -196,7 +188,7 @@ extension MobileError {
         switch self {
         case .Configuration: String(localized: "This build has no account service.")
         case .SecureStorage: String(localized: "No secure storage for the sign-in on this device.")
-        case .Failed(let reason): reason
+        case .Failed(let reason), .DirectoryDenied(let reason): reason
         }
     }
 }

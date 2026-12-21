@@ -93,9 +93,12 @@ pub struct RemoteAgentSessionClient {
     pending: PendingReplies,
     pending_subscriptions: PendingSubscriptions,
     subscriptions: ActiveSubscriptions,
+    push_confirmed: Arc<AtomicBool>,
     negotiated: Arc<Mutex<Option<MachineCapabilities>>>,
     negotiated_protocol: NegotiatedProtocol,
     catalog_changes: watch::Receiver<()>,
+    project_changes: watch::Receiver<()>,
+    workspace_session: Option<String>,
     next_id: Arc<AtomicU64>,
     closed: Arc<AtomicBool>,
 }
@@ -107,12 +110,16 @@ impl RemoteAgentSessionClient {
     {
         let (read, write) = tokio::io::split(stream);
         let (catalog_tx, catalog_changes) = watch::channel(());
+        let (project_tx, project_changes) = watch::channel(());
         let client = Self {
+            project_changes,
+            workspace_session: None,
             catalog_changes,
             send: spawn_writer(write),
             pending: Arc::default(),
             pending_subscriptions: Arc::default(),
             subscriptions: Arc::default(),
+            push_confirmed: Arc::default(),
             negotiated: Arc::default(),
             negotiated_protocol: Arc::default(),
             next_id: Arc::new(AtomicU64::new(1)),
@@ -130,6 +137,9 @@ impl RemoteAgentSessionClient {
                 };
                 if let Some(push) = frame.push {
                     match push {
+                        WirePush::ProjectDirectoryChanged => {
+                            project_tx.send_replace(());
+                        }
                         WirePush::AgentCatalogChanged => {
                             catalog_tx.send_replace(());
                         }
@@ -196,6 +206,17 @@ impl RemoteAgentSessionClient {
             subscriptions.lock().unwrap().clear();
         });
         client
+    }
+
+    pub fn for_session(mut self, session: Option<String>) -> Self {
+        self.workspace_session = session;
+        self
+    }
+
+    pub fn project_changes(&self) -> watch::Receiver<()> {
+        let mut changes = self.project_changes.clone();
+        changes.mark_unchanged();
+        changes
     }
 
     pub fn is_open(&self) -> bool {
@@ -279,8 +300,12 @@ impl RemoteAgentSessionClient {
             &request,
             AgentSessionRequest::Submit { .. } | AgentSessionRequest::Control { .. }
         );
-        let wire = serde_json::to_string(&WireRequest { id, request })
-            .map_err(|err| SessionPortError::invalid_input(err.to_string()))?;
+        let wire = serde_json::to_string(&WireRequest {
+            id,
+            workspace_session: self.workspace_session.clone(),
+            request,
+        })
+        .map_err(|err| SessionPortError::invalid_input(err.to_string()))?;
         if wire.len() > MAX_AGENT_SESSION_LINE_BYTES {
             return Err(SessionPortError::payload_too_large(
                 "Channel 1 request exceeds wire frame limit.",
@@ -377,6 +402,54 @@ impl RemoteAgentSessionClient {
         }
     }
 
+    pub async fn project_directory(
+        &self,
+        mut edits: Vec<crate::agent::contract::chat_directory::ProjectEdit>,
+    ) -> Result<crate::agent::contract::chat_directory::ProjectDirectory, SessionPortError> {
+        use crate::agent::contract::chat_directory::ProjectDirectory;
+        let mut all = ProjectDirectory::default();
+        loop {
+            let offset = all.sessions.len();
+            let reply = self
+                .request(AgentSessionRequest::ProjectDirectory {
+                    edits: std::mem::take(&mut edits),
+                    offset,
+                    revision: all.revision.clone(),
+                })
+                .await?;
+            let AgentSessionResponse::Projects { directory, next } = reply else {
+                return Err(SessionPortError::unavailable(
+                    "Unexpected project directory response.",
+                ));
+            };
+            if directory.sessions.len() > 100 || (offset != 0 && directory.sessions.is_empty()) {
+                return Err(SessionPortError::conflict("Invalid project page."));
+            }
+            if directory.revision.is_empty() || (offset != 0 && all.revision != directory.revision)
+            {
+                return Err(SessionPortError::conflict("Project directory changed."));
+            }
+            if offset == 0 {
+                all.projects = directory.projects;
+                all.revision = directory.revision;
+            } else if !directory.projects.is_empty() {
+                return Err(SessionPortError::conflict("Unexpected project headers."));
+            }
+            all.sessions.extend(directory.sessions);
+            if next == 0 {
+                if !all.has_valid_membership() {
+                    return Err(SessionPortError::conflict("Invalid project membership."));
+                }
+                return Ok(all);
+            }
+            if next <= offset || next != all.sessions.len() {
+                return Err(SessionPortError::conflict(
+                    "Invalid project directory cursor.",
+                ));
+            }
+        }
+    }
+
     pub async fn list_sessions(
         &self,
         limit: usize,
@@ -402,11 +475,29 @@ impl RemoteAgentSessionClient {
     }
 
     pub async fn get_runs(&self, session_id: String) -> Result<Vec<DurableRun>, SessionPortError> {
+        self.session_runs(session_id).await.map(|(_, runs)| runs)
+    }
+
+    pub async fn session_runs(
+        &self,
+        session_id: String,
+    ) -> Result<(Option<SessionSummary>, Vec<DurableRun>), SessionPortError> {
         match self
-            .request(AgentSessionRequest::GetRuns { session_id })
+            .request(AgentSessionRequest::GetRuns {
+                session_id: session_id.clone(),
+            })
             .await?
         {
-            AgentSessionResponse::Runs { runs } => Ok(runs),
+            AgentSessionResponse::Runs { session, runs } => {
+                if session.as_ref().is_some_and(|s| s.id != session_id)
+                    || runs.iter().any(|r| r.session_id != session_id)
+                {
+                    return Err(SessionPortError::conflict(
+                        "Unexpected chat in history reply.",
+                    ));
+                }
+                Ok((session, runs))
+            }
             _ => Err(SessionPortError::unavailable("Unexpected runs reply.")),
         }
     }
@@ -479,6 +570,26 @@ impl RemoteAgentSessionClient {
             _ => Err(SessionPortError::unavailable(
                 "Unexpected fork_session reply.",
             )),
+        }
+    }
+
+    pub async fn rename_session(
+        &self,
+        session_id: String,
+        title: String,
+    ) -> Result<String, SessionPortError> {
+        match self
+            .request_negotiated(AgentSessionRequest::RenameSession {
+                session_id: session_id.clone(),
+                title,
+            })
+            .await?
+        {
+            AgentSessionResponse::Session { session } if session.id == session_id => session
+                .title
+                .filter(|t| !t.trim().is_empty())
+                .ok_or_else(|| SessionPortError::conflict("Missing chat title.")),
+            _ => Err(SessionPortError::conflict("Unexpected chat rename reply.")),
         }
     }
 
@@ -683,8 +794,34 @@ impl RemoteAgentSessionClient {
         session_id: Option<String>,
         after_seq: u64,
     ) -> Result<EventSubscription, SessionPortError> {
-        self.ensure_op_supported("subscribe_events", AGENT_SESSION_PROTOCOL_VERSION)
-            .await?;
+        self.subscribe(run_id, session_id, after_seq, false).await
+    }
+
+    /// Register before reading the history snapshot. Older v2 Hosts ignore
+    /// the extra field; don't ask them to replay every retained token.
+    pub async fn watch_session(
+        &self,
+        session_id: String,
+    ) -> Result<EventSubscription, SessionPortError> {
+        self.subscribe(None, Some(session_id), u64::MAX, true).await
+    }
+
+    async fn subscribe(
+        &self,
+        run_id: Option<String>,
+        session_id: Option<String>,
+        after_seq: u64,
+        admissions_only: bool,
+    ) -> Result<EventSubscription, SessionPortError> {
+        // A read-only watch must not discover every installed CLI on an
+        // unnegotiated SSH connection. The subscription itself is a safe
+        // capability probe; older endpoints can explicitly reject it.
+        if self.negotiated_protocol_version().is_some()
+            || (!admissions_only && !self.push_confirmed.load(Ordering::Relaxed))
+        {
+            self.ensure_op_supported("subscribe_events", AGENT_SESSION_PROTOCOL_VERSION)
+                .await?;
+        }
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (event_tx, event_rx) = mpsc::unbounded_channel();
         self.pending_subscriptions
@@ -698,15 +835,19 @@ impl RemoteAgentSessionClient {
                     run_id,
                     session_id,
                     after_seq,
+                    admissions_only,
                 },
             )
             .await;
         match reply {
-            Ok(AgentSessionResponse::Subscribed { subscription_id }) => Ok(EventSubscription {
-                subscription_id,
-                events: event_rx,
-                is_push: true,
-            }),
+            Ok(AgentSessionResponse::Subscribed { subscription_id }) => {
+                self.push_confirmed.store(true, Ordering::Relaxed);
+                Ok(EventSubscription {
+                    subscription_id,
+                    events: event_rx,
+                    is_push: true,
+                })
+            }
             Ok(_) => {
                 self.pending_subscriptions.lock().unwrap().remove(&id);
                 Err(SessionPortError::unavailable(
@@ -726,14 +867,22 @@ impl RemoteAgentSessionClient {
         &self,
         subscription_id: String,
     ) -> Result<bool, SessionPortError> {
-        self.subscriptions.lock().unwrap().remove(&subscription_id);
+        let registered = self
+            .subscriptions
+            .lock()
+            .unwrap()
+            .remove(&subscription_id)
+            .is_some();
         if subscription_id.starts_with("poll-fallback-") {
             return Ok(true);
         }
-        match self
-            .request_negotiated(AgentSessionRequest::UnsubscribeEvents { subscription_id })
-            .await?
-        {
+        let request = AgentSessionRequest::UnsubscribeEvents { subscription_id };
+        let reply = if registered || self.push_confirmed.load(Ordering::Relaxed) {
+            self.request(request).await?
+        } else {
+            self.request_negotiated(request).await?
+        };
+        match reply {
             AgentSessionResponse::Unsubscribed { removed, .. } => Ok(removed),
             _ => Err(SessionPortError::unavailable(
                 "Unexpected unsubscribe_events reply.",

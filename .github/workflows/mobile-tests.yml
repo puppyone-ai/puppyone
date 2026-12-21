@@ -1,12 +1,18 @@
 name: Mobile acceptance
 
-# PRs join the required Build check. Push results stay independent of desktop promotion.
+# PRs and release candidates use the caller's complete diff. Ordinary
+# ordinary integration pushes and manual runs remain independent.
 on:
   workflow_call:
+    inputs:
+      snapshot:
+        type: string
+        default: ''
+      selected_plan:
+        type: string
+        default: ''
   push:
-    branches: [qubits, main]
-  schedule:
-    - cron: '0 18 * * *'
+    branches: [qubits]
   workflow_dispatch:
 
 permissions:
@@ -14,14 +20,17 @@ permissions:
 
 jobs:
   plan:
+    if: inputs.selected_plan != '' || github.event_name != 'push' || !contains(github.event.head_commit.message, '[full-ci]')
     runs-on: ubuntu-24.04
     outputs:
-      plan: ${{ steps.plan.outputs.plan }}
+      plan: ${{ inputs.selected_plan || steps.plan.outputs.plan }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
+          ref: ${{ inputs.snapshot || github.sha }}
       - name: Select the verification plan
+        if: inputs.selected_plan == ''
         id: plan
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -33,11 +42,15 @@ jobs:
     needs: plan
     if: fromJSON(needs.plan.outputs.plan).ios
     uses: ./.github/workflows/mobile-ios.yml
+    with:
+      snapshot: ${{ inputs.snapshot || github.sha }}
 
   android:
     needs: plan
     if: fromJSON(needs.plan.outputs.plan).android
     uses: ./.github/workflows/mobile-android.yml
+    with:
+      snapshot: ${{ inputs.snapshot || github.sha }}
 
   phone-targets:
     needs: plan
@@ -59,6 +72,8 @@ jobs:
       CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.snapshot || github.sha }}
       - name: Cache Cargo registry and the phone target
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
@@ -109,7 +124,7 @@ jobs:
 
   verify:
     needs: [plan, ios, android, phone-targets]
-    if: always()
+    if: always() && needs.plan.result != 'skipped'
     runs-on: ubuntu-24.04
     steps:
       - name: Require selected mobile tests

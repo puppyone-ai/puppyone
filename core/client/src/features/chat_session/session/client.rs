@@ -100,7 +100,13 @@ fn merge(
     display: &AgentProjection,
     pushes: bool,
 ) -> UnifiedSessionState {
+    use crate::features::chat_session::domain::session_activity::SessionActivity;
     let mut merged = base;
+    let activity = SessionActivity::resolve(&status, display);
+    merged.is_running = activity.running;
+    merged.active_run_id = activity.run_id.map(str::to_owned);
+    merged.is_waiting_approval = activity.approval;
+    merged.is_waiting_question = activity.question;
     let machine_knows_team = pushes || status.session_id.is_some();
     if status.session_id.is_some() {
         merged.session_id = status.session_id;
@@ -119,8 +125,10 @@ fn merge(
     }
     merged.owner_user_id = merged.team.owner_user_id.clone();
     merged.owner_name = merged.team.owner_name.clone();
-    merged.title_hint = status.title_hint;
-    if status.runtime_id.is_some() {
+    merged.record_title = status.record_title;
+    if status.binding_mode.is_locked() {
+        merged.selected_provider_id = status.binding_mode.runtime_id().map(str::to_owned);
+    } else if status.runtime_id.is_some() {
         merged.selected_provider_id = status.runtime_id;
     }
     merged.runtime_label_override = status.runtime_label;
@@ -130,7 +138,6 @@ fn merge(
         status.runs_empty && display.turns.is_empty() && display.messages.is_empty();
     merged.loading |= status.loading;
     merged.submitting |= status.submitting;
-    merged.is_running = status.running || display.running_turn().is_some();
     merged.stopping |= status.stopping;
     merged.resolving |= status.resolving;
     merged.taking_over |= status.taking_over;
@@ -150,8 +157,6 @@ fn merge(
     merged.exceptional_message = status.exceptional_message;
     merged.controls = status.controls;
     merged.commands = status.commands;
-    merged.is_waiting_approval = status.waiting_approval || !display.approvals.is_empty();
-    merged.is_waiting_question = status.waiting_question || !display.questions.is_empty();
     merged.agent = status.agent.map(|mut agent| {
         agent.draft = merged.draft.clone();
         agent.draft_mentions = merged.draft_mentions.clone();
@@ -192,8 +197,12 @@ impl UnifiedSessionController {
         wake: Wake,
     ) -> Self {
         let capabilities = port.capabilities();
-        let selected_provider_id = capabilities.providers.first().map(|p| p.id.clone());
         let opens_saved = session_id.is_some();
+        let selected_provider_id = capabilities
+            .providers
+            .first()
+            .filter(|_| !opens_saved)
+            .map(|p| p.id.clone());
         let state = UnifiedSessionState {
             capabilities,
             session_id,
@@ -232,6 +241,9 @@ impl UnifiedSessionController {
     /// picked on a blank Cloud draft): its capabilities, status and display
     /// are read from the new port from now on.
     pub fn switch_port(&self, next_port: Arc<dyn AgentSessionPort>) {
+        if self.snapshot().session_id.is_some() {
+            return;
+        }
         let next_caps = next_port.capabilities();
         let next_provider = next_caps.providers.first().map(|p| p.id.clone());
         *self.core.port.lock().unwrap() = next_port.clone();
@@ -273,17 +285,25 @@ impl UnifiedSessionController {
     /// What the chat shows now: the client's own state with the machine's
     /// status and display laid over it.
     pub fn snapshot(&self) -> UnifiedSessionState {
+        self.snapshot_with_display().0
+    }
+
+    /// The exact display used to derive this snapshot. Never pair a tab's
+    /// status with a second, possibly newer, read for its transcript.
+    pub fn snapshot_with_display(&self) -> (UnifiedSessionState, AgentProjection) {
         let port = self.core.current_port();
-        let display = self.core.current_display(&port);
-        let session_id = self.core.state.lock().unwrap().session_id.clone();
-        let status = port.status(session_id.as_deref());
+        let (display, status) = self.core.session_frame(&port);
         self.core.adopt_draft_override(&status);
         let mut base = self.core.state.lock().unwrap().clone();
         base.capabilities = port.capabilities();
         // A lazy port can report providers after new() or switch_port().
         // Give the draft the same initial selection as an already warm port.
         // The bound runtime from status still takes precedence in merge().
-        if base.selected_provider_id.is_none() {
+        if base.selected_provider_id.is_none()
+            && base.session_id.is_none()
+            && status.session_id.is_none()
+            && !status.binding_mode.is_locked()
+        {
             base.selected_provider_id = base.capabilities.providers.first().map(|p| p.id.clone());
         }
         let pushes = self.core.pushes.load(Ordering::SeqCst);
@@ -320,7 +340,7 @@ impl UnifiedSessionController {
                     .collect();
             }
         }
-        state
+        (state, display)
     }
 
     /// The conversation: the session's display as last read.

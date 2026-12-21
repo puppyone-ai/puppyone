@@ -121,14 +121,18 @@ fn the_trigger_names_the_cli_until_its_host_offers_its_models() {
 }
 
 #[test]
-fn a_chat_saved_before_cloud_computers_ran_a_host_reopens_new() {
+fn a_saved_cloud_chat_never_loses_its_id_or_falls_back_to_its_icon() {
     assert_eq!(
         retained_computer_chat(Some("codex"), "codex", Some("session-7")),
         Some(("codex".to_owned(), Some("session-7".to_owned())))
     );
     assert_eq!(
         retained_computer_chat(Some("codex"), "codex", Some("byo-session-1")),
-        Some(("codex".to_owned(), None))
+        Some(("codex".to_owned(), Some("byo-session-1".to_owned())))
+    );
+    assert_eq!(
+        retained_computer_chat(Some("removed"), "codex", Some("saved")),
+        None
     );
     assert_eq!(
         retained_computer_chat(None, "copilot", None),

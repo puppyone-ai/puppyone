@@ -9,7 +9,10 @@
 //! answer elsewhere, so keep watching at a slower cadence.
 use super::client::ControllerCore;
 use crate::agent::contract::dto::AgentProjection;
-use crate::agent::contract::session_port::{AgentSessionPort, DisplayRead};
+use crate::agent::contract::session_port::{
+    AgentSessionPort, DisplayRead, FollowedDisplay, SessionStatus,
+};
+use crate::features::chat_session::domain::session_activity::SessionActivity;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -23,6 +26,32 @@ impl ControllerCore {
     /// The display as the client knows it now; a port that wakes the client
     /// is read first when it changed since.
     pub(super) fn current_display(&self, port: &Arc<dyn AgentSessionPort>) -> AgentProjection {
+        self.current_frame(port).display
+    }
+
+    /// A push can land between reading the display and its status. Catch up
+    /// once from the in-memory feed; never long-poll or spin on a UI thread.
+    pub(super) fn session_frame(
+        &self,
+        port: &Arc<dyn AgentSessionPort>,
+    ) -> (AgentProjection, SessionStatus) {
+        let mut frame = self.current_frame(port);
+        let id = self.state.lock().unwrap().session_id.clone();
+        let mut status = port.status(id.as_deref());
+        if self.pushes.load(Ordering::SeqCst)
+            && status
+                .observed_run
+                .as_ref()
+                .is_some_and(|head| head.display_revision > frame.revision)
+        {
+            self.display_stale.store(true, Ordering::SeqCst);
+            frame = self.current_frame(port);
+            status = port.status(id.as_deref());
+        }
+        (frame.display, status)
+    }
+
+    fn current_frame(&self, port: &Arc<dyn AgentSessionPort>) -> FollowedDisplay {
         if self.pushes.load(Ordering::SeqCst) && self.display_stale.swap(false, Ordering::SeqCst) {
             let session_id = self.state.lock().unwrap().session_id.clone();
             let mut followed = self.display.lock().unwrap();
@@ -39,7 +68,7 @@ impl ControllerCore {
                 }
             }
         }
-        self.display.lock().unwrap().display.clone()
+        self.display.lock().unwrap().clone()
     }
 
     /// The session moved now (it was sent a turn or its display changed).
@@ -139,15 +168,20 @@ impl ControllerCore {
         }
         let status = port.status(session_id);
         let display = self.display.lock().unwrap();
-        let running = status.running || display.display.running_turn().is_some();
-        let waiting = status.waiting_approval
-            || status.waiting_question
-            || !display.display.approvals.is_empty()
-            || !display.display.questions.is_empty();
-        running.then_some(if waiting {
-            WAITING_READ_BACKOFF
-        } else {
-            EMPTY_READ_BACKOFF
-        })
+        if status
+            .observed_run
+            .as_ref()
+            .is_some_and(|head| head.display_revision > display.revision)
+        {
+            return Some(EMPTY_READ_BACKOFF);
+        }
+        let activity = SessionActivity::resolve(&status, &display.display);
+        activity
+            .running
+            .then_some(if activity.approval || activity.question {
+                WAITING_READ_BACKOFF
+            } else {
+                EMPTY_READ_BACKOFF
+            })
     }
 }

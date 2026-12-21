@@ -9,7 +9,7 @@ pub fn view(ui: &mut PaneHeaderUi) -> impl IntoElement {
         .items_center()
         .pl(px(ui.gap))
         .children(ui.title_view.take())
-        .children(ui.location.take());
+        .children(ui.location.take().filter(|_| ui.terminal));
     div()
         .flex()
         .flex_1()

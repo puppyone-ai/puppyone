@@ -12,7 +12,7 @@ use crate::theme::visuals;
 use crate::{
     features::create_new::Entry,
     localization::t as tr,
-    theme::{self, Theme, metric},
+    theme::{self, Theme},
     ui::{
         appearance::ActiveAppearance as _,
         components::{FileIcon, Icon, Spinner},
@@ -25,8 +25,6 @@ use gpui_kit::{
 };
 use std::path::PathBuf;
 
-/// Narrow centered menu column width matching our finalized ADE Files empty layout.
-const LIST_WIDTH: f32 = 268.;
 fn kind_selector(entry: Entry) -> &'static str {
     match entry {
         Entry::Markdown => "md",
@@ -62,10 +60,10 @@ fn empty_menu_row(id: impl Into<ElementId>, selector: String, t: Theme) -> State
         .debug_selector(move || selector.clone())
         .w_full()
         .h(px(theme::control()))
-        .px(px(metric::MENU_ITEM_PADDING_INLINE))
-        .gap(px(metric::MENU_ITEM_GAP))
+        .px(px(visuals::spacing().normal))
+        .gap(px(visuals::spacing().normal))
         .items_center()
-        .rounded(px(metric::CONTROL_RADIUS))
+        .rounded(px(visuals::corners().button))
         .text_size(px(theme::ty().ui.control))
         .line_height(px(theme::ty().left.line_height))
         .text_color(t.text)
@@ -75,7 +73,7 @@ fn empty_menu_row(id: impl Into<ElementId>, selector: String, t: Theme) -> State
 
 fn icon_slot(icon: impl IntoElement) -> Div {
     div()
-        .size(px(metric::MENU_ICON_SLOT))
+        .size(px(visuals::drawer().controls.label))
         .flex_none()
         .flex()
         .items_center()
@@ -133,6 +131,7 @@ impl FilesBrowser {
     /// Unified empty-folder onboarding menu shared across Icons, List, and
     /// Outline views.
     pub(super) fn render_empty_state(&self, parent: PathBuf, cx: &mut Context<Self>) -> AnyElement {
+        let drawer_metrics = visuals::drawer();
         let t = cx.palette();
         let m = theme::ty();
         let ty = m.ui;
@@ -162,12 +161,12 @@ impl FilesBrowser {
                     .p(px(visuals::spacing().outer))
                     .child(
                         v_flex()
-                            .w(px(LIST_WIDTH))
+                            .w(px(drawer_metrics.widths.empty_menu))
                             .max_w_full()
                             .mt(px(-visuals::spacing().footer))
                             .child(
                                 div()
-                                    .px(px(metric::MENU_ITEM_PADDING_INLINE))
+                                    .px(px(visuals::spacing().normal))
                                     .text_size(px(ty.control))
                                     .line_height(px(m.left.line_height))
                                     .text_color(t.subtle)
@@ -258,7 +257,10 @@ impl FilesBrowser {
                 t,
             )
             .child(icon_slot(
-                Icon::new("upload").small().stroke(1.6).color(t.muted),
+                Icon::new("upload")
+                    .small()
+                    .stroke(drawer_metrics.lines.upload)
+                    .color(t.muted),
             ))
             .child(div().flex_1().min_w_0().truncate().child(label))
             .on_click(cx.listener(move |s, _, _, cx| {
@@ -271,13 +273,13 @@ impl FilesBrowser {
         let list = v_flex()
             .id("ade-files-empty-list")
             .debug_selector(|| "ade-files-empty-list".into())
-            .w(px(LIST_WIDTH))
+            .w(px(drawer_metrics.widths.empty_menu))
             .max_w_full()
             .mt(px(-visuals::spacing().footer))
             .child(
                 div()
                     .debug_selector(|| "ade-files-empty-heading".into())
-                    .px(px(metric::MENU_ITEM_PADDING_INLINE))
+                    .px(px(visuals::spacing().normal))
                     .pb(px(visuals::spacing().content))
                     .text_size(px(ty.control))
                     .line_height(px(m.left.line_height))
@@ -289,9 +291,9 @@ impl FilesBrowser {
             .when(has_create_rows && takes_files, |d| {
                 d.child(
                     div()
-                        .mx(px(metric::MENU_ITEM_PADDING_INLINE))
+                        .mx(px(visuals::spacing().normal))
                         .my(px(visuals::spacing().inline))
-                        .h(px(1.))
+                        .h(px(visuals::spacing().stroke))
                         .bg(t.divider),
                 )
             })
@@ -302,7 +304,7 @@ impl FilesBrowser {
                         .id("ade-files-empty-drop-hint")
                         .debug_selector(|| "ade-files-empty-drop-hint".into())
                         .mt(px(visuals::spacing().section))
-                        .px(px(metric::MENU_ITEM_PADDING_INLINE))
+                        .px(px(visuals::spacing().normal))
                         .text_size(px(ty.meta))
                         .line_height(px(m.right.caption_line_height))
                         .text_color(t.subtle)

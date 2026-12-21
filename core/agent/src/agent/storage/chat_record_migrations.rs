@@ -17,7 +17,7 @@ use std::time::Duration;
 pub const BUSY_TIMEOUT_MS: u64 = 5_000;
 
 /// Latest schema version supported by this build.
-pub const LATEST_SCHEMA_VERSION: u32 = 1;
+pub const LATEST_SCHEMA_VERSION: u32 = 3;
 
 /// One immutable forward migration step.
 #[derive(Clone, Copy)]
@@ -29,11 +29,23 @@ pub struct Migration {
 
 /// Ordered published migrations. Never modify an existing entry; append a new
 /// version instead.
-pub const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    name: "initial_sessions_and_events",
-    up: migrate_v1,
-}];
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "initial_sessions_and_events",
+        up: migrate_v1,
+    },
+    Migration {
+        version: 2,
+        name: "host_chat_directory",
+        up: super::chat_directory::migrate,
+    },
+    Migration {
+        version: 3,
+        name: "host_chat_projects",
+        up: super::chat_projects::migrate,
+    },
+];
 
 fn migrate_v1(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     tx.execute_batch(
@@ -202,6 +214,12 @@ pub fn open_and_migrate_with(
 
     for migration in pending {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        // Another Host process may have upgraded the same profile while
+        // we were waiting for its write lock.
+        if tx.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))? >= migration.version
+        {
+            continue;
+        }
         (migration.up)(&tx).map_err(|error| MigrationError {
             message: format!(
                 "chat records migration v{} ({}) failed: {error}",

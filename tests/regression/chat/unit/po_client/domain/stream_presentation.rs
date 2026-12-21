@@ -269,3 +269,91 @@ fn block_reveal_track_tracks_new_bytes_eases_and_expires() {
     assert!(!track.has_active(400));
     assert!(track.active_alpha_segments(17, 400).is_empty());
 }
+
+#[test]
+fn paragraph_unfold_glides_monotonically_without_overshoot_and_respects_resize_and_primed() {
+    // 1. Fresh streaming answer: locks old height on release, unfolds smoothly,
+    //    caps burst speed, and settles cleanly with veil fading to zero.
+    let mut unfold = ParagraphUnfold::new(false);
+    unfold.observe_content(600.0, 48);
+    assert_eq!(
+        unfold.visible_height(),
+        Some(0.0),
+        "first paragraph must not flash full height before unfolding"
+    );
+    unfold.record_measured(90.0);
+    assert!(unfold.is_animating());
+    assert!((unfold.veil_opacity() - 1.0).abs() < 0.01);
+
+    let mut heights = vec![0.0f32];
+    for _ in 0..32 {
+        if !unfold.advance(16, true) {
+            break;
+        }
+        heights.push(unfold.visible_height().unwrap_or(90.0));
+    }
+    assert!(
+        !unfold.is_animating(),
+        "must settle within ~500ms: {heights:?}"
+    );
+    assert_eq!(unfold.visible_height(), None);
+    assert_eq!(unfold.veil_opacity(), 0.0);
+    assert!(
+        heights.len() >= 10,
+        "must spread smoothly across frames: {heights:?}"
+    );
+    for w in heights.windows(2) {
+        assert!(
+            w[1] >= w[0] && w[1] <= 90.0,
+            "monotonic no-overshoot: {heights:?}"
+        );
+        assert!(w[1] - w[0] < 18.0, "gentle per-frame step: {heights:?}");
+    }
+
+    // 2. Burst growth (+360px): velocity cap prevents single-frame slam.
+    unfold.observe_content(600.0, 320);
+    assert_eq!(
+        unfold.visible_height(),
+        Some(90.0),
+        "second paragraph locks at previous settled height before measurement"
+    );
+    unfold.record_measured(450.0);
+    let mut prev = 90.0;
+    let mut max_step = 0.0f32;
+    for _ in 0..6 {
+        unfold.advance(16, true);
+        let cur = unfold.visible_height().unwrap_or(450.0);
+        max_step = max_step.max(cur - prev);
+        prev = cur;
+    }
+    assert!(
+        max_step < 32.0,
+        "burst must glide instead of slamming 360px (max_step={max_step:.1}px)"
+    );
+
+    // 3. Viewport resize snaps immediately to normal flow without clipping.
+    unfold.observe_content(420.0, 320);
+    assert_eq!(unfold.visible_height(), None);
+    unfold.record_measured(520.0);
+    assert!(!unfold.is_animating());
+
+    // 4. Primed mid-stream transcript shows existing paragraphs immediately,
+    //    then smoothly unfolds only newly arriving paragraphs.
+    let mut primed = ParagraphUnfold::new(true);
+    primed.observe_content(600.0, 200);
+    assert_eq!(primed.visible_height(), None);
+    primed.record_measured(240.0);
+    assert!(!primed.is_animating());
+
+    primed.observe_content(600.0, 310);
+    assert_eq!(primed.visible_height(), Some(240.0));
+    primed.record_measured(340.0);
+    assert!(primed.is_animating());
+
+    // 5. Completed answer finishes cleanly within UNFOLD_MAX_SETTLE_MS.
+    for _ in 0..24 {
+        primed.advance(16, false);
+    }
+    assert!(!primed.is_animating());
+    assert_eq!(primed.visible_height(), None);
+}

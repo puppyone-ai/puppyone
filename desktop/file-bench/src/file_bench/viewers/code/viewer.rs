@@ -20,7 +20,7 @@ use crate::{
         viewers::code::{
             extension::{
                 CodeExtension, SetCodeLanguage, SetCodeLexicalLanguage, SetFoldedLines,
-                SetVisualHighlight, UnfoldOffset,
+                SetProseFile, SetVisualHighlight, UnfoldOffset,
             },
             language::Language,
             lexical::{LexLang, resolve_lexical_language_for_file},
@@ -64,6 +64,15 @@ pub struct CodeView {
 
 impl EventEmitter<SurfaceEvent> for CodeView {}
 
+/// True for plain `.txt` files that open as continuous prose in the ADE right drawer.
+fn is_prose_txt(name: &str, language_override: Option<&str>) -> bool {
+    language_override.is_none()
+        && std::path::Path::new(name)
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("txt"))
+}
+
 impl CodeView {
     #[cfg(test)]
     pub(crate) fn new(
@@ -98,7 +107,8 @@ impl CodeView {
         let dark = request.dark;
         let scale = request.scale;
         let ext = CodeExtension::new(language, soft_wrap, dark, scale)
-            .with_lexical_language(lexical_language);
+            .with_lexical_language(lexical_language)
+            .with_prose_file(is_prose_txt(request.name, language_override));
         let editor = cx.new(|cx| {
             let mut view = EditorView::new(text, Box::new(ext), cx);
             view.set_appearance(dark, scale, cx);
@@ -209,6 +219,10 @@ impl CodeView {
                 );
             });
         }
+        let prose_file = is_prose_txt(name, self.language_override.as_deref());
+        self.editor.update(cx, |e, cx| {
+            e.dispatch(config_transaction(SetProseFile(prose_file)), cx);
+        });
     }
 
     /// Another view's local edit (HTML visual editor / companion pane): applied
@@ -547,6 +561,23 @@ impl ViewerSurface for CodeSurface {
 
     fn undo(&self, redo: bool, window: &mut Window, cx: &mut App) {
         self.view.update(cx, |v, cx| v.history(redo, window, cx));
+    }
+
+    fn set_reading_style(&self, style: crate::file_bench::registry::ReadingStyle, cx: &mut App) {
+        if self
+            .view
+            .read(cx)
+            .editor
+            .read(cx)
+            .extension::<CodeExtension>()
+            .is_some_and(|ext| ext.reading_style != style)
+        {
+            self.view.update(cx, |v, cx| {
+                v.editor.update(cx, |view, cx| {
+                    view.dispatch(config_transaction(style), cx);
+                });
+            });
+        }
     }
 
     fn set_chrome_inset(&self, top: f32, cx: &mut App) {

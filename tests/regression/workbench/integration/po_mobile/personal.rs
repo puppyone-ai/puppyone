@@ -1,10 +1,19 @@
 use super::*;
 use po_client::features::session_ports::cloud_computer::Access;
 use po_contracts::agent::contract::session_port::{
-    ProviderCapability, SessionPortError, SubmitTurn,
+    ProviderCapability, ProviderModelInfo, SessionPortError, SubmitTurn,
 };
 use po_workspace::workspace::hosts::remote::Hosts;
 use po_workspace::workspace::hosts::testing::{ACCOUNT, FOLDER, Fake, agent_peer, fake};
+
+fn choice(provider: &str) -> HostAgentChoice {
+    HostAgentChoice {
+        provider: provider.into(),
+        model: None,
+        effort: None,
+        mode: None,
+    }
+}
 
 struct Listener;
 impl MobileEvents for Listener {
@@ -49,7 +58,14 @@ fn personal_folder_is_scoped_to_the_login_and_does_not_implicitly_grant_agent_ac
     let grant = &computers[0].folders[0];
     assert_eq!(grant.id, FOLDER);
     assert!(!grant.agent);
-    assert!(grant.handle.open_chat(None, Arc::new(Listener)).is_err());
+    assert!(grant.handle.clone().agent_feed(false).is_err());
+    assert!(
+        grant
+            .handle
+            .clone()
+            .open_chat(None, choice("codex"), Arc::new(Listener))
+            .is_err()
+    );
     assert!(host.tunnels.lock().unwrap().is_empty());
     let files = runtime::get()
         .block_on(grant.handle.clone().list_files(String::new()))
@@ -67,15 +83,79 @@ fn personal_folder_is_scoped_to_the_login_and_does_not_implicitly_grant_agent_ac
     );
 }
 
+#[test]
+fn personal_folder_reports_unsupported_and_denial_without_requesting_flat_history() {
+    use po_workspace::workspace::hosts::agent_session::{
+        Channel1Handler,
+        protocol::{AgentSessionRequest as Request, AgentSessionResponse as Response},
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    struct Peer(AtomicUsize);
+    impl Channel1Handler for Peer {
+        fn handle_with_root(
+            &self,
+            _: &str,
+            _: Option<std::path::PathBuf>,
+            request: Request,
+        ) -> Result<Response, SessionPortError> {
+            assert!(matches!(request, Request::ProjectDirectory { .. }));
+            match self.0.fetch_add(1, Ordering::SeqCst) {
+                0 => Err(SessionPortError::unsupported("no directory")),
+                _ => Err(SessionPortError::permission_denied("denied")),
+            }
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = po_platform::platform::paths::canonical_user_path(dir.path()).unwrap();
+    let peer = Arc::new(Peer(AtomicUsize::new(0)));
+    let mobile = phone(po_workspace::workspace::hosts::testing::fake_with_handler(
+        root, Some(peer.clone()),
+    ));
+    let computers = runtime::get().block_on(mobile.personal_computers()).unwrap();
+    let grant = &computers[0].folders[0];
+    let read = || runtime::get().block_on(grant.handle.clone().sessions());
+    assert!(matches!(read(), Err(MobileError::Failed { reason }) if !reason.is_empty() && reason != "no directory"));
+    assert!(matches!(read(), Err(MobileError::DirectoryDenied { .. })));
+    assert_eq!(peer.0.load(Ordering::SeqCst), 2);
+}
+
 struct Echo;
 impl agent_peer::Agent for Echo {
     fn providers(&self) -> Vec<ProviderCapability> {
-        vec![ProviderCapability {
-            id: "codex".into(),
-            ..Default::default()
-        }]
+        vec![
+            ProviderCapability {
+                id: "codex".into(),
+                ..Default::default()
+            },
+            ProviderCapability {
+                id: "antigravity".into(),
+                display_name: "Antigravity".into(),
+                model_infos: vec![ProviderModelInfo {
+                    id: "model-b".into(),
+                    is_default: true,
+                    reasoning_efforts: vec!["low".into(), "high".into()],
+                    ..Default::default()
+                }, ProviderModelInfo {
+                    id: "model-c".into(),
+                    ..Default::default()
+                }],
+                modes: vec!["plan".into(), "act".into()],
+                ..Default::default()
+            },
+        ]
     }
     fn reply(&self, turn: SubmitTurn) -> Result<String, SessionPortError> {
+        assert_eq!(turn.provider_id.as_deref(), Some("antigravity"));
+        if turn.session_id.is_none() {
+            assert_eq!(turn.model_id.as_deref(), Some("model-b"));
+            assert_eq!(turn.effort.as_deref(), Some("high"));
+            assert_eq!(turn.mode_id.as_deref(), Some("plan"));
+            assert_eq!(turn.workspace_mentions(), ["notes/a plan.md"]);
+        } else {
+            assert!(turn.workspace_mentions().is_empty());
+            assert_eq!(turn.model_id.as_deref(), Some("model-c"));
+            assert_eq!(turn.effort, None);
+        }
         Ok(turn.prompt_text())
     }
 }
@@ -84,27 +164,225 @@ impl agent_peer::Agent for Echo {
 fn personal_chat_reaches_the_granted_host_and_is_listed_by_that_folder() {
     let dir = tempfile::tempdir().unwrap();
     let root = po_platform::platform::paths::canonical_user_path(dir.path()).unwrap();
-    let mobile = phone(agent_peer::fake_with_agent(root, Arc::new(Echo)));
+    let host = agent_peer::fake_with_agent(root, Arc::new(Echo));
+    let mobile = phone(host.clone());
     let computers = runtime::get()
         .block_on(mobile.personal_computers())
         .unwrap();
     let grant = &computers[0].folders[0];
     assert!(grant.agent);
-    let live = grant.handle.open_chat(None, Arc::new(Listener)).unwrap();
+    let feed = grant.handle.clone().agent_feed(false).unwrap();
+    let catalog = runtime::get()
+        .block_on(feed.next_agents())
+        .unwrap()
+        .unwrap();
+    let agents = catalog.rows();
+    assert!(catalog.selection(None, true).is_none());
+    let default = catalog.draft_default().unwrap();
+    assert_eq!(default.provider, "antigravity");
+    assert_eq!(default.model.as_deref(), Some("model-b"));
+    let selected = HostAgentChoice {
+        provider: agents[1].id.clone(),
+        model: Some("model-b".into()),
+        effort: Some("high".into()),
+        mode: Some("plan".into()),
+    };
+    assert!(catalog.selection(Some(selected.clone()), false).is_some());
+    for invalid in [
+        choice("gone"),
+        HostAgentChoice {
+            model: Some("gone".into()),
+            ..selected.clone()
+        },
+        HostAgentChoice {
+            effort: Some("gone".into()),
+            ..selected.clone()
+        },
+        HostAgentChoice {
+            mode: Some("gone".into()),
+            ..selected.clone()
+        },
+    ] {
+        assert!(catalog.selection(Some(invalid), true).is_none());
+    }
+    assert_eq!(
+        agents.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
+        ["codex", "antigravity"]
+    );
+    assert_eq!(agents[1].models[0].id, "model-b");
+    feed.stop_following();
+    assert!(
+        runtime::get()
+            .block_on(feed.next_agents())
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        grant
+            .handle
+            .clone()
+            .open_chat(None, choice(""), Arc::new(Listener))
+            .is_err()
+    );
+    let live = grant
+        .handle
+        .clone()
+        .open_chat(None, selected, Arc::new(Listener))
+        .unwrap();
     assert!(!live.choose(Some("codex".into()), None, None));
-    live.send("bound to notes".into()).unwrap();
+    for path in ["../outside", "/absolute", "C:/other", ".", "a//b", "a\\b", "file\nname"] {
+        assert!(live.send_workspace_files("edit".into(), vec![path.into()]).is_err());
+    }
+    assert!(live.info().pending_prompt.is_none());
+    live.send_workspace_files("bound to notes".into(), vec!["notes/a plan.md".into()]).unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while live.info().session_id.is_none() && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(25));
     }
     let info = live.info();
     assert!(info.error.is_none(), "{:?}", info.error);
-    let rows = runtime::get()
+    let page = runtime::get()
         .block_on(grant.handle.clone().sessions())
         .unwrap();
+    assert!(page.complete);
+    assert_eq!(page.projects.len(), 1);
+    assert_eq!(page.projects[0].sessions, [page.rows[0].id.clone()]);
+    assert!(!page.projects[0].name.is_empty());
+    let rows = page.rows;
     assert_eq!(rows[0].id, info.session_id.unwrap());
-    assert_eq!(rows[0].title, "bound to notes");
+    assert_eq!(rows[0].title, "bound to notes @notes/a plan.md");
+    assert_eq!(rows[0].agent_id, "antigravity");
+    while (live.info().running || live.info().submitting) && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(live.choose(Some("antigravity".into()), Some("model-c".into()), None));
+    live.send("change model in place".into()).unwrap();
+    while (live.info().running || live.info().submitting) && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(live.info().error.is_none());
+    assert_eq!(live.info().session_id.as_ref(), Some(&rows[0].id));
+    live.leave();
+    let live = grant
+        .handle
+        .clone()
+        .open_chat(
+            Some(rows[0].id.clone()),
+            choice(&rows[0].agent_id),
+            Arc::new(Listener),
+        )
+        .unwrap();
+    while live.info().loading && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(live.info().error.is_none());
+    assert!(!live.choose(Some("codex".into()), Some("model-c".into()), None));
+    assert!(live.choose(Some("antigravity".into()), Some("model-c".into()), None));
+    live.send("continue on phone".into()).unwrap();
+    while live.info().submitting && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(live.info().error.is_none());
+    assert_eq!(live.info().session_id.as_ref(), Some(&rows[0].id));
+    *host.online.lock().unwrap() = false;
+    runtime::get()
+        .block_on(mobile.personal_computers())
+        .unwrap();
+    assert!(live.send("unavailable grant".into()).is_err());
+    assert!(live.send_workspace_files("edit".into(), vec!["notes/a plan.md".into()]).is_err());
+    *host.online.lock().unwrap() = true;
+    runtime::get()
+        .block_on(mobile.personal_computers())
+        .unwrap();
     auth::sign_in_again(&mobile.shared.broker, ACCOUNT);
     assert!(live.send("old login".into()).is_err());
     live.leave();
+}
+
+#[test]
+fn phone_edits_the_granted_host_file_and_rechecks_write_independently_of_agent() {
+    use po_workspace::workspace::hosts::{
+        protocol::Capability,
+        remote::{Cloud, parse_catalog},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("note.md");
+    std::fs::write(&path, "# Title\r\n- [ ] test\r\n").unwrap();
+    let host = fake(po_platform::platform::paths::canonical_user_path(dir.path()).unwrap());
+    let mobile = phone(host.clone());
+    let rt = runtime::get();
+    let computers = rt.block_on(mobile.personal_computers()).unwrap();
+    let grant = &computers[0].folders[0];
+    assert!(!grant.agent);
+    assert!(grant.handle.file_write_granted());
+    let edit = || rt.block_on(grant.handle.clone().edit_file("note.md".into()));
+    let a = edit().unwrap();
+    let b = edit().unwrap();
+    let next = "# Title\n- [x] test\n";
+    let saved = rt.block_on(a.handle.save(a.text, next.into())).unwrap();
+    assert!(matches!(saved, FileSaveResult::Saved { text } if text == next));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "# Title\r\n- [x] test\r\n");
+    let stale = rt.block_on(b.handle.save(b.text, "old".into())).unwrap();
+    assert!(matches!(stale, FileSaveResult::Conflict { current } if current == next));
+    let open = edit().unwrap();
+    let mut devices = parse_catalog(&host.catalog().unwrap()).unwrap();
+    devices[0].folders[0].capabilities.retain(|c| *c != Capability::Write);
+    {
+        let mut places = mobile.shared.places.lock().unwrap();
+        let run = places.peers.begin().unwrap();
+        places.peers.finish(run, Ok(devices)).unwrap();
+    }
+    assert!(edit().is_err());
+    let preview = rt.block_on(grant.handle.clone().file_preview("note.md".into())).unwrap();
+    assert!(preview.read_only_reason.is_some());
+    assert!(rt.block_on(open.handle.save(open.text, "wrong".into())).is_err());
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "# Title\r\n- [x] test\r\n");
+}
+
+#[test]
+fn open_phone_file_observes_desktop_replacement_then_writes_the_new_revision() {
+    use std::time::Duration;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = po_platform::platform::paths::canonical_user_path(dir.path()).unwrap();
+    let path = root.join("note.md");
+    std::fs::write(&path, "original").unwrap();
+    let mobile = phone(fake(root.clone()));
+    let rt = runtime::get();
+    let computers = rt.block_on(mobile.personal_computers()).unwrap();
+    let folder = &computers[0].folders[0].handle;
+    let edit = || rt.block_on(folder.clone().edit_file("note.md".into())).unwrap();
+    let stale = edit();
+    let watch = rt.block_on(folder.clone().watch_file("note.md".into())).unwrap();
+    let next = || rt.block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), watch.next_change(8)).await.unwrap().unwrap()
+    });
+    assert!(next()); // local subscription registered
+    // A real Host may request a full rescan on registration or when the
+    // directory changes. Even then a sibling write must leave this file
+    // untouched. The path-specific notification contract is tested with
+    // explicit events in file_watch_filters_named_changes_but_honors_rescans.
+    std::fs::write(root.join("unrelated.md"), "ignore").unwrap();
+    rt.block_on(async {
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(450);
+        while let Ok(event) = tokio::time::timeout_at(deadline, watch.next_change(8)).await {
+            assert!(event.unwrap(), "watch stopped before replacement");
+            let observed = folder.clone().edit_file("note.md".into()).await.unwrap();
+            assert_eq!(observed.text, "original");
+        }
+    });
+    assert_eq!(edit().text, "original");
+    let replacement = root.join("staged.tmp");
+    std::fs::write(&replacement, "desktop").unwrap();
+    std::fs::rename(replacement, &path).unwrap();
+    assert!(next());
+    let current = edit();
+    assert_eq!(current.text, "desktop");
+    let conflict = rt.block_on(stale.handle.save(stale.text, "late".into())).unwrap();
+    assert!(matches!(conflict, FileSaveResult::Conflict { current } if current == "desktop"));
+    let saved = rt.block_on(current.handle.save(current.text, "desktop + phone".into())).unwrap();
+    assert!(matches!(saved, FileSaveResult::Saved { .. }));
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "desktop + phone");
+    watch.stop();
+    assert!(!next());
 }

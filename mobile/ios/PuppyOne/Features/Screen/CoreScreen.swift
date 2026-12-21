@@ -14,11 +14,34 @@ final class ScreenFeed {
     var poster: CGImage?
     /// The remote display, in its pixels.
     var size: CGSize = .zero
+    var displays: [String] = []
+    var canControl = false
+
+    func selectDisplay(_ id: String) {
+        releaseInput()
+        canControl = false
+        image = nil
+        live?.selectDisplay(id: id)
+    }
+
+    func control(_ enabled: Bool) -> Bool { live?.enableInput(enabled: enabled) == true }
     @ObservationIgnored private var live: LiveScreen?
     @ObservationIgnored private var listener: ScreenListener?
     @ObservationIgnored private var users = 0
-    @ObservationIgnored var revokeInput: (() -> Void)?
     @ObservationIgnored private var generation = 0
+    private(set) var inputEnabled = false
+
+    func enableInput(remote: Bool) {
+        guard !inputEnabled, !remote || control(true) else { return }
+        inputEnabled = true
+    }
+
+    func releaseInput() {
+        guard inputEnabled else { return }
+        inputEnabled = false
+        _ = control(false)
+    }
+
 
     init(cid: String) { self.cid = cid }
 
@@ -30,8 +53,10 @@ final class ScreenFeed {
         let l = ScreenListener(
             onState: { [weak self] next in
                 guard let self, token == self.generation else { return }
-                if !ScreenStatus(next).live { self.revokeInput?() }
                 self.state = self.live?.state() ?? next
+                self.displays = self.live?.displays() ?? []
+                self.canControl = self.live?.canControl() == true
+                if !ScreenStatus(next).live || !self.canControl { self.releaseInput() }
             },
             onFrame: { [weak self] image, size in
                 guard let self, token == self.generation else { return }
@@ -42,8 +67,19 @@ final class ScreenFeed {
         listener = l
         live = try? screenService.openScreen(computerId: cid, rgba: false, events: l)
         l.bind(live)
-        if let live { state = live.state() } else { state = .failed(message: String(localized: "The screen couldn’t open.")) }
+        if let live {
+            state = live.state()
+            canControl = live.canControl()
+            displays = live.displays()
+        } else { state = .failed(message: String(localized: "The screen couldn’t open.")) }
         l.pull()
+    }
+
+    func refresh() {
+        switch state {
+        case .failed, .off, .unavailable, .noDesktop: retry(wake: false)
+        default: break
+        }
     }
 
     func detach() {
@@ -56,8 +92,10 @@ final class ScreenFeed {
 
     func close() {
         generation += 1
-        revokeInput?()
+        releaseInput()
         state = .opening(stage: "")
+        canControl = false
+        displays = []
         if let image { poster = image }
         live?.leave()
         live = nil
@@ -84,7 +122,28 @@ final class ScreenFeed {
 }
 
 /// The core's calls arrive on its threads; pictures are made there and handed to the main actor.
-final class ScreenListener: ScreenEvents, Sendable {
+final class ScreenListener: ScreenEvents, VideoOutput, Sendable {
+    private let decoder = OSAllocatedUnfairLock(uncheckedState: VideoDecoder())
+    private let pending = OSAllocatedUnfairLock(initialState: false)
+
+    func decode(data: Data, generation: UInt64) -> VideoSize? {
+        guard let image = decoder.withLockUnchecked({ $0.image(data, generation: generation) }) else { return nil }
+        // Decode every reference frame but only queue one pending presentation.
+        let busy = pending.withLock { flag in
+            let old = flag
+            flag = true
+            return old
+        }
+        if !busy {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                defer { self.pending.withLock { $0 = false } }
+                guard self.liveBox.withLock({ $0 }) != nil else { return }
+                self.onFrame(image, CGSize(width: image.width, height: image.height))
+            }
+        }
+        return VideoSize(width: UInt32(image.width), height: UInt32(image.height))
+    }
     private let liveBox = OSAllocatedUnfairLock<LiveScreen?>(initialState: nil)
     private let onState: @MainActor @Sendable (ScreenState) -> Void
     private let onFrame: @MainActor @Sendable (CGImage, CGSize) -> Void
@@ -138,16 +197,9 @@ final class ScreenListener: ScreenEvents, Sendable {
 
 extension AppStore {
     /// Read-only lookup of a computer's live screen feed (safe to call from `body`).
-    func screenFeed(_ cid: String) -> ScreenFeed? { screens[cid] }
+    func screenFeed(_ cid: String) -> ScreenFeed? { workspaces[cid]?.screen }
 
-    /// Returns or creates the computer's live screen feed; call only from lifecycle hooks (`.onAppear` / `.task`).
-    func ensureScreen(_ cid: String) -> ScreenFeed {
-        if let f = screens[cid] { return f }
-        let f = ScreenFeed(cid: cid)
-        f.revokeInput = { [weak self] in self?.navigator.tookOver.remove(cid) }
-        screens[cid] = f
-        return f
-    }
+    func ensureScreen(_ cid: String) -> ScreenFeed { workspace(cid).ensureScreen() }
 }
 
 /// The live picture; once you've taken over, drag moves the pointer and a tap clicks.
@@ -167,7 +219,7 @@ struct LiveScreenView: View {
         ZStack {
             Color.black
             if let feed {
-                if let image = feed.image ?? (compact ? feed.poster : nil) {
+                if let image = feed.image ?? feed.poster {
                     Image(decorative: image, scale: 1).resizable().interpolation(.medium)
                         .opacity(isLive(feed.state) ? 1 : 0.35)
                 }

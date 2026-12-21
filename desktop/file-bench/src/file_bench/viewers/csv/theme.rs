@@ -92,6 +92,27 @@ impl CsvTheme {
             body,
         }
     }
+
+    /// Apply right-drawer table proportions from `ReadingStyle.drawer`.
+    pub fn apply_reading_style(&mut self, style: crate::file_bench::registry::ReadingStyle) {
+        let Some(reading) = style.drawer else {
+            return;
+        };
+        let d = reading.at(self.scale.index());
+        self.body.size = d.table;
+        self.header.size = d.table;
+        self.header.weight = d.table_header_weight;
+        self.index.size = d.meta;
+        self.table.row_min_height = d.table_row;
+        self.index_width = d.table_row;
+        self.table.cell_padding = Edges::new(
+            d.table_cell_y,
+            d.table_cell_x,
+            d.table_cell_y,
+            d.table_cell_x,
+        );
+        self.inset = Edges::new(d.csv_inset, d.csv_inset, d.bottom, d.csv_inset);
+    }
 }
 
 #[cfg(test)]

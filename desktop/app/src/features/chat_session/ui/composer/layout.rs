@@ -1,8 +1,10 @@
 //! Reorder host controls without recreating the editor or rebinding commands.
+use super::super::pickers::session_menu::COMPOSER_ACTION;
 use super::composer_toolbar;
 use crate::features::ui_templates::Skin;
 use crate::theme::visuals;
 use gpui::{prelude::*, *};
+use gpui_kit::base::v_flex;
 use po_ui_templates::surface::{Region, Slot};
 
 pub(crate) struct ComposerSlots {
@@ -19,6 +21,47 @@ pub(crate) struct ComposerSlots {
 }
 
 impl ComposerSlots {
+    /// Keep the two actions on the last line as the same editor grows.
+    /// Only the card receives the focus border and drag highlight.
+    pub(super) fn mount_reply(self, frame: Div, skin: &Skin) -> (Div, Option<Div>) {
+        let [attach, visibility, sync] = self.leading;
+        let spacing = visuals::spacing();
+        let row = composer_toolbar()
+            .items_end()
+            .min_w_0()
+            .p(px(spacing.normal))
+            .gap(px(spacing.tight))
+            .children(attach)
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h(px(COMPOSER_ACTION))
+                    .justify_center()
+                    .child(self.editor),
+            )
+            .child(self.primary);
+        let card = skin
+            .root(Region::Composer)
+            .paint
+            .apply(frame, false)
+            .children(self.visual)
+            .child(row);
+
+        let controls =
+            (visibility.is_some() || sync.is_some() || self.picker.is_some()).then(|| {
+                composer_toolbar()
+                    .min_w_0()
+                    .mt(px(spacing.inline))
+                    .gap(px(spacing.tight))
+                    .children(visibility)
+                    .children(sync)
+                    .child(div().flex_1())
+                    .children(self.picker)
+            });
+        (card, controls)
+    }
+
     pub(crate) fn mount(self, frame: Div, skin: &Skin) -> Div {
         let root = skin.root(Region::Composer);
         let mut frame = root.paint.apply(frame, false).gap(px(root.gap_px() as f32));

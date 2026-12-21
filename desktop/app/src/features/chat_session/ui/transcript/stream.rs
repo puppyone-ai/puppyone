@@ -4,9 +4,11 @@
 //! (`alpha 0.08 -> 1.0` over 220ms), and only the affected transcript row
 //! redraws.
 use super::view::{TranscriptModel, TranscriptView};
-use crate::features::chat_session::domain::stream_presentation::ParagraphGate;
+use crate::features::chat_session::domain::stream_presentation::{ParagraphGate, ParagraphUnfold};
 use gpui::*;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 
 /// `STREAM_FRAME_MS`: live text commits align to 60Hz paint.
@@ -18,9 +20,9 @@ impl TranscriptModel {
     /// GPUI tests converge without sleeping.
     pub(super) fn sample_reveal_clock_ms(&mut self, min_step_ms: u64) -> u64 {
         let now = std::time::Instant::now();
-        let real_delta = self
-            .reveal_last_instant
-            .map_or(0, |prev| now.saturating_duration_since(prev).as_millis() as u64);
+        let real_delta = self.reveal_last_instant.map_or(0, |prev| {
+            now.saturating_duration_since(prev).as_millis() as u64
+        });
         self.reveal_last_instant = Some(now);
         self.reveal_clock_ms = self
             .reveal_clock_ms
@@ -92,15 +94,22 @@ impl TranscriptView {
                 }
                 if !m.reduce_motion {
                     m.reveal_states.entry(id.clone()).or_default();
+                    let primed = !seeded;
+                    m.unfold_states
+                        .entry(id.clone())
+                        .or_insert_with(|| Rc::new(RefCell::new(ParagraphUnfold::new(primed))));
                     if !text.is_empty() && (inserted || text.len() > prev_len) {
                         reveal_kicked = true;
                     }
                 }
             }
-            // Drop finished reveal trackers for parts no longer streaming once
-            // their last phrase finishes blooming (or immediately under reduce_motion).
+            // Drop finished reveal and unfold trackers for parts no longer
+            // streaming once their last paragraph finishes unfolding/blooming
+            // (or immediately under reduce_motion).
+            let mut unfold_kicked = false;
             if m.reduce_motion {
                 m.reveal_states.clear();
+                m.unfold_states.clear();
             } else {
                 let parts = Arc::clone(&m.parts);
                 for (id, part) in parts.iter() {
@@ -110,10 +119,30 @@ impl TranscriptView {
                         // so any final appended words finish their 220ms fade cleanly.
                         reveal_kicked = true;
                     }
+                    if !part.streaming
+                        && let Some(unfold) = m.unfold_states.get(id)
+                        && !part.text.is_empty()
+                    {
+                        let state = unfold.borrow();
+                        if state.is_animating() || part.text.len() > state.last_text_len() {
+                            unfold_kicked = true;
+                        }
+                    }
                 }
                 m.reveal_states.retain(|id, state| {
                     parts.contains_key(id)
                         && (streaming.contains_key(id) || state.has_active(now_ms) || reveal_kicked)
+                });
+                m.unfold_states.retain(|id, unfold| {
+                    let Some(part) = parts.get(id) else {
+                        return false;
+                    };
+                    if streaming.contains_key(id) {
+                        return true;
+                    }
+                    let state = unfold.borrow();
+                    state.is_animating()
+                        || (!part.text.is_empty() && part.text.len() > state.last_text_len())
                 });
             }
             let text_lagging = m
@@ -125,7 +154,12 @@ impl TranscriptView {
                     || m.reveal_states
                         .values_mut()
                         .any(|state| state.has_active(now_ms)));
-            text_lagging || reveal_animating
+            let unfold_animating = !m.reduce_motion
+                && (unfold_kicked
+                    || m.unfold_states
+                        .values()
+                        .any(|state| state.borrow().is_animating()));
+            text_lagging || reveal_animating || unfold_animating
         };
         if !needs_frames || self.stream_frames.is_some() {
             return;
@@ -147,12 +181,14 @@ impl TranscriptView {
     /// paragraph and repaints any row with active ink reveal spans, touching
     /// ONLY affected rows.
     fn advance_stream_frame(&mut self, cx: &mut Context<Self>) -> bool {
-        let (rows_to_splice, text_grew, keep_going) = {
+        let (rows_to_splice, should_follow, keep_going, handoff) = {
             let mut m = self.model.borrow_mut();
             let now_ms = m.sample_reveal_clock_ms(STREAM_FRAME_MS);
             let mut touched_parts: HashSet<String> = HashSet::new();
             let mut lagging = false;
             let mut text_grew = false;
+            let mut first_paragraph = false;
+            let mut height_grew = false;
             let parts = Arc::clone(&m.parts);
             let model = &mut *m;
             for (id, gate) in model.stream_gates.iter_mut() {
@@ -162,6 +198,8 @@ impl TranscriptView {
                 let shown = gate.advance(&part.text, now_ms);
                 lagging |= gate.is_pending(&part.text);
                 if model.stream_text.get(id).map(String::len) != Some(shown) {
+                    first_paragraph |=
+                        shown > 0 && model.stream_text.get(id).is_none_or(String::is_empty);
                     model
                         .stream_text
                         .insert(id.clone(), part.text[..shown].to_string());
@@ -171,8 +209,10 @@ impl TranscriptView {
             }
 
             let mut reveal_active = false;
+            let mut unfold_active = false;
             if m.reduce_motion {
                 m.reveal_states.clear();
+                m.unfold_states.clear();
             } else {
                 let mut finished_ids = Vec::new();
                 for (id, state) in m.reveal_states.iter_mut() {
@@ -190,6 +230,35 @@ impl TranscriptView {
                 for id in finished_ids {
                     m.reveal_states.remove(&id);
                 }
+
+                let mut finished_unfolds = Vec::new();
+                for (id, unfold) in m.unfold_states.iter() {
+                    let part = parts.get(id);
+                    let still_streaming = part.is_some_and(|p| p.streaming);
+                    let mut state = unfold.borrow_mut();
+                    let advanced = state.advance(STREAM_FRAME_MS, still_streaming);
+                    let pending_growth = part.is_some_and(|p| {
+                        let shown_len = if still_streaming {
+                            m.stream_text.get(id).map_or(p.text.len(), String::len)
+                        } else {
+                            p.text.len()
+                        };
+                        shown_len > state.last_text_len()
+                    });
+                    if advanced {
+                        height_grew = true;
+                        touched_parts.insert(id.clone());
+                    }
+                    if state.is_animating() || pending_growth {
+                        unfold_active = true;
+                    } else if !still_streaming {
+                        touched_parts.insert(id.clone());
+                        finished_unfolds.push(id.clone());
+                    }
+                }
+                for id in finished_unfolds {
+                    m.unfold_states.remove(&id);
+                }
             }
 
             let rows: Vec<String> = m
@@ -198,13 +267,29 @@ impl TranscriptView {
                 .filter(|row| row.part_ids.iter().any(|id| touched_parts.contains(id)))
                 .map(|row| row.row.id.clone())
                 .collect();
-            (rows, text_grew, lagging || reveal_active)
+            (
+                rows,
+                text_grew || height_grew,
+                lagging || reveal_active || unfold_active,
+                first_paragraph && m.reply_owns_progress(),
+            )
         };
-        let spliced = !rows_to_splice.is_empty();
-        for row in rows_to_splice {
-            self.splice_row(&row, cx);
+        // Reconcile the structural change once. Later frames only remeasure
+        // the affected message, as before.
+        let reconciled = handoff && self.refresh();
+        if reconciled {
+            self.sync_live_timeline_ticker(cx);
+            self.notify_list(cx);
         }
-        if text_grew && spliced && self.following() {
+        let spliced = !rows_to_splice.is_empty();
+        // Replacing the header already invalidates the reply and follows the
+        // tail. Other concurrent reveals may still need their own measurement.
+        if !reconciled || rows_to_splice.len() > 1 {
+            for row in rows_to_splice {
+                self.splice_row(&row, cx);
+            }
+        }
+        if !reconciled && should_follow && spliced && self.following() {
             self.list.scroll_to_end();
         }
         if !keep_going {

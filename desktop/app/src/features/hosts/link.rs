@@ -31,6 +31,9 @@ pub struct SharedFolder {
     pub name: String,
     pub writable: bool,
     pub root_path: PathBuf,
+    /// Verified by this Host's registry. Older Hosts fail closed.
+    #[serde(default)]
+    pub personal_home: bool,
     #[serde(default)]
     pub execution: Execution,
 }
@@ -135,18 +138,12 @@ impl super::status_reporter::StatusSource for HostStatuses {
         &self,
     ) -> futures_util::future::BoxFuture<
         'static,
-        Vec<crate::agent::contract::session_status::SessionStatusObservation>,
+        Option<Vec<crate::agent::contract::session_status::SessionStatusObservation>>,
     > {
         let peer = self.peer.lock().unwrap().clone();
         Box::pin(async move {
-            let Some(peer) = peer else {
-                return Vec::new();
-            };
-            peer.call("sessionStatuses", json!({}))
-                .await
-                .ok()
-                .and_then(|statuses| serde_json::from_value(statuses).ok())
-                .unwrap_or_default()
+            let statuses = peer?.call("sessionStatuses", json!({})).await.ok()?;
+            serde_json::from_value(statuses).ok()
         })
     }
 }
@@ -363,6 +360,9 @@ impl HostLink {
     /// The account changed: the host borrows this one now. Signing out or
     /// another person stops sharing; a new session for the same person does not.
     pub fn sync_account(&mut self, cx: &mut Context<Self>) {
+        if crate::features::cloud::account::signing_in(cx) {
+            return;
+        }
         super::status_reporter::sync_status_reporter_account(cx);
         let next = crate::features::cloud::account::broker_and_binding(cx);
         let user = next.as_ref().map(|(_, b)| b.user.clone());
@@ -407,6 +407,9 @@ impl HostLink {
     /// Called from account/link changes and the catalog timer. One attempt
     /// per sign-in, with bounded retries on unavailable key stores or network.
     pub fn ensure_presence(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if crate::features::cloud::account::signing_in(cx) {
+            return;
+        }
         self.sync_account(cx);
         if std::mem::replace(&mut self.discovery_enabled, enabled) && !enabled {
             self.presence_retry = None;
@@ -563,6 +566,12 @@ impl HostLink {
     pub fn ensure(&mut self, start: bool, cx: &mut Context<Self>) {
         if self.peer.as_ref().is_some_and(|p| !p.is_closed()) || self.connecting {
             return;
+        }
+
+        // Reconnecting, even to identical grants, needs a fresh inventory.
+        // No publisher can send an empty snapshot while the peer is missing.
+        if self.statuses.peer.lock().unwrap().take().is_some() {
+            super::agent_scope::shared_agent_scope(cx).sync_from_status(None);
         }
 
         // A computer that shares something restarts its host when the App opens.
@@ -741,6 +750,26 @@ impl HostLink {
                 self.refresh(cx);
             }
             "revoked" => {
+                // A delayed Host event for an earlier alias/login must not
+                // clear the new account. Confirm retirement with the broker.
+                let Some((_, binding)) = crate::features::cloud::account::broker_and_binding(cx)
+                else {
+                    return;
+                };
+                if data["accountId"].as_str() != Some(binding.user.as_str())
+                    || !self
+                        .local_machine(Some(&binding))
+                        .current
+                        .as_ref()
+                        .is_some_and(|id| data["deviceId"].as_str() == Some(id.as_str()))
+                {
+                    return;
+                }
+                super::global(cx).update(cx, |catalog, cx| {
+                    catalog.epoch += 1;
+                    catalog.reading = false;
+                    catalog.ensure(true, true, true, cx);
+                });
                 for root in data["roots"].as_array().into_iter().flatten() {
                     if let Some(root) = root.as_str() {
                         self.marks.push((PathBuf::from(root), None));
@@ -809,10 +838,10 @@ impl HostLink {
     /// Profile identity is an IPC fact. Only its registration aliases
     /// require the exact account and deployment currently lent to the Host.
     pub(super) fn local_machine(&self, binding: Option<&Binding>) -> super::LocalMachine {
-        let machine_id = self.status.as_ref().and_then(|s| s.machine_id);
+        let device_id = self.status.as_ref().and_then(|s| s.machine_id);
         let Some(binding) = binding else {
             return super::LocalMachine {
-                machine_id,
+                device_id,
                 ..Default::default()
             };
         };
@@ -824,7 +853,7 @@ impl HostLink {
             .is_some_and(|(_, lent)| lent == binding)
         {
             return super::LocalMachine {
-                machine_id,
+                device_id,
                 resolving: true,
                 ..Default::default()
             };
@@ -849,7 +878,7 @@ impl HostLink {
             })
             .map(|old| old.device_id.to_ascii_lowercase());
         super::LocalMachine {
-            machine_id,
+            device_id,
             resolving: !recovering
                 && (self.connecting || self.announcing)
                 && status
@@ -1175,7 +1204,7 @@ impl HostLink {
             let revision = crate::workspace::hosts::remote::parse_catalog(&catalog)
                 .map_err(|e| e.code)?
                 .into_iter()
-                .find(|d| d.id == device && (!personal || d.state == "active"))
+                .find(|d| d.registration() == device && (!personal || d.state == "active"))
                 .and_then(|d| {
                     d.folders.into_iter().find(|f| {
                         f.id == id && (!personal || (f.state == "active" && f.access().read))
@@ -1356,7 +1385,10 @@ impl HostLink {
             return;
         }
         self.call("setPaused", json!({"paused": paused}), cx, |s, _, cx| {
-            s.refresh(cx)
+            s.refresh_then(cx, |cx| {
+                // Read the link after this update releases its GPUI borrow.
+                cx.defer(|cx| super::refresh_catalog(true, true, cx));
+            })
         });
     }
 }

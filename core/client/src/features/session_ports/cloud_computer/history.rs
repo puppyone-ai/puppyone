@@ -19,6 +19,8 @@ use std::collections::HashMap;
 pub fn session_record_to_summary(record: &HostChatSessionRecord) -> SessionSummary {
     let provider_id = (!record.provider_id.trim().is_empty()).then(|| record.provider_id.clone());
     SessionSummary {
+        project_id: None,
+        history_only: false,
         id: record.id.clone(),
         title: record
             .title
@@ -267,6 +269,14 @@ fn upsert_text_slot(builder: &mut TurnBuilder, key: &str, text: &str, append: bo
         }
     }
     builder.run.assistant_text = joined;
+    if builder.text_order.last().is_some_and(|id| id == key) {
+        use crate::agent::contract::session_port::ReplyPhase;
+        builder.run.reply_phase = Some(if append {
+            ReplyPhase::Streaming
+        } else {
+            ReplyPhase::Completed
+        });
+    }
 }
 
 fn map_tool_state(raw: Option<&str>, kind: &str) -> &'static str {
@@ -301,6 +311,12 @@ fn apply_event_to_turn(
     payload: &Map<String, Value>,
     kind: &str,
 ) {
+    // A later event can add missing content, but it cannot revive the turn.
+    if builder.run.state.is_terminal()
+        && (kind.starts_with("turn.") || kind == "approval.requested")
+    {
+        return;
+    }
     match kind {
         "turn.started" => {
             if let Some(prompt) = payload.get("prompt").and_then(Value::as_str)
@@ -341,12 +357,15 @@ fn apply_event_to_turn(
             }
         }
         "assistant.completed" | "assistant.message" => {
+            let slot = event.item_id.as_deref().unwrap_or("assistant:default");
             if let Some(text) = first_non_empty(&[
                 payload.get("text").and_then(Value::as_str),
                 payload.get("content").and_then(Value::as_str),
             ]) {
-                let slot = event.item_id.as_deref().unwrap_or("assistant:default");
                 upsert_text_slot(builder, slot, text, false);
+            } else if builder.text_order.last().is_some_and(|id| id == slot) {
+                builder.run.reply_phase =
+                    Some(crate::agent::contract::session_port::ReplyPhase::Completed);
             }
         }
         "turn.waiting_approval" | "approval.requested" => {
@@ -470,7 +489,9 @@ fn apply_event_to_turn(
                 .iter()
                 .filter_map(|id| builder.tools.get(id).cloned())
                 .collect();
-            if kind.contains("approval_requested") || state == "waiting" {
+            if !builder.run.state.is_terminal()
+                && (kind.contains("approval_requested") || state == "waiting")
+            {
                 builder.run.state = DurableRunState::WaitingApproval;
             }
         }

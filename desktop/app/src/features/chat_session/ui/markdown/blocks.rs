@@ -33,7 +33,7 @@ const LIST_INDENT_EM: f32 = 2.05;
 const HEADING_EM: [f32; 6] = [1., 1., 1., 1., 1., 1.];
 
 pub(super) fn em(value: f32) -> f32 {
-    value * theme::ty().left.content
+    value * theme::conversation_size()
 }
 
 /// `(top, bottom)` margins of a block before collapsing:
@@ -99,6 +99,20 @@ pub(super) fn block_gap(prev: &Block, next: &Block) -> f32 {
         LEAD_IN_LIST_GAP
     } else {
         edge_bottom(prev).max(edge_top(next))
+    }
+}
+
+/// Inline ink palette for assistant Markdown prose. Body text, bold runs, and
+/// headings share the single softened primary answer ink so emphasis comes from
+/// weight alone without introducing an extra darker gray tier.
+pub(super) fn inline_palette(t: &Theme, ink_override: Option<Rgba>) -> Palette {
+    let a = super::super::theme::AgentTheme::new(t);
+    let primary = ink_override.unwrap_or_else(|| a.prose_ink());
+    let link = if t.dark { t.accent } else { t.accent_text };
+    Palette {
+        text: primary,
+        strong: primary,
+        link,
     }
 }
 
@@ -324,22 +338,9 @@ pub(super) fn rich(
         return column.into_any_element();
     }
     let a = super::super::theme::AgentTheme::new(&cx.t);
-    // An answer is the conversation's main text: the primary ink a step
-    // softer, as T3 Code's chat does (`text-foreground/90`, #2f2f31 on
-    // white; our lighter ink needs 94% to land there); headings and strong
-    // runs take the full ink, so they stand out by colour as well as weight.
-    let base_ink = cx.ink_override.unwrap_or(theme::alpha(a.text, 0.94));
-    let strong_ink = cx.ink_override.unwrap_or(a.text);
-    let link_ink = if cx.t.dark {
-        cx.t.accent
-    } else {
-        cx.t.accent_text
-    };
-    let palette = Palette {
-        text: base_ink,
-        strong: strong_ink,
-        link: link_ink,
-    };
+    let palette = inline_palette(&cx.t, cx.ink_override);
+    let base_ink = palette.text;
+    let link_ink = palette.link;
     let prepared = super::cache::cached_prepared_inline(
         inlines,
         preserve,
@@ -526,7 +527,7 @@ fn native_block(
 ) -> AnyElement {
     let t = cx.t;
     let a = super::super::theme::AgentTheme::new(&t);
-    let size = theme::ty().left.content;
+    let size = theme::conversation_size();
     let line = size * BODY_LINE_RATIO;
     use po_ui_templates::surface::Slot;
     let type_style = |slot, default: f32, ratio: f32, weight: FontWeight| {
@@ -548,8 +549,12 @@ fn native_block(
     };
     match block {
         Block::Paragraph { inlines, tight } => {
-            let (size, line, weight) =
-                type_style(Slot::Paragraph, size, BODY_LINE_RATIO, FontWeight::NORMAL);
+            let (size, line, weight) = type_style(
+                Slot::Paragraph,
+                size,
+                BODY_LINE_RATIO,
+                theme::reply_weight(),
+            );
             if let Some(image) = try_render_inline_image(inlines, cx, path) {
                 image
             } else if let Some(mixed) =
@@ -707,7 +712,7 @@ fn render_list(
                         .child(rich(
                             &[Inline::Text(format!("{}. ", first + index as u64))],
                             true,
-                            FontWeight::NORMAL,
+                            theme::reply_weight(),
                             size,
                             line,
                             cx,

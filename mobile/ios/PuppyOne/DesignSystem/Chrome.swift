@@ -3,23 +3,60 @@ import SwiftUI
 // PuppyOne's own chrome primitives (v7): the thin strip that opens every computer tab, our minimal custom
 // tab glyphs (one stroke, filled when chosen), and the Hall of Fame dot-grid stage. Pure drawing: no store.
 
-/// The thin strip right under the bar on every computer tab: what this tab shows on the left, one quiet
-/// action on the right. Every tab shares the same height and padding so switching tabs never jumps.
-struct TabStrip<Leading: View, Trailing: View>: View {
-    @ViewBuilder var leading: Leading
+/// The page label is quieter than the file and conversation names below it.
+struct TabStrip<Trailing: View>: View {
+    let tab: ComputerTab
+    var section: (title: String, id: String)? = nil
     @ViewBuilder var trailing: Trailing
 
     var body: some View {
-        HStack(alignment: .center, spacing: 8) {
-            leading
-            Spacer(minLength: 8)
-            trailing.fixedSize(horizontal: true, vertical: false)
+        HStack(spacing: 8) {
+            heading
+                .font(PO.note.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier(section?.id ?? "page-title-\(tab.rawValue)")
+            Spacer(minLength: 0)
+            trailing
         }
         .font(PO.note)
-        .frame(minHeight: 36)
-        .padding(.horizontal, 22)
-        .padding(.top, 10)
-        .padding(.bottom, 6)
+        .foregroundStyle(PO.muted)
+        .frame(minHeight: 44)
+        .padding(.horizontal, ComputerListGrid.margin)
+        .padding(.vertical, 2)
+    }
+
+    @ViewBuilder private var heading: some View {
+        if let section {
+            Text(section.title).lineLimit(1).truncationMode(.middle)
+        } else {
+            Text(tab.title).fixedSize(horizontal: true, vertical: false)
+        }
+    }
+}
+
+enum ComputerListGrid {
+    static let margin: CGFloat = 22
+    // A 32 pt slot centers both sizes of artwork on the navigation button at 38 pt.
+    static let iconWidth: CGFloat = 32
+    static let gap: CGFloat = 10
+}
+
+struct ComputerListRow<Mark: View, Trailing: View>: View {
+    var title: Text
+    var truncation: Text.TruncationMode = .tail
+    @ViewBuilder var mark: Mark
+    @ViewBuilder var trailing: Trailing
+
+    var body: some View {
+        HStack(spacing: ComputerListGrid.gap) {
+            mark.frame(width: ComputerListGrid.iconWidth)
+            title.font(PO.text).lineLimit(1).truncationMode(truncation)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            trailing.font(PO.note).foregroundStyle(PO.subtle).lineLimit(1).fixedSize()
+        }
+        .padding(.horizontal, ComputerListGrid.margin - FlatRowStyle.inset)
+        .frame(minHeight: 50)
+        .contentShape(Rectangle())
     }
 }
 

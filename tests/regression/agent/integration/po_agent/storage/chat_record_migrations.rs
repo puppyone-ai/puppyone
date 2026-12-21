@@ -11,17 +11,41 @@ struct SchemaFixture {
     expected_event_count: i64,
 }
 
-const PUBLISHED_FIXTURES: &[SchemaFixture] = &[SchemaFixture {
-    version: 1,
-    sql: include_str!(
-        "../../../../../../core/agent/src/agent/storage/fixtures/chat_records_v1.sql"
-    ),
-    expected_session_id: "fixture-v1-session-1",
-    expected_event_count: 7,
-}];
+const PUBLISHED_FIXTURES: &[SchemaFixture] = &[
+    SchemaFixture {
+        version: 1,
+        sql: include_str!(
+            "../../../../../../core/agent/src/agent/storage/fixtures/chat_records_v1.sql"
+        ),
+        expected_session_id: "fixture-v1-session-1",
+        expected_event_count: 7,
+    },
+    SchemaFixture {
+        version: 2,
+        sql: include_str!(
+            "../../../../../../core/agent/src/agent/storage/fixtures/chat_records_v2.sql"
+        ),
+        expected_session_id: "fixture-v1-session-1",
+        expected_event_count: 7,
+    },
+    SchemaFixture {
+        version: 3,
+        sql: concat!(
+            include_str!(
+                "../../../../../../core/agent/src/agent/storage/fixtures/chat_records_v2.sql"
+            ),
+            "\n",
+            include_str!(
+                "../../../../../../core/agent/src/agent/storage/fixtures/chat_records_v3.sql"
+            ),
+        ),
+        expected_session_id: "fixture-v1-session-1",
+        expected_event_count: 7,
+    },
+];
 
 #[test]
-fn creates_fresh_database_at_v1_with_wal_and_indexes() {
+fn creates_fresh_database_at_latest_with_wal_and_indexes() {
     let dir = tempfile::tempdir().unwrap();
     let db_path = dir.path().join("agent-runtime/chats.sqlite");
 
@@ -140,7 +164,9 @@ fn failed_migration_rolls_back_atomically_and_leaves_pre_migration_backup() {
     let db_path = dir.path().join("chats.sqlite");
 
     {
-        let OpenOutcome::ReadWrite { conn, .. } = open_and_migrate(&db_path).unwrap() else {
+        let OpenOutcome::ReadWrite { conn, .. } =
+            open_and_migrate_with(&db_path, &MIGRATIONS[..1]).unwrap()
+        else {
             panic!("expected ReadWrite");
         };
         conn.execute(
@@ -207,7 +233,7 @@ fn sequential_upgrades_keep_only_the_most_recent_backup() {
     let dir = tempfile::tempdir().unwrap();
     let db_path = dir.path().join("chats.sqlite");
 
-    open_and_migrate(&db_path).unwrap();
+    open_and_migrate_with(&db_path, &MIGRATIONS[..1]).unwrap();
 
     fn v2(tx: &Transaction<'_>) -> rusqlite::Result<()> {
         tx.execute("ALTER TABLE sessions ADD COLUMN v2_note TEXT", [])?;
@@ -379,4 +405,160 @@ fn published_fixtures_match_the_schema_the_migrations_build() {
             fixture.version
         );
     }
+}
+
+#[test]
+fn directory_migrates_split_cards_once_and_preserves_the_full_history() {
+    use super::super::chat_directory::sync;
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = dir.path().join("agent-runtime");
+    let path = runtime.join("chats.sqlite");
+    let home = crate::platform::paths::home_dir()
+        .to_string_lossy()
+        .into_owned();
+    let project = format!("{home}/project");
+    let OpenOutcome::ReadWrite { conn, .. } =
+        open_and_migrate_with(&path, &MIGRATIONS[..1]).unwrap()
+    else {
+        panic!()
+    };
+    let insert = |conn: &Connection, id: usize, root: &str| {
+        conn.execute(
+            "INSERT INTO sessions(id,workspace_root,provider_id,created_at,updated_at)
+            VALUES (?1,?2,'codex','2026-01-01','2026-01-02')",
+            rusqlite::params![format!("thread-{id}"), root],
+        )
+        .unwrap();
+    };
+    for i in 0..10 {
+        insert(&conn, i, &home);
+    }
+    for i in 25..28 {
+        insert(&conn, i, &project);
+    }
+    drop(conn);
+    let records:Vec<_> = (10..25).map(|i| json!({"workspaceRoot":home,"sessionId":format!("thread-{i}"),"availability":"available"})).collect();
+    std::fs::write(
+        runtime.join("conversations.json"),
+        json!({"records":records}).to_string(),
+    )
+    .unwrap();
+    let pane = |id: usize| json!({"folder":(id>=25).then_some(&project),"saved":{"Chat":{"thread":format!("thread-{id}")}}});
+    let mut cards: Vec<_> = (0..18)
+        .chain(25..27)
+        .map(|i| json!({"machine":"local","chats":[pane(i)]}))
+        .collect();
+    cards.push(json!({"machine":"local","chats":[pane(18),pane(19)]}));
+    cards.push(json!({"machine":"local","chats":[{"saved":{"Terminal":{}}}, {"saved":null}]}));
+    cards.push(json!({"machine":"remote:x","chats":[pane(20)]}));
+    let hash = blake3::hash(b"__puppytwo_sidebar_library__").to_hex();
+    let workbench = dir.path().join("workbench");
+    std::fs::create_dir(&workbench).unwrap();
+    let layout = workbench.join(format!("{hash}.json"));
+    cards[0]["space"] = json!("group-a");
+    cards[0]["chats"][0]["sent_order"] = json!(42);
+    let spaces = json!([{"id":"group-a","name":"Work","machine":"local","folded":true},
+                       {"id":"ignore","name":"Other","machine":"remote:x"}]);
+    std::fs::write(
+        &layout,
+        json!({"version":3,"cards":cards,"spaces":spaces}).to_string(),
+    )
+    .unwrap();
+    let OpenOutcome::ReadWrite {
+        mut conn,
+        backup_created,
+        ..
+    } = open_and_migrate(&path).unwrap()
+    else {
+        panic!()
+    };
+    assert!(backup_created.unwrap().is_file());
+    let projects = super::super::chat_projects::sync(&mut conn, None, &[])
+        .unwrap()
+        .unwrap();
+    assert_eq!(projects.groups, vec![("group-a".into(), "Work".into())]);
+    assert_eq!(projects.rows[0].key.1, "thread-0");
+    assert_eq!(projects.rows[0].group.as_deref(), Some("group-a"));
+    assert!(
+        super::super::chat_projects::sync(
+            &mut conn,
+            Some(projects.revision - 1),
+            &[
+                crate::agent::contract::chat_directory::ProjectEdit::Remove {
+                    id: "group-a".into()
+                }
+            ]
+        )
+        .unwrap()
+        .is_none()
+    );
+    let snapshot = sync(&mut conn, &[], 0, Some(&home)).unwrap();
+    assert_eq!(snapshot.entries.len(), 25);
+    assert_eq!(snapshot.entries.iter().filter(|e| e.listed).count(), 20);
+    assert!(snapshot.entries.iter().all(|e| e.key.0 == home));
+    let all = sync(&mut conn, &[], 0, None).unwrap();
+    assert_eq!(all.entries.len(), 28);
+    assert_eq!(all.entries.iter().filter(|e| e.listed).count(), 22);
+    let key = (home.clone(), "thread-0".to_owned());
+    let edit = [(key.clone(), false)];
+    let delta = sync(&mut conn, &edit, all.revision, None).unwrap();
+    assert_eq!(delta.entries.len(), 1);
+    assert!(!delta.entries[0].listed);
+    assert!(
+        sync(&mut conn, &edit, delta.revision, None)
+            .unwrap()
+            .entries
+            .is_empty()
+    );
+    std::fs::remove_file(&layout).unwrap();
+    drop(conn);
+    let OpenOutcome::ReadWrite { mut conn, .. } = open_and_migrate(&path).unwrap() else {
+        panic!()
+    };
+    assert!(
+        !sync(&mut conn, &[], 0, None)
+            .unwrap()
+            .entries
+            .iter()
+            .find(|e| e.key == key)
+            .unwrap()
+            .listed
+    );
+    conn.execute(
+        "INSERT INTO events(session_id,sequence,schema_version,kind,emitted_at,envelope)
+        VALUES ('thread-0',1,1,'user.message','now','{}')",
+        [],
+    )
+    .unwrap();
+    let restored = sync(&mut conn, &[], delta.revision, None).unwrap();
+    assert!(restored.entries[0].listed);
+    insert(&conn, 28, &project);
+    assert!(
+        sync(&mut conn, &[], restored.revision, Some(&home))
+            .unwrap()
+            .entries
+            .is_empty()
+    );
+    let added = sync(&mut conn, &[], restored.revision, None).unwrap();
+    assert_eq!(added.entries.len(), 1);
+    assert!(added.entries[0].listed);
+    conn.execute(
+        "UPDATE sessions SET archived_at='today' WHERE id='thread-28'",
+        [],
+    )
+    .unwrap();
+    assert!(!sync(&mut conn, &[], added.revision, None).unwrap().entries[0].listed);
+    drop(conn);
+    let OpenOutcome::ReadOnlyNewerSchema { conn, .. } =
+        open_and_migrate_with(&path, &MIGRATIONS[..1]).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(
+        conn.query_row("SELECT COUNT(*) FROM sessions", [], |r| r.get::<_, u32>(0))
+            .unwrap(),
+        14
+    );
+    assert!(conn.execute("DELETE FROM sessions", []).is_err());
 }

@@ -57,13 +57,20 @@ pub struct RelayRoute {
 pub struct Device {
     #[serde(default, deserialize_with = "relay_routes")]
     pub routes: Option<Vec<RelayRoute>>,
+    /// Canonical DeviceId after catalog normalization.
     pub id: String,
+    /// Replaceable authority address. Legacy catalogs used id for both.
+    #[serde(default)]
+    pub registration_id: String,
     pub name: String,
     #[serde(default)]
     pub platform: String,
     /// Provider association, never an authorization decision.
     #[serde(default)]
     pub managed_by: Option<String>,
+    /// Absent on servers that cannot synchronize the inbound pause setting.
+    #[serde(default)]
+    pub inbound_paused: Option<bool>,
     /// "active" or "paused".
     #[serde(default)]
     pub state: String,
@@ -113,6 +120,18 @@ fn relay_routes<'de, D: serde::Deserializer<'de>>(
 }
 
 impl Device {
+    pub fn registration(&self) -> &str {
+        if self.registration_id.is_empty() {
+            &self.id
+        } else {
+            &self.registration_id
+        }
+    }
+
+    pub fn matches_address(&self, id: &str) -> bool {
+        self.id.eq_ignore_ascii_case(id) || self.registration().eq_ignore_ascii_case(id)
+    }
+
     pub fn paused(&self) -> bool {
         self.state == "paused"
     }
@@ -214,10 +233,33 @@ pub fn parse_catalog(value: &Value) -> Result<Vec<Device>, HostError> {
     let mut seen = std::collections::HashSet::new();
     Ok(devices
         .iter()
-        .filter_map(|d| serde_json::from_value::<Device>(d.clone()).ok())
-        .filter(|d| uuid(&d.id) && d.state != "revoked" && seen.insert(d.id.to_ascii_lowercase()))
+        .filter_map(|row| {
+            let mut d = serde_json::from_value::<Device>(row.clone()).ok()?;
+            if !uuid(&d.id)
+                || d.state == "revoked"
+                || row
+                    .get("registration_id")
+                    .is_some_and(|_| !d.registration_id.eq_ignore_ascii_case(&d.id))
+            {
+                return None;
+            }
+            d.id.make_ascii_lowercase();
+            d.registration_id = d.id.clone();
+            if let Some(identity) = row.get("device_id") {
+                let id = identity.as_str()?;
+                if id.starts_with("vm:") && id.len() > 3 {
+                    d.managed_by = Some("cloud".into());
+                    d.id = id.to_owned();
+                } else {
+                    if !uuid(id) || uuid::Uuid::parse_str(id).ok()?.is_nil() {
+                        return None;
+                    }
+                    d.id = id.to_ascii_lowercase();
+                }
+            }
+            seen.insert(d.id.clone()).then_some(d)
+        })
         .map(|mut d| {
-            d.id = d.id.to_lowercase();
             if let Some(routes) = &mut d.routes {
                 if !d.online {
                     routes.clear();
@@ -258,7 +300,7 @@ pub trait Cloud: Send + Sync {
     fn catalog(&self) -> Result<Value, HostError>;
     /// `POST /hosts/devices/{device}/ssh-certificate`.
     fn certificate(&self, device: &str, public_key: &str) -> Result<Value, HostError>;
-    /// `DELETE /hosts/devices/{device}`: one of the owner's computers, removed.
+    /// Signed revocation only. An earlier server may purge history on DELETE.
     fn revoke(&self, device: &str) -> Result<Value, HostError>;
     /// The origin a tunnel uses when the certificate names no gateway.
     fn origin(&self) -> url::Url;
@@ -298,12 +340,75 @@ pub fn auth_failure(error: &AuthError) -> HostError {
     }
 }
 
+/// A caller failure happens before the target even gets a chance to authorize a folder.
+/// In particular a 403 here is not evidence that the folder was revoked.
+pub fn caller_failure(error: AuthError) -> HostError {
+    let mut failure = auth_failure(&error);
+    if super::status_client::removal_code(&error).is_some() {
+        return failure;
+    }
+    failure.code = match error {
+        AuthError::SecureStorage => "caller_identity",
+        AuthError::Expired | AuthError::InvalidCredentials | AuthError::SessionChanged => "caller_session",
+        _ if failure.status == 401 => "caller_session",
+        _ if matches!(failure.status, 404 | 405 | 422) => "caller_protocol",
+        _ if matches!(failure.status, 0 | 502..=504) => "caller_network",
+        _ => "caller_registration",
+    }.into();
+    // Registration did not write a file. An ambiguous response concerns only the registration.
+    failure.outcome_unknown = false;
+    failure
+}
+
 /// The access side through the account's broker.
 pub struct BrokerCloud {
     pub broker: Arc<Broker>,
     pub binding: Binding,
     pub cancel: Cancellation,
 }
+impl BrokerCloud {
+    /// Sign the action and target together. Never fall back to legacy DELETE
+    /// on an older server, where it could also purge the computer's history.
+    fn access(&self, device: &str, action: &str) -> Result<Value, HostError> {
+        if !uuid(device) {
+            return Err(HostError::new("invalid_request"));
+        }
+        let headers = super::status_client::caller_headers_for_account(
+            &self.broker,
+            &self.binding,
+            &format!("{action}-access"),
+            device,
+            &self.cancel,
+        )
+        .map_err(|e| auth_failure(&e))?;
+        let request = ApiRequest {
+            idempotency_key: None,
+            method: reqwest::Method::POST,
+            path: format!("/hosts/devices/{device}/access/{action}"),
+            query: vec![],
+            body: None,
+        };
+        let result = self.broker.request_scoped_with_headers(
+            &self.binding,
+            &request,
+            &headers,
+            &self.cancel,
+        );
+        if let Err(ref error) = result {
+            super::status_client::note_signed_refusal(&self.binding, &headers, error);
+        }
+        result.map_err(|e| auth_failure(&e))
+    }
+
+    pub fn report_pause(&self, device: &str, paused: bool) -> Result<(), HostError> {
+        let result = self.access(device, if paused { "pause" } else { "resume" })?;
+        if result["paused"] != paused {
+            return Err(HostError::new("invalid_response"));
+        }
+        Ok(())
+    }
+}
+
 impl Cloud for BrokerCloud {
     fn catalog(&self) -> Result<Value, HostError> {
         let request = ApiRequest {
@@ -316,10 +421,12 @@ impl Cloud for BrokerCloud {
         self.broker
             .request_scoped(&self.binding, &request, &self.cancel)
             .map_err(|e| {
-                if super::status_client::removal_code(&e) == Some("session_revoked") {
+                let mut failure = auth_failure(&e);
+                if let Some(code) = super::status_client::removal_code(&e) {
                     super::status_client::note_caller_refusal(&self.binding, &e);
+                    failure.code = code.into();
                 }
-                auth_failure(&e)
+                failure
             })
     }
     fn certificate(&self, device: &str, public_key: &str) -> Result<Value, HostError> {
@@ -333,7 +440,7 @@ impl Cloud for BrokerCloud {
             device,
             &self.cancel,
         )
-        .map_err(|e| auth_failure(&e))?;
+        .map_err(caller_failure)?;
         let request = ApiRequest {
             idempotency_key: None,
             method: reqwest::Method::POST,
@@ -348,24 +455,16 @@ impl Cloud for BrokerCloud {
             &self.cancel,
         );
         if let Err(ref err) = result {
-            super::status_client::note_caller_refusal(&self.binding, err);
+            super::status_client::note_signed_refusal(&self.binding, &headers, err);
         }
         result.map_err(|e| auth_failure(&e))
     }
     fn revoke(&self, device: &str) -> Result<Value, HostError> {
-        if !uuid(device) {
-            return Err(HostError::new("invalid_request"));
+        let result = self.access(device, "revoke")?;
+        if result["revoked"].as_bool().is_none() {
+            return Err(HostError::new("invalid_response"));
         }
-        let request = ApiRequest {
-            idempotency_key: None,
-            method: reqwest::Method::DELETE,
-            path: format!("/hosts/devices/{device}"),
-            query: vec![],
-            body: None,
-        };
-        self.broker
-            .request_scoped(&self.binding, &request, &self.cancel)
-            .map_err(|e| auth_failure(&e))
+        Ok(result)
     }
     fn origin(&self) -> url::Url {
         let api = url::Url::parse(self.binding.environment.api()).expect("validated API");
@@ -384,12 +483,12 @@ impl Cloud for BrokerCloud {
             folder,
             &self.cancel,
         )
-        .map_err(|e| auth_failure(&e))?;
+        .map_err(caller_failure)?;
         let result =
             self.broker
                 .host_tunnel_with_headers(&self.binding, url, &headers, &self.cancel);
         if let Err(ref err) = result {
-            super::status_client::note_caller_refusal(&self.binding, err);
+            super::status_client::note_signed_refusal(&self.binding, &headers, err);
         }
         result
             .map(|socket| Box::new(socket) as Box<dyn Socket>)
@@ -422,7 +521,7 @@ async fn ready(socket: &mut Box<dyn Socket>) -> Result<(), HostError> {
     };
     tokio::time::timeout(Duration::from_secs(20), wait)
         .await
-        .map_err(|_| HostError::new("device_offline"))?
+        .map_err(|_| HostError::new("device_timeout"))?
 }
 /// The tunnel's binary messages as a byte stream (`socketStream`).
 pub(super) fn bytes(socket: Box<dyn Socket>) -> tokio::io::DuplexStream {
@@ -571,7 +670,24 @@ impl Hosts {
     /// binding survives reconnect. Never wait for a slot opening this catalog.
     pub fn observe_catalog(&self, devices: &[Device]) {
         let slots = self.slots.lock().unwrap().clone();
-        let bindings = self.devices_by_folder.lock().unwrap().clone();
+        // A legacy tab may still be bound to the registration. Upgrade only
+        // when this exact grant and folder are both present in this snapshot.
+        let bindings = {
+            let mut bindings = self.devices_by_folder.lock().unwrap();
+            for d in devices
+                .iter()
+                .filter(|d| d.registration() != d.id && d.managed_by.is_none())
+            {
+                for folder in &d.folders {
+                    if let Some(owner) = bindings.get_mut(&folder.id)
+                        && owner.eq_ignore_ascii_case(d.registration())
+                    {
+                        owner.clone_from(&d.id);
+                    }
+                }
+            }
+            bindings.clone()
+        };
         for (folder, slot) in slots {
             let Ok(mut current) = slot.try_lock() else {
                 continue;
@@ -636,7 +752,7 @@ impl Hosts {
         }
         self.bind_folder(&device.id, folder)?;
         let key = new_key();
-        let (id, line) = (device.id.clone(), public_line(&key));
+        let (id, line) = (device.registration().to_owned(), public_line(&key));
         let issued = self
             .blocking(move |cloud| cloud.certificate(&id, &line))
             .await?;
@@ -770,7 +886,9 @@ impl Hosts {
                     return Ok(value);
                 }
                 Err(error) => {
-                    let retry = matches!(error.status, 0 | 502 | 504) && attempt + 1 < attempts;
+                    let retry = !error.code.starts_with("caller_")
+                        && matches!(error.status, 0 | 502 | 504)
+                        && attempt + 1 < attempts;
                     last = error;
                     if !retry {
                         break;
@@ -812,7 +930,7 @@ impl Hosts {
                         }
                     }
                     drop(guard);
-                    "device_offline".to_owned()
+                    "device_disconnected".to_owned()
                 }
                 Err(error) if matches!(error.status, 401 | 403 | 404) => {
                     emit(FolderEvent::Unavailable(error));

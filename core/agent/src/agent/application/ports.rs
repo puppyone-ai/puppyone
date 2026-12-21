@@ -221,6 +221,11 @@ pub struct LoadedChatRecord {
 /// Durable chat-records port consumed by `AgentEventJournal`, session lifecycle,
 /// and history queries (implemented by `ChatRecordStore` over `chats.sqlite`).
 pub trait ChatRecords {
+    /// Sidebar membership is optional on older Hosts and cloud history.
+    fn history_only(&self, _root: String) -> Pending<std::collections::HashSet<String>> {
+        Box::pin(async { Ok(Default::default()) })
+    }
+
     /// Cached availability state of the underlying store.
     fn health(&self) -> ChatRecordStoreHealth;
 

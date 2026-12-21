@@ -155,6 +155,11 @@ fn parse_agent_request_body(channel: &str, value: &Value) -> Contract<Value> {
             .opt("scanId", compact_opaque_id(field("scanId"), "scanId")?)
             .opt("limit", optional_page_size(field("limit"), "limit")?)
             .build(),
+        "agent:session-rename" => Obj::new()
+            .set("rootPath", root_path(&input)?)
+            .set("sessionId", session_id(&input)?)
+            .set("title", required_string(field("title"), "title", 200)?)
+            .build(),
         "agent:session-fork" | "agent:session-archive" | "agent:session-delete" => Obj::new()
             .set("rootPath", root_path(&input)?)
             .set("sessionId", session_id(&input)?)
@@ -307,9 +312,17 @@ fn parse_agent_request_body(channel: &str, value: &Value) -> Contract<Value> {
                     compact_opaque_id(field("commandId"), "commandId")?,
                 );
             if interrupt {
+                let target = if field("queuedCommandId").is_some() {
+                    if field("turnId").is_some() {
+                        return Err(contract_error("queuedCommandId", "cannot accompany turnId"));
+                    }
+                    "queuedCommandId"
+                } else {
+                    "turnId"
+                };
                 body = body
                     .spread(&command_preconditions(&input)?)
-                    .set("turnId", required_opaque_id(field("turnId"), "turnId")?);
+                    .set(target, required_opaque_id(field(target), target)?);
             }
             body.build()
         }
@@ -396,7 +409,8 @@ pub fn assert_agent_ipc_response(channel: &str, value: &Value) -> Contract<Value
         }
         "agent:session-open" => sanitize_agent_session_open_result(value),
         "agent:sessions-list" => sanitize_agent_sessions_list_response(value),
-        "agent:session-archive"
+        "agent:session-rename"
+        | "agent:session-archive"
         | "agent:session-delete"
         | "agent:session-close"
         | "agent:session-feed-ack"

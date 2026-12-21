@@ -23,6 +23,7 @@ pub(in crate::app) struct AgentCore {
     pub launcher: Entity<AgentBenchLauncher>,
     pub sessions: Entity<Sessions>,
     pub sidebar: Entity<AgentSidebar>,
+    pub overview: crate::app::overview::Overview,
     /// ADE View's own "New cloud machine" modal sheet (decoupled from IDE's `CreateProject`).
     pub new_machine: Entity<NewCloudMachine>,
     /// Whether the Agent-view main-canvas `AgentBench` currently displays its
@@ -82,6 +83,7 @@ impl AgentCore {
             launcher,
             sessions,
             sidebar,
+            overview: Default::default(),
             new_machine,
             live: Default::default(),
             bench_has_header: false,

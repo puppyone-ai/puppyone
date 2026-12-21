@@ -2,6 +2,16 @@ use super::*;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+#[test]
+fn only_outbound_operations_use_the_client_identity() {
+    for scope in ["screen", "tunnel", "ssh-certificate", "statuses", "statuses-stream", "revoke-client"] {
+        assert!(client_scope(scope));
+    }
+    for scope in ["session-status", "window-heartbeat", "pause-access", "resume-access", "revoke-access"] {
+        assert!(!client_scope(scope));
+    }
+}
+
 fn removal_binding(user: &str, epoch: u64) -> Binding {
     Binding {
         user: user.into(),
@@ -408,6 +418,7 @@ fn device_before_catalog_respects_mute_and_keeps_unread_until_seen() {
         assert!(store.apply_stream_event(None, event).is_empty());
     }
     assert!(store.device("mac").unwrap().window_online);
+    assert!(!store.device("mac").unwrap().inventory_loaded);
     assert!(store.is_device_muted("mac"));
     let status = |revision, state| HostStatusStreamEvent::Status {
         device_id: "mac".into(),
@@ -429,6 +440,14 @@ fn device_before_catalog_respects_mute_and_keeps_unread_until_seen() {
             .is_empty()
     );
     assert!(store.is_unread("MAC", "task"));
+    let mut early = store.clone();
+    assert!(early.bind_registration("mac", "stable"));
+    assert!(!early.bind_registration("mac", "stable"));
+    assert!(early.device("mac").is_none());
+    assert_eq!(early.device("stable").unwrap().device_id, "stable");
+    assert!(early.is_device_muted("stable"));
+    assert!(early.is_unread("stable", "task"));
+    assert!(early.session("stable", "task").is_some());
     store.mark_seen("Mac", "task");
     assert!(!store.is_unread("mac", "task"));
     store.set_device_muted("MAC", false);
@@ -684,4 +703,18 @@ fn late_identity_resolution_drops_only_the_loopback_and_its_unread_status() {
     assert!(!store.is_unread("here", "same-session"));
     assert!(store.is_unread("away", "same-session"));
     assert!(store.device("away").is_some());
+}
+
+#[test]
+fn only_a_valid_sessions_array_can_replace_the_inventory() {
+    let mut store = RemoteStatusStore::new();
+    for device in [
+        json!({"id": "mac"}),
+        json!({"id": "mac", "sessions": [null]}),
+    ] {
+        assert!(parse_statuses_response(&json!({"devices": [device]})).is_none());
+    }
+    let empty = parse_statuses_response(&json!({"devices": [{"id": "mac", "sessions": []}]}));
+    store.apply_reconcile(None, empty.unwrap());
+    assert!(store.device("mac").unwrap().inventory_loaded);
 }

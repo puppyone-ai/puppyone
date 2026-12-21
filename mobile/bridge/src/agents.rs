@@ -12,7 +12,7 @@
 //! blocking [`Job`]s on background threads (ticking every second while the
 //! computer wakes so the app can show the elapsed time).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -23,6 +23,8 @@ use po_client::features::session_ports::cloud_computer::{
     Readiness, StatusTone, Step, account_name, agent_icon_key, agent_label, cloud_agent,
     cloud_agents, reach_with, status_row_for,
 };
+use po_client::features::session_ports::host::CatalogStart;
+use po_contracts::agent::contract::session_port::{AgentAvailability, AgentCatalogMode};
 #[cfg(test)]
 use po_contracts::agent::contract::session_port::SessionSummary;
 use po_contracts::wake::Wake;
@@ -200,6 +202,7 @@ pub(crate) struct AgentsCore {
     listener: Mutex<Option<Arc<ListenerHandle>>>,
     /// The signed-in account's way to its computers' Hosts, and whose it is.
     hosts: Mutex<Option<(String, Arc<Hosts>)>>,
+    watches: Mutex<HashMap<String, tokio::task::JoinHandle<()>>>,
 }
 
 impl AgentsCore {
@@ -209,6 +212,7 @@ impl AgentsCore {
             access: Mutex::new(None),
             listener: Mutex::new(None),
             hosts: Mutex::new(None),
+            watches: Mutex::default(),
         })
     }
 
@@ -252,6 +256,7 @@ impl AgentsCore {
             agents.clear_all();
             ids
         };
+        for (_, watch) in self.watches.lock().unwrap().drain() { watch.abort(); }
         if let Some((_, hosts)) = self.hosts.lock().unwrap().take() {
             hosts.close_all();
         }
@@ -340,6 +345,25 @@ impl AgentsCore {
     }
 
     fn drive(self: &Arc<Self>, computer_id: &str, step: Step) {
+        if let Some((project, host, updates)) = step.catalog_watch {
+            let core = Arc::downgrade(self);
+            let key = project.clone();
+            let task = crate::runtime::get().spawn(async move {
+                let mut cursor = CatalogStart::Follow(updates);
+                while let Some(result) = cursor.next(AgentCatalogMode::Detailed).await {
+                    let Some(core) = core.upgrade() else { return };
+                    let (caps, next) = match result {
+                        Ok(snapshot) => (Ok(snapshot.capabilities), Some(snapshot.updates)),
+                        Err(error) => (Err(error), None),
+                    };
+                    if !core.agents.lock().unwrap().update_catalog(&project, &host, caps) { return; }
+                    core.notify(&project);
+                    let Some(updates) = next else { return };
+                    cursor = CatalogStart::Follow(updates);
+                }
+            });
+            if let Some(old) = self.watches.lock().unwrap().insert(key, task) { old.abort(); }
+        }
         self.notify(computer_id);
         // A phone has no terminal to open a sign-in in: its status row says
         // where to sign in instead.
@@ -353,6 +377,7 @@ impl AgentsCore {
         let core = self.clone();
         let project = job.project().to_owned();
         let long = job.is_long();
+        if long && let Some(watch) = self.watches.lock().unwrap().remove(&project) { watch.abort(); }
         std::thread::spawn(move || {
             let finished = Arc::new(AtomicBool::new(false));
             if long {
@@ -438,8 +463,10 @@ impl AgentsCore {
                     icon_key: project
                         .map(|p| p.cli_icon_key(&agent))
                         .unwrap_or_else(|| agent_icon_key(&agent)),
-                    installed: true,
-                    installable: true,
+                    installed: project.is_some_and(|p| p.offered(&agent).is_some() || p.agent_list.iter().flatten().any(|row| {
+                        row.id == agent && matches!(row.availability, AgentAvailability::Detected | AgentAvailability::Ready | AgentAvailability::SignInRequired)
+                    })),
+                    installable: false,
                     logged_in: agents.readiness(computer_id, &agent) == Readiness::Ready,
                     supports_device_code: false,
                     selected: selected.as_deref() == Some(agent.as_str()),

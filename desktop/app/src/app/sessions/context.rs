@@ -12,6 +12,20 @@ pub(super) struct WorkspaceStore {
 }
 
 impl WorkspaceStore {
+    pub(super) fn upgrade_remote_address(&mut self, registration: &str, device: &str) -> bool {
+        if let Some(WorkspaceTarget::Remote { folder_id, .. }) =
+            self.last.remove(&Machine::remote(registration))
+        {
+            self.last
+                .entry(Machine::remote(device))
+                .or_insert(WorkspaceTarget::Remote {
+                    device_id: device.to_owned(),
+                    folder_id,
+                });
+        }
+        self.active.upgrade_remote_address(registration, device)
+    }
+
     fn remember(&mut self, target: &WorkspaceTarget) {
         self.last.insert(target.machine(), target.clone());
     }
@@ -31,7 +45,11 @@ impl Sessions {
             return false;
         }
         self.navigation.last.retain(|m, _| *m == Machine::Local);
+        if self.forget_remote_threads(|_| true) {
+            self.persist();
+        }
         self.remote_states.clear();
+        self.retired_remote.clear();
         self.remote_unread.clear();
         self.recent.retain(|id| {
             self.library
@@ -87,7 +105,7 @@ impl Sessions {
     /// A browse intent may have no chat. Leave the outgoing card and its
     /// native views alive, but detach them from focus, read receipts and input.
     pub fn browse_workspace(&mut self, target: WorkspaceTarget, cx: &mut Context<Self>) {
-        if self.context().workspace() == Some(&target) {
+        if !self.machine_visible(&target.machine()) || self.context().workspace() == Some(&target) {
             return;
         }
         if target.machine() != Machine::Local {
@@ -105,6 +123,7 @@ impl Sessions {
     }
 
     fn finish_browse(&mut self, cx: &mut Context<Self>) {
+        self.detach_directory_if_needed();
         if self.pending_cloud_card.take().is_some() {
             self.workbench
                 .update(cx, |b, cx| b.set_pending_card(None, cx));
@@ -144,6 +163,7 @@ impl Sessions {
         if let Some(pending) = self.pending_cloud_card.as_mut() {
             pending.generation = generation;
         }
+        self.detach_directory_if_needed();
         cx.emit(SessionsEvent::Activated { generation });
         cx.notify();
     }
@@ -184,6 +204,9 @@ impl Sessions {
     }
 
     pub(in crate::app) fn chat_notice(&self, cx: &App) -> Option<ChatNotice> {
+        if let Some(issue) = self.connection_notice(cx) {
+            return Some(issue);
+        }
         if self.chat_visible(cx) {
             return None;
         }

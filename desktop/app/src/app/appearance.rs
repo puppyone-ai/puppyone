@@ -95,9 +95,11 @@ impl WindowPreferences {
             .sidebar
             .width
             .unwrap_or_else(|| {
-                if p.experimental.left_sidebar_layout
-                    == crate::features::settings::LeftSidebarLayout::ComputerGrid
-                {
+                use crate::features::settings::LeftSidebarLayout;
+                if matches!(
+                    p.experimental.left_sidebar_layout,
+                    LeftSidebarLayout::ComputerGrid | LeftSidebarLayout::Arc
+                ) {
                     DEFAULT_AGENT_WIDTH
                 } else {
                     DEFAULT_EXPLORER_WIDTH
@@ -108,7 +110,12 @@ impl WindowPreferences {
         let stored = StoredPanes {
             explorer_collapsed: p.sidebar_collapsed,
             explorer_width: p.explorer_width.unwrap_or_else(|| Self::initial_width(p)),
-            right_width: p.right_sidebar_width,
+            right_width: if p.workspace_view == WorkspaceView::Agent {
+                p.ade_drawer_width
+                    .unwrap_or(crate::theme::pane::DEFAULT_ADE_DRAWER_WIDTH)
+            } else {
+                p.right_sidebar_width
+            },
         };
         self.panes.changed(stored).copied()
     }

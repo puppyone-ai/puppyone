@@ -514,7 +514,10 @@ impl Element for RichText {
             let cache_key = (self.id.clone(), key_hash);
             let cached = TEXT_LAYOUT_CACHE.with_borrow_mut(|cache| cache.get(&cache_key));
             if let Some(layout) = cached {
-                StyledText::new(self.text.display.clone()).with_layout(layout)
+                // A cache hit matches the column hint, not necessarily the
+                // final width GPUI will measure inside the row.
+                StyledText::new(self.text.display.clone())
+                    .with_cached_layout(layout, self.runs.clone())
             } else {
                 let styled =
                     StyledText::new(self.text.display.clone()).with_runs((*self.runs).clone());

@@ -227,10 +227,10 @@ describe("cross-platform stable release workflow", () => {
     const workflow = readFileSync(
       new URL("../../../../.github/workflows/desktop-stable-release.yml", import.meta.url),
       "utf8",
-    ).replace("needs: [build-macos, build-windows]", "needs: build-macos");
+    ).replace("needs: [build-macos, build-windows, upgrade-windows]", "needs: build-macos");
 
     expect(inspectStableReleaseWorkflow(workflow)).toContain(
-      "Stable publication must wait for both target builds",
+      "Stable publication must wait for both target builds and the actual product upgrade",
     );
   });
 

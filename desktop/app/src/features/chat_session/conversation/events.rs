@@ -196,10 +196,16 @@ impl UnifiedChatConversation {
         if self.session.capabilities().supports_compute_wake && !self.session.has_live_compute() {
             cx.emit(UnifiedChatEvent::ComputeIntent { submit: true });
         }
-        self.transcript.update(cx, |t, _| t.follow_latest());
-        if let Err(err) = self.session.submit_draft() {
-            self.drop_notice = Some(err.message.into());
-        }
+        self.transcript.update(cx, |t, _| t.follow_submission());
+        self.send_user_draft(cx);
         self.on_state_change(window, cx);
+    }
+
+    /// The composer and the launcher's one-shot handoff share this boundary.
+    pub(super) fn send_user_draft(&mut self, cx: &mut Context<Self>) {
+        match self.session.submit_draft() {
+            Ok(_) => cx.emit(UnifiedChatEvent::Submitted),
+            Err(err) => self.drop_notice = Some(err.message.into()),
+        }
     }
 }

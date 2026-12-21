@@ -4,6 +4,7 @@ import ai.puppyone.mobile.R
 import ai.puppyone.mobile.model.Appearance
 import ai.puppyone.mobile.model.Route
 import ai.puppyone.mobile.model.Store
+import ai.puppyone.mobile.model.creationDestination
 import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -74,6 +75,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
+import uniffi.po_mobile.AccessDevice
 
 /** A rounded group of rows on the grouped background. */
 @Composable
@@ -117,11 +120,11 @@ fun SettingsScreen(store: Store) {
                 }
             }
             if (store.spaces.isNotEmpty()) {
-                GroupTitle("Spaces")
+                GroupTitle("Organizations")
                 Group {
                     store.spaces.forEach { sp ->
                         ListItem(colors = rowColors, headlineContent = { Text(sp.name) },
-                            trailingContent = { Text("${store.computers.count { it.space == sp.name }}") })
+                            trailingContent = { Text("${store.computers.count { it.isCloud && it.organizationId == sp.id }}") })
                     }
                 }
             }
@@ -145,6 +148,7 @@ fun SettingsScreen(store: Store) {
                     trailingContent = { Text("${store.computers.size}", style = MaterialTheme.typography.bodyMedium) },
                     modifier = Modifier.clickable { store.push(Route.Computers) })
             }
+            if (store.core != null) AccessDevices(store)
             Spacer(Modifier.height(16.dp))
             Group {
                 ListItem(colors = rowColors, leadingContent = { Sym(R.drawable.ms_logout, tint = MaterialTheme.colorScheme.error) },
@@ -153,6 +157,61 @@ fun SettingsScreen(store: Store) {
         }
     }
     if (signOut) ConfirmDialog("Sign out?", "Agents on your computers keep working.", "Sign out", { signOut = false }) { store.signOut() }
+}
+
+@Composable
+private fun AccessDevices(store: Store) {
+    val core = store.core ?: return
+    var visible by remember { mutableStateOf(false) }
+    var devices by remember { mutableStateOf<List<AccessDevice>>(emptyList()) }
+    var selected by remember { mutableStateOf<AccessDevice?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    fun load(remove: AccessDevice? = null) {
+        if (busy) return
+        busy = true
+        failed = false
+        scope.launch {
+            try {
+                remove?.revoke()
+                devices = core.accessDevices()
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                devices = emptyList()
+                failed = true
+            } finally {
+                busy = false
+            }
+        }
+    }
+    GroupTitle("Device Access")
+    Group {
+        ListItem(colors = rowColors, headlineContent = { Text("Devices with computer access") },
+            trailingContent = { TextButton({ visible = true; load() }, enabled = !busy) {
+                Text(if (visible) "Refresh" else "Show")
+            } })
+        if (visible) when {
+            busy -> Text("Checking access…", Modifier.padding(16.dp))
+            failed -> Text("Couldn’t verify device access. Check your sign-in and refresh.", Modifier.padding(16.dp))
+            devices.isEmpty() -> Text("No devices have requested computer access yet.", Modifier.padding(16.dp))
+            else -> devices.forEach { device ->
+                ListItem(colors = rowColors, headlineContent = { Text(device.displayName()) },
+                    supportingContent = { Text("${device.platform()} · ${device.registration().takeLast(6)}") },
+                    trailingContent = {
+                        if (device.isCurrent()) Text("This device")
+                        else TextButton({ selected = device }) { Text("Revoke", color = MaterialTheme.colorScheme.error) }
+                    })
+            }
+        }
+    }
+    selected?.let { device ->
+        ConfirmDialog("Revoke computer access?", "${device.displayName()} (${device.registration().takeLast(6)}) will lose access. No computers or files are deleted.", "Revoke", { selected = null }) {
+            selected = null
+            load(device)
+        }
+    }
 }
 
 @Composable
@@ -198,7 +257,11 @@ fun NewComputerScreen(store: Store) {
     var size by remember { mutableStateOf(SIZES[0]) }
     var region by remember { mutableStateOf(REGIONS[0]) }
     val scope = rememberCoroutineScope()
-    val operation = rememberSaveable(name, shape, color) { java.util.UUID.randomUUID().toString() }
+    val destinations = store.spaces.filter { it.canCreateProjects }
+    var selectedOrg by rememberSaveable { mutableStateOf<String?>(null) }
+    val destination = destinations.creationDestination(selectedOrg)
+    var choosingOrg by remember { mutableStateOf(false) }
+    val operation = rememberSaveable(name, shape, color, destination?.id) { java.util.UUID.randomUUID().toString() }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     Scaffold(topBar = {
@@ -210,9 +273,10 @@ fun NewComputerScreen(store: Store) {
                 val label = name.ifBlank { store.shapes[shape]?.nick ?: "Cloud computer" }
                 val intentShape = shape
                 val intentColor = color
+                selectedOrg = destination?.id
                 scope.launch {
                     try {
-                        val id = store.provision(label, intentShape, intentColor, size, region, operation)
+                        val id = store.provision(label, intentShape, intentColor, size, region, operation, destination?.id)
                         if (store.signedIn && store.computer(id) != null) {
                             store.stack.removeAll { it == Route.NewComputer || it == Route.Computers }
                             store.push(Route.ComputerR(id))
@@ -221,10 +285,26 @@ fun NewComputerScreen(store: Store) {
                     catch (e: Exception) { error = e.message ?: "Could not create computer. Try again." }
                     finally { busy = false }
                 }
-            }, Modifier.padding(end = 8.dp), enabled = !busy && store.capabilities.provisioning) { Text(if (busy) "Creating…" else "Create") }
+            }, Modifier.padding(end = 8.dp), enabled = !busy && store.capabilities.provisioning && (store.isSample || destination != null)) { Text(if (busy) "Creating…" else "Create") }
         }
     }) { pad ->
         Column(Modifier.padding(top = pad.calculateTopPadding()).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).navigationBarsPadding().imePadding()) {
+            if (!store.isSample) {
+                Box {
+                    OutlinedButton(onClick = { choosingOrg = true }, enabled = !busy && destinations.isNotEmpty()) {
+                        Text(destination?.name ?: "Select an organization")
+                    }
+                    DropdownMenu(expanded = choosingOrg, onDismissRequest = { choosingOrg = false }) {
+                        destinations.forEach { org ->
+                            DropdownMenuItem(text = { Text(org.name) }, onClick = {
+                                selectedOrg = org.id
+                                choosingOrg = false
+                                error = null
+                            })
+                        }
+                    }
+                }
+            }
             LookPicker(store, shape, color, { shape = it }, { color = it })
             OutlinedTextField(name, { name = it }, label = { Text("Name") }, placeholder = { Text(store.shapes[shape]?.nick ?: "") }, singleLine = true,
                 modifier = Modifier.fillMaxWidth().padding(top = 24.dp))

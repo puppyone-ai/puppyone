@@ -329,7 +329,14 @@ impl Homepage {
             })
         };
         groups::groups(groups::Inputs {
-            spaces: if cloud { spaces.machines() } else { &[] },
+            spaces: if cloud {
+                spaces
+                    .active_organization()
+                    .map(std::slice::from_ref)
+                    .unwrap_or_default()
+            } else {
+                &[]
+            },
             items,
             dragging_path: self
                 .dragging_path
@@ -516,15 +523,17 @@ impl Homepage {
     /// `useHomepageCloudProjects().items`: the flat project list shared by Home
     /// and the Header project menu.
     pub(in crate::app) fn project_items(&self, cx: &App) -> Vec<Item> {
-        use crate::features::cloud::CatalogState as State;
         let account = crate::features::cloud::account::broker_and_binding(cx)
             .map(|(_, binding)| binding)
             .filter(|_| crate::features::flags::cloud_enabled(&self.preferences, cx));
         let catalog = self.catalog.read(cx);
-        let (cloud, activity) = match (&catalog.state, &account) {
-            (State::Ready(entries), Some(_)) => (entries.as_slice(), &catalog.activity),
-            _ => (&[][..], &catalog.activity),
+        let visible = catalog.visible_projects(cx);
+        let cloud = if account.is_some() {
+            visible.as_slice()
+        } else {
+            &[]
         };
+        let activity = &catalog.activity;
         let api = account.as_ref().map(|b| b.environment.api().to_owned());
         let hosted_git_origin = account
             .as_ref()

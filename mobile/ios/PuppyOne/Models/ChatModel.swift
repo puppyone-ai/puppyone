@@ -11,12 +11,18 @@ final class ChatModel: Identifiable {
     var f: String?
     var a: String
     var model: String?
+    var replyModelLabel: String?
     var effort: String?
+    var hostMode: String?
     var t: String
     var tm: String
     var st: ChatState
     // A directory summary may draw a badge but cannot grant controls or a Live Activity.
     var directoryOnly = false
+    /// Retained on the Host for history, without a sidebar membership.
+    var historyOnly = false
+    /// A display group cannot replace the folder grant (`f`) for files, sends or restore.
+    var hostProject: (id: String, name: String, rank: Int, position: Int)?
     var previewText: String
     var alwaysAllow: Bool
     var sessionId: String?
@@ -34,6 +40,13 @@ final class ChatModel: Identifiable {
 
     // MARK: Turns (for ChatView)
     var turns: [Turn]
+
+    // Switching tabs pops the view, not its unsent reply.
+    var replyDraft = ""
+    var replyAttachments: [String] = []
+    /// Measured inside the turn. A lazy stack can estimate a different height for earlier answers on re-entry.
+    @ObservationIgnored var readingOffset: CGPoint?
+    @ObservationIgnored var readingTurn: (id: String, distance: CGFloat)?
 
     // MARK: UI expansion state (persists across visits)
     var expandedSteps: Set<String> = []
@@ -86,7 +99,7 @@ final class ChatModel: Identifiable {
             state: st,
             agent: AgentKind(rawValue: a) ?? .puppy,
             owner: owner,
-            lastTurn: turns.last,
+            lastTurn: Self.activityTurn(in: turns, state: st),
             computerName: computerName
         )
     }
@@ -122,7 +135,7 @@ final class ChatModel: Identifiable {
             id: v.id,
             c: v.computerId,
             f: nil,
-            a: AgentKind(agentId: v.agentId).rawValue,
+            a: AgentKind(cloudId: v.agentId).rawValue,
             model: nil,
             t: v.title,
             tm: updated.map(Chat.compactTime) ?? "",
@@ -149,12 +162,23 @@ final class ChatModel: Identifiable {
         return Set(expandedSteps.filter { $0.hasPrefix(prefix) })
     }
 
+    /// Later queued messages cannot own a pending approval or live tools.
+    var activityTurn: Turn? { Self.activityTurn(in: turns, state: st) }
+
+    private static func activityTurn(in turns: [Turn], state: ChatState) -> Turn? {
+        if state == .approval { return turns.last(where: { $0.ask != nil }) }
+        if state == .working {
+            return turns.last(where: { $0.live != nil && !$0.queued }) ?? turns.last(where: { !$0.queued })
+        }
+        return turns.last
+    }
+
     func recomputePreview(computerName: String?) {
         let next = Self.computePreview(
             state: st,
             agent: agent,
             owner: owner,
-            lastTurn: turns.last,
+            lastTurn: activityTurn,
             computerName: computerName
         )
         if next != previewText {
@@ -176,6 +200,7 @@ final class ChatModel: Identifiable {
         case .approval:
             if let cmd = t?.ask?.cmd { return String(localized: "Wants to run \(cmd)") }
         case .queued:
+            if t?.status == "queued" { return String(localized: "Waiting") }
             return String(localized: "Waiting for \(computerName ?? "the computer")")
         default: break
         }
@@ -193,8 +218,8 @@ final class ChatModel: Identifiable {
         ChatActivityDigest(
             state: st,
             title: t,
-            lastStep: turns.last?.steps.last.map { "\($0.v) \($0.o)" },
-            approvalCmd: st == .approval ? turns.last?.ask?.cmd : nil,
+            lastStep: activityTurn?.steps.last.map { "\($0.v) \($0.o)" },
+            approvalCmd: st == .approval ? activityTurn?.ask?.cmd : nil,
             requestId: approvalId
         )
     }
@@ -226,7 +251,7 @@ final class ChatModel: Identifiable {
         } else {
             if t != row.title { t = row.title }
             applySummary(row)
-            let nextAgent = AgentKind(agentId: row.agentId).rawValue
+            let nextAgent = row.computerId.hasPrefix("device:") ? row.agentId : AgentKind(cloudId: row.agentId).rawValue
             if a != nextAgent { a = nextAgent }
         }
         if owner != row.ownerName { owner = row.ownerName }

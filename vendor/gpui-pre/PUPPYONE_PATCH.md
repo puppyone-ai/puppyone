@@ -2,10 +2,20 @@
 
 Upstream: `gpui-pre` 0.3.9 (Zed snapshot `93d745668805029476e6d7fbb19652116fed51de`).
 The source and Apache-2.0 license are vendored unchanged except for
-`src/text_system/line_wrapper.rs`, `src/text_system/line_layout.rs`, and
-`src/elements/text.rs` below. The crate's examples are left out
+`src/text_system/line_wrapper.rs`, `src/text_system/line_layout.rs`,
+`src/elements/text.rs`, `src/window.rs` and `src/platform.rs` below.
+The crate's examples are left out
 (with their `[[example]]` tables in `Cargo.toml`), except the one image a
 platform unit test reads.
+
+## Native window buttons
+
+The shared title bar calls `Window::set_traffic_light_position` when a window
+uses leading controls. Expose the method on every target so this call compiles
+on Linux and Windows too. Their `PlatformWindow` implementations inherit the
+existing empty default. AppKit continues to handle the native buttons on macOS.
+
+## Line wrapping
 
 `LineWrapper::wrap_line` and `LineLayout::compute_wrap_boundaries` (the multi-run
 shaping path used by `StyledText` / `RichText`) treat every non-word character as
@@ -37,14 +47,32 @@ slices before transferring any cached layouts. An unavailable range is a cache
 miss, and the next text layout can be shaped normally. Covered by
 `stale_line_ranges_miss_instead_of_indexing_a_shorter_frame`.
 
-# Cached `TextLayout` reuse (`StyledText::with_layout`)
+# Cached `TextLayout` reuse (`StyledText::with_cached_layout`)
 
 In virtualized chat transcripts (`list()`), scrolling rebuilds visible `RichText`
 elements on every frame. `TextLayout::layout` already short-circuits when its
 `TextLayoutInner` holds a cached size for the same `wrap_width`, but
 `StyledText::new` always started with an empty `TextLayout::default()`. Adding
-`StyledText::with_layout(self, layout: TextLayout) -> Self` in
-`src/elements/text.rs` lets `src/ui/rich_text` reuse the previously shaped
+`StyledText::with_cached_layout` in `src/elements/text.rs` lets
+`desktop/ui/src/ui/rich_text` reuse the previously shaped
 `TextLayout` across scroll frames when text, runs, style, scale factor, and
 container width are unchanged, avoiding repeated `shape_text` and `resolve_font`
 work on every 120Hz scroll tick.
+
+The column width used for cache lookup is a hint. A parent can measure the
+same paragraph at a different width during resize. Each hit supplies the
+original shared text runs alongside the layout so remeasurement preserves
+weight, italics, colors and decorations. Unchanged widths still skip shaping
+without copying the run vector. Covered by `cached_reflow_preserves_inline_fonts`.
+
+# Tail append motion for existing chats
+
+`ListState::animate_tail_append` opts a single send into a short transition.
+The list measures the displacement of the previous last row during its usual
+bottom-up layout. It fills the extra visible area above that row as the new
+rows enter. The previous item keeps its identity through the receipt, and
+streaming growth follows normally. A reset or manual scroll cancels motion.
+Other lists keep the default behavior.
+
+The native chat integration tests in `send_stability.rs` use the test clock
+and `Window::simulate_next_frame` to exercise the transition.

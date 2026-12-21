@@ -132,6 +132,11 @@ fn check_drawer_navigation(cx: &mut TestAppContext, custom: bool) {
         })
         .unwrap();
     let search_btn = cx.debug_bounds("ade-files-search-toggle").unwrap().center();
+    if !custom {
+        let header = cx.debug_bounds("inspector-drawer-header").unwrap();
+        assert!(header.contains(&search_btn));
+        assert!(search_btn.y < toolbar_bounds.top());
+    }
     cx.simulate_click(search_btn, Modifiers::none());
     draw(cx);
     let search_bar = cx
@@ -899,6 +904,10 @@ fn check_live_editor(cx: &mut TestAppContext, custom: bool) {
         };
         let paper =
             |s: &Shell, cx: &App| s.editor.read(cx).front.read(cx).editor_paper_for_test(cx);
+        let insets =
+            |s: &Shell, cx: &App| s.editor.read(cx).front.read(cx).editor_insets_for_test(cx);
+        let balanced = crate::file_bench::engines::view::style::Edges::new(18., 20., 48., 20.);
+        assert_eq!(view.read_with(cx, insets), Some(balanced));
         let native = view.read_with(cx, paper).unwrap();
         let original = view.read_with(cx, identity);
         let before = cx.debug_bounds("context-preview-back").unwrap();
@@ -910,11 +919,37 @@ fn check_live_editor(cx: &mut TestAppContext, custom: bool) {
             .unwrap();
         assert_ne!(custom_paper, native);
         assert_eq!(view.read_with(cx, paper), Some(custom_paper));
+        assert_ne!(view.read_with(cx, insets), Some(balanced));
         use_afterglow(&view, cx, false);
         assert_eq!(view.read_with(cx, paper), Some(native));
+        assert_eq!(view.read_with(cx, insets), Some(balanced));
         use_afterglow(&view, cx, true);
         assert_eq!(view.read_with(cx, identity), original);
         assert!(cx.debug_bounds("context-preview-back").unwrap().top() > before.bottom());
+    } else {
+        settle_cloud(&view, cx, "loaded Markdown", &|s, cx| {
+            s.session.docs.read(cx).opened().is_some() && !s.files(cx).busy()
+        });
+        let insets =
+            |s: &Shell, cx: &App| s.editor.read(cx).front.read(cx).editor_insets_for_test(cx);
+        let balanced = crate::file_bench::engines::view::style::Edges::new(18., 20., 48., 20.);
+        assert_eq!(view.read_with(cx, insets), Some(balanced));
+        command(&view, cx, Command::SetWorkspaceView(WorkspaceView::Files));
+        cx.run_until_parked();
+        draw(cx);
+        let files_insets = view.read_with(cx, insets).unwrap();
+        assert_eq!(
+            (files_insets.left, files_insets.right, files_insets.bottom),
+            (63., 63., 48.)
+        );
+        assert!(
+            files_insets.top >= 48.,
+            "Files view restores standard top inset: {files_insets:?}"
+        );
+        command(&view, cx, Command::SetWorkspaceView(WorkspaceView::Agent));
+        cx.run_until_parked();
+        draw(cx);
+        assert_eq!(view.read_with(cx, insets), Some(balanced));
     }
     // Unified Row 2 breadcrumb path bar format: `<` `>` + `root › notes › guide.md`.
     assert!(cx.debug_bounds("context-preview-forward").is_some());

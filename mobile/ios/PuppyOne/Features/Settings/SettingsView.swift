@@ -33,9 +33,9 @@ struct SettingsView: View {
                 }
             }
             if !store.directory.spaces.isEmpty {
-                Section("Spaces") {
+                Section("Organizations") {
                     ForEach(store.directory.spaces, id: \.id) { sp in
-                        LabeledContent(sp.name, value: "\(store.directory.computers.filter { $0.space == sp.name }.count)")
+                        LabeledContent(sp.name, value: "\(store.directory.computers.filter { $0.isCloud && $0.organizationId == sp.id }.count)")
                     }
                 }
             }
@@ -47,6 +47,10 @@ struct SettingsView: View {
             Section {
                 Picker("Appearance", selection: $preferences.appearance) { ForEach(Appearance.allCases, id: \.self) { Text($0.rawValue) } }
                 NavigationLink(value: Route.computers) { LabeledContent("Computers", value: "\(store.directory.computers.count)") }
+                if store.hasAccessDevices {
+                    NavigationLink("Device Access") { AccessDevicesView() }
+                        .accessibilityIdentifier("device-access")
+                }
             }
             Section {
                 Button("Sign Out", role: .destructive) { confirmSignOut = true }

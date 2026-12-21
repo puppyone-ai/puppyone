@@ -10,6 +10,15 @@ fn draw(cx: &mut VisualTestContext) {
     cx.update(|window, cx| window.draw(cx).clear(cx));
 }
 
+#[gpui::test]
+fn unknown_runtime_does_not_invent_a_bot(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (_, cx) = cx.add_window_view(|_, _| EmptyStateView::default());
+    draw(cx);
+    assert!(cx.debug_bounds("agent-empty-prompt").is_some());
+    assert!(cx.debug_bounds("agent-empty-logo:bot:0").is_none());
+}
+
 /// `renders the quiet runtime identity only for a ready empty conversation`;
 /// `uses Pi's theme-colored normalized vector in the empty conversation`:
 /// the runtime's mark is its theme-coloured vector and spins once per

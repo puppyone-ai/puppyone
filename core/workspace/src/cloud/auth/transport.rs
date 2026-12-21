@@ -80,8 +80,7 @@ pub enum ServiceCode {
     OperationRejected,
 }
 /// A folder's byte tunnel (`openHostTunnelSocket`).
-pub type HostTunnel =
-    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+pub type HostTunnel = tokio_tungstenite::WebSocketStream<reqwest::Upgraded>;
 
 /// Binary WebSocket channel for a Cloud Computer screen session (`VncScreenViewer`).
 /// Bridged inside the transport runtime so callers never depend on a specific async reactor.
@@ -120,6 +119,12 @@ impl ScreenSocket {
             Self::from_channels(a_tx, b_rx),
             Self::from_channels(b_tx, a_rx),
         )
+    }
+    /// Exercise the personal viewer's signaling and input channel lifecycle.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn personal_pair() -> (Self, Self) {
+        let (viewer, host) = Self::pair();
+        (viewer.personal(), host)
     }
     /// The same channel over a plain TCP stream: an on-device computer's
     /// VNC display on a loopback port. A reader and a writer thread carry
@@ -222,6 +227,9 @@ fn grant_error(status: u16, value: &serde_json::Value, grants: bool) -> Error {
     ]
     .iter()
     .find_map(|pointer| value.pointer(pointer).and_then(serde_json::Value::as_str));
+    if status == 409 && raw_code == Some("seat_purchase_required") {
+        return Error::Response(409, Some("seat_purchase_required"), Default::default());
+    }
     if status == 403 && raw_code == Some("personal_agent_ownership_mismatch") {
         return Error::Response(
             403,
@@ -396,8 +404,10 @@ fn project_limit_exceeded(value: &serde_json::Value) -> bool {
         let limit = value
             .pointer(&format!("{prefix}/limit"))
             .and_then(serde_json::Value::as_str);
-        code == Some("entitlement_required")
-            && (reason == Some("limit_exceeded") || limit == Some("projects.max"))
+        code == Some("project_limit_exceeded")
+            || (code == Some("entitlement_required")
+                && limit == Some("projects.max")
+                && reason.is_none_or(|r| r == "limit_exceeded"))
     })
 }
 fn billing_disabled(value: &serde_json::Value) -> bool {

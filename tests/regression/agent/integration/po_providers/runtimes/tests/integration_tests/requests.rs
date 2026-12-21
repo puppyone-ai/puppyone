@@ -103,6 +103,7 @@ impl AgentRequestService for FakeService {
         detach_session => "detachSession",
         list_sessions => "listSessions",
         fork_session => "forkSession",
+        rename_session => "renameSession",
         archive_session => "archiveSession",
         delete_session => "deleteSession",
         close_session => "closeSession",

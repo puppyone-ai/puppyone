@@ -5,9 +5,7 @@ use crate::agent::contract::session_port::{DurableRun, DurableRunState, SessionS
 use crate::cloud::auth::{Error as AuthError, Responder};
 use crate::features::agent_bench::ItemKind;
 use crate::features::chat_session::UnifiedChatConversation;
-use crate::features::cloud::agent_compute::{
-    global_computer_agents, testing as computer_testing,
-};
+use crate::features::cloud::agent_compute::{global_computer_agents, testing as computer_testing};
 use core::prelude::v1::test;
 use serde_json::json;
 use std::sync::{Arc, Mutex};
@@ -37,7 +35,11 @@ fn responder(seen: Arc<Mutex<Vec<String>>>, project: &str) -> Responder {
         if path.contains("project-denied") {
             return Err(AuthError::Http(403));
         }
-        Ok(if path.ends_with("/repository-context") {
+        Ok(if path.ends_with("/organizations/") {
+            json!([{"id":"org-personal", "name":"Personal", "is_default":true,"can_create_projects":true}])
+        } else if path == "/projects/" {
+            json!({"code":0, "data":[{"id": project, "name": "Fixture Cloud", "org_id": "org-personal"}]})
+        } else if path.ends_with("/repository-context") {
             json!({"code": 0, "data": {
                 "target": {"kind": "project_root", "project_id": project},
                 "project": {"id": project, "name": "Fixture Cloud",
@@ -121,6 +123,9 @@ fn signed_in(
         s.workspace_root(cx).as_deref() == Some(root.as_path())
     });
     command(&view, cx, Command::Home);
+    settle_cloud(&view, cx, "signed-in organization and computers", &|s, cx| {
+        !s.cloud.read(cx).catalog.read(cx).visible_projects(cx).is_empty()
+    });
     assert!(view.read_with(cx, |s, cx| s.on_home(cx)));
     (view, cx, temp, comp)
 }

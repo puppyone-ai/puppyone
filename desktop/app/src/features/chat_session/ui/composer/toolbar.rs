@@ -1,7 +1,7 @@
 //! `AgentComposerToolbar`: capability-driven bottom row of the composer card
 //! (`[leading capability slot] … [session picker | runtime badge][send/stop]`),
 //! backed by the shared primitives in [`crate::features::chat_session::composer`].
-use super::super::pickers::session_menu::COMPOSER_ACTION;
+use super::super::pickers::session_menu::{COMPOSER_ACTION, SessionTriggerStyle};
 use super::super::theme::AgentTheme;
 use super::{ComposerEvent, ComposerInput, ComposerView};
 use crate::features::chat_session::domain::session_controls::AgentSessionControlId;
@@ -91,7 +91,9 @@ impl ComposerView {
         a: &AgentTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let running = view.running;
+        // Keep Stop for an empty draft. An accepted follow-up always asks
+        // for a new turn; never silently steer or interrupt the current one.
+        let running = view.running && !view.submittable;
         let action_label = if running {
             tf(
                 if view.stopping {
@@ -110,6 +112,7 @@ impl ComposerView {
             stopping: view.stopping,
             submitting: view.submitting,
             submittable: view.submittable,
+            inline_reply: self.inline_reply(),
         };
         composer_primary_button(
             "agent-panel-primary",
@@ -136,8 +139,13 @@ impl ComposerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let style = if self.inline_reply() {
+            SessionTriggerStyle::Reply
+        } else {
+            SessionTriggerStyle::Toolbar { attention: false }
+        };
         if let Some(picker) = self.custom_picker.clone() {
-            let pill = picker(window, cx);
+            let pill = picker(style, window, cx);
             return Some(
                 div()
                     .min_w_0()
@@ -150,20 +158,10 @@ impl ComposerView {
         // current Agent has no selectable models (for example, signed out).
         let has_rail = self.pickers.read(cx).has_agent_rail();
         if has_rail || !view.session_controls.is_empty() {
-            let controls = view.session_controls.clone();
-            let runtime = view.runtime_label.clone();
-            let icon_key = view.runtime_icon_key.clone();
             let disabled =
                 view.configuration_disabled || (has_rail && (view.running || view.stopping));
             let pill = self.pickers.update(cx, |p, cx| {
-                p.unified_picker(
-                    &controls,
-                    &runtime,
-                    icon_key.as_deref(),
-                    disabled,
-                    self.skin.clone(),
-                    cx,
-                )
+                p.unified_picker(view, style, disabled, self.skin.clone(), cx)
             });
             return Some(
                 div()
@@ -177,6 +175,7 @@ impl ComposerView {
             return Some(composer_runtime_badge(
                 view.runtime_icon_key.as_deref(),
                 &view.runtime_label,
+                self.inline_reply(),
                 cx,
             ));
         }

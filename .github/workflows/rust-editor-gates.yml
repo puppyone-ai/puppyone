@@ -1,8 +1,17 @@
 name: Rust editor gates
 
 on:
-  schedule:
-    - cron: '0 17 * * *'
+  workflow_call:
+    inputs:
+      snapshot:
+        type: string
+        default: ''
+      fuzz_iterations:
+        type: string
+        default: '20000'
+      fuzz_seed:
+        type: string
+        default: ''
   workflow_dispatch:
     inputs:
       fuzz_iterations:
@@ -18,8 +27,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: rust-editor-gates-${{ github.ref }}
-  cancel-in-progress: true
+  group: rust-editor-gates-${{ github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   frame-budgets:
@@ -34,7 +43,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           path: rust
-          ref: ${{ github.event_name == 'schedule' && 'qubits' || github.sha }}
+          ref: ${{ inputs.snapshot || github.sha }}
       - name: Install reviewed Rust toolchain
         run: |
           rustup toolchain install 1.97.1 --profile minimal
@@ -67,7 +76,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           path: rust
-          ref: ${{ github.event_name == 'schedule' && 'qubits' || github.sha }}
+          ref: ${{ inputs.snapshot || github.sha }}
       - name: Install reviewed Rust toolchain
         run: |
           rustup toolchain install 1.97.1 --profile minimal

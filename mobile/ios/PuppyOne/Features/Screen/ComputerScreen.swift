@@ -10,30 +10,45 @@ struct ComputerScreen: View {
     var body: some View {
         let status = store.screenStatus(c.id)
         VStack(alignment: .leading, spacing: 0) {
-            TabStrip {
-                HStack(spacing: 7) {
+            TabStrip(tab: .screen) {
+                HStack(spacing: 10) {
                     if status.live {
                         Circle().fill(PO.ok).frame(width: 7, height: 7)
+                        ViewThatFits(in: .horizontal) {
+                            if let resolution = status.resolution {
+                                Text("\(status.label) · \(resolution)").monospacedDigit().fixedSize()
+                            }
+                            Text(status.label)
+                        }
+                        Button(action: openFullScreen) {
+                            ViewThatFits(in: .horizontal) {
+                                Label("Full screen", systemImage: "arrow.up.left.and.arrow.down.right").fixedSize()
+                                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            }
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Full screen")
+                        .accessibilityIdentifier("screen-fullscreen")
+                    } else {
+                        Text(status.label).lineLimit(2)
                     }
-                    Text(status.label).fontWeight(.semibold).foregroundStyle(PO.ink)
-                    if let resolution = status.resolution {
-                        Text(resolution).monospacedDigit().foregroundStyle(PO.muted)
-                    }
-                }.lineLimit(1)
-            } trailing: {
-                if status.live {
-                    Button(action: openFullScreen) {
-                        Label("Full screen", systemImage: "arrow.up.left.and.arrow.down.right")
-                            .font(PO.note).foregroundStyle(PO.ink).frame(minHeight: 44)
-                    }
-                    .buttonStyle(.plain).accessibilityIdentifier("screen-fullscreen")
                 }
             }
             VStack(spacing: 12) {
-                // Keep the surface mounted while connecting: it owns the feed and retry controls.
-                ScreenWithControl(cid: c.id, radius: 20)
-                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(PO.edge))
+                if c.isPersonalHost && !c.status.isUp {
+                    Notice(title: c.paused ? "Access paused" : "Computer offline", text: nil)
+                } else {
+                    ScreenWithControl(cid: c.id, radius: 20)
+                        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(PO.edge))
+                }
+                if let feed = store.screenFeed(c.id), feed.displays.count > 1 {
+                    Menu("Choose display") {
+                        ForEach(feed.displays, id: \.self) { id in Button(id) { feed.selectDisplay(id) } }
+                    }
+                }
                 if !store.capabilities.liveScreen && c.status == .asleep && store.capabilities.computerActions {
                     Button("Wake") { store.wakeComputer(c.id) }.buttonStyle(QuietButtonStyle())
                 }
@@ -48,7 +63,7 @@ struct ComputerScreen: View {
                     }
                     .accessibilityIdentifier("screen-message")
                 }
-                if status.live {
+                if status.live && store.canEnableInput(c.id) {
                     let mine = store.inputEnabled(c.id)
                     Button(mine ? "Disable Input" : "Enable Input") { store.toggleInput(c.id) }
                         .buttonStyle(InkButtonStyle(height: 50))
@@ -86,7 +101,8 @@ struct ScreenStatus: Equatable {
 
 extension AppStore {
     func screenStatus(_ id: String) -> ScreenStatus {
-        guard let c = directory.computer(id), c.isCloud else { return ScreenStatus(.unavailable) }
+        guard let c = directory.computer(id), c.hasScreenRoute,
+              !c.isPersonalHost || c.status.isUp else { return ScreenStatus(.unavailable) }
         if capabilities.liveScreen {
             return ScreenStatus(screenFeed(id)?.state ?? .opening(stage: ""))
         }
@@ -94,12 +110,19 @@ extension AppStore {
         return ScreenStatus(c.status.isUp ? .live(width: 1920, height: 1200) : .unavailable)
     }
 
+    func canEnableInput(_ id: String) -> Bool {
+        screenStatus(id).live && (!capabilities.liveScreen || screenFeed(id)?.canControl == true)
+    }
+
     func inputEnabled(_ id: String) -> Bool {
-        screenStatus(id).live && navigator.tookOver.contains(id)
+        canEnableInput(id) && screenFeed(id)?.inputEnabled == true
     }
 
     func toggleInput(_ id: String) {
-        guard screenStatus(id).live else { return }
-        navigator.toggleTakeOver(id)
+        if let feed = screenFeed(id), feed.inputEnabled {
+            feed.releaseInput()
+        } else if canEnableInput(id) {
+            ensureScreen(id).enableInput(remote: capabilities.liveScreen)
+        }
     }
 }

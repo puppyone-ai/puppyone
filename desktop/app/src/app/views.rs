@@ -38,6 +38,17 @@ pub(super) struct ScreenLayers {
     pub flying: Option<AnyElement>,
 }
 
+impl ScreenLayers {
+    pub(super) fn new(screen: Option<AnyElement>, floating: bool) -> Self {
+        let (live, flying) = if floating {
+            (None, screen)
+        } else {
+            (screen, None)
+        };
+        Self { live, flying }
+    }
+}
+
 /// Shared handles needed to render the complete Context-first **IDE Shell**
 /// (`WorkspaceView::Files`).
 pub(super) struct IdeShellHandles<'a> {
@@ -63,16 +74,19 @@ pub(in crate::app) struct TopChromeState {
     pub leading: bool,
     pub captions: bool,
     pub right_phase: panes::PanePhaseKind,
+    pub home_chat: bool,
 }
 
 /// Shared handles needed to render the complete Agent-first **ADE Shell**
 /// (`WorkspaceView::Agent`).
 pub(super) struct AdeShellHandles<'a> {
+    pub overview_main: Option<AnyElement>,
+    pub overview_end: Option<AnyElement>,
     pub template: super::template_view::Frame,
     pub chrome: &'a Entity<chrome::WindowChrome>,
     pub panes: &'a Entity<panes::PaneLayout>,
     pub project: &'a Entity<project::ProjectLifecycle>,
-    pub chat_notice: Option<super::sessions::ChatNotice>,
+    pub sessions: &'a Entity<super::sessions::Sessions>,
     pub agent_sidebar: &'a Entity<AgentSidebar>,
     pub agent_bench: &'a Entity<AgentBench>,
     pub explorer_session: &'a Entity<explorer::ExplorerSession>,
@@ -255,7 +269,7 @@ pub(super) fn render_ide_shell(
 ///
 /// Returns `(layers, bench_has_header)`.
 pub(super) fn render_ade_shell(
-    handles: AdeShellHandles<'_>,
+    mut handles: AdeShellHandles<'_>,
     frame: ViewFrame<'_>,
     screens: ScreenLayers,
     window: &mut Window,
@@ -267,7 +281,8 @@ pub(super) fn render_ade_shell(
         "ADE Shell never reserves IDE ProjectSwitcherRail width"
     );
     let mut layers = Vec::with_capacity(10);
-    let (body, bench_has_header) = render_agent_body(&handles, &frame, window, cx);
+    let overview_end = handles.overview_end.is_some();
+    let (body, bench_has_header) = render_agent_body(&mut handles, &frame, window, cx);
     layers.push(body);
     if let Some(live) = screens.live {
         layers.push(live);
@@ -309,11 +324,11 @@ pub(super) fn render_ade_shell(
         layers.push(flying);
     }
     if !frame.opening {
-        if frame.panes.end.is_some() {
+        if frame.panes.end.is_some() && !overview_end {
             let drawer_body = chrome::seam::end_drawer_body(
                 frame.layout.auxiliary,
                 frame.headerless,
-                right_sidebar::INSPECTOR_HEADER_HEIGHT,
+                right_sidebar::inspector_header_height(),
                 window,
                 cx,
             );
@@ -400,10 +415,10 @@ fn render_files_body(
 
 /// Puppy Two's Agent-first (`Agent`) three-pane body:
 /// - Start: `AgentSidebarColumn` (`AgentSidebar` backed by `Sessions`)
-/// - Main: global `AgentBench` (cards & split panes — never covered by `CloudScreen`)
-/// - End: `RightSidebar` rendering `ContextDrawer` (`Files | Screen | History`)
+/// - Main: `AgentBench` (cards & split panes), workspace notice or All computers
+/// - End: `RightSidebar` rendering `ContextDrawer` (`Screen | Files`) outside the overview
 fn render_agent_body(
-    handles: &AdeShellHandles<'_>,
+    handles: &mut AdeShellHandles<'_>,
     frame: &ViewFrame<'_>,
     window: &mut Window,
     cx: &App,
@@ -413,7 +428,8 @@ fn render_agent_body(
         .then(|| chrome::seam::PaneChrome::new(handles.chrome, handles.panes, frame.panes, 0.));
     // Resolve the native slot once, before either layout places it. Hidden
     // editors retain their entity and draft, but have no input or paint path.
-    let notice = handles.chat_notice.as_ref().map(|message| {
+    let chat_notice = handles.sessions.read(cx).chat_notice(cx);
+    let notice = chat_notice.as_ref().map(|message| {
         use super::sessions::ChatNotice;
         use crate::ui::appearance::ActiveAppearance;
         let t = cx.palette();
@@ -427,6 +443,54 @@ fn render_agent_body(
             .p_6();
         match message {
             ChatNotice::Status(text) => base.text_color(t.ink_secondary()).text_sm().child(*text),
+            ChatNotice::Connection {
+                platform,
+                name,
+                reason,
+                generation,
+            } => {
+                use crate::ui::components::{Button, ButtonVariant, ComputerMark};
+                let identity = super::agent_sidebar::peer_identity(platform, name);
+                let sessions = handles.sessions.downgrade();
+                let generation = *generation;
+                base.flex_col()
+                    .gap(px(12.))
+                    .text_size(px(crate::theme::ty().left.content + 1.))
+                    .text_color(t.text)
+                    .child(
+                        ComputerMark::from_identity(&identity)
+                            .size(44.)
+                            .ink(t.ink_faint(), t.dark),
+                    )
+                    .child(
+                        div()
+                            .max_w_full()
+                            .truncate()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(name.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_center()
+                            .text_color(t.muted)
+                            .max_w(px(340.))
+                            .child(reason.clone()),
+                    )
+                    .child(
+                        div().debug_selector(|| "ade-remote-retry".into()).child(
+                            Button::new("ade-retry-access")
+                                .variant(ButtonVariant::Secondary)
+                                .label(crate::localization::t("common.action.retry"))
+                                .on_click(move |_, _, cx| {
+                                    let _ = sessions.update(cx, |_, cx| {
+                                        cx.emit(super::sessions::SessionsEvent::RetryRemote {
+                                            generation,
+                                        });
+                                    });
+                                }),
+                        ),
+                    )
+            }
             ChatNotice::Offline { platform, name } => {
                 let identity = super::agent_sidebar::peer_identity(platform, name);
                 base.flex_col()
@@ -446,12 +510,16 @@ fn render_agent_body(
         }
         .into_any_element()
     });
+    let overview_main = handles.overview_main.is_some();
+    let overview_end = handles.overview_end.is_some();
+    let notice = handles.overview_main.take().or(notice);
     // Both standard and custom layouts can delegate Row 1 to AgentBench.
     let next_top_state = TopChromeState {
         window_top: frame.headerless,
         leading: frame.plane.is_none(),
         captions: frame.panes.end.is_none(),
         right_phase: frame.panes.end_phase.kind(),
+        home_chat: overview_end,
     };
     let top_changed = handles.bench_top_state.replace(next_top_state) != next_top_state;
     let template = &handles.template;
@@ -461,16 +529,18 @@ fn render_agent_body(
             Some(notice.unwrap_or_else(|| handles.agent_bench.clone().into_any_element()));
         let mut sidebar =
             Some(AgentSidebarColumn::new(handles.agent_sidebar.clone()).into_any_element());
-        let mut end = frame.panes.end.map(|_| {
-            chrome::seam::end_column(
-                bar,
-                handles.sidebar,
-                frame.opening,
-                frame.headerless,
-                window,
-                cx,
-            )
-            .into_any_element()
+        let mut end = handles.overview_end.take().or_else(|| {
+            frame.panes.end.map(|_| {
+                chrome::seam::end_column(
+                    bar,
+                    handles.sidebar,
+                    frame.opening,
+                    frame.headerless,
+                    window,
+                    cx,
+                )
+                .into_any_element()
+            })
         });
         let meta = handles.agent_sidebar.read(cx).template_labels(
             window.window_handle().window_id().as_u64(),
@@ -551,25 +621,29 @@ fn render_agent_body(
         }
         return (
             root.into_any_element(),
-            handles.chat_notice.is_none() && handles.agent_bench.read(cx).has_top_header(),
+            !overview_main
+                && chat_notice.is_none()
+                && handles.agent_bench.read(cx).has_top_header(),
         );
     }
     let mut stack = panes::PaneStack::new();
     if let Some(plane) = frame.plane {
         let visible = frame.panes.start.unwrap_or(plane);
         let column = AgentSidebarColumn::new(handles.agent_sidebar.clone())
-            .header(bar.map(|b| b.agent_sidebar_bar(plane, cx)));
+            .header(bar.map(|b| b.agent_sidebar_bar(plane, cx)), visible.w);
         stack = stack.start(plane, visible, column);
     }
     if let Some(visible) = frame.panes.end {
-        let end = chrome::seam::end_column(
-            bar,
-            handles.sidebar,
-            frame.opening,
-            frame.headerless,
-            window,
-            cx,
-        );
+        let end = handles.overview_end.take().unwrap_or_else(|| {
+            chrome::seam::end_column(
+                bar,
+                handles.sidebar,
+                frame.opening,
+                frame.headerless,
+                window,
+                cx,
+            )
+        });
         stack = stack.end(frame.layout.auxiliary, visible, end);
     }
     let agent_bench = handles.agent_bench.clone();
@@ -582,7 +656,14 @@ fn render_agent_body(
         agent_bench.cached(fill()).into_any_element()
     };
     let main = if let Some(b) = bar {
-        b.agent_main_pane(frame.plane.is_none(), main, bench_has_header, window, cx)
+        b.agent_main_pane(
+            frame.plane.is_none(),
+            overview_end,
+            main,
+            overview_main || bench_has_header,
+            window,
+            cx,
+        )
     } else {
         main
     };

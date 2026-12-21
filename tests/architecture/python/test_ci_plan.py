@@ -32,7 +32,7 @@ class RoutingTests(unittest.TestCase):
 
     def test_crate_selection_and_rename_union(self):
         result = select('desktop/ui/src/chat.rs', 'tests/regression/chat/component/po_app/ui/chat.rs')
-        self.assertEqual(result['pr_packages'], ['po-app', 'po-ui'])
+        self.assertEqual(result['pr_packages'], ['po-app', 'po-file-bench', 'po-ui'])
         self.assertTrue(result['quick'])
         self.assertFalse(result['mobile'])
         self.assertTrue(result['mac'] and result['windows'])
@@ -75,12 +75,17 @@ class RoutingTests(unittest.TestCase):
 
     def test_targeted_push_and_full_candidate_have_different_receipts(self):
         push = select('desktop/app/src/main.rs', event='push')
-        self.assertTrue(push['receipt'])
-        self.assertEqual(push['sections'], ['native', 'workspace'])
+        self.assertFalse(push['receipt'])
+        self.assertEqual(push['sections'], ['quick'])
+        self.assertEqual(push['pr_packages'], ['po-app'])
+        shared = select('Cargo.lock', event='push')
+        self.assertTrue(shared['receipt'])
+        self.assertEqual(shared['sections'], ['native', 'workspace'])
         for kwargs in [dict(full=True), dict(branch='main'), dict(branch='release/v1')]:
             full = select('mobile/ios/Page.swift', event='push', **kwargs)
             self.assertTrue(full['full'] and full['receipt'] and full['windows'] and full['packages'])
-            self.assertFalse(full['linux_packages'] or full['linux'] or full['mobile'])
+            self.assertTrue(all(full[k] for k in ('linux_packages', 'linux', 'mobile', 'ios',
+                                                   'android', 'host', 'bridge', 'diagnostics')))
             self.assertEqual(full['sections'], ['native', 'workspace', 'release'])
         pr = select('README.md', branch='main', full=True)
         self.assertFalse(pr['full'] or pr['receipt'])
@@ -97,18 +102,42 @@ class RoutingTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 select('core/x', reuse='full', branch=branch, event=event)
 
+    def test_candidate_covers_the_whole_release_and_promotion_runs_no_second_matrix(self):
+        files = ['core/client/src/lib.rs', 'tools/release/identity.py', 'mobile/ios/App.swift']
+        candidate = select(*files, event='push', full=True, release_base='b' * 40)
+        self.assertTrue(all(candidate[k] for k in ('linux', 'linux_packages', 'windows', 'packages',
+                                                  'mac', 'mobile', 'host', 'receipt', 'full')))
+        self.assertEqual(candidate['release_base'], 'b' * 40)
+        results = {name: {'result': 'skipped'} for name in ('host', 'mobile', 'macos', 'cross-platform', 'receipt', 'diagnostics')}
+        results['fast-gate'] = {'result': 'success'}
+        for event, reuse in [('pull_request', 'promotion'), ('push', 'full')]:
+            result = select(*files, event=event, branch='main', reuse=reuse)
+            self.assertTrue(result['desktop'])
+            self.assertFalse(any(result[k] for k in ('windows', 'linux', 'mac', 'packages', 'linux_packages', 'mobile', 'host')))
+            results['receipt']['result'] = 'success' if event == 'push' else 'skipped'
+            ci_plan.validate_jobs(result, results)
+            with self.assertRaises(ValueError):
+                ci_plan.validate_jobs(candidate, results)
+        with self.assertRaises(ValueError):
+            select(*files, event='pull_request', reuse='promotion', packages=True)
+        with self.assertRaises(ValueError):
+            select(*files, event='push', reuse='promotion')
+
     def test_specialist_work_is_independent(self):
         self.assertFalse(select('tests/performance/editor/bench/po_file_bench/test.rs')['desktop'])
         nightly = select('README.md', event='schedule', branch='main')
         self.assertTrue(nightly['linux_packages'] and nightly['packages'] and nightly['ios'])
         self.assertFalse(nightly['full'])
-        self.assertNotIn('release', nightly['sections'])
+        self.assertIn('release', nightly['sections'])
+        self.assertTrue(nightly['mobile'] and nightly['host'] and nightly['diagnostics'])
+        self.assertEqual(nightly['installer'], 'full')
 
     def test_build_accepts_only_the_planned_skips(self):
         result = select('mobile/ios/Chat.swift')
         jobs = {name: {'result': outcome} for name, outcome in
                 [('fast-gate', 'success'), ('macos', 'skipped'), ('cross-platform', 'skipped'),
-                 ('receipt', 'skipped'), ('host', 'skipped'), ('mobile', 'success')]}
+                 ('receipt', 'skipped'), ('host', 'skipped'), ('mobile', 'success'),
+                 ('diagnostics', 'skipped')]}
         ci_plan.validate_jobs(result, jobs)
         for name in jobs:
             for state in ('failure', 'cancelled', 'skipped' if jobs[name]['result'] == 'success' else 'success'):
@@ -117,9 +146,9 @@ class RoutingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ci_plan.validate_jobs(select('Cargo.lock', event='push', full=True), jobs)
         release = select('Cargo.lock', event='push', full=True)
-        selected = {k: {'result': 'skipped' if k in ('mobile', 'host') else 'success'} for k in jobs}
+        selected = {k: {'result': 'success'} for k in jobs}
         ci_plan.validate_jobs(release, selected)
-        for name in ('receipt', 'macos', 'cross-platform'):
+        for name in ('receipt', 'macos', 'cross-platform', 'host', 'mobile', 'diagnostics'):
             with self.assertRaises(ValueError):
                 ci_plan.validate_jobs(release, {**selected, name: {'result': 'skipped'}})
 
@@ -134,7 +163,8 @@ class RoutingTests(unittest.TestCase):
         self.assertFalse(select('desktop/app/src/lib.rs')['host'])
         host = select('tests/regression/agent/integration/puppyone_host/bridge.rs')
         expected = {'fast-gate': 'success', 'host': 'success', 'mobile': 'skipped',
-                    'macos': 'skipped', 'cross-platform': 'skipped', 'receipt': 'skipped'}
+                    'macos': 'skipped', 'cross-platform': 'skipped', 'receipt': 'skipped',
+                    'diagnostics': 'skipped'}
         jobs = {k: {'result': v} for k, v in expected.items()}
         ci_plan.validate_jobs(host, jobs)
         for result in ('skipped', 'failure', 'cancelled'):
@@ -142,11 +172,17 @@ class RoutingTests(unittest.TestCase):
                 ci_plan.validate_jobs(host, {**jobs, 'host': {'result': result}})
 
     def test_quick_selection_cannot_add_arguments(self):
-        self.assertIn('--workspace', ci_quick.command([]))
-        self.assertIn('po-ui', ci_quick.command(['po-ui']))
+        self.assertIn('--workspace', ci_quick.command('FULL', []))
+        self.assertIn('po-ui', ci_quick.command('NAMED', ['po-ui']))
+        self.assertEqual(select('mobile/ios/Page.swift')['quick_scope'], 'NONE')
+        self.assertEqual(select('desktop/app/src/main.rs')['quick_scope'], 'NAMED')
+        self.assertEqual(select('Cargo.lock')['quick_scope'], 'FULL')
+        for scope, packages in [('NONE', []), ('NAMED', []), ('FULL', ['po-ui']), ('', [])]:
+            with self.assertRaises(ValueError):
+                ci_quick.command(scope, packages)
         for invalid in (['--help'], ['po-app; ls'], 'po-ui'):
             with self.assertRaises(ValueError):
-                ci_quick.command(invalid)
+                ci_quick.command('NAMED', invalid)
 
     def test_every_central_mobile_folder_reaches_the_right_runner(self):
         for suffix, os_name in [('swift', 'ios'), ('kt', 'android')]:
@@ -163,12 +199,18 @@ class RoutingTests(unittest.TestCase):
                      'connectedDebugAndroidTest', 'check_mobile_results.py android-ui'):
             self.assertIn(step, workflow)
 
-    def test_diagnostics_are_scheduled_separately(self):
+    def test_diagnostics_share_the_frozen_nightly_and_candidate_snapshot(self):
         workflows = ci_plan.ROOT / '.github/workflows'
         desktop = (workflows / 'rust-tests.yml').read_text()
         diagnostics = (workflows / 'rust-editor-gates.yml').read_text()
-        self.assertNotIn('rust-editor-gates.yml', desktop)
-        self.assertIn('schedule:', diagnostics)
+        self.assertIn('uses: ./.github/workflows/rust-editor-gates.yml', desktop)
+        self.assertIn('workflow_call:', diagnostics)
+        self.assertFalse(select('desktop/app/src/main.rs')['diagnostics'])
+        self.assertTrue(select('README.md', event='push', full=True)['diagnostics'])
+        self.assertNotIn('schedule:', diagnostics)
+        self.assertIn('schedule:', desktop)
+        self.assertIn('git/ref/heads/qubits', desktop)
+        self.assertIn('nightly-pin', desktop)
         self.assertIn('workflow_dispatch:', diagnostics)
         self.assertIn('tools/bench-editor.py --check', diagnostics)
         self.assertIn('PUPPYONE_PIPELINE_FUZZ_ITERATIONS', diagnostics)

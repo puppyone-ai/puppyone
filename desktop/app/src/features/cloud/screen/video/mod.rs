@@ -82,6 +82,37 @@ impl ScreenSurface {
         }
     }
 
+    /// A small CPU copy, independent of the live texture and the decoder's
+    /// buffer pool, for showing what a machine last looked like.
+    pub fn still(&self, max_width: u32) -> Option<Self> {
+        let (w, h, bgra) = match self {
+            Self::Cpu {
+                image,
+                dims: (w, h),
+            } => {
+                let bytes = image.as_bytes(0)?;
+                let expected = (*w as usize).saturating_mul(*h as usize).saturating_mul(4);
+                if expected == 0 || bytes.len() < expected {
+                    return None;
+                }
+                (*w, *h, bytes[..expected].to_vec())
+            }
+            #[cfg(target_os = "macos")]
+            Self::Hardware(buf) => videotoolbox::pixel_buffer_to_pixels(&buf.pixel_buffer(), true)?,
+        };
+        let frame = RgbaImage::from_raw(w, h, bgra)?;
+        let scale = (max_width as f32 / w as f32).min(1.);
+        let (sw, sh) = (
+            ((w as f32 * scale) as u32).max(1),
+            ((h as f32 * scale) as u32).max(1),
+        );
+        let small = image::imageops::thumbnail(&frame, sw, sh);
+        Some(Self::Cpu {
+            image: Arc::new(RenderImage::new(vec![ImageFrame::new(small)])),
+            dims: (sw, sh),
+        })
+    }
+
     /// Encodes the current frame as standard RGBA PNG bytes for clipboard copy.
     pub fn encode_png(&self) -> Option<Vec<u8>> {
         let (w, h, rgba) = match self {

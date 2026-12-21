@@ -1671,6 +1671,26 @@ impl WindowCloud {
             .child(div().mt(px(4.)).child(remove))
             .into_any_element()
     }
+    /// A chat can belong to a computer other than the one currently open.
+    /// Its last refusal isn't a current balance or permission to start the computer.
+    fn chat_plan_scope(&self, cx: &App) -> Option<(String, String, String)> {
+        if !self.cloud_enabled(cx)
+            || !crate::features::flags::payments_enabled(&self.preferences, cx)
+        {
+            return None;
+        }
+        let project = self
+            .agents_project_override
+            .as_ref()
+            .map(|(id, _)| id.clone())
+            .or_else(|| self.hosted())?;
+        let chats = self.chats.read(cx);
+        if !chats.matches_project(&project, cx) {
+            return None;
+        }
+        let org = crate::features::cloud::owner_of(&project, cx)?;
+        Some((chats.scope_key()?.to_owned(), project, org))
+    }
     fn chat_banner(&self, chat: &Chat, which: Banner, cx: &mut Context<Self>) -> AnyElement {
         let t = cx.palette();
         let entity = self.chats.clone();
@@ -1711,19 +1731,19 @@ impl WindowCloud {
             }
             Banner::NoHours => {
                 let host = self.weak.clone();
-                (
-                    tr("native.chatApps.bannerHours"),
-                    Some((
-                        "native.chatApps.seePlans",
-                        Box::new(move |cx: &mut App| {
-                            let _ = host.update(cx, |_, cx| {
-                                cx.emit(super::super::window_cloud::CloudEvent::OpenSettings(
-                                    crate::features::settings::Page::Plan,
-                                ))
-                            });
-                        }),
-                    )),
-                )
+                let button = self.chat_plan_scope(cx).map(|scope| {
+                    let press: BannerPress = Box::new(move |cx: &mut App| {
+                        let _ = host.update(cx, |s, cx| {
+                            if s.chat_plan_scope(cx).as_ref() == Some(&scope) {
+                                cx.emit(super::super::window_cloud::CloudEvent::ReviewSpacePlan(
+                                    scope.2.clone(),
+                                ));
+                            }
+                        });
+                    });
+                    ("native.chatApps.seePlans", press)
+                });
+                (tr("native.chatApps.bannerHours"), button)
             }
         };
         h_flex()

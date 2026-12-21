@@ -50,6 +50,10 @@ impl Error {
         }
     }
 
+    pub fn seat_purchase_required(&self) -> bool {
+        self.status_code() == Some(409) && self.code() == Some("seat_purchase_required")
+    }
+
     pub fn stage(&self) -> Option<&'static str> {
         match self {
             Self::Detailed { stage, .. } => *stage,
@@ -81,7 +85,8 @@ impl Error {
                 if s >= 500
                     || matches!(s, 408 | 429)
                     || reason.is_some_and(|r| {
-                        r.starts_with("personal_agent_")
+                        (s == 409 && r == "seat_purchase_required")
+                            || r.starts_with("personal_agent_")
                             || r.starts_with("workbench_")
                             || r.starts_with("chat_app_")
                     }) =>
@@ -237,8 +242,8 @@ impl ProjectUpdate {
             payload.insert("visibility".into(), visibility.into());
         }
         if let Some(appearance) = self.appearance {
-            let encoded = serde_json::to_value(appearance)
-                .map_err(|_| Error::Invalid("appearance"))?;
+            let encoded =
+                serde_json::to_value(appearance).map_err(|_| Error::Invalid("appearance"))?;
             payload.insert("appearance".into(), encoded);
         }
         if payload.is_empty() {
@@ -444,8 +449,7 @@ impl Client {
         payload.insert("name".into(), name.into());
         payload.insert("org_id".into(), org_id.into());
         if let Some(app) = appearance {
-            let encoded =
-                serde_json::to_value(app).map_err(|_| Error::Invalid("appearance"))?;
+            let encoded = serde_json::to_value(app).map_err(|_| Error::Invalid("appearance"))?;
             payload.insert("appearance".into(), encoded);
         }
         let first = self.send(
@@ -466,7 +470,16 @@ impl Client {
             }
             other => other?,
         };
-        decode(response, "project")
+        let row = unwrap(response);
+        let identity =
+            super::catalog::CloudComputerRef::read(&row).ok_or(Error::Invalid("computer"))?;
+        if identity
+            .owner
+            .is_some_and(|actual| actual != super::catalog::OrganizationId(org_id))
+        {
+            return Err(Error::Invalid("computer owner"));
+        }
+        serde_json::from_value(row).map_err(|_| Error::Invalid("project"))
     }
     /// `PUT /projects/{id}/workbench/sandbox`: the signed-in person's
     /// choices for their Cloud Computer in this project. `desktop` picks the

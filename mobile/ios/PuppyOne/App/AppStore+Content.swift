@@ -8,17 +8,9 @@ extension AppStore {
         var errorDescription: String? { String(localized: "Not available on this computer.") }
     }
 
-    // MARK: Cloud workspace files (`capabilities.remoteFiles`)
+    // MARK: Computer files
 
-    func listFiles(_ cid: String, path: String) async throws -> [FileEntry] {
-        guard let files = backend.files else { throw ServiceUnavailable() }
-        return try await files.listFiles(computerId: cid, path: path)
-    }
-
-    func readFile(_ cid: String, path: String) async throws -> FileContent {
-        guard let files = backend.files else { throw ServiceUnavailable() }
-        return try await files.readFile(computerId: cid, path: path)
-    }
+    func filesReady(_ cid: String) -> Bool { workspace(cid).files.ready }
 
     func versions(_ cid: String, more: Bool) async throws -> VersionList {
         guard let files = backend.files else { throw ServiceUnavailable() }
@@ -31,10 +23,6 @@ extension AppStore {
     }
 
     // MARK: Offline files and history (`capabilities.localFiles`)
-
-    func rootFolders(_ cid: String) -> [FileNode] {
-        backend.localContent?.rootFolders(computerId: cid) ?? []
-    }
 
     func fileNode(_ cid: String, path: [String]) -> FileNode? {
         backend.localContent?.fileNode(computerId: cid, path: path)

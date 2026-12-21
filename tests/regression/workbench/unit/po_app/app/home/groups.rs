@@ -15,15 +15,15 @@ fn item(id: &str, local: Option<&str>, project: Option<&str>, org: Option<&str>)
         remote: None,
     }
 }
-fn space(id: &str, name: &str, create: bool) -> CloudMachine {
-    CloudMachine {
+fn space(id: &str, name: &str, create: bool) -> OrganizationMembership {
+    OrganizationMembership {
         id: id.into(),
         name: name.into(),
         can_create_projects: create,
         ..Default::default()
     }
 }
-fn spaces() -> Vec<CloudMachine> {
+fn spaces() -> Vec<OrganizationMembership> {
     vec![
         space("personal", "Alex", true),
         space("team", "Design", true),
@@ -43,7 +43,7 @@ fn items() -> Vec<Item> {
     ]
 }
 fn inputs<'a>(
-    spaces: &'a [CloudMachine],
+    spaces: &'a [OrganizationMembership],
     items: Vec<Item>,
     dragging: Option<&'a str>,
 ) -> Inputs<'a> {
@@ -159,7 +159,7 @@ fn a_space_heading_names_its_plan_and_says_which_shared_spaces_this_account_owns
             .map(|g| (g.title.clone(), g.owner, g.plan.clone()))
             .collect::<Vec<_>>(),
         [
-            ("Personal".to_owned(), false, Some("free".to_owned())),
+            ("Alex".to_owned(), true, Some("free".to_owned())),
             ("Design".to_owned(), true, Some("team_v2".to_owned())),
             ("Guests".to_owned(), false, None)
         ]

@@ -15,7 +15,7 @@ fn ready(cx: &mut VisualTestContext, tex: &str, display: bool, width: f32, heigh
             tex,
             display,
             crate::theme::ty().left.content,
-            crate::theme::alpha(theme.text, 0.94),
+            theme.prose_ink(),
             theme.canvas,
         );
         let frame = image::Frame::new(image::RgbaImage::new(width as u32, height as u32));

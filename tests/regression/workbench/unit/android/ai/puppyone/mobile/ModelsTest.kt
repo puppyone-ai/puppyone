@@ -6,6 +6,8 @@ import ai.puppyone.mobile.model.ChatState
 import ai.puppyone.mobile.model.Computer
 import ai.puppyone.mobile.model.DiffLine
 import ai.puppyone.mobile.model.FileNode
+import ai.puppyone.mobile.model.HostProject
+import ai.puppyone.mobile.model.hostGroups
 import ai.puppyone.mobile.model.SampleData
 import ai.puppyone.mobile.model.Status
 import ai.puppyone.mobile.model.Step
@@ -40,13 +42,18 @@ import java.util.Locale
 
 class ModelsTest {
     @Test
-    fun agentLookupMapsKnownKeysAndFallsBackToPuppy() {
+    fun agentMarksDoNotReplaceProviderIdentity() {
         assertEquals(Agent.PUPPY, Agent.of("puppy"))
         assertEquals(Agent.CLAUDE, Agent.of("claude"))
         assertEquals(Agent.CODEX, Agent.of("codex"))
         assertEquals(Agent.COPILOT, Agent.of("copilot"))
-        assertEquals(Agent.PUPPY, Agent.of("unknown-agent"))
-        assertEquals(Agent.PUPPY, Agent.of(""))
+        assertEquals("unknown-agent", Agent.of("unknown-agent").key)
+        assertEquals("Antigravity", Agent.of("antigravity").label)
+        assertEquals(R.drawable.agent_antigravity, Agent.mark("antigravity", "new-icon").icon)
+        assertEquals(R.drawable.agent_antigravity, Agent.mark("custom", "antigravity").icon)
+        assertEquals("google-antigravity", Agent.of("google-antigravity").key)
+        assertEquals("", Agent.of("").key)
+        assertEquals("acp-codex-custom", Agent.of("acp-codex-custom").key)
         assertEquals(listOf("Opus 5.5", "Sonnet 5.5", "Haiku 4.5"), Agent.CLAUDE.models)
     }
 
@@ -106,6 +113,18 @@ class ModelsTest {
     }
 
     @Test
+    fun hostGroupsKeepGrantIdentityAndProjectOrderEvenWithDuplicateLabels() {
+        val a = Chat("1", "device:mac", "a", "codex", null, "One", "", ChatState.DONE, emptyList(),
+            sessionId = "one", hostProject = HostProject("docs", "Same", 1, 0))
+        val b = a.copy(id = "2", sessionId = "two", hostProject = HostProject("src", "Same", 0, 1))
+        val c = b.copy(id = "3", sessionId = "three", hostProject = HostProject("src", "Same", 0, 0))
+        val other = c.copy(id = "4", f = "b")
+        val groups = listOf(a, other, b, c).hostGroups()
+        assertEquals(listOf(listOf(c, b), listOf(a), listOf(other)), groups)
+        assertEquals("b", groups.last().single().f)
+    }
+
+    @Test
     fun chatResolvesAgentAndFolderName() {
         val nested = Chat(
             id = "ch1", c = "todo", f = "workspace/mobile/ios", a = "claude", model = null,
@@ -115,7 +134,8 @@ class ModelsTest {
         assertEquals("ios", nested.folderName)
 
         val root = nested.copy(f = null, a = "cloud_pi")
-        assertEquals(Agent.PUPPY, root.agent)
+        assertEquals(Agent.PUPPY.label, root.agent.label)
+        assertEquals("cloud_pi", root.agent.key)
         assertEquals("Home folder", root.folderName)
     }
 
@@ -160,7 +180,8 @@ class ModelsTest {
         assertEquals("codex", agentKey("CODEX"))
         assertEquals("copilot", agentKey("github-copilot"))
         assertEquals("puppy", agentKey("cloud_pi"))
-        assertEquals("puppy", agentKey("unknown"))
+        assertEquals("unknown", agentKey("unknown"))
+        assertEquals("my-claude-adapter", agentKey("my-claude-adapter"))
 
         assertNotNull(parseTime("2026-12-11T01:02:03Z"))
         assertNull(parseTime("not-a-timestamp"))

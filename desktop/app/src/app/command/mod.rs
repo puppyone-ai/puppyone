@@ -40,6 +40,9 @@ pub enum Command {
     RetryProjectOpen,
     CloseProjectFailure,
     ToggleExplorer,
+    ToggleOverview,
+    /// Hide the Chat split inside All computers while keeping its session & draft.
+    CloseOverviewChat,
     ToggleRightSidebar,
     /// Toggle Files panel in Agent view Inspector Drawer (or Explorer in Files view).
     ToggleFiles,

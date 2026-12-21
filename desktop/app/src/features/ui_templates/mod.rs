@@ -30,6 +30,27 @@ pub(crate) use native::Developer;
 #[cfg(test)]
 pub(crate) use native::{install_native_for_test, install_regions_for_test};
 
+/// The native ADE chat, Home and computer drawer share one title treatment.
+/// Respect the active conversation text scale rather than a sidebar caption size.
+pub(crate) fn pane_title(t: &crate::theme::Theme) -> gpui::Div {
+    use crate::theme::{self, visuals};
+    use gpui::{FontWeight, div, prelude::*, px};
+    let color = if visuals::components().pane_header.secondary {
+        t.sidebar_text
+    } else {
+        t.text
+    };
+    div()
+        .min_w_0()
+        .truncate()
+        .text_color(color)
+        .text_size(px(theme::ty().left.content))
+        .when_some(visuals::conversation(), |d, ty| {
+            d.text_size(px(ty.content))
+                .font_weight(FontWeight(ty.weight))
+        })
+}
+
 pub(crate) fn inks(t: &crate::theme::Theme) -> po_ui_templates::native::Inks {
     po_ui_templates::native::Inks {
         dark: t.dark,
@@ -73,6 +94,21 @@ pub(crate) struct SidebarView {
 }
 
 impl SidebarView {
+    /// Arc shares the official grid template, including its header and path
+    /// grouping. Never move a picker placed by an explicit third-party view.
+    pub(crate) fn arc_dock(&self, prefs: &Preferences) -> bool {
+        let exp = &prefs.experimental;
+        exp.left_sidebar_layout == LeftSidebarLayout::Arc
+            && exp.left_sidebar_template.is_none()
+            && matches!(
+                exp.workbench_template.as_deref(),
+                None | Some("default" | "official")
+            )
+            && self
+                .layout
+                .contains(po_ui_templates::sidebar::Kind::ComputerGrid)
+    }
+
     pub(crate) fn groups_by_path(&self) -> bool {
         self.machine_header
             .as_ref()
@@ -118,7 +154,7 @@ fn builtin(id: &str) -> Option<&'static Arc<SidebarView>> {
 
 fn official_id(layout: LeftSidebarLayout) -> &'static str {
     match layout {
-        LeftSidebarLayout::ComputerGrid => "computer_grid",
+        LeftSidebarLayout::ComputerGrid | LeftSidebarLayout::Arc => "computer_grid",
         LeftSidebarLayout::ComputerRail => "computer_rail",
         LeftSidebarLayout::Tree => "tree",
         LeftSidebarLayout::MachineSections => "machine_sections",
@@ -172,17 +208,16 @@ pub(crate) fn selected_visuals(
     dark: bool,
     cx: &App,
 ) -> po_theme::visuals::ResolvedVisuals {
-    if prefs.workspace_view == super::settings::WorkspaceView::Agent
-        && let Some(handle) = cx.try_global::<Handle>()
-    {
-        let store = handle.0.read(cx);
-        if let Some(id) = store.workbench_choice(prefs.experimental.workbench_template.as_deref())
-            && let Some(bundle) = store.catalog.bundles.get(id)
-        {
-            return bundle.appearance(dark).visuals.clone();
-        }
+    if prefs.workspace_view != super::settings::WorkspaceView::Agent {
+        return skin::reference(dark).visuals.clone();
     }
-    skin::reference(dark).visuals.clone()
+    let store = cx.try_global::<Handle>().map(|h| h.0.read(cx));
+    let choice =
+        store.and_then(|s| s.workbench_choice(prefs.experimental.workbench_template.as_deref()));
+    store
+        .and_then(|s| s.catalog.bundles.get(choice?))
+        .map(|bundle| bundle.appearance(dark).visuals.clone())
+        .unwrap_or_else(|| skin::reference(dark).visuals.clone())
 }
 
 /// Files keeps its own appearance when an Agent style is selected.
@@ -276,6 +311,19 @@ impl TemplateStore {
         }
         self.catalog.packages.get(id)
     }
+    /// A missing style inherits the built-in grid, including its window chrome.
+    /// Custom sidebar templates keep their own picker placement.
+    pub(crate) fn uses_default_grid(&self, prefs: &Preferences) -> bool {
+        let exp = &prefs.experimental;
+        exp.left_sidebar_layout == LeftSidebarLayout::ComputerGrid
+            && exp.left_sidebar_template.is_none()
+            && self
+                .views("default")
+                .and_then(|views| views.get("computer_grid"))
+                .or_else(|| builtin("computer_grid"))
+                .is_some_and(|grid| Arc::ptr_eq(grid, &self.resolve(prefs)))
+    }
+
     pub(crate) fn resolve(&self, prefs: &Preferences) -> Arc<SidebarView> {
         let exp = &prefs.experimental;
         // Explicit sidebar selection is a user preference. A developer
@@ -330,6 +378,7 @@ impl TemplateStore {
             Source::SelectedMachine if view.layout.contains(Kind::ComputerRail) => {
                 LeftSidebarLayout::ComputerRail
             }
+            Source::SelectedMachine if view.arc_dock(prefs) => LeftSidebarLayout::Arc,
             Source::SelectedMachine => LeftSidebarLayout::ComputerGrid,
             Source::MachineTree => LeftSidebarLayout::Tree,
             Source::MachineSections if view.rows == Rows::TwoLine => LeftSidebarLayout::TwoLine,

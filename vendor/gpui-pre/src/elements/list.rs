@@ -73,6 +73,16 @@ struct StateInner {
     measuring_behavior: ListMeasuringBehavior,
     pending_scroll: Option<PendingScroll>,
     follow_state: FollowState,
+    tail_append: Option<TailAppend>,
+}
+
+/// One explicit append. Measure the actual displacement of the old last
+/// item in the normal bottom-up layout, even when that row also changes gap.
+struct TailAppend {
+    anchor: usize,
+    from_bottom: Pixels,
+    duration: std::time::Duration,
+    motion: Option<(scheduler::Instant, Pixels)>,
 }
 
 /// Deferred scroll adjustment applied after the scroll-top item has been remeasured.
@@ -325,6 +335,7 @@ impl ListState {
             measuring_behavior: ListMeasuringBehavior::default(),
             pending_scroll: None,
             follow_state: FollowState::default(),
+            tail_append: None,
         })));
         this.splice(0..0, item_count);
         this
@@ -356,6 +367,7 @@ impl ListState {
         let old_count = {
             let state = &mut *self.0.borrow_mut();
             state.reset = true;
+            state.tail_append = None;
             state.measuring_behavior.reset();
             state.logical_scroll_top = None;
             state.pending_scroll = None;
@@ -592,6 +604,27 @@ impl ListState {
         drop(cursor);
         state.rebase_pending_scroll(scroll_top);
         state.logical_scroll_top = Some(scroll_top);
+    }
+
+    /// Ease the next append while already following the tail. Call before
+    /// changing the items. A reset or user scroll cancels the transition.
+    pub fn animate_tail_append(&self, duration: std::time::Duration) {
+        if duration.is_zero() || !self.is_following_tail() {
+            return;
+        }
+        let Some(anchor) = self.item_count().checked_sub(1) else {
+            return;
+        };
+        let Some(bounds) = self.bounds_for_item(anchor) else {
+            return;
+        };
+        let from_bottom = self.viewport_bounds().bottom() - bounds.top();
+        self.0.borrow_mut().tail_append = Some(TailAppend {
+            anchor,
+            from_bottom,
+            duration,
+            motion: None,
+        });
     }
 
     /// Scroll the list to the very end (past the last item).
@@ -904,6 +937,7 @@ impl StateInner {
         window: &mut Window,
         cx: &mut App,
     ) {
+        self.tail_append = None;
         // Drop scroll events after a reset, since we can't calculate
         // the new logical scroll top without the item heights
         if self.reset {
@@ -1127,10 +1161,14 @@ impl StateInner {
         // Prepare to start walking upward from the item at the scroll top.
         cursor.seek(&Count(scroll_top.item_ix), Bias::Right);
 
+        let mut fill_height = available_height;
+        let mut pending_append = self.tail_append.take().filter(|append| {
+            self.follow_state.is_following() && append.anchor + 1 < old_items.summary().count
+        });
         // If the rendered items do not fill the visible region, then adjust
         // the scroll top upward.
-        if rendered_height - scroll_top.offset_in_item < available_height {
-            while rendered_height < available_height {
+        if rendered_height - scroll_top.offset_in_item < fill_height {
+            while rendered_height < fill_height {
                 cursor.prev();
                 if let Some(item) = cursor.item() {
                     let item_index = cursor.start().0;
@@ -1138,6 +1176,20 @@ impl StateInner {
                     let element_size = element.layout_as_root(available_item_space, window, cx);
                     let focus_handle = item.focus_handle();
                     rendered_height += element_size.height;
+                    if let Some(mut append) = pending_append.take_if(|a| a.anchor == item_index) {
+                        let now = cx.background_executor().now();
+                        let (start, distance) = *append
+                            .motion
+                            .get_or_insert((now, rendered_height - append.from_bottom));
+                        let t = (now - start).as_secs_f32() / append.duration.as_secs_f32();
+                        if distance > px(0.) && t < 1. {
+                            // Ease out once. New streamed content continues
+                            // to follow normally, without restarting motion.
+                            fill_height += distance * (1. - t).powi(3);
+                            window.request_animation_frame();
+                            self.tail_append = Some(append);
+                        }
+                    }
                     measured_items.push_front(ListItem::Measured {
                         size: element_size,
                         focus_handle,
@@ -1157,7 +1209,7 @@ impl StateInner {
 
             scroll_top = ListOffset {
                 item_ix: cursor.start().0,
-                offset_in_item: rendered_height - available_height,
+                offset_in_item: rendered_height - fill_height,
             };
 
             match self.alignment {
@@ -1168,7 +1220,7 @@ impl StateInner {
                 ListAlignment::Bottom => {
                     scroll_top = ListOffset {
                         item_ix: cursor.start().0,
-                        offset_in_item: rendered_height - available_height,
+                        offset_in_item: rendered_height - fill_height,
                     };
                     self.logical_scroll_top = None;
                 }

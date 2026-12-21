@@ -21,7 +21,7 @@ pinned by `tools/product-source.json`. These are distinct revisions.
 | Directory | Who runs it |
 | --- | --- |
 | `tests/architecture/python` | Fast gate and local architecture checks |
-| `tests/regression/<domain>/<layer>/<crate>` | Impacted crates on PRs, regular regression after merge, candidate checks before publishing |
+| `tests/regression/<domain>/<layer>/<crate>` | Impacted crates and desktop dependents on ordinary PRs and narrow pushes; full regression on the frozen candidate |
 | `tests/regression/release/{node,python}` | Release tooling and CI policy checks |
 | `tests/regression/workbench/unit/{ios,android}` | Xcode and Gradle unit targets |
 | `tests/regression/chat/native/ios`, `tests/smoke/chat/{ios,android}` | XCUITest and Compose run on simulators or emulators using sample data |
@@ -40,8 +40,25 @@ and live account verification are separate from these checks.
 Use `python3 -B tools/ci_plan.py mobile/ios/PuppyOne/Chat.swift` to preview a PR.
 Use `python3 -B tools/ci_plan.py --event push --branch qubits --full desktop/app/src/main.rs`
 for a desktop candidate. The planner combines both sides of renames. Missing diffs and unknown
-source inputs widen the selection. The required Build check rejects unexpected skips.
-See [DEVELOPMENT.md](DEVELOPMENT.md) for promotion and evidence reuse.
+source inputs widen the selection. The required Build check rejects unexpected skips. A quick
+run never issues a release receipt. See [DEVELOPMENT.md](DEVELOPMENT.md) for promotion and evidence reuse.
+
+The Windows installer fixture builder and native probes run in parallel. Only the two temporary
+CI-signed installers, feed and public certificate pass to the installer smoke job. It verifies the
+run-bound digest before trusting the fixture, then runs the already compiled update probe. While the
+artifacts are retained, retrying a failed smoke job does not rebuild them. These fixtures test the
+signed updater, even if the previous production installer was unsigned; they are never shipped.
+The lightweight pair uses the same NSIS template and the real probe. Invalid SHA-512, signer and
+signature must be rejected. The 120-second execution budget is telemetry, never a bypass. Keep the
+complete signed product pair as well until Windows parity is proven and explicitly approved via
+`DESKTOP_NSIS_PARITY=approved-v1`. Only narrowly allowlisted changes in a frozen `qubits` diff can
+then omit that pair. Unknown, installer-sensitive, forced and nightly plans still require it.
+
+Internal and Stable launch real products and verify CLI handshakes. In addition to fresh installation,
+Stable verifies an actual manual upgrade on a clean Windows runner using the previous public release,
+its GitHub SHA-256 and tag, and the exact candidate bundle. Missing history, a trapped Host, changed
+user data/preferences, installation or uninstall failures block publication. This does not grant
+unsigned builds automatic updates.
 
 ## Test Layers
 

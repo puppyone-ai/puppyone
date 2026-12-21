@@ -22,6 +22,7 @@ impl ContextDrawer {
     /// the active computer with a single `Appearance ›` row that drills down into
     /// the dedicated computer icon & banner subview.
     pub(super) fn render_computer_settings(&self, cx: &mut Context<Self>) -> AnyElement {
+        let drawer_metrics = visuals::drawer();
         let computer = self.resolve_computer(cx);
         if self.settings_appearance_open {
             return self.render_computer_appearance(&computer, cx);
@@ -30,7 +31,8 @@ impl ContextDrawer {
         let t = cx.palette();
         let ty = theme::ty();
         let a = crate::features::chat_session::AgentTheme::new(&t);
-        let zebra = theme::alpha(t.hover, if t.dark { 0.42 } else { 0.58 });
+        let colors = t.drawer_colors();
+        let zebra = colors.settings_row;
         let screen = self.context.cloud_screen.read(cx);
         let screen_plan_required = computer.hosted && screen.screen_plan_required();
         let can_install_screen = computer.hosted && screen.can_install_screen(cx);
@@ -63,7 +65,7 @@ impl ContextDrawer {
         let kv_row = |idx: usize, key_label: &str, value: AnyElement| {
             h_flex()
                 .w_full()
-                .h(px(32.))
+                .h(px(drawer_metrics.settings.row))
                 .px(px(visuals::spacing().content))
                 .gap(px(visuals::spacing().content))
                 .items_center()
@@ -81,7 +83,7 @@ impl ContextDrawer {
                 .child(
                     div()
                         .flex_shrink_0()
-                        .max_w(px(220.))
+                        .max_w(px(drawer_metrics.widths.settings_value))
                         .text_size(px(ty.left.meta))
                         .line_height(px(ty.right.caption_line_height))
                         .text_color(t.muted)
@@ -93,7 +95,12 @@ impl ContextDrawer {
             .gap(px(visuals::spacing().inline))
             .items_center()
             .when(computer.running, |d| {
-                d.child(div().size(px(6.)).rounded_full().bg(t.success))
+                d.child(
+                    div()
+                        .size(px(drawer_metrics.controls.status))
+                        .rounded_full()
+                        .bg(t.success),
+                )
             })
             .child(status_label.to_owned())
             .into_any_element();
@@ -112,7 +119,7 @@ impl ContextDrawer {
         let cloud_action = computer.hosted.then(|| {
             Button::new("inspector-settings-cloud")
                 .variant(ButtonVariant::Outline)
-                .icon(Icon::new("monitor").with_size(px(13.5)))
+                .icon(Icon::new("monitor").with_size(px(drawer_metrics.controls.action_icon)))
                 .label(tr("puppytwo.inspector.cloudComputerSettings"))
                 .on_click(cx.listener(|_, _, _, cx| {
                     cx.emit(ContextDrawerEvent::OpenCloudComputerSettings);
@@ -121,18 +128,16 @@ impl ContextDrawer {
 
         let project_action = Button::new("inspector-settings-project")
             .variant(ButtonVariant::Outline)
-            .icon(Icon::new("sliders-horizontal").with_size(px(13.5)))
+            .icon(
+                Icon::new("sliders-horizontal").with_size(px(drawer_metrics.controls.action_icon)),
+            )
             .label(tr("shell.navigation.projectSettings"))
             .on_click(cx.listener(|_, _, _, cx| {
                 cx.emit(ContextDrawerEvent::OpenProjectSettings);
             }));
 
         let current_view = self.files_browser.read(cx).view_mode(cx);
-        let seg_bg = if t.dark {
-            theme::alpha(t.hover, 0.72)
-        } else {
-            theme::mix(t.hover, t.sidebar, 0.5)
-        };
+        let seg_bg = colors.field;
         let mut files_view_control = h_flex()
             .id("inspector-settings-files-view")
             .p(px(visuals::spacing().micro))
@@ -166,7 +171,7 @@ impl ContextDrawer {
                 h_flex()
                     .id(id)
                     .debug_selector(move || id.into())
-                    .h(px(22.))
+                    .h(px(drawer_metrics.controls.compact))
                     .px(px(visuals::spacing().control))
                     .gap(px(visuals::spacing().tight))
                     .items_center()
@@ -183,8 +188,8 @@ impl ContextDrawer {
                     }))
                     .child(
                         Icon::new(icon_name)
-                            .with_size(px(13.))
-                            .stroke(1.5)
+                            .with_size(px(drawer_metrics.controls.secondary_icon))
+                            .stroke(drawer_metrics.lines.icon)
                             .color(if active { t.text } else { t.muted }),
                     )
                     .child(tr(label_key)),
@@ -213,31 +218,34 @@ impl ContextDrawer {
             ));
         let mut next_idx = 3;
         if computer.hosted {
-            let screen_val =
-                if screen_plan_required || install_error == Some(SandboxError::PlanRequired) {
-                    Button::new("inspector-upgrade-screen-inline")
-                        .variant(ButtonVariant::Outline)
-                        .label(tr("puppytwo.inspector.upgradeToEnableScreen"))
-                        .on_click(cx.listener(|_, _, _, cx| {
-                            cx.emit(ContextDrawerEvent::OpenPlanSettings);
-                        }))
-                        .into_any_element()
-                } else if can_install_screen {
-                    Button::new("inspector-activate-screen-inline")
-                        .variant(ButtonVariant::Outline)
-                        .disabled(installing_screen)
-                        .label(tr(if installing_screen {
-                            "puppytwo.inspector.activatingScreen"
-                        } else {
-                            "puppytwo.inspector.activateScreen"
-                        }))
-                        .on_click(cx.listener(|_, _, _, cx| {
-                            cx.emit(ContextDrawerEvent::ActivateScreen);
-                        }))
-                        .into_any_element()
-                } else {
-                    div().truncate().child(screen_status).into_any_element()
-                };
+            let screen_val = if screen_plan_required
+                || matches!(
+                    install_error,
+                    Some(SandboxError::PlanRequired | SandboxError::HoursExhausted)
+                ) {
+                Button::new("inspector-upgrade-screen-inline")
+                    .variant(ButtonVariant::Outline)
+                    .label(tr("native.billing.reviewPlanAction"))
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        cx.emit(ContextDrawerEvent::OpenPlanSettings);
+                    }))
+                    .into_any_element()
+            } else if can_install_screen {
+                Button::new("inspector-activate-screen-inline")
+                    .variant(ButtonVariant::Outline)
+                    .disabled(installing_screen)
+                    .label(tr(if installing_screen {
+                        "puppytwo.inspector.activatingScreen"
+                    } else {
+                        "puppytwo.inspector.activateScreen"
+                    }))
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        cx.emit(ContextDrawerEvent::ActivateScreen);
+                    }))
+                    .into_any_element()
+            } else {
+                div().truncate().child(screen_status).into_any_element()
+            };
             rows = rows.child(kv_row(
                 next_idx,
                 tr("puppytwo.inspector.screen"),
@@ -247,6 +255,7 @@ impl ContextDrawer {
             if let Some(err) = install_error {
                 let err_msg = match err {
                     SandboxError::PlanRequired => tr("cloud.settings.computer.planRequired"),
+                    SandboxError::HoursExhausted => tr("cloud.message.workspace-hours-exhausted"),
                     SandboxError::Busy => tr("cloud.settings.computer.workbenchBusy"),
                     SandboxError::Failed => tr("cloud.settings.computer.failed"),
                 };
@@ -290,8 +299,8 @@ impl ContextDrawer {
         if can_customize {
             let banner_chip: AnyElement = match resolved_banner {
                 ComputerBanner::Livery { family, seed } => div()
-                    .w(px(28.))
-                    .h(px(14.))
+                    .w(px(drawer_metrics.settings.banner_width))
+                    .h(px(drawer_metrics.settings.banner_height))
                     .rounded(px(visuals::corners().chip))
                     .overflow_hidden()
                     .child(
@@ -303,21 +312,17 @@ impl ContextDrawer {
                 ComputerBanner::Color { color } => {
                     let s = theme::computer_banner_surface(color, a.canvas, t.text, t.dark);
                     div()
-                        .w(px(28.))
-                        .h(px(14.))
+                        .w(px(drawer_metrics.settings.banner_width))
+                        .h(px(drawer_metrics.settings.banner_height))
                         .rounded(px(visuals::corners().chip))
                         .bg(s.bg)
                         .into_any_element()
                 }
                 ComputerBanner::Neutral => div()
-                    .w(px(28.))
-                    .h(px(14.))
+                    .w(px(drawer_metrics.settings.banner_width))
+                    .h(px(drawer_metrics.settings.banner_height))
                     .rounded(px(visuals::corners().chip))
-                    .bg(theme::mix(
-                        a.text,
-                        a.canvas,
-                        if t.dark { 0.14 } else { 0.11 },
-                    ))
+                    .bg(colors.settings_banner)
                     .into_any_element(),
             };
             let hover_bg = t.hover;
@@ -327,7 +332,7 @@ impl ContextDrawer {
                     .id("inspector-settings-appearance")
                     .debug_selector(|| "inspector-settings-appearance".into())
                     .w_full()
-                    .h(px(34.))
+                    .h(px(drawer_metrics.settings.appearance_row))
                     .px(px(visuals::spacing().content))
                     .gap(px(visuals::spacing().content))
                     .items_center()
@@ -354,7 +359,7 @@ impl ContextDrawer {
                             .items_center()
                             .child(
                                 ComputerMark::from_identity(&computer.identity)
-                                    .size(15.)
+                                    .size(drawer_metrics.settings.mark)
                                     .still(true),
                             )
                             .child(
@@ -367,8 +372,8 @@ impl ContextDrawer {
                             .child(banner_chip)
                             .child(
                                 Icon::new("chevron-right")
-                                    .with_size(px(13.))
-                                    .stroke(1.7)
+                                    .with_size(px(drawer_metrics.controls.secondary_icon))
+                                    .stroke(drawer_metrics.lines.action)
                                     .color(t.muted),
                             ),
                     )
@@ -392,7 +397,7 @@ impl ContextDrawer {
         if computer.hosted && computer.can_delete {
             let delete_id = computer.key.clone();
             let delete_name = computer.label.clone();
-            let danger_hover = theme::alpha(t.danger, if t.dark { 0.14 } else { 0.08 });
+            let danger_hover = colors.danger_hover;
             sections.push((
                 Slot::DeleteComputer,
                 div()
@@ -407,7 +412,7 @@ impl ContextDrawer {
                             .id("inspector-settings-delete-computer")
                             .debug_selector(|| "inspector-settings-delete-computer".into())
                             .w_full()
-                            .h(px(32.))
+                            .h(px(drawer_metrics.settings.row))
                             .px(px(visuals::spacing().content))
                             .gap(px(visuals::spacing().normal))
                             .items_center()
@@ -425,8 +430,8 @@ impl ContextDrawer {
                             }))
                             .child(
                                 Icon::new("trash-2")
-                                    .with_size(px(13.5))
-                                    .stroke(1.7)
+                                    .with_size(px(drawer_metrics.controls.action_icon))
+                                    .stroke(drawer_metrics.lines.action)
                                     .color(t.danger),
                             )
                             .child(tr("puppytwo.computer.delete")),
@@ -453,7 +458,7 @@ impl ContextDrawer {
             .size_full()
             .relative()
             .when(!skin.has_background(Region::ComputerSettings), |d| {
-                d.bg(t.canvas)
+                d.bg(t.auxiliary())
             })
             .children(skin.background(Region::ComputerSettings))
             .child(

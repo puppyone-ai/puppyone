@@ -34,7 +34,8 @@ const MAX_REPLAY_EVENTS: usize = 1_000;
 /// One reference claim: leased tokens and private paths to scrub.
 #[derive(Clone, Debug, Default)]
 pub struct ReferenceClaim {
-    pub tokens: Vec<String>,
+    /// The staging principal may differ from the session's original owner.
+    pub tokens: Vec<(u64, String)>,
     pub paths: Vec<(String, String)>,
 }
 
@@ -50,7 +51,7 @@ pub struct SessionState {
     pub reference_claims: Vec<(String, ReferenceClaim)>,
     /// `privateReferencePaths`: private path → display name.
     pub private_reference_paths: Vec<(String, String)>,
-    pub active_reference_tokens: Vec<String>,
+    pub active_reference_tokens: Vec<(u64, String)>,
     pub account: Value,
     pub providers: Vec<Value>,
     pub models: Vec<Value>,
@@ -501,10 +502,7 @@ pub fn persisted_record_from_session(session: &AgentSession) -> Value {
 }
 
 /// `applyProviderSession(session, providerSession)`.
-pub fn apply_provider_session(
-    session: &AgentSession,
-    provider_session: &ProviderSessionRecord,
-) {
+pub fn apply_provider_session(session: &AgentSession, provider_session: &ProviderSessionRecord) {
     let text = |field: &Option<String>| field.clone().filter(|v| !v.is_empty());
     let display_name = session.runtime_display_name();
     let mut state = session.state_mut();

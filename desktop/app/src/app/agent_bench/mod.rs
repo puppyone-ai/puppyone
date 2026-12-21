@@ -59,7 +59,7 @@ use crate::features::terminal::TerminalItem;
 use crate::ui::components::Icon;
 use crate::ui::form_input::{InputEvent, PastedFiles, TextInput};
 use crate::wake::Wake;
-use crate::workspace::machine::MachineId;
+use crate::workspace::machine::ConnectionTarget;
 use gpui::{prelude::*, *};
 use gpui_kit::component::Sizable as _;
 use state::{
@@ -556,7 +556,7 @@ impl AgentBenchLauncher {
     fn local_only_roots(roots: Vec<PathBuf>) -> Vec<PathBuf> {
         roots
             .into_iter()
-            .filter(|r| MachineId::from_tab_root(r).is_local())
+            .filter(|r| ConnectionTarget::from_tab_root(r).is_local())
             .collect()
     }
 
@@ -588,7 +588,7 @@ impl AgentBenchLauncher {
         if self.is_remote_slot(slot, root) {
             return None;
         }
-        if let Some(id) = root.and_then(MachineId::cloud_project_from_tab_root) {
+        if let Some(id) = root.and_then(ConnectionTarget::cloud_project_from_tab_root) {
             return Some(id.to_owned());
         }
         if let Some(id) = self.pages.get(&slot).and_then(|p| p.target.cloud_id()) {
@@ -669,7 +669,7 @@ impl AgentBenchLauncher {
         {
             let slot = LauncherSlot::of(group, Some(tab));
             self.page_mut(slot, cx).target = DraftTarget::Cloud(project_id.clone());
-            let cloud_root = MachineId::cloud_tab_root(&project_id);
+            let cloud_root = ConnectionTarget::cloud_tab_root(&project_id);
             workbench.update(cx, |wb, cx| {
                 wb.set_launcher_root(tab, cloud_root, cx);
             });
@@ -687,6 +687,33 @@ impl AgentBenchLauncher {
         cx.notify();
     }
 
+    /// A failed prewarm belongs to this machine, not a navigation or a submitted draft.
+    pub(crate) fn fail_cloud_prewarm(
+        &mut self,
+        project_id: &str,
+        reason: String,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.pool.is_connecting(project_id) {
+            return false;
+        }
+        self.mark_cloud_failure(project_id, reason);
+        cx.notify();
+        true
+    }
+
+    fn mark_cloud_failure(&mut self, project_id: &str, reason: String) {
+        self.pool.mark_failed(project_id, reason);
+        // Keep the composer intact, but a later wake must not flush the rejected send.
+        if self
+            .pending_cloud_prompt
+            .as_ref()
+            .is_some_and(|pending| pending.project_id == project_id)
+        {
+            self.pending_cloud_prompt = None;
+        }
+    }
+
     /// Marks `project_id` as failed in `MachinePool` and rolls back optimistic
     /// targeting if the active composer was waiting on `project_id`.
     pub(crate) fn fail_cloud_switch(
@@ -695,14 +722,7 @@ impl AgentBenchLauncher {
         reason: String,
         cx: &mut Context<Self>,
     ) {
-        self.pool.mark_failed(project_id, reason);
-        if self
-            .pending_cloud_prompt
-            .as_ref()
-            .is_some_and(|pending| pending.project_id == project_id)
-        {
-            self.pending_cloud_prompt = None;
-        }
+        self.mark_cloud_failure(project_id, reason);
         if self.active_cloud_target.as_deref() == Some(project_id)
             && !self.pool.is_live(project_id)
             && !self.pool.has_chat_plane(project_id)
@@ -741,7 +761,7 @@ impl AgentBenchLauncher {
         if let Some(workbench) = self.workbench.upgrade()
             && workbench.read(cx).is_global_tabs()
         {
-            let cloud_root = MachineId::cloud_tab_root(project_id);
+            let cloud_root = ConnectionTarget::cloud_tab_root(project_id);
             let tabs_to_revert: Vec<Id> = workbench
                 .read(cx)
                 .global_tabs(cx)
@@ -841,7 +861,7 @@ impl AgentBenchLauncher {
         };
         let is_global = workbench.read(cx).is_global_tabs();
         let tab_root = if is_global {
-            MachineId::cloud_tab_root(&sign_in.project)
+            ConnectionTarget::cloud_tab_root(&sign_in.project)
         } else {
             let Some(root) = self
                 .pool
@@ -1000,8 +1020,7 @@ impl AgentBenchLauncher {
                     .global_tabs(cx)
                     .into_iter()
                     .filter(|t| {
-                        MachineId::cloud_project_from_tab_root(&t.root)
-                            == Some(project_id)
+                        ConnectionTarget::cloud_project_from_tab_root(&t.root) == Some(project_id)
                     })
                     .map(|t| (t.tab, t.launcher))
                     .collect();
@@ -1046,11 +1065,12 @@ impl AgentBenchLauncher {
                     .read(cx)
                     .global_tabs(cx)
                     .into_iter()
-                    .filter(|t| !MachineId::from_tab_root(&t.root).is_local())
+                    .filter(|t| !ConnectionTarget::from_tab_root(&t.root).is_local())
                     .map(|t| {
                         (
                             t.tab,
-                            t.launcher && MachineId::cloud_project_from_tab_root(&t.root).is_some(),
+                            t.launcher
+                                && ConnectionTarget::cloud_project_from_tab_root(&t.root).is_some(),
                         )
                     })
                     .collect();
@@ -1257,7 +1277,7 @@ impl AgentBenchLauncher {
         };
         let is_global = workbench.read(cx).is_global_tabs();
         let tab_root = if is_global {
-            MachineId::cloud_tab_root(project_id)
+            ConnectionTarget::cloud_tab_root(project_id)
         } else {
             let Some(root) = self
                 .pool
@@ -1920,7 +1940,7 @@ impl AgentBenchLauncher {
         };
         if root
             .as_deref()
-            .is_some_and(|r| !MachineId::from_tab_root(r).is_local())
+            .is_some_and(|r| !ConnectionTarget::from_tab_root(r).is_local())
         {
             return;
         }
@@ -2337,7 +2357,7 @@ impl AgentBenchLauncher {
         };
         let is_global = workbench.read(cx).is_global_tabs();
         let tab_root = if is_global {
-            MachineId::cloud_tab_root(project_id)
+            ConnectionTarget::cloud_tab_root(project_id)
         } else {
             let Some(root) = self.pool.isolated_root_for(project_id)
                 .or_else(|| workbench.read(cx).root().cloned())
@@ -2411,7 +2431,7 @@ impl AgentBenchLauncher {
         };
         let is_global = workbench.read(cx).is_global_tabs();
         let tab_root = if is_global {
-            MachineId::cloud_tab_root(project_id)
+            ConnectionTarget::cloud_tab_root(project_id)
         } else {
             let Some(root) = self
                 .pool
@@ -2471,7 +2491,7 @@ impl AgentBenchLauncher {
     }
 
     /// Resolves whether `project_id` lives on a shared Team Cloud Computer
-    /// (`CloudMachine::is_default == false`) rather than the user's Personal
+    /// (`OrganizationMembership::is_default == false`) rather than the user's Personal
     /// Cloud Computer (`is_default == true`).
     pub(crate) fn is_team_cloud_project(&self, project_id: &str, cx: &App) -> bool {
         let org_id = self
@@ -2674,7 +2694,7 @@ impl AgentBenchLauncher {
         };
         let is_global = workbench.read(cx).is_global_tabs();
         let tab_root = if is_global {
-            MachineId::cloud_tab_root(&project_id)
+            ConnectionTarget::cloud_tab_root(&project_id)
         } else {
             let Some(root) = self
                 .pool
@@ -2826,7 +2846,7 @@ impl AgentBenchLauncher {
             else {
                 return;
             };
-            if !MachineId::from_tab_root(&root).is_local() {
+            if !ConnectionTarget::from_tab_root(&root).is_local() {
                 return;
             }
             if let Some(tab) = tab
@@ -3015,7 +3035,7 @@ impl AgentBenchLauncher {
     }
 
     /// Revalidate both identities and today's grant before opening history or a chat.
-    fn remote_host(
+    pub(super) fn remote_host(
         device_id: &str,
         folder_id: &str,
         cx: &App,
@@ -3057,18 +3077,24 @@ impl AgentBenchLauncher {
         device_id: &str,
         folder_id: &str,
         tab_root: &std::path::Path,
-        session_id: Option<&str>,
+        saved: (&str, Option<&str>),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Rc<dyn AgentBenchItem>, String> {
         let (hosts, device_name, prompt) = Self::remote_host(device_id, folder_id, cx)?;
+        let (sid, expected) = saved;
+        let port = crate::features::session_ports::LazyRemoteAgentSessionPort::new(
+            hosts,
+            folder_id.to_owned(),
+            device_name,
+        );
+        // Status-feed placeholders have no provider until GetRuns answers.
+        let expected = expected.filter(|id| !id.is_empty() && *id != "remote-host");
+        port.restore_saved_session(sid.to_owned(), expected.map(str::to_owned))
+            .map_err(|e| e.message)?;
         let start = machine_pool::RemoteChat::Restore {
-            port: crate::features::session_ports::LazyRemoteAgentSessionPort::new(
-                hosts,
-                folder_id.to_owned(),
-                device_name,
-            ),
-            session: session_id.map(str::to_owned),
+            port,
+            session: sid.to_owned(),
         };
         let item = self
             .pool
@@ -3080,25 +3106,31 @@ impl AgentBenchLauncher {
     fn reopen(
         &mut self,
         root: &std::path::Path,
-        tab: Id,
+        _tab: Id,
         item: &RetainedItem,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Rc<dyn AgentBenchItem>, String> {
-        if let Some((device_id, folder_id)) = MachineId::remote_target_from_tab_root(root) {
+        if let Some((device_id, folder_id)) = ConnectionTarget::remote_target_from_tab_root(root) {
             let (device_id, folder_id) = (device_id.to_owned(), folder_id.to_owned());
-            if let RetainedItem::Chat { thread, .. } = item {
+            if let RetainedItem::Chat {
+                thread, runtime_id, ..
+            } = item
+            {
+                let sid = thread.as_deref().ok_or_else(|| {
+                    crate::localization::t("agent.history.openError.sessionNotFound").to_string()
+                })?;
                 return self.remote_host_chat_for(
                     &device_id,
                     &folder_id,
                     root,
-                    thread.as_deref(),
+                    (sid, runtime_id.as_deref()),
                     window,
                     cx,
                 );
             }
         }
-        let cloud_project = MachineId::cloud_project_from_tab_root(root)
+        let cloud_project = ConnectionTarget::cloud_project_from_tab_root(root)
             .map(str::to_owned)
             .or_else(|| self.pool.isolated_project());
         match item {
@@ -3131,7 +3163,7 @@ impl AgentBenchLauncher {
                     )?;
                     return Ok(Rc::new(item));
                 }
-                self.hosted_chat_for(&project_id, root, tab, thread.as_deref(), window, cx)
+                Err(crate::localization::t("native.agent.removed").to_string())
             }
             RetainedItem::Chat {
                 runtime,
@@ -3142,9 +3174,12 @@ impl AgentBenchLauncher {
                 if item.is_removed_provider() {
                     return Err(crate::localization::t("native.agent.removed").to_string());
                 }
-                // A chat retained before it ran on the Agent service names a
-                // provider thread, not an Agent session: it reopens new.
-                let thread = thread.clone().filter(|_| runtime_id.is_some());
+                // Even a legacy thread must be verified by the Host. Never
+                // erase a saved ID to make it look like a new draft.
+                let thread = thread.clone();
+                if thread.is_some() && runtime_id.is_none() && runtime.is_empty() {
+                    return self.chat(root, "", thread, window, cx);
+                }
                 let runtime_id = runtime_id.clone().or_else(|| {
                     self.installations
                         .iter()
@@ -3209,6 +3244,10 @@ impl AgentBenchHost for Entity<AgentBenchLauncher> {
         let slot = LauncherSlot::of(group, tab);
         self.update(cx, |l, cx| l.focus_page(slot, group, tab, window, cx));
     }
+    fn chat_title(&self, tab: Id, cx: &App) -> Option<String> {
+        let sessions = self.read(cx).sessions.as_ref()?.upgrade()?;
+        sessions.read(cx).chat_title_for_tab(tab).map(str::to_owned)
+    }
     fn launcher_title(&self, tab: Id, cx: &App) -> Option<String> {
         self.read(cx)
             .history
@@ -3252,7 +3291,7 @@ impl AgentBenchHost for Entity<AgentBenchLauncher> {
             l.active_cloud_target = view
                 .root
                 .as_deref()
-                .and_then(MachineId::cloud_project_from_tab_root)
+                .and_then(ConnectionTarget::cloud_project_from_tab_root)
                 .map(str::to_owned)
                 .or_else(|| l.pool.isolated_project());
             l.shown.root = view.root;

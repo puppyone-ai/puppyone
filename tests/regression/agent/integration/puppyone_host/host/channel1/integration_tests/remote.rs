@@ -973,6 +973,109 @@ fn lazy_remote_port_formats_localized_app_not_running_and_clears_cache_on_discon
 }
 
 #[test]
+fn remote_restore_keeps_the_original_agent_through_history_and_the_next_submit() {
+    use crate::agent::contract::session_port::SessionBindingMode;
+    use crate::host::channel1::{HostAgentExecutor, HostExecutionContext, HostExecutionOutput};
+    use crate::workspace::hosts::{remote::Hosts, testing::FOLDER};
+    use po_client::features::{
+        chat_session::session::UnifiedSessionController, session_ports::HostClient,
+    };
+    use po_contracts::wake::Wake;
+    use std::time::{Duration, Instant};
+
+    #[derive(Default)]
+    struct Agents(Mutex<Vec<(String, Option<String>)>>);
+    impl HostAgentExecutor for Agents {
+        fn providers(&self) -> Vec<ProviderCapability> {
+            ["puppyone-agent", "codex", "antigravity"]
+                .into_iter()
+                .map(|id| ProviderCapability::from_catalog(id, id, Some(id.into()), vec![], vec![]))
+                .collect()
+        }
+        fn execute(
+            &self,
+            ctx: HostExecutionContext,
+        ) -> Result<HostExecutionOutput, SessionPortError> {
+            self.0
+                .lock()
+                .unwrap()
+                .push((ctx.session_id, ctx.turn.provider_id));
+            Ok(HostExecutionOutput {
+                assistant_text: "answer".into(),
+                tools: vec![],
+                state: DurableRunState::Succeeded,
+                error_code: None,
+            })
+        }
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
+    let agents = Arc::new(Agents::default());
+    let hosts = Hosts::new(fake_with_agent_executor(root, agents.clone()));
+    let client = || HostClient::remote_ssh(hosts.clone(), FOLDER.into(), "Studio".into());
+    let text = || InputPart::Text {
+        text: "continue".into(),
+    };
+    let mut saved = Vec::new();
+    for index in 0..20 {
+        let agent = ["antigravity", "codex"][index % 2];
+        let first = client();
+        first.select_provider(agent);
+        let run = first
+            .submit(SubmitTurn {
+                request_id: format!("first-{index}"),
+                parts: vec![text()],
+                ..Default::default()
+            })
+            .unwrap();
+        saved.push((run.session_id, agent));
+    }
+    let history = client().list_sessions(saved.len()).unwrap();
+    for (sid, agent) in saved {
+        let row = history.iter().find(|row| row.id == sid).unwrap();
+        assert_eq!(row.provider_id.as_deref(), Some(agent));
+        let port = Arc::new(LazyRemoteAgentSessionPort::new(
+            hosts.clone(),
+            FOLDER.into(),
+            "Studio".into(),
+        ));
+        // Both a retained tab and a status-only card without an Agent hint.
+        let hint = (agent == "antigravity").then(|| agent.to_owned());
+        port.restore_saved_session(sid.clone(), hint).unwrap();
+        let (wake, _rx) = Wake::channel();
+        let chat = UnifiedSessionController::new(port, Some(sid.clone()), None, wake);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let state = chat.snapshot();
+            assert_ne!(
+                state.selected_provider_id.as_deref(),
+                Some("puppyone-agent")
+            );
+            if matches!(state.binding_mode, SessionBindingMode::BoundSaved { .. })
+                && state.active_provider().is_some()
+            {
+                assert_eq!(state.selected_provider_id.as_deref(), Some(agent));
+                assert!(!state.runs_empty);
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "restore failed: {:?}",
+                state.diagnostic
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let before = agents.0.lock().unwrap().len();
+        chat.submit(vec![text()]).unwrap();
+        while agents.0.lock().unwrap().len() == before {
+            assert!(Instant::now() < deadline, "missing follow-up");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(agents.0.lock().unwrap()[before], (sid, Some(agent.into())));
+    }
+}
+
+#[test]
 fn remote_host_session_port_surfaces_per_model_reasoning_efforts_in_status() {
     use crate::agent::contract::session_port::{
         ProviderCapability, ProviderModelInfo, SessionControlKind,

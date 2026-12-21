@@ -1030,6 +1030,10 @@ impl ViewerSurface for HtmlSurface {
         }
     }
 
+    fn set_reading_style(&self, style: crate::file_bench::registry::ReadingStyle, cx: &mut App) {
+        self.source.set_reading_style(style, cx);
+    }
+
     fn as_html_tools(&self) -> Option<&dyn HtmlWindowTools> {
         Some(self)
     }

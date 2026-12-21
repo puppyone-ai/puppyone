@@ -29,6 +29,12 @@ impl Shell {
             .update(cx, |h, cx| h.finish_import_opening(&attempt, opened, cx));
         true
     }
+    fn current_cloud_action(&self, project: &str, generation: Option<u64>, cx: &App) -> bool {
+        let context = self.active_context(cx);
+        generation.is_some_and(|g| context.is_current(g))
+            && (!self.is_agent_view(cx) || context.matches_cloud(project))
+            && self.dialogs.read(cx).top_key().is_none()
+    }
     pub(in crate::app) fn route_pumped(
         &mut self,
         pumped: project::Pumped,
@@ -64,7 +70,11 @@ impl Shell {
                 .update(cx, |l, cx| l.update_cloud_boot_stage(&project, stage, cx));
         }
         // A Cloud opening that failed says why (`ProjectNavigationFailure`).
-        if let Some((project, failure)) = pumped.cloud_failure {
+        if let Some(failed) = pumped.cloud_failure {
+            let project = failed.project;
+            let failure = failed.failure;
+            let present = failure.code != "workspace-hours-exhausted"
+                || self.current_cloud_action(&project, failed.action_generation, cx);
             // A link's conversation is not shown in a project that failed.
             self.session.project.update(cx, |p, _| {
                 if p.record
@@ -85,8 +95,10 @@ impl Shell {
             self.agent
                 .launcher
                 .update(cx, |l, cx| l.fail_cloud_switch(&project, reason, cx));
-            self.cloud
-                .update(cx, |c, cx| c.show_recovery(project, failure, cx));
+            if present {
+                self.cloud
+                    .update(cx, |c, cx| c.show_recovery(project, failure, cx));
+            }
         }
         // `finishInterceptedClose`: a close a document could not finish
         // asks whether to keep the window or close anyway, instead of the
@@ -110,6 +122,37 @@ impl Shell {
             self.agent
                 .launcher
                 .update(cx, |l, cx| l.mark_cloud_compute_sleeping(&project_id, cx));
+        }
+        for failed in pumped.failed_prewarms {
+            let project = failed.project;
+            if !crate::features::cloud::account::broker_and_binding(cx).is_some_and(|(_, b)| {
+                crate::documents::AuthorityKey::from_binding(&b) == failed.authority
+            }) {
+                continue;
+            }
+            let failure = failed.failure;
+            let reason = failure_sentence(failure.code, failure.reason);
+            let handled = self
+                .agent
+                .launcher
+                .update(cx, |l, cx| l.fail_cloud_prewarm(&project, reason, cx));
+            // Only a current submit or the foreground boot sheet is actionable.
+            // Neither grants permission to start compute or send the draft again.
+            if handled
+                && failure.code == "workspace-hours-exhausted"
+                && (self.current_cloud_action(&project, failed.action_generation, cx)
+                    || self
+                        .agent
+                        .new_machine
+                        .read(cx)
+                        .foreground_boot(&project, cx))
+                && crate::features::cloud::owner_of(&project, cx).is_some()
+            {
+                self.open_capacity_billing(
+                    crate::features::settings::BillingIntent::Hours(project),
+                    cx,
+                );
+            }
         }
         for (ws, nodes) in pumped.prewarmed {
             if !self.file_mode() {
@@ -400,7 +443,8 @@ impl Shell {
             // The IDE space's menu lists this space's projects, so it keeps
             // the shared project list fresh as the Homepage does.
             listing: home
-                || (!self.is_agent_view(cx) && self.chrome.read(cx).popover == Some(Popover::Place)),
+                || (!self.is_agent_view(cx)
+                    && self.chrome.read(cx).popover == Some(Popover::Place)),
             workspace: files.workspace.is_some(),
             root: self.workspace_root(cx),
             busy: self.session.project.read(cx).picking
@@ -448,19 +492,37 @@ impl Shell {
         self.sidebar
             .update(cx, |s, cx| s.set_window_context(home, sidebar_hosted, cx));
         let popover = self.chrome.read(cx).popover;
+        let drawer_project = self.sidebar.read(cx).hosted_project(cx);
         let sandbox = (!home && !self.file_mode())
             .then(|| self.files(cx).workspace.as_ref()?.sandbox_target())
-            .flatten();
+            .flatten()
+            .filter(|t| !self.is_agent_view(cx) || drawer_project == Some(t.project_id()));
         // Computer Mode: a local workspace may be one of this computer's
         // computers, whose screen the window shows.
-        let local = (!home && !self.file_mode() && sandbox.is_none() && view.device.is_none())
-            .then(|| view.root.clone())
-            .flatten();
+        let local = (!home
+            && !self.file_mode()
+            && drawer_project.is_none()
+            && sandbox.is_none()
+            && view.device.is_none())
+        .then(|| view.root.clone())
+        .flatten();
+        let in_overview = self.agent.overview.open();
+        // A Home monitor can arrive before its file workspace. Until the
+        // matching descriptor arrives, don't swap it for a cold/previous one.
+        let screen = self.cloud.read(cx).screen.read(cx);
+        let keep_monitor = self.is_agent_view(cx)
+            && self.sidebar.read(cx).viewing_screen(cx)
+            && screen.is_shown(cx)
+            && sandbox.is_none()
+            && drawer_project.is_some()
+            && screen.bound_machine().as_ref() == Some(self.active_context(cx).machine());
         self.cloud.update(cx, |c, cx| {
             c.set_session(view, cx);
             c.set_popover(popover, cx);
-            c.set_screen_target(sandbox, cx);
-            c.set_screen_local(local, cx);
+            if !in_overview && !keep_monitor {
+                c.set_screen_target(sandbox, cx);
+                c.set_screen_local(local, cx);
+            }
         });
         self.guard_cloud_history(cx);
     }
@@ -481,8 +543,8 @@ impl Shell {
         let panes = self.panes.read(cx);
         let (frame, open) = if self.is_agent_view(cx) {
             let mut frame = panes.open_plane(Side::End, w, h, rail);
-            frame.y += right_sidebar::INSPECTOR_HEADER_HEIGHT;
-            frame.h = (frame.h - right_sidebar::INSPECTOR_HEADER_HEIGHT).max(0.);
+            frame.y += right_sidebar::inspector_header_height();
+            frame.h = (frame.h - right_sidebar::inspector_header_height()).max(0.);
             (frame, self.right_shows(Surface::Files, cx))
         } else {
             (
@@ -529,6 +591,9 @@ impl Shell {
                     PaneChange::Resize(Side::Start) => {
                         p.sidebar_collapsed = stored.explorer_collapsed;
                         p.explorer_width = Some(stored.explorer_width);
+                    }
+                    PaneChange::Resize(Side::End) if p.workspace_view == WorkspaceView::Agent => {
+                        p.ade_drawer_width = Some(stored.right_width);
                     }
                     PaneChange::Resize(Side::End) => p.right_sidebar_width = stored.right_width,
                 },

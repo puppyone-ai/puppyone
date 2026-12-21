@@ -3,7 +3,7 @@
 //! lives inside `···` and `Settings`):
 //! - Row 2 (38px nav bar): `<` Back / `>` Forward, interactive folder path
 //!   breadcrumbs (collapsing deep trails into a clickable `…` ancestor menu),
-//!   and inline Search (`🔍` expands the search pill right in Row 2 with `Esc`).
+//!   and inline search (the drawer header opens the field in Row 2).
 //! - `Icons` (Grid) view using canonical `48×48` v1.2.3 tactile skeuomorphic
 //!   [`FileTileIcon`] tiles with fixed `82px` width + `4px` gap and smooth
 //!   `240ms` Plan A FLIP column-reflow glide.
@@ -19,16 +19,16 @@ use super::{
 use crate::features::ui_templates as parts;
 use crate::theme::visuals;
 use crate::{
-    features::{cloud::CatalogState, settings::AdeFilesView},
+    features::settings::AdeFilesView,
     localization::{Arg, t as tr, tf},
-    theme::{self, metric},
+    theme,
     ui::{
         appearance::ActiveAppearance as _,
         components::{
             ComputerIdentity, FileTileIcon, Icon, MenuItem, MenuVariant, PopoverMenu, ProductIcon,
             TilePose, overflow_tooltip, spin_period_secs,
         },
-        loading::{LoaderSize, LoadingMark, Tone},
+        loading::LoadingMark,
         resource_drag::ResourceDrag,
     },
 };
@@ -42,6 +42,57 @@ use po_ui_templates::surface::{Region, Slot};
 use std::{path::PathBuf, time::Instant};
 
 impl FilesBrowser {
+    /// Only move Search when both rows use the built-in layout. Authored
+    /// toolbars keep their slots and never acquire a second search button.
+    pub(in crate::app::right_sidebar) fn search_in_header(&self) -> bool {
+        self.skin.regions.drawer_header.is_none()
+            && self.skin.regions.files_toolbar.is_none()
+            && self
+                .skin
+                .root(Region::Drawer)
+                .find(Slot::DrawerHeader)
+                .is_some()
+            && self
+                .skin
+                .root(Region::Files)
+                .find(Slot::FilesToolbar)
+                .is_some()
+    }
+
+    pub(in crate::app::right_sidebar) fn search_button(
+        browser: Entity<Self>,
+        cx: &App,
+    ) -> AnyElement {
+        let metrics = visuals::drawer();
+        let t = cx.palette();
+        let hover = t.drawer_colors().hover;
+        let label = tr("ade.files.search");
+        gpui_kit::base::Button::new("ade-files-search-toggle")
+            .group("ade-files-search-toggle")
+            .debug_selector(|| "ade-files-search-toggle".into())
+            .accessibility_label(label)
+            .tooltip(crate::ui::components::tooltip(label))
+            .size(px(metrics.controls.button))
+            .flex_none()
+            .rounded(px(visuals::corners().field))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor(theme::clickable_cursor())
+            .hover(move |s| s.bg(hover))
+            .on_click(move |_, window, cx| {
+                browser.update(cx, |s, cx| s.toggle_search(window, cx));
+            })
+            .child(
+                Icon::new("search")
+                    .with_size(px(metrics.controls.icon))
+                    .stroke(metrics.lines.icon)
+                    .color(t.muted)
+                    .group_hover_color("ade-files-search-toggle", t.text),
+            )
+            .into_any_element()
+    }
+
     fn entry_selected(&self, path: &std::path::Path, cx: &App) -> bool {
         let tree = self.session.read(cx).tree();
         tree.selected == path || tree.selection.contains(path)
@@ -139,32 +190,28 @@ impl FilesBrowser {
     }
 
     pub(super) fn resolve_machine_label(&self, cx: &App) -> String {
-        let mut cloud_entries: Vec<(String, String)> = self
+        if let Some(sessions) = self.sessions.as_ref().and_then(WeakEntity::upgrade)
+            && let crate::app::sessions::Machine::Remote(device) =
+                sessions.read(cx).active_machine()
+        {
+            return crate::features::hosts::current(cx)
+                .and_then(|catalog| {
+                    catalog
+                        .other_device(&device)
+                        .map(|peer| catalog.device_label(peer))
+                })
+                .unwrap_or_else(|| tr("hosts.settings.others").to_owned());
+        }
+        let cloud_entries: Vec<(String, String)> = self
             .cloud_catalog
             .as_ref()
             .map(|catalog| {
                 let catalog = catalog.read(cx);
-                let mut list = match &catalog.state {
-                    CatalogState::Ready(entries) => entries.clone(),
-                    _ => Vec::new(),
-                };
-                list.sort_by(|a, b| {
-                    let at = catalog.activity.get(&a.id).copied().or(a.updated);
-                    let bt = catalog.activity.get(&b.id).copied().or(b.updated);
-                    bt.cmp(&at).then_with(|| a.name.cmp(&b.name))
-                });
+                let list = catalog.visible_projects(cx);
                 list.into_iter().map(|e| (e.id, e.name)).collect()
             })
             .unwrap_or_default();
         let hosted_project = self.host.read(cx).project.as_deref();
-        if let Some(pid) = hosted_project
-            && !cloud_entries.iter().any(|(id, _)| id == pid)
-        {
-            cloud_entries.insert(
-                0,
-                (pid.to_owned(), tr("cloud.home.location.cloud").to_owned()),
-            );
-        }
         let cloud_ids: Vec<&str> = cloud_entries.iter().map(|(id, _)| id.as_str()).collect();
         let identities =
             if let Some(sessions) = self.sessions.as_ref().and_then(WeakEntity::upgrade) {
@@ -209,16 +256,22 @@ impl FilesBrowser {
         body: AnyElement,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
+        let drawer_metrics = visuals::drawer();
         let t = cx.palette();
         let ty = theme::ty();
+        let (crumb_size, crumb_line) = self
+            .skin
+            .resolve_drawer()
+            .reading
+            .map(|reading| reading.at(theme::scale().index()))
+            .map_or((ty.left.content, ty.left.line_height), |d| {
+                (d.list_name, d.list_line_height)
+            });
         let tree_mode = view_mode == AdeFilesView::Tree;
-        let hover_bg = if t.agent_stage {
-            theme::alpha(t.hover, 0.65)
-        } else {
-            t.hover
-        };
-        let sep_color = theme::mix(t.subtle, t.border, 0.45);
-        let disabled_fg = theme::mix(t.subtle, t.border, 0.5);
+        let colors = t.drawer_colors();
+        let hover_bg = colors.hover;
+        let sep_color = colors.separator;
+        let disabled_fg = colors.disabled;
 
         let can_back = !tree_mode && self.nav.can_back();
         let can_fwd = !tree_mode && (self.nav.can_forward() || self.forward_file.is_some());
@@ -226,8 +279,8 @@ impl FilesBrowser {
         let back_btn = div()
             .id("ade-files-nav-back")
             .debug_selector(|| "ade-files-nav-back".into())
-            .w(px(26.))
-            .h(px(26.))
+            .w(px(drawer_metrics.controls.button))
+            .h(px(drawer_metrics.controls.button))
             .flex_none()
             .rounded(px(visuals::corners().field))
             .flex()
@@ -240,16 +293,16 @@ impl FilesBrowser {
             })
             .child(
                 Icon::new("chevron-left")
-                    .with_size(px(15.))
-                    .stroke(1.5)
+                    .with_size(px(drawer_metrics.controls.icon))
+                    .stroke(drawer_metrics.lines.icon)
                     .color(if can_back { t.muted } else { disabled_fg }),
             );
 
         let fwd_btn = div()
             .id("ade-files-nav-forward")
             .debug_selector(|| "ade-files-nav-forward".into())
-            .w(px(26.))
-            .h(px(26.))
+            .w(px(drawer_metrics.controls.button))
+            .h(px(drawer_metrics.controls.button))
             .flex_none()
             .rounded(px(visuals::corners().field))
             .flex()
@@ -262,8 +315,8 @@ impl FilesBrowser {
             })
             .child(
                 Icon::new("chevron-right")
-                    .with_size(px(15.))
-                    .stroke(1.5)
+                    .with_size(px(drawer_metrics.controls.icon))
+                    .stroke(drawer_metrics.lines.icon)
                     .color(if can_fwd { t.muted } else { disabled_fg }),
             );
 
@@ -271,24 +324,20 @@ impl FilesBrowser {
             .id("ade-files-toolbar")
             .debug_selector(|| "ade-files-toolbar".into())
             .w_full()
-            .h(px(38.))
+            .h(px(drawer_metrics.files.toolbar))
             .flex_shrink_0()
             .items_center();
 
         if self.search_open
             && let Some(input) = self.search_input.clone()
         {
-            let find_bg = if t.dark {
-                theme::alpha(t.hover, 0.72)
-            } else {
-                theme::mix(t.hover, t.sidebar, 0.5)
-            };
+            let find_bg = colors.field;
             let find_box = h_flex()
                 .id("ade-files-search-bar")
                 .debug_selector(|| "ade-files-search-bar".into())
                 .flex_1()
                 .min_w_0()
-                .h(px(28.))
+                .h(px(drawer_metrics.files.search))
                 .ml(px(visuals::spacing().tight))
                 .mr(px(visuals::spacing().micro))
                 .px(px(visuals::spacing().normal))
@@ -298,9 +347,9 @@ impl FilesBrowser {
                 .bg(find_bg)
                 .child(
                     Icon::new("search")
-                        .with_size(px(14.))
-                        .stroke(1.5)
-                        .color(t.muted),
+                        .with_size(px(drawer_metrics.controls.small_icon))
+                        .stroke(drawer_metrics.lines.icon)
+                        .color(t.ink_tertiary()),
                 )
                 .child(div().flex_1().min_w_0().child(input))
                 .child(
@@ -359,15 +408,15 @@ impl FilesBrowser {
             let host = cx.weak_entity();
             let ellipsis_trigger = gpui_kit::base::Button::new("ade-files-crumb-ellipsis")
                 .debug_selector(|| "ade-files-crumb-ellipsis".into())
-                .h(px(22.))
+                .h(px(drawer_metrics.controls.compact))
                 .px(px(visuals::spacing().compact))
                 .flex_none()
                 .rounded(px(visuals::corners().control))
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(ty.left.content))
-                .line_height(px(ty.left.line_height))
+                .text_size(px(crumb_size))
+                .line_height(px(crumb_line))
                 .text_color(t.muted)
                 .cursor(theme::clickable_cursor())
                 .when(self.crumbs_menu_open, |d| d.bg(hover_bg).text_color(t.text))
@@ -375,7 +424,7 @@ impl FilesBrowser {
                 .child("…");
             let ellipsis_menu = PopoverMenu::new("ade-files-crumb-ellipsis-menu")
                 .anchor(Anchor::TopLeft)
-                .offset(px(metric::MENU_PADDING))
+                .offset(px(visuals::spacing().tight))
                 .open(self.crumbs_menu_open)
                 .on_open_change({
                     let host = host.clone();
@@ -392,7 +441,7 @@ impl FilesBrowser {
                 .menu(move |menu, _, _| {
                     let mut menu = menu
                         .variant(MenuVariant::SidebarAction)
-                        .min_w(px(164.))
+                        .min_w(px(drawer_metrics.widths.crumb_menu))
                         .keyboard_navigation();
                     for (label, path) in &hidden_ancestors {
                         let host = host.clone();
@@ -422,8 +471,8 @@ impl FilesBrowser {
             trail = trail.child(ellipsis_menu).child(
                 div()
                     .flex_shrink_0()
-                    .text_size(px(ty.left.content))
-                    .line_height(px(ty.left.line_height))
+                    .text_size(px(crumb_size))
+                    .line_height(px(crumb_line))
                     .text_color(sep_color)
                     .child("›"),
             );
@@ -435,8 +484,8 @@ impl FilesBrowser {
                 trail = trail.child(
                     div()
                         .flex_shrink_0()
-                        .text_size(px(ty.left.content))
-                        .line_height(px(ty.left.line_height))
+                        .text_size(px(crumb_size))
+                        .line_height(px(crumb_line))
                         .text_color(sep_color)
                         .child("›"),
                 );
@@ -464,15 +513,19 @@ impl FilesBrowser {
                     .id(id)
                     .debug_selector(move || selector.clone())
                     .when(house, |d| d.group("ade-files-crumb-root"))
-                    .min_w(px(22.))
-                    .when(is_here, |d| d.flex_shrink_0().max_w(px(160.)))
-                    .when(!is_here, |d| d.flex_shrink(1.).max_w(px(140.)))
+                    .min_w(px(drawer_metrics.controls.compact))
+                    .when(is_here, |d| {
+                        d.flex_shrink_0().max_w(px(drawer_metrics.widths.file_name))
+                    })
+                    .when(!is_here, |d| {
+                        d.flex_shrink(1.).max_w(px(drawer_metrics.widths.crumb))
+                    })
                     .truncate()
                     .px(px(visuals::spacing().compact))
                     .py(px(visuals::spacing().stroke))
                     .rounded(px(visuals::corners().control))
-                    .text_size(px(ty.left.content))
-                    .line_height(px(ty.left.line_height))
+                    .text_size(px(crumb_size))
+                    .line_height(px(crumb_line))
                     .font_weight(if is_here {
                         FontWeight::MEDIUM
                     } else {
@@ -488,26 +541,7 @@ impl FilesBrowser {
             );
         }
 
-        let search_btn = div()
-            .id("ade-files-search-toggle")
-            .debug_selector(|| "ade-files-search-toggle".into())
-            .w(px(26.))
-            .h(px(26.))
-            .flex_none()
-            .rounded(px(visuals::corners().field))
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor(theme::clickable_cursor())
-            .hover(move |s| s.bg(hover_bg))
-            .on_click(cx.listener(|s, _, window, cx| s.toggle_search(window, cx)))
-            .child(
-                Icon::new("search")
-                    .with_size(px(15.))
-                    .stroke(1.5)
-                    .color(t.muted),
-            );
-
+        let search_btn = || Self::search_button(cx.entity(), cx);
         let root = self.skin.root(Region::Files);
         let switcher = || {
             h_flex()
@@ -538,7 +572,7 @@ impl FilesBrowser {
                         gpui_kit::base::Button::new(id)
                             .debug_selector(move || id.into())
                             .accessibility_label(tr(label))
-                            .size(px(24.))
+                            .size(px(drawer_metrics.files.view_button))
                             .rounded(px(visuals::corners().button))
                             .flex()
                             .items_center()
@@ -546,7 +580,11 @@ impl FilesBrowser {
                             .cursor(theme::clickable_cursor())
                             .when(view_mode == mode, |d| d.bg(t.selected))
                             .hover(move |d| d.bg(hover_bg))
-                            .child(Icon::new(icon).with_size(px(14.)).color(t.text))
+                            .child(
+                                Icon::new(icon)
+                                    .with_size(px(drawer_metrics.controls.small_icon))
+                                    .color(t.text),
+                            )
                             .on_click(cx.listener(move |s, _, _, cx| s.set_view_mode(mode, cx)))
                     }),
                 )
@@ -560,7 +598,7 @@ impl FilesBrowser {
                 back: Some(back_btn.into_any_element()),
                 forward: Some(fwd_btn.into_any_element()),
                 breadcrumb: Some(trail.into_any_element()),
-                search: Some(search_btn.into_any_element()),
+                search: Some(search_btn()),
                 switcher: Some(switcher()),
             };
             let custom = render(&mut ui);
@@ -579,7 +617,7 @@ impl FilesBrowser {
                 bar.child(back_btn)
                     .child(fwd_btn)
                     .child(trail)
-                    .child(search_btn),
+                    .when(!self.search_in_header(), |bar| bar.child(search_btn())),
             );
             return parts::children(root, |n| match n.slot {
                 Slot::FilesToolbar => Some(
@@ -595,7 +633,7 @@ impl FilesBrowser {
         let mut back = Some(back_btn.into_any_element());
         let mut forward = Some(fwd_btn.into_any_element());
         let mut crumbs = Some(trail.into_any_element());
-        let mut search = Some(search_btn.into_any_element());
+        let mut search = Some(search_btn());
         parts::children(root, |n| {
             let control = match n.slot {
                 Slot::FileViewport => return Some(parts::viewport(n, body.take()?)),
@@ -756,6 +794,11 @@ impl FilesBrowser {
                         let content = if let Some(card) = custom {
                             vec![card]
                         } else {
+                            let drawer_ty = s
+                                .skin
+                                .resolve_drawer()
+                                .reading
+                                .map(|r| r.at(theme::scale().index()));
                             let (icon_box, label) = grid_tile_visuals(
                                 entry.name.clone(),
                                 folder,
@@ -764,6 +807,7 @@ impl FilesBrowser {
                                 pose,
                                 label_opacity,
                                 t.text,
+                                drawer_ty,
                             );
                             vec![icon_box, label]
                         };
@@ -1006,7 +1050,7 @@ impl FilesBrowser {
                                             .child(
                                                 div()
                                                     .w(px(visuals::files().icon))
-                                                    .h(px(18.))
+                                                    .h(px(visuals::drawer().controls.label))
                                                     .flex_none()
                                                     .flex()
                                                     .items_center()
@@ -1026,16 +1070,25 @@ impl FilesBrowser {
                                                         .into_any_element()
                                                     }),
                                             )
-                                            .child(
+                                            .child({
+                                                let drawer_ty = s
+                                                    .skin
+                                                    .resolve_drawer()
+                                                    .reading
+                                                    .map(|r| r.at(theme::scale().index()));
                                                 div()
                                                     .flex_1()
                                                     .min_w_0()
                                                     .truncate()
-                                                    .text_size(px(ty.left.content))
-                                                    .line_height(px(ty.left.line_height))
+                                                    .text_size(px(drawer_ty
+                                                        .map_or(ty.left.content, |d| d.list_name)))
+                                                    .line_height(px(drawer_ty
+                                                        .map_or(ty.left.line_height, |d| {
+                                                            d.list_line_height
+                                                        })))
                                                     .text_color(t.text)
-                                                    .child(name),
-                                            ),
+                                                    .child(name)
+                                            }),
                                     )
                                     .child(
                                         div()
@@ -1111,6 +1164,7 @@ impl FilesBrowser {
     /// file/folder icon + name on the left, muted parent breadcrumb (`where`)
     /// right-aligned on the right.
     pub(super) fn render_search_results(&self, cx: &mut Context<Self>) -> AnyElement {
+        let drawer_metrics = visuals::drawer();
         let count = self.search_cache.hits.len();
         let scroll = self.search_scroll.clone();
 
@@ -1192,7 +1246,7 @@ impl FilesBrowser {
                                             .child(
                                                 div()
                                                     .w(px(visuals::files().icon))
-                                                    .h(px(18.))
+                                                    .h(px(drawer_metrics.controls.label))
                                                     .flex_none()
                                                     .flex()
                                                     .items_center()
@@ -1212,21 +1266,30 @@ impl FilesBrowser {
                                                         .into_any_element()
                                                     }),
                                             )
-                                            .child(
+                                            .child({
+                                                let drawer_ty = s
+                                                    .skin
+                                                    .resolve_drawer()
+                                                    .reading
+                                                    .map(|r| r.at(theme::scale().index()));
                                                 div()
                                                     .flex_1()
                                                     .min_w_0()
                                                     .truncate()
-                                                    .text_size(px(ty.left.content))
-                                                    .line_height(px(ty.left.line_height))
+                                                    .text_size(px(drawer_ty
+                                                        .map_or(ty.left.content, |d| d.list_name)))
+                                                    .line_height(px(drawer_ty
+                                                        .map_or(ty.left.line_height, |d| {
+                                                            d.list_line_height
+                                                        })))
                                                     .text_color(t.text)
-                                                    .child(name),
-                                            ),
+                                                    .child(name)
+                                            }),
                                     )
                                     .child(
                                         div()
                                             .flex_shrink_0()
-                                            .max_w(px(170.))
+                                            .max_w(px(drawer_metrics.widths.search_location))
                                             .truncate()
                                             .text_size(px(ty.right.micro))
                                             .line_height(px(ty.right.micro_line_height))
@@ -1290,13 +1353,7 @@ impl FilesBrowser {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(
-                    LoadingMark::new("ade-files-switching-loading")
-                        .area()
-                        .size(LoaderSize::Md)
-                        .tone(Tone::Neutral)
-                        .label(status),
-                )
+                .child(LoadingMark::pane("ade-files-switching-loading").label(status))
                 .into_any_element(),
         )
     }
@@ -1315,7 +1372,7 @@ impl FilesBrowser {
                 .gap(px(visuals::spacing().normal))
                 .child(
                     div()
-                        .max_w(px(280.))
+                        .max_w(px(visuals::drawer().widths.message))
                         .text_center()
                         .text_size(px(ty.right.meta))
                         .line_height(px(ty.right.meta_line_height))
@@ -1342,15 +1399,7 @@ impl FilesBrowser {
                     .size_full()
                     .items_center()
                     .justify_center()
-                    .gap(px(visuals::spacing().normal))
-                    .child(LoadingMark::new("ade-files-loading").beside(tr("ade.files.loading")))
-                    .child(
-                        div()
-                            .text_size(px(ty.left.meta))
-                            .line_height(px(ty.right.caption_line_height))
-                            .text_color(t.muted)
-                            .child(tr("ade.files.loading")),
-                    )
+                    .child(LoadingMark::pane("ade-files-loading").label(tr("ade.files.loading")))
                     .into_any_element(),
             );
         }
@@ -1373,7 +1422,7 @@ impl FilesBrowser {
                 .debug_selector(|| "ade-files-retry".into())
                 .into_any_element();
             let detail = div()
-                .max_w(px(280.))
+                .max_w(px(visuals::drawer().widths.message))
                 .text_center()
                 .text_size(px(ty.right.meta))
                 .line_height(px(ty.right.meta_line_height))
@@ -1420,6 +1469,7 @@ impl FilesBrowser {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn grid_tile_visuals(
     name: String,
     folder: bool,
@@ -1428,6 +1478,7 @@ fn grid_tile_visuals(
     pose: TilePose,
     label_opacity: f32,
     text_color: Rgba,
+    drawer_ty: Option<po_theme::visuals::DrawerType>,
 ) -> (AnyElement, AnyElement) {
     let art = if folder {
         FileTileIcon::folder(icon_theme)
@@ -1442,7 +1493,7 @@ fn grid_tile_visuals(
             .into_any_element()
     };
     let icon_box = div()
-        .h(px(48.))
+        .h(px(visuals::drawer().files.tile_art))
         .w_full()
         .flex()
         .items_center()
@@ -1455,8 +1506,10 @@ fn grid_tile_visuals(
         .px(px(visuals::spacing().micro))
         .truncate()
         .text_center()
-        .text_size(px(ty.left.meta))
-        .line_height(px(ty.right.caption_line_height))
+        .text_size(px(drawer_ty.map_or(ty.left.meta, |d| d.tile_name)))
+        .line_height(px(
+            drawer_ty.map_or(ty.right.caption_line_height, |d| d.tile_line_height)
+        ))
         .text_color(text_color)
         .opacity(label_opacity)
         .child(name)
@@ -1529,6 +1582,11 @@ impl UniformListDecoration for ExitingTilesDecoration {
             let content = if let Some(card) = custom {
                 vec![card]
             } else {
+                let drawer_ty = s
+                    .skin
+                    .resolve_drawer()
+                    .reading
+                    .map(|r| r.at(theme::scale().index()));
                 let (icon_box, label) = grid_tile_visuals(
                     entry.name.clone(),
                     entry.folder,
@@ -1537,6 +1595,7 @@ impl UniformListDecoration for ExitingTilesDecoration {
                     pose,
                     pose.label_opacity(),
                     t.text,
+                    drawer_ty,
                 );
                 vec![icon_box, label]
             };

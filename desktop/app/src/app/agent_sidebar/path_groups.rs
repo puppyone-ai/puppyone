@@ -23,6 +23,30 @@ pub(super) enum PathHeading {
 }
 
 impl AgentSidebar {
+    pub(super) fn has_remote_projects(
+        &self,
+        s: &Sessions,
+        desc: &MachineDescriptor,
+        cx: &App,
+    ) -> bool {
+        let Some(device) = desc.machine.remote_id() else {
+            return false;
+        };
+        let Some(folder) = s
+            .project_view(&desc.machine)
+            .and_then(|v| v.folder.as_deref())
+        else {
+            return false;
+        };
+        crate::app::cloud_authority::account_key(cx).is_some()
+            && crate::features::hosts::current(cx)
+                .and_then(|c| c.other_device(device))
+                .is_some_and(|host| {
+                    host.shared_paths()
+                        .any(|p| p.id == folder && p.agent() && p.is_home)
+                })
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn append_path_groups(
         &self,
@@ -38,7 +62,7 @@ impl AgentSidebar {
         let flat = self.view.groups_by_path();
         let heading_height = builder.group_heading_height();
         let matches = |card: &Card| query.is_none_or(|q| Self::card_matches(s, card, q));
-        let mut push_card = |builder: &mut LayoutBuilder, card: &Card, grouped: bool| {
+        let mut push_card = |builder: &mut LayoutBuilder, card: &Card| {
             let index = *display_index;
             *display_index += 1;
             builder.push_row(
@@ -52,13 +76,7 @@ impl AgentSidebar {
                     },
                     display_index: index,
                     style,
-                    indent: if !flat {
-                        SPACE_BODY_INSET
-                    } else if grouped {
-                        12.
-                    } else {
-                        0.
-                    },
+                    indent: if flat { 0. } else { SPACE_BODY_INSET },
                     subtitle: None,
                 },
             );
@@ -86,9 +104,12 @@ impl AgentSidebar {
                     34.,
                     SidebarRowKind::MachineStatus(status),
                 );
-                return true;
-            }
-            if flat && host.shared_paths().next().is_none() {
+                // Presence may briefly drop while the viewer reconnects.
+                // Keep showing known chats for still-authorized paths below.
+                if host.shared_paths().next().is_none() {
+                    return true;
+                }
+            } else if flat && host.shared_paths().next().is_none() {
                 builder.push_row(
                     format!("unshared:{device}"),
                     34.,
@@ -119,6 +140,13 @@ impl AgentSidebar {
             let mut paths: Vec<_> = host.shared_paths().collect();
             paths.sort_by_cached_key(|p| (!p.is_home, p.name.to_lowercase(), p.id.clone()));
             for path in paths {
+                if path.is_home
+                    && flat
+                    && builder.mode.group_heading.is_some()
+                    && self.has_remote_projects(s, machine, cx)
+                {
+                    continue;
+                }
                 let cards = groups.remove(path.id.as_str()).unwrap_or_default();
                 if query.is_some() && (cards.is_empty() || !path.agent()) {
                     continue;
@@ -128,7 +156,7 @@ impl AgentSidebar {
                 if flat && path.is_home {
                     if path.agent() {
                         for card in cards {
-                            push_card(builder, card, false);
+                            push_card(builder, card);
                         }
                     }
                     continue;
@@ -147,14 +175,14 @@ impl AgentSidebar {
                 );
                 if path.agent() {
                     for card in cards {
-                        push_card(builder, card, true);
+                        push_card(builder, card);
                     }
                 }
             }
             return true;
         }
         if !flat
-            && (!machine.is_local() || s.library().spaces_of(&machine.machine).next().is_some())
+            && (!machine.is_local() || s.library().session_groups_of(&machine.machine).next().is_some())
         {
             return false;
         }
@@ -162,13 +190,11 @@ impl AgentSidebar {
         let mut folders = std::collections::BTreeMap::<_, Vec<&Card>>::new();
         let mut loose = Vec::new();
         let place = Place::loose(machine.machine.clone());
-        for card in s.library().rows(&place).filter(|c| {
-            s.listed(c)
-                && matches(c)
-                && (!c.machine.is_local()
-                    || !self.local_only_filter
-                    || !s.is_card_remote_initiated(c))
-        }) {
+        for card in s
+            .library()
+            .rows(&place)
+            .filter(|c| s.listed(c) && matches(c))
+        {
             let folder = s
                 .focused(card)
                 .or_else(|| card.sessions.first())
@@ -192,7 +218,7 @@ impl AgentSidebar {
         }
         if flat {
             for card in loose.drain(..) {
-                push_card(builder, card, false);
+                push_card(builder, card);
             }
         }
         let mut leaves = std::collections::HashMap::new();
@@ -224,7 +250,7 @@ impl AgentSidebar {
                 }),
             );
             for card in cards {
-                push_card(builder, card, true);
+                push_card(builder, card);
             }
         }
         if !loose.is_empty() {
@@ -238,7 +264,7 @@ impl AgentSidebar {
                 },
             );
             for card in loose {
-                push_card(builder, card, true);
+                push_card(builder, card);
             }
         }
         true
@@ -288,10 +314,7 @@ impl AgentSidebar {
             .gap(px(visuals::spacing().inline))
             .items_center()
             .rounded(px(visuals::corners().button))
-            .when(flat, |d| {
-                d.text_size(px((theme::ty().left.content - 1.).max(11.)))
-                    .text_color(theme::location_ink(t))
-            })
+            .text_size(px(theme::ty().left.meta))
             .when(!flat, |d| {
                 let (active, tip) = match heading {
                     PathHeading::Remote { device, folder, .. } => (
@@ -305,11 +328,10 @@ impl AgentSidebar {
                         path.display().to_string(),
                     ),
                 };
-                d.text_size(px(theme::ty().left.meta))
-                    .text_color(if active { t.ink_secondary() } else { t.muted })
+                d.text_color(if active { t.ink_secondary() } else { t.muted })
                     .tooltip(tooltip(tip))
             })
-            .child(div().min_w_0().truncate().child(name.clone()))
+            .child(self.group_label(name.clone(), t))
             .when_some(parent.filter(|_| flat), |d, label| {
                 d.child(
                     div()

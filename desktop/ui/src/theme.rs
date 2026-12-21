@@ -1,4 +1,6 @@
 //! Project the active palette, text scale and Rust style onto GPUI.
+mod drawer;
+pub use drawer::DrawerColors;
 pub mod visuals;
 
 /// Trusted editor controls always remain readable while previewing user colours.
@@ -58,6 +60,18 @@ pub fn ty() -> &'static Metrics {
     } else {
         scale().metrics()
     }
+}
+/// Conversation labels and prose, not the composer or table cells.
+pub fn conversation_size() -> f32 {
+    visuals::conversation().map_or_else(|| ty().left.content, |t| t.content)
+}
+pub fn conversation_weight() -> gpui::FontWeight {
+    visuals::conversation().map_or(gpui::FontWeight::NORMAL, |t| gpui::FontWeight(t.weight))
+}
+pub fn reply_weight() -> gpui::FontWeight {
+    visuals::conversation().map_or(gpui::FontWeight::NORMAL, |t| {
+        gpui::FontWeight(t.reply_weight)
+    })
 }
 /// Re-scale a size authored against the Medium preset (see `Scale::scale_medium`).
 pub fn font_size(medium: f32) -> f32 {
@@ -447,6 +461,10 @@ pub fn screen_overlay_ink() -> Rgba {
 pub fn screen_overlay_muted() -> Rgba {
     rgba(visuals::screen().muted)
 }
+/// The quietest words on a dark monitor.
+pub fn screen_hint() -> Rgba {
+    rgba(visuals::screen().hint)
+}
 pub fn screen_overlay_border() -> Rgba {
     rgba(visuals::screen().border)
 }
@@ -476,10 +494,6 @@ pub fn screen_stage_shadow(dark: bool) -> Rgba {
 /// `.pill`'s `0 10px 30px rgba(0, 0, 0, .35)`.
 pub fn screen_pill_shadow() -> Rgba {
     rgba(visuals::screen().pill_shadow)
-}
-/// `.veil` on hover: the open screen dims under `Take control`.
-pub fn screen_veil() -> Rgba {
-    rgba(visuals::screen().veil)
 }
 /// `--po-control-size-large`.
 pub fn control_large() -> f32 {
@@ -1663,15 +1677,9 @@ impl Theme {
             self.auxiliary()
         }
     }
-    /// Right auxiliary workbench material (`--po-surface-auxiliary`):
-    /// shares `canvas` with the editor in the ADE View, or uses the shaded
-    /// `sidebar` surface in the IDE View.
+    /// Both sidebars use one material. The central ADE conversation stays on canvas.
     pub fn auxiliary(&self) -> Rgba {
-        if self.agent_stage {
-            self.canvas
-        } else {
-            self.sidebar
-        }
+        self.sidebar
     }
 
     // The quiet ink ladder. Text and icons at rest take one of four inks,
@@ -1714,8 +1722,8 @@ pub mod document_page {
 }
 pub mod pane {
     pub use po_contracts::ui_preferences::pane::{
-        DEFAULT_AGENT_WIDTH, DEFAULT_EXPLORER_WIDTH, DEFAULT_RIGHT_SIDEBAR_WIDTH,
-        MIN_EXPLORER_WIDTH, MIN_RIGHT_SIDEBAR_WIDTH,
+        DEFAULT_ADE_DRAWER_WIDTH, DEFAULT_AGENT_WIDTH, DEFAULT_EXPLORER_WIDTH,
+        DEFAULT_RIGHT_SIDEBAR_WIDTH, MIN_EXPLORER_WIDTH, MIN_RIGHT_SIDEBAR_WIDTH,
     };
     pub const MAX_EXPLORER_WIDTH: f32 = 520.;
     pub const MIN_MAIN_PANE_WIDTH: f32 = 320.;

@@ -1,7 +1,7 @@
 //! Projection of stored native history into the Channel 1 wire format.
 use super::*;
 use crate::agent::contract::session_port::{
-    text_offset_before, turn_assistant_text, turn_failure_reason,
+    text_offset_before, turn_assistant_text, turn_failure_reason, turn_reply_phase,
 };
 
 /// Projects a full `po-agent` [`AgentProjection`] snapshot (including turns
@@ -79,19 +79,21 @@ pub fn project_projection_to_durable_runs(
             .filter(|q| q.turn_id.as_str() == turn_id)
             .map(|q| (**q).clone())
             .collect::<Vec<_>>();
-        let is_running =
-            projection.running_turn_id.as_deref() == Some(turn_id) || turn.status == "running";
-        let state = if has_pending_approval {
-            DurableRunState::WaitingApproval
-        } else if !questions.is_empty() || is_running {
-            DurableRunState::Running
-        } else {
-            match turn.status.as_str() {
-                "interrupted" | "cancelled" | "canceled" => DurableRunState::Stopped,
-                "failed" => DurableRunState::Failed,
-                "outcome-unknown" => DurableRunState::OutcomeUnknown,
-                _ => DurableRunState::Succeeded,
+        // A stored terminal outcome wins over a stale child or running pointer.
+        // An unrecognized provider status is never proof of success.
+        let state = match turn.status.as_str() {
+            "completed" | "succeeded" => DurableRunState::Succeeded,
+            "interrupted" | "cancelled" | "canceled" | "stopped" => DurableRunState::Stopped,
+            "failed" => DurableRunState::Failed,
+            "outcome-unknown" => DurableRunState::OutcomeUnknown,
+            _ if has_pending_approval => DurableRunState::WaitingApproval,
+            _ if !questions.is_empty()
+                || projection.running_turn() == Some(turn_id)
+                || turn.status == "running" =>
+            {
+                DurableRunState::Running
             }
+            _ => DurableRunState::OutcomeUnknown,
         };
         // Each turn keeps its own clock: the engine's start and, once it
         // finished, start + duration. The session's last change belongs to
@@ -119,6 +121,7 @@ pub fn project_projection_to_durable_runs(
             state,
             sequence: last_sequence.max(0) as u64,
             assistant_text,
+            reply_phase: turn_reply_phase(projection, &in_turn),
             tools,
             questions,
             error_message: (state == DurableRunState::Failed)

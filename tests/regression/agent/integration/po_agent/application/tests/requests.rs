@@ -50,6 +50,7 @@ impl FakeService {
         let value = match method {
             "createSession" | "resumeSession" => ipc_snapshot(),
             "openSession" => json!({ "status": "opened", "snapshot": ipc_snapshot() }),
+            "renameSession" => json!({ "sessionId": request["sessionId"], "title": request["title"] }),
             "steerTurn" => json!({ "sessionId": "s", "turnId": "t", "accepted": true }),
             "resolveQuestion" => json!({ "requestId": "r", "resolved": true }),
             "startTurn" => {
@@ -101,6 +102,7 @@ impl AgentRequestService for FakeService {
         detach_session => "detachSession",
         list_sessions => "listSessions",
         fork_session => "forkSession",
+        rename_session => "renameSession",
         archive_session => "archiveSession",
         delete_session => "deleteSession",
         close_session => "closeSession",
@@ -405,13 +407,32 @@ fn authorizes_create_and_resume_roots_before_invoking_the_service() {
 fn registers_the_full_bridge_list_including_fail_closed_steer_and_question_handlers() {
     run_local(async {
         // Every product channel is a Main operation.
-        assert_eq!(AgentOperation::MAIN.len(), 27);
+        assert_eq!(AgentOperation::MAIN.len(), 28);
         let (service, calls) = fake_service(
             Rc::new(|_| Ok(json!({}))),
             semantic_reference_capabilities(),
         );
         let handlers = handlers_for(service, None, None);
         let owner = sender(8);
+        let rename = json!({ "rootPath": "/workspace", "sessionId": "s", "title": "New title" });
+        let renamed = call(
+            &handlers,
+            &owner,
+            AgentOperation::RenameSession,
+            rename.clone(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(renamed, json!({ "sessionId": "s", "title": "New title" }));
+        assert_eq!(
+            calls.borrow().last().cloned().unwrap(),
+            (
+                "renameSession".to_string(),
+                8,
+                rename,
+                Some("/canonical/workspace".to_string())
+            )
+        );
         let steer = json!({ "rootPath": "/workspace", "sessionId": "s", "turnId": "t", "message": "steer" });
         call(&handlers, &owner, AgentOperation::SteerTurn, steer.clone())
             .await

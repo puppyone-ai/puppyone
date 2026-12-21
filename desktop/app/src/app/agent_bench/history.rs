@@ -36,18 +36,19 @@ impl AgentBenchLauncher {
         let cloud_project = self.slot_cloud_project(LauncherSlot::Tab(tab), Some(&root));
         // Each machine's own History: another computer's as its port lists
         // it, `CloudAgentHistory` in Cloud, the project's Agent History here.
-        let browser =
-            if let Some((device_id, folder_id)) = MachineId::remote_target_from_tab_root(&root) {
-                self.remote_host_history(device_id, folder_id, window, cx)
-            } else {
-                match cloud_project
-                    .as_deref()
-                    .and_then(|pid| self.pool.history_browser_for_project(pid, window, cx))
-                {
-                    Some(browser) => Ok(browser),
-                    None => self.chats.history_browser(&root, discovery, window, cx),
-                }
-            };
+        let browser = if let Some((device_id, folder_id)) =
+            ConnectionTarget::remote_target_from_tab_root(&root)
+        {
+            self.remote_host_history(device_id, folder_id, window, cx)
+        } else {
+            match cloud_project
+                .as_deref()
+                .and_then(|pid| self.pool.history_browser_for_project(pid, window, cx))
+            {
+                Some(browser) => Ok(browser),
+                None => self.chats.history_browser(&root, discovery, window, cx),
+            }
+        };
         match browser {
             Ok(browser) => self.install_history(tab, browser, window, cx),
             Err(error) => {
@@ -104,7 +105,7 @@ impl AgentBenchLauncher {
                     let root = workbench.read(cx).tab_root(tab).cloned();
                     if let Some((device_id, folder_id)) = root
                         .as_deref()
-                        .and_then(MachineId::remote_target_from_tab_root)
+                        .and_then(ConnectionTarget::remote_target_from_tab_root)
                     {
                         let (device_id, folder_id) = (device_id.to_owned(), folder_id.to_owned());
                         self.open_remote_history_target(
@@ -312,15 +313,19 @@ impl AgentBenchLauncher {
             self.clear_history_opening(tab, cx);
             return;
         };
-        let agent = crate::features::cloud::agent_compute::cloud_computer_agent(
+        let Some(agent) = crate::features::cloud::agent_compute::cloud_computer_agent(
             target.payload.runtime_id.as_str(),
-        )
-        .unwrap_or_else(crate::features::cloud::agent_compute::built_in_agent);
-        let thread = if target.payload.runtime_id == "cloud-pi" {
-            None
-        } else {
-            Some(target.id.as_str())
+        ) else {
+            workbench.update(cx, |w, cx| w.cancel_creation(permit, cx));
+            self.clear_history_opening(tab, cx);
+            self.set_launch_error(
+                LauncherSlot::Tab(tab),
+                crate::localization::t("native.agent.removed").into(),
+                cx,
+            );
+            return;
         };
+        let thread = Some(target.id.as_str());
         match self.pool.computer_chat_for_project(
             &project_id,
             &root,
@@ -360,7 +365,7 @@ impl AgentBenchLauncher {
         let Some(workbench) = self.workbench.upgrade() else {
             return;
         };
-        let root = MachineId::remote_tab_root(device_id, folder_id);
+        let root = ConnectionTarget::remote_tab_root(device_id, folder_id);
         let Some(permit) =
             workbench.update(cx, |w, cx| w.reserve_creation(ItemKind::Chat, tab, cx))
         else {
@@ -371,7 +376,7 @@ impl AgentBenchLauncher {
             device_id,
             folder_id,
             &root,
-            Some(target.id.as_str()),
+            (target.id.as_str(), Some(target.payload.runtime_id.as_str())),
             window,
             cx,
         ) {

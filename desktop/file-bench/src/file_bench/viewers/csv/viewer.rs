@@ -99,6 +99,10 @@ impl ViewerSurface for CsvSurface {
     fn undo(&self, redo: bool, window: &mut Window, cx: &mut App) {
         self.editor.update(cx, |e, cx| e.undo(redo, window, cx));
     }
+    fn set_reading_style(&self, style: crate::file_bench::registry::ReadingStyle, cx: &mut App) {
+        self.editor
+            .update(cx, |e, cx| e.set_reading_style(style, cx));
+    }
     fn set_chrome_inset(&self, top: f32, cx: &mut App) {
         self.editor.update(cx, |e, cx| e.set_chrome_inset(top, cx));
     }

@@ -42,7 +42,7 @@ struct MobileSessionContractTests {
         let target = try #require(store.directory.chat("c2"))
         let other = try #require(store.directory.chat("c1"))
         let before = store.directory.chatOrder
-        let draft = store.navigator.draft(for: "todo")
+        let draft = store.workspace("todo").chats.draft
         draft.choose(target.id)
         draft.instruction = "Stay here"
         target.st = .done
@@ -52,13 +52,13 @@ struct MobileSessionContractTests {
         #expect(draft.queuedChat == nil)
         #expect(draft.feedback != nil)
         #expect(store.directory.chatOrder == before)
-        #expect(store.open.isEmpty)
+        #expect(store.workspace("todo").chats.open.isEmpty)
         draft.choose(other.id)
         store.queueInstruction(draft, on: "mac")
-        #expect(store.open.isEmpty)
+        #expect(store.workspace("todo").chats.open.isEmpty)
         store.queueInstruction(draft, on: "todo")
-        #expect(store.open[other.id] != nil)
-        #expect(store.open[target.id] == nil)
+        #expect(store.workspace("todo").chats.open[other.id] != nil)
+        #expect(store.workspace("todo").chats.open[target.id] == nil)
         #expect(draft.queuedChat == other.id)
     }
 
@@ -97,18 +97,88 @@ struct MobileSessionContractTests {
     @Test func draftsAreScopedToOneComputerAndClearedOnSignOut() {
         let store = AppStore.sample()
         let nav = store.navigator
-        nav.draft(for: "todo").chat = "private"
-        nav.draft(for: "todo").files = "README"
-        nav.draft(for: "todo").instruction = "instruction"
+        store.workspace("todo").chats.draft.chat = "private"
+        store.workspace("todo").files.query = "README"
+        store.workspace("todo").chats.draft.instruction = "instruction"
         nav.openComputer("todo", tab: .files)
         nav.switchComputer(from: "todo", to: "mac")
-        #expect(nav.draft(for: "mac").chat.isEmpty)
-        #expect(nav.draft(for: "todo").chat == "private")
+        #expect(store.workspace("mac").chats.draft.chat.isEmpty)
+        #expect(store.workspace("todo").chats.draft.chat == "private")
         #expect(store.directory.matchingComputers("to-do-list").map(\.id) == ["todo"])
         store.signOut()
-        #expect(nav.draft(for: "todo").chat.isEmpty)
-        #expect(nav.draft(for: "todo").instruction.isEmpty)
-        #expect(nav.draft(for: "todo").files.isEmpty)
+        #expect(store.workspace("todo").chats.draft.chat.isEmpty)
+        #expect(store.workspace("todo").chats.draft.instruction.isEmpty)
+        #expect(store.workspace("todo").files.query.isEmpty)
+    }
+
+    @Test func providerIdentityDoesNotDependOnTheBundledMarks() {
+        let custom = AgentKind(agentId: "acp-claude-experimental")
+        #expect(custom.rawValue == "acp-claude-experimental")
+        #expect(!custom.hasAsset)
+        #expect(custom != .claude && custom != .puppy)
+        #expect(AgentKind(agentId: "github-copilot").rawValue == "github-copilot")
+    }
+
+    @Test func chatMarksResolveDesktopAssetsWithoutChangingTheBinding() {
+        for key in ["antigravity", "google-antigravity", "copilot", "github-copilot", "gemini", "cursor", "opencode-native", "workbuddy-china", "pi", "hermes"] {
+            let kind = AgentKind(agentId: key)
+            #expect(kind.hasAsset, "Missing mark: \(key)")
+            #expect(kind.rawValue == key)
+        }
+        let agy = AgentKind(agentId: "antigravity")
+        #expect(agy.name == "Antigravity")
+        #expect(agy.mark(iconKey: "unknown").asset == "agent-antigravity")
+        #expect(AgentKind(agentId: "custom").mark(iconKey: "antigravity") == agy)
+    }
+
+    @Test func personalPickerSeparatesExplicitCliAuthenticationFromAvailability() {
+        func row(_ id: String, _ state: HostAgentState) -> HostAgent {
+            HostAgent(id: id, label: id, iconKey: nil, state: state, models: [], modes: [])
+        }
+        let rows = HostMenuRows([row("missing", .notInstalled), row("signed-out", .signInRequired),
+                                 row("antigravity", .ready), row("unknown", .detected), row("broken", .unavailable)])
+        #expect(rows.ready.map(\.id) == ["antigravity"])
+        #expect(rows.needsAuth == ["signed-out"])
+        let fresh = HostMenuRows([row("signed-out", .ready)])
+        #expect(fresh.needsAuth.isEmpty)
+        #expect(fresh.ready.map(\.id) == ["signed-out"])
+    }
+
+    @Test func personalScreenWithoutFoldersIsVisibleButDoesNotGrantChatOrFiles() throws {
+        let personal = PersonalDirectory()
+        let device = PersonalComputerInfo(id: "device:1", registration: "reg", entryFolder: nil, name: "Work", online: true, paused: false,
+                                          platform: "windows", lastSeenAt: nil, folders: [])
+        personal.apply(MachineSnapshot(cloud: [], personal: [device], personalIssue: nil, personalLoaded: true))
+        let c = try #require(personal.computers.first)
+        #expect(c.noPaths)
+        #expect(c.status == .online)
+        #expect(!c.canStartChat)
+        #expect(!c.canSend(in: nil))
+        #expect(ComputerTab.tabs(for: c).contains(.screen))
+        #expect(throws: MobileError.self) { try personal.folder(c.id, nil) }
+    }
+
+    @Test func revokingAPathDoesNotRemoveAnOnlineScreenOrRedirectADraft() {
+        let store = AppStore.sample()
+        var c = Computer(id: "device:1", name: "Work", shape: "macbook", color: "#000000", kind: "local",
+                         status: .online, folders: ["first"])
+        c.folderLabels = ["first": "Notes"]
+        store.directory.computers = [c]
+        store.navigator.openComputer(c.id, tab: .screen)
+        store.workspace(c.id).chats.draft.chat = "old draft"
+        c.folders = ["other"]
+        c.folderLabels = ["other": "Notes"]
+        store.reconcilePlaces([c])
+        #expect(store.navigator.currentComputer == c.id)
+        #expect(store.navigator.computerTab[c.id] == .screen)
+        #expect(store.workspace(c.id).chats.draft.chat.isEmpty)
+        #expect(c.validFolder(store.workspace(c.id).chats.draft.folder) == nil)
+    }
+
+    @Test func annexBSeparatesBothStartCodeSizes() {
+        let bytes = Data([0, 0, 0, 1, 103, 2, 0, 0, 1, 104, 7, 0, 0, 0, 1, 101])
+        #expect(VideoDecoder.units(bytes) == [Data([103, 2]), Data([104, 7]), Data([101])])
+        #expect(VideoDecoder.units(Data([0, 0, 1])).isEmpty)
     }
 
     @Test func anExplicitGrantNeverFallsBackToAnotherFolder() {

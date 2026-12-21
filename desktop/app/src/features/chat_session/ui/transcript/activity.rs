@@ -5,18 +5,17 @@
 use super::super::activity::agent_activity_views::{
     ActivityShell, ActivityView, ShellDetail, StepSubject, activity_view,
 };
-use super::super::activity::agent_tool_steps::{
-    AgentToolStepSegment, agent_tool_step_segments, agent_work_summary, folds_into_work_summary,
-};
+use super::super::activity::agent_tool_steps::{AgentToolStepSegment, agent_tool_step_segments};
 use super::super::activity::folding_policy::StepGroupKind;
 use super::super::activity::viewed_images::render_viewed_images_strip;
 use super::super::elements::{
-    OpenFile, StepLine, ToggleDetailKey, ToggleLines, command_card, command_group_icon,
+    OpenFile, StepLine, StepTitle, ToggleDetailKey, ToggleLines, command_card, command_group_icon,
     context_divider, disclosure_reveal, evidence_detail, explore_icon, metadata_element, plan_list,
     prose_branch, step_icon, step_line, subject_element, work_summary_line,
 };
 use super::super::markdown;
 use super::super::theme::AgentTheme;
+use super::super::tool_group_presentation::{live_preview, progress_summary, single_bucket};
 use super::view::{TranscriptEvent, TranscriptModel, TranscriptView, on_transcript_click};
 use crate::agent::contract::dto::Part;
 use crate::theme;
@@ -114,6 +113,13 @@ impl TranscriptModel {
         let root = self.skin.root(Region::Activity);
         let custom = root.find(Slot::ActivityTitle).is_some();
         let template = super::activity_template::layout(&self.skin, shell);
+        let title = StepTitle {
+            text: &shell.title,
+            moving: self
+                .tool_focus
+                .as_deref()
+                .filter(|id| *id == part_id && !cx.reduce_motion() && !self.reduce_motion),
+        };
         let line = if let Some(render) = self.skin.regions.activity {
             use super::activity_template::{kind, step_status};
             let mut ui = po_ui_templates::native::ActivityUi {
@@ -126,14 +132,8 @@ impl TranscriptModel {
                     .duration_ms
                     .or_else(|| part.detail.view().finite("durationMs"))
                     .filter(|v| v.is_finite() && *v >= 0.),
-                icon: Some(step_icon(format!("step-{key}"), shell.icon, &a)),
-                title: Some(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .child(shell.title.clone())
-                        .into_any_element(),
-                ),
+                icon: Some(step_icon(shell.icon, &a)),
+                title: Some(title.mount(div().min_w_0().truncate()).into_any_element()),
                 subject: shell.subject.as_ref().map(|s| subject_element(s, &a)),
                 metadata: shell
                     .metadata
@@ -169,17 +169,17 @@ impl TranscriptModel {
                     view,
                     shell,
                     part,
-                    &key,
+                    title,
                     disclosure.openness,
                     &a,
                 ))
         } else if custom {
             let items = parts::children(root, |n| {
                 Some(match n.slot {
-                    Slot::ActivityIcon => {
-                        parts::decorate(n, step_icon(format!("step-{key}"), shell.icon, &a))
-                    }
-                    Slot::ActivityTitle => parts::label(n, shell.title.clone()),
+                    Slot::ActivityIcon => parts::decorate(n, step_icon(shell.icon, &a)),
+                    Slot::ActivityTitle => title
+                        .mount(n.paint.apply(div().min_w_0().truncate(), true))
+                        .into_any_element(),
                     Slot::ActivitySummary => {
                         if let Some(summary) = shell.summary.as_ref().filter(|s| !s.is_empty()) {
                             parts::label(n, summary.clone())
@@ -231,8 +231,8 @@ impl TranscriptModel {
             step_line(
                 StepLine {
                     id: SharedString::from(format!("tool-step-{key}")),
-                    icon: step_icon(format!("step-{key}"), shell.icon, &a),
-                    title: shell.title.clone(),
+                    icon: step_icon(shell.icon, &a),
+                    title,
                     subject: shell
                         .subject
                         .as_ref()
@@ -473,11 +473,8 @@ impl TranscriptModel {
         }
     }
 
-    /// `AgentToolActivityGroup`: one quiet line per step; consecutive settled
-    /// exploration steps or shell commands fold into one summary row. Once
-    /// the whole run is settled and would draw two lines or more, it folds in
-    /// place into one sentence (`Ran 2 commands, edited 1 file ›`) that opens
-    /// onto those lines.
+    /// One stable disclosure per run. Status changes update its text and the
+    /// live preview; only a user gesture opens the history.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn render_tool_group(
         &mut self,
@@ -522,13 +519,10 @@ impl TranscriptModel {
             }
             return rows.into_any_element();
         }
-        let segments = agent_tool_step_segments(parts);
-        // The space under a group is its row's gap (`row_gap`), which knows
-        // whether answer text follows it.
         let group = v_flex().min_w_0().mx(px(visuals::tools().outer_margin));
-        if !folds_into_work_summary(parts, &segments) {
-            return self
-                .render_tool_segments(group, segments, row_index, row_id, weak, window, cx)
+        if let [part] = parts {
+            return group
+                .child(self.render_activity(row_index, row_id, part, true, false, weak, window, cx))
                 .into_any_element();
         }
 
@@ -541,7 +535,7 @@ impl TranscriptModel {
         let (toggle, splice) = (key.clone(), row_id.to_string());
         let line = work_summary_line(
             format!("tool-work-{key}"),
-            agent_work_summary(parts),
+            progress_summary(parts),
             disclosure,
             &a,
         )
@@ -552,18 +546,25 @@ impl TranscriptModel {
         .on_click(on_transcript_click(weak, move |s, _, _, cx| {
             s.toggle_tool_fold(&toggle, &splice, cx);
         }));
-        // Folded, the run still shows the images its steps looked at; open,
-        // each step shows its own.
-        let viewed_strip = if open {
-            None
-        } else {
+        let mut group = group.child(line);
+        // While closing, keep the outgoing body as the only owner of its steps.
+        // Mounting the preview too would duplicate live controls and image cards.
+        if !disclosure.visible(open) {
+            let preview = live_preview(parts);
+            let hidden: Vec<_>;
+            let strip_parts = if let Some(live) = preview {
+                hidden = parts.iter().filter(|p| p.id != live.id).cloned().collect();
+                hidden.as_slice()
+            } else {
+                parts
+            };
             let weak_open = weak.clone();
             let open_file: OpenFile = Rc::new(move |path, _, cx| {
                 let _ = weak_open.update(cx, |_, cx| cx.emit(TranscriptEvent::OpenFile(path)));
             });
-            render_viewed_images_strip(
+            let strip = render_viewed_images_strip(
                 &key,
-                parts,
+                strip_parts,
                 self.input.workspace_root.as_deref(),
                 self.input.media_source.as_ref(),
                 Some(open_file),
@@ -571,19 +572,33 @@ impl TranscriptModel {
                 &a,
                 window,
                 cx,
-            )
-        };
-        let mut group = group.child(line).children(viewed_strip);
-        if disclosure.visible(open) {
-            let body = self.render_tool_segments(
-                v_flex().min_w_0().mt(px(visuals::spacing().micro)),
-                segments,
-                row_index,
-                row_id,
-                weak,
-                window,
-                cx,
             );
+            if let Some(part) = preview {
+                group = group.child(
+                    self.render_activity(row_index, row_id, part, true, false, weak, window, cx),
+                );
+            }
+            group = group.children(strip);
+        } else {
+            let mut body = v_flex().min_w_0().mt(px(visuals::spacing().micro));
+            if single_bucket(parts) {
+                for part in parts {
+                    body =
+                        body.child(self.render_activity(
+                            row_index, row_id, part, true, false, weak, window, cx,
+                        ));
+                }
+            } else {
+                body = self.render_tool_segments(
+                    body,
+                    agent_tool_step_segments(parts),
+                    row_index,
+                    row_id,
+                    weak,
+                    window,
+                    cx,
+                );
+            }
             group = group.child(disclosure_reveal(
                 body.into_any_element(),
                 disclosure,
@@ -636,7 +651,10 @@ impl TranscriptModel {
                         StepLine {
                             id: SharedString::from(format!("tool-fold-{key}")),
                             icon,
-                            title,
+                            title: StepTitle {
+                                text: &title,
+                                moving: None,
+                            },
                             subject: (!summary.is_empty())
                                 .then(|| subject_element(&StepSubject::Text(summary), &a)),
                             metadata: None,

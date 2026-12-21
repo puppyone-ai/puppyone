@@ -3,7 +3,7 @@
 use super::*;
 use crate::agent::contract::session_port::{
     DurableRun, DurableRunState, MachineCapabilities, ProviderCapability, SessionPortError,
-    SubmitTurn,
+    SessionSummary, SubmitTurn,
 };
 use crate::workspace::hosts::{
     agent_session::{
@@ -20,6 +20,11 @@ use core::prelude::v1::test;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+const REGISTRATIONS: [&str; 3] = [
+    "dddd0000-0000-4111-8111-000000000001",
+    "dddd0000-0000-4111-8111-000000000002",
+    "dddd0000-0000-4111-8111-000000000003",
+];
 const DEVICES: [&str; 3] = [
     "aaaa0000-0000-4111-8111-000000000001",
     "aaaa0000-0000-4111-8111-000000000002",
@@ -36,7 +41,12 @@ struct Computer {
     index: usize,
     root: std::path::PathBuf,
     turns: std::sync::Mutex<Vec<SubmitTurn>>,
+    history: std::sync::Mutex<Vec<SessionSummary>>,
     no_agents: std::sync::atomic::AtomicBool,
+    unsupported: std::sync::atomic::AtomicBool,
+    denied: std::sync::atomic::AtomicBool,
+    project_changes: tokio::sync::watch::Sender<i64>,
+    flat_reads: std::sync::atomic::AtomicUsize,
     changes: tokio::sync::watch::Sender<u64>,
     catalog_reads: std::sync::atomic::AtomicUsize,
 }
@@ -59,6 +69,10 @@ impl Folders for Computer {
 }
 
 impl Channel1Handler for Computer {
+    fn project_changes(&self, _: Option<&std::path::Path>) -> Option<tokio::sync::watch::Receiver<i64>> {
+        Some(self.project_changes.subscribe())
+    }
+
     fn catalog_changes(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
         Some(self.changes.subscribe())
     }
@@ -99,7 +113,82 @@ impl Channel1Handler for Computer {
                     ),
                 ]),
             },
-            Request::ListSessions { .. } => Response::Sessions { sessions: vec![] },
+            Request::ProjectDirectory { .. } if self.denied.load(std::sync::atomic::Ordering::SeqCst) => {
+                return Err(SessionPortError::permission_denied("revoked"));
+            }
+            Request::ProjectDirectory { .. } if self.unsupported.load(std::sync::atomic::Ordering::SeqCst) => {
+                return Err(SessionPortError::unsupported("unknown operation"));
+            }
+            Request::ProjectDirectory { offset: 0, .. }
+                if self.index == 0 && !self.history.lock().unwrap().is_empty() =>
+            {
+                use po_contracts::agent::contract::chat_directory::{
+                    ChatProject, ProjectDirectory, ProjectKind,
+                };
+                assert_eq!(folder, PROJECTS[0]);
+                Response::Projects {
+                    directory: ProjectDirectory {
+                        revision: "one".into(),
+                        projects: vec![
+                            ChatProject {
+                                id: "code".into(),
+                                name: "Studio".into(),
+                                kind: ProjectKind::Workspace,
+                            },
+                            ChatProject {
+                                id: "desk".into(),
+                                name: "Studio".into(),
+                                kind: ProjectKind::Custom,
+                            },
+                            ChatProject {
+                                id: "home".into(),
+                                name: String::new(),
+                                kind: ProjectKind::Chats,
+                            },
+                        ],
+                        sessions: self.history.lock().unwrap().clone(),
+                    },
+                    next: 0,
+                }
+            }
+            Request::ProjectDirectory { offset: 0, .. } => {
+                use po_contracts::agent::contract::chat_directory::{ChatProject, ProjectDirectory, ProjectKind};
+                assert_eq!(folder, PROJECTS[self.index], "never list a files-only folder");
+                let mut sessions = self.history.lock().unwrap().clone();
+                let mut directory = if self.index == 2 && !sessions.is_empty() {
+                    for s in &mut sessions { s.project_id = Some("home".into()); }
+                    ProjectDirectory {
+                        projects: vec![ChatProject { id: "home".into(), name: String::new(), kind: ProjectKind::Chats }],
+                        sessions, ..Default::default()
+                    }
+                } else {
+                    ProjectDirectory::single_folder(sessions)
+                };
+                directory.revision = "one".into();
+                Response::Projects { directory, next: 0 }
+            }
+            Request::ListSessions { .. } => {
+                self.flat_reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Response::Sessions { sessions: self.history.lock().unwrap().clone() }
+            }
+            Request::GetRuns { session_id } if session_id == "same-session" => {
+                let agent = format!("on-{}", self.index);
+                Response::Runs {
+                    session: Some(SessionSummary {
+                        id: session_id.clone(),
+                        provider_id: Some(agent.clone()),
+                        ..Default::default()
+                    }),
+                    runs: vec![DurableRun {
+                        id: "initial".into(),
+                        session_id,
+                        provider_id: Some(agent),
+                        prompt: "identify".into(),
+                        state: DurableRunState::Succeeded,
+                        ..Default::default()
+                    }],
+                }
+            }
             Request::Submit { turn } => {
                 let root = root.expect("the host resolves the project");
                 assert_eq!(root, self.root.join(folder));
@@ -123,6 +212,7 @@ impl Channel1Handler for Computer {
 }
 
 struct Account {
+    tunnel_down: std::sync::atomic::AtomicBool,
     catalog: Value,
     computers: Vec<Arc<Fake>>,
     endpoints: Vec<Arc<Computer>>,
@@ -132,7 +222,7 @@ impl Cloud for Account {
         Ok(self.catalog.clone())
     }
     fn certificate(&self, device: &str, key: &str) -> Result<Value, HostError> {
-        let i = DEVICES.iter().position(|id| *id == device).unwrap();
+        let i = REGISTRATIONS.iter().position(|id| *id == device).unwrap();
         self.computers[i].certificate(device, key)
     }
     fn revoke(&self, _: &str) -> Result<Value, HostError> {
@@ -142,6 +232,9 @@ impl Cloud for Account {
         self.computers[0].origin()
     }
     fn tunnel(&self, url: &url::Url) -> Result<Box<dyn Socket>, HostError> {
+        if self.tunnel_down.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(HostError::new("tunnel_unavailable"));
+        }
         let folder = url.path_segments().unwrap().nth(4).unwrap();
         let i = if folder == NOTES {
             2
@@ -161,7 +254,12 @@ fn account(root: &std::path::Path) -> Arc<Account> {
             index: i,
             root: root.join(DEVICES[i]),
             turns: Default::default(),
+            history: Default::default(),
             no_agents: Default::default(),
+            unsupported: Default::default(),
+            denied: Default::default(),
+            project_changes: tokio::sync::watch::channel(0).0,
+            flat_reads: Default::default(),
             changes: tokio::sync::watch::channel(0).0,
             catalog_reads: Default::default(),
         });
@@ -186,11 +284,16 @@ fn account(root: &std::path::Path) -> Arc<Account> {
         } else {
             ("Office PC", "windows")
         };
-        devices.push(json!({"id":DEVICES[i],"name":name,"platform":platform,"online":true,"state":"active","folders":folders}));
+        devices.push(json!({"id":REGISTRATIONS[i],"registration_id":REGISTRATIONS[i],"device_id":DEVICES[i],"name":name,"platform":platform,"online":true,"state":"active","folders":folders}));
         endpoints.push(computer.clone());
-        computers.push(fake_computer(DEVICES[i], computer.clone(), Some(computer)));
+        computers.push(fake_computer(
+            REGISTRATIONS[i],
+            computer.clone(),
+            Some(computer),
+        ));
     }
     Arc::new(Account {
+        tunnel_down: Default::default(),
         catalog: json!({"devices":devices}),
         computers,
         endpoints,
@@ -217,7 +320,21 @@ fn discovery_precedes_path_grants_and_survives_offline_and_last_path_removal(
     check(0, true, cx);
 }
 
+#[gpui::test]
+fn windows_shows_mac_projects_from_one_home_grant_and_folds_them_locally(cx: &mut TestAppContext) {
+    check(1, true, cx);
+}
+
 fn check(here: usize, discovery: bool, cx: &mut TestAppContext) {
+    check_access(here, discovery, false, cx)
+}
+
+#[gpui::test]
+fn an_online_peer_with_a_broken_tunnel_has_one_retry_for_both_channels(cx: &mut TestAppContext) {
+    check_access(0, false, true, cx)
+}
+
+fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     let fleet = account(&root);
@@ -253,7 +370,7 @@ fn check(here: usize, discovery: bool, cx: &mut TestAppContext) {
     cx.update(|_, cx| {
         crate::features::hosts::global(cx).update(cx, |c, cx| {
             c.install(hosts.clone(), parse_catalog(&fleet.catalog).unwrap(), cx);
-            c.install_fixture(&fleet.catalog, DEVICES[here]);
+            c.install_fixture(&fleet.catalog, REGISTRATIONS[here], cx);
         })
     });
     cx.run_until_parked();
@@ -307,24 +424,190 @@ fn check(here: usize, discovery: bool, cx: &mut TestAppContext) {
     };
     const NOTES_ROW: &str = "agent-sidebar-path-aaaa0000-0000-4111-8111-000000000003-eeee0000-0000-4111-8111-000000000003";
     const PRODUCT_ROW: &str = "agent-sidebar-path-aaaa0000-0000-4111-8111-000000000003-bbbb0000-0000-4111-8111-000000000003";
+    if outage {
+        use crate::app::sessions::{RemoteAccess, SessionsEvent};
+        use std::sync::atomic::Ordering::SeqCst;
+        fleet.tunnel_down.store(true, SeqCst);
+        click(cx, TILE[1]);
+        settle_cloud(&view, cx, "shared remote outage", &|s, cx| {
+            s.agent.sessions.read(cx).remote_access(cx) == Some(RemoteAccess::Failed)
+        });
+        draw(cx);
+        assert!(cx.debug_bounds("ade-remote-retry").is_some());
+        assert!(cx.debug_bounds("ade-files-switching-error").is_none());
+        assert!(cx.debug_bounds("launcher-composer-input").is_none());
+        let generation = view.read_with(cx, |s, cx| s.active_context(cx).generation());
+        view.update_in(cx, |s, w, cx| {
+            s.sessions_event(
+                &SessionsEvent::RetryRemote {
+                    generation: generation.wrapping_sub(1),
+                },
+                w,
+                cx,
+            );
+            assert_eq!(
+                s.agent.sessions.read(cx).remote_access(cx),
+                Some(RemoteAccess::Failed)
+            );
+        });
+        fleet.tunnel_down.store(false, SeqCst);
+        click(cx, "ade-remote-retry");
+        verify(1, PROJECTS[1], cx);
+        settle_cloud(&view, cx, "directory recovered", &|s, cx| {
+            let sessions = s.agent.sessions.read(cx);
+            sessions.remote_access(cx) == Some(RemoteAccess::Ready)
+                && sessions
+                    .directory_issue(&sessions.active_machine())
+                    .is_none()
+        });
+        draw(cx);
+        assert!(cx.debug_bounds("ade-remote-retry").is_none());
+        assert!(cx.debug_bounds("launcher-composer-input").is_some());
+        assert!(fleet.endpoints[1].turns.lock().unwrap().is_empty());
+        return;
+    }
     if discovery {
         let update = |cx: &mut VisualTestContext, data: &Value| {
             cx.update(|_, cx| {
                 crate::features::hosts::global(cx).update(cx, |c, cx| {
-                    c.install_fixture(data, DEVICES[here]);
+                    c.install_fixture(data, REGISTRATIONS[here], cx);
                     cx.notify();
                 });
             });
             cx.run_until_parked();
             draw(cx);
         };
+        if here == 1 {
+            let mut ready = fleet.catalog.clone();
+            ready["devices"][0]["folders"][0]["is_home"] = json!(true);
+            fleet.endpoints[0]
+                .history
+                .lock()
+                .unwrap()
+                .extend((0..9).map(|i| {
+                    SessionSummary {
+                        id: format!("mac-chat-{i}"),
+                        provider_id: Some("claude".into()),
+                        title: Some(format!("Review {i}")),
+                        project_id: Some(
+                            match i {
+                                0..=4 => "code",
+                                5..=7 => "desk",
+                                _ => "home",
+                            }
+                            .into(),
+                        ),
+                        ..Default::default()
+                    }
+                }));
+            use std::sync::atomic::Ordering::SeqCst;
+            let peer = &fleet.endpoints[0];
+            peer.unsupported.store(true, SeqCst);
+            update(cx, &ready);
+            click(cx, TILE[0]);
+            verify(0, PROJECTS[0], cx);
+            settle_cloud(&view, cx, "explicit project directory error", &|s, cx| {
+                let sessions = s.agent.sessions.read(cx);
+                sessions.directory_issue(&sessions.active_machine()).is_some()
+            });
+            draw(cx);
+            assert!(cx.debug_bounds("agent-sidebar-directory-issue").is_some());
+            assert_eq!(peer.flat_reads.load(SeqCst), 0, "no silent fallback");
+            peer.unsupported.store(false, SeqCst);
+            cx.executor().advance_clock(std::time::Duration::from_secs(31));
+            settle_cloud(&view, cx, "Mac project directory", &|s, cx| {
+                s.agent.sessions.read(cx).library().cards.iter().any(|c| {
+                    c.sessions
+                        .iter()
+                        .any(|p| p.thread_id() == Some("mac-chat-8"))
+                })
+            });
+            draw(cx);
+            let rows = |cx: &mut VisualTestContext| {
+                view.read_with(cx, |s, cx| s.agent.sidebar.read(cx).grouped_rows_for_test())
+            };
+            let all = rows(cx);
+            assert!(cx.debug_bounds("agent-sidebar-directory-issue").is_none());
+            assert_eq!(peer.flat_reads.load(SeqCst), 0);
+            assert_eq!(all.len(), 9);
+            assert!(cx.debug_bounds("agent-sidebar-group-search").is_some());
+            const CODE: &str =
+                "agent-sidebar-path-remote-aaaa0000-0000-4111-8111-000000000001-code";
+            click(cx, CODE);
+            assert_eq!(rows(cx), all[5..]);
+            click(cx, CODE);
+            assert_eq!(rows(cx), all);
+            view.read_with(cx, |s, cx| {
+                let library = s.agent.sessions.read(cx).library();
+                for (i, id) in all.iter().enumerate() {
+                    let card = library.card(id).unwrap();
+                    assert_eq!(card.space.is_some(), (5..=7).contains(&i));
+                    let pane = &card.sessions[0];
+                    assert_eq!(pane.thread_id().unwrap(), format!("mac-chat-{i}"));
+                    assert_eq!(pane.remote_folder.as_deref(), Some(PROJECTS[0]));
+                    assert!(pane.folder.is_none());
+                }
+            });
+            // A notification after recovery must still reach the selected reader.
+            peer.denied.store(true, SeqCst);
+            peer.project_changes.send_replace(1);
+            settle_cloud(&view, cx, "scope denied", &|s, cx| {
+                let sessions = s.agent.sessions.read(cx);
+                sessions.directory_issue(&sessions.active_machine()).is_some()
+                    && all.iter().all(|id| !sessions.listed(sessions.library().card(id).unwrap()))
+            });
+            assert!(cx.debug_bounds(CODE).is_none());
+            peer.denied.store(false, SeqCst);
+            cx.executor().advance_clock(std::time::Duration::from_secs(31));
+            settle_cloud(&view, cx, "reauthorized directory", &|s, cx| {
+                let sessions = s.agent.sessions.read(cx);
+                sessions.directory_issue(&sessions.active_machine()).is_none()
+                    && s.agent.sidebar.read(cx).grouped_rows_for_test() == all
+            });
+            assert_eq!(peer.flat_reads.load(SeqCst), 0);
+            assert!(fleet.endpoints[0].turns.lock().unwrap().is_empty());
+            return;
+        }
+        // Visibility belongs to this sidebar, independent of grants and platform.
+        let mut linux = fleet.catalog.clone();
+        linux["devices"][2]["platform"] = json!("linux");
+        update(cx, &linux);
+        for remote in [1, 2] {
+            for hidden in [true, false] {
+                cx.update(|_, cx| {
+                    crate::features::hosts::global(cx).update(cx, |c, cx| {
+                        c.set_sidebar_hidden(DEVICES[here], true, cx);
+                        assert!(!c.sidebar_hidden(DEVICES[here]));
+                        c.set_sidebar_hidden(DEVICES[remote], hidden, cx);
+                        assert_eq!(c.sidebar_hidden(DEVICES[remote]), hidden);
+                        assert_eq!(c.others().count(), 2);
+                        assert!(
+                            c.other_device(DEVICES[remote])
+                                .unwrap()
+                                .shared_paths()
+                                .any(|f| f.agent())
+                        );
+                    });
+                });
+                cx.run_until_parked();
+                draw(cx);
+                assert_eq!(cx.debug_bounds(TILE[remote]).is_none(), hidden);
+                update(cx, &linux);
+                assert_eq!(cx.debug_bounds(TILE[remote]).is_none(), hidden);
+                if hidden {
+                    click(cx, "agent-sidebar-grid-add");
+                    click(cx, "agent-sidebar-restore-computer");
+                    assert!(cx.debug_bounds(TILE[remote]).is_some());
+                }
+            }
+        }
         let mut no_paths = fleet.catalog.clone();
         no_paths["devices"][1]["folders"] = json!([]);
         no_paths["devices"][1]["name"] = json!("Studio");
         no_paths["devices"][1]["platform"] = json!("darwin");
         no_paths["devices"][2]["managed_by"] = json!("cloud");
         let mut duplicate = no_paths["devices"][1].clone();
-        duplicate["id"] = json!(DEVICES[1].to_uppercase());
+        duplicate["id"] = json!(REGISTRATIONS[1].to_uppercase());
         no_paths["devices"].as_array_mut().unwrap().push(duplicate);
         update(cx, &no_paths);
         assert!(cx.debug_bounds(TILE[2]).is_none(), "cloud alias");
@@ -416,7 +699,10 @@ fn check(here: usize, discovery: bool, cx: &mut TestAppContext) {
         update(cx, &no_paths);
         empty(cx, "hosts.paths.shareHere");
         let mut removed = no_paths;
-        removed["devices"].as_array_mut().unwrap().retain(|d| d["id"] == DEVICES[0]);
+        removed["devices"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|d| d["device_id"] == DEVICES[0]);
         update(cx, &removed);
         assert!(cx.debug_bounds(TILE[1]).is_none());
         view.read_with(cx, |s, cx| assert!(s.active_context(cx).machine().is_local()));
@@ -427,6 +713,14 @@ fn check(here: usize, discovery: bool, cx: &mut TestAppContext) {
         pending["devices"][2]["folders"] = json!([]);
         update(cx, &pending);
         click(cx, TILE[2]);
+        // This thread exists only in the Windows Host's durable history.
+        // The Mac has neither a saved card nor a live status for it.
+        fleet.endpoints[2].history.lock().unwrap().push(SessionSummary {
+            id: "saved-on-windows".into(),
+            title: Some("Earlier conversation".into()),
+            provider_id: Some("on-2".into()),
+            ..Default::default()
+        });
         let mut ready = fleet.catalog.clone();
         ready["devices"][2]["folders"][0]["is_home"] = json!(true);
         update(cx, &ready);
@@ -437,9 +731,71 @@ fn check(here: usize, discovery: bool, cx: &mut TestAppContext) {
         view.read_with(cx, |s, cx| {
             assert_eq!(s.agent.sessions.read(cx).remote_chat_folder(DEVICES[2], cx).as_deref(), Some(PROJECTS[2]));
         });
+        settle_cloud(&view, cx, "restore Windows history without a live status", &|s, cx| {
+            s.agent.sessions.read(cx).library().cards.iter().any(|card| {
+                card.sessions.iter().any(|item| item.thread_id() == Some("saved-on-windows"))
+            })
+        });
+        let check_history = |cx: &mut VisualTestContext, stage: &str| {
+            draw(cx);
+            assert!(
+                cx.debug_bounds("agent-sidebar-row-0").is_some(),
+                "the chat row disappeared during {stage}"
+            );
+            view.read_with(cx, |s, cx| {
+                let sessions = s.agent.sessions.read(cx);
+                let cards: Vec<_> = sessions.library().cards.iter().filter(|card| {
+                    sessions.listed(card) && card.sessions.iter().any(|item| {
+                        item.thread_id() == Some("saved-on-windows")
+                            && item.remote_device.as_deref() == Some(DEVICES[2])
+                            && item.remote_folder.as_deref() == Some(PROJECTS[2])
+                    })
+                }).collect();
+                assert_eq!(cards.len(), 1);
+                assert_eq!(cards[0].title(), Some("Earlier conversation"));
+                cards[0].id.clone()
+            })
+        };
+        let saved = check_history(cx, "initial load");
+        view.update_in(cx, |s, _, cx| s.sidebar.update(cx, |sb, cx| sb.open_files(cx)));
+        cx.run_until_parked();
+        draw(cx);
+        for tab in ["inspector-tab-screen", "inspector-tab-files"] {
+            click(cx, tab);
+            cx.update(|_, cx| {
+                crate::features::hosts::host_status_feed(cx).update(cx, |feed, cx| {
+                    feed.mark_seen(DEVICES[2], "saved-on-windows", cx);
+                });
+            });
+            cx.run_until_parked();
+            draw(cx);
+            assert_eq!(check_history(cx, tab), saved);
+        }
+        let mut reconnecting = ready.clone();
+        reconnecting["devices"][2]["online"] = json!(false);
+        update(cx, &reconnecting);
+        assert_eq!(check_history(cx, "disconnect"), saved);
+        view.read_with(cx, |s, cx| {
+            assert!(!s.agent.sessions.read(cx).chat_visible(cx), "no offline channel");
+        });
+        update(cx, &ready);
+        assert_eq!(check_history(cx, "reconnect"), saved);
+        // Neither machine has a hosted project. The open screen must still
+        // give way to local files, and be offered again on the other computer.
+        click(cx, "inspector-tab-screen");
+        view.read_with(cx, |s, cx| assert!(s.sidebar.read(cx).viewing_screen(cx)));
         click(cx, "agent-sidebar-grid-machine-local");
+        assert!(cx.debug_bounds("agent-sidebar-row-0").is_none());
+        assert!(cx.debug_bounds("inspector-tab-screen").is_none());
+        assert!(cx.debug_bounds("inspector-tab-files").is_some());
+        view.read_with(cx, |s, cx| {
+            assert!(s.right_shows(Surface::Files, cx));
+            assert!(!s.cloud.read(cx).screen_shown(cx));
+        });
         click(cx, TILE[2]);
         verify(2, PROJECTS[2], cx);
+        assert!(cx.debug_bounds("inspector-tab-screen").is_some());
+        assert_eq!(check_history(cx, "machine switch"), saved);
         return;
     }
     if here == 0 {
@@ -558,6 +914,49 @@ fn check(here: usize, discovery: bool, cx: &mut TestAppContext) {
             assert_eq!(turns[0].mode_id.as_deref(), Some("review"));
         }
         assert!(fleet.endpoints[here].turns.lock().unwrap().is_empty());
+        // Screen and Files share one chat. A focus notification with no
+        // status inventory must not evict the card or change the active path.
+        if here == 0 && i == 1 {
+            settle_cloud(&view, cx, "remote chat retained", &|s, cx| {
+                let sessions = s.agent.sessions.read(cx);
+                sessions
+                    .shown()
+                    .and_then(|id| sessions.library().card(id))
+                    .is_some_and(|card| {
+                        sessions.listed(card)
+                            && card.sessions[0].thread_id() == Some("same-session")
+                    })
+            });
+            let card_id = view.read_with(cx, |s, cx| {
+                s.agent.sessions.read(cx).shown().unwrap().to_owned()
+            });
+            view.update_in(cx, |s, _, cx| {
+                s.sidebar.update(cx, |sb, cx| sb.open_files(cx));
+            });
+            cx.run_until_parked();
+            draw(cx);
+            for (tab, screen) in [
+                ("inspector-tab-screen", true),
+                ("inspector-tab-files", false),
+            ] {
+                click(cx, tab);
+                cx.update(|_, cx| {
+                    crate::features::hosts::host_status_feed(cx).update(cx, |feed, cx| {
+                        feed.mark_seen(device, "same-session", cx);
+                    });
+                });
+                cx.run_until_parked();
+                draw(cx);
+                view.read_with(cx, |s, cx| {
+                    assert_eq!(s.sidebar.read(cx).viewing_screen(cx), screen);
+                    assert!(s.active_context(cx).matches_remote(device, folder));
+                    let sessions = s.agent.sessions.read(cx);
+                    assert!(sessions.chat_visible(cx));
+                    assert_eq!(sessions.shown(), Some(card_id.as_str()));
+                    assert!(sessions.listed(sessions.library().card(&card_id).unwrap()));
+                });
+            }
+        }
         // The sidebar action must reopen the launcher for this path and
         // remember its selection without sending a second message.
         command(&view, cx, Command::NewThread);
@@ -572,6 +971,65 @@ fn check(here: usize, discovery: bool, cx: &mut TestAppContext) {
         cx.run_until_parked();
         draw(cx);
         assert_eq!(fleet.endpoints[i].turns.lock().unwrap().len(), 1);
+        if here == 0 && i == 1 {
+            use crate::agent::contract::session_port::SessionBindingMode;
+            use crate::features::agent_bench::ItemKind;
+            use crate::features::chat_session::UnifiedChatConversation;
+            // Exercise the actual retained-tab entry point, not a pre-bound
+            // test port. The first advertised Agent is deliberately wrong.
+            let (sessions, bench) =
+                view.read_with(cx, |s, _| (s.agent.sessions.clone(), s.agent.bench.clone()));
+            let card = sessions.read_with(cx, |s, _| {
+                s.library()
+                    .cards
+                    .iter()
+                    .find(|card| {
+                        card.sessions.iter().any(|session| {
+                            session.thread_id() == Some("same-session")
+                                && session.remote_device.as_deref() == Some(device)
+                        })
+                    })
+                    .unwrap()
+                    .id
+                    .clone()
+            });
+            let tab = sessions.read_with(cx, |s, _| s.tabs_for_test(&card))[0];
+            bench.update(cx, |w, cx| w.close_tab(tab, cx));
+            cx.run_until_parked();
+            assert!(!sessions.read_with(cx, |s, _| s.is_open_for_test(&card)));
+            sessions.update_in(cx, |s, window, cx| s.show_for_test(&card, window, cx));
+            cx.run_until_parked();
+            draw(cx);
+            let chat = bench.read_with(cx, |w, _| {
+                w.active_item_view(ItemKind::Chat)
+                    .unwrap()
+                    .downcast::<UnifiedChatConversation>()
+                    .ok()
+                    .unwrap()
+            });
+            let ctrl = chat.read_with(cx, |chat, _| chat.controller().clone());
+            settle_cloud(&view, cx, "reopened tab is bound", &|_, _| {
+                matches!(
+                    ctrl.snapshot().binding_mode,
+                    SessionBindingMode::BoundSaved { .. }
+                )
+            });
+            assert_eq!(
+                ctrl.snapshot().selected_provider_id,
+                Some(format!("on-{i}"))
+            );
+            ctrl.set_draft("identify".into());
+            ctrl.submit_draft().unwrap();
+            settle_cloud(
+                &view,
+                cx,
+                "follow-up reaches the original Agent",
+                &|_, _| fleet.endpoints[i].turns.lock().unwrap().len() == 2,
+            );
+            let turns = fleet.endpoints[i].turns.lock().unwrap();
+            assert_eq!(turns[1].session_id.as_deref(), Some("same-session"));
+            assert_eq!(turns[1].provider_id, turns[0].provider_id);
+        }
         click(cx, "agent-sidebar-grid-machine-local");
         click(cx, TILE[i]);
         verify(i, folder, cx);
@@ -596,7 +1054,7 @@ fn check(here: usize, discovery: bool, cx: &mut TestAppContext) {
                 .remove(0);
             cx.update(|_, cx| {
                 crate::features::hosts::global(cx).update(cx, |c, cx| {
-                    c.install_fixture(&reduced, DEVICES[here]);
+                    c.install_fixture(&reduced, REGISTRATIONS[here], cx);
                     cx.notify();
                 });
             });

@@ -59,3 +59,41 @@ fn render() { let help = ".text_sm()"; div().text_sm(); }"""
             for snippet in ("p.explorer_width == DEFAULT_EXPLORER_WIDTH",
                             "p.explorer_width != 320.", "320. == p.explorer_width"):
                 self.assertTrue(list(violations(path, snippet)))
+
+    def test_drawer_header_reads_resolved_skin(self):
+        path = "desktop/app/src/app/right_sidebar/context_drawer/header.rs"
+        self.assertFalse(list(violations(path, "let drawer = skin.resolve_drawer();")))
+        self.assertTrue(list(violations(path, "let divider = visuals::components().sidebar.divider;")))
+
+    def test_overview_style_literals_and_mechanical_geometry(self):
+        path = "desktop/app/src/app/overview/grid.rs"
+        for bad in ("row.gap(px(17.))", "row.gap_2()", "row.text_lg()", "row.bg(rgb(0xffffff))"):
+            self.assertTrue(list(violations(path, bad)), bad)
+        for good in ("row.gap(px(spacing.inline))", "room.max(1.)", "let t = 0.25;",
+                     'let s = "row.gap(px(17.))"; // .text_lg()'):
+            self.assertFalse(list(violations(path, good)), good)
+
+    def test_drawer_and_home_paint_must_use_the_style(self):
+        for rel in ("right_sidebar/context_drawer/preview_bar.rs", "right_sidebar/files_browser/views.rs",
+                    "overview/grid.rs"):
+            path = "desktop/app/src/app/" + rel
+            for bad in ("theme::alpha(t.hover, 0.33)", "alpha(t.text, if t.dark { 0.5 } else { 0.8 })",
+                        "theme::mix(\n a.text, a.canvas,\n0.43,\n)", "theme::fade(t.text, 0.7)"):
+                self.assertTrue(list(violations(path, bad)), bad)
+            for bad in ("icon.with_size(px(15.))", "row.h(px(38.))", "icon.stroke(1.5)", "mark.size(18.)"):
+                self.assertTrue(list(violations(path, bad)), bad)
+            for good in ("theme::alpha(t.hover, tint.hover).other(a, 1.)", "theme::alpha(t.hover, tint.hover)", "theme::alpha(bg, fade)",
+                         "theme::fade(t.hover, 0.)", "// theme::alpha(t.hover, 0.33)"):
+                self.assertFalse(list(violations(path, good)), good)
+
+    def test_resolved_drawer_colours_keep_using_tint_roles(self):
+        path = "desktop/ui/src/theme/drawer.rs"
+        self.assertTrue(list(violations(path, "alpha(t.ink(), 0.3)")))
+        self.assertFalse(list(violations(path, "alpha(t.ink(), tint.hover)")))
+
+    def test_reading_scale_is_inherited_without_testing_a_style_id(self):
+        path = "desktop/app/src/features/ui_templates/mod.rs"
+        for bad in ('if creative::current(prefs) == "default" { apply(); }',
+                    'if id == "paper" { apply(); }', 'visuals.conversation = Some(default_conversation_type());'):
+            self.assertTrue(list(violations(path, f"fn selected_visuals() {{ {bad} }}")), bad)
+        self.assertFalse(list(violations(path, 'fn selected_visuals() { bundle.appearance(dark).visuals.clone() }')))

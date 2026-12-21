@@ -28,7 +28,23 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use tokio::sync::{mpsc, oneshot};
 
+use super::chat_directory::{self, ChatKey, DirectoryChanges};
+
 enum Command {
+    Projects {
+        expected: Option<i64>,
+        edits: Vec<crate::agent::contract::chat_directory::ProjectEdit>,
+        reply: oneshot::Sender<AgentResult<Option<super::chat_projects::ProjectData>>>,
+    },
+    HistoryOnly {
+        root: String,
+        reply: oneshot::Sender<AgentResult<std::collections::HashSet<String>>>,
+    },
+    Directory {
+        edits: Vec<(ChatKey, bool)>,
+        after: i64,
+        reply: oneshot::Sender<AgentResult<DirectoryChanges>>,
+    },
     CreateSession {
         session: ChatSessionRecord,
         reply: oneshot::Sender<AgentResult<()>>,
@@ -90,6 +106,7 @@ enum Job {
         path: PathBuf,
         migrations: Option<Vec<Migration>>,
         health: Arc<Mutex<ChatRecordStoreHealth>>,
+        changes: tokio::sync::watch::Sender<i64>,
         opened: std::sync::mpsc::Sender<()>,
     },
     /// Boxed: some commands carry a whole session row.
@@ -117,9 +134,10 @@ fn worker() -> Option<mpsc::UnboundedSender<Job>> {
                                 path,
                                 migrations,
                                 health,
+                                changes,
                                 opened,
                             } => {
-                                let state = open_state(&path, migrations.as_deref(), health);
+                                let state = open_state(&path, migrations.as_deref(), health, changes);
                                 stores.insert(store, state);
                                 let _ = opened.send(());
                             }
@@ -157,6 +175,7 @@ fn open_state(
     path: &std::path::Path,
     migrations: Option<&[Migration]>,
     health: Arc<Mutex<ChatRecordStoreHealth>>,
+    changes: tokio::sync::watch::Sender<i64>,
 ) -> WorkerState {
     let open_result = match migrations {
         Some(migrations) => open_and_migrate_with(path, migrations),
@@ -213,10 +232,12 @@ fn open_state(
         conn,
         writable,
         health,
+        changes,
     }
 }
 
 struct Inner {
+    changes: tokio::sync::watch::Receiver<i64>,
     id: u64,
     jobs: Option<mpsc::UnboundedSender<Job>>,
     health: Arc<Mutex<ChatRecordStoreHealth>>,
@@ -235,6 +256,37 @@ impl Drop for Inner {
 pub struct ChatRecordStore(Arc<Inner>);
 
 impl ChatRecordStore {
+    pub fn project_changes(&self) -> tokio::sync::watch::Receiver<i64> {
+        let mut changes = self.0.changes.clone();
+        changes.mark_unchanged();
+        changes
+    }
+
+    pub fn projects(
+        &self,
+        expected: Option<i64>,
+        edits: Vec<crate::agent::contract::chat_directory::ProjectEdit>,
+    ) -> Pending<Option<super::chat_projects::ProjectData>> {
+        self.send_request(|reply| Command::Projects {
+            expected,
+            edits,
+            reply,
+        })
+    }
+
+    /// Local owner only. Edits are queued on the chat writer before returning.
+    pub fn sync_directory(
+        &self,
+        edits: Vec<(ChatKey, bool)>,
+        after: i64,
+    ) -> Pending<DirectoryChanges> {
+        self.send_request(|reply| Command::Directory {
+            edits,
+            after,
+            reply,
+        })
+    }
+
     /// Opens or creates `chats.sqlite` on its dedicated worker thread.
     /// Never fails fatally: if opening or migration fails, logs a diagnostic
     /// and returns a degraded store whose `health()` is `Unavailable`.
@@ -253,6 +305,7 @@ impl ChatRecordStore {
         let id = NEXT_STORE.fetch_add(1, Ordering::Relaxed);
         let health = Arc::new(Mutex::new(ChatRecordStoreHealth::Ready));
         let jobs = worker();
+        let (changed, changes) = tokio::sync::watch::channel(0);
         match &jobs {
             Some(jobs) => {
                 let (opened, wait) = std::sync::mpsc::channel::<()>();
@@ -261,6 +314,7 @@ impl ChatRecordStore {
                     path,
                     migrations: custom_migrations,
                     health: health.clone(),
+                    changes: changed,
                     opened,
                 });
                 if sent.is_ok() {
@@ -274,7 +328,12 @@ impl ChatRecordStore {
                 },
             ),
         }
-        Self(Arc::new(Inner { id, jobs, health }))
+        Self(Arc::new(Inner {
+            id,
+            jobs,
+            health,
+            changes,
+        }))
     }
 
     /// Returns the store's current health status.
@@ -311,6 +370,10 @@ impl ChatRecordStore {
 }
 
 impl ChatRecords for ChatRecordStore {
+    fn history_only(&self, root: String) -> Pending<std::collections::HashSet<String>> {
+        self.send_request(|reply| Command::HistoryOnly { root, reply })
+    }
+
     fn health(&self) -> ChatRecordStoreHealth {
         ChatRecordStore::health(self)
     }
@@ -423,6 +486,7 @@ impl ChatRecords for ChatRecordStore {
 }
 
 struct WorkerState {
+    changes: tokio::sync::watch::Sender<i64>,
     conn: Option<Connection>,
     writable: bool,
     health: Arc<Mutex<ChatRecordStoreHealth>>,
@@ -431,6 +495,41 @@ struct WorkerState {
 impl WorkerState {
     fn handle(&mut self, command: Command) -> bool {
         match command {
+            Command::Projects {
+                expected,
+                edits,
+                reply,
+            } => {
+                let result = self
+                    .with_writer(|conn| Ok(super::chat_projects::sync(conn, expected, &edits)?));
+                let _ = reply.send(result);
+            }
+            Command::HistoryOnly { root, reply } => {
+                let result = match self.conn.as_ref() {
+                    Some(conn) => chat_directory::history_only(conn, &root)
+                        .map_err(|e| AgentError::new(e.to_string())),
+                    None => Ok(Default::default()),
+                };
+                let _ = reply.send(result);
+            }
+            Command::Directory {
+                edits,
+                after,
+                reply,
+            } => {
+                let result = if edits.is_empty() {
+                    self.conn
+                        .as_mut()
+                        .ok_or_else(|| AgentError::new("Directory unavailable."))
+                        .and_then(|conn| {
+                            chat_directory::sync(conn, &edits, after, None)
+                                .map_err(|e| AgentError::new(e.to_string()))
+                        })
+                } else {
+                    self.with_writer(|conn| Ok(chat_directory::sync(conn, &edits, after, None)?))
+                };
+                let _ = reply.send(result);
+            }
             Command::CreateSession { session, reply } => {
                 let result = self.with_writer(|conn| db_create_session(conn, &session));
                 let _ = reply.send(result);
@@ -574,8 +673,23 @@ impl WorkerState {
                 "Chat records store is unavailable.",
             ));
         };
+        let before = conn.total_changes();
         match op(conn) {
-            Ok(value) => Ok(value),
+            Ok(value) => {
+                if conn.total_changes() != before
+                    && self.changes.receiver_count() > 1
+                    && let Ok(rev) = super::chat_projects::revision(conn)
+                {
+                    self.changes.send_if_modified(|prev| {
+                        if *prev == rev {
+                            return false;
+                        }
+                        *prev = rev;
+                        true
+                    });
+                }
+                Ok(value)
+            }
             Err(WriteError::Logic(message)) => Err(AgentError::new(message)),
             Err(WriteError::Storage(message)) => {
                 po_platform::diagnosticln!("puppyone chat records write failed: {message}");
@@ -625,8 +739,10 @@ fn db_create_session(conn: &mut Connection, session: &ChatSessionRecord) -> Resu
         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
         ON CONFLICT(id) DO UPDATE SET
             provider_session_id = COALESCE(excluded.provider_session_id, sessions.provider_session_id),
-            title = CASE WHEN excluded.title <> '' THEN excluded.title ELSE sessions.title END,
-            title_source = excluded.title_source,
+            title = CASE WHEN sessions.title_source = 'custom' OR excluded.title = ''
+                         THEN sessions.title ELSE excluded.title END,
+            title_source = CASE WHEN sessions.title_source = 'custom' OR excluded.title = ''
+                                THEN sessions.title_source ELSE excluded.title_source END,
             model = COALESCE(excluded.model, sessions.model),
             selection = excluded.selection,
             sandboxed = MAX(sessions.sandboxed, excluded.sandboxed),
@@ -678,16 +794,13 @@ fn apply_session_patch_in_tx(
             params![provider_session_id, session_id],
         )?;
     }
-    if let Some(title) = &patch.title {
+    // A queued metadata/event flush may predate a manual rename. Commit
+    // provenance and text together, even when another Host owns the turn.
+    if let Some(title) = patch.title.as_deref().filter(|t| !t.trim().is_empty()) {
         tx.execute(
-            "UPDATE sessions SET title = ?1 WHERE id = ?2",
-            params![title, session_id],
-        )?;
-    }
-    if let Some(title_source) = &patch.title_source {
-        tx.execute(
-            "UPDATE sessions SET title_source = ?1 WHERE id = ?2",
-            params![title_source, session_id],
+            "UPDATE sessions SET title = ?1, title_source = COALESCE(?2, title_source)
+             WHERE id = ?3 AND (title_source <> 'custom' OR ?2 = 'custom')",
+            params![title, patch.title_source, session_id],
         )?;
     }
     if let Some(model) = &patch.model {

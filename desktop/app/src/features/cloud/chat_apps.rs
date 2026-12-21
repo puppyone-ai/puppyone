@@ -136,6 +136,21 @@ impl CloudChats {
         }
     }
 
+    fn key(binding: &crate::cloud::auth::model::Binding, project: &str) -> String {
+        format!(
+            "{}\n{}\n{}\n{project}",
+            binding.environment.api(),
+            binding.user,
+            binding.epoch
+        )
+    }
+
+    pub fn matches_project(&self, project: &str, cx: &App) -> bool {
+        account::broker_and_binding(cx).is_some_and(|(_, binding)| {
+            self.core.scope_key() == Some(Self::key(&binding, project).as_str())
+        })
+    }
+
     pub fn sync(&mut self, project: Option<&str>, dialog_open: bool, cx: &mut Context<Self>) {
         if self.core.is_fixture() {
             self.set_dialog_open(dialog_open, cx);
@@ -143,12 +158,7 @@ impl CloudChats {
         }
         let target = project.and_then(|project| {
             let (broker, binding) = account::broker_and_binding(cx)?;
-            let key = format!(
-                "{}\n{}\n{}\n{project}",
-                binding.environment.api(),
-                binding.user,
-                binding.epoch
-            );
+            let key = Self::key(&binding, project);
             Some((key, project.to_owned(), broker, binding))
         });
         let key = target.as_ref().map(|t| t.0.clone());

@@ -12,8 +12,8 @@ use super::{
     wallet::{ErrorCode, Reason, UsageStatus},
 };
 use crate::agent::contract::protocol::{AgentRequest, AgentResponse, RuntimeQuery};
-use crate::{AgentHostOptions, start_production_host};
 use crate::cloud::auth::model::{Binding, Environment};
+use crate::{AgentHostOptions, start_production_host};
 use reqwest::Method;
 use serde_json::{Value, json};
 use std::{
@@ -624,6 +624,10 @@ fn a_paid_top_up_is_watched_until_the_credit_lands() {
             Some("https://sandbox.polar.sh/checkout/abc")
         );
 
+        // Another window or a double click cannot replace this purchase watch.
+        service.checkout("pack-5".into(), |_| panic!("duplicate checkout"));
+        assert_eq!(service.snapshot().managed.top_up, TopUp::Waiting);
+
         // The webhook lands: the purchase reads paid and the wallet refreshes.
         *gw.balance.lock().unwrap() = Ok(json!({
             "balance_micro_usd": 5_000_000,
@@ -651,6 +655,47 @@ fn a_paid_top_up_is_watched_until_the_credit_lands() {
 }
 
 #[test]
+fn a_refused_checkout_allows_immediate_retry_and_switching_accounts_releases_the_handoff() {
+    let gw = ScriptedGateway::new(0, 0);
+    let (_dir, service) = top_up_service(gw.clone());
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        service.set_payments(true);
+        service.adopt_session(Some(ManagedSession::of(test_binding("first", 1))));
+        service.refresh_managed_now(true).await;
+        gw.calls.lock().unwrap().clear();
+        service.checkout("pack-5".into(), |_| panic!("refused checkout opened"));
+        top_up_reaches(&service, |m| m.checkout_failed && !m.pending).await;
+
+        *gw.checkout.lock().unwrap() = Ok(json!({
+            "purchase_id": PURCHASE,
+            "checkout_url": "https://sandbox.polar.sh/checkout/second"
+        }));
+        let next = ManagedSession::of(test_binding("second", 2));
+        let key = next.key.clone();
+        let switching = service.clone();
+        // Re-enter while the old checkout is being handed to the browser.
+        // Its completion cannot own the next account's pending flag or URL.
+        service.checkout("pack-5".into(), move |_| {
+            switching.adopt_session(Some(next))
+        });
+        let switched = top_up_reaches(&service, |m| {
+            m.session_key.as_ref() == Some(&key) && !m.pending && m.balance.is_some()
+        })
+        .await;
+        assert_eq!(switched.top_up, TopUp::Idle);
+        assert!(!switched.checkout_failed);
+        assert!(service.resume_top_up(&key).is_none());
+        let calls = gw.calls.lock().unwrap();
+        assert_eq!(&calls[..2], ["POST /ai/checkouts", "POST /ai/checkouts"]);
+        assert!(!calls.iter().any(|call| call.contains("/ai/purchases/")));
+    });
+}
+
+#[test]
 fn an_unpaid_top_up_says_not_yet_and_a_refused_checkout_says_failed() {
     let gw = ScriptedGateway::new(0, 0);
     *gw.checkout.lock().unwrap() = Ok(json!({
@@ -671,6 +716,34 @@ fn an_unpaid_top_up_says_not_yet_and_a_refused_checkout_says_failed() {
         service.checkout("pack-5".into(), |_| {});
         top_up_reaches(&service, |m| m.top_up == TopUp::NotYet).await;
 
+        // No second checkout after a timeout. A wrong session cannot take
+        // over the original page. Re-checking must keep its purchase id.
+        let key = service.snapshot().managed.session_key.clone().unwrap();
+        assert!(service.resume_top_up("other").is_none());
+        service.checkout("pack-5".into(), |_| panic!("second payment"));
+        assert_eq!(service.snapshot().managed.top_up, TopUp::NotYet);
+        *gw.purchase.lock().unwrap() =
+            Ok(json!({"purchase_id":"other","status":"paid","credited_micro_usd":5_000_000}));
+        assert_eq!(
+            service.resume_top_up(&key).as_deref(),
+            Some("https://sandbox.polar.sh/checkout/abc")
+        );
+        top_up_reaches(&service, |m| m.top_up == TopUp::NotYet).await;
+        *gw.purchase.lock().unwrap() = Ok(json!({"purchase_id":PURCHASE,"status":"refunded"}));
+        assert!(service.resume_top_up(&key).is_some());
+        top_up_reaches(&service, |m| m.top_up == TopUp::Idle).await;
+        assert!(service.resume_top_up(&key).is_none());
+        assert_eq!(
+            gw.calls
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|c| c.as_str() == "POST /ai/checkouts")
+                .count(),
+            1
+        );
+        *gw.purchase.lock().unwrap() = Ok(json!({"purchase_id":PURCHASE,"status":"pending"}));
+
         // An unknown pack, or a server that refuses, is a visible failure.
         service.checkout("no-such-pack".into(), |_| panic!("nothing to open"));
         assert!(service.snapshot().managed.checkout_failed);
@@ -687,6 +760,7 @@ fn an_unpaid_top_up_says_not_yet_and_a_refused_checkout_says_failed() {
         service.checkout("pack-5".into(), |_| {});
         top_up_reaches(&service, |m| m.top_up == TopUp::Waiting).await;
         service.adopt_session(None);
+        assert!(service.resume_top_up(&key).is_none());
         tokio::time::sleep(Duration::from_millis(500)).await;
         assert_eq!(service.snapshot().managed.top_up, TopUp::Idle);
     });
@@ -927,8 +1001,18 @@ fn metadata_requests_run_two_at_a_time_and_a_waiting_one_can_be_cancelled() {
 #[test]
 fn a_host_reads_again_what_the_app_changed() {
     let dir = tempfile::tempdir().unwrap();
-    let app = ModelConnectionService::with_gateway(dir.path().to_path_buf(), None, None, Duration::from_secs(5));
-    let host = ModelConnectionService::with_gateway(dir.path().to_path_buf(), None, None, Duration::from_secs(5));
+    let app = ModelConnectionService::with_gateway(
+        dir.path().to_path_buf(),
+        None,
+        None,
+        Duration::from_secs(5),
+    );
+    let host = ModelConnectionService::with_gateway(
+        dir.path().to_path_buf(),
+        None,
+        None,
+        Duration::from_secs(5),
+    );
     let changes = app.host_changes();
     let ticks = || *changes.borrow();
     let rt = tokio::runtime::Builder::new_multi_thread()
@@ -967,22 +1051,40 @@ fn a_host_reads_again_what_the_app_changed() {
         error_code: None,
     });
     let renamed = app
-        .save(ModelConnection { name: "Ollama".into(), ..saved.clone() }, None)
+        .save(
+            ModelConnection {
+                name: "Ollama".into(),
+                ..saved.clone()
+            },
+            None,
+        )
         .unwrap()
         .remove(0);
     rt.block_on(host.reread()).unwrap();
     let snapshot = host.snapshot();
     assert_eq!(snapshot.connections[0].name, "Ollama");
-    assert_eq!(snapshot.catalogs[&saved.id].config_generation, renamed.generation);
+    assert_eq!(
+        snapshot.catalogs[&saved.id].config_generation,
+        renamed.generation
+    );
     app.save(
-        ModelConnection { endpoint: "http://127.0.0.1:10/v1".into(), ..renamed.clone() },
+        ModelConnection {
+            endpoint: "http://127.0.0.1:10/v1".into(),
+            ..renamed.clone()
+        },
         None,
     )
     .unwrap();
     rt.block_on(host.reread()).unwrap();
-    assert_eq!(host.snapshot().connections[0].endpoint, "http://127.0.0.1:10/v1");
+    assert_eq!(
+        host.snapshot().connections[0].endpoint,
+        "http://127.0.0.1:10/v1"
+    );
     assert!(
-        host.snapshot().catalogs.get(&saved.id).is_none_or(|c| c.status != CatalogStatus::Ready)
+        host.snapshot()
+            .catalogs
+            .get(&saved.id)
+            .is_none_or(|c| c.status != CatalogStatus::Ready)
     );
 
     let current = app.snapshot().connections[0].clone();

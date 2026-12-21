@@ -126,6 +126,22 @@ impl Runtime {
         self.prewarming.insert(project, (authority, docs));
     }
 
+    /// An explicit action may join a speculative open. Store its generation on
+    /// that exact preparation; cancellation or a new attempt cannot inherit it.
+    pub fn mark_cloud_action(&mut self, project: &str, generation: u64) {
+        let opening = if self
+            .preparing_cloud
+            .as_ref()
+            .is_some_and(|(id, _)| id == project)
+        {
+            self.preparing.as_mut()
+        } else {
+            self.prewarming.get_mut(project).map(|(_, d)| d)
+        };
+        if let Some(docs) = opening {
+            docs.cloud_action_generation = Some(generation);
+        }
+    }
 
     /// Evicts a single deleted Cloud Computer from the warm workspace pool and
     /// cancels any in-flight speculative pre-warm or open targeting it.
@@ -142,11 +158,9 @@ impl Runtime {
         if let Some((_, mut docs)) = self.prewarming.remove(project_id) {
             docs.cancel_cloud();
         }
+        self.failed_prewarms.retain(|f| f.project != project_id);
         self.prewarmed.retain(|(ws, _)| {
-            ws.agent_target()
-                .as_ref()
-                .map(|t| t.project.as_str())
-                != Some(project_id)
+            ws.agent_target().as_ref().map(|t| t.project.as_str()) != Some(project_id)
         });
     }
 
@@ -159,6 +173,7 @@ impl Runtime {
             docs.cancel_cloud();
         }
         self.prewarmed.clear();
+        self.failed_prewarms.clear();
     }
     /// Another computer's folder opens here; what shows stays until it is in.
     pub fn open_device(
@@ -238,7 +253,7 @@ impl Runtime {
         self.recovering.is_some()
     }
     /// How the last quiet reopen ended, once.
-    pub fn take_recovery(&mut self) -> Option<Result<(), String>> {
+    pub fn take_recovery(&mut self) -> Option<Result<(), super::RecoveryError>> {
         self.recovery.take()
     }
     /// Reopens the hosted Project shown under a new lease without an opening
@@ -314,7 +329,7 @@ impl Runtime {
         Some((project.clone(), stage))
     }
     /// Why the last Cloud opening failed, taken once.
-    pub fn take_cloud_failure(&mut self) -> Option<crate::workspace::cloud::opening::Failure> {
+    pub fn take_cloud_failure(&mut self) -> Option<super::FailedCloudOpen> {
         self.last_cloud_failure.take()
     }
     /// Drop only the pending selection. Late directory reads cannot publish

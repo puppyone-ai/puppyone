@@ -11,6 +11,9 @@ use crate::workspace::hosts::testing::FOLDER;
 use serde_json::json;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+#[path = "shared_chat.rs"]
+mod shared_chat;
+
 struct MockDriver {
     seen_roots: Mutex<Vec<PathBuf>>,
     seen_images: Mutex<Vec<usize>>,
@@ -580,6 +583,14 @@ fn lifecycle_queued_command_and_resync_keep_independent_sinks_and_core_outcomes(
     };
     struct Queued(Arc<SessionFrameDispatcher>);
     impl HostAgentExecutor for Queued {
+        fn session_runtime(
+            &self,
+            _: &str,
+            _: Option<&std::path::Path>,
+            sid: &str,
+        ) -> Result<Option<String>, SessionPortError> {
+            Ok((sid == "s").then(|| "codex".to_owned()))
+        }
         fn providers(&self) -> Vec<ProviderCapability> {
             vec![]
         }
@@ -804,6 +815,30 @@ impl HostAgentExecutor for DispatcherAttachExecutor {
         self.dispatcher
             .resume_after_approval(&self.subscription_id, run_id, "turn-1", sink);
         Ok(HostExecutionMode::Streaming)
+    }
+}
+
+#[test]
+fn a_finished_message_does_not_finish_its_run_or_keep_streaming() {
+    for provider in ["codex", "claude", "pi", "cursor", "third-party"] {
+        let display = make_display(json!({
+            "schemaVersion":1,"sessionState":"active","lastSequence":2,
+            "turns":[{"id":"t","status":"running","startedAtSequence":1,"partIds":["answer"]}],
+            "runningTurnId":"t","messages":[{"id":"answer","turnId":"t","role":"assistant",
+                "text":"Looking into it.","streaming":false,"sequence":2,"updatedSequence":2}],
+            "activities":[],"approvals":[],"questions":[],"parts":[],"rows":[],"missingRanges":[]
+        }));
+        let p = AgentProjection::project(&display, None).unwrap();
+        let runs = project_projection_to_durable_runs("s", Some(provider), "", 2, &p);
+        let roundtrip =
+            po_contracts::agent::contract::session_port::project_durable_runs(&runs, None);
+        assert_eq!(roundtrip.running_turn(), Some("t"));
+        let reply = roundtrip.messages.last().unwrap();
+        assert_eq!(reply.text, "Looking into it.");
+        assert!(
+            !reply.streaming,
+            "{provider}: a settled message must stay settled"
+        );
     }
 }
 
@@ -1041,6 +1076,14 @@ fn session_frame_dispatcher_streams_delta_patches_with_zero_resume_calls_and_ack
         still_live.state.is_active(),
         "display completion alone cannot stop the run"
     );
+    assert!(
+        !still_live.reply_streaming(),
+        "no terminal acknowledgement yet, but the last message is complete"
+    );
+    assert_eq!(
+        still_live.reply_phase,
+        Some(po_contracts::agent::contract::session_port::ReplyPhase::Completed)
+    );
     dispatcher.handle_frame(
         SessionFrame::Delta {
             subscription_id: "sub-1".into(),
@@ -1084,6 +1127,14 @@ fn session_frame_dispatcher_streams_delta_patches_with_zero_resume_calls_and_ack
         tail_events.last().map(|e| &e.kind),
         Some(RunEventKind::Terminal { run }) if run.state == DurableRunState::Succeeded && run.assistant_text == "Checking layout... Done!"
     ));
+    let boundaries = tail_events.iter().filter(|e| matches!(
+        &e.kind, RunEventKind::Reset { run } if run.state.is_active() && run.reply_phase == still_live.reply_phase
+            && run.sequence == still_live.sequence && !run.reply_streaming()
+    )).count();
+    assert_eq!(
+        boundaries, 1,
+        "the same boundary reaches a subscribed client before the outcome"
+    );
 
     // CRITICAL INVARIANT: ZERO ResumeSession calls on the hot path, and every Delta acknowledged!
     assert_eq!(*control.resync_calls.lock().unwrap(), 0);
@@ -1615,7 +1666,7 @@ fn local_port(
 /// Sends `text` to Codex in `session` (a new one when `None`) and follows
 /// the run until it ends.
 fn send_turn(
-    port: &po_client::features::session_ports::RemoteAgentSessionPort,
+    port: &(impl AgentSessionPort + RunSource),
     id: &str,
     session: Option<String>,
     text: &str,
@@ -1630,7 +1681,14 @@ fn send_turn(
             ..SubmitTurn::default()
         })
         .expect("the turn is accepted");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while !run.state.is_terminal() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no terminal event: state={:?}, cursor={}",
+            run.state,
+            run.sequence
+        );
         for event in port.poll_events(&run.id, run.sequence).expect("events") {
             apply_run_event(&mut run, &event);
         }
@@ -1638,10 +1696,140 @@ fn send_turn(
     run
 }
 
+/// List and then open the very same conversation, with both Channel 1
+/// connections and the original Agent instance still alive (no restart).
+#[test]
+fn personal_owner_and_local_channel_can_reopen_each_others_live_chats() {
+    use crate::agent::contract::session_port::MachineKind;
+    use crate::host::channel1::HostAgentSessionService;
+    use po_client::features::session_ports::HostClient;
+
+    for remote_first in [false, true] {
+        let (_temp, root, db) = restartable_host_dirs();
+        let answers = Sandboxes::default();
+        let host = start_observed_host(db, false, answers.clone());
+        let local_root = root.clone();
+        let local = HostClient::duplex_service(
+            Arc::new(HostAgentSessionService::new_local(
+                build_local_host_agent_executor_with_models(host.clone(), None),
+            )),
+            root.to_string_lossy().into_owned(),
+            Arc::new(move |_| Some(local_root.clone())),
+            MachineKind::Local,
+            Some(root.to_string_lossy().into_owned()),
+        );
+        let executor = build_remote_host_agent_executor_with_models(
+            host.clone(),
+            None,
+            RemoteTurns::PersonalOwner,
+        );
+        let hosts = Hosts::new(fake_with_agent_executor(root.clone(), executor.clone()));
+        let remote = HostClient::remote_ssh(hosts, FOLDER.into(), "PC".into());
+        let (id, writer, reader) = if remote_first {
+            ("phone", &remote, &local)
+        } else {
+            ("desktop", &local, &remote)
+        };
+        let first = send_turn(writer, id, None, id);
+        assert_eq!(first.state, DurableRunState::Succeeded);
+        let sid = first.session_id;
+        assert!(reader.list_sessions(10).unwrap().iter().any(|s| s.id == sid));
+        reader
+            .open_saved_session(&sid, Some("codex"))
+            .expect("open a listed, still-live chat");
+        let runs = reader.get_runs(&sid).unwrap();
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].assistant_text, format!("Answer to {id}"));
+        // Access is not a transfer of ownership, even for the same person.
+        let denied = reader.archive_session(sid.clone(), true, false).unwrap_err();
+        assert!(denied.message.contains("owned by another window"), "{denied:?}");
+        let reply = send_turn(reader, &format!("{id}-reply"), Some(sid.clone()), "Reply");
+        assert_eq!(reply.state, DurableRunState::Succeeded, "{reply:?}");
+        assert_eq!(reply.session_id, sid);
+        let updated = writer.get_runs(&sid).expect("the original window stays attached");
+        assert_eq!(updated.len(), 2);
+        assert_eq!(updated[1].assistant_text, "Answer to Reply");
+        assert_eq!(*answers.lock().unwrap(), vec![None; 2]);
+
+        // The channel pair cannot substitute for a current root grant.
+        executor.release_guest_root(&root);
+        let attach_error = |dir: &Path| {
+            runtime().block_on(host.request(
+                HOST_VIRTUAL_WINDOW_ID,
+                AgentRequest::AttachSession(SessionTarget {
+                    root_path: dir.to_string_lossy().into_owned(),
+                    session_id: sid.clone(),
+                    instance_id: None,
+                }),
+            )).unwrap_err()
+        };
+        let revoked = attach_error(&root);
+        assert!(revoked.message.contains("open project"), "{revoked:?}");
+        let other = tempfile::tempdir().unwrap();
+        host.authorize_roots(HOST_VIRTUAL_WINDOW_ID, [other.path().to_string_lossy().into_owned()]);
+        let wrong = attach_error(other.path());
+        assert!(wrong.message.contains("workspace"), "{wrong:?}");
+        assert_eq!(local.get_runs(&sid).unwrap().len(), 2);
+        runtime().block_on(host.shutdown());
+    }
+}
+
 /// The app opens a conversation after this computer's Host restarted, which
 /// reads it from the records without starting its CLI, then sends a
 /// follow-up. The follow-up resumes the conversation and continues it,
 /// instead of reaching a session with no Agent process and failing at once.
+#[test]
+fn chat_title_rename_without_opening_survives_restart_and_next_turn() {
+    let (_temp, root, db_path) = restartable_host_dirs();
+    let host = start_recording_host(db_path.clone(), false);
+    let port = local_port(&host, &root);
+    let sid = send_turn(&port, "title-1", None, "First question").session_id;
+    runtime().block_on(host.shutdown());
+
+    let host = start_recording_host(db_path.clone(), false);
+    let port = local_port(&host, &root);
+    assert!(port.rename_session(sid.clone(), "   ".into()).is_err());
+    assert!(
+        port.rename_session(sid.clone(), "bad\nname".into())
+            .is_err()
+    );
+    assert_eq!(
+        port.rename_session(sid.clone(), "  My chat  ".into())
+            .unwrap(),
+        "My chat"
+    );
+    assert_eq!(port.get_runs(&sid).unwrap().len(), 1);
+    assert_eq!(
+        port.status(Some(&sid)).record_title.as_deref(),
+        Some("My chat")
+    );
+    assert_eq!(
+        port.rename_session(sid.clone(), "Final name".into())
+            .unwrap(),
+        "Final name"
+    );
+    assert_eq!(
+        port.status(Some(&sid)).record_title.as_deref(),
+        Some("Final name")
+    );
+    let reply = send_turn(&port, "title-2", Some(sid.clone()), "Second question");
+    assert_eq!(reply.state, DurableRunState::Succeeded);
+    runtime().block_on(host.shutdown());
+
+    let host = start_recording_host(db_path, false);
+    let port = local_port(&host, &root);
+    let row = port
+        .list_sessions(10)
+        .unwrap()
+        .into_iter()
+        .find(|s| s.id == sid)
+        .unwrap();
+    assert_eq!(row.title.as_deref(), Some("Final name"));
+    assert_eq!(port.get_runs(&sid).unwrap().len(), 2);
+    assert_eq!(port.status(Some(&sid)).record_title, row.title);
+    runtime().block_on(host.shutdown());
+}
+
 #[test]
 fn a_follow_up_in_a_conversation_read_after_a_restart_continues_it() {
     let (_temp, root, db_path) = restartable_host_dirs();
@@ -1668,6 +1856,100 @@ fn a_follow_up_in_a_conversation_read_after_a_restart_continues_it() {
     assert_eq!(follow_up.assistant_text, "Answer to Turn two");
     let runs = port.get_runs(&session_id).expect("read again");
     assert_eq!(runs.len(), 2, "both turns: {runs:?}");
+    runtime().block_on(host.shutdown());
+}
+
+/// Bypass the tab's own guard: even a stale/older client cannot mislabel
+/// a receipt, switch an Agent, or start a replacement under an old ID.
+#[test]
+fn a_restart_keeps_the_recorded_binding_and_rejects_unknown_continuations() {
+    let (_temp, root, db) = restartable_host_dirs();
+    let host = start_recording_host(db.clone(), false);
+    let sid = send_turn(&local_port(&host, &root), "first", None, "hello").session_id;
+    runtime().block_on(host.shutdown());
+    let answers = Sandboxes::default();
+    let host = start_observed_host(db, false, answers.clone());
+    let service = Arc::new(crate::host::channel1::HostAgentSessionService::new(
+        build_window_host_agent_executor(host.clone()),
+    ));
+    let in_folder = |root: PathBuf| {
+        po_client::features::session_ports::HostClient::duplex_service(
+            service.clone(),
+            FOLDER.into(),
+            Arc::new(move |_| Some(root.clone())),
+            crate::agent::contract::session_port::MachineKind::RemoteHost,
+            None,
+        )
+    };
+    let client = || in_folder(root.clone());
+    let turn = |id: &str, session: &str, provider: Option<&str>| SubmitTurn {
+        request_id: id.into(),
+        session_id: Some(session.into()),
+        provider_id: provider.map(str::to_owned),
+        parts: vec![InputPart::Text {
+            text: "continue".into(),
+        }],
+        ..Default::default()
+    };
+    let new = SubmitTurn {
+        session_id: None,
+        ..turn("no-agent", "", None)
+    };
+    assert_eq!(
+        client().submit(new).unwrap_err().code,
+        SessionPortErrorCode::InvalidInput
+    );
+    for (request, target, provider, code) in [
+        ("blank", " ", "codex", SessionPortErrorCode::InvalidInput),
+        (
+            "wrong",
+            sid.as_str(),
+            "puppyone-agent",
+            SessionPortErrorCode::Conflict,
+        ),
+        (
+            "missing",
+            "missing-saved-session",
+            "codex",
+            SessionPortErrorCode::NotFound,
+        ),
+    ] {
+        let error = client()
+            .submit(turn(request, target, Some(provider)))
+            .unwrap_err();
+        assert_eq!(error.code, code);
+        let receipt = service
+            .handle(
+                FOLDER,
+                crate::workspace::hosts::agent_session::protocol::AgentSessionRequest::Receipt {
+                    request_id: request.into(),
+                },
+            )
+            .unwrap();
+        assert!(matches!(
+            receipt,
+            crate::workspace::hosts::agent_session::protocol::AgentSessionResponse::Receipt {
+                run: None
+            }
+        ));
+    }
+    assert!(answers.lock().unwrap().is_empty());
+    let port = client();
+    port.get_runs(&sid).unwrap();
+    let other = root.join("other");
+    std::fs::create_dir(&other).unwrap();
+    let error = in_folder(other)
+        .submit(turn("wrong-root", &sid, Some("codex")))
+        .unwrap_err();
+    assert_eq!(error.code, SessionPortErrorCode::Conflict);
+    let error = client()
+        .submit(turn("wrong-live", &sid, Some("puppyone-agent")))
+        .unwrap_err();
+    assert_eq!(error.code, SessionPortErrorCode::Conflict);
+    let receipt = port.submit(turn("continue", &sid, None)).unwrap();
+    assert_eq!(receipt.provider_id.as_deref(), Some("codex"));
+    assert_eq!(receipt.session_id, sid);
+    assert_eq!(port.list_sessions(10).unwrap().len(), 1);
     runtime().block_on(host.shutdown());
 }
 

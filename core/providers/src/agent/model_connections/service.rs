@@ -148,7 +148,13 @@ impl ModelConnectionService {
     /// [`REFRESH_INTERVAL`] and on [`Self::reload_host`].
     pub fn for_host(data_dir: PathBuf, access: Arc<HostAccess>) -> Arc<Self> {
         let gateway: Arc<dyn ManagedGateway> = Arc::new(HostManagedGateway::new(access.clone()));
-        let service = Self::build(data_dir, None, Some(gateway), managed_deadline(), Some(access));
+        let service = Self::build(
+            data_dir,
+            None,
+            Some(gateway),
+            managed_deadline(),
+            Some(access),
+        );
         service.warm_saved();
         let weak = Arc::downgrade(&service);
         background_runtime().spawn(async move {
@@ -283,7 +289,12 @@ impl ModelConnectionService {
             let before: HashMap<String, (String, String)> = state
                 .connections
                 .iter()
-                .map(|c| (c.id.clone(), (c.generation.clone(), c.security_gen().to_owned())))
+                .map(|c| {
+                    (
+                        c.id.clone(),
+                        (c.generation.clone(), c.security_gen().to_owned()),
+                    )
+                })
                 .collect();
             let mut revoked = Vec::new();
             let mut probe = Vec::new();
@@ -474,7 +485,7 @@ impl ModelConnectionService {
             if !state.payments_enabled {
                 return;
             }
-            if state.managed.pending {
+            if state.managed.pending.is_some() {
                 continue;
             }
             let plan = state.managed.begin_refresh(force);
@@ -528,6 +539,13 @@ impl ModelConnectionService {
         };
         let started = {
             let mut state = self.state.lock().unwrap();
+            // The wallet is shared across all windows. Check under the same
+            // lock as begin_top_up, before a second click can mint a new key.
+            if state.managed.pending.is_some()
+                || matches!(state.managed.top_up, TopUp::Waiting | TopUp::NotYet)
+            {
+                return;
+            }
             let validated = state
                 .payments_enabled
                 .then(|| state.managed.validate_checkout_pack(&pack_id))
@@ -559,10 +577,11 @@ impl ModelConnectionService {
                 let mut state = service.state.lock().unwrap();
                 let current = seq == state.managed.top_up_seq;
                 if current {
-                    state.managed.pending = false;
+                    state.managed.pending = None;
                     match &opened {
                         None => state.managed.checkout_failed = true,
                         Some(checkout) if checkout.purchase_id.is_some() => {
+                            state.managed.open_checkout = Some(checkout.clone());
                             state.managed.top_up = TopUp::Waiting;
                         }
                         Some(_) => {}
@@ -571,7 +590,8 @@ impl ModelConnectionService {
                 }
                 current
             };
-            service.refresh_managed(true);
+            // A refused checkout must remain retryable as soon as the error
+            // is published. A competing refresh could silently drop the retry.
             let Some(checkout) = opened.filter(|_| current) else {
                 return;
             };
@@ -579,8 +599,45 @@ impl ModelConnectionService {
                 service
                     .watch_purchase(gateway, binding, purchase_id, seq)
                     .await;
+            } else {
+                // Legacy handoffs have no purchase to watch. For tracked
+                // purchases the receipt triggers the authoritative refresh.
+                service.refresh_managed(true);
             }
         });
+    }
+
+    /// A timeout is not a failed payment. Keep the validated handoff tied
+    /// to the current account and restart at most one watch for that purchase.
+    pub fn resume_top_up(self: &Arc<Self>, session_key: &str) -> Option<String> {
+        let gateway = self.gateway.clone()?;
+        let mut state = self.state.lock().unwrap();
+        if !state.payments_enabled {
+            return None;
+        }
+        let managed = &mut state.managed;
+        let session = managed.session.as_ref().filter(|s| s.key == session_key)?;
+        let checkout = managed.open_checkout.as_ref()?;
+        let url = checkout.url.clone();
+        if managed.top_up == TopUp::Waiting {
+            return Some(url);
+        }
+        if managed.top_up != TopUp::NotYet {
+            return None;
+        }
+        let purchase = checkout.purchase_id.clone()?;
+        let binding = session.binding.clone();
+        let seq = managed.top_up_seq;
+        managed.top_up = TopUp::Waiting;
+        self.publish_locked(&mut state);
+        drop(state);
+        let service = self.clone();
+        background_runtime().spawn(async move {
+            service
+                .watch_purchase(gateway, binding, purchase, seq)
+                .await;
+        });
+        Some(url)
     }
 
     /// Reads the purchase until it is paid, refunded, or the wait ends; stops
@@ -1083,6 +1140,9 @@ impl po_workspace::workspace::model_connections::ModelConnectionsPort for ModelC
         model_id: String,
     ) -> po_workspace::workspace::model_connections::BoxedResultFuture<()> {
         Box::pin(async move { ModelConnectionService::verify_model(&self, &id, &model_id).await })
+    }
+    fn resume_top_up(self: Arc<Self>, session_key: &str) -> Option<String> {
+        ModelConnectionService::resume_top_up(&self, session_key)
     }
     fn checkout(
         self: Arc<Self>,

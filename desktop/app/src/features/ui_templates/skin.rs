@@ -112,6 +112,10 @@ impl Skin {
         self.visuals.components.path_heading
     }
 
+    pub(crate) fn resolve_drawer(&self) -> po_theme::visuals::DrawerStyle {
+        self.visuals.components.drawer
+    }
+
     pub(crate) fn resolve_computer_tile(&self) -> TileMetrics {
         let root = self.root(Region::ComputerTile);
         let v = &self.visuals;
@@ -221,6 +225,12 @@ impl Skin {
             Region::Preview => self.regions.preview,
             _ => None,
         }
+    }
+
+    pub(crate) fn custom_screen_controls(&self) -> bool {
+        self.page_view(Region::Screen).is_some()
+            || (self.custom(Region::Screen).is_some()
+                && self.layout(Region::Screen) != reference(self.dark).layout(Region::Screen))
     }
 
     /// More specialized native layouts can opt into their existing grouped view.
@@ -335,7 +345,17 @@ impl Skin {
             code_background: fill(Slot::CodeBlock),
             table_text: ink(Slot::Table),
             table_background: fill(Slot::Table),
+            drawer: None,
         }
+    }
+
+    /// Resolved presentation for an editor mounted in the Agent right drawer:
+    /// begins with the skin's `components.drawer.reading` and lets any explicit
+    /// `Region::FileMarkdown` template slot overrides layer on top.
+    pub(crate) fn drawer_reading_style(&self) -> crate::file_bench::registry::ReadingStyle {
+        let mut style = self.reading_style();
+        style.drawer = self.visuals.components.drawer.reading;
+        style
     }
 
     pub(crate) fn chat_layout(&self) -> Option<&po_ui_templates::ui::View> {
@@ -358,6 +378,13 @@ impl Skin {
             .filter(|v| v.style.compact == Some(true))
             .map(|v| &v.style)
     }
+    /// A custom composer owns its slot order, including the picker and send button.
+    pub(crate) fn default_composer(&self) -> bool {
+        self.chat_layout().is_none()
+            && self.regions.composer.is_none()
+            && self.root(Region::Composer) == reference(self.dark).root(Region::Composer)
+    }
+
     pub(crate) fn composer_style(&self) -> Option<&po_ui_templates::ui::Style> {
         self.chat_layout()?
             .find(&po_ui_templates::ui::Kind::Composer)

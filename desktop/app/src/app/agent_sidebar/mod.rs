@@ -17,7 +17,9 @@
 //! store as a command. Menus and names being edited are its own.
 use super::agent_bench::CloudConnectionState;
 use super::fill;
-use super::sessions::{Card, CardPlacement, Machine, Mark, PaneDrop, Place, Sessions, Space};
+use super::sessions::{
+    Card, CardPlacement, Machine, Mark, PaneDrop, Place, SessionGroup, Sessions,
+};
 use super::user_account::{self, UserAccountState};
 use crate::theme::visuals;
 use crate::{
@@ -50,16 +52,22 @@ use gpui_kit::{
 };
 use std::collections::{HashMap, HashSet};
 
+mod account_billing;
+mod arc_dock;
 mod card_mark;
 mod card_row;
 mod customize;
 mod drag;
+mod edges;
+mod group_history;
 mod layout;
 mod list;
 mod model;
 mod motion;
+mod overview;
 mod path_groups;
 mod rail;
+mod recent;
 mod remote_projects;
 mod renderer;
 mod strategies;
@@ -75,6 +83,9 @@ pub(in crate::app) enum InspectComputerSurface {
 
 /// What Puppy Two's Agent sidebar asks of the window shell.
 pub(in crate::app) enum AgentSidebarEvent {
+    ToggleOverview,
+    CreateOrganization,
+    EnterComputer(Machine),
     /// Opens a fresh chat on the active card's computer (or `This Mac` when nothing is selected).
     NewThread,
     /// Opens ADE View's "New cloud machine" sheet (`ade-new-machine/v1.html`).
@@ -84,7 +95,10 @@ pub(in crate::app) enum AgentSidebarEvent {
     ShowCreatingMachineStatus,
     /// Asks the window to open the permanent delete confirmation dialog for a
     /// Cloud Computer (`project.delete` capability required).
-    DeleteCloudMachine { project_id: String, name: String },
+    DeleteCloudMachine {
+        project_id: String,
+        name: String,
+    },
     /// A project selection is bound to this window and login, including
     /// clicks delivered after the picker has disappeared.
     SelectRemoteMachine {
@@ -106,12 +120,15 @@ pub(in crate::app) enum AgentSidebarEvent {
     /// Opens a hosted Cloud Project from the sidebar (optionally starting a
     /// fresh hosted task once inside).
     #[allow(dead_code)]
-    OpenCloudProject { project_id: String, new_chat: bool },
+    OpenCloudProject {
+        project_id: String,
+        new_chat: bool,
+    },
     /// Refreshes a folded Cloud Computer's session list over the lightweight
     /// Control Plane when the user expands its sidebar group (zero sandbox wake).
     SyncCloudSessions(String),
-    /// Lazily fetches real session titles over Channel 1 (`list_sessions`) when
-    /// the user expands a remote physical computer in the sidebar.
+    /// Refreshes device status on expansion. Only entering an authorized
+    /// path requests its conversation history from the Host.
     SyncRemoteSessions(String),
     /// Opens the Cloud project's "Add to chat" flow for `project_id` (ADE cloud machine menu):
     /// straight on one app's steps, or the list of apps (`None`).
@@ -120,6 +137,10 @@ pub(in crate::app) enum AgentSidebarEvent {
     RefreshCloudCatalog,
     /// Opens the shared Sign-In dialog from the sidebar's account footer.
     SignIn,
+    AddComputer,
+    TopUp,
+    StorageFull(String),
+    ManagePlan(String),
     /// Opens Settings from the sidebar footer or its account menu.
     OpenSettings(Page),
 }
@@ -174,6 +195,8 @@ const STATUS_MARK: f32 = 16.;
 /// What a card's, Space's, or Computer's menu acts on.
 #[derive(Clone, Debug, PartialEq)]
 enum MenuTarget {
+    AddComputer,
+    MoreComputers { hidden: Vec<Machine>, retry: bool },
     Card(String),
     Space(String),
     LocalMachine,
@@ -193,6 +216,10 @@ enum Naming {
 }
 
 pub(super) struct AgentSidebar {
+    dock: Option<arc_dock::Dock>,
+    titlebar: std::cell::Cell<Option<rail::TitlebarSlots>>,
+    overview: bool,
+    overview_chat_open: bool,
     sessions: Entity<Sessions>,
     catalog: Entity<CloudCatalog>,
     preferences: Entity<PreferencesStore>,
@@ -209,8 +236,6 @@ pub(super) struct AgentSidebar {
     /// Explicit user fold overrides per Remote Physical Computer id (`true` = folded,
     /// `false` = expanded).
     remote_folded: HashMap<String, bool>,
-    /// When `true`, `This Mac` hides sessions initiated from another computer.
-    local_only_filter: bool,
     /// Whether the user folded This Mac's block.
     local_folded: bool,
     /// Machine keys (`"local"` or Cloud project id) whose "More (N)" preview cap
@@ -218,6 +243,7 @@ pub(super) struct AgentSidebar {
     section_expanded: HashSet<String>,
     /// Whether the shared bottom Account popover menu is open.
     account_menu_open: bool,
+    account_billing: Option<account_billing::Readings>,
     menu: Option<SidebarMenu>,
     customizing: Option<customize::ComputerCustomize>,
     renaming: Option<(Naming, Entity<TextInput>)>,
@@ -228,6 +254,8 @@ pub(super) struct AgentSidebar {
     /// density, or disclosure motion changes — never while scrolling.
     layout: layout::SidebarLayout,
     layout_dirty: bool,
+    folded_groups: HashSet<recent::Group>,
+    history: Option<group_history::History>,
     /// The search over the list (⌘K; hidden until invoked).
     search: Entity<TextInput>,
     search_open: bool,
@@ -265,8 +293,15 @@ impl AgentSidebar {
         let computers = crate::features::cloud::global_computer_agents(cx);
         cx.observe(&computers, |s, _, cx| s.mark_dirty(cx)).detach();
         let cloud_machines = crate::features::cloud::global_machines(cx);
-        cx.observe(&cloud_machines, |s, _, cx| s.mark_dirty(cx))
-            .detach();
+        cx.observe(&cloud_machines, |s, _, cx| {
+            s.menu = None;
+            s.customizing = None;
+            if s.account_menu_open {
+                s.load_account_billing(cx);
+            }
+            s.mark_dirty(cx);
+        })
+        .detach();
         let host_catalog = crate::features::hosts::global(cx);
         cx.observe(&host_catalog, |s, _, cx| s.mark_dirty(cx))
             .detach();
@@ -293,6 +328,10 @@ impl AgentSidebar {
         cx.observe(&templates, |s, _, cx| s.mark_dirty(cx)).detach();
         let view = templates.read(cx).resolve(&preferences.read(cx).state);
         let sidebar = Self {
+            dock: None,
+            titlebar: Default::default(),
+            overview: false,
+            overview_chat_open: false,
             sessions,
             catalog,
             preferences,
@@ -303,16 +342,18 @@ impl AgentSidebar {
             active_cloud_name: None,
             cloud_folded: HashMap::new(),
             remote_folded: HashMap::new(),
-            local_only_filter: false,
             local_folded: false,
             section_expanded: HashSet::new(),
             account_menu_open: false,
+            account_billing: None,
             menu: None,
             customizing: None,
             renaming: None,
             list_state: ListState::new(0, ListAlignment::Top, px(200.)),
             layout: layout::SidebarLayout::default(),
             layout_dirty: true,
+            folded_groups: HashSet::new(),
+            history: None,
             search: Self::search_input(window, cx),
             search_open: false,
             drag: drag::SidebarDragState::default(),
@@ -399,7 +440,7 @@ impl AgentSidebar {
 
     // ------------------------------------------------------------ commands
 
-    fn show_card(
+    pub(in crate::app) fn show_card(
         &mut self,
         id: &str,
         focus: Option<String>,
@@ -479,7 +520,12 @@ impl AgentSidebar {
             Some(row) => row.top + f32::from(top.offset_in_item),
             None => self.layout.total_height,
         };
-        scroll_y + (f32::from(position.y) - f32::from(frame_bounds.origin.y))
+        let origin = if self.layout.mode.under_controls {
+            frame_bounds.origin.y - px(edges::TOP)
+        } else {
+            frame_bounds.origin.y
+        };
+        scroll_y + f32::from(position.y - origin)
     }
 
     fn on_card_drag_move(
@@ -694,9 +740,10 @@ impl AgentSidebar {
         self.sessions.update(cx, |s, cx| s.remove_card(id, cx));
     }
 
-    fn remove_space(&mut self, space: &str, cx: &mut Context<Self>) {
+    fn remove_session_group(&mut self, space: &str, cx: &mut Context<Self>) {
         self.menu = None;
-        self.sessions.update(cx, |s, cx| s.remove_space(space, cx));
+        self.sessions
+            .update(cx, |s, cx| s.remove_session_group(space, cx));
     }
 
     /// A new Space on `machine` (card `with` filed into it), its name open for editing.
@@ -752,7 +799,7 @@ impl AgentSidebar {
         };
         let name = input.read(cx).text().to_owned();
         self.sessions.update(cx, |s, cx| match naming {
-            Naming::Space(id) => s.rename_space(&id, &name, cx),
+            Naming::Space(id) => s.rename_session_group(&id, &name, cx),
             Naming::Card(id) => s.rename_card(&id, &name, cx),
         });
         self.mark_dirty(cx);
@@ -819,7 +866,13 @@ impl AgentSidebar {
         self.account_menu_open = false;
         self.local_folded = false;
         self.layout_dirty = true;
-        self.new_session(None, window, cx);
+        if self.view.groups_by_path() {
+            self.sessions.update(cx, |s, cx| {
+                s.local_launcher_at(crate::platform::paths::home_dir(), window, cx)
+            });
+        } else {
+            self.new_session(None, window, cx);
+        }
     }
 
     /// Opens a fresh blank chat page on a Cloud Computer (triggered by the heading's `+` action).
@@ -889,15 +942,7 @@ impl AgentSidebar {
         if place.machine.is_remote() && place.machine == *s.context().machine() {
             rows.retain(|card| s.matches_scope(card));
         }
-        if self.local_only_filter && place.machine == Machine::Local {
-            rows.retain(|card| !s.is_card_remote_initiated(card));
-        }
         rows
-    }
-
-    pub(super) fn toggle_local_only_filter(&mut self, cx: &mut Context<Self>) {
-        self.local_only_filter = !self.local_only_filter;
-        self.mark_dirty(cx);
     }
 
     #[allow(dead_code)]
@@ -949,6 +994,14 @@ impl AgentSidebar {
     /// beside the account trigger (or Sign in row) on the left.
     fn render_account_footer(&self, t: &Theme, cx: &Context<Self>) -> AnyElement {
         let account = user_account::state(cx);
+        #[cfg(feature = "dev-capture")]
+        let account = if crate::lab::billing_frame("account") {
+            UserAccountState::SignedIn {
+                email: "alex@example.com".into(),
+            }
+        } else {
+            account
+        };
         let sharing = crate::features::hosts::read_link(cx)
             .and_then(|link| link.sharing())
             .is_some_and(|status| status.screen_viewing);
@@ -964,7 +1017,6 @@ impl AgentSidebar {
             .group(settings_group.clone())
             .flex_shrink_0()
             .size(px(theme::control()))
-            .when(compact, |d| d.mr(px(visuals::spacing().tight)))
             .rounded(px(metric::SIDEBAR_ROW_RADIUS))
             .flex()
             .items_center()
@@ -989,7 +1041,12 @@ impl AgentSidebar {
                     .color(t.sidebar_text)
                     .group_hover_color(settings_group, t.text),
             );
-        let left = match self.render_account_control(account, t, cx) {
+        let inset = if compact && !sharing {
+            visuals::spacing().normal
+        } else {
+            metric::SIDEBAR_ROW_LEFT_GAP
+        };
+        let left = match self.render_account_control(account, inset, t, cx) {
             Some(control) => div().flex_1().min_w_0().child(control),
             None => div().flex_1().min_w_0(),
         };
@@ -1005,7 +1062,7 @@ impl AgentSidebar {
             .debug_selector(|| "agent-sidebar-account-footer".into())
             .w_full()
             .flex_shrink_0()
-            .px(px(metric::SIDEBAR_ROW_LEFT_GAP))
+            .px(px(inset))
             .py(px(visuals::spacing().inline))
             .when(sharing, |d| {
                 d.child(
@@ -1019,11 +1076,7 @@ impl AgentSidebar {
                         })),
                 )
             })
-            .when(compact && !sharing, |d| {
-                d.h(px(52.))
-                    .px(px(visuals::spacing().normal))
-                    .justify_center()
-            })
+            .when(compact && !sharing, |d| d.h(px(52.)).justify_center())
             .child(footer_row)
             .into_any_element()
     }
@@ -1031,6 +1084,7 @@ impl AgentSidebar {
     fn render_account_control(
         &self,
         account: UserAccountState,
+        inset: f32,
         t: &Theme,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
@@ -1059,31 +1113,17 @@ impl AgentSidebar {
                 }))
                 .into_any_element(),
             UserAccountState::SignedIn { email } => {
-                let groups = &self.layout.computer_groups;
-                let display_label = if let Some(group) = groups.iter().find(|group| group.active) {
-                    group.name.clone()
-                } else if compact {
-                    // Email, space switching, and account actions stay in the
-                    // account popover; Settings sits directly beside it.
-                    use crate::features::cloud;
-                    let team = match self.sessions.read(cx).active_machine() {
-                        Machine::Cloud(project) => cloud::owner_of(&project, cx)
-                            .and_then(|org| {
-                                cloud::global_machines_read(cx)?
-                                    .machines()
-                                    .iter()
-                                    .find(|m| m.id == org && !m.is_default)
-                            })
-                            .map(|m| m.name.clone()),
-                        _ => None,
-                    };
-                    team.unwrap_or_else(|| tr("settings.space.personal").to_owned())
-                } else if email.is_empty() {
-                    tr("settings.sidebar.account").to_owned()
-                } else {
-                    email.clone()
-                };
+                let display_label = crate::features::cloud::active_organization(cx)
+                    .map(crate::features::cloud::machine_name)
+                    .unwrap_or_else(|| {
+                        if email.is_empty() {
+                            tr("settings.sidebar.account").to_owned()
+                        } else {
+                            email.clone()
+                        }
+                    });
                 let avatar = div()
+                    .debug_selector(|| "agent-sidebar-account-avatar".into())
                     .size(px(metric::SIDEBAR_ICON_SLOT))
                     .flex_shrink_0()
                     .flex()
@@ -1096,23 +1136,45 @@ impl AgentSidebar {
                     .open(self.account_menu_open)
                     .when(compact, |button| {
                         button
-                            .pl(px(visuals::spacing().normal))
-                            .gap(px(visuals::spacing().normal))
-                            .text_size(px(theme::ty().left.content - 0.5))
+                            .pl(px(self.machine_mark_left() - inset
+                                + (ROW_MARK - metric::SIDEBAR_ICON_SLOT) / 2.))
+                            .gap(px(
+                                self.identity_gap() + (ROW_MARK - metric::SIDEBAR_ICON_SLOT) / 2.
+                            ))
+                            .text_size(px(visuals::conversation()
+                                .map_or_else(|| theme::ty().left.content - 0.5, |ty| ty.content)))
                             .text_color(t.sidebar_text)
                     })
                     .leading(avatar)
-                    .label(display_label)
-                    .when(groups.iter().any(|g| !g.active && g.attention), |button| {
-                        button.child(
-                            div()
-                                .size(px(visuals::sidebar().account_attention_dot))
-                                .rounded_full()
-                                .bg(theme::sidebar_unread()),
-                        )
+                    .map(|row| {
+                        if compact {
+                            row.child(
+                                h_flex()
+                                    .min_w_0()
+                                    .items_center()
+                                    .gap(px(visuals::spacing().tight))
+                                    .child(
+                                        div()
+                                            .debug_selector(|| "agent-sidebar-account-name".into())
+                                            .min_w_0()
+                                            .truncate()
+                                            .child(display_label),
+                                    )
+                                    .child(
+                                        Icon::new("chevron-down")
+                                            .with_size(px(visuals::sidebar().rail_icon))
+                                            .stroke(visuals::sidebar().disclosure_stroke)
+                                            .color(t.ink_tertiary()),
+                                    ),
+                            )
+                        } else {
+                            row.label(display_label)
+                        }
                     });
                 let host = cx.weak_entity();
                 let open = self.account_menu_open;
+                #[cfg(feature = "dev-capture")]
+                let open = open || crate::lab::billing_frame("account");
                 let muted = t.muted;
                 let mut popover = PopoverMenu::new("agent-sidebar-account-menu")
                     .w_full()
@@ -1126,6 +1188,11 @@ impl AgentSidebar {
                                 if s.account_menu_open != *opened {
                                     s.menu = None;
                                     s.account_menu_open = *opened;
+                                    if *opened {
+                                        s.load_account_billing(cx);
+                                    } else {
+                                        s.account_billing = None;
+                                    }
                                     cx.notify();
                                 }
                             });
@@ -1153,36 +1220,51 @@ impl AgentSidebar {
                             });
                         }
                     };
-                    let groups = groups.clone();
-                    popover = popover.menu(move |mut menu, _, _| {
-                        if !groups.is_empty() {
-                            for group in groups {
-                                let host = host.clone();
-                                menu = menu.item(
-                                    MenuItem::new(group.name).selected(group.active).on_click(
-                                        move |window, cx| {
-                                            let _ =
-                                                host.update(cx, |s, cx| {
-                                                    s.account_menu_open = false;
-                                                    if s.layout.computer_groups.iter().any(|g| {
-                                                        !g.active && g.target == group.target
-                                                    }) {
-                                                        s.select_rail_machine(
-                                                            group.target.clone(),
-                                                            Point::default(),
-                                                            window,
-                                                            cx,
-                                                        );
-                                                    }
-                                                    cx.notify();
-                                                });
-                                        },
-                                    ),
-                                );
-                            }
-                            menu = menu.separator();
+                    let mut organizations = user_account::organization_items(cx, {
+                        let host = host.clone();
+                        move |_, cx| {
+                            let _ = host.update(cx, |s, cx| {
+                                s.account_menu_open = false;
+                                cx.emit(AgentSidebarEvent::CreateOrganization);
+                                cx.notify();
+                            });
                         }
-                        user_account::fill_account_menu(menu, email, muted, on_account, on_settings)
+                    });
+                    if let Some(active) = crate::features::cloud::active_organization(cx) {
+                        let org = active.id.clone();
+                        let host = host.clone();
+                        organizations.push(
+                            MenuItem::new(tr("home.menu.spaceSettings"))
+                                .icon("settings")
+                                .on_click(move |_, cx| {
+                                    if crate::features::cloud::active_organization(cx)
+                                        .is_some_and(|m| m.id == org)
+                                    {
+                                        let _ = host.update(cx, |s, cx| {
+                                            s.account_menu_open = false;
+                                            cx.emit(AgentSidebarEvent::OpenSettings(
+                                                Page::SpaceSettings,
+                                            ));
+                                            cx.notify();
+                                        });
+                                    }
+                                }),
+                        );
+                    }
+                    let billing = self.account_billing_view(t, cx);
+                    popover = popover.menu(move |mut menu, _, _| {
+                        if billing.is_some() || !organizations.is_empty() {
+                            menu = menu.w(px(280.));
+                        }
+                        user_account::fill_account_menu(
+                            menu,
+                            email,
+                            muted,
+                            billing,
+                            organizations,
+                            on_account,
+                            on_settings,
+                        )
                     });
                 }
                 popover.into_any_element()
@@ -1204,13 +1286,73 @@ impl AgentSidebar {
             .variant(MenuVariant::SidebarAction)
             .w(px(204.));
         match &open.target {
+            MenuTarget::MoreComputers { hidden, retry } => {
+                menu = self.computer_overflow_menu(menu, hidden, *retry, open.at, cx);
+            }
+            MenuTarget::AddComputer => {
+                let cloud = this.clone();
+                let settings = this.clone();
+                menu = menu
+                    .item(
+                        MenuItem::new(tr("puppytwo.place.newCloudMachine"))
+                            .selector("agent-sidebar-add-cloud")
+                            .icon("plus")
+                            .on_click(move |_, cx| {
+                                let _ = cloud.update(cx, |s, cx| {
+                                    s.menu = None;
+                                    cx.emit(AgentSidebarEvent::NewCloudMachine);
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                    .item(
+                        MenuItem::new(tr("hosts.settings.add"))
+                            .selector("agent-sidebar-add-personal")
+                            .icon("monitor")
+                            .on_click(move |_, cx| {
+                                let _ = settings.update(cx, |s, cx| {
+                                    s.menu = None;
+                                    cx.emit(AgentSidebarEvent::AddComputer);
+                                    cx.notify();
+                                });
+                            }),
+                    );
+                if let Some(catalog) = crate::features::hosts::current(cx) {
+                    for peer in catalog.others().filter(|d| catalog.sidebar_hidden(&d.id)) {
+                        let id = peer.id.clone();
+                        let sidebar = this.clone();
+                        let label = crate::localization::tf(
+                            "hosts.settings.showNamed",
+                            &[(
+                                "host",
+                                crate::localization::bidi_isolate(&catalog.device_label(peer))
+                                    .into(),
+                            )],
+                        );
+                        menu = menu.item(
+                            MenuItem::new(label)
+                                .icon("eye")
+                                .selector("agent-sidebar-restore-computer")
+                                .on_click(move |_, cx| {
+                                    let _ = sidebar.update(cx, |s, cx| {
+                                        s.menu = None;
+                                        crate::features::hosts::global(cx).update(cx, |c, cx| {
+                                            c.set_sidebar_hidden(&id, false, cx)
+                                        });
+                                        s.mark_dirty(cx);
+                                    });
+                                }),
+                        );
+                    }
+                }
+            }
             MenuTarget::Card(id) => {
                 let card = s.library().card(id)?;
                 let card_machine = card.machine.clone();
                 let running = s.card_busy(card);
                 let others: Vec<(String, String)> = s
                     .library()
-                    .spaces_of(&card.machine)
+                    .session_groups_of(&card.machine)
                     .filter(|s| Some(&s.id) != card.space.as_ref())
                     .map(|s| (s.id.clone(), s.name.clone()))
                     .collect();
@@ -1346,7 +1488,7 @@ impl AgentSidebar {
                     .danger()
                     .disabled(running)
                     .on_click(act(
-                        |s, _, cx, space| s.remove_space(space, cx),
+                        |s, _, cx, space| s.remove_session_group(space, cx),
                         space.clone(),
                     ));
                 if running {
@@ -1422,31 +1564,6 @@ impl AgentSidebar {
                                     s.menu = None;
                                     cx.emit(AgentSidebarEvent::NewCloudMachine);
                                     cx.notify();
-                                });
-                            }),
-                    );
-                }
-                let host_on = crate::features::flags::host_devices_enabled(&self.preferences, cx)
-                    || self.local_only_filter
-                    || s.library()
-                        .cards
-                        .iter()
-                        .any(|c| s.is_card_remote_initiated(c));
-                if host_on {
-                    let weak_filter = this.clone();
-                    let label = if self.local_only_filter {
-                        tr("hosts.agent.showAllSessions")
-                    } else {
-                        tr("hosts.agent.onlyThisComputer")
-                    };
-                    menu = menu.item(
-                        MenuItem::new(label)
-                            .selector("agent-sidebar-toggle-local-only")
-                            .icon("list-filter")
-                            .on_click(move |_, cx| {
-                                let _ = weak_filter.update(cx, |s, cx| {
-                                    s.menu = None;
-                                    s.toggle_local_only_filter(cx);
                                 });
                             }),
                     );
@@ -1528,6 +1645,26 @@ impl AgentSidebar {
                                 s.mark_dirty(cx);
                             });
                         }),
+                );
+                let hide_id = device_id.clone();
+                let sidebar = this.clone();
+                let hidden = crate::features::hosts::current(cx)?.sidebar_hidden(device_id);
+                menu = menu.item(
+                    MenuItem::new(tr(if hidden {
+                        "hosts.settings.show"
+                    } else {
+                        "hosts.settings.hide"
+                    }))
+                    .selector("agent-sidebar-hide-computer")
+                    .icon(if hidden { "eye" } else { "eye-off" })
+                    .on_click(move |_, cx| {
+                        let _ = sidebar.update(cx, |s, cx| {
+                            s.menu = None;
+                            crate::features::hosts::global(cx)
+                                .update(cx, |c, cx| c.set_sidebar_hidden(&hide_id, !hidden, cx));
+                            s.mark_dirty(cx);
+                        });
+                    }),
                 );
             }
             MenuTarget::CloudMachine(project_id) => {
@@ -1758,6 +1895,11 @@ impl Render for AgentSidebar {
                     != skin.layout(po_ui_templates::surface::Region::ChatCard);
                 self.card_skin = skin;
             }
+            if next.arc_dock(&self.preferences.read(cx).state) {
+                self.dock.get_or_insert_with(Default::default);
+            } else {
+                self.dock = None;
+            }
             if !std::sync::Arc::ptr_eq(&self.view, &next) {
                 if let Some(old) = &self.view.artwork
                     && !next
@@ -1792,10 +1934,10 @@ impl Render for AgentSidebar {
                 s.render_virtual_row(index, &t, cx)
             })
             .unwrap_or_else(|_| div().into_any_element())
-        })
-        .size_full();
+        });
         let s = self.sessions.read(cx);
         let menu = self.render_menu(s, cx);
+        let history = self.render_group_history(window, cx);
         let customize_sheet = self.render_customize_sheet(cx);
         let scroll_frame = div()
             .id("agent-sidebar-scroll-frame")
@@ -1817,20 +1959,31 @@ impl Render for AgentSidebar {
             .on_drop(cx.listener(|s, drag: &PaneDrag, window, cx| {
                 s.handle_pane_drop(drag, window, cx);
             }))
-            .child(list_el)
+            .child(self.scroll_surface(list_el, &t))
             .children(pinned)
             .child(crate::ui::scrollbar::vertical(
                 "agent-sidebar-scrollbar",
                 &self.list_state,
             ));
 
-        let mut list_slot = Some(scroll_frame.into_any_element());
+        let mut list_slot = Some(if let Some(dock) = &mut self.dock {
+            let active = self.sessions.read(cx).active_machine();
+            let offset = dock.offset(&self.layout.rail_machines, &active, window, cx);
+            v_flex()
+                .flex_1()
+                .min_h_0()
+                .overflow_hidden()
+                .child(scroll_frame.left(px(offset)))
+                .into_any_element()
+        } else {
+            scroll_frame.into_any_element()
+        });
         let body = if let Some(render) = self.card_skin.regions.sidebar {
             use po_ui_templates::sidebar::Kind;
             let rail = self.layout.mode.rail;
             let computers = if rail {
                 Some(self.render_computer_rail(&t, cx))
-            } else if self.view.layout.contains(Kind::ComputerGrid) {
+            } else if self.dock.is_none() && self.view.layout.contains(Kind::ComputerGrid) {
                 Some(self.render_computer_grid(&t, px(self.view.layout.gap_px as f32), cx))
             } else {
                 None
@@ -1878,7 +2031,12 @@ impl Render for AgentSidebar {
             .text_color(t.sidebar_text)
             .children(self.render_wallpaper())
             .children(body)
+            .when(self.dock.is_some(), |d| {
+                d.child(self.render_computer_grid(&t, px(0.), cx))
+                    .on_scroll_wheel(cx.listener(Self::on_dock_swipe))
+            })
             .children(menu)
+            .children(history)
             .children(customize_sheet)
     }
 }
@@ -1937,27 +2095,41 @@ fn add_to_chat_item(project: String, weak: WeakEntity<AgentSidebar>, cx: &App) -
 #[derive(IntoElement)]
 pub(in crate::app) struct AgentSidebarColumn {
     header: Option<AnyElement>,
+    visible_width: f32,
     sidebar: Entity<AgentSidebar>,
 }
 impl AgentSidebarColumn {
     pub fn new(sidebar: Entity<AgentSidebar>) -> Self {
         Self {
             header: None,
+            visible_width: 0.,
             sidebar,
         }
     }
-    pub fn header(mut self, header: Option<AnyElement>) -> Self {
+    pub fn header(mut self, header: Option<AnyElement>, visible_width: f32) -> Self {
         self.header = header;
+        self.visible_width = visible_width;
         self
     }
 }
 impl RenderOnce for AgentSidebarColumn {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let has_header = self.header.is_some();
+        // During a resize the cached plane can be wider than the visible pane.
+        // Rebuild only when a whole button fits or drops out, in the same frame.
+        let sidebar = self.sidebar.read(cx);
+        let slots = (self.header.is_some()
+            && sidebar
+                .templates
+                .read(cx)
+                .uses_default_grid(&sidebar.preferences.read(cx).state))
+        .then(|| rail::TitlebarSlots::new(self.visible_width));
+        let changed = sidebar.titlebar.replace(slots) != slots;
+        let header = self.header.filter(|_| slots.is_none());
+        let has_header = header.is_some();
         v_flex()
             .size_full()
             .bg(cx.palette().sidebar)
-            .when_some(self.header, |d, header| {
+            .when_some(header, |d, header| {
                 d.child(
                     div()
                         .flex_shrink_0()
@@ -1972,7 +2144,11 @@ impl RenderOnce for AgentSidebarColumn {
                     .flex_1()
                     .min_h_0()
                     .when(!has_header, |d| d.size_full())
-                    .child(self.sidebar.cached(fill())),
+                    .child(if changed {
+                        self.sidebar.into_any_element()
+                    } else {
+                        self.sidebar.cached(fill()).into_any_element()
+                    }),
             )
     }
 }

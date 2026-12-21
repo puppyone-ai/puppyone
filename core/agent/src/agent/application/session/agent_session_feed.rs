@@ -1,12 +1,12 @@
 //! `application/session/agent-session-feed.mjs`: a versioned snapshot plus
 //! change feed for disposable Renderer replicas.
 use super::super::ports::Logger;
-use crate::agent::domain::agent_error::{AgentError, AgentResult};
-use crate::agent::domain::agent_events::redact_secret_text;
 use crate::agent::contract::dto::SessionFrame;
 use crate::agent::contract::js::{self, Obj};
 use crate::agent::contract::schema::assert_agent_session_frame;
 use crate::agent::domain::agent_control_view::project_agent_control_view;
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
+use crate::agent::domain::agent_events::redact_secret_text;
 use crate::agent::domain::agent_session_actor::Commit;
 use crate::agent::domain::agent_session_model::{SessionRef, session_metadata, session_snapshot};
 use crate::agent::runtime::sender::Sender;
@@ -88,6 +88,8 @@ impl AgentSessionFeed {
     /// and delivers frames to `sender`, never to another window's sender.
     pub fn attach(&self, sender: &Sender, session: &SessionRef) -> AgentResult<Value> {
         let id = session.id();
+        // An old actor's viewers must not consume the replacement's budget.
+        self.bind(session);
         let count = self
             .state
             .borrow()
@@ -99,7 +101,6 @@ impl AgentSessionFeed {
                 "Agent display subscription budget is exhausted.",
             ));
         }
-        self.bind(session);
         let control = control_of(session);
         let subscription_id = format!("subscription-{}", uuid::Uuid::new_v4());
         let revision = control["revision"].as_i64().unwrap_or(0);
@@ -340,30 +341,16 @@ impl AgentSessionFeed {
         let id = session.id();
         let control = control_of(session);
         let epoch = control["sessionEpoch"].as_str().unwrap_or("").to_string();
-        let existing_epoch = self
+        if self
             .state
             .borrow()
             .actor_cleanups
             .get(&id)
-            .map(|b| b.session_epoch.clone());
-        if existing_epoch.as_deref() == Some(epoch.as_str()) {
+            .is_some_and(|b| b.instance_id == session.instance_id && b.session_epoch == epoch)
+        {
             return;
         }
-        if existing_epoch.is_some() {
-            let ids = self
-                .state
-                .borrow()
-                .session_subscriptions
-                .get(&id)
-                .cloned()
-                .unwrap_or_default();
-            for subscription in ids {
-                self.remove(&subscription);
-            }
-            if let Some(binding) = self.state.borrow_mut().actor_cleanups.remove(&id) {
-                binding.actor.unsubscribe(binding.listener);
-            }
-        }
+        self.release_session(&id, None);
         let feed = Rc::downgrade(&self.state);
         let logger = self.logger.clone();
         let weak_session: Weak<_> = Rc::downgrade(session);

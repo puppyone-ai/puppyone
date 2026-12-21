@@ -7334,6 +7334,7 @@ dependencies = [
  "po-platform",
  "po-provider-catalog",
  "po-workspace",
+ "pulldown-cmark",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
@@ -7454,6 +7455,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "gpui-kit",
+ "gpui-pre-apple",
  "image",
  "po-contracts",
  "po-platform",
@@ -7497,12 +7499,15 @@ dependencies = [
  "futures-util",
  "getrandom 0.3.4",
  "httparse",
+ "hyper-rustls",
+ "hyper-util",
  "image",
  "libc",
  "notify",
  "po-contracts",
  "po-platform",
  "portable-pty",
+ "rcgen",
  "regex",
  "russh",
  "serde",
@@ -7510,10 +7515,13 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "tokio",
+ "tokio-rustls",
  "tokio-tungstenite",
  "tokio-util",
+ "tower-service",
  "url",
  "uuid",
+ "webpki-roots 1.0.10",
  "webrtc",
  "zed-reqwest",
  "zeroize",
@@ -10363,12 +10371,8 @@ checksum = "d25a406cddcc431a75d3d9afc6a7c0f7428d4891dd973e4d54c56b46127bf857"
 dependencies = [
  "futures-util",
  "log",
- "rustls",
- "rustls-pki-types",
  "tokio",
- "tokio-rustls",
  "tungstenite",
- "webpki-roots 0.26.11",
 ]
 
 [[package]]
@@ -10716,8 +10720,6 @@ dependencies = [
  "httparse",
  "log",
  "rand 0.9.5",
- "rustls",
- "rustls-pki-types",
  "sha1 0.10.7",
  "thiserror 2.0.21",
  "utf-8",
@@ -11723,8 +11725,6 @@ dependencies = [
 [[package]]
 name = "webrtc-ice"
 version = "0.17.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "637ddc05fdc7d3da6471961433e18511c8544abd19c7519dac0899fde2ff84ec"
 dependencies = [
  "arc-swap",
  "async-trait",

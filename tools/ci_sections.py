@@ -32,7 +32,8 @@ def require(condition, message):
 
 def context():
     head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
-    require(head == os.environ['GITHUB_SHA'], 'checkout is not the requested commit')
+    requested = 'NIGHTLY_SHA' if os.getenv('GITHUB_EVENT_NAME') == 'schedule' else 'GITHUB_SHA'
+    require(head == os.environ[requested], 'checkout is not the requested commit')
     return {'baseCommit': head, 'runId': os.environ['GITHUB_RUN_ID'],
             'repository': os.environ['GITHUB_REPOSITORY']}
 
@@ -83,7 +84,8 @@ def combine(parts, expected, hashes, *, full, prior=None):
                 'invalid prior evidence')
         imported = required if prior['mode'] == 'full' else {'native', 'workspace'}
     for name, part in parts.items():
-        origin = dict(expected, runId=prior['run']) if name in imported else expected
+        origin = (dict(expected, runId=prior['run'], baseCommit=prior.get('commit', expected['baseCommit']))
+                  if name in imported else expected)
         require(part.get('section') == name and all(part.get(k) == v for k, v in origin.items()),
                 f'{name}: wrong section, commit or workflow run')
         require(part.get('passed') is True and part.get('sourceUnchangedDuringVerification') is True
@@ -102,9 +104,30 @@ def combine(parts, expected, hashes, *, full, prior=None):
             'verifiedAt': datetime.now(timezone.utc).isoformat(), 'platform': parts['native']['platform'],
             'implementation': 'Rust desktop CI with per-section source verification',
             'sectionRuns': {name: part['runId'] for name, part in parts.items()},
+            'sectionCommits': {name: part['baseCommit'] for name, part in parts.items()},
             'checks': [checked[key] for key in ALL if key in checked], 'skipped': skipped,
             'sourceUnchangedDuringVerification': True, 'sourceHashes': hashes,
             'releaseBinarySha256': digest}
+
+
+MATRIX = ('mac', 'windows', 'linux', 'linux_packages', 'packages', 'host', 'mobile',
+          'ios', 'android', 'bridge', 'diagnostics', 'full', 'cross', 'receipt')
+
+
+def matrix_evidence(plan):
+    require(all(plan.get(key) is True for key in MATRIX) and not plan.get('reuse')
+            and plan.get('quick') is False and plan.get('sections') == list(SECTIONS)
+            and plan.get('installer') in ('light', 'full'), 'incomplete release matrix')
+    return {'schema': 1, 'required': list(MATRIX), 'installer': plan['installer']}
+
+
+def validate_matrix(proof):
+    require(isinstance(proof, dict) and proof.get('schema') == 1
+            and proof.get('required') == list(MATRIX) and proof.get('installer') in ('light', 'full'),
+            'missing full platform evidence')
+    if proof['installer'] == 'light':
+        require(os.getenv('NSIS_PARITY') == 'approved-v1', 'light installer policy revoked')
+    return proof
 
 
 def validate_candidate(receipt, run_id):
@@ -133,6 +156,17 @@ def join(full, prior=None):
     parts = {p.name.removesuffix('-section.json'): json.loads(p.read_text(encoding='utf-8'))
              for p in OUT.glob('*-section.json')}
     report = combine(parts, context(), source_hashes(), full=full, prior=prior)
+    if full and os.environ.get('GITHUB_EVENT_NAME') == 'push':
+        if prior:
+            report['platformMatrix'] = validate_matrix(json.loads((OUT / 'prior-matrix.json').read_text()))
+        else:
+            report['platformMatrix'] = matrix_evidence(json.loads(os.environ['RELEASE_PLAN']))
+        report['sourceTree'] = subprocess.check_output(
+            ['git', 'rev-parse', 'HEAD^{tree}'], cwd=ROOT, text=True).strip()
+        if os.environ.get('GITHUB_REF') == 'refs/heads/qubits':
+            report['promotionBase'] = os.environ['RELEASE_BASE']
+        elif prior and prior['mode'] == 'full':
+            report['promotedFrom'] = prior['commit']
     workspace = json.loads((ROOT / 'artifacts/workspace-tests/result.json').read_text(encoding='utf-8'))
     rows = validate_workspace(workspace)
     checks = report['checks']
@@ -164,7 +198,8 @@ if __name__ == '__main__':
         if mode:
             require(os.environ.get('GITHUB_EVENT_NAME') == 'push' and
                     os.environ.get('GITHUB_REF') == 'refs/heads/main', 'invalid promotion branch')
-            prior = dict(mode=mode, run=os.environ['PRIOR_RUN'])
+            prior = dict(mode=mode, run=os.environ['PRIOR_RUN'], commit=os.environ['PRIOR_COMMIT'])
+            require(re.fullmatch('[a-f0-9]{40}', prior['commit']), 'invalid candidate identity')
         join(args.full, prior)
     else:
         run_section(args.section)

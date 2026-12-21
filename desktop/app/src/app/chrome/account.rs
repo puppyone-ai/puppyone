@@ -1,11 +1,7 @@
 //! The signed-in account at the Homepage / IDE Header's end, built over the
 //! shared [`crate::app::user_account`] facade.
 use super::*;
-use crate::{
-    app::user_account,
-    localization::t as tr,
-    ui::components::Menu,
-};
+use crate::{app::user_account, localization::t as tr, ui::components::Menu};
 use gpui_kit::base::Selectable as _;
 
 const AVATAR: f32 = 22.;
@@ -28,10 +24,11 @@ impl WindowChrome {
             .selected(open)
             .w(px(theme::metric::TITLEBAR_TOOL_ACTION_WIDTH))
             .px(px(0.));
-        let wrapper = div()
-            .relative()
-            .ml(px(4.))
-            .child(self.header_popover(Popover::Account, trigger, cx));
+        let wrapper =
+            div()
+                .relative()
+                .ml(px(4.))
+                .child(self.header_popover(Popover::Account, trigger, cx));
         if cx.reduce_motion() || crate::platform::accessibility::reduce_motion() {
             wrapper.into_any_element()
         } else {
@@ -63,6 +60,18 @@ impl WindowChrome {
         };
         let on_account = go(navigation::Navigate::OpenAccount);
         let on_settings = go(navigation::Navigate::OpenSettings);
-        move |menu| user_account::fill_account_menu(menu, email, muted, on_account, on_settings)
+        let organizations =
+            user_account::organization_items(cx, go(navigation::Navigate::CreateSpace));
+        move |menu| {
+            user_account::fill_account_menu(
+                menu,
+                email,
+                muted,
+                None,
+                organizations,
+                on_account,
+                on_settings,
+            )
+        }
     }
 }

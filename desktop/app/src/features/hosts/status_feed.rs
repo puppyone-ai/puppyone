@@ -13,6 +13,9 @@ use gpui::*;
 use std::{sync::Arc, time::Duration};
 
 enum FeedMessage {
+    Retired {
+        epoch: u64,
+    },
     Reconciled {
         epoch: u64,
         devices: Vec<RemoteDeviceStatuses>,
@@ -70,10 +73,14 @@ pub fn global(cx: &mut App) -> Entity<HostStatusFeed> {
                 .filter(|id| catalog.registry().excludes_status(id))
                 .cloned()
                 .collect();
-            if !hidden.is_empty() {
-                for id in hidden {
-                    feed.store.remove_device(&id);
-                }
+            let mut changed = false;
+            for id in hidden {
+                changed |= feed.store.remove_device(&id);
+            }
+            for peer in catalog.others() {
+                changed |= feed.store.bind_registration(peer.registration(), &peer.id);
+            }
+            if changed {
                 cx.notify();
             }
         })
@@ -229,6 +236,10 @@ impl HostStatusFeed {
                     backoff = Duration::from_secs(1);
                 }
 
+                if super::is_removed(&binding) {
+                    let _ = tx.try_send(FeedMessage::Retired { epoch });
+                    break;
+                }
                 tokio::time::sleep(backoff).await;
             }
         });
@@ -258,7 +269,12 @@ impl HostStatusFeed {
                     return;
                 }
                 s.reconciling = false;
-                if let Ok(devices) = result {
+                if s.account
+                    .as_ref()
+                    .is_some_and(|(_, b)| super::is_removed(b))
+                {
+                    s.handle_message(FeedMessage::Retired { epoch }, cx);
+                } else if let Ok(devices) = result {
                     s.apply_reconcile(devices, cx);
                 }
             });
@@ -286,16 +302,30 @@ impl HostStatusFeed {
 
     fn handle_message(&mut self, msg: FeedMessage, cx: &mut Context<Self>) {
         match msg {
+            FeedMessage::Retired { epoch } if epoch == self.epoch => {
+                // Stop this stream. Only a matching refused login may clear the
+                // account catalog. A newer login has a different authority.
+                let authority = self.authority.clone();
+                self.ensure(false, cx);
+                super::global(cx).update(cx, |catalog, cx| {
+                    if authority.is_some() && catalog.authority == authority && !catalog.reauth {
+                        catalog.end_access(cx);
+                    }
+                });
+            }
             FeedMessage::Reconciled { epoch, devices } if epoch == self.epoch => {
                 self.apply_reconcile(devices, cx);
             }
-            FeedMessage::StreamEvent { epoch, event } if epoch == self.epoch => {
+            FeedMessage::StreamEvent { epoch, mut event } if epoch == self.epoch => {
                 let (HostStatusStreamEvent::Device { device_id, .. }
-                | HostStatusStreamEvent::Status { device_id, .. }) = &event;
+                | HostStatusStreamEvent::Status { device_id, .. }) = &mut event;
                 if self.local.contains(device_id)
                     || super::read(cx).is_some_and(|c| c.registry().excludes_status(device_id))
                 {
                     return;
+                }
+                if let Some(peer) = super::read(cx).and_then(|c| c.other_device(device_id)) {
+                    device_id.clone_from(&peer.id);
                 }
                 let device_changed = matches!(&event, HostStatusStreamEvent::Device { .. });
                 let notes = self.store.apply_stream_event(None, event);
@@ -316,6 +346,11 @@ impl HostStatusFeed {
             !self.local.contains(&d.id)
                 && !catalog.is_some_and(|c| c.registry().excludes_status(&d.id))
         });
+        for d in &mut devices {
+            if let Some(peer) = catalog.and_then(|c| c.other_device(&d.id)) {
+                d.id.clone_from(&peer.id);
+            }
+        }
         let notes = self.store.apply_reconcile(None, devices);
         Self::dispatch_notifications(&notes);
         self.refresh_catalog(false, cx);

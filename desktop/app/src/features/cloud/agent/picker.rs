@@ -145,7 +145,7 @@ pub(super) fn attach_cloud_picker(
     let conv_weak = cx.weak_entity();
     let ctrl: UnifiedSessionController = conv.controller().clone();
     conv.set_custom_picker(
-        Some(Rc::new(move |_window, cx| {
+        Some(Rc::new(move |style, _window, cx| {
             let snap = ctrl.snapshot();
             let port = slot.lock().unwrap().clone();
             let open = picker_open.get();
@@ -169,6 +169,7 @@ pub(super) fn attach_cloud_picker(
                         (CLOUD_AGENT_LABEL.to_owned(), None),
                         false,
                         true,
+                        style,
                         cx,
                     )
                     .into_any_element();
@@ -193,6 +194,7 @@ pub(super) fn attach_cloud_picker(
                 (label, effort),
                 open,
                 disabled,
+                style,
                 cx,
             );
 

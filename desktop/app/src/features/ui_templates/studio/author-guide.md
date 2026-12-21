@@ -84,16 +84,26 @@ pub fn visuals(dark: bool) -> Visuals {
     v.attachments.card = 52.;
     v.attachments.image_icon = 24.;
     v.sidebar.action_stroke = 2.;
+    v.sidebar.overview_min_width = 144.;
+    if let Some(tiers) = v.conversation.as_mut() {
+        tiers[1].content = 15.; // 中档对话字号
+    }
+    v.drawer.controls.header = 48.;
+    v.drawer.tints.tab_selected = 0.12;
     v.tints.location_muted = if dark { 0.8 } else { 0.6 };
     v
 }
 ```
 
-可在 `../default/visuals.rs` 和 `../default/typography.rs` 查完整字段。共享间距会影响多个控件，改一个组件优先用对应字段。区域文件中显式指定的样式优先。两种明暗模式都会校验，无效的值会阻止新预览启动。
+可在 `../default/visuals.rs`、`../default/typography.rs` 和 `../default/drawer.rs` 查默认值。共享间距会影响多个控件，改一个组件优先用对应字段。区域文件中显式指定的样式优先。两种明暗模式都会校验，无效的值会阻止新预览启动。
 
 首页和聊天输入框共用 `attachments`。可以分别改两个图标的大小和描边，也可以改移除按钮的大小与偏移。`tints.location_muted` 是路径文字混色中次级文字的权重，取值 0 到 1。`tints.nav_selected` 和 `tints.nav_hover` 同时控制侧栏行与角标周围的底色。电脑配色可查 `marks`，云电脑加载和重试标题的颜色在 `indicators.sidebar_machine`。
 
-优先用 `Visuals::for_mode(dark)` 继承默认值。旧版完整结构体字面量在 SDK 新增字段后需要补全，保留自己的改动并从当前版本继承其余字段即可。
+复制 Default 或只改颜色时，对话排版会随风格一起继承。三档按小、中、大排列。每档的 `content` 与 `unread` 取 8 到 48，`weight` 与 `reply_weight` 取 100 到 900。设置 `v.conversation = None` 可沿用紧凑排版。首页电脑卡片的宽度需满足 `1 <= overview_min_width <= overview_max_width`。
+
+Agent 右抽屉的顶栏高度 `v.drawer.controls.header` 取 32 到 96，文件工具栏高度用 `v.drawer.files.toolbar`，选中、悬停等颜色权重用 `v.drawer.tints`（0 到 1）。分隔线和阅读字号在 `components.rs` 的 `c.drawer` 中。
+
+优先用 `Visuals::for_mode(dark)` 继承默认值。如果旧风格完整列出了 `Visuals { ... }` 的每个字段，可在最后添加 `..Visuals::for_mode(dark)`，继承新增的 `conversation` 和 `drawer`。
 
 ### 只改某个组件
 
@@ -113,11 +123,21 @@ pub fn components(v: &Visuals, dark: bool) -> ComponentStyles {
     c.composer.attachment_padding = 8.;
     c.pane_header.height = 48.;
     c.pane_header.location = Location::DrawerButton;
+    c.drawer.divider = DrawerDivider::Inset(14.);
+    c.drawer.header_secondary = true;
+    if let Some(mut reading) = c.drawer.reading {
+        reading.medium.body = 15.;
+        reading.medium.body_line_height = 26.;
+        reading.medium.edge = 24.;
+        c.drawer.reading = Some(reading);
+    }
     c
 }
 ```
 
 `sidebar.width` 指定初始宽度，用户拖过左栏之后优先使用保存的宽度。按路径分组时，目录标题和已保存分组共用 `path_heading`。高度范围为 24–96，上间距为 0–96，外侧缩进 `inset` 和内边距 `padding` 分别为 0–64。默认后三项跟随 `v.spacing.normal`。
+
+`drawer` 控制右侧抽屉顶栏与窄栏文件排版：`divider` 可选 `DrawerDivider::None`、`DrawerDivider::Full` 或 `DrawerDivider::Inset(0..=64)`（当 `context_drawer/layout.rs` 已声明显式 `border_b` 时以布局边框为准）；`header_secondary` 决定抽屉电脑名是否采用次级文字色；`reading` 提供小/中/大三档 `DrawerReading`（默认 `Some(DrawerReading::balanced())`，设为 `None` 可退回紧凑文件列表和编辑器默认间距）。所有字段都会在安装前校验范围。
 
 `computer_tile.size`（28–44）和 `mark`（14–32）默认继承 `v.sidebar.tile_size` 和 `v.sidebar.mark_size`。显式设置 `computer_tile().size(px(40.))` 会覆盖该尺寸，图标和内边距需要放得下。中心由 `computer_tile.center` 控制。图标闪动表示电脑有任务在运行，连接中由状态灯提示。`badges` 控制网格角标显示的细节。
 

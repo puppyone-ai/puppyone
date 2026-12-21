@@ -63,8 +63,10 @@ fn the_app_drives_its_host_over_the_control_socket() {
                         "session" => Ok(json!({"user_id": "1e8a6c52-2222-4b3a-9c3f-6b5a4c3d2e1f",
                             "session_generation": "g", "api_base_url": "https://api.puppyone.ai/api/v1"})),
                         "api" => {
+                            let reply = json!({"device_id":params["init"]["body"]["identity"]["device_id"],
+                                "registration_id":"0d9b7f61-1111-4c2a-8b2e-7a6b5c4d3e2f"});
                             seen.lock().unwrap().push(params);
-                            Ok(json!({"device_id": "0d9b7f61-1111-4c2a-8b2e-7a6b5c4d3e2f"}))
+                            Ok(reply)
                         }
                         _ => Err("Unknown method.".into()),
                     }

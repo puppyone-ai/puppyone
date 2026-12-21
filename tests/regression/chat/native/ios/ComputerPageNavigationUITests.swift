@@ -1,9 +1,7 @@
 import XCTest
 
 /// Home, then a computer: its chats, files and screen as icon tabs at the bottom with one box above them that does
-/// what the tab is for (a new chat, search, a word to the Agent on the screen). Back, or a swipe in from the left
-/// edge, goes Home; the other computers show above the page when you pull it down or tap the name in the bar, and
-/// switching keeps the page one step from Home.
+/// what the tab is for. Pull to refresh, tap the title to switch computers. Back goes up a folder before Home.
 @MainActor
 final class ComputerPageNavigationUITests: XCTestCase {
     private var app: XCUIApplication!
@@ -19,6 +17,16 @@ final class ComputerPageNavigationUITests: XCTestCase {
         app.launchArguments = ["-PuppyOneSampleData"]
         app.launchEnvironment["PuppyOneCreateFails"] = reason ?? ""
         app.launchEnvironment["PUPPYONE_HOLD_SAMPLE_WORK"] = "1"
+        if name.contains("testPullRefresh") { app.launchEnvironment["PUPPYONE_SAMPLE_FILE_UPDATES"] = "1" }
+        if name.contains("testCachedFolder") {
+            app.launchEnvironment["PUPPYONE_SAMPLE_SLOW_FOLDER"] = "1"
+            app.launchEnvironment["PUPPYONE_SAMPLE_FILE_UPDATES"] = "1"
+        }
+        if name.contains("testFilesScroll") { app.launchEnvironment["PUPPYONE_SAMPLE_LONG_FOLDER"] = "1" }
+        if name.contains("testReadingPositions") { app.launchEnvironment["PUPPYONE_SAMPLE_LONG_READING"] = "1" }
+        if name.contains("testPersonalHistory") { app.launchEnvironment["PUPPYONE_SAMPLE_HOST_CHATS"] = "1" }
+        if name.contains("testPersonalHistoryProject") { app.launchEnvironment["PUPPYONE_SAMPLE_PROJECTS"] = "1" }
+        if name.contains("testPersonalHistoryRetry") { app.launchEnvironment["PUPPYONE_SAMPLE_HISTORY_RETRY"] = "1" }
         app.launch()
         // iOS sometimes starts the app ahead of time (prewarming), without the launch arguments, so it opens
         // on Sign In instead of the sample computers; launch it again.
@@ -46,6 +54,9 @@ final class ComputerPageNavigationUITests: XCTestCase {
         XCTAssertTrue(app.buttons["chat-c1"].exists, "No chats on the Chats tab")
         XCTAssertTrue(app.buttons["chats-folder"].exists, "No folder picker in the Chats top strip")
         XCTAssertTrue(any["starter-composer"].exists, "The box on Chats does not start a chat")
+        let title = app.staticTexts["page-title-Chats"]
+        XCTAssertEqual(title.label, "Chats")
+        let anchor = title.frame
         attach("chats")
 
         let files = app.buttons["tab-Files"]
@@ -53,6 +64,11 @@ final class ComputerPageNavigationUITests: XCTestCase {
         files.tap()
         XCTAssertTrue(files.wait(for: \.isSelected, toEqual: true, timeout: 5))
         XCTAssertTrue(app.buttons["computer-history"].waitForExistence(timeout: 5), "No History at the top of Files")
+        let filesTitle = app.staticTexts["page-title-Files"]
+        XCTAssertEqual(filesTitle.frame.minX, anchor.minX, accuracy: 1)
+        XCTAssertEqual(filesTitle.frame.midY, anchor.midY, accuracy: 1)
+        XCTAssertTrue(app.buttons["file-README.md"].waitForExistence(timeout: 5))
+        attach("files aligned")
         let search = any["files-search"]
         XCTAssertTrue(search.exists, "The box on Files does not search")
         XCTAssertFalse(any["starter-composer"].exists, "Files still has the new-chat box")
@@ -67,6 +83,9 @@ final class ComputerPageNavigationUITests: XCTestCase {
         app.buttons["tab-Screen"].tap()
         XCTAssertTrue(app.buttons["screen-input"].waitForExistence(timeout: 5), "The Screen tab shows no screen")
         XCTAssertTrue(app.buttons["screen-fullscreen"].exists, "No Full screen action in the Screen top strip")
+        let screenTitle = app.staticTexts["page-title-Screen"]
+        XCTAssertEqual(screenTitle.frame.minX, anchor.minX, accuracy: 1)
+        XCTAssertEqual(screenTitle.frame.midY, anchor.midY, accuracy: 1)
         XCTAssertTrue(any["screen-box"].exists, "The box on Screen does not talk to the Agent")
         XCTAssertFalse(app.buttons["screen-keyboard"].exists)
         app.buttons["screen-input"].tap()
@@ -135,14 +154,293 @@ final class ComputerPageNavigationUITests: XCTestCase {
         XCTAssertTrue(home.waitForExistence(timeout: 5), "Back after switching did not go Home")
     }
 
-    func testPullingThePageDownShowsTheOtherComputers() {
+    func testPullRefreshNeverTogglesTheComputerSwitcher() {
         openComputer("todo", named: "To-Do-List")
-        drag(from: CGVector(dx: 0.5, dy: 0.32), to: CGVector(dx: 0.5, dy: 0.85), slow: true)
-        XCTAssertTrue(app.buttons["switch-bondi"].waitForExistence(timeout: 3), "Pulling down did not show the other computers")
-        XCTAssertFalse(home.exists, "Pulling down left the page")
-        attach("pulled")
-        app.buttons["switch-bondi"].tap()
-        XCTAssertTrue(app.navigationBars["Bondi"].waitForExistence(timeout: 5), "Did not switch to Bondi")
+        let other = app.buttons["switch-bondi"]
+        let incoming = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Incoming-"))
+        for tab in ["Chats", "Files", "Screen"] {
+            let button = app.buttons["tab-\(tab)"]
+            if !button.isSelected { button.tap() }
+            if tab == "Files" { XCTAssertTrue(app.buttons["Archived"].waitForExistence(timeout: 4)) }
+            let before = incoming.count
+            drag(from: CGVector(dx: 0.5, dy: 0.32), to: CGVector(dx: 0.5, dy: 0.8), slow: true)
+            XCTAssertTrue(button.isSelected)
+            XCTAssertFalse(other.exists, "Pulling down on \(tab) opened the switcher")
+            if tab == "Files" {
+                attach("Files after pull")
+                XCTAssertEqual(incoming.count, before + 1, "Did not refresh the current folder exactly once")
+            }
+        }
+        app.buttons["computer-switch"].tap()
+        XCTAssertTrue(other.waitForExistence(timeout: 3))
+        drag(from: CGVector(dx: 0.5, dy: 0.32), to: CGVector(dx: 0.5, dy: 0.8), slow: true)
+        XCTAssertTrue(other.exists, "Pulling down closed the switcher")
+        app.buttons["computer-switch"].tap()
+        XCTAssertTrue(waitGone(other, timeout: 3))
+    }
+
+    func testPersonalHistoryAppearsOnEntryWithoutPickingASendFolder() {
+        openComputer("device:pc", named: "Office PC")
+        let rows = app.descendants(matching: .any)
+        for folder in ["one", "two"] {
+            XCTAssertTrue(rows["chat-device:pc:\(folder):same-id"].waitForExistence(timeout: 5))
+        }
+        // A host may also return chats removed from its sidebar. Keep one list with no mode switch.
+        XCTAssertFalse(rows["personal-chat-list"].exists)
+        XCTAssertFalse(app.segmentedControls["Chat list"].exists)
+        XCTAssertFalse(app.buttons["History"].exists)
+        XCTAssertFalse(rows["chat-device:pc:one:history-only"].exists)
+        XCTAssertFalse(rows["chat-device:pc:read-only:same-id"].exists)
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Load chats")).firstMatch.exists)
+        XCTAssertFalse(rows["history-retry"].exists)
+        XCTAssertEqual(app.buttons["chats-folder"].label, "Choose folder")
+        XCTAssertEqual(rows["chat-folder-one"].label, "One")
+        XCTAssertEqual(rows["chat-folder-two"].label, "Two")
+        attach("groups aligned")
+    }
+
+    func testPersonalHistoryProjectHeadingsUseTheChatsStripOnce() {
+        openComputer("device:pc", named: "Office PC")
+        let rows = app.descendants(matching: .any)
+        let title = app.staticTexts["page-title-Chats"]
+        let ios = app.staticTexts["chat-folder-one:ios"]
+        let web = app.staticTexts["chat-folder-one:web"]
+        XCTAssertTrue(web.waitForExistence(timeout: 5))
+        XCTAssertEqual(title.label, "Chats")
+        XCTAssertEqual(ios.label, "PuppyOne iOS")
+        XCTAssertEqual(web.label, "Website")
+        XCTAssertFalse(rows["chat-folder-one:home"].exists)
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "Chats")).count, 1)
+        for project in [ios, web] {
+            XCTAssertEqual(project.frame.minX, title.frame.minX, accuracy: 1)
+            XCTAssertEqual(project.frame.height, title.frame.height, accuracy: 1)
+        }
+        let steam = rows["chat-device:pc:one:steam"]
+        let running = rows["chat-device:pc:one:running"]
+        XCTAssertLessThan(title.frame.maxY, steam.frame.midY)
+        XCTAssertLessThan(steam.frame.midY, running.frame.midY)
+        XCTAssertLessThan(running.frame.midY, ios.frame.minY)
+        XCTAssertLessThan(ios.frame.midY, web.frame.midY)
+        XCTAssertFalse(rows["personal-chat-list"].exists)
+        attach("Chat project headings")
+    }
+
+    func testPersonalHistoryRetryDisappearsAfterRecoveryWithoutDuplicatingRows() {
+        openComputer("device:pc", named: "Office PC")
+        let rows = app.descendants(matching: .any)
+        let retry = app.buttons["history-retry"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 5))
+        XCTAssertTrue(rows["chat-device:pc:one:same-id"].exists)
+        XCTAssertFalse(rows["chat-device:pc:two:same-id"].exists)
+        retry.tap()
+        XCTAssertTrue(rows["chat-device:pc:two:same-id"].waitForExistence(timeout: 5))
+        XCTAssertTrue(waitGone(retry, timeout: 3))
+        XCTAssertEqual(rows.matching(identifier: "chat-device:pc:one:same-id").count, 1)
+    }
+
+    func testCachedFolderAppearsBeforeASlowRefreshAndPicksUpChanges() {
+        openComputer("todo", named: "To-Do-List")
+        let files = app.buttons["tab-Files"]
+        let row = app.buttons["file-README.md"]
+        let incoming = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Incoming-"))
+        files.tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 9))
+        let before = incoming.count
+        app.buttons["tab-Chats"].tap()
+        // The next listing has a new item and takes five seconds. No global refresh is needed.
+        files.tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 1))
+        XCTAssertEqual(incoming.count, before)
+        attach("Cached folder during delayed refresh")
+        XCTAssertTrue(incoming.element(boundBy: before).waitForExistence(timeout: 8))
+        XCTAssertEqual(incoming.count, before + 1)
+        attach("Refreshed folder")
+    }
+
+    func testReadingPositionsAreIndependentAcrossTabs() {
+        openComputer("todo", named: "To-Do-List")
+        app.buttons["chat-c1"].tap()
+        XCTAssertTrue(app.buttons["chat-title"].waitForExistence(timeout: 5))
+        settle()
+        let bottom = CGVector(dx: 0.45, dy: 0.69)
+        let top = CGVector(dx: 0.45, dy: 0.23)
+        drag(from: top, to: bottom, slow: true)
+        let answer = app.staticTexts["Section 33"]
+        attach("Chat reading position")
+        XCTAssertTrue(answer.isHittable)
+        let chatY = answer.frame.midY
+        app.buttons["tab-Files"].tap()
+        app.buttons["file-README.md"].tap()
+        XCTAssertTrue(app.buttons["file-edit-ai"].waitForExistence(timeout: 5))
+        drag(from: bottom, to: top, slow: true)
+        let paragraph = app.staticTexts["Section 15"]
+        attach("File reading position")
+        XCTAssertTrue(paragraph.isHittable)
+        let fileY = paragraph.frame.midY
+        for visit in 1...3 {
+            app.buttons["tab-Chats"].tap()
+            XCTAssertTrue(app.buttons["chat-title"].waitForExistence(timeout: 5))
+            settle()
+            if visit == 3 { attach("Chat position after switching") }
+            XCTAssertEqual(answer.frame.midY, chatY, accuracy: 3, "Chat visit \(visit)")
+            app.buttons["tab-Files"].tap()
+            XCTAssertTrue(app.buttons["file-edit-ai"].waitForExistence(timeout: 5))
+            settle()
+            if visit == 3 { attach("File position after switching") }
+            XCTAssertEqual(paragraph.frame.midY, fileY, accuracy: 3, "Files visit \(visit)")
+        }
+    }
+
+    func testTabsResumeTheChatAndMarkdownUntilBackClosesEachDetail() {
+        openComputer("todo", named: "To-Do-List")
+        let chats = app.buttons["tab-Chats"]
+        let files = app.buttons["tab-Files"]
+        let chat = app.buttons["chat-c1"]
+        let file = app.buttons["file-README.md"]
+        let preview = app.buttons["file-edit-ai"]
+        let reply = app.descendants(matching: .any)["composer"]
+        chat.tap()
+        XCTAssertTrue(reply.waitForExistence(timeout: 5))
+        reply.tap()
+        reply.typeText("Compare this section")
+        files.tap()
+        XCTAssertTrue(file.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        file.tap()
+        XCTAssertTrue(preview.waitForExistence(timeout: 5))
+        app.buttons["tab-Screen"].tap()
+        XCTAssertTrue(app.buttons["screen-input"].waitForExistence(timeout: 5))
+        for _ in 0..<2 {
+            chats.tap()
+            XCTAssertTrue(reply.waitForExistence(timeout: 5))
+            XCTAssertEqual(reply.value as? String, "Compare this section")
+            XCTAssertTrue(chats.isSelected)
+            files.tap()
+            XCTAssertTrue(preview.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            XCTAssertTrue(app.navigationBars["README.md"].exists)
+            XCTAssertTrue(files.isSelected)
+        }
+        attach("Resumed Markdown")
+        goBack(from: "README.md")
+        XCTAssertTrue(file.waitForExistence(timeout: 5))
+        chats.tap()
+        XCTAssertTrue(reply.waitForExistence(timeout: 5))
+        attach("Resumed chat with draft")
+        goBack(from: nil)
+        XCTAssertTrue(chat.waitForExistence(timeout: 5))
+        files.tap()
+        XCTAssertTrue(file.waitForExistence(timeout: 5))
+        chats.tap()
+        XCTAssertTrue(chat.waitForExistence(timeout: 5))
+    }
+
+    func testFilePreviewKeepsTheDockAndEditsInTheSameComputersDraft() {
+        openComputer("todo", named: "To-Do-List")
+        let input = app.descendants(matching: .any)["starter-composer"]
+        input.tap()
+        input.typeText("Keep this text")
+        let files = app.buttons["tab-Files"]
+        XCTAssertTrue(files.isHittable, "Typing covered the computer dock")
+        XCTAssertLessThan(input.frame.maxY, files.frame.minY, "The dock covered the draft while typing")
+        files.tap()
+        let row = app.buttons["file-README.md"]
+        XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        row.tap()
+        let edit = app.buttons["file-edit-ai"]
+        XCTAssertTrue(edit.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertFalse(app.buttons["Ask About This File"].exists)
+        XCTAssertTrue(files.isSelected)
+        for tab in ["Chats", "Files", "Screen"] { XCTAssertTrue(app.buttons["tab-\(tab)"].isHittable) }
+        XCTAssertGreaterThan(edit.frame.midX, app.frame.midX)
+        XCTAssertLessThan(edit.frame.maxY, files.frame.minY)
+        attach("File with dock")
+        edit.tap()
+        let chip = app.buttons["workspace-file-workspace/README.md"]
+        XCTAssertTrue(chip.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(app.buttons["tab-Chats"].isSelected)
+        XCTAssertTrue(app.buttons["chat-c1"].exists)
+        XCTAssertFalse(app.navigationBars["Where it works"].exists)
+        XCTAssertEqual(input.value as? String, "Keep this text")
+        attach("File in Chats draft")
+        files.tap()
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["README.md"].exists)
+        app.buttons["tab-Screen"].tap()
+        XCTAssertTrue(app.buttons["screen-input"].waitForExistence(timeout: 5))
+        app.buttons["tab-Chats"].tap()
+        XCTAssertTrue(chip.waitForExistence(timeout: 5))
+        chip.tap()
+        XCTAssertTrue(waitGone(chip, timeout: 3))
+        XCTAssertEqual(input.value as? String, "Keep this text")
+    }
+
+    func testFolderActionFloatsAboveSearchAndKeepsTheFolder() {
+        openComputer("todo", named: "To-Do-List")
+        app.buttons["tab-Files"].tap()
+        let edit = app.buttons["folder-edit-ai"]
+        let search = app.descendants(matching: .any)["files-search"]
+        XCTAssertTrue(edit.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertGreaterThan(edit.frame.minX, app.frame.midX)
+        XCTAssertLessThan(edit.frame.maxY, search.frame.minY)
+        attach("Folder with floating action")
+        app.buttons["Archived"].tap()
+        XCTAssertTrue(app.buttons["files-location"].wait(for: \.label, toEqual: "workspace / Archived", timeout: 4))
+        edit.tap()
+        let chip = app.buttons["workspace-file-workspace/Archived"]
+        XCTAssertTrue(chip.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["tab-Chats"].isSelected)
+        app.buttons["tab-Files"].tap()
+        XCTAssertTrue(app.buttons["files-location"].wait(for: \.label, toEqual: "workspace / Archived", timeout: 4))
+        app.buttons["files-location"].tap()
+        app.buttons["workspace"].tap()
+        XCTAssertTrue(app.buttons["files-location"].wait(for: \.label, toEqual: "workspace", timeout: 4))
+        XCTAssertTrue(app.buttons["Archived"].waitForExistence(timeout: 4))
+        search.tap()
+        search.typeText("x")
+        XCTAssertTrue(waitGone(edit, timeout: 3))
+        XCTAssertLessThan(search.frame.maxY, app.buttons["tab-Files"].frame.minY)
+    }
+
+    func testFilesScrollVerticallyInsideAFolderWithoutGoingBack() {
+        openComputer("todo", named: "To-Do-List")
+        app.buttons["tab-Files"].tap()
+        let first = app.buttons["Folder 1"]
+        XCTAssertTrue(first.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        drag(from: CGVector(dx: 0.46, dy: 0.69), to: CGVector(dx: 0.52, dy: 0.23), slow: true)
+        XCTAssertFalse(first.isHittable, "The folder swipe stole vertical scrolling")
+        XCTAssertTrue(app.buttons["Folder 14"].isHittable)
+        app.buttons["tab-Chats"].tap()
+        XCTAssertTrue(app.buttons["chat-c1"].waitForExistence(timeout: 5))
+        app.buttons["tab-Files"].tap()
+        XCTAssertTrue(app.buttons["Folder 14"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertFalse(first.isHittable, "The folder jumped back to the top after a tab switch")
+        XCTAssertTrue(app.buttons["files-up"].exists)
+        drag(from: CGVector(dx: 0.5, dy: 0.22), to: CGVector(dx: 0.49, dy: 0.72), slow: true)
+        XCTAssertTrue(first.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        drag(from: CGVector(dx: 0.48, dy: 0.68), to: CGVector(dx: 0.5, dy: 0.22))
+        XCTAssertFalse(first.isHittable, "A fast vertical flick was swallowed")
+        XCTAssertTrue(app.buttons["files-up"].exists)
+    }
+
+    func testFilesBackFromMiddleAndEdgeVisitsEveryParentBeforeHome() {
+        openComputer("todo", named: "To-Do-List")
+        app.buttons["tab-Files"].tap()
+        let archived = app.buttons["Archived"]
+        let up = app.buttons["files-up"]
+        XCTAssertTrue(archived.waitForExistence(timeout: 4))
+        archived.tap()
+        XCTAssertTrue(app.buttons["files-location"].wait(for: \.label, toEqual: "workspace / Archived", timeout: 3))
+        drag(from: CGVector(dx: 0.42, dy: 0.48), to: CGVector(dx: 0.95, dy: 0.48))
+        XCTAssertTrue(archived.waitForExistence(timeout: 3), "Middle swipe skipped workspace")
+        XCTAssertTrue(up.exists)
+        drag(from: CGVector(dx: 0.015, dy: 0.5), to: CGVector(dx: 0.9, dy: 0.5))
+        XCTAssertTrue(app.buttons["notes"].waitForExistence(timeout: 3), "Edge swipe skipped the computer root")
+        XCTAssertFalse(up.exists)
+        app.buttons["workspace"].tap()
+        XCTAssertTrue(up.waitForExistence(timeout: 3))
+        up.tap()
+        XCTAssertTrue(app.buttons["notes"].waitForExistence(timeout: 3))
+        drag(from: CGVector(dx: 0.015, dy: 0.5), to: CGVector(dx: 0.9, dy: 0.5))
+        XCTAssertTrue(home.waitForExistence(timeout: 4))
     }
 
     func testWhatWaitsElsewhereIsBesideBackAndOnHome() {
@@ -179,6 +477,9 @@ final class ComputerPageNavigationUITests: XCTestCase {
         XCTAssertTrue(history.waitForExistence(timeout: 5))
         history.tap()
         XCTAssertTrue(app.navigationBars["History"].waitForExistence(timeout: 5), "History did not open")
+        XCTAssertTrue(app.buttons["tab-Files"].isSelected)
+        app.buttons["tab-Chats"].tap()
+        XCTAssertTrue(app.buttons["chat-c1"].waitForExistence(timeout: 5))
     }
 
     /// Home's New: one CTA on Home (no second "use your own" tile beside it). It opens the new-computer page,

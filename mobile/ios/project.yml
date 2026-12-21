@@ -38,6 +38,7 @@ targets:
         INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         INFOPLIST_KEY_NSSupportsLiveActivities: YES
         INFOPLIST_KEY_NSPhotoLibraryUsageDescription: "Attach photos to a message for an Agent."
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: "Connect directly to your computer to view its screen when it's on the same network."
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         OTHER_LDFLAGS: "$(inherited) -lc++"
     dependencies:

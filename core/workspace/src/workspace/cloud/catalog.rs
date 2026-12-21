@@ -1,13 +1,43 @@
-//! `homepageCloudProjects.ts` / `homepageCloudActivity.ts`: the one flat
-//! Homepage / Header project list.
-//!
-//! A local folder and its Cloud project are two projects (puppy-issues
-//! ADR-001), so an entry is either a local folder or a Cloud project, never
-//! both. A folder whose freshly hydrated, trusted Project-root locator names
-//! a Project in this account's catalog carries a link to it: a mark and a
-//! way to open that other project, never a merge. Location decides the icon
-//! and actions, never the rank; entries sort by the latest actual
-//! modification (unknown last), then name and identity.
+//! The account's computer directory and local folder shortcuts. A cloud
+//! computer keeps its legacy project ID across changes of runtime or view.
+//! Its organization owns the subscription, never the connection address.
+
+use super::services::segment;
+use serde_json::Value;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ComputerId<'a>(pub &'a str);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OrganizationId<'a>(pub &'a str);
+
+/// Validate the additive identity against the original API fields. Old
+/// authorized listings may have no owner. Never infer it from the UI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CloudComputerRef<'a> {
+    pub id: ComputerId<'a>,
+    pub owner: Option<OrganizationId<'a>>,
+}
+
+impl<'a> CloudComputerRef<'a> {
+    pub fn read(row: &'a Value) -> Option<Self> {
+        let id = segment(row["id"].as_str()?).ok()?;
+        let owner = match row.get("org_id") {
+            Some(value) if !value.is_null() => Some(OrganizationId(segment(value.as_str()?).ok()?)),
+            _ => None,
+        };
+        if let Some(computer) = row.get("computer")
+            && (computer["kind"] != "cloud"
+                || computer["id"].as_str()? != id
+                || computer["organization_id"].as_str()? != owner?.0)
+        {
+            return None;
+        }
+        Some(Self {
+            id: ComputerId(id),
+            owner,
+        })
+    }
+}
 
 /// A local recent project with its hydrated metadata.
 #[derive(Clone, Debug, PartialEq)]
@@ -55,46 +85,50 @@ pub fn parse_time(value: &serde_json::Value) -> Option<i64> {
         .map(|t| t.timestamp_millis())
 }
 
-/// `GET /projects/` envelope `{code, data: [...]}` to catalog entries.
-pub fn parse_projects(value: &serde_json::Value) -> Vec<CloudEntry> {
-    value["data"]
-        .as_array()
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|p| {
-                    // `projectAllows`: a capability the server listed.
-                    let allows = |capability: &str| {
-                        p["capabilities"]
-                            .as_array()
-                            .is_some_and(|c| c.iter().any(|v| v.as_str() == Some(capability)))
-                    };
-                    Some(CloudEntry {
-                        id: p["id"].as_str()?.to_owned(),
-                        name: p["name"].as_str().unwrap_or("Project").to_owned(),
-                        org: p["org_id"].as_str().map(str::to_owned),
-                        updated: parse_time(&p["updated_at"]),
-                        can_rename: allows("project.settings.manage"),
-                        can_delete: allows("project.delete"),
-                        appearance: p
-                            .get("appearance")
-                            .filter(|v| v.is_object())
-                            .and_then(|v| serde_json::from_value(v.clone()).ok()),
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+/// Omit conflicting IDs entirely. A stale second row must never supply
+/// permissions or ownership to a different computer.
+pub fn parse_projects(value: &Value) -> Vec<CloudEntry> {
+    use std::collections::HashMap;
+    let mut entries = Vec::<Option<CloudEntry>>::new();
+    let mut seen = HashMap::new();
+    for p in value["data"].as_array().into_iter().flatten() {
+        let Some(id) = p["id"].as_str() else { continue };
+        let entry = CloudComputerRef::read(p).map(|identity| {
+            let allows = |capability: &str| {
+                p["capabilities"]
+                    .as_array()
+                    .is_some_and(|c| c.iter().any(|v| v.as_str() == Some(capability)))
+            };
+            CloudEntry {
+                id: identity.id.0.to_owned(),
+                name: p["name"].as_str().unwrap_or("Cloud computer").to_owned(),
+                org: identity.owner.map(|o| o.0.to_owned()),
+                updated: parse_time(&p["updated_at"]),
+                can_rename: allows("project.settings.manage"),
+                can_delete: allows("project.delete"),
+                appearance: p
+                    .get("appearance")
+                    .filter(|v| v.is_object())
+                    .and_then(|v| serde_json::from_value(v.clone()).ok()),
+            }
+        });
+        if let Some(&index) = seen.get(id) {
+            if entries[index] != entry {
+                entries[index] = None;
+            }
+        } else {
+            seen.insert(id, entries.len());
+            entries.push(entry);
+        }
+    }
+    entries.into_iter().flatten().collect()
 }
 
 impl CloudEntry {
-    /// Unified top-level Cloud [`MachineId`](crate::workspace::machine::MachineId)
-    /// owning this project (`org_id`), when the catalog provides it.
-    pub fn machine_id(&self) -> Option<crate::workspace::machine::MachineId> {
-        self.org
-            .as_deref()
-            .filter(|id| !id.is_empty())
-            .map(crate::workspace::machine::MachineId::cloud)
+    pub fn connection_target(&self) -> Option<crate::workspace::machine::ConnectionTarget> {
+        segment(&self.id)
+            .ok()
+            .map(crate::workspace::machine::ConnectionTarget::cloud)
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -169,20 +203,20 @@ impl Item {
         }
     }
 
-    /// Unified [`MachineId`](crate::workspace::machine::MachineId) holding this item.
-    pub fn machine_id(&self) -> Option<crate::workspace::machine::MachineId> {
+    /// Unified [`ConnectionTarget`](crate::workspace::machine::ConnectionTarget) holding this item.
+    pub fn connection_target(&self) -> Option<crate::workspace::machine::ConnectionTarget> {
         if let Some(remote) = &self.remote {
-            return Some(crate::workspace::machine::MachineId::remote(
+            return Some(crate::workspace::machine::ConnectionTarget::remote(
                 remote.device.clone(),
             ));
         }
         if self.local_path.is_some() {
-            return Some(crate::workspace::machine::MachineId::Local);
+            return Some(crate::workspace::machine::ConnectionTarget::Local);
         }
         self.cloud_organization
             .as_deref()
             .filter(|id| !id.is_empty())
-            .map(crate::workspace::machine::MachineId::cloud)
+            .map(crate::workspace::machine::ConnectionTarget::cloud)
     }
 }
 

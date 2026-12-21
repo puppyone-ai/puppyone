@@ -11,13 +11,13 @@ use super::ui::elements::{ButtonTone, agent_button};
 use super::ui::theme::AgentTheme;
 use crate::agent::contract::dto::{Capability, Model, RuntimeInspection};
 use crate::agent::contract::session_port::SessionCommand;
-use crate::workspace::model_connections::{
-    ManagedComputeSnapshot, ModelConnectionSnapshot, catalog_revision,
-};
 use crate::localization::t;
 use crate::theme;
 use crate::ui::appearance::ActiveAppearance;
 use crate::ui::components::Icon;
+use crate::workspace::model_connections::{
+    ManagedComputeSnapshot, ModelConnectionSnapshot, catalog_revision,
+};
 use gpui::{prelude::*, *};
 use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::component::Sizable as _;
@@ -108,7 +108,10 @@ impl UnifiedChatConversation {
         }
     }
 
-    pub(in crate::features::chat_session) fn watch_local_model_connections(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::features::chat_session) fn watch_local_model_connections(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) {
         let store = crate::features::model_connections::global_store(cx);
         cx.observe(&store, |s, _, cx| {
             let sign_in_failed = s.setup.wallet.as_ref().is_some_and(|w| w.sign_in_failed);
@@ -129,8 +132,7 @@ impl UnifiedChatConversation {
                         .timer(std::time::Duration::from_secs(30))
                         .await;
                     let alive = this.update(cx, |s, cx| {
-                        if s.setup.payments
-                            && s.setup.wallet.as_ref().is_some_and(|w| w.signed_in)
+                        if s.setup.payments && s.setup.wallet.as_ref().is_some_and(|w| w.signed_in)
                         {
                             crate::features::model_connections::refresh_managed(false, cx);
                         }
@@ -204,6 +206,79 @@ impl UnifiedChatConversation {
             selected,
             setup.compute_access_prompt,
         )
+    }
+
+    pub(in crate::features::chat_session) fn credit_gate(
+        &self,
+        available: String,
+        disabled: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        use crate::features::billing_ui::*;
+        use crate::ui::components::ButtonVariant;
+        use gpui_kit::base::Disableable as _;
+        let palette = cx.palette();
+        let title = t("agent.compute.insufficientCredit");
+        v_flex()
+            .id("ai-credit-gate")
+            .role(Role::Alert)
+            .w_full()
+            .min_w_0()
+            .gap(px(8.))
+            .px(px(14.))
+            .py(px(12.))
+            .rounded(px(10.))
+            .border_1()
+            .border_color(palette.border)
+            .bg(palette.panel_raised)
+            .shadow_sm()
+            .child(
+                h_flex()
+                    .gap(px(8.))
+                    .child(Icon::new("wallet").with_size(px(16.)).color(palette.info))
+                    .child(
+                        text(title, 13., 20., palette.text)
+                            .debug_selector(move || format!("agent-compute-title:{title}"))
+                            .font_weight(FontWeight::SEMIBOLD),
+                    ),
+            )
+            .child(text(
+                crate::localization::tf("native.billing.gate", &[("amount", available.into())]),
+                13.,
+                20.,
+                palette.muted,
+            ))
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .justify_end()
+                    .gap(px(8.))
+                    .child(
+                        action(
+                            "agent-compute-own",
+                            t("agent.compute.customize"),
+                            ButtonVariant::Ghost,
+                        )
+                        .h(px(28.))
+                        .disabled(disabled)
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            cx.emit(UnifiedChatEvent::OpenModelConnections)
+                        })),
+                    )
+                    .child(
+                        action(
+                            "agent-compute-balance",
+                            t("native.billing.topUp"),
+                            ButtonVariant::Solid,
+                        )
+                        .h(px(28.))
+                        .disabled(disabled)
+                        .on_click(
+                            cx.listener(|_, _, _, cx| cx.emit(UnifiedChatEvent::OpenAccount)),
+                        ),
+                    ),
+            )
+            .into_any_element()
     }
 
     pub(in crate::features::chat_session) fn render_compute(
@@ -348,13 +423,26 @@ impl UnifiedChatConversation {
         if compute.paid_prompt {
             let managed = compute.managed.clone();
             let signed_in = managed.as_ref().is_some_and(|m| m.signed_in);
+            if signed_in
+                && !compute.connecting
+                && managed
+                    .as_ref()
+                    .is_some_and(|m| m.reason == "insufficient-credit")
+            {
+                use crate::features::model_connections::{global_compute, money};
+                let wallet = global_compute(cx);
+                let wallet = wallet.read(cx);
+                let available = wallet
+                    .balance
+                    .filter(|_| wallet.matches_account(cx))
+                    .map(|b| money(b.available_micro_usd))
+                    .unwrap_or_else(|| "—".into());
+                return section
+                    .child(self.credit_gate(available, disabled, cx))
+                    .into_any_element();
+            }
             let title = if compute.connecting || !signed_in {
                 t("agent.compute.accessTitle")
-            } else if managed
-                .as_ref()
-                .is_some_and(|m| m.reason == "insufficient-credit")
-            {
-                t("agent.compute.insufficientCredit")
             } else {
                 t("agent.compute.connectionUnavailable")
             };
@@ -393,22 +481,13 @@ impl UnifiedChatConversation {
                 )
                 .debug_selector(|| "agent-compute-sign-in".into())
                 .on_click(cx.listener(|_, _, _, cx| {
-                    crate::features::model_connections::global_compute(cx)
-                        .update(cx, |w, cx| w.sign_in(cx))
+                    if crate::features::flags::account_available(cx) {
+                        cx.emit(UnifiedChatEvent::OpenAccount);
+                    } else {
+                        crate::features::model_connections::global_compute(cx)
+                            .update(cx, |w, cx| w.sign_in(cx));
+                    }
                 }))
-            } else if managed
-                .as_ref()
-                .is_some_and(|m| m.reason == "insufficient-credit")
-            {
-                agent_button(
-                    "agent-compute-balance",
-                    t("agent.compute.manageBalance").into(),
-                    ButtonTone::Primary,
-                    disabled,
-                    &a,
-                )
-                .debug_selector(|| "agent-compute-balance".into())
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(UnifiedChatEvent::OpenAccount)))
             } else {
                 agent_button(
                     "agent-compute-retry",
@@ -434,9 +513,9 @@ impl UnifiedChatConversation {
                         &a,
                     )
                     .debug_selector(|| "agent-compute-own".into())
-                    .on_click(cx.listener(|_, _, _, cx| {
-                        cx.emit(UnifiedChatEvent::OpenModelConnections)
-                    })),
+                    .on_click(
+                        cx.listener(|_, _, _, cx| cx.emit(UnifiedChatEvent::OpenModelConnections)),
+                    ),
                 );
             }
             let alert = (!compute.connecting

@@ -15,6 +15,157 @@ pub fn agent_type() -> &'static [Metrics; 3] {
     defaults::typography::AGENT
 }
 
+/// Reading roles for one text scale, independent of compact controls and tables.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ConversationType {
+    pub content: f32,
+    /// Conversation title and sent messages.
+    pub weight: f32,
+    pub reply_weight: f32,
+    pub unread: f32,
+}
+
+pub fn default_conversation_type() -> &'static [ConversationType; 3] {
+    defaults::typography::CONVERSATION
+}
+
+/// Right-drawer typography and narrow-drawer reading rhythm for one text scale.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DrawerType {
+    /// Header computer name (`13 / 14 / 16`), aligned with Chat Header.
+    pub title: f32,
+    pub title_line_height: f32,
+    pub title_weight: f32,
+    /// Icon grid filename (`12 / 13 / 15`).
+    pub tile_name: f32,
+    pub tile_line_height: f32,
+    /// List, search, and tree filename (`13 / 14 / 16`).
+    pub list_name: f32,
+    pub list_line_height: f32,
+    /// Markdown and plain-text reading body (`13 / 14 / 16`, line height `22 / 24 / 27`).
+    pub body: f32,
+    pub body_line_height: f32,
+    /// Markdown H1–H6 sizes for narrow-drawer reading.
+    pub headings: [f32; 6],
+    /// Narrow-drawer prose insets.
+    pub edge: f32,
+    pub top: f32,
+    pub bottom: f32,
+    /// Markdown block spacing and insets in the narrow drawer.
+    pub heading_gap_before: f32,
+    pub heading_gap_after: f32,
+    pub quote_padding: f32,
+    pub code_padding_y: f32,
+    pub code_padding_x: f32,
+    pub code_gap_before: f32,
+    pub code_gap_after: f32,
+    /// Code, JSON, and source-mode monospace typography (`12 / 13 / 14`).
+    pub code: f32,
+    pub code_line_height: f32,
+    pub code_top: f32,
+    pub code_indent: f32,
+    pub code_num_width: f32,
+    pub code_fold_width: f32,
+    /// Markdown table and CSV grid typography (`12 / 13 / 14`).
+    pub table: f32,
+    pub table_row: f32,
+    pub table_cell_x: f32,
+    pub table_cell_y: f32,
+    pub table_header_weight: f32,
+    pub table_wrap_bottom: f32,
+    pub csv_inset: f32,
+    /// Line numbers, record indices, and viewer readout metadata (`11 / 12 / 13`).
+    pub meta: f32,
+    /// Viewer control labels such as zoom buttons (`12 / 13 / 14`).
+    pub control: f32,
+}
+
+impl DrawerType {
+    pub fn validate(&self) -> Result<(), String> {
+        let size_ok = |v: f32| (8.0..=48.).contains(&v);
+        let weight_ok = |v: f32| (100.0..=900.).contains(&v);
+        let inset_ok = |v: f32| (0.0..=96.).contains(&v);
+        if ![
+            self.title,
+            self.tile_name,
+            self.list_name,
+            self.body,
+            self.code,
+            self.table,
+            self.meta,
+            self.control,
+        ]
+        .into_iter()
+        .all(size_ok)
+            || !self.headings.into_iter().all(|h| (8.0..=64.).contains(&h))
+            || !(self.title..=96.).contains(&self.title_line_height)
+            || !(self.tile_name..=96.).contains(&self.tile_line_height)
+            || !(self.list_name..=96.).contains(&self.list_line_height)
+            || !(self.body..=96.).contains(&self.body_line_height)
+            || !(self.code..=96.).contains(&self.code_line_height)
+            || !(self.table..=96.).contains(&self.table_row)
+            || !weight_ok(self.title_weight)
+            || !weight_ok(self.table_header_weight)
+            || ![
+                self.edge,
+                self.top,
+                self.bottom,
+                self.heading_gap_before,
+                self.heading_gap_after,
+                self.quote_padding,
+                self.code_padding_y,
+                self.code_padding_x,
+                self.code_gap_before,
+                self.code_gap_after,
+                self.code_top,
+                self.code_indent,
+                self.code_num_width,
+                self.code_fold_width,
+                self.table_cell_x,
+                self.table_cell_y,
+                self.table_wrap_bottom,
+                self.csv_inset,
+            ]
+            .into_iter()
+            .all(inset_ok)
+            || self.code_indent < self.code_num_width + self.code_fold_width
+        {
+            return Err("Invalid drawer.reading typography in components.rs".into());
+        }
+        Ok(())
+    }
+}
+
+/// Three-tier right-drawer reading preset (Small / Medium / Large).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DrawerReading {
+    pub small: DrawerType,
+    pub medium: DrawerType,
+    pub large: DrawerType,
+}
+
+impl DrawerReading {
+    /// The Default ADE balanced preset across Small, Medium and Large scales.
+    pub const fn balanced() -> Self {
+        defaults::typography::DRAWER_READING
+    }
+
+    pub const fn at(self, index: usize) -> DrawerType {
+        match index {
+            0 => self.small,
+            2 => self.large,
+            _ => self.medium,
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        self.small.validate()?;
+        self.medium.validate()?;
+        self.large.validate()?;
+        Ok(())
+    }
+}
+
 // Each scalar field has exactly one definition and is checked on both modes.
 macro_rules! measurements {
     ($(#[$attr:meta])* $name:ident, $bounds:expr, $($field:ident),+ $(,)?) => {
@@ -74,6 +225,8 @@ pub struct Metrics {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Visuals {
     pub typography: &'static [Metrics; 3],
+    /// None uses the compact type scale for prose as well as controls.
+    pub conversation: Option<[ConversationType; 3]>,
     pub spacing: Spacing,
     pub corners: Corners,
     pub labels: Labels,
@@ -83,6 +236,7 @@ pub struct Visuals {
     pub attachments: Attachments,
     pub marks: MachineMarks,
     pub sidebar: Sidebar,
+    pub drawer: DrawerVisuals,
     pub bench: Bench,
     pub files: Files,
     pub screen: Screen,
@@ -120,7 +274,13 @@ impl Visuals {
             return Err("Invalid attachment card or remove button geometry in visuals.rs".into());
         }
         self.tints.validate()?;
+        self.drawer.validate()?;
         self.sidebar.validate()?;
+        if self.sidebar.overview_min_width < 1.
+            || self.sidebar.overview_max_width < self.sidebar.overview_min_width
+        {
+            return Err("Expected 1 <= sidebar.overview_min_width <= sidebar.overview_max_width in visuals.rs".into());
+        }
         if !(28.0..=44.).contains(&self.sidebar.tile_size)
             || !(14.0..=32.).contains(&self.sidebar.mark_size)
             || self.sidebar.tile_size > self.sidebar.rail_width
@@ -157,6 +317,17 @@ impl Visuals {
             || self.tools.track_height > self.tools.lane_height
         {
             return Err("Invalid chat, sidebar or grid metrics in visuals.rs".into());
+        }
+        if let Some(tiers) = self.conversation {
+            for tier in tiers {
+                if !(8.0..=48.).contains(&tier.content)
+                    || !(8.0..=48.).contains(&tier.unread)
+                    || !(100.0..=900.).contains(&tier.weight)
+                    || !(100.0..=900.).contains(&tier.reply_weight)
+                {
+                    return Err("Invalid conversation typography in visuals.rs".into());
+                }
+            }
         }
         for m in self.typography {
             m.ui.validate()?;
@@ -235,7 +406,8 @@ measurements! {
     row_inset, trailing_inset, mark_gap, unread_weight, two_line_gap, stride_extra, rail_width, mark_size, tile_size,
     action_stroke, detail_stroke, footer_stroke, disclosure_stroke,
     detail_icon, muted_icon, footer_icon, rail_icon, refresh_icon,
-    led_outer, led_core, attention_outer, attention_dot, account_attention_dot, more_dot, swatch, swatch_fill
+    led_outer, led_core, attention_outer, attention_dot, account_attention_dot, more_dot, swatch, swatch_fill,
+    overview_min_width, overview_max_width, overview_gap, overview_inset, overview_caption, overview_name, overview_flight_ms
 }
 measurements! {
     Bench, 0.0..=1024.,
@@ -274,7 +446,6 @@ pub struct Screen {
     pub led_sleep: u32,
     pub shadow: u32,
     pub pill_shadow: u32,
-    pub veil: u32,
     pub overlay: u32,
     pub hover: u32,
     pub ink: u32,
@@ -310,10 +481,10 @@ pub struct Indicators {
 }
 
 measurements! { Tints, 0.0..=1.,
-    code_header, diff_added, diff_removed, approval_border, approval_backdrop, approval_icon, disabled_text, disabled_surface, hover, placeholder, focus, lane_track, grid, now_line, code_tint, dark_sidebar, sidebar_threshold,
+    code_header, diff_added, diff_removed, approval_border, approval_backdrop, approval_icon, disabled_text, disabled_surface, hover, placeholder, focus, lane_track, grid, overview_stamp, overview_waiting, now_line, code_tint, dark_sidebar, sidebar_threshold,
     location_muted, computer_color, nav_selected, nav_hover, minimap_fallback,
     tree_hover, tree_gradient_start, tree_gradient_end,
-    sidebar_search, filter_active, filter_idle, spinner_track, remote_badge,
+    sidebar_search, spinner_track, remote_badge,
     card_selected, card_selected_hover, card_hover, card_border, drop_pulse,
     led_pulse, led_waiting, mark_preview, mark_preview_surface, mark_hover, neutral_tile,
     frame_border, paper_threshold, paper_dark, paper_light, paper_opacity,
@@ -346,6 +517,9 @@ pub enum Location {
     Pane,
     DrawerButton,
 }
+
+mod drawer;
+pub use drawer::*;
 
 mod components;
 pub use components::*;

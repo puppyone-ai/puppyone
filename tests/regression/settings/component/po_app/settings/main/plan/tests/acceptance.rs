@@ -27,7 +27,7 @@ struct PageHarness {
     content: Content,
 }
 impl Render for PageHarness {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         use crate::ui::appearance::ActiveAppearance;
         let content = self.content.clone();
         div()
@@ -36,6 +36,7 @@ impl Render for PageHarness {
             .child(self.surface.update(cx, |s, cx| {
                 let t = cx.palette();
                 match content {
+                    Content::Page if s.billing_prompt.is_some() => s.billing_dialog(window, cx),
                     Content::Page => s.plan(t, cx),
                     Content::Current(ref holding) | Content::Scheduled(ref holding, _) => {
                         let catalog = pricing::resolve_catalog(None);
@@ -265,7 +266,7 @@ impl Fixture {
     /// The plans listed, by their rows' names.
     fn rows(&mut self) -> Vec<String> {
         self.cx.update(|w, _| {
-            ["plan-row-free", "plan-row-team", "plan-row-enterprise"]
+            ["plan-row-free", "plan-row-pro", "plan-row-team"]
                 .into_iter()
                 .filter(|id| w.try_find(*id).is_some())
                 .map(|id| {
@@ -311,33 +312,36 @@ fn signed_out_plan_renders_comparable_prices_and_routes_every_offer_to_account()
         r"(?i)\bvCPU\b|\bGPU\b|\bRAM\b|\bcores?\b|\bVM\b|virtual machine|\binstance\b|\bunits?\b",
     )
     .unwrap();
-    for plan in ["free", "team", "enterprise"] {
+    for plan in ["free", "pro", "team"] {
         let mut f = Fixture::mount(Content::Page, None, false, false, false);
         // Every plan with one price, saying what it gives; the two paid
-        // plans side by side as tiles, Enterprise only by what it adds to
-        // Team, and Free as a row.
+        // plans side by side as tiles, Team only by what it adds to
+        // Pro, and Free as a row.
         for expected in [
             "All plans",
             "Free",
+            "Pro",
             "Team",
-            "Enterprise",
             "$0",
             "$20",
             "$40",
             "per person / month",
-            "5 h a month, 1 GB, 1 project online",
-            "40 computer hours per person a month",
-            "10 GB of storage per person",
-            "20 projects each",
+            "5 h a month, 1 GB, 1 cloud computer",
+            "40 computer hours a month",
+            "10 GB of storage",
+            "5 cloud computers",
+            "1 GB per file",
+            "20 cloud computers each",
+            "100 computer hours per person a month",
             "Members and roles",
-            "Everything in Team",
+            "Everything in Pro",
             "20 GB of storage per person",
             "1 year of history",
             "Activity log",
         ] {
             f.contains(expected);
         }
-        assert_eq!(f.rows(), ["Free", "Team", "Enterprise"]);
+        assert_eq!(f.rows(), ["Free", "Pro", "Team"]);
         assert_eq!(f.buttons(), ["Sign in to choose"; 3]);
         assert!(f.strings().iter().any(|s| {
             s.contains("Computer hours count the time your cloud computers are on")
@@ -372,7 +376,7 @@ fn failed_signed_in_read_offers_retry_and_prices_without_inventing_current_plan(
     assert!(f.cx.debug_bounds("plan-loading").is_none());
     f.contains("$20");
     f.contains("per person / month");
-    assert_eq!(f.rows(), ["Free", "Team", "Enterprise"]);
+    assert_eq!(f.rows(), ["Free", "Pro", "Team"]);
     f.excludes("Sign in to choose");
     assert_eq!(f.buttons(), ["Retry"]);
     f.excludes("Current plan");
@@ -407,8 +411,7 @@ fn actual_current_plan_meters_hours_and_storage_and_warns_only_when_storage_need
             false,
             false,
         );
-        f.contains("Team");
-        f.contains("1 person");
+        f.contains("Pro");
         f.contains("20/40 h");
         f.contains("50%");
         f.cells("plan-hours-meter", 20, 0);
@@ -488,7 +491,7 @@ fn scheduled_changes_render_the_renewal_and_deliver_one_keep_action() {
     use crate::workspace::cloud::pricing::Scheduled;
     for (current, next, seats, label) in [
         ("team", "team", 2, "2 people from Dec 8"),
-        ("enterprise", "team", 1, "Team from Dec 8"),
+        ("team", "pro", 1, "Pro from Dec 8"),
     ] {
         let mut held = holding();
         held.plan_id = current.into();
@@ -533,7 +536,7 @@ fn computer_time_shows_by_kind_and_warns_when_a_running_computer_is_out_of_hours
         false,
         false,
     );
-    f.contains("Personal computer 1.5 h · Project computers 0.5 h");
+    f.contains("Personal computer 1.5 h · Shared computers 0.5 h");
     f.excludes("Out of computer hours");
 
     reading.computers[0].state = Some("exhausted".into());
@@ -544,9 +547,7 @@ fn computer_time_shows_by_kind_and_warns_when_a_running_computer_is_out_of_hours
         false,
         false,
     );
-    f.contains(
-        "Out of computer hours. Running computers go to sleep in about 10 minutes unless you add hours.",
-    );
+    f.contains("Out of computer hours. Wait for the monthly reset.");
 
     // Servers that bill agents send no computers: no line.
     let f = Fixture::mount(

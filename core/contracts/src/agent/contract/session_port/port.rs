@@ -2,9 +2,9 @@
 //! application and `DurableRun -> AgentProjection` projection helpers.
 use super::capabilities::MachineCapabilities;
 use super::controls::{SessionBindingMode, SessionControlSpec, SlashCommandSpec};
+use super::display_feed::DisplayRead;
 use super::interaction::SessionDiagnostic;
 use super::session_state::AgentControllerState;
-use super::display_feed::DisplayRead;
 use super::types::{
     ArtifactKind, ArtifactSource, DurableRun, DurableRunState, DurableToolCall, RunArtifact,
     RunEvent, RunEventKind, SessionCommand, SessionCommandOutcome, SessionControlAction,
@@ -16,6 +16,15 @@ use crate::agent::contract::dto::{AgentProjection, PromptMention};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+/// Local observation, not a wire event. Only compare `display_revision` with
+/// the revision of the same session feed, never with a run's event sequence.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ObservedRun {
+    pub id: String,
+    pub state: DurableRunState,
+    pub display_revision: u64,
+}
+
 /// The session as its machine reports it, beside its display: which session
 /// and runtime it is, whether a turn is going out, running, stopping or
 /// waiting for the person, the machine's own controls and commands, team
@@ -26,7 +35,8 @@ use std::sync::Arc;
 #[derive(Clone, Debug, Default)]
 pub struct SessionStatus {
     pub session_id: Option<String>,
-    pub title_hint: Option<String>,
+    pub observed_run: Option<ObservedRun>,
+    pub record_title: Option<String>,
     pub runtime_id: Option<String>,
     pub runtime_label: Option<String>,
     pub runtime_icon_key: Option<String>,
@@ -70,8 +80,7 @@ pub struct SessionStatus {
 }
 
 /// Receives a [`SessionCommand`]'s outcome.
-pub type CommandReply =
-    Box<dyn FnOnce(Result<SessionCommandOutcome, SessionPortError>) + Send>;
+pub type CommandReply = Box<dyn FnOnce(Result<SessionCommandOutcome, SessionPortError>) + Send>;
 
 /// A draft written by the machine rather than the person (see
 /// [`SessionStatus::draft_override`]).
@@ -124,7 +133,10 @@ pub trait AgentSessionPort: Send + Sync {
     /// Calls `wake` whenever the session's status or display changes, for a
     /// port that knows when they do; returns the unsubscribe. `None`: the
     /// client follows the display by reading it.
-    fn subscribe_wake(&self, _wake: Arc<dyn Fn() + Send + Sync>) -> Option<Box<dyn FnOnce() + Send>> {
+    fn subscribe_wake(
+        &self,
+        _wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> Option<Box<dyn FnOnce() + Send>> {
         None
     }
 
@@ -189,7 +201,9 @@ pub trait AgentSessionPort: Send + Sync {
 /// (`event.seq <= run.sequence` on incremental events). `Reset` and `Terminal`
 /// always reconcile authoritatively when `event.seq >= run.sequence`.
 pub fn apply_run_event(run: &mut DurableRun, event: &RunEvent) -> bool {
-    if event.run_id != run.id {
+    if event.run_id != run.id
+        || matches!(&event.kind, RunEventKind::Terminal { run } if !run.state.is_terminal())
+    {
         return false;
     }
     match &event.kind {
@@ -213,7 +227,7 @@ pub fn apply_run_event(run: &mut DurableRun, event: &RunEvent) -> bool {
             run.sequence = event.seq;
             match other {
                 RunEventKind::TextDelta { delta } => {
-                    run.assistant_text.push_str(delta);
+                    run.append_reply(delta);
                 }
                 RunEventKind::ToolStarted { tool }
                 | RunEventKind::ToolUpdated { tool }
@@ -258,31 +272,61 @@ struct TextLayout {
     tail: usize,
 }
 
+/// The old Host flattened every activity into a tool, even its own
+/// recoverable display notice. Do this before splitting the reply: a
+/// non-step must not break a paragraph or change its stable message id.
+fn transcript_step(tool: &DurableToolCall) -> bool {
+    if tool.call_id.starts_with("provider-notice:")
+        && tool.is_error
+        && tool.name == "An Agent content item could not be displayed."
+        && tool.input.get("recoverable").and_then(Value::as_bool) == Some(true)
+        && tool.input.get("message").and_then(Value::as_str) == Some(tool.name.as_str())
+    {
+        return false;
+    }
+    // Automatic submission and shutdown hooks are covered by the turn's
+    // progress. Keep actual tool results, blocked hooks and failures.
+    !(tool.call_id.starts_with("hook:")
+        && !tool.is_error
+        && matches!(tool.state.as_str(), "executing" | "completed" | "rejected")
+        && tool.input.get("kind").and_then(Value::as_str) == Some("hook")
+        && matches!(
+            tool.input
+                .pointer("/metadata/hookEvent")
+                .and_then(Value::as_str),
+            Some("userPromptSubmit" | "stop" | "interrupt")
+        ))
+}
+
 /// Cuts a run's text where its steps began ([`DurableToolCall::text_offset`]).
 /// A record without offsets (an older machine, the Cloud) keeps its old
 /// shape: every step, then the whole text. A step without an offset in a
 /// record that has them stands at the end of the text so far.
 fn text_layout(run: &DurableRun) -> TextLayout {
     let text = run.assistant_text.as_str();
-    if !run.tools.iter().any(|tool| tool.text_offset.is_some()) {
+    let visible = run
+        .tools
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| transcript_step(t));
+    if !visible.clone().any(|(_, tool)| tool.text_offset.is_some()) {
         return TextLayout {
-            pieces: (0..run.tools.len()).map(Piece::Tool).collect(),
+            pieces: visible.map(|(index, _)| Piece::Tool(index)).collect(),
             tail: 0,
         };
     }
     let at = |offset: Option<u64>| {
         let mut at = offset.map_or(text.len(), |offset| {
-            usize::try_from(offset).unwrap_or(usize::MAX).min(text.len())
+            usize::try_from(offset)
+                .unwrap_or(usize::MAX)
+                .min(text.len())
         });
         while !text.is_char_boundary(at) {
             at -= 1;
         }
         at
     };
-    let mut steps: Vec<(usize, usize)> = run
-        .tools
-        .iter()
-        .enumerate()
+    let mut steps: Vec<(usize, usize)> = visible
         .map(|(index, tool)| (at(tool.text_offset), index))
         .collect();
     steps.sort_unstable();
@@ -349,8 +393,20 @@ fn terminal_state(state: DurableRunState) -> Option<&'static str> {
 /// revive it), but a newer record of it that is still finished is its own:
 /// a takeover hands it to another sender, for one.
 pub(super) fn takes_record(known: &DurableRun, next: &DurableRun, sequence: u64) -> bool {
+    if known.session_id != next.session_id
+        || known.id != next.id
+        || (!known.request_id.is_empty()
+            && !next.request_id.is_empty()
+            && known.request_id != next.request_id)
+    {
+        return false;
+    }
     if known.state.is_terminal() {
-        return next.state.is_terminal() && sequence > known.sequence;
+        // A later metadata update (such as a handoff) can enrich a result,
+        // but cannot rewrite it. An unknown outcome is not a confirmed result.
+        return sequence > known.sequence
+            && (known.state == next.state
+                || known.state == DurableRunState::OutcomeUnknown && next.state.is_terminal());
     }
     if sequence != known.sequence || next.state.is_terminal() {
         return sequence >= known.sequence;
@@ -390,6 +446,7 @@ fn run_phase(run: Option<&DurableRun>) -> &'static str {
         {
             "waiting"
         }
+        Some(run) if run.state == DurableRunState::Queued => "waiting",
         Some(run) if run.state.is_active() => "running",
         _ => "ready",
     }
@@ -401,6 +458,9 @@ fn presentation_state(run: Option<&DurableRun>) -> &'static str {
     };
     if run.state == DurableRunState::OutcomeUnknown {
         return "outcome-unknown";
+    }
+    if run.state == DurableRunState::Queued {
+        return "idle";
     }
     if run.state.is_active() {
         return "running";
@@ -439,12 +499,10 @@ fn map_tool_status(tool: &DurableToolCall, run: DurableRunState) -> &'static str
 
 /// Projects a slice of unified [`DurableRun`]s into the transcript-ready
 /// [`AgentProjection`] consumed by `TranscriptView` and `ChatSessionShell`.
-pub fn project_durable_runs(
-    runs: &[DurableRun],
-    current_user_id: Option<&str>,
-) -> AgentProjection {
+pub fn project_durable_runs(runs: &[DurableRun], current_user_id: Option<&str>) -> AgentProjection {
     let current = current_run(runs);
-    let active = current.is_some_and(|run| run.state.is_active());
+    let active =
+        current.is_some_and(|run| run.state.is_active() && run.state != DurableRunState::Queued);
     let is_shared_session = runs.iter().any(|r| {
         r.visibility == SessionVisibility::Project
             || r.sender_id
@@ -474,12 +532,13 @@ pub fn project_durable_runs(
             "turnId": run.id,
             "itemId": null,
             "role": "user",
-            // Host history projects the original command as request_id, not
-            // turnId. Keep both identities through the display projection.
-            "submissionId": run.request_id.starts_with("host-run-").then_some(&run.request_id),
+            // A push can arrive before submit returns. Preserve the caller's
+            // opaque request id so the preview and this row have one identity.
+            // Older history can omit the id; never match turns by their text.
+            "submissionId": (!run.request_id.trim().is_empty()).then_some(&run.request_id),
             "text": run.prompt,
             "streaming": false,
-            "deliveryStatus": "accepted",
+            "deliveryStatus": if run.state == DurableRunState::Queued { "queued" } else { "accepted" },
             "sequence": base_seq,
             "updatedSequence": base_seq,
         });
@@ -660,7 +719,14 @@ pub fn project_durable_runs(
             rest if layout.tail > 0 => rest.trim_start_matches('\n'),
             rest => rest,
         };
-        if !reply.is_empty() || run.state.is_active() {
+        // Keep the same status slot when a run is stopped before any
+        // visible output. No empty reply is added after real steps.
+        let stopped_before_output =
+            run.state == DurableRunState::Stopped && text.is_empty() && layout.pieces.is_empty();
+        if !reply.is_empty()
+            || stopped_before_output
+            || (run.state.is_active() && run.state != DurableRunState::Queued)
+        {
             let asst_id = assistant_part_id(&run.id, layout.tail);
             part_ids.push(asst_id.clone());
             messages.push(json!({
@@ -669,14 +735,16 @@ pub fn project_durable_runs(
                 "itemId": null,
                 "role": "assistant",
                 "text": reply,
-                "streaming": run.state.is_active(),
+                "streaming": run.reply_streaming(),
                 "terminalState": terminal_state(run.state),
                 "sequence": base_seq + 999,
                 "updatedSequence": updated_seq,
             }));
         }
 
-        let turn_status = if run.state == DurableRunState::OutcomeUnknown {
+        let turn_status = if run.state == DurableRunState::Queued {
+            "queued"
+        } else if run.state == DurableRunState::OutcomeUnknown {
             "outcome-unknown"
         } else if run.state.is_active() {
             "running"

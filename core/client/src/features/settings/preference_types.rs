@@ -186,6 +186,8 @@ pub enum LeftSidebarLayout {
     #[default]
     #[serde(alias = "default")]
     ComputerGrid,
+    /// The default machine and chat list with a swipeable computer dock at the bottom.
+    Arc,
     /// The computer tree with vertical indent guides and Spaces.
     Tree,
     /// Scheme H: vertical computer rail on the left + flat chat list on the right.
@@ -466,6 +468,8 @@ pub struct Preferences {
     pub explorer_width: Option<f32>,
     pub sidebar_collapsed: bool,
     pub right_sidebar_width: f32,
+    /// Independent of the IDE agent column. Null means the style's ADE default.
+    pub ade_drawer_width: Option<f32>,
     /// `puppyone.desktop.rightSidebarSurface`.
     pub right_sidebar_surface: RightSidebarSurface,
     pub create_new: MenuSettings,
@@ -593,6 +597,7 @@ impl Default for Preferences {
             explorer_width: None,
             sidebar_collapsed: false,
             right_sidebar_width: crate::ui_preferences::pane::DEFAULT_RIGHT_SIDEBAR_WIDTH,
+            ade_drawer_width: None,
             right_sidebar_surface: RightSidebarSurface::Chat,
             create_new: MenuSettings::default(),
             files: FilesVisibility::default(),
@@ -620,6 +625,7 @@ impl Preferences {
         // when the user had never touched the edge. Preserve that behaviour
         // only when importing an old document, never after a v3 save.
         let legacy_width = value.get("version").and_then(|v| v.as_u64()).unwrap_or(0) < 3;
+        let shared_drawer = value.get("ade_drawer_width").is_none();
         let legacy = value.get("theme_mode").is_none();
         let legacy_dark = value.get("dark").and_then(|v| v.as_bool());
         let legacy_locale = value.get("version").and_then(|v| v.as_u64()) == Some(1);
@@ -676,6 +682,17 @@ impl Preferences {
             crate::ui_preferences::pane::MIN_RIGHT_SIDEBAR_WIDTH,
             crate::ui_preferences::pane::DEFAULT_RIGHT_SIDEBAR_WIDTH,
         );
+        // Older files always saved the IDE default even if the drawer had
+        // never been resized. Carry over other widths only on first import.
+        if shared_drawer
+            && p.right_sidebar_width != crate::ui_preferences::pane::DEFAULT_RIGHT_SIDEBAR_WIDTH
+        {
+            p.ade_drawer_width = Some(p.right_sidebar_width);
+        }
+        p.ade_drawer_width = p.ade_drawer_width.filter(|w| w.is_finite()).map(|w| {
+            w.round()
+                .max(crate::ui_preferences::pane::MIN_RIGHT_SIDEBAR_WIDTH)
+        });
         // Strip legacy Windows verbatim (`\\?\`) prefixes and deduplicate
         // `recent_projects` using canonical path identity.
         let mut seen_keys = std::collections::HashSet::new();

@@ -10,7 +10,7 @@ pub fn view() -> Sidebar {
             machine_header()
                 .group_by_path()
                 .h(px(32.))
-                .title_size(px(12.5))
+                .title_size(px(14.))
                 .count_size(px(11.5))
                 .after_title([More])
                 .trailing([NewChat]),

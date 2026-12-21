@@ -3,7 +3,7 @@
 //! Talks strictly to `/hosts/devices/{device}/sessions/{status,snapshot}`,
 //! `/hosts/statuses`, and `/hosts/statuses/stream` (SSE) through `cloud::auth::Broker`.
 //! Never sends titles, filesystem paths, prompts, or conversation content.
-use super::identity::{DeviceIdentity, Keychain, Owner};
+use super::identity::{CLIENT_PREFIX, DeviceIdentity, Keychain};
 use super::process::state_dir;
 use crate::cloud::auth::{
     Broker, Cancellation, Error as AuthError, StreamEvent,
@@ -91,7 +91,6 @@ pub struct RemoteDeviceStatuses {
     pub window_online: bool,
     #[serde(default)]
     pub last_seen_at: Option<String>,
-    #[serde(default)]
     pub sessions: Vec<RemoteSessionStatus>,
 }
 
@@ -120,9 +119,19 @@ fn identity_for_binding(binding: &Binding) -> DeviceIdentity {
     DeviceIdentity::personal(&dir, Box::new(Keychain), binding.environment.api())
 }
 
-/// Sign caller headers for this account and deployment. Presence is
-/// registered by the Host. Only an explicit outgoing connection can also
-/// request a caller credential on an access-only installation.
+pub(super) fn client_identity(binding: &Binding) -> DeviceIdentity {
+    DeviceIdentity::new(
+        crate::platform::paths::data_dir().join("client-access").join("identity.json"),
+        Box::new(Keychain),
+        binding.environment.api(),
+    )
+}
+
+fn client_scope(scope: &str) -> bool {
+    matches!(scope, "ssh-certificate" | "tunnel" | "screen" | "statuses" | "statuses-stream" | "revoke-client")
+}
+
+/// A caller never registers a Host. Only Host operations use its existing credential.
 ///
 /// Once the Cloud has said this computer was removed from the account
 /// (`device_revoked`) or its sign-in was retired with it (`session_revoked`),
@@ -139,8 +148,8 @@ pub fn caller_headers_for_account(
     if is_removed(binding) {
         return Err(removed_error("session_revoked"));
     }
-    let identity = identity_for_binding(binding);
-    if !matches!(scope, "ssh-certificate" | "tunnel" | "screen") {
+    if !client_scope(scope) {
+        let identity = identity_for_binding(binding);
         let owner = identity
             .existing_for(&binding.user)
             .ok_or(AuthError::Unavailable)?;
@@ -148,47 +157,44 @@ pub fn caller_headers_for_account(
             .caller_proof_headers(&owner, scope, target)
             .map_err(|_| AuthError::Unavailable);
     }
-    let refused: std::cell::RefCell<Option<AuthError>> = std::cell::RefCell::new(None);
-    let owner = identity.register_for(&binding.user, false, |public_key| {
-        let name = crate::platform::environment::hostname();
+    let identity = client_identity(binding);
+    if identity.retired(&binding.user) {
+        return Err(removed_error("device_revoked"));
+    }
+    let platform = match std::env::consts::OS {
+        "macos" => "darwin",
+        "windows" => "win32",
+        os @ ("ios" | "android" | "linux") => os,
+        _ => return Err(AuthError::Unsupported),
+    };
+    let name = crate::platform::environment::hostname();
+    let name = if name.trim().is_empty() { "PuppyOne" } else { &name };
+    let mut refused = None;
+    let owner = identity.register_client(&binding.user, name, platform, |body| {
         let request = ApiRequest {
             idempotency_key: None,
             method: reqwest::Method::POST,
-            path: "/hosts/devices".into(),
+            path: "/hosts/clients".into(),
             query: vec![],
-            body: Some(json!({
-                "public_key": public_key,
-                "name": if name.trim().is_empty() { "PuppyOne".to_owned() } else { name },
-                "platform": super::service::platform(),
-            })),
+            body: Some(body),
         };
-        let body = broker
-            .request_scoped(binding, &request, cancel)
-            .map_err(|e| {
-                let text = format!("{e:?}");
-                *refused.borrow_mut() = Some(e);
-                text
-            })?;
-        body["device_id"]
-            .as_str()
-            .map(str::to_owned)
-            .ok_or_else(|| "missing device_id".to_owned())
-    });
-    let owner: Owner = match owner {
-        Ok(owner) => owner,
-        Err(_) => {
-            let error = refused.into_inner().unwrap_or(AuthError::Unavailable);
-            note_caller_refusal(binding, &error);
-            return Err(if removal_code(&error).is_some() {
-                error
-            } else {
-                AuthError::Unavailable
-            });
-        }
-    };
+        let result = broker.request_scoped(binding, &request, cancel).and_then(|reply| {
+            reply["client_id"].as_str().filter(|id| {
+                uuid::Uuid::parse_str(id).is_ok_and(|id| !id.is_nil())
+            }).map(str::to_owned).ok_or(AuthError::InvalidResponse)
+        });
+        result.map_err(|error| {
+            refused = Some(error);
+            "Client registration failed.".to_owned()
+        })
+    }).map_err(|_| {
+        let error = refused.unwrap_or(AuthError::SecureStorage);
+        note_caller_refusal(binding, &error);
+        error
+    })?;
     identity
-        .caller_proof_headers(&owner, scope, target)
-        .map_err(|_| AuthError::Unavailable)
+        .client_proof_headers(&owner, scope, target)
+        .map_err(|_| AuthError::SecureStorage)
 }
 
 /// `device_revoked` / `session_revoked`, when the Cloud refused for one of them.
@@ -221,7 +227,7 @@ fn removal_key(binding: &Binding) -> RefusedLogin {
     )
 }
 
-fn is_removed(binding: &Binding) -> bool {
+pub fn is_removed(binding: &Binding) -> bool {
     let key = removal_key(binding);
     REMOVED
         .lock()
@@ -229,18 +235,35 @@ fn is_removed(binding: &Binding) -> bool {
         .unwrap_or(false)
 }
 
-/// Records a Cloud refusal of this computer. `device_revoked` also drops the
-/// local key (it can never sign again); either way this sign-in sends nothing
-/// more until the person signs in again.
-pub fn note_caller_refusal(binding: &Binding, error: &AuthError) {
-    let Some(code) = removal_code(error) else {
-        return;
-    };
-    if code == "device_revoked" {
-        let identity = identity_for_binding(binding);
+/// A late response for an old key must never forget a newer registration.
+pub(super) fn note_signed_refusal(
+    binding: &Binding,
+    headers: &[(String, String)],
+    error: &AuthError,
+) {
+    if removal_code(error) == Some("device_revoked")
+        && let Some((_, device)) = headers
+            .iter()
+            .find(|(key, _)| key == super::identity::CALLER_DEVICE_HEADER)
+    {
+        let (identity, id) = match device.strip_prefix(CLIENT_PREFIX) {
+            Some(id) => (client_identity(binding), id),
+            None => (identity_for_binding(binding), device.as_str()),
+        };
         if let Some(owner) = identity.existing_for(&binding.user) {
+            if owner.device_id != id {
+                return;
+            }
             identity.forget(&owner);
         }
+    }
+    note_caller_refusal(binding, error);
+}
+
+/// Refusals retire only this exact broker login. Network errors remain retryable.
+pub fn note_caller_refusal(binding: &Binding, error: &AuthError) {
+    if removal_code(error).is_none() {
+        return;
     }
     if let Ok(mut removed) = REMOVED.lock() {
         let key = removal_key(binding);
@@ -288,7 +311,7 @@ pub fn report_session_status(
     };
     let result = broker.request_scoped_with_headers(binding, &request, &headers, cancel);
     if let Err(ref err) = result {
-        note_caller_refusal(binding, err);
+        note_signed_refusal(binding, &headers, err);
     }
     result
 }
@@ -316,7 +339,7 @@ pub fn report_session_snapshot(
     };
     let result = broker.request_scoped_with_headers(binding, &request, &headers, cancel);
     if let Err(ref err) = result {
-        note_caller_refusal(binding, err);
+        note_signed_refusal(binding, &headers, err);
     }
     result
 }
@@ -340,7 +363,7 @@ pub fn renew_window_heartbeat(
     };
     let result = broker.request_scoped_with_headers(binding, &request, &headers, cancel);
     if let Err(ref err) = result {
-        note_caller_refusal(binding, err);
+        note_signed_refusal(binding, &headers, err);
     }
     result
 }
@@ -379,7 +402,7 @@ pub fn fetch_statuses(
     };
     let result = broker.request_scoped_with_headers(binding, &request, &headers, cancel);
     if let Err(ref err) = result {
-        note_caller_refusal(binding, err);
+        note_signed_refusal(binding, &headers, err);
     }
     let value = result?;
     parse_statuses_response(&value).ok_or(AuthError::InvalidResponse)
@@ -389,13 +412,16 @@ pub fn parse_statuses_response(value: &Value) -> Option<Vec<RemoteDeviceStatuses
     let devices = value.get("devices")?.as_array()?;
     let mut out = Vec::with_capacity(devices.len());
     for item in devices {
-        if let Ok(mut dev) = serde_json::from_value::<RemoteDeviceStatuses>(item.clone()) {
-            dev.id = dev.id.to_lowercase();
-            for session in &mut dev.sessions {
-                session.folder_id = session.folder_id.to_lowercase();
-            }
-            out.push(dev);
+        if item["id"].as_str().is_none_or(str::is_empty) {
+            continue;
         }
+        // Never replace an identified device's inventory with a malformed one.
+        let mut dev = serde_json::from_value::<RemoteDeviceStatuses>(item.clone()).ok()?;
+        dev.id = dev.id.to_lowercase();
+        for session in &mut dev.sessions {
+            session.folder_id = session.folder_id.to_lowercase();
+        }
+        out.push(dev);
     }
     Some(out)
 }
@@ -517,7 +543,7 @@ pub fn stream_status_events(
     let mut sink = status_stream_sink(on_connected, on_event);
     let result = broker.stream_with_headers(binding, &request, &headers, cancel, &mut sink);
     if let Err(ref err) = result {
-        note_caller_refusal(binding, err);
+        note_signed_refusal(binding, &headers, err);
     }
     result
 }
@@ -577,7 +603,7 @@ pub trait StatusTransport: Send + Sync {
 }
 
 /// Pure, testable P4 + P6 status reporting engine for Machine A's Window:
-/// - Filters strictly to active shared-with-agent folders (never `$HOME` or unshared);
+/// - Filters strictly to active shared-with-agent folders (including verified personal Home);
 /// - Deduplicates repeated streaming commits while coarse state is unchanged;
 /// - Keeps reported revisions strictly monotonic;
 /// - Tracks reconnect/failure recovery so a full `complete: true` snapshot reconciles state.
@@ -657,7 +683,7 @@ impl StatusReporterCore {
         }
 
         let Some((device_id, folder_id)) = resolve_folder(&obs.workspace_root) else {
-            // Session is outside shared-with-agent folders (or in `$HOME`).
+            // Session is outside shared-with-agent folders.
             // If it was previously reported before the folder was unshared, clear it.
             if let Some((prev_device, prev_folder, _, prev_rev)) =
                 self.last_sent.remove(&obs.session_id)
@@ -710,7 +736,7 @@ impl StatusReporterCore {
     }
 
     /// Sends a full `complete: true` snapshot for `device_id` containing ONLY
-    /// live sessions located inside shared-with-agent folders (never `$HOME`).
+    /// live sessions located inside shared-with-agent folders.
     pub fn send_full_snapshot<F>(
         &mut self,
         device_id: &str,
@@ -795,6 +821,8 @@ pub struct RemoteDeviceEntry {
     pub online: bool,
     pub window_online: bool,
     pub last_seen_at: Option<String>,
+    /// Presence and individual SSE events can arrive before the first inventory.
+    pub inventory_loaded: bool,
     pub sessions: std::collections::HashMap<String, RemoteSessionEntry>,
 }
 
@@ -881,6 +909,42 @@ impl RemoteStatusStore {
     pub fn mark_seen(&mut self, device_id: &str, session_id: &str) {
         self.unread
             .remove(&(device_id.to_lowercase(), session_id.to_owned()));
+    }
+
+    /// The first status snapshot may precede discovery. Transfer only the
+    /// current registration, never merge inventories from two grants.
+    pub fn bind_registration(&mut self, registration: &str, device: &str) -> bool {
+        if registration == device {
+            return false;
+        }
+        let Some(mut entry) = self.devices.remove(registration) else {
+            return false;
+        };
+        entry.device_id = device.to_owned();
+        self.devices.entry(device.to_owned()).or_insert(entry);
+        if self.muted_devices.remove(registration) {
+            self.muted_devices.insert(device.to_owned());
+        }
+        if let Some((id, _)) = &mut self.active_session
+            && id == registration
+        {
+            *id = device.to_owned();
+        }
+        self.unread = self
+            .unread
+            .drain()
+            .map(|(id, session)| {
+                (
+                    if id == registration {
+                        device.to_owned()
+                    } else {
+                        id
+                    },
+                    session,
+                )
+            })
+            .collect();
+        true
     }
 
     /// Late local identity discovery must also remove any early snapshot.
@@ -1032,6 +1096,7 @@ impl RemoteStatusStore {
                     online: dev.online,
                     window_online: dev.window_online,
                     last_seen_at: dev.last_seen_at,
+                    inventory_loaded: true,
                     sessions: next_sessions,
                 },
             );
@@ -1072,6 +1137,7 @@ impl RemoteStatusStore {
                             online,
                             window_online: window_online.unwrap_or(online),
                             last_seen_at: None,
+                            inventory_loaded: false,
                             sessions: std::collections::HashMap::new(),
                         });
                 entry.online = online;
@@ -1123,6 +1189,7 @@ impl RemoteStatusStore {
                             online: true,
                             window_online: true,
                             last_seen_at: None,
+                            inventory_loaded: false,
                             sessions: std::collections::HashMap::new(),
                         });
 

@@ -13,10 +13,10 @@ fn medium_literals_follow_the_product_role_table() {
 /// surface; Medium and Large keep the product's role tables, the Header
 /// and the Right Sidebar stay aligned, meta stays below body, and every
 /// size is a whole pixel.
-/// The ADE View sets the left role (sidebar and conversation) a step
-/// under each preset's and keeps every other role.
+/// ADE keeps the shared left role one step smaller for controls and tables.
+/// Default's conversation type is applied separately at style selection.
 #[test]
-fn the_ade_view_sets_its_sidebar_and_chat_a_step_smaller() {
+fn ade_keeps_its_compact_base_a_step_smaller() {
     for scale in [Scale::Small, Scale::Medium, Scale::Large] {
         let (base, ade) = (scale.metrics(), scale.agent_metrics());
         assert_eq!(ade.left.content, base.left.content - 1.);

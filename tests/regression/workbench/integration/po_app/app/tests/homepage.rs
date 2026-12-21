@@ -37,9 +37,9 @@ fn the_homepage_lists_a_linked_folder_and_its_cloud_project_as_two_entries(
     let responder: crate::cloud::auth::Responder = std::sync::Arc::new(move |request| {
         if request.path.ends_with("/projects/") {
             return Ok(serde_json::json!({"code": 0, "data": [
-                {"id": "project-a", "name": "Fixture Cloud", "updated_at": "2026-01-01T00:00:00Z",
+                {"id": "project-a", "name": "Fixture Cloud", "org_id": "org-personal", "updated_at": "2026-01-01T00:00:00Z",
                  "capabilities": ["project.settings.manage"]},
-                {"id": "project-b", "name": "Hosted only"}
+                {"id": "project-b", "name": "Hosted only", "org_id": "org-personal"}
             ]}));
         }
         if request.path.ends_with("/commits") {
@@ -208,6 +208,9 @@ fn a_cloud_entry_renames_and_deletes_its_project(cx: &mut TestAppContext) {
             .push(format!("{} {}", request.method, request.path));
         let mut project = server.lock().unwrap();
         Ok(match (request.method.as_str(), request.path.as_str()) {
+            ("GET", "/organizations/") => serde_json::json!([{
+                "id": "org-personal", "name": "Personal", "is_default": true, "can_create_projects": true
+            }]),
             ("PUT", "/projects/project-a") => {
                 assert_eq!(request.body, Some(serde_json::json!({"name": "Renamed"})));
                 *project = Some("Renamed".into());
@@ -221,7 +224,7 @@ fn a_cloud_entry_renames_and_deletes_its_project(cx: &mut TestAppContext) {
                 let data: Vec<_> = project
                     .iter()
                     .map(|name| {
-                        serde_json::json!({"id": "project-a", "name": name,
+                        serde_json::json!({"id": "project-a", "name": name, "org_id": "org-personal",
                             "capabilities": ["project.settings.manage", "project.delete"]})
                     })
                     .collect();
@@ -426,6 +429,7 @@ fn first_run_waits_on_the_browser_and_continues_locally_after_an_error(cx: &mut 
     use crate::features::cloud::account;
     let (view, cx) = setup(cx);
     let (broker, browser, control) = crate::cloud::auth::sign_in_fixture();
+    let login = broker.subscribe();
     cx.update(|_, cx| account::install_fixture(broker, browser, cx));
     settle_cloud(&view, cx, "the signed-out account", &|_, cx| {
         account::status(cx) == Some(crate::cloud::auth::Status::SignedOut)
@@ -446,18 +450,15 @@ fn first_run_waits_on_the_browser_and_continues_locally_after_an_error(cx: &mut 
         account::status(cx) == Some(crate::cloud::auth::Status::SigningIn)
     });
     assert!(cx.debug_bounds("first-run-waiting").is_some());
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while control.starts() < 1 {
-        assert!(std::time::Instant::now() < deadline);
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
-    // Asked again while waiting: it starts again.
+    settle_cloud(&view, cx, "initial provider lookup", &|_, _| control.starts() == 1);
+    // The fixture holds provider discovery. A second click must not replace the
+    // pending browser handoff, even before it has a URL to reopen.
+    let epoch = login.borrow().epoch;
+    assert!(!login.borrow().can_reopen);
     let sign_in = cx.debug_bounds("first-run-sign-in").unwrap();
     cx.simulate_click(sign_in.center(), Modifiers::none());
-    while control.starts() < 2 {
-        assert!(std::time::Instant::now() < deadline);
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    assert_eq!(login.borrow().epoch, epoch);
+    assert_eq!(control.starts(), 1);
     control.fail(crate::cloud::auth::Error::Unavailable);
     settle_cloud(&view, cx, "the error", &|_, cx| {
         account::snapshot(cx)
@@ -466,6 +467,19 @@ fn first_run_waits_on_the_browser_and_continues_locally_after_an_error(cx: &mut 
     assert!(cx.debug_bounds("first-run-error").is_some());
     assert!(cx.debug_bounds("first-run-waiting").is_none());
     assert!(first_run(&view, cx));
+    // A retry after a terminal error does start a new flow.
+    control.hold();
+    let sign_in = cx.debug_bounds("first-run-sign-in").unwrap();
+    cx.simulate_click(sign_in.center(), Modifiers::none());
+    settle_cloud(&view, cx, "retry after failure", &|_, cx| {
+        control.starts() == 2 && account::status(cx) == Some(crate::cloud::auth::Status::SigningIn)
+    });
+    assert_ne!(login.borrow().epoch, epoch);
+    control.fail(crate::cloud::auth::Error::Unavailable);
+    settle_cloud(&view, cx, "retry failure", &|_, cx| {
+        account::snapshot(cx)
+            .is_some_and(|s| s.status == crate::cloud::auth::Status::SignedOut && s.error.is_some())
+    });
     let local = cx.debug_bounds("first-run-continue").unwrap();
     cx.simulate_click(local.center(), Modifiers::none());
     draw(cx);

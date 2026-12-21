@@ -1,26 +1,32 @@
-//! Top-level **Machine** navigation shared across IDE View (`FileBench`)
-//! and ADE View (`Machine → Space → Card → Session`).
-//!
-//! Every workspace location and every ADE session library entry belongs to one
-//! [`MachineId`]:
-//! - [`MachineId::Local`]: the current physical computer (`This Mac` / `This computer`).
-//! - [`MachineId::Cloud`]: an independent hosted PuppyOne Cloud Machine, keyed
-//!   by its Cloud project ID (each Cloud Project is its own isolated Cloud
-//!   computer with its own sandbox, files, and Chat Sessions; `Personal` / `Team`
-//!   organizations sit above Machines as ownership, billing, and Livery metadata).
-//! - [`MachineId::Remote`]: another physical computer signed into the same
-//!   account (`Other Computers`, backed by a host ID).
-//!
-//! Serialization uses compact string keys (`"local"`, `"cloud:<id>"`,
-//! `"remote:<id>"`) so existing v1/v2 ADE session libraries storing `"local"`
-//! deserialize losslessly without migration loss.
+//! DeviceId identifies one Host profile or managed VM across clients.
+//! ConnectionTarget is a client-relative navigation address. Keep its legacy
+//! local / remote:<id> / cloud:<project> serialization for saved workspaces.
+//! Only MachineRegistry resolves an address to an admitted connection.
 mod registry;
-pub use registry::{LocalMachine, MachineRegistry, MachineRoute};
+pub use registry::{LocalMachine, MachineRegistry, MachineRoute, PeerPresence, PeerView};
 
-use crate::workspace::cloud::{catalog::CloudEntry, machines::CloudMachine};
+use crate::workspace::cloud::{catalog::CloudEntry, machines::OrganizationMembership};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt;
 use std::path::{Path, PathBuf};
+
+/// Account and transport independent. Never a credential or an access grant.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct DeviceId(String);
+
+impl DeviceId {
+    pub fn personal(profile: uuid::Uuid) -> Self {
+        Self(profile.to_string())
+    }
+
+    pub fn cloud(project: &str) -> Self {
+        Self(format!("vm:{project}"))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
 
 /// Synthetic workbench tab-root prefix identifying a hosted Cloud Machine tab
 /// inside ADE View's unified global `AgentBench` container.
@@ -34,7 +40,7 @@ pub const REMOTE_TAB_ROOT_PREFIX: &str = "puppyone-remote-machine://";
 /// offline without registration. The same personal Host's stable device ID
 /// is reported by DeviceIdentity and is Remote only on another computer.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum MachineId {
+pub enum ConnectionTarget {
     /// Current local computer (`This Mac` on macOS, `This computer` elsewhere).
     #[default]
     Local,
@@ -42,7 +48,7 @@ pub enum MachineId {
     /// its Cloud project ID.
     Cloud(String),
     /// Another physical computer owned by the same account (`Other Computers`),
-    /// keyed by its host ID.
+    /// keyed by its DeviceId.
     Remote(String),
 }
 
@@ -92,27 +98,26 @@ impl WorkspaceTarget {
             })
     }
 
-    pub fn machine(&self) -> MachineId {
+    pub fn machine(&self) -> ConnectionTarget {
         match self {
-            Self::Local(_) => MachineId::Local,
-            Self::Cloud(id) => MachineId::cloud(id.clone()),
-            Self::Remote { device_id, .. } => MachineId::remote(device_id.clone()),
+            Self::Local(_) => ConnectionTarget::Local,
+            Self::Cloud(id) => ConnectionTarget::cloud(id.clone()),
+            Self::Remote { device_id, .. } => ConnectionTarget::remote(device_id.clone()),
         }
     }
 }
 
-/// Product-level category of a [`MachineId`].
+/// Product-level category of a [`ConnectionTarget`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MachineKind {
     ThisComputer,
-    PersonalCloud,
-    TeamCloud,
+    Cloud,
     OtherComputer,
 }
 
-impl MachineId {
-    pub fn cloud(org_id: impl Into<String>) -> Self {
-        Self::Cloud(org_id.into())
+impl ConnectionTarget {
+    pub fn cloud(computer_id: impl Into<String>) -> Self {
+        Self::Cloud(computer_id.into())
     }
 
     pub fn remote(host_id: impl Into<String>) -> Self {
@@ -159,7 +164,11 @@ impl MachineId {
             Some(Self::Local)
         } else if let Some(id) = raw.strip_prefix("cloud:").filter(|id| !id.is_empty()) {
             Some(Self::Cloud(id.to_owned()))
-        } else { raw.strip_prefix("remote:").filter(|id| !id.is_empty()).map(|id| Self::Remote(id.to_owned())) }
+        } else {
+            raw.strip_prefix("remote:")
+                .filter(|id| !id.is_empty())
+                .map(|id| Self::Remote(id.to_owned()))
+        }
     }
 
     /// Canonical synthetic tab root identifying a Cloud Machine (`project_id`)
@@ -193,7 +202,7 @@ impl MachineId {
         Some((device_id, folder_id))
     }
 
-    /// Resolves the [`MachineId`] owning an `AgentBench` global tab root.
+    /// Resolves the [`ConnectionTarget`] owning an `AgentBench` global tab root.
     pub fn from_tab_root(root: &Path) -> Self {
         if let Some(project_id) = Self::cloud_project_from_tab_root(root) {
             return Self::cloud(project_id);
@@ -204,12 +213,9 @@ impl MachineId {
         Self::Local
     }
 
-    /// Resolves the [`MachineId`] owning a session from its target identifiers
+    /// Resolves the [`ConnectionTarget`] owning a session from its target identifiers
     /// (Cloud project ID, remote host device ID, or local fallback).
-    pub fn from_session_target(
-        cloud_project: Option<&str>,
-        remote_device: Option<&str>,
-    ) -> Self {
+    pub fn from_session_target(cloud_project: Option<&str>, remote_device: Option<&str>) -> Self {
         if let Some(project_id) = cloud_project.filter(|id| !id.is_empty()) {
             Self::cloud(project_id)
         } else if let Some(device_id) = remote_device.filter(|id| !id.is_empty()) {
@@ -219,26 +225,18 @@ impl MachineId {
         }
     }
 
-    /// Classifies this [`MachineId`] into one of the four product machine
-    /// ownership categories (`ThisComputer`, `PersonalCloud`, `TeamCloud`,
-    /// `OtherComputer`) when the owning Cloud Machine is known.
-    ///
-    /// A [`MachineId::Cloud`] key may name either a Cloud Machine (`org_id`)
-    /// directly or a Cloud Project (`project_id`) resolved via `cloud_entries`.
-    /// Returns `None` only when a Cloud ID cannot yet be matched to any entry
-    /// in `cloud_machines`.
+    /// Resolve a computer category using current membership.
+    /// Only an authorized computer can link a saved cloud address to its
+    /// owning organization. IDs can collide across the two namespaces.
     pub fn classify_known(
         &self,
         cloud_entries: &[CloudEntry],
-        cloud_machines: &[CloudMachine],
+        cloud_machines: &[OrganizationMembership],
     ) -> Option<MachineKind> {
         match self {
             Self::Local => Some(MachineKind::ThisComputer),
             Self::Remote(_) => Some(MachineKind::OtherComputer),
             Self::Cloud(id) => {
-                if let Some(machine) = cloud_machines.iter().find(|m| m.id == *id) {
-                    return Some(machine.kind());
-                }
                 let org_id = cloud_entries
                     .iter()
                     .find(|entry| entry.id == *id)
@@ -246,24 +244,20 @@ impl MachineId {
                 cloud_machines
                     .iter()
                     .find(|m| m.id == org_id)
-                    .map(CloudMachine::kind)
+                    .map(|_| MachineKind::Cloud)
             }
         }
     }
 
-    /// Classifies this [`MachineId`] into its product-level [`MachineKind`]
-    /// (`ThisComputer`, `PersonalCloud`, `TeamCloud`, or `OtherComputer`).
-    ///
-    /// Unmatched Cloud IDs fall back to [`MachineKind::TeamCloud`] so only an
-    /// explicitly default personal space is classified as
-    /// [`MachineKind::PersonalCloud`].
+    /// This display category conveys no permissions. Use `classify_known`
+    /// to distinguish resolved records from legacy addresses.
     pub fn classify(
         &self,
         cloud_entries: &[CloudEntry],
-        cloud_machines: &[CloudMachine],
+        cloud_machines: &[OrganizationMembership],
     ) -> MachineKind {
         self.classify_known(cloud_entries, cloud_machines)
-            .unwrap_or(MachineKind::TeamCloud)
+            .unwrap_or(MachineKind::Cloud)
     }
 
     /// Classifies a session directly from its target identifiers into
@@ -272,30 +266,30 @@ impl MachineId {
         cloud_project: Option<&str>,
         remote_device: Option<&str>,
         cloud_entries: &[CloudEntry],
-        cloud_machines: &[CloudMachine],
+        cloud_machines: &[OrganizationMembership],
     ) -> MachineKind {
         Self::from_session_target(cloud_project, remote_device)
             .classify(cloud_entries, cloud_machines)
     }
 }
 
-impl fmt::Display for MachineId {
+impl fmt::Display for ConnectionTarget {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.storage_key())
     }
 }
 
-impl Serialize for MachineId {
+impl Serialize for ConnectionTarget {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(&self.storage_key())
     }
 }
 
-impl<'de> Deserialize<'de> for MachineId {
+impl<'de> Deserialize<'de> for ConnectionTarget {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let raw = String::deserialize(deserializer)?;
         Self::parse_storage_key(&raw)
-            .ok_or_else(|| serde::de::Error::custom(format!("unknown machine id: {raw}")))
+            .ok_or_else(|| serde::de::Error::custom(format!("unknown connection target: {raw}")))
     }
 }
 

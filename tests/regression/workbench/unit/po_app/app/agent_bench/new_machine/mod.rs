@@ -83,3 +83,20 @@ fn server_boot_stages_map_truthfully_across_three_steps() {
         (BootStep::Connecting, BootDetail::VerifyingConnection)
     );
 }
+
+#[test]
+fn a_revoked_creation_cannot_move_to_another_organization() {
+    let org = |id: &str, can_create_projects| super::OrganizationMembership {
+        id: id.into(),
+        name: "Same name".into(),
+        can_create_projects,
+        ..Default::default()
+    };
+    let orgs = [org("a", true), org("b", true)];
+    assert!(super::destination(&orgs, None).is_none());
+    assert!(super::destination(&orgs[1..], Some("a")).is_none());
+    assert_eq!(super::destination(&orgs, Some("b")).unwrap().id, "b");
+    assert!(super::destination(&orgs[..1], Some("b")).is_none());
+    assert!(super::destination(&[org("b", false)], Some("b")).is_none());
+    assert!(super::destination(&[org("b", true), org("b", false)], Some("b")).is_none());
+}

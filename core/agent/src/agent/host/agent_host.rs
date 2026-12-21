@@ -62,6 +62,7 @@ enum Command {
     },
     OpenWindow {
         window: u64,
+        owner_peer: Option<u64>,
         sink: EventSink,
     },
     RequestTransport {
@@ -157,14 +158,15 @@ impl AgentHostHandle {
                                     let _ = reply.send(response);
                                 });
                             }
-                            Command::OpenWindow { window, sink } => {
+                            Command::OpenWindow { window, owner_peer, sink } => {
                                 // Frames arrive pre-validated and strongly typed
                                 // straight from AgentSessionFeed off the window thread.
-                                let sender = Sender::new_typed(
+                                let sender = Sender::channel(
                                     window,
                                     Rc::new(move |frame: SessionFrame| {
                                         sink(AgentEvent::SessionFrame(frame))
                                     }),
+                                    owner_peer,
                                 );
                                 if let Some(previous) = windows.borrow_mut().insert(window, sender) {
                                     previous.destroy();
@@ -279,7 +281,17 @@ impl AgentHostHandle {
 
     /// The window's event channel opens (`webContents` creation).
     pub fn open_window(&self, window: u64, sink: EventSink) {
-        let _ = self.commands.send(Command::OpenWindow { window, sink });
+        self.open_channel_window(window, None, sink);
+    }
+
+    /// The Host may pair its own local and authenticated owner endpoints.
+    /// This is process-local setup, never a field on a client request.
+    pub fn open_channel_window(&self, window: u64, owner_peer: Option<u64>, sink: EventSink) {
+        let _ = self.commands.send(Command::OpenWindow {
+            window,
+            owner_peer,
+            sink,
+        });
     }
 
     /// A Host protocol connection opens: its session frames arrive in
@@ -358,16 +370,15 @@ impl AgentHostHandle {
     /// Snapshots all non-draft live sessions across all windows in this process.
     pub fn snapshot_session_statuses(
         &self,
-    ) -> impl std::future::Future<Output = Vec<SessionStatusObservation>> + Send + 'static {
+    ) -> impl std::future::Future<Output = Option<Vec<SessionStatusObservation>>> + Send + 'static
+    {
         let (reply, done) = oneshot::channel();
         let sent = self
             .commands
             .send(Command::SnapshotSessionStatuses { reply });
         async move {
-            if sent.is_err() {
-                return Vec::new();
-            }
-            done.await.unwrap_or_default()
+            sent.ok()?;
+            done.await.ok()
         }
     }
 
@@ -473,6 +484,8 @@ pub enum RecordsLocation {
     /// This computer's `agent-runtime/chats.sqlite`.
     #[default]
     Local,
+    /// A personal Host shares its local writer with its authorized directory reader.
+    SharedLocal(ChatRecordStore),
     /// The Cloud's records, for a cloud computer.
     Cloud(crate::agent::storage::remote_chat_records::RemoteRecordsEndpoint),
 }
@@ -504,6 +517,7 @@ pub fn engine_services(
     })?;
     let chat_records: Rc<dyn crate::agent::application::ports::ChatRecords> = match options.records {
         RecordsLocation::Local => Rc::new(ChatRecordStore::open(runtime_data.join("chats.sqlite"))),
+        RecordsLocation::SharedLocal(store) => Rc::new(store),
         RecordsLocation::Cloud(endpoint) => Rc::new(
             crate::agent::storage::remote_chat_records::RemoteChatRecords::new(endpoint),
         ),

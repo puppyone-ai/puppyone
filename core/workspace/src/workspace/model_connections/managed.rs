@@ -133,6 +133,12 @@ pub struct RefreshOutcome {
 /// user, binding and wait.
 pub type ReceiptRead = (u64, String, Option<Binding>, Duration);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PendingRequest {
+    Refresh,
+    Checkout,
+}
+
 /// Pure-Rust managed wallet state machine (held under a Mutex inside
 /// [`super::service::ModelConnectionService`]).
 pub struct ManagedCore {
@@ -141,7 +147,7 @@ pub struct ManagedCore {
     pub catalog_at: Option<Instant>,
     pub balance: Option<Balance>,
     pub error: Option<ErrorCode>,
-    pub pending: bool,
+    pub pending: Option<PendingRequest>,
     pub trial_claimed_for: Option<String>,
     pub last_refresh: Option<Instant>,
     pub generation: u64,
@@ -150,6 +156,8 @@ pub struct ManagedCore {
     pub receipt_pending: bool,
     pub checkout_failed: bool,
     pub top_up: TopUp,
+    /// Validated handoff, kept only in memory for this account. Never in snapshots.
+    pub open_checkout: Option<Checkout>,
     /// Bumped by every checkout and session change: a watch whose number is
     /// no longer current stops.
     pub top_up_seq: u64,
@@ -166,7 +174,7 @@ impl Default for ManagedCore {
             catalog_at: None,
             balance: None,
             error: None,
-            pending: false,
+            pending: None,
             trial_claimed_for: None,
             last_refresh: None,
             generation: 0,
@@ -175,6 +183,7 @@ impl Default for ManagedCore {
             receipt_pending: false,
             checkout_failed: false,
             top_up: TopUp::Idle,
+            open_checkout: None,
             top_up_seq: 0,
             top_up_poll: TOP_UP_POLL,
             top_up_wait: TOP_UP_WAIT,
@@ -196,13 +205,13 @@ impl ManagedCore {
                     Reason::InsufficientCredit
                 }
             }
-            _ if self.pending || self.error.is_none() => Reason::Loading,
+            _ if self.pending.is_some() || self.error.is_none() => Reason::Loading,
             _ => Reason::GatewayUnavailable,
         }
     }
 
     pub fn error_code(&self) -> Option<ErrorCode> {
-        self.error.filter(|_| !self.pending)
+        self.error.filter(|_| self.pending.is_none())
     }
 
     pub fn snapshot(&self) -> ManagedComputeSnapshot {
@@ -215,7 +224,7 @@ impl ManagedCore {
             catalog: self.catalog.clone(),
             balance: self.balance,
             last_usage: self.last_usage.clone(),
-            pending: self.pending,
+            pending: self.pending.is_some(),
             trial_credit_micro_usd: self
                 .catalog
                 .as_ref()
@@ -252,6 +261,11 @@ impl ManagedCore {
         }
         self.session = session;
         self.generation += 1;
+        // A refresh restarts itself on generation mismatch. A checkout is
+        // scoped to its buyer and its stale completion is discarded instead.
+        if self.pending == Some(PendingRequest::Checkout) {
+            self.pending = None;
+        }
         self.balance = None;
         self.error = None;
         self.trial_claimed_for = None;
@@ -261,6 +275,7 @@ impl ManagedCore {
         self.receipt_pending = false;
         self.checkout_failed = false;
         self.top_up = TopUp::Idle;
+        self.open_checkout = None;
         self.top_up_seq += 1;
         true
     }
@@ -288,7 +303,7 @@ impl ManagedCore {
 
     /// Prepares an async refresh if allowed by `force` / throttle / pending.
     pub fn begin_refresh(&mut self, force: bool) -> Option<RefreshPlan> {
-        if self.pending
+        if self.pending.is_some()
             || (!force
                 && self
                     .last_refresh
@@ -303,7 +318,7 @@ impl ManagedCore {
             self.last_usage = Some(Usage::pending(&id, &model));
             self.last_reservation = Some(id);
         }
-        self.pending = true;
+        self.pending = Some(PendingRequest::Refresh);
         let user = self.session.as_ref().map(|s| s.user.clone());
         let claim = user
             .clone()
@@ -329,7 +344,7 @@ impl ManagedCore {
         user: Option<String>,
         ended: Result<RefreshOutcome, ErrorCode>,
     ) -> (bool, Option<ReceiptRead>) {
-        self.pending = false;
+        self.pending = None;
         if generation != self.generation {
             return (true, None);
         }
@@ -396,9 +411,10 @@ impl ManagedCore {
     /// Starts a checkout: the previous top-up's watch stops. Returns the
     /// new watch number.
     pub fn begin_top_up(&mut self) -> u64 {
-        self.pending = true;
+        self.pending = Some(PendingRequest::Checkout);
         self.checkout_failed = false;
         self.top_up = TopUp::Idle;
+        self.open_checkout = None;
         self.top_up_seq += 1;
         self.top_up_seq
     }
@@ -409,6 +425,9 @@ impl ManagedCore {
             return false;
         }
         self.top_up = top_up;
+        if !matches!(top_up, TopUp::Waiting | TopUp::NotYet) {
+            self.open_checkout = None;
+        }
         true
     }
 }
@@ -570,10 +589,14 @@ pub async fn run_purchase(
     .await
     .ok()?
     .ok()?;
+    if value["purchase_id"].as_str() != Some(purchase_id) {
+        return None;
+    }
     match value["status"].as_str()? {
-        "paid" => Some(Purchase::Paid(
-            value["credited_micro_usd"].as_i64().unwrap_or(0),
-        )),
+        "paid" => value["credited_micro_usd"]
+            .as_i64()
+            .filter(|amount| *amount > 0)
+            .map(Purchase::Paid),
         "refunded" => Some(Purchase::Refunded),
         "pending" => Some(Purchase::Pending),
         _ => None,

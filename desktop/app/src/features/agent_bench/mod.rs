@@ -219,6 +219,8 @@ pub enum AgentBenchEvent {
     },
     /// Pane `tab` closes.
     Close(Id),
+    /// The source pane submitted a user message, possibly before focus moved.
+    ChatSubmitted(Id),
     /// Tab `tab` of the global container is gone.
     GlobalTabClosed(Id),
     /// The global container's panes were resized (a divider let go).
@@ -462,7 +464,15 @@ impl AgentBench {
         {
             return title;
         }
-        content.title(cx)
+        self.chat_title(tab, content, cx)
+            .unwrap_or_else(|| content.title(cx))
+    }
+
+    fn chat_title(&self, tab: Id, content: &Content, cx: &App) -> Option<String> {
+        if content.kind() != Some(ItemKind::Chat) {
+            return None;
+        }
+        self.host.as_ref()?.chat_title(tab, cx)
     }
     /// After every change: the saved state, then which items are shown.
     fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -204,9 +204,9 @@ pub(in crate::app) fn edges(
     if editor.x > rail + 0.5 {
         edges.push(sash(Side::Start));
     }
-    if editor.right() < w - 0.5 {
+    if !frames.end_hidden && editor.right() < w - 0.5 {
         edges.push(sash(Side::End));
-    } else if !state.right().open {
+    } else if !frames.end_hidden && !state.right().open {
         // `.po-collapsed-pane-edge-handle--inline-end`: a 12px lane at the
         // window edge to pull the closed sidebar back out, marked by a
         // faint line that firms up on hover or focus. It is the right

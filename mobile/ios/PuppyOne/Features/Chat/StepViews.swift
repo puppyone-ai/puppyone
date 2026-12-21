@@ -31,7 +31,7 @@ struct WorkLine: View {
                 }
                 Spacer(minLength: 0)
             }
-            .font(PO.text).foregroundStyle(PO.muted)
+            .font(live ? PO.text : PO.note).foregroundStyle(PO.muted)
             .frame(minHeight: 32)
             .contentShape(Rectangle())
         }

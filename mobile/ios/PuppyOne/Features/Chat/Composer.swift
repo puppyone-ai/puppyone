@@ -11,13 +11,14 @@ struct Composer: View {
     @Binding var attachments: [String]
     var typing: FocusState<Bool>.Binding
     var attach: () -> Void
+    var pickModel: () -> Void
 
     var body: some View {
         let working = chat.st == .working
         ComposerBar(text: $draft, placeholder: placeholder(working), typing: typing, identifier: "composer",
-                    leading: store.capabilities.attachments ? attachmentButton : nil,
+                    leading: computer.isPersonalHost || store.capabilities.attachments ? leadingControls : nil,
                     canSend: !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, send: send,
-                    stop: working && draft.isEmpty ? { store.stop(chat.id) } : nil) {
+                    stop: working && draft.isEmpty ? { store.chats(for: chat.id)?.stop(chat.id) } : nil) {
             if !attachments.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack {
@@ -41,6 +42,18 @@ struct Composer: View {
         }
     }
 
+    private var leadingControls: some View {
+        HStack(spacing: 0) {
+            if computer.isPersonalHost {
+                Button(action: pickModel) { ChatAgentMark(kind: chat.agent) }
+                    .accessibilityLabel("Switch model")
+                    .accessibilityValue(chat.replyModelLabel ?? chat.model ?? chat.agent.name)
+                    .accessibilityIdentifier("chat-model")
+            }
+            if store.capabilities.attachments { attachmentButton }
+        }
+    }
+
     private var attachmentButton: some View {
         Button(action: attach) {
             Image(systemName: "plus").font(.system(size: 20, weight: .regular)).foregroundStyle(PO.ink)
@@ -51,6 +64,9 @@ struct Composer: View {
     private func placeholder(_ working: Bool) -> String {
         if working { return String(localized: "Queue a reply…") }
         if computer.status == .asleep { return String(localized: "Sending wakes \(computer.name)") }
+        if computer.isPersonalHost, let model = chat.replyModelLabel ?? chat.model {
+            return String(localized: "Reply with \(chatModelHint(model))…")
+        }
         if chat.turns.isEmpty { return String(localized: "Ask \(chat.agent.name)…") }
         return String(localized: "Reply…")
     }

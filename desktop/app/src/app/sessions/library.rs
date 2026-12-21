@@ -1,14 +1,14 @@
 //! How the user arranged their sessions, as the session store saves it:
-//! each machine's Spaces and loose cards, in the order the user left them.
+//! each computer's session groups and loose cards, in the order the user left them.
 //! A card is a workspace: the sessions (Agent
 //! conversations and terminals) it shows side by side, left to right. A session's folder is one of its own
 //! facts; it never decides where the session sits.
 //!
 //! Boundary note (desktop-only): machine ownership classification
-//! (`MachineId::{from_session_target, classify, classify_session}`) and
+//! (`ConnectionTarget::{from_session_target, classify, classify_session}`) and
 //! computer-identity / appearance resolution (`workspace::computer_identity`)
 //! live in `po-workspace`. The remainder of this file stays in `desktop/app`
-//! because `Card`, `Space`, `Place`, `CardPlacement`, multi-pane `Arrangement`
+//! because `Card`, `SessionGroup`, `Place`, `CardPlacement`, multi-pane `Arrangement`
 //! splits (`Edge`), `RetainedItem`, and sidebar drag/drop reconciliation are
 //! desktop ADE workbench layout persistence concepts not used by mobile.
 use super::arrangement::Arrangement;
@@ -24,18 +24,21 @@ use std::{
 /// The saved state's key in the UI state store.
 pub(super) const STORE_KEY: &str = "__puppytwo_sidebar_library__";
 pub(super) const VERSION: u8 = 3;
-/// Removed cloud session identifiers remembered so server polling never resurrects them.
-const DISMISSED_CLOUD_LIMIT: usize = 500;
+/// Bound removed conversation IDs per source so refreshes respect sidebar removals.
+const DISMISSED_LIMIT: usize = 500;
+/// Existing persisted marker for a row discovered only through the status feed.
+/// Opening and saving a real conversation replaces it with its provider.
+const STATUS_ONLY_RUNTIME: &str = "remote-host";
 /// Sessions one card shows side by side: as many as its panes.
 pub const CARD_SESSIONS: usize = MAX_PANES;
 
 /// The computer a session runs on (`This Mac`, `Personal Machine`,
 /// `<Team> Machine`, or `Other Machine`), shared directly with IDE View.
-pub type Machine = crate::workspace::machine::MachineId;
+pub type Machine = crate::workspace::machine::ConnectionTarget;
 
-/// A group of cards the user made and named inside a [`Machine`].
+/// A group of cards on one computer. Keep the saved `spaces` and `space` keys.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Space {
+pub struct SessionGroup {
     pub id: String,
     pub name: String,
     #[serde(default)]
@@ -62,9 +65,6 @@ pub struct Session {
     /// Shared folder ID on `remote_device` for this remote session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_folder: Option<String>,
-    /// Whether this local session on `This Mac` was initiated by another computer over Channel 1.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub remote_initiated: bool,
     /// Whether this hosted Cloud task is visible to the team (`visibility == "project"`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub shared: bool,
@@ -76,10 +76,16 @@ pub struct Session {
     pub owner_name: Option<String>,
     #[serde(default)]
     pub title: String,
+    /// A legacy sidebar rename waiting for its first successful Host write.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) import_name: bool,
     /// Last activity timestamp (Unix epoch milliseconds), populated from Cloud
     /// session metadata, imported history, and live local turns.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_at_ms: Option<i64>,
+    /// Explicit user sends on this client only. Status, restore and title updates never advance it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent_order: Option<u64>,
     /// What it reopens as, once it has run. A new conversation has none and is
     /// never saved.
     #[serde(default)]
@@ -90,14 +96,15 @@ impl Session {
         Self {
             id: new_id(),
             folder,
+            sent_order: None,
             cloud_project: None,
             remote_device: None,
             remote_folder: None,
-            remote_initiated: false,
             shared: false,
             owner_user_id: None,
             owner_name: None,
             title: String::new(),
+            import_name: false,
             updated_at_ms: None,
             saved: None,
         }
@@ -106,14 +113,15 @@ impl Session {
         Self {
             id: new_id(),
             folder: None,
+            sent_order: None,
             cloud_project: Some(project_id.into()),
             remote_device: None,
             remote_folder: None,
-            remote_initiated: false,
             shared: false,
             owner_user_id: None,
             owner_name: None,
             title: String::new(),
+            import_name: false,
             updated_at_ms: None,
             saved: None,
         }
@@ -123,13 +131,14 @@ impl Session {
             id: new_id(),
             folder: None,
             cloud_project: None,
+            sent_order: None,
             remote_device: Some(device_id.into()),
             remote_folder: Some(folder_id.into()),
-            remote_initiated: false,
             shared: false,
             owner_user_id: None,
             owner_name: None,
             title: String::new(),
+            import_name: false,
             updated_at_ms: None,
             saved: None,
         }
@@ -142,6 +151,36 @@ impl Session {
             Some(RetainedItem::Chat { thread, .. }) => thread.as_deref(),
             _ => None,
         }
+    }
+    pub(super) fn chat_title(&self) -> Option<&str> {
+        if !matches!(self.saved, Some(RetainedItem::Chat { .. })) {
+            return None;
+        }
+        crate::agent::contract::display_state::sanitize_session_title(&self.title)
+    }
+
+    /// Layout cache of the Host record. Never save a second copy on the tab.
+    pub(super) fn set_record_title(&mut self, title: &str) -> bool {
+        if self.title == title || self.import_name {
+            return false;
+        }
+        title.clone_into(&mut self.title);
+        true
+    }
+
+    fn status_only(&self) -> bool {
+        matches!(
+            &self.saved,
+            Some(RetainedItem::Chat { runtime_id: Some(id), .. }) if id == STATUS_ONLY_RUNTIME
+        )
+    }
+    /// A restoring tab can already report a thread ID but no provider.
+    /// Preserve both a known provider and the status-only marker that lets
+    /// the directory fill this same row when its reply arrives first.
+    pub(super) fn awaiting_remote_identity(&self, item: &RetainedItem) -> bool {
+        self.remote_device.is_some()
+            && matches!(item, RetainedItem::Chat { thread: Some(id), runtime, runtime_id, .. }
+                if self.thread_id() == Some(id.as_str()) && runtime.is_empty() && runtime_id.is_none())
     }
     pub fn is_draft(&self) -> bool {
         self.saved.is_none()
@@ -160,8 +199,8 @@ pub struct Card {
     pub machine: Machine,
     #[serde(default)]
     pub space: Option<String>,
-    /// The name the user gave it; otherwise it goes by its first session's.
-    #[serde(default)]
+    /// Only split workspaces and non-chat cards have layout names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// In reading order (left to right, top to bottom) as `layout` places
     /// them. Changed only through the card, which keeps both in step. Saved
@@ -253,6 +292,9 @@ impl Card {
     pub fn take(&mut self, id: &str) -> Option<Session> {
         let at = self.sessions.iter().position(|c| c.id == id)?;
         let session = self.sessions.remove(at);
+        if self.single_chat().is_some() {
+            self.name = None;
+        }
         self.layout = self.layout.take().and_then(|l| l.without(id));
         self.mend();
         Some(session)
@@ -269,14 +311,34 @@ impl Card {
             self.take(&id);
         }
     }
+    pub(super) fn single_chat(&self) -> Option<&Session> {
+        match self.sessions.as_slice() {
+            [s] if matches!(s.saved, Some(RetainedItem::Chat { .. })) => Some(s),
+            _ => None,
+        }
+    }
+
     /// Its name, or its first named session's; `None` for new conversations only.
     pub fn title(&self) -> Option<&str> {
+        if let Some(chat) = self.single_chat() {
+            return chat.chat_title();
+        }
         self.name.as_deref().or_else(|| {
             self.sessions
                 .iter()
                 .map(|c| c.title.trim())
                 .find(|t| !t.is_empty())
         })
+    }
+    /// Only a bare status row is a placeholder. Never mask a named card,
+    /// a split workspace, or a Host-confirmed chat with no display metadata.
+    pub(super) fn is_remote_placeholder(&self) -> bool {
+        self.machine.is_remote()
+            && matches!(self.sessions.as_slice(), [session] if session.status_only())
+            && self
+                .title()
+                .and_then(crate::agent::contract::display_state::sanitize_session_title)
+                .is_none()
     }
     pub fn is_draft(&self) -> bool {
         self.sessions.iter().all(Session::is_draft)
@@ -337,13 +399,16 @@ pub struct Library {
     #[serde(default)]
     pub(super) version: u8,
     #[serde(default)]
-    pub spaces: Vec<Space>,
+    pub spaces: Vec<SessionGroup>,
     /// Every place's cards, each place in its own order.
     #[serde(default)]
     pub cards: Vec<Card>,
     /// Removed cloud conversations suppressed from future server reconciliation.
     #[serde(default)]
     pub dismissed_cloud: Vec<DismissedCloudSession>,
+    /// Explicit removals only, keyed by (device, thread) like the status feed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) dismissed_remote: Vec<(String, String)>,
     /// Custom computer names, shapes, and colors keyed by `"local"` or Cloud project id.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub computer_identities: HashMap<String, ComputerIdentity>,
@@ -372,6 +437,68 @@ impl PartialEq for DefaultIdentities {
 /// `preferred` when no one uses it yet, else the next unused entry of
 /// `palette` after it; once every entry is used a new round starts.
 impl Library {
+    /// Sections use a local ordinal rather than the computer clock or imported
+    /// activity timestamps. Rows keep the library's one real order: sending
+    /// promotes within the same Place, and an explicit drag still works afterwards.
+    pub(super) fn record_send(&mut self, id: &str) -> bool {
+        let Some(index) = self.cards.iter().position(|card| {
+            card.machine.is_local() && card.sessions.iter().any(|session| session.id == id)
+        }) else {
+            return false;
+        };
+        let last = self
+            .cards
+            .iter()
+            .flat_map(|card| &card.sessions)
+            .filter_map(|s| s.sent_order)
+            .max()
+            .unwrap_or(0);
+        let mut card = self.cards.remove(index);
+        if let Some(session) = card.sessions.iter_mut().find(|s| s.id == id) {
+            session.sent_order = Some(last.saturating_add(1));
+        }
+        if let Some(space) = &card.space {
+            self.fold_session_group(space, false);
+        }
+        self.insert_first(card);
+        true
+    }
+
+    /// Upgrade legacy addresses only from the signed-in catalog. Keep the
+    /// original folder, thread, card, order and draft, including offline ones.
+    /// An absent or revoked registration has no mapping.
+    pub(super) fn upgrade_remote_address(&mut self, registration: &str, device: &str) -> bool {
+        if registration.eq_ignore_ascii_case(device) {
+            return false;
+        }
+        let mut changed = false;
+        let mut upgrade = |id: &mut String| {
+            if id.eq_ignore_ascii_case(registration) {
+                *id = device.to_owned();
+                changed = true;
+            }
+        };
+        for space in &mut self.spaces {
+            if let Machine::Remote(id) = &mut space.machine {
+                upgrade(id);
+            }
+        }
+        for card in &mut self.cards {
+            if let Machine::Remote(id) = &mut card.machine {
+                upgrade(id);
+            }
+            for session in &mut card.sessions {
+                if let Some(id) = &mut session.remote_device {
+                    upgrade(id);
+                }
+            }
+        }
+        for (id, _) in &mut self.dismissed_remote {
+            upgrade(id);
+        }
+        changed
+    }
+
     pub fn set_computer_identity(&mut self, key: String, identity: ComputerIdentity) {
         self.computer_identities
             .insert(key, computer_identity::normalize_identity(identity));
@@ -438,7 +565,7 @@ impl Library {
             .chain(self.default_identities.0.values())
     }
 
-    /// Cards whose Space is gone fall back to their machine's loose cards.
+    /// Cards whose SessionGroup is gone fall back to their machine's loose cards.
     pub(super) fn normalized(mut self) -> Self {
         let spaces: Vec<String> = self.spaces.iter().map(|s| s.id.clone()).collect();
         for card in &mut self.cards {
@@ -475,15 +602,18 @@ impl Library {
             .flat_map(|c| &mut c.sessions)
             .find(|c| c.id == id)
     }
-    pub fn space(&self, id: &str) -> Option<&Space> {
+    pub fn space(&self, id: &str) -> Option<&SessionGroup> {
         self.spaces.iter().find(|s| s.id == id)
     }
     /// A place's cards, in order.
     pub fn rows<'a>(&'a self, place: &'a Place) -> impl Iterator<Item = &'a Card> + 'a {
         self.cards.iter().filter(move |c| c.place() == *place)
     }
-    /// A machine's Spaces, in order.
-    pub fn spaces_of<'a>(&'a self, machine: &'a Machine) -> impl Iterator<Item = &'a Space> + 'a {
+    /// A computer's session groups, in order.
+    pub fn session_groups_of<'a>(
+        &'a self,
+        machine: &'a Machine,
+    ) -> impl Iterator<Item = &'a SessionGroup> + 'a {
         self.spaces.iter().filter(move |s| &s.machine == machine)
     }
 
@@ -552,7 +682,7 @@ impl Library {
 
     /// Moves card `id` into `place` (on its own machine) at `placement`
     /// (`First`, `Last`, `Before(anchor)`, or `After(anchor)`). Returns `false`
-    /// when rejected (cross-machine / invalid Space) or when order and place
+    /// when rejected (cross-machine / invalid SessionGroup) or when order and place
     /// did not change.
     pub fn move_to_placement(&mut self, id: &str, place: Place, placement: CardPlacement) -> bool {
         if matches!(
@@ -601,7 +731,7 @@ impl Library {
     /// Reconciles server-side Cloud Machine conversations (Team Channels and
     /// private chats) into `Library` under `Machine::Cloud(project_id)`.
     ///
-    /// - Sessions already tracked in any active Card (loose, inside a Space, or
+    /// - Sessions already tracked in any active Card (loose, inside a SessionGroup, or
     ///   inside a multi-pane split Card) keep their user-chosen position and
     ///   only refresh their `shared` flag and title.
     /// - Sessions the user removed stay dismissed.
@@ -625,7 +755,7 @@ impl Library {
             let remote_updated = (!remote.updated_at.is_empty())
                 .then(|| crate::clock::date_parse(&remote.updated_at))
                 .flatten();
-            // 1. Update any existing active session in place without disturbing its Card/Space.
+            // 1. Update any existing active session in place without disturbing its Card/SessionGroup.
             if let Some(existing) = self
                 .cards
                 .iter_mut()
@@ -652,17 +782,8 @@ impl Library {
                     existing.updated_at_ms = remote_updated;
                     changed = true;
                 }
-                if let Some(title) = remote_title
-                    && existing.title != title
-                {
-                    existing.title = title.clone();
-                    if let Some(RetainedItem::Chat {
-                        title: saved_title, ..
-                    }) = &mut existing.saved
-                    {
-                        *saved_title = title;
-                    }
-                    changed = true;
+                if let Some(title) = remote_title {
+                    changed |= existing.set_record_title(&title);
                 }
                 continue;
             }
@@ -680,15 +801,102 @@ impl Library {
             session.shared = is_shared;
             session.owner_user_id = remote.owner_user_id.clone();
             session.owner_name = remote.owner_name.clone();
-            session.title = title.clone();
+            session.title = title;
             session.updated_at_ms = remote_updated;
             session.saved = Some(RetainedItem::Chat {
                 runtime: Runtime::PUPPYONE.to_provider_id(),
                 thread: Some(remote.id.clone()),
-                title,
                 runtime_id: Some("cloud-pi".into()),
             });
             self.cards.push(Card::of(machine.clone(), None, session));
+            changed = true;
+        }
+        changed
+    }
+
+    fn remote_dismissed(&self, device: &str, thread: &str) -> bool {
+        self.dismissed_remote
+            .iter()
+            .any(|(d, t)| d.eq_ignore_ascii_case(device) && t == thread)
+    }
+
+    /// A bounded history page can confirm a status row or add missing cards.
+    /// It cannot remove older conversations, move a card, or replace a live draft.
+    pub(super) fn merge_remote_history(
+        &mut self,
+        device_id: &str,
+        folder_id: &str,
+        history: &[crate::agent::contract::session_port::SessionSummary],
+    ) -> bool {
+        use crate::workspace::hosts::status_client::is_safe_opaque_session_id;
+
+        let machine = Machine::remote(device_id);
+        let hidden: std::collections::HashSet<_> = history
+            .iter()
+            .filter(|item| item.history_only || item.archived)
+            .map(|item| item.id.as_str())
+            .collect();
+        let mut changed = !self
+            .remove_remote_threads(device_id, |s, thread| {
+                s.remote_folder.as_deref() == Some(folder_id) && hidden.contains(thread)
+            })
+            .is_empty();
+        for item in history {
+            if item.history_only
+                || item.archived
+                || !is_safe_opaque_session_id(&item.id)
+                || self.remote_dismissed(device_id, &item.id)
+            {
+                continue;
+            }
+            let existing = self
+                .cards
+                .iter_mut()
+                .flat_map(|c| &mut c.sessions)
+                .find(|s| {
+                    s.remote_device
+                        .as_deref()
+                        .is_some_and(|d| d.eq_ignore_ascii_case(device_id))
+                        && s.thread_id() == Some(&item.id)
+                });
+            let mut new_session = None;
+            let session = match existing {
+                Some(s)
+                    if s.status_only()
+                        && s.remote_folder
+                            .as_deref()
+                            .is_some_and(|id| id.eq_ignore_ascii_case(folder_id)) =>
+                {
+                    s
+                }
+                Some(_) => continue,
+                None => new_session.insert(Session::remote_draft(device_id, folder_id)),
+            };
+            let updated = (!item.updated_at.is_empty())
+                .then(|| crate::clock::date_parse(&item.updated_at))
+                .flatten();
+            if !session.import_name
+                && (session.title.is_empty() || updated >= session.updated_at_ms)
+                && let Some(title) = item
+                    .title
+                    .as_deref()
+                    .and_then(crate::agent::contract::display_state::sanitize_session_title)
+            {
+                session.title = title.to_owned();
+            }
+            session.updated_at_ms = session.updated_at_ms.max(updated);
+            let provider = item
+                .provider_id
+                .as_deref()
+                .filter(|id| !id.trim().is_empty() && *id != STATUS_ONLY_RUNTIME);
+            session.saved = Some(RetainedItem::Chat {
+                runtime: provider.map(Into::into).unwrap_or_default(),
+                thread: Some(item.id.clone()),
+                runtime_id: provider.map(str::to_owned),
+            });
+            if let Some(session) = new_session {
+                self.cards.push(Card::of(machine.clone(), None, session));
+            }
             changed = true;
         }
         changed
@@ -699,20 +907,23 @@ impl Library {
     ///
     /// - Offline devices keep their entries in `sessions` as `Unknown`, so
     ///   they are NEVER deleted here.
-    /// - Only sessions removed from `RemoteStatusStore` (via `Closed` or a
-    ///   `complete: true` snapshot) are pruned.
+    /// - The feed owns only its sleeping placeholders. It does not own the
+    ///   user's retained threads, open panes or drafts.
     pub fn reconcile_remote_host_sessions(
         &mut self,
         device_id: &str,
         sessions: &[crate::workspace::hosts::status_client::RemoteSessionEntry],
+        keep_missing: impl Fn(&str) -> bool,
     ) -> (bool, Vec<String>) {
-        use crate::agent::contract::runtime::Runtime;
         let dev_lower = device_id.to_lowercase();
         let machine = Machine::remote(dev_lower.clone());
         let mut changed = false;
         let mut present = HashSet::new();
         for remote in sessions {
             if !remote.device_id.eq_ignore_ascii_case(device_id) || remote.folder_id.is_empty() {
+                continue;
+            }
+            if self.remote_dismissed(device_id, &remote.session_id) {
                 continue;
             }
             present.insert(remote.session_id.as_str());
@@ -749,71 +960,62 @@ impl Library {
                     existing.updated_at_ms = updated_ms;
                     changed = true;
                 }
-                if let Some(title) = remote_title
-                    && existing.title != title
-                {
-                    existing.title = title.clone();
-                    if let Some(RetainedItem::Chat {
-                        title: saved_title, ..
-                    }) = &mut existing.saved
-                    {
-                        *saved_title = title;
-                    }
-                    changed = true;
+                if let Some(title) = remote_title {
+                    changed |= existing.set_record_title(&title);
                 }
                 continue;
             }
 
             let title = remote_title.unwrap_or_default();
             let mut session = Session::remote_draft(dev_lower.clone(), remote.folder_id.clone());
-            session.title = title.clone();
+            session.title = title;
             session.updated_at_ms = updated_ms;
             session.saved = Some(RetainedItem::Chat {
-                runtime: Runtime::PUPPYONE.to_provider_id(),
+                runtime: Default::default(),
                 thread: Some(remote.session_id.clone()),
-                title,
-                runtime_id: Some("remote-host".into()),
+                runtime_id: Some(STATUS_ONLY_RUNTIME.into()),
             });
             self.cards.push(Card::of(machine.clone(), None, session));
             changed = true;
         }
 
-        // Remove sleeping remote sessions that the server confirmed closed/absent.
-        let mut removed_ids = Vec::new();
-        for card in &mut self.cards {
-            if !matches!(&card.machine, Machine::Remote(d) if d.eq_ignore_ascii_case(&dev_lower)) {
-                continue;
-            }
-            let before = card.sessions.len();
-            card.sessions.retain(|s| {
-                let keep = match s.thread_id() {
-                    Some(tid) => present.contains(tid),
-                    None => true, // keep brand-new unsent remote draft
-                };
-                if !keep {
-                    removed_ids.push(s.id.clone());
-                }
-                keep
-            });
-            if card.sessions.len() != before {
-                changed = true;
-            }
-        }
-        let before_cards = self.cards.len();
-        self.cards.retain(|c| !c.sessions.is_empty());
-        if self.cards.len() != before_cards {
-            changed = true;
-        }
-        (changed, removed_ids)
+        let removed_ids = self.remove_remote_threads(device_id, |s, thread| {
+            !present.contains(thread) && !keep_missing(&s.id) && s.status_only()
+        });
+        (changed || !removed_ids.is_empty(), removed_ids)
     }
 
-    /// Reconciles local sessions on `This Mac` that were initiated by another
-    /// computer over Channel 1 (`HOST_VIRTUAL_WINDOW_ID`), without stealing focus.
-    pub fn reconcile_local_remote_initiated_sessions(
+    /// Removal of a machine/account is distinct from a missing status.
+    pub(super) fn remove_remote_threads(
+        &mut self,
+        device_id: &str,
+        remove: impl Fn(&Session, &str) -> bool,
+    ) -> Vec<String> {
+        let mut removed_ids = Vec::new();
+        for card in &mut self.cards {
+            if !matches!(&card.machine, Machine::Remote(d) if d.eq_ignore_ascii_case(device_id)) {
+                continue;
+            }
+            card.sessions.retain(|s| {
+                if s.thread_id().is_some_and(|thread| remove(s, thread)) {
+                    removed_ids.push(s.id.clone());
+                    return false;
+                }
+                true
+            });
+        }
+        if !removed_ids.is_empty() {
+            self.cards.retain(|c| !c.sessions.is_empty());
+        }
+        removed_ids
+    }
+
+    /// A peer can reveal a chat before the directory refresh. Its transport
+    /// doesn't change which computer runs the chat or which card owns it.
+    pub fn reconcile_local_host_sessions(
         &mut self,
         sessions: &[crate::features::hosts::LocalRemoteSessionInfo],
     ) -> bool {
-        use crate::agent::contract::runtime::Runtime;
         let mut changed = false;
         for info in sessions {
             if info.state == crate::workspace::hosts::status_client::RemoteSessionState::Closed {
@@ -829,10 +1031,6 @@ impl Library {
                 .flat_map(|c| &mut c.sessions)
                 .find(|s| s.thread_id() == Some(info.session_id.as_str()))
             {
-                if !existing.remote_initiated {
-                    existing.remote_initiated = true;
-                    changed = true;
-                }
                 if updated_ms.is_some() && existing.updated_at_ms != updated_ms {
                     existing.updated_at_ms = updated_ms;
                     changed = true;
@@ -840,13 +1038,13 @@ impl Library {
                 continue;
             }
             let mut session = Session::draft(Some(info.workspace_root.clone()));
-            session.remote_initiated = true;
             session.updated_at_ms = updated_ms;
             session.saved = Some(RetainedItem::Chat {
-                runtime: Runtime::PUPPYONE.to_provider_id(),
+                // Status only tells us the workspace and ID. The local Host
+                // will identify the Agent when the card is opened.
+                runtime: Default::default(),
                 thread: Some(info.session_id.clone()),
-                title: String::new(),
-                runtime_id: Some("puppyone-agent".into()),
+                runtime_id: None,
             });
             self.cards.push(Card::of(Machine::Local, None, session));
             changed = true;
@@ -877,7 +1075,6 @@ impl Library {
         session.saved = Some(RetainedItem::Chat {
             runtime: Runtime::PUPPYONE.to_provider_id(),
             thread: Some(session_id.to_owned()),
-            title: String::new(),
             runtime_id: Some("cloud-pi".into()),
         });
         let local_id = session.id.clone();
@@ -906,8 +1103,7 @@ impl Library {
             let Some(agent) = chat
                 .provider_id
                 .as_deref()
-                .map(crate::features::cloud::agent_compute::cloud_computer_agent)
-                .unwrap_or_else(|| Some(crate::features::cloud::agent_compute::built_in_agent()))
+                .and_then(crate::features::cloud::agent_compute::cloud_computer_agent)
             else {
                 continue;
             };
@@ -927,7 +1123,7 @@ impl Library {
             let updated_ms = (!chat.updated_at.is_empty())
                 .then(|| crate::clock::date_parse(&chat.updated_at))
                 .flatten();
-            // 1. Update an existing session in place without disturbing Card/Space order.
+            // 1. Update an existing session in place without disturbing Card/SessionGroup order.
             if let Some(existing) = self
                 .cards
                 .iter_mut()
@@ -943,16 +1139,13 @@ impl Library {
                     existing.updated_at_ms = Some(ms);
                     changed = true;
                 }
-                if !title.is_empty() && existing.title != title {
-                    existing.title = title.to_owned();
+                if !title.is_empty() && existing.set_record_title(title) {
                     if let Some(RetainedItem::Chat {
-                        title: saved_title,
                         runtime: saved_runtime,
                         runtime_id: saved_runtime_id,
                         ..
                     }) = &mut existing.saved
                     {
-                        *saved_title = title.to_owned();
                         *saved_runtime = runtime.clone();
                         *saved_runtime_id = Some(agent.clone());
                     }
@@ -975,7 +1168,6 @@ impl Library {
             session.saved = Some(RetainedItem::Chat {
                 runtime,
                 thread: Some(chat.id.clone()),
-                title: title.to_owned(),
                 runtime_id: Some(agent),
             });
             self.cards.push(Card::of(machine.clone(), None, session));
@@ -1087,6 +1279,9 @@ impl Library {
         let Some(card) = self.card_mut(id) else {
             return false;
         };
+        if card.single_chat().is_some() {
+            return false;
+        }
         let name = (!name.is_empty()).then(|| name.to_owned());
         if card.name == name {
             return false;
@@ -1234,8 +1429,8 @@ impl Library {
         true
     }
 
-    /// A new Space named `name`, first among the machine's Spaces.
-    pub fn add_space(&mut self, machine: Machine, name: String) -> String {
+    /// A new SessionGroup named `name`, first among the computer's session groups.
+    pub fn add_session_group(&mut self, machine: Machine, name: String) -> String {
         let id = new_id();
         let at = self
             .spaces
@@ -1244,7 +1439,7 @@ impl Library {
             .unwrap_or(self.spaces.len());
         self.spaces.insert(
             at,
-            Space {
+            SessionGroup {
                 id: id.clone(),
                 name,
                 machine,
@@ -1253,9 +1448,9 @@ impl Library {
         );
         id
     }
-    /// Space `id` folds to its heading, or opens again. Returns whether it
+    /// SessionGroup `id` folds to its heading, or opens again. Returns whether it
     /// changed.
-    pub fn fold_space(&mut self, id: &str, folded: bool) -> bool {
+    pub fn fold_session_group(&mut self, id: &str, folded: bool) -> bool {
         match self.spaces.iter_mut().find(|s| s.id == id) {
             Some(space) if space.folded != folded => {
                 space.folded = folded;
@@ -1264,7 +1459,7 @@ impl Library {
             _ => false,
         }
     }
-    pub fn rename_space(&mut self, id: &str, name: &str) -> bool {
+    pub fn rename_session_group(&mut self, id: &str, name: &str) -> bool {
         let name = name.trim();
         match self.spaces.iter_mut().find(|s| s.id == id) {
             Some(space) if !name.is_empty() && space.name != name => {
@@ -1275,13 +1470,13 @@ impl Library {
         }
     }
 
-    /// Removes card `id` from the sidebar; cloud conversations remember their
+    /// Removes card `id` from the sidebar. Remote conversations remember their
     /// thread id silently so server polling does not re-insert them.
     pub fn remove_card(&mut self, id: &str) -> bool {
         let Some(card) = self.remove(id) else {
             return false;
         };
-        self.dismiss_cloud_sessions(&card);
+        self.remember_removed_sessions(&card);
         true
     }
     /// Removes a deleted Cloud Computer's spaces, cards, custom appearance
@@ -1301,8 +1496,8 @@ impl Library {
         removed
     }
 
-    /// Removes a Space and all of its cards from the sidebar.
-    pub fn remove_space(&mut self, id: &str) -> bool {
+    /// Removes a SessionGroup and all of its cards from the sidebar.
+    pub fn remove_session_group(&mut self, id: &str) -> bool {
         let Some(at) = self.spaces.iter().position(|s| s.id == id) else {
             return false;
         };
@@ -1312,12 +1507,18 @@ impl Library {
             .partition(|c| c.space.as_deref() == Some(id));
         self.cards = kept;
         for card in &removed {
-            self.dismiss_cloud_sessions(card);
+            self.remember_removed_sessions(card);
         }
         true
     }
-    fn dismiss_cloud_sessions(&mut self, card: &Card) {
+    fn remember_removed_sessions(&mut self, card: &Card) {
         for session in &card.sessions {
+            if let (Some(device), Some(thread)) = (&session.remote_device, session.thread_id())
+                && !self.remote_dismissed(device, thread)
+            {
+                self.dismissed_remote
+                    .insert(0, (device.clone(), thread.to_owned()));
+            }
             if let (Some(project_id), Some(thread_id)) =
                 (session.cloud_project.as_deref(), session.thread_id())
                 && !self
@@ -1334,7 +1535,8 @@ impl Library {
                 );
             }
         }
-        self.dismissed_cloud.truncate(DISMISSED_CLOUD_LIMIT);
+        self.dismissed_cloud.truncate(DISMISSED_LIMIT);
+        self.dismissed_remote.truncate(DISMISSED_LIMIT);
     }
 }
 
@@ -1366,12 +1568,13 @@ pub(super) mod legacy {
                     cloud_project: None,
                     remote_device: None,
                     remote_folder: None,
-                    remote_initiated: false,
                     shared: false,
                     owner_user_id: None,
                     owner_name: None,
                     title: self.title,
+                    import_name: false,
                     updated_at_ms: None,
+                    sent_order: None,
                     saved: self.chat,
                 },
             );
@@ -1382,7 +1585,7 @@ pub(super) mod legacy {
     #[derive(Deserialize)]
     pub(in crate::app::sessions) struct Library {
         #[serde(default)]
-        spaces: Vec<super::Space>,
+        spaces: Vec<super::SessionGroup>,
         #[serde(default)]
         elements: Vec<Element>,
     }

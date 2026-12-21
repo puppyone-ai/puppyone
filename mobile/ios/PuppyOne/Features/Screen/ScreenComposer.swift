@@ -37,13 +37,16 @@ struct ScreenComposer: View {
                 Button("\(chat.agent.name) · \(chat.t)") { draft.choose(chat.id) }
                     .accessibilityIdentifier("recipient-\(chat.id)")
             }
-            Button("New Chat") {
-                store.navigator.startNewChat(c.id, folder: c.validFolder(store.navigator.chatFolder[c.id]), text: draft.instruction)
+            if c.canStartChat {
+                Button("New Chat") {
+                    store.navigator.startNewChat(c.id, folder: c.validFolder(draft.folder), text: draft.instruction)
+                }
             }
         } label: {
             if let target { AgentMark(kind: target.agent, size: 22) }
             else { Image(systemName: "bubble.left").font(.system(size: 18)).foregroundStyle(PO.ink) }
         }
+        .disabled(!c.canStartChat && recipients.isEmpty)
         .accessibilityLabel("Choose a chat")
         .accessibilityIdentifier("screen-recipient")
     }

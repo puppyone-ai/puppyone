@@ -347,15 +347,16 @@ impl Cloud {
         name: &str,
     ) -> Result<RelativePath> {
         use super::local::ImportSource;
-        let content =
+        let mut content =
             super::local::Workspace::read_import_source(source, Limits::CLOUD.text_bytes)?;
         let is_dir = matches!(content, ImportSource::Folder(_));
         for index in 0..=10_000 {
             let candidate = super::local::Workspace::keep_both_name(name, index, is_dir);
             let path = model::child(folder, &candidate)?;
-            let made = match &content {
+            let made = match &mut content {
                 ImportSource::Folder(_) => self.shared.change("mkdir", &path, None),
                 ImportSource::File(bytes) => self.write_new(&path, bytes).map(|_| ()),
+                ImportSource::Large(file) => self.shared.upload_new(&path, file),
             };
             match made {
                 Ok(()) => {

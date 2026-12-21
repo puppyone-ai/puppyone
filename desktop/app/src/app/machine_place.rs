@@ -133,44 +133,16 @@ pub(super) struct PlaceMenu {
     pub address: Option<Address>,
     /// The space that holds a Cloud project, once the account's catalog
     /// names it; the Header then names the space.
-    pub space: Option<crate::workspace::cloud::machines::CloudMachine>,
+    pub space: Option<crate::workspace::cloud::machines::OrganizationMembership>,
     /// The open local folder's Cloud link: what it means, and whether this
     /// app can end it.
     pub link: Option<(Notice, bool)>,
-}
-impl PlaceMenu {
-    /// Unified cross-view [`MachineId`](crate::workspace::machine::MachineId)
-    /// for this workspace location (shared between IDE View and ADE View).
-    #[allow(dead_code)] // Not wired up yet (or only used by tests).
-    pub fn machine_id(&self) -> crate::workspace::machine::MachineId {
-        match self.place {
-            Place::Local => crate::workspace::machine::MachineId::Local,
-            Place::Cloud => {
-                if let Some(machine) = &self.space {
-                    machine.machine_id()
-                } else {
-                    crate::workspace::machine::MachineId::cloud(
-                        self.address
-                            .as_ref()
-                            .map(|a| a.full.clone())
-                            .unwrap_or_else(|| "cloud".to_owned()),
-                    )
-                }
-            }
-            Place::Computer => crate::workspace::machine::MachineId::remote(
-                self.label
-                    .clone()
-                    .or_else(|| self.address.as_ref().map(|a| a.full.clone()))
-                    .unwrap_or_else(|| "remote".to_owned()),
-            ),
-        }
-    }
 }
 /// `resolveProjectPlaceMenu`: without Cloud, a local folder's place alone.
 pub(super) fn resolve(
     place: Place,
     address: Option<Address>,
-    space: Option<crate::workspace::cloud::machines::CloudMachine>,
+    space: Option<crate::workspace::cloud::machines::OrganizationMembership>,
     cloud_enabled: bool,
     notice: Option<Notice>,
     disconnectable: bool,

@@ -5,7 +5,7 @@
 //! transitions
 //! (`running | needs_approval | needs_answer | finished | failed | closed`) for
 //! sessions whose `workspace_root` lies inside an active, writable,
-//! `folder.agent`-enabled shared folder (never `$HOME`, never unshared).
+//! `folder.agent`-enabled shared folder (including verified personal Home).
 //!
 //! Also sends a full `complete: true` snapshot on startup, sharing-scope
 //! changes, Cloud sign-in/account refresh, and after any transient upload
@@ -26,7 +26,7 @@ use crate::workspace::hosts::{
 };
 use gpui::{App, AppContext, Context, Entity, Global};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     path::PathBuf,
     sync::{Arc, Mutex, RwLock},
     time::Duration,
@@ -40,8 +40,10 @@ type SharedAccount = Arc<Mutex<Option<(Arc<Broker>, Binding)>>>;
 pub trait StatusSource: Send + Sync + 'static {
     /// Each status as it is observed.
     fn subscribe(&self) -> mpsc::UnboundedReceiver<SessionStatusObservation>;
-    /// Every session's current status.
-    fn snapshot(&self) -> futures_util::future::BoxFuture<'static, Vec<SessionStatusObservation>>;
+    /// None means the Host was unavailable. Only Some can replace a full inventory.
+    fn snapshot(
+        &self,
+    ) -> futures_util::future::BoxFuture<'static, Option<Vec<SessionStatusObservation>>>;
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -50,9 +52,8 @@ enum ReporterTrigger {
     ForceSnapshot,
 }
 
-/// Summary of a local session initiated by another computer via Channel 1
-/// (`owner_window_id == HOST_VIRTUAL_WINDOW_ID`), surfaced in Machine A's
-/// sidebar without stealing focus.
+/// A local Host session observed through the peer channel. The channel
+/// identifies a source of updates, not the device that created the chat.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LocalRemoteSessionInfo {
     pub session_id: String,
@@ -61,10 +62,9 @@ pub struct LocalRemoteSessionInfo {
     pub occurred_at: String,
 }
 
-/// Thread-safe record of local sessions initiated by another computer via the
-/// Window Channel 1 bridge (`owner_window_id == HOST_VIRTUAL_WINDOW_ID`).
+/// Merge the peer channel's snapshots and incremental observations.
 #[derive(Clone, Default)]
-pub struct RemoteSessionTracker {
+struct RemoteSessionTracker {
     sessions: Arc<RwLock<HashMap<String, LocalRemoteSessionInfo>>>,
 }
 
@@ -81,20 +81,6 @@ impl RemoteSessionTracker {
                 },
             );
         }
-    }
-
-    pub fn contains(&self, session_id: &str) -> bool {
-        self.sessions
-            .read()
-            .map(|map| map.contains_key(session_id))
-            .unwrap_or(false)
-    }
-
-    pub fn snapshot(&self) -> HashSet<String> {
-        self.sessions
-            .read()
-            .map(|map| map.keys().cloned().collect())
-            .unwrap_or_default()
     }
 
     pub fn list(&self) -> Vec<LocalRemoteSessionInfo> {
@@ -140,14 +126,27 @@ pub fn local_remote_sessions(cx: &mut App) -> Entity<LocalRemoteSessions> {
 
 struct BrokerStatusTransport {
     account: SharedAccount,
+    scope: SharedAgentScope,
     cancel: Cancellation,
+}
+
+impl BrokerStatusTransport {
+    fn publisher(&self, device: &str) -> Result<(Arc<Broker>, Binding), String> {
+        self.account
+            .lock()
+            .unwrap()
+            .clone()
+            .filter(|(_, binding)| {
+                self.scope
+                    .matches_publisher(device, binding.environment.api(), &binding.user)
+            })
+            .ok_or_else(|| "signed_out".into())
+    }
 }
 
 impl StatusTransport for BrokerStatusTransport {
     fn send_status(&self, device_id: &str, payload: &SessionStatusPayload) -> Result<(), String> {
-        let Some((broker, binding)) = self.account.lock().unwrap().clone() else {
-            return Err("signed_out".into());
-        };
+        let (broker, binding) = self.publisher(device_id)?;
         report_session_status(&broker, &binding, device_id, payload, &self.cancel)
             .map(|_| ())
             .map_err(|e| format!("{e:?}"))
@@ -159,9 +158,7 @@ impl StatusTransport for BrokerStatusTransport {
         complete: bool,
         sessions: &[SessionStatusPayload],
     ) -> Result<(), String> {
-        let Some((broker, binding)) = self.account.lock().unwrap().clone() else {
-            return Err("signed_out".into());
-        };
+        let (broker, binding) = self.publisher(device_id)?;
         report_session_snapshot(
             &broker,
             &binding,
@@ -180,7 +177,6 @@ struct ReporterGlobal {
     last_authority: Mutex<Option<Binding>>,
     triggers: mpsc::UnboundedSender<ReporterTrigger>,
     _shutdown: watch::Sender<bool>,
-    remote_sessions: RemoteSessionTracker,
     _account_sub: Option<gpui::Subscription>,
 }
 
@@ -220,7 +216,6 @@ pub fn start_status_reporter(cx: &mut App, source: Arc<dyn StatusSource>, scope:
     let initial_authority = initial_account.as_ref().map(|(_, binding)| binding.clone());
     let account: SharedAccount = Arc::new(Mutex::new(initial_account));
     let cancel = Cancellation::default();
-    let remote_sessions = RemoteSessionTracker::default();
     let (trigger_tx, mut trigger_rx) = mpsc::unbounded_channel::<ReporterTrigger>();
     let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
     let (remote_ui_tx, remote_ui_rx) = async_channel::unbounded::<Vec<LocalRemoteSessionInfo>>();
@@ -237,7 +232,7 @@ pub fn start_status_reporter(cx: &mut App, source: Arc<dyn StatusSource>, scope:
 
     let worker_account = account.clone();
     let worker_cancel = cancel.clone();
-    let worker_remote = remote_sessions.clone();
+    let worker_remote = RemoteSessionTracker::default();
     let worker_handle = source.clone();
     let worker_scope = scope.clone();
 
@@ -247,12 +242,16 @@ pub fn start_status_reporter(cx: &mut App, source: Arc<dyn StatusSource>, scope:
     runtime().spawn(async move {
         let transport = Arc::new(BrokerStatusTransport {
             account: worker_account.clone(),
+            scope: worker_scope.clone(),
             cancel: worker_cancel.clone(),
         });
         let core = Arc::new(Mutex::new(StatusReporterCore::with_generation(1)));
         let elected = || {
             let mut guard = publisher.lock().unwrap();
-            if worker_account.lock().unwrap().is_none() || worker_scope.device_id().is_none() {
+            if !worker_scope
+                .device_id()
+                .is_some_and(|device| transport.publisher(&device).is_ok())
+            {
                 *guard = None;
                 return false;
             }
@@ -287,7 +286,10 @@ pub fn start_status_reporter(cx: &mut App, source: Arc<dyn StatusSource>, scope:
                     if transport.account.lock().unwrap().is_none() {
                         return;
                     }
-                    let raw = handle.snapshot().await;
+                    let Some(raw) = handle.snapshot().await else {
+                        core.lock().unwrap().mark_needs_snapshot();
+                        return;
+                    };
                     let mut remote_changed = false;
                     for obs in &raw {
                         if obs.owner_window_id == HOST_VIRTUAL_WINDOW_ID {
@@ -471,7 +473,6 @@ pub fn start_status_reporter(cx: &mut App, source: Arc<dyn StatusSource>, scope:
         last_authority: Mutex::new(initial_authority),
         triggers: trigger_tx,
         _shutdown: shutdown_tx,
-        remote_sessions,
         _account_sub: account_sub,
     });
 }
@@ -500,20 +501,4 @@ pub fn request_status_snapshot(cx: &App) {
     if let Some(reporter) = cx.try_global::<ReporterGlobal>() {
         let _ = reporter.triggers.send(ReporterTrigger::ForceSnapshot);
     }
-}
-
-/// Returns `true` if `session_id` on this computer was initiated by another
-/// computer via the Window Channel 1 bridge.
-#[allow(dead_code)]
-pub fn is_remote_initiated_session(session_id: &str, cx: &App) -> bool {
-    cx.try_global::<ReporterGlobal>()
-        .is_some_and(|reporter| reporter.remote_sessions.contains(session_id))
-}
-
-/// Snapshot of all session IDs on this computer initiated by another computer.
-#[allow(dead_code)]
-pub fn remote_initiated_sessions(cx: &App) -> HashSet<String> {
-    cx.try_global::<ReporterGlobal>()
-        .map(|reporter| reporter.remote_sessions.snapshot())
-        .unwrap_or_default()
 }

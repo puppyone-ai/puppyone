@@ -1,5 +1,8 @@
 // Small, medium and large. The Agent table inherits all other roles.
-use super::{EditorType, HeaderType, Metrics, RightType, SidebarType, UiType};
+use super::{
+    ConversationType, DrawerReading, DrawerType, EditorType, HeaderType, Metrics, RightType,
+    SidebarType, UiType,
+};
 
 const SMALL: Metrics = Metrics {
     control_size: 30.,
@@ -158,10 +161,8 @@ const LARGE: Metrics = Metrics {
     },
 };
 
-/// The ADE View (`WorkspaceView::Agent`) sets its sidebar and conversation,
-/// which share the left role, a step under the product's table, as Codex's
-/// sidebar does: 13px text and 12px meta at Medium instead of 14 and 12.
-/// Every other role keeps the preset.
+/// Compact ADE controls, table cells and the shared base for sparse styles.
+/// Default's reading roles are selected separately below.
 const SMALL_AGENT: Metrics = Metrics {
     left: SidebarType {
         content: 12.,
@@ -189,3 +190,132 @@ const LARGE_AGENT: Metrics = Metrics {
 
 pub const PRODUCT: &[Metrics; 3] = &[SMALL, MEDIUM, LARGE];
 pub const AGENT: &[Metrics; 3] = &[SMALL_AGENT, MEDIUM_AGENT, LARGE_AGENT];
+
+const fn conversation(m: Metrics) -> ConversationType {
+    ConversationType {
+        content: m.ui.body,
+        weight: 430.,
+        reply_weight: 500.,
+        unread: m.left.content,
+    }
+}
+
+pub const CONVERSATION: &[ConversationType; 3] = &[
+    conversation(SMALL_AGENT),
+    conversation(MEDIUM_AGENT),
+    conversation(LARGE_AGENT),
+];
+
+pub const DRAWER_READING: DrawerReading = DrawerReading {
+    small: DrawerType {
+        title: SMALL_AGENT.ui.body,
+        title_line_height: 18.,
+        title_weight: 600.,
+        tile_name: SMALL_AGENT.ui.body,
+        tile_line_height: SMALL_AGENT.right.caption_line_height,
+        list_name: SMALL_AGENT.ui.body,
+        list_line_height: SMALL_AGENT.right.control_line_height,
+        body: SMALL_AGENT.ui.body,
+        body_line_height: 22.,
+        headings: [19., 16., 14., 13., 13., 13.],
+        edge: 20.,
+        top: 18.,
+        bottom: 48.,
+        heading_gap_before: 10.,
+        heading_gap_after: 3.,
+        quote_padding: 12.,
+        code_padding_y: 10.,
+        code_padding_x: 12.,
+        code_gap_before: 10.,
+        code_gap_after: 12.,
+        code: SMALL_AGENT.editor.code,
+        code_line_height: 19.,
+        code_top: 14.,
+        code_indent: 42.,
+        code_num_width: 24.,
+        code_fold_width: 12.,
+        table: SMALL_AGENT.editor.data,
+        table_row: 28.,
+        table_cell_x: 8.,
+        table_cell_y: 5.,
+        table_header_weight: 600.,
+        table_wrap_bottom: 12.,
+        csv_inset: 16.,
+        meta: SMALL_AGENT.ui.caption,
+        control: SMALL_AGENT.ui.meta,
+    },
+    medium: DrawerType {
+        title: MEDIUM_AGENT.ui.body,
+        title_line_height: 20.,
+        title_weight: 600.,
+        tile_name: MEDIUM_AGENT.ui.body,
+        tile_line_height: MEDIUM_AGENT.right.caption_line_height,
+        list_name: MEDIUM_AGENT.ui.body,
+        list_line_height: MEDIUM_AGENT.right.control_line_height,
+        body: MEDIUM_AGENT.ui.body,
+        body_line_height: 24.,
+        headings: [20., 17., 15., 14., 14., 14.],
+        edge: 20.,
+        top: 18.,
+        bottom: 48.,
+        heading_gap_before: 12.,
+        heading_gap_after: 4.,
+        quote_padding: 12.,
+        code_padding_y: 10.,
+        code_padding_x: 12.,
+        code_gap_before: 10.,
+        code_gap_after: 12.,
+        code: MEDIUM_AGENT.editor.code,
+        code_line_height: 21.,
+        code_top: 14.,
+        code_indent: 42.,
+        code_num_width: 26.,
+        code_fold_width: 12.,
+        table: MEDIUM_AGENT.editor.data,
+        table_row: 32.,
+        table_cell_x: 9.,
+        table_cell_y: 6.,
+        table_header_weight: 600.,
+        table_wrap_bottom: 12.,
+        csv_inset: 16.,
+        meta: MEDIUM_AGENT.ui.caption,
+        control: MEDIUM_AGENT.ui.meta,
+    },
+    large: DrawerType {
+        title: LARGE_AGENT.ui.body,
+        title_line_height: 22.,
+        title_weight: 600.,
+        tile_name: LARGE_AGENT.ui.body,
+        tile_line_height: LARGE_AGENT.right.caption_line_height,
+        list_name: LARGE_AGENT.ui.body,
+        list_line_height: LARGE_AGENT.right.control_line_height,
+        body: LARGE_AGENT.ui.body,
+        body_line_height: 27.,
+        headings: [22., 18., 16., 16., 16., 16.],
+        edge: 20.,
+        top: 18.,
+        bottom: 48.,
+        heading_gap_before: 14.,
+        heading_gap_after: 5.,
+        quote_padding: 14.,
+        code_padding_y: 11.,
+        code_padding_x: 13.,
+        code_gap_before: 12.,
+        code_gap_after: 14.,
+        code: LARGE_AGENT.editor.code,
+        code_line_height: 23.,
+        code_top: 14.,
+        code_indent: 44.,
+        code_num_width: 28.,
+        code_fold_width: 12.,
+        table: LARGE_AGENT.editor.data,
+        table_row: 36.,
+        table_cell_x: 10.,
+        table_cell_y: 7.,
+        table_header_weight: 600.,
+        table_wrap_bottom: 14.,
+        csv_inset: 16.,
+        meta: LARGE_AGENT.ui.caption,
+        control: LARGE_AGENT.ui.meta,
+    },
+};

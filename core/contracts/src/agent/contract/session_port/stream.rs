@@ -6,7 +6,8 @@
 //! (`RuntimeHostAgentExecutor`) so neither polls `ResumeSession` during normal
 //! streaming.
 use super::types::{
-    ArtifactKind, ArtifactSource, DurableRunState, DurableToolCall, RunArtifact, RunEventKind,
+    ArtifactKind, ArtifactSource, DurableRunState, DurableToolCall, ReplyPhase, RunArtifact,
+    RunEventKind,
 };
 use crate::agent::contract::dto::{Activity, AgentProjection, Question, TranscriptMessage};
 use serde_json::{Value, json};
@@ -43,6 +44,24 @@ pub fn turn_assistant_text(
         .map(|m| m.text.as_str())
         .collect::<Vec<_>>()
         .join(MESSAGE_GAP)
+}
+
+fn reply_phase(message: &TranscriptMessage) -> ReplyPhase {
+    if message.streaming {
+        ReplyPhase::Streaming
+    } else {
+        ReplyPhase::Completed
+    }
+}
+
+/// Stored history and live frames use the same message order and boundary.
+pub fn turn_reply_phase(
+    projection: &AgentProjection,
+    in_turn: &dyn Fn(Option<&str>) -> bool,
+) -> Option<ReplyPhase> {
+    written_messages(projection, in_turn)
+        .last()
+        .map(|m| reply_phase(m))
 }
 
 /// Where a step written at `sequence` stands in [`turn_assistant_text`]:
@@ -82,6 +101,9 @@ pub fn turn_failure_reason(
 pub struct IncrementalStep {
     /// Ordered incremental Channel 1 events produced since the previous frame.
     pub events: Vec<RunEventKind>,
+    /// Completion may arrive without a text delta. Match the UTF-8 extent so a
+    /// delayed boundary cannot close a newer answer in this same turn.
+    pub completed_reply_bytes: Option<usize>,
     /// Set once the target turn reaches a terminal state (`Succeeded`, `Stopped`, `Failed`).
     pub terminal: Option<DurableRunState>,
     /// Why the turn failed, when it did and the Agent said why
@@ -305,7 +327,17 @@ impl IncrementalRunProjector {
         // (UTF-8 safe suffixes). A turn can write several messages (what it
         // will do, then its answer after the steps): each is sent in order,
         // a new one after a gap, so the run text holds all of them.
-        for msg in written_messages(projection, &matches_turn) {
+        let messages = written_messages(projection, &matches_turn);
+        if messages
+            .last()
+            .is_some_and(|m| reply_phase(m) == ReplyPhase::Completed)
+        {
+            step.completed_reply_bytes = Some(
+                messages.iter().map(|m| m.text.len()).sum::<usize>()
+                    + messages.len().saturating_sub(1) * MESSAGE_GAP.len(),
+            );
+        }
+        for msg in messages {
             let index = match self.emitted_messages.iter().position(|(id, _)| *id == msg.id) {
                 Some(index) => index,
                 None => {

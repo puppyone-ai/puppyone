@@ -4,6 +4,7 @@ use crate::workspace::cloud::screen::{H264Decoder, webrtc::run_session_tokio};
 use puppyone_stream::{
     Access,
     peer::{StreamOptions, run_with_policy},
+    signaling::{IncomingSignal, OutgoingSignal},
 };
 use std::time::{Duration, Instant};
 use tokio::time::timeout;
@@ -33,29 +34,43 @@ fn machine_screen_h264_is_decodable_on_the_software_viewer() {
     assert!(image.bgra[0] < image.bgra[1] && image.bgra[1] < image.bgra[2]);
 }
 
+// Both peers run in this process. Exchange only IPv4 loopback candidates so
+// ICE cannot nominate a VPN, virtual NIC or a route through the LAN instead.
+fn loopback_candidate(candidate: &str) -> bool {
+    // RFC 8445: foundation, component, transport, priority, address, port, ...
+    candidate.split_ascii_whitespace().nth(4) == Some("127.0.0.1")
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn machine_screen_personal_sender_to_desktop_viewer() {
     // Real ICE, DTLS, H.264 and the production decoder. No desktop or OS input.
     let start = Instant::now();
-    let (viewer, host) = ScreenSocket::pair();
+    let (viewer, host) = ScreenSocket::personal_pair();
     let (to_host, from_viewer) = tokio::sync::mpsc::channel(64);
     let (to_viewer, mut from_host) = tokio::sync::mpsc::unbounded_channel();
     let (write, read) = host.into_split();
     let bridge = tokio::spawn(async move {
         loop {
             tokio::select! {
-                msg=read.recv()=> {
-                    let Some(data)=msg else{break};
-                    if to_host.send(serde_json::from_slice(&data).unwrap()).await.is_err(){break}
+                msg = read.recv() => {
+                    let Some(data) = msg else { break };
+                    let signal = serde_json::from_slice(&data).unwrap();
+                    if matches!(&signal, IncomingSignal::Ice { candidate, .. } if !loopback_candidate(candidate)) {
+                        continue;
+                    }
+                    if to_host.send(signal).await.is_err() { break }
                 }
-                msg=from_host.recv()=>{
-                    let Some(signal)=msg else{break};
-                    if write.send(serde_json::to_vec(&signal).unwrap()).await.is_err(){break}
+                msg = from_host.recv() => {
+                    let Some(signal) = msg else { break };
+                    if matches!(&signal, OutgoingSignal::Ice { candidate, .. } if !loopback_candidate(candidate)) {
+                        continue;
+                    }
+                    if write.send(serde_json::to_vec(&signal).unwrap()).await.is_err() { break }
                 }
             }
         }
     });
-    let server = tokio::spawn(run_with_policy(
+    let mut server = tokio::spawn(run_with_policy(
         StreamOptions {
             display: "test".into(),
             test_pattern: true,
@@ -68,11 +83,14 @@ async fn machine_screen_personal_sender_to_desktop_viewer() {
     ));
     let (cmd, rx) = async_channel::bounded(8);
     let (slot, wake) = FrameSlot::pair();
-    let client = tokio::spawn(run_session_tokio(viewer, vec![], rx, || {}, slot.clone()));
-    timeout(Duration::from_secs(10), wake.recv())
-        .await
-        .expect("watchdog")
-        .expect("client stopped");
+    let mut client = tokio::spawn(run_session_tokio(viewer, vec![], rx, || {}, slot.clone()));
+    tokio::select! {
+        result = &mut client => panic!("viewer stopped before first frame: {result:?}"),
+        result = &mut server => panic!("sender stopped before first frame: {result:?}"),
+        frame = timeout(Duration::from_secs(10), wake.recv()) => {
+            frame.expect("first frame timed out").expect("frame channel closed");
+        }
+    }
     let first = start.elapsed();
     let dims = match slot.take().unwrap() {
         FramePayload::Cpu(frame) => (frame.width, frame.height),
@@ -81,11 +99,16 @@ async fn machine_screen_personal_sender_to_desktop_viewer() {
     };
     assert_eq!(dims, (1024, 768));
     eprintln!("first personal frame {dims:?} in {first:?}");
-    cmd.send(ScreenCommand::Control(true)).await.unwrap();
-    timeout(Duration::from_secs(3), wake.recv())
-        .await
-        .unwrap()
-        .unwrap();
+    // A view-only peer refuses control without tearing down the picture.
+    for enabled in [true, false] {
+        cmd.send(ScreenCommand::Control(enabled)).await.unwrap();
+        timeout(Duration::from_secs(3), wake.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(slot.take().is_some());
+        assert!(!client.is_finished());
+    }
     drop(cmd);
     timeout(Duration::from_secs(5), client)
         .await

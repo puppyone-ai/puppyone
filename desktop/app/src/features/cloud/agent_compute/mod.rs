@@ -60,34 +60,13 @@ pub fn cloud_agent_installation(agent: &str) -> Option<Installation> {
     })
 }
 
-/// What a chat tab saved before it was cloud computers' Host chats names
-/// (a session of the computer's own record, now gone).
-const BEFORE_HOST_SESSION_PREFIX: &str = "byo-session-";
-
-/// A saved chat tab of one of a cloud computer's Agents (built-in PuppyOne
-/// Agent or pinned CLI): its Agent and the Host session to restore (`None` for
-/// chats saved before cloud computers ran a Host — legacy `cloud-pi` and
-/// `byo-session-*` — which reopen as fresh built-in/CLI chats on Host).
+/// Keep the saved ID even for a legacy chat. Only a tab saved without an
+/// ID can open as a draft; the Host may decline to restore an old thread.
 pub fn retained_computer_chat(
     runtime_id: Option<&str>,
     runtime: &str,
     thread: Option<&str>,
 ) -> Option<(String, Option<String>)> {
-    if let Some(agent) = runtime_id
-        .and_then(cloud_agent)
-        .or_else(|| cloud_agent(runtime))
-    {
-        let thread = thread
-            .filter(|t| !t.starts_with(BEFORE_HOST_SESSION_PREFIX))
-            .map(str::to_owned);
-        return Some((agent, thread));
-    }
-    if runtime_id.is_some_and(is_built_in_agent) || is_built_in_agent(runtime) {
-        let legacy_cloud_pi = runtime_id == Some("cloud-pi");
-        let thread = (!legacy_cloud_pi)
-            .then(|| thread.map(str::to_owned))
-            .flatten();
-        return Some((built_in_agent(), thread));
-    }
-    None
+    let agent = cloud_computer_agent(runtime_id.unwrap_or(runtime))?;
+    Some((agent, thread.map(str::to_owned)))
 }

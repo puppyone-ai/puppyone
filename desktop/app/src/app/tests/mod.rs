@@ -69,12 +69,12 @@ mod multi_machine_switch;
 mod native_surface_sash;
 #[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/other_computers.rs"]
 mod other_computers;
-#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/peer_projects.rs"]
-mod peer_projects;
 #[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/pane_actions.rs"]
 mod pane_actions;
 #[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/pane_layout.rs"]
 mod pane_layout;
+#[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/peer_projects.rs"]
+mod peer_projects;
 #[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/project_lifecycle.rs"]
 mod project_lifecycle;
 #[path = "../../../../../tests/regression/workbench/integration/po_app/app/tests/save_status.rs"]
@@ -218,7 +218,9 @@ fn cloud_project_responder() -> crate::cloud::auth::Responder {
     std::sync::Arc::new(|request| {
         let project = "project-a";
         let path = request.path.as_str();
-        Ok(if path.ends_with("/repository-context") {
+        Ok(if path.ends_with("/organizations/") {
+            serde_json::json!([{"id":"org-personal", "name":"Personal", "is_default":true, "can_create_projects":true}])
+        } else if path.ends_with("/repository-context") {
             serde_json::json!({"code": 0, "data": {
                 "target": {"kind": "project_root", "project_id": project},
                 "project": {"id": project, "name": "Fixture Cloud",
@@ -341,7 +343,7 @@ fn with_catalog(fallback: crate::cloud::auth::Responder) -> crate::cloud::auth::
     std::sync::Arc::new(move |request| {
         if request.path.contains("/projects/") && !request.path.contains("/projects/project-a") {
             return Ok(serde_json::json!({"code": 0, "data": [
-                {"id": "project-a", "name": "Fixture Cloud", "updated_at": "2026-10-01T00:00:00Z"}]}));
+                {"id": "project-a", "name": "Fixture Cloud", "org_id": "org-personal", "updated_at": "2026-10-01T00:00:00Z"}]}));
         }
         fallback(request)
     })

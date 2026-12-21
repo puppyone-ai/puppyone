@@ -716,7 +716,7 @@ impl Access {
             russh::client::connect_stream(config, stream, Verifier { host_key }),
         )
         .await
-        .map_err(|_| HostError::new("device_offline"))?
+        .map_err(|_| HostError::new("device_timeout"))?
         .map_err(|_| HostError::new("network_unavailable"))?;
         let auth = handle
             .authenticate_openssh_cert(folder, Arc::new(key), certificate)

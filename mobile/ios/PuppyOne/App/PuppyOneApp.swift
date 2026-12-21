@@ -36,6 +36,13 @@ struct PuppyOneApp: App {
             RootView()
                 .environment(store)
                 .environment(\.computerShapes, store.shapes)
+                .task(id: phase == .active && store.signedIn) {
+                    guard phase == .active, store.signedIn else { return }
+                    while !Task.isCancelled {
+                        do { try await Task.sleep(for: .seconds(30)) } catch { return }
+                        if store.signedIn && !store.signingOut { store.refreshPersonal() }
+                    }
+                }
                 // Asked once the account's computers are on screen: never over the sign-in page, nor while
                 // a saved sign-in is still being checked (it may turn out expired).
                 .task(id: store.askForNotifications) {
@@ -50,7 +57,8 @@ struct PuppyOneApp: App {
         .onChange(of: store.preferences.notifyNeedsMe) { Task { await store.registerPush() } }
         .onChange(of: store.preferences.notifyFinish) { Task { await store.registerPush() } }
         .onChange(of: phase) { _, p in
-            if p != .active { store.navigator.tookOver.removeAll() }
+            if p != .active { store.releaseInput() }
+            if p == .background, let cid = store.navigator.currentComputer { store.workspaces[cid]?.chats.draft.picker.stop() }
             if p == .active {
                 LiveActivities.sync(store)
                 store.reload()

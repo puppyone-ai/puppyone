@@ -361,6 +361,9 @@ impl ViewerSurface for TextSurface {
                 view.dispatch(config_transaction(style), cx);
             });
         }
+        if let Some(source) = &self.source {
+            source.set_reading_style(style, cx);
+        }
     }
 
     fn set_chrome_inset(&self, top: f32, cx: &mut App) {

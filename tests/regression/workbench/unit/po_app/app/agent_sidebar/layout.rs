@@ -112,53 +112,15 @@ fn sticky_header_never_flickers_at_top_and_pushes_out_cleanly() {
 }
 
 #[test]
-fn default_grid_keeps_own_devices_out_of_team_tiles_and_surfaces_unread_groups() {
-    use crate::workspace::cloud::machines::CloudMachine;
-    let machine = |machine: Machine, org: Option<&str>| MachineDescriptor {
-        key: String::new(),
-        entry: org.map(|id| CloudEntry {
-            org: Some(id.into()),
-            ..Default::default()
-        }),
-        machine,
-        display_name: "computer".into(),
-        identity: ComputerIdentity::local_default(),
-        connecting: false,
-        creating: false,
-        summary: Summary::default(),
-        remote_online: None,
-        remote_muted: false,
-        remote_can_chat: false,
-    };
-    let all = vec![
-        machine(Machine::Local, None),
-        machine(Machine::remote("CNM"), None),
-        machine(Machine::Cloud("personal".into()), Some("one")),
-        machine(Machine::Cloud("team".into()), Some("two")),
-        machine(Machine::Cloud("other".into()), Some("three")),
-    ];
-    let spaces = ["one", "two", "three"].map(|id| CloudMachine {
-        id: id.into(),
-        name: "same name".into(),
-        is_default: id == "one",
+fn all_sidebar_layouts_use_the_same_explicit_organization() {
+    let computers = [Some("one"), Some("two"), None].map(|org| CloudEntry {
+        name: "identical name".to_owned(),
+        org: org.map(str::to_owned),
         ..Default::default()
     });
-    let mut personal = SidebarLayout {
-        rail_machines: all.clone(),
-        ..Default::default()
-    };
-    personal.rail_machines[3].summary.unread = 1;
-    personal.group_computers(&Machine::Local, &spaces);
-    assert_eq!(personal.rail_machines.len(), 3);
-    assert_eq!(personal.computer_groups.len(), 3);
-    assert!(personal.computer_groups[1].attention);
-    let mut team = SidebarLayout {
-        rail_machines: all,
-        ..Default::default()
-    };
-    let active = Machine::Cloud("team".into());
-    team.group_computers(&active, &spaces);
-    assert_eq!(team.rail_machines.len(), 1);
-    assert_eq!(team.rail_machines[0].machine, active);
-    assert!(team.computer_groups[0].target.is_local());
+    use crate::features::cloud::projects_in;
+    assert_eq!(projects_in(&computers, "one"), computers[..1]);
+    assert_eq!(projects_in(&computers, "two"), computers[1..2]);
+    assert!(projects_in(&computers, "empty organization").is_empty());
+    assert!(projects_in(&computers, "").is_empty());
 }

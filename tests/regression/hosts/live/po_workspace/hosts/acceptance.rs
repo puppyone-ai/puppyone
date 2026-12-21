@@ -181,24 +181,37 @@ impl Access {
             Box::new(MemoryKeys::default()),
             &account.api,
         );
+        // A uses the legacy registration. B exercises the same signed DeviceId
+        // contract as the desktop and keeps the registration for caller proofs.
+        let profile = uuid::Uuid::new_v4();
+        let name = "Rust acceptance B";
+        let platform = super::service::platform();
         let owner = identity
-            .register(&account.user, |public_key| {
-                let registration = account
-                    .blocking(
-                        "POST",
-                        "/hosts/devices",
-                        Some(json!({
-                            "name": "Rust acceptance B",
-                            "public_key": public_key,
-                            "platform": super::service::platform(),
-                        })),
-                    )
-                    .map_err(|(status, _)| format!("register access device: HTTP {status}"))?;
-                registration["device_id"]
-                    .as_str()
-                    .map(str::to_owned)
-                    .ok_or_else(|| "missing access device id".to_owned())
-            })
+            .register_named(
+                &account.user,
+                false,
+                Some((name.to_owned(), platform.to_owned())),
+                Some(profile),
+                |public_key, proof| {
+                    let registration = account
+                        .blocking(
+                            "POST",
+                            "/hosts/devices",
+                            Some(json!({
+                                "name": name,
+                                "public_key": public_key,
+                                "platform": platform,
+                                "identity": proof.expect("signed DeviceId"),
+                            })),
+                        )
+                        .map_err(|(status, _)| format!("register access device: HTTP {status}"))?;
+                    assert_eq!(registration["device_id"], json!(profile));
+                    registration["registration_id"]
+                        .as_str()
+                        .map(str::to_owned)
+                        .ok_or_else(|| "missing registration id".to_owned())
+                },
+            )
             .unwrap();
         let guard = TestDevice {
             account: account.clone(),
@@ -258,36 +271,26 @@ impl Cloud for Access {
         url::Url::parse(&api.origin().ascii_serialization()).unwrap()
     }
     fn tunnel(&self, url: &url::Url) -> Result<Box<dyn Socket>, HostError> {
-        use tokio_tungstenite::tungstenite::{client::IntoClientRequest, http::HeaderValue};
-        let mut request = url.as_str().into_client_request().unwrap();
-        request.headers_mut().insert(
-            "Sec-WebSocket-Protocol",
-            HeaderValue::from_str(&format!(
-                "version.v1, version.bearer.{}",
-                self.account.token
-            ))
-            .unwrap(),
-        );
+        let routes = crate::cloud::auth::Routes::new().unwrap();
+        let bearer = format!("version.bearer.{}", self.account.token);
         let folder = url
             .path()
             .strip_prefix("/api/v1/hosts/folders/")
             .and_then(|suffix| suffix.strip_suffix("/tunnel"))
             .expect("tunnel folder");
-        for (name, value) in self.headers("tunnel", folder) {
-            let name =
-                tokio_tungstenite::tungstenite::http::HeaderName::from_bytes(name.as_bytes())
-                    .unwrap();
-            request
-                .headers_mut()
-                .insert(name, HeaderValue::from_str(&value).unwrap());
-        }
-        let connect = tokio_tungstenite::connect_async(request);
+        let proof = self.headers("tunnel", folder);
+        let connect = routes.websocket(
+            url,
+            Some(("version.v1", &bearer)),
+            &proof,
+            Duration::from_secs(20),
+        );
         let connected = match tokio::runtime::Handle::try_current() {
             Ok(handle) => tokio::task::block_in_place(|| handle.block_on(connect)),
             Err(_) => runtime().block_on(connect),
         };
         connected
-            .map(|(socket, _)| Box::new(socket) as Box<dyn Socket>)
+            .map(|socket| Box::new(socket) as Box<dyn Socket>)
             .map_err(|e| {
                 eprintln!("tunnel refused: {e}");
                 HostError::new("tunnel_unavailable")

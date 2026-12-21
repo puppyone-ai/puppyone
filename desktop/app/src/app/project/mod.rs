@@ -17,10 +17,10 @@ use super::session::DocumentSession;
 use crate::documents::Intent;
 use crate::features::settings::{PreferencesStore, WorkspaceView};
 use crate::file_bench::workbench::resource_operations::Outcome;
+use crate::file_bench::workbench::runtime::FailedCloudOpen;
 use crate::model::Node;
 use crate::workspace;
 use crate::workspace::Workspace;
-use crate::workspace::cloud::opening::Failure;
 use crate::workspace::machine::WorkspaceTarget;
 use gpui::{prelude::*, *};
 use std::{path::PathBuf, sync::Arc};
@@ -32,6 +32,11 @@ pub(super) struct PendingAgentStart {
     pub root: PathBuf,
     pub runtime_id: String,
     pub prompt: String,
+}
+
+pub(super) enum WorkspaceNotice {
+    Message(String),
+    Hours { project: String },
 }
 
 /// The project this window shows and how it came to show it: its name, the
@@ -70,7 +75,7 @@ pub(super) struct WindowProject {
     /// How many projects this window has entered (`workspaceEntryIntent`).
     pub entries: u64,
     /// `workspaceSurfaceError`: the workspace's change subscription failed.
-    pub notice: Option<String>,
+    pub notice: Option<WorkspaceNotice>,
     /// The hosted Project shown is reconnecting on its own after its lease
     /// ended (a quiet notice, no Retry).
     pub reconnecting: bool,
@@ -86,6 +91,7 @@ pub(super) struct WindowProject {
 
 /// What the picker found, later, and what the notices ask.
 pub(super) enum ProjectEvent {
+    ReviewHours(String),
     /// The folder picker closed: the window pumps the runtime again.
     Picked,
     Error(String),
@@ -100,7 +106,7 @@ pub(super) struct Pumped {
     pub failure: Option<(PathBuf, String)>,
     pub device_failure: Option<(WorkspaceTarget, String)>,
     /// A Cloud opening that failed: the Project and why.
-    pub cloud_failure: Option<(String, Failure)>,
+    pub cloud_failure: Option<FailedCloudOpen>,
     /// Live server boot stage of an in-flight Cloud opening: `(project_id, stage)`.
     pub cloud_boot_stage: Option<(String, crate::workspace::cloud::opening::BootStage)>,
     /// A close a document could not finish (`finishInterceptedClose`).
@@ -111,6 +117,7 @@ pub(super) struct Pumped {
     pub entered: Option<(Arc<Workspace>, Vec<Node>)>,
     /// Cloud workspaces speculatively pre-warmed off the critical path.
     pub prewarmed: Vec<(Arc<Workspace>, Vec<Node>)>,
+    pub failed_prewarms: Vec<FailedCloudOpen>,
     /// Cloud projects whose workspace lease was lost (idle sleep / replacement)
     /// so `MachinePool` resets Compute Plane to `Cold` and detaches stale `workbench_id`.
     pub lost_cloud_projects: Vec<String>,
@@ -200,7 +207,10 @@ impl ProjectLifecycle {
             opening_focus: Default::default(),
         }
     }
-    pub(super) fn files<'a>(&self, cx: &'a App) -> &'a crate::file_bench::workbench::runtime::Runtime {
+    pub(super) fn files<'a>(
+        &self,
+        cx: &'a App,
+    ) -> &'a crate::file_bench::workbench::runtime::Runtime {
         self.docs.read(cx)
     }
     /// The local project this window shows.
@@ -282,6 +292,7 @@ impl ProjectLifecycle {
                 operations: std::mem::take(&mut d.operation_results),
                 entered: None,
                 prewarmed: d.take_prewarmed(),
+                failed_prewarms: std::mem::take(&mut d.failed_prewarms),
                 lost_cloud_projects: Vec::new(),
                 children: d.children_update.take(),
                 revealed: None,
@@ -290,8 +301,10 @@ impl ProjectLifecycle {
         if pending_device
             && self.files(cx).preparing_device().is_none()
             && let Some(target @ WorkspaceTarget::Remote { .. }) = self.record.silent_switch.clone()
-            && let Some(message) = self.files(cx).error.clone()
             && self.files(cx).tree_update.is_none()
+            // The Files pane owns a silent switch failure. Do not also
+            // cover the chat's Retry action with the global file dialog.
+            && let Some(message) = self.docs.update(cx, |d, _| d.error.take())
         {
             self.record.silent_switch = None;
             self.record.pending_create = None;
@@ -305,10 +318,15 @@ impl ProjectLifecycle {
         if self.record.restoring_open && self.files(cx).workspace.is_some() {
             self.record.restoring_open = false;
         }
-        if let Some(failure) = self.docs.update(cx, |d, _| d.take_cloud_failure()) {
+        if let Some(failed) = self.docs.update(cx, |d, _| d.take_cloud_failure())
+            && self.record.cloud.as_ref() == Some(&failed.project)
+            && crate::features::cloud::account::broker_and_binding(cx).is_some_and(|(_, b)| {
+                crate::documents::AuthorityKey::from_binding(&b) == failed.authority
+            })
+        {
             self.record.silent_switch = None;
             self.record.pending_create = None;
-            pumped.cloud_failure = Some((self.record.cloud.clone().unwrap_or_default(), failure));
+            pumped.cloud_failure = Some(failed);
         }
         if pumped.close_refused {
             self.docs.update(cx, |d, _| d.error = None);
@@ -399,7 +417,7 @@ impl ProjectLifecycle {
         self.record.reconnecting = false;
         let fields = match &outcome {
             Ok(()) => vec![("outcome", "rebound")],
-            Err(error) => vec![("outcome", "failed"), ("error", error.as_str())],
+            Err(error) => vec![("outcome", "failed"), ("error", error.message.as_str())],
         };
         crate::platform::diagnostics::note("[cloud-recovery] quiet reopen ended", &fields);
         match outcome {
@@ -407,13 +425,45 @@ impl ProjectLifecycle {
                 self.record.notice = None;
                 (true, None)
             }
-            Err(_) => {
+            Err(error) => {
                 self.reopen_declined = true;
-                self.record.notice =
-                    Some(crate::localization::t("native.cloud.reconnectFailed").into());
-                (false, self.hosted(cx))
+                let hosted = self.hosted(cx);
+                self.record.notice = Some(match &hosted {
+                    Some(project)
+                        if error.code == Some("workspace-hours-exhausted")
+                            && self.hours_target_current(project, cx) =>
+                    {
+                        WorkspaceNotice::Hours {
+                            project: project.clone(),
+                        }
+                    }
+                    _ => WorkspaceNotice::Message(
+                        crate::localization::t("native.cloud.reconnectFailed").into(),
+                    ),
+                });
+                cx.notify();
+                (false, hosted)
             }
         }
+    }
+    pub(super) fn hours_target_current(&self, project: &str, cx: &App) -> bool {
+        use crate::features::{cloud, flags};
+        !self.home
+            && !self.opening(cx)
+            && flags::payments_enabled(&self.preferences, cx)
+            && flags::cloud_enabled(&self.preferences, cx)
+            && self.hosted(cx).as_deref() == Some(project)
+            && cloud::owner_of(project, cx).is_some()
+            && self
+                .files(cx)
+                .workspace
+                .as_ref()
+                .and_then(|ws| ws.agent_target())
+                .is_some_and(|target| {
+                    target.project == project
+                        && cloud::account::broker_and_binding(cx)
+                            .is_some_and(|(_, current)| current == target.binding)
+                })
     }
     /// The service ended the lease of the hosted Project shown (it was
     /// replaced or retired while open): it reopens quietly, its documents
@@ -446,8 +496,9 @@ impl ProjectLifecycle {
         {
             self.reopen_declined = true;
             self.record.reconnecting = false;
-            self.record.notice =
-                Some(crate::localization::t("native.cloud.reconnectFailed").into());
+            self.record.notice = Some(WorkspaceNotice::Message(
+                crate::localization::t("native.cloud.reconnectFailed").into(),
+            ));
             crate::platform::diagnostics::note(
                 "[cloud-recovery] lease lost again; asking the person",
                 &[],

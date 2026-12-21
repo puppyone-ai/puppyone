@@ -20,7 +20,7 @@ use crate::ui::components::{
 use crate::ui::loading::{self, model::Shape};
 use crate::workspace::cloud::billing::Quote;
 use crate::workspace::cloud::pricing::{
-    self, AddOnKind, AddOnOffer, CatalogView, PLAN_ORDER, PlanHolding, PlanId, PlanOffer,
+    self, AddOnOffer, CatalogView, PLAN_ORDER, PlanHolding, PlanId, PlanOffer,
 };
 use gpui::{prelude::*, *};
 use gpui_kit::{
@@ -73,7 +73,7 @@ fn described(
         .py(px(8.))
 }
 /// A value and what qualifies it, each its own run:
-/// `Team · 3 people · $60 / month`.
+/// `Team · 3 people · $120 / month`.
 fn facts(value: Option<String>, facts: Vec<String>, t: Theme) -> Div {
     let lead = value.is_some();
     h_flex()
@@ -123,7 +123,7 @@ fn held_monthly(view: &CatalogView, holding: &PlanHolding) -> Option<i64> {
         let offer = view.plan(holding.plan()?)?;
         Some(
             offer.price_cents
-                * if offer.per_person {
+                * if offer.per_person || holding.seats > 1 {
                     holding.seats as i64
                 } else {
                     1
@@ -143,7 +143,7 @@ fn monthly_change(from: Option<i64>, to: i64, currency: &str) -> String {
     }
 }
 fn plan_name(id: PlanId) -> String {
-    tr(&format!("settings.plan.name.{}", id.key())).to_owned()
+    tr(&format!("native.plan.name.{}", id.key())).to_owned()
 }
 
 /// Forty cells in one row: used, held by agents still running, left. Only
@@ -255,7 +255,7 @@ impl SettingsWorkspaceSurface {
             v_flex()
                 .gap(px(16.))
                 .when(member_without_summary, |d| {
-                    d.child(SettingsNote::new(tr("settings.plan.space.managedByOwner")))
+                    d.child(SettingsNote::new(tr("native.billing.ownerOnly")))
                 })
                 .when(waiting && !member_without_summary, |d| {
                     d.child(
@@ -353,29 +353,18 @@ impl SettingsWorkspaceSurface {
             .clone();
         // Only the space's owner can buy or change; others see the plan.
         let owner = snapshot.can_manage_billing == Some(true);
-        let sellable =
-            !snapshot.catalog_unavailable && view.authoritative && !controller.disabled && owner;
+        let sellable = !snapshot.catalog_unavailable
+            && !snapshot.error
+            && view.authoritative
+            && !controller.disabled
+            && owner
+            && controller.polling.is_none();
         let busy = controller.acting || snapshot.loading || controller.polling.is_some();
-        let held_plan = summary
-            .as_ref()
-            .map(|s| s.plan_id.clone())
-            .unwrap_or_default();
         let portal = summary.as_ref().is_some_and(|s| s.portal_available);
         let seat_changes = summary.as_ref().is_some_and(|s| s.seat_changes_available);
-        let add_ons: Vec<AddOnOffer> =
-            if !snapshot.catalog_unavailable && owner && holding.subscribed {
-                view.add_ons
-                    .iter()
-                    .filter(|a| a.available_on.contains(&held_plan))
-                    .cloned()
-                    .collect()
-            } else {
-                vec![]
-            };
-
         let mut actions = vec![];
         if owner && holding.subscribed {
-            if current.per_person
+            if (current.per_person || (current.id == PlanId::Pro && holding.seats > 1))
                 && sellable
                 && seat_changes
                 && holding.scheduled.is_none()
@@ -386,6 +375,50 @@ impl SettingsWorkspaceSurface {
                         .label(tr("native.plan.changePeople"))
                         .disabled(busy)
                         .on_click(cx.listener(|s, _, _, cx| s.change_people(cx)))
+                        .into_any_element(),
+                );
+            }
+            if !holding.cancel_at_period_end && controller.target.is_none() {
+                actions.push(
+                    Button::new("plan-stop-renewal")
+                        .label(tr(if controller.stop_requested {
+                            "native.plan.confirming"
+                        } else if controller.confirming_stop {
+                            "native.plan.confirmStop"
+                        } else {
+                            "native.plan.stopRenewal"
+                        }))
+                        .disabled(
+                            controller.acting || snapshot.loading || controller.stop_requested,
+                        )
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            s.open_billing(super::prompt::BillingIntent::Stop, None, cx)
+                        }))
+                        .into_any_element(),
+                );
+            } else if holding.cancel_at_period_end
+                && sellable
+                && view.plans.iter().any(|p| p.purchasable)
+                && controller.target.is_none()
+                && !matches!(
+                    summary.as_ref().map(|s| s.status.as_str()),
+                    Some("past_due" | "disputed")
+                )
+            {
+                actions.push(
+                    Button::new("plan-resume-renewal")
+                        .label(tr(if controller.resume_requested {
+                            "native.plan.confirming"
+                        } else {
+                            "native.plan.resumeRenewal"
+                        }))
+                        .disabled(
+                            controller.acting
+                                || snapshot.loading
+                                || controller.polling.is_some()
+                                || controller.resume_requested,
+                        )
+                        .on_click(cx.listener(|s, _, _, cx| s.resume_renewal(cx)))
                         .into_any_element(),
                 );
             }
@@ -402,6 +435,81 @@ impl SettingsWorkspaceSurface {
         }
 
         let mut notices = vec![];
+        if owner && !snapshot.error {
+            for (id, label) in [
+                ("agent_hours_100", "native.plan.legacyHours"),
+                ("storage_10gb", "native.plan.legacyStorage"),
+            ] {
+                if summary
+                    .iter()
+                    .flat_map(|s| s.add_ons.iter().flatten())
+                    .any(|a| {
+                        a.add_on_id == id
+                            && a.quantity > 0
+                            && !a.cancel_at_period_end
+                            && matches!(a.status.as_str(), "active" | "past_due")
+                    })
+                {
+                    notices.push(
+                        row(
+                            tr(label),
+                            Button::new(SharedString::from(format!("legacy-stop-{id}")))
+                                .label(tr(if controller.confirming_legacy == Some(id) {
+                                    "native.plan.confirmStop"
+                                } else {
+                                    "native.plan.stopRenewal"
+                                }))
+                                .disabled(busy)
+                                .on_click(cx.listener(move |s, _, _, cx| s.stop_legacy(id, cx))),
+                        )
+                        .into_any_element(),
+                    );
+                }
+            }
+        }
+        if sellable
+            && current.id == PlanId::Pro
+            && controller
+                .operations
+                .iter()
+                .any(|op| op.kind == "member_activation" && op.action_required && !op.terminal)
+        {
+            notices.push(SettingsNote::new(tr("native.billing.needTeam")).into_any_element());
+        }
+        if sellable
+            && current.id != PlanId::Pro
+            && seat_changes
+            && holding.scheduled.is_none()
+            && controller.target.is_none()
+            && let Some(op) = controller.operations.iter().find(|op| {
+                op.kind == "member_activation"
+                    && op.action_required
+                    && !op.terminal
+                    && op.target_seat_quantity.is_some_and(|n| n > holding.seats)
+            })
+        {
+            let operation = op.id.clone();
+            let seats = op.target_seat_quantity.unwrap();
+            notices.push(
+                row(
+                    tr("native.billing.seatTitle"),
+                    Button::new("review-member-seat")
+                        .label(tr("native.billing.review"))
+                        .disabled(busy)
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.open_billing(
+                                super::prompt::BillingIntent::Seats {
+                                    operation: operation.clone(),
+                                    seats,
+                                },
+                                None,
+                                cx,
+                            )
+                        })),
+                )
+                .into_any_element(),
+            );
+        }
         if holding.scheduled.is_some() {
             let keep = (owner && sellable && current.purchasable && controller.target.is_none())
                 .then(|| current.catalog_plan.clone())
@@ -443,9 +551,7 @@ impl SettingsWorkspaceSurface {
             actions,
             notices,
             change,
-            if holding.subscribed {
-                "native.plan.freeUpOrAdd"
-            } else if sellable {
+            if sellable && current.id != PlanId::Team {
                 "native.plan.freeUpOrUpgrade"
             } else {
                 "native.plan.freeUp"
@@ -463,7 +569,7 @@ impl SettingsWorkspaceSurface {
                     .gap(px(6.))
                     .child(summary)
                     .when(snapshot.can_manage_billing == Some(false), |d| {
-                        d.child(SettingsNote::new(tr("settings.plan.space.managedByOwner")))
+                        d.child(SettingsNote::new(tr("native.billing.ownerOnly")))
                     })
                     .children(loose_error.map(|e| SettingsNote::new(tr(e)).danger()))
                     .when(snapshot.error, |d| {
@@ -476,7 +582,6 @@ impl SettingsWorkspaceSurface {
                         ))
                     }),
             )
-            .children(self.add_ons(&add_ons, &holding, sellable, t, cx))
             .child(self.plan_rows(
                 &view,
                 &holding,
@@ -514,7 +619,7 @@ impl SettingsWorkspaceSurface {
             facts_list.push(tr(&format!("settings.plan.status.{}", status.key())).to_owned());
         }
         if holding.subscribed {
-            if offer.per_person {
+            if offer.per_person || holding.seats > 1 {
                 facts_list.push(tf(
                     "settings.plan.peopleUnit",
                     &[("count", Arg::Number(holding.seats as i64))],
@@ -523,7 +628,7 @@ impl SettingsWorkspaceSurface {
             // Until the catalog answers, the plan's own price stands in.
             let monthly = holding.monthly_cents.unwrap_or(
                 offer.price_cents
-                    * if offer.per_person {
+                    * if offer.per_person || holding.seats > 1 {
                         holding.seats as i64
                     } else {
                         1
@@ -842,12 +947,6 @@ impl SettingsWorkspaceSurface {
             (true, true) => "native.plan.otherPlans",
         };
         let controller = &self.plan_page.controller;
-        let portal = self
-            .plan_page
-            .snapshot
-            .summary
-            .as_ref()
-            .is_some_and(|s| s.portal_available);
         // While a change is paid or settled nothing else is offered.
         let paying = controller.polling.is_some();
         let busy = controller.acting || self.plan_page.snapshot.loading;
@@ -874,9 +973,13 @@ impl SettingsWorkspaceSurface {
                 Reader::SignedOut => Offer::SignIn,
                 Reader::Unread | Reader::Member => Offer::Nothing,
                 Reader::Owner if open || paying => Offer::Nothing,
-                // Leaving a paid plan is a cancellation, which lives with
-                // invoices at the payment provider.
-                Reader::Owner if plan.id == PlanId::Free => Offer::MoveToFree,
+                // Use the current plan's stop-renewal confirmation, never a
+                // second cancellation path via the purchase-gated Portal.
+                Reader::Owner
+                    if plan.id == PlanId::Free || (plan.id == PlanId::Pro && holding.seats > 1) =>
+                {
+                    Offer::Nothing
+                }
                 Reader::Owner if !(sellable && plan.purchasable && plan.catalog_plan.is_some()) => {
                     Offer::ComingSoon
                 }
@@ -906,15 +1009,6 @@ impl SettingsWorkspaceSurface {
             let action: Option<AnyElement> = match offer {
                 Offer::SignIn => Some(self.sign_in_to_choose(plan.id, cx).into_any_element()),
                 Offer::Nothing => None,
-                Offer::MoveToFree => Some(
-                    Button::new("plan-move-to-free")
-                        .variant(ButtonVariant::Ghost)
-                        .label(tr("settings.plan.moveToFree"))
-                        .trailing(Icon::new("external-link").small())
-                        .disabled(busy || !portal)
-                        .on_click(cx.listener(|s, _, _, cx| s.open_portal(cx)))
-                        .into_any_element(),
-                ),
                 Offer::ComingSoon => Some(
                     div()
                         .text_color(t.subtle)
@@ -951,7 +1045,7 @@ impl SettingsWorkspaceSurface {
                 .test_support()
                 .into_any_element();
             rows.push(if open {
-                let stepper = plan.per_person.then(|| {
+                let stepper = (plan.per_person && !holding.subscribed).then(|| {
                     self.people_stepper(plan.minimum_seats.max(1), cx)
                         .into_any_element()
                 });
@@ -963,7 +1057,7 @@ impl SettingsWorkspaceSurface {
         // A chosen tile is confirmed under the tiles, as a row's change is
         // under its row.
         let chosen = chosen_tile.map(|plan| {
-            let stepper = plan.per_person.then(|| {
+            let stepper = (plan.per_person && !holding.subscribed).then(|| {
                 self.people_stepper(plan.minimum_seats.max(1), cx)
                     .into_any_element()
             });
@@ -1044,9 +1138,7 @@ impl SettingsWorkspaceSurface {
             }
             // Chosen, paid for, or not the reader's to buy: the foot keeps
             // its height so the tiles stay level.
-            Offer::Nothing | Offer::MoveToFree => {
-                div().h(px(theme::control_compact())).into_any_element()
-            }
+            Offer::Nothing => div().h(px(theme::control_compact())).into_any_element(),
         };
         let hover_border = theme::mix(t.accent, t.border, 0.42);
         let hover_bg = theme::mix(t.selected, t.panel, 0.72);
@@ -1133,156 +1225,17 @@ impl SettingsWorkspaceSurface {
             .into_any_element()
     }
 
-    /// Extra hours and storage as monthly packs on a paid plan: one row
-    /// each, a new quantity priced and confirmed under its row.
-    fn add_ons(
-        &self,
-        offers: &[AddOnOffer],
-        holding: &PlanHolding,
-        sellable: bool,
-        t: Theme,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        if offers.is_empty() {
-            return None;
-        }
-        let mut offers: Vec<&AddOnOffer> = offers.iter().collect();
-        offers.sort_by_key(|o| o.kind == AddOnKind::Storage);
-        let state = &self.plan_page.controller.add_on;
-        let draft = state.draft.clone();
-        let mut rows: Vec<AnyElement> = vec![];
-        for offer in offers {
-            let kind = match offer.kind {
-                AddOnKind::Hours => "hours",
-                AddOnKind::Storage => "storage",
-            };
-            let held = holding.add_ons.get(&offer.id).copied().unwrap_or(0);
-            let shown = match &draft {
-                Some((id, quantity)) if id == &offer.id => *quantity,
-                _ => held,
-            };
-            let id = offer.id.clone();
-            let entity = cx.entity();
-            // Hours packs buy computer time.
-            let label = if kind == "hours" {
-                tr("native.plan.addOnComputerHours")
-            } else {
-                tr(&format!("settings.plan.addOn.{kind}"))
-            };
-            let (fewer, more) = stepper_labels(label);
-            let pack = row(
-                label,
-                h_flex()
-                    .gap(px(8.))
-                    .child(div().text_color(t.subtle).whitespace_nowrap().child(tf(
-                        &format!("settings.plan.addOn.{kind}Detail"),
-                        &[
-                            ("hours", f::hours(offer.hours).into()),
-                            ("amount", f::storage(offer.storage_bytes).into()),
-                            (
-                                "price",
-                                f::money(Some(offer.price_cents), &offer.currency).into(),
-                            ),
-                        ],
-                    )))
-                    .child(
-                        Stepper::new(format!("plan-add-on-{}", offer.id), shown)
-                            .range(0, offer.max_quantity.max(0) as u64)
-                            .labels(fewer, more)
-                            .disabled(
-                                state.pending
-                                    || !sellable
-                                    || draft.as_ref().is_some_and(|(d, _)| d != &offer.id),
-                            )
-                            .on_change(move |quantity, _, cx| {
-                                let id = id.clone();
-                                entity.update(cx, |s, cx| s.draft_add_on(id, quantity, held, cx))
-                            }),
-                    ),
-            );
-            let Some(quantity) = draft
-                .as_ref()
-                .filter(|(id, _)| id == &offer.id)
-                .map(|(_, quantity)| *quantity)
-            else {
-                rows.push(pack.into_any_element());
-                continue;
-            };
-            // A new quantity is priced under its row, as a plan's change
-            // is: the pack's monthly total, then when it applies.
-            let price = |count: u64| count as i64 * offer.price_cents;
-            let when = if held == 0 {
-                "settings.plan.quoteNote"
-            } else if quantity > held {
-                "native.plan.chargedNow"
-            } else {
-                "native.plan.addOnNext"
-            };
-            rows.push(
-                SettingsChange::new()
-                    .child(pack)
-                    .child(row(
-                        tr("native.plan.monthlyTotal"),
-                        div()
-                            .text_color(t.text)
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(monthly_change(
-                                (held > 0).then(|| price(held)),
-                                price(quantity),
-                                &offer.currency,
-                            )),
-                    ))
-                    .child(
-                        SettingRow::new("")
-                            .label_element(change_note(tr(when)))
-                            .control(choices(
-                                Button::new("plan-add-on-cancel")
-                                    .label(tr("settings.plan.cancel"))
-                                    .disabled(state.pending)
-                                    .on_click(cx.listener(|s, _, _, cx| {
-                                        s.plan_page.controller.add_on.draft = None;
-                                        cx.notify();
-                                    })),
-                                Button::new("plan-add-on-confirm")
-                                    .variant(ButtonVariant::OutlinePrimary)
-                                    .label(tr(if held == 0 {
-                                        "settings.plan.confirmAndPay"
-                                    } else {
-                                        "settings.plan.confirm"
-                                    }))
-                                    .when(held == 0, |b| {
-                                        b.trailing(Icon::new("external-link").small())
-                                    })
-                                    .disabled(state.pending)
-                                    .on_click(cx.listener(|s, _, _, cx| s.confirm_add_on(cx))),
-                            )),
-                    )
-                    .into_any_element(),
-            );
-        }
-        Some(
-            v_flex()
-                .gap(px(6.))
-                .child(
-                    SettingsSubsection::new()
-                        .title(tr("settings.plan.addOnsTitle"))
-                        .children(rows),
-                )
-                .children(state.message.map(|(message, error)| {
-                    let note = SettingsNote::new(tr(message));
-                    if error { note.danger() } else { note }
-                }))
-                .into_any_element(),
-        )
-    }
-
     /// The people a change is for, from the plan's fewest to 500.
     fn people_stepper(&self, minimum: u64, cx: &mut Context<Self>) -> Stepper {
         let controller = &self.plan_page.controller;
         let entity = cx.entity();
         let (fewer, more) = stepper_labels(tr("settings.plan.peopleLabel"));
+        let max = match (&controller.target, self.plan_page.snapshot.summary.as_ref()) {
+            (Some(Target::People), Some(held)) if held.plan_id == "team_v2" => held.seat_quantity,
+            _ => 500,
+        };
         Stepper::new("plan-seats", controller.seats)
-            .range(minimum, 500)
+            .range(minimum, max)
             .labels(fewer, more)
             .disabled(controller.polling.is_some())
             .on_change(move |seats, _, cx| entity.update(cx, |s, cx| s.set_plan_seats(seats, cx)))
@@ -1334,51 +1287,71 @@ fn computer_hours_note(hours: pricing::ComputerHours) -> Option<SettingsNote> {
     (!parts.is_empty()).then(|| SettingsNote::new(parts.join(" · ")))
 }
 
-/// What a plan adds, in one line: Free and Team by their allowance,
-/// Enterprise as Team plus what differs from it.
+/// What a plan adds, in one line: Free and Pro by their allowance,
+/// Team as Pro plus what differs from it.
 /// What a listed plan offers its reader.
 #[derive(Clone, Copy)]
 enum Offer {
     SignIn,
     Nothing,
-    MoveToFree,
     ComingSoon,
     Choose { upgrade: bool },
 }
 
-/// What a paid plan gives, one line each, for its tile: Team by its
-/// allowance, Enterprise by what it adds to Team.
+/// What a paid plan gives, one line each, for its tile: Pro by its
+/// allowance, Team by what it adds to Pro.
 fn gain_list(plan: &PlanOffer) -> Vec<String> {
     let storage = plan
         .storage_bytes
         .map_or_else(|| tr("settings.plan.spec.unlimited").to_owned(), f::storage);
     let storage = tf(
-        "native.plan.gain.storagePerPerson",
+        if plan.per_person {
+            "native.plan.gain.storagePerPerson"
+        } else {
+            "native.plan.proStorage"
+        },
         &[("storage", storage.into())],
     );
     match plan.id {
         PlanId::Free => vec![gains(plan)],
+        PlanId::Pro => vec![
+            tr("native.billing.streamGain").to_owned(),
+            tf(
+                "native.plan.proHours",
+                &[("hours", f::hours(plan.agent_hours).into())],
+            ),
+            storage,
+            tf(
+                "native.plan.proProjects",
+                &[(
+                    "projects",
+                    Arg::Number(plan.projects.map_or(0, |n| n as i64)),
+                )],
+            ),
+            tf(
+                "native.plan.gain.fileSize",
+                &[("size", f::storage(plan.upload_bytes).into())],
+            ),
+            tr("native.plan.singleSeat").to_owned(),
+        ],
         PlanId::Team => vec![
             tf(
                 "native.plan.computerHoursPerPerson",
                 &[("hours", f::hours(plan.agent_hours).into())],
+            ),
+            tr("native.plan.gain.membersAndRoles").to_owned(),
+            tf(
+                "native.plan.gain.everythingIn",
+                &[("plan", plan_name(PlanId::Pro).into())],
             ),
             storage,
             tf(
                 "native.plan.gain.projectsEach",
                 &[(
                     "projects",
-                    Arg::Number(plan.projects.map_or(0, |n| n as i64)),
+                    Arg::Number(plan.projects.unwrap_or_default() as i64),
                 )],
             ),
-            tr("native.plan.gain.membersAndRoles").to_owned(),
-        ],
-        PlanId::Enterprise => vec![
-            tf(
-                "native.plan.gain.everythingIn",
-                &[("plan", plan_name(PlanId::Team).into())],
-            ),
-            storage,
             tf(
                 "native.plan.gain.history",
                 &[("history", f::history(plan.history_days).into())],
@@ -1402,17 +1375,18 @@ fn gains(plan: &PlanOffer) -> String {
                 ("projects", Arg::Number(projects)),
             ],
         ),
-        PlanId::Team => tf(
-            "native.plan.gains.team",
+        PlanId::Pro => tf(
+            "native.plan.gains.pro",
             &[
                 ("hours", f::hours(plan.agent_hours).into()),
                 ("storage", storage.into()),
                 ("projects", Arg::Number(projects)),
             ],
         ),
-        PlanId::Enterprise => tf(
-            "native.plan.gains.enterprise",
+        PlanId::Team => tf(
+            "native.plan.gains.team",
             &[
+                ("hours", f::hours(plan.agent_hours).into()),
                 ("storage", storage.into()),
                 ("history", f::history(plan.history_days).into()),
             ],

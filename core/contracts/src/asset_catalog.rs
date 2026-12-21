@@ -25,10 +25,12 @@ pub fn data() -> &'static Value {
     })
 }
 
-/// The seven meanings owned by TS PRODUCT_ICONS. Views request a meaning,
+/// Product icon meanings. Views request a meaning,
 /// not a concrete Lucide drawing; source coverage is checked exhaustively.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProductIcon {
+    Computers,
+    Add,
     Home,
     Folder,
     Local,
@@ -38,7 +40,9 @@ pub enum ProductIcon {
     Disclosure,
 }
 impl ProductIcon {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 9] = [
+        Self::Computers,
+        Self::Add,
         Self::Home,
         Self::Folder,
         Self::Local,
@@ -49,6 +53,8 @@ impl ProductIcon {
     ];
     pub fn id(self) -> &'static str {
         match self {
+            Self::Computers => "computers",
+            Self::Add => "add",
             Self::Home => "home",
             Self::Folder => "folder",
             Self::Local => "local",

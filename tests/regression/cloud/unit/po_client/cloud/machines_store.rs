@@ -11,7 +11,7 @@ impl services::Transport for FakeTransport {
     }
 }
 
-fn client_returning(result: Result<Value, services::Error>) -> services::Client {
+pub(super) fn client_returning(result: Result<Value, services::Error>) -> services::Client {
     services::Client::new(Arc::new(FakeTransport(Mutex::new(result))))
 }
 

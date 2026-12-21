@@ -2,6 +2,8 @@
 //! Server replies and the executor are controlled; no live payment is created.
 use super::*;
 use crate::workspace::cloud::billing::{self, Operation, Plan};
+#[path = "prompts.rs"]
+mod prompts;
 use std::{
     collections::{HashMap, VecDeque},
     sync::Mutex,
@@ -20,6 +22,25 @@ struct Server {
     operations: Vec<Value>,
     before_reply: HashMap<String, Box<dyn FnOnce() + Send>>,
 }
+fn v4_catalog() -> Value {
+    json!({"schema_version": "1.2", "runtime": {"unit_seconds": 60},
+        "plans": [
+            {"id": "free", "name": "Free", "public": true, "purchasable": false, "currency": "USD",
+                "price_per_seat_cents": 0, "seats": {"minimum": 1, "maximum": 1},
+                "runtime": {"fixed_units": 300, "units_per_seat": 0},
+                "fixed_limits": {"projects.max": 1, "upload.max_single_file_bytes": 100_000_000, "storage.max_bytes": 1000000000u64}},
+            {"id": "team_v2", "name": "Pro", "public": true, "purchasable": true, "currency": "USD",
+                "price_per_seat_cents": 2000, "seats": {"minimum": 1, "maximum": 1},
+                "runtime": {"fixed_units": 0, "units_per_seat": 2400},
+                "fixed_limits": {"upload.max_single_file_bytes": 1_000_000_000},
+                "per_seat_limits": {"projects.max": 5, "storage.max_bytes": 10000000000u64}},
+            {"id": "enterprise_v2", "name": "Team", "public": true, "purchasable": true,
+                "currency": "USD", "price_per_seat_cents": 4000, "seats": {"minimum": 1, "maximum": null},
+                "runtime": {"fixed_units": 0, "units_per_seat": 6000},
+                "fixed_limits": {"history.retention_days": 365, "upload.max_single_file_bytes": 1_000_000_000},
+                "per_seat_limits": {"projects.max": 20, "storage.max_bytes": 20000000000u64}}]})
+}
+
 fn plan() -> Plan {
     serde_json::from_value(json!({"id":"team_v2","name":"Team","public":true,"purchasable":true,"currency":"USD","price_per_seat_cents":2000,"seats":{"minimum":1,"maximum":14}})).unwrap()
 }
@@ -193,7 +214,7 @@ impl BillingFixture {
 }
 #[test]
 fn reopening_the_same_scope_rejects_every_old_billing_action_reply() {
-    for action in ["plan-quote", "seat-quote", "checkout", "portal", "add-on"] {
+    for action in ["plan-quote", "seat-quote", "checkout", "portal"] {
         let mut h = BillingFixture::new();
         h.f.surface.update(&mut h.f.cx, |s, cx| match action {
             "plan-quote" => s.quote_plan(plan(), 2, cx),
@@ -204,10 +225,6 @@ fn reopening_the_same_scope_rejects_every_old_billing_action_reply() {
                 s.confirm_quote(cx);
             }
             "portal" => s.open_portal(cx),
-            "add-on" => {
-                s.draft_add_on("storage_10gb".into(), 1, 0, cx);
-                s.confirm_add_on(cx);
-            }
             _ => unreachable!(),
         });
         // The action is admitted before disable/re-enable; its future is still
@@ -219,11 +236,7 @@ fn reopening_the_same_scope_rejects_every_old_billing_action_reply() {
             let c = &s.plan_page.controller;
             assert!(c.quote.is_none(), "{action} restored an old quote");
             assert!(c.polling.is_none(), "{action} started an old watch");
-            assert!(c.error.is_none() && !c.acting && !c.add_on.pending);
-            assert!(
-                c.add_on.message.is_none(),
-                "{action} delivered a stale notice"
-            );
+            assert!(c.error.is_none() && !c.acting);
         });
     }
 }
@@ -636,22 +649,8 @@ fn a_new_native_page_resumes_the_persisted_operation_without_submitting_it_again
 /// asks its price for the people held; more people ask again; the change is
 /// confirmed once, as quoted, and its row closes when it ended.
 #[test]
-fn choosing_a_plan_quotes_it_in_its_row_requotes_new_people_and_confirms_once() {
-    let catalog = json!({"schema_version": "1.1", "runtime": {"unit_seconds": 60},
-        "plans": [
-            {"id": "free", "name": "Free", "public": true, "purchasable": false, "currency": "USD",
-                "price_per_seat_cents": 0, "seats": {"minimum": 1, "maximum": 1},
-                "runtime": {"fixed_units": 300, "units_per_seat": 0},
-                "fixed_limits": {"projects.max": 1, "storage.max_bytes": 1000000000u64}},
-            {"id": "team_v2", "name": "Team", "public": true, "purchasable": true, "currency": "USD",
-                "price_per_seat_cents": 2000, "seats": {"minimum": 1, "maximum": null},
-                "runtime": {"fixed_units": 0, "units_per_seat": 2400},
-                "per_seat_limits": {"projects.max": 20, "storage.max_bytes": 10000000000u64}},
-            {"id": "enterprise_v2", "name": "Enterprise", "public": true, "purchasable": true,
-                "currency": "USD", "price_per_seat_cents": 4000, "seats": {"minimum": 1, "maximum": null},
-                "runtime": {"fixed_units": 0, "units_per_seat": 2400},
-                "fixed_limits": {"history.retention_days": 365},
-                "per_seat_limits": {"projects.max": 20, "storage.max_bytes": 20000000000u64}}]});
+fn upgrading_a_grandfathered_pro_keeps_quantity_separate_and_confirms_once() {
+    let catalog = v4_catalog();
     let server = Arc::new(Mutex::new(Server::default()));
     server.lock().unwrap().replies.insert(
         "/billing/catalog".into(),
@@ -665,12 +664,11 @@ fn choosing_a_plan_quotes_it_in_its_row_requotes_new_people_and_confirms_once() 
             "expires_at": "2099-01-01T00:00:00Z"})
     };
     h.enqueue("plan/quote", Ok(quote("q2", 2)));
-    h.enqueue("plan/quote", Ok(quote("q3", 3)));
     h.f.draw();
-    // Team is held; Enterprise is the way up, Free the way out.
+    // Changing plan preserves both historical seats.
     assert!(h.f.buttons().contains(&"Upgrade".to_owned()));
     assert!(h.f.buttons().contains(&"Change people".to_owned()));
-    h.f.cx.update(|w, cx| w.click("plan-choose-enterprise", cx));
+    h.f.cx.update(|w, cx| w.click("plan-choose-team", cx));
     h.wait(|s| !s.plan_page.controller.acting && s.plan_page.controller.quote.is_some());
     h.f.draw();
     // The total replaces the price held; a change of a held plan applies
@@ -687,29 +685,17 @@ fn choosing_a_plan_quotes_it_in_its_row_requotes_new_people_and_confirms_once() 
         Some(json!({"target_plan_id": "enterprise_v2", "seat_quantity": 2}))
     );
 
-    h.f.cx.update(|w, cx| w.click("plan-seats-more", cx));
-    h.wait(|s| {
-        !s.plan_page.controller.acting
-            && s.plan_page
-                .controller
-                .quote
-                .as_ref()
-                .is_some_and(|q| q.target_seats == 3)
-    });
-    h.f.draw();
-    h.f.contains("$40 → $120 / month");
-    assert_eq!(h.requests("plan/quote").len(), 2);
-
-    let mut applied = quote("q3", 3);
+    assert!(h.f.cx.debug_bounds("plan-seats-more").is_none());
+    let mut applied = quote("q2", 2);
     applied["operation"] = json!({"id": "operation-e", "org_id": "o1", "kind": "plan_change",
         "state": "succeeded", "terminal": true, "target_plan_id": "enterprise_v2",
-        "target_seat_quantity": 3, "quote_id": "q3"});
+        "target_seat_quantity": 2, "quote_id": "q2"});
     h.enqueue("plan/change", Ok(applied));
     h.f.cx.update(|w, cx| w.click("plan-confirm-quote", cx));
     h.wait(|s| !s.plan_page.controller.acting && s.plan_page.controller.target.is_none());
     let changes = h.requests("plan/change");
     assert_eq!(changes.len(), 1);
-    assert_eq!(changes[0].body, Some(json!({"quote_id": "q3"})));
+    assert_eq!(changes[0].body, Some(json!({"quote_id": "q2"})));
     assert!(h.requests("checkout").is_empty());
     h.f.surface.read_with(&h.f.cx, |s, _| {
         assert!(s.plan_page.controller.quote.is_none());
@@ -722,7 +708,7 @@ fn choosing_a_plan_quotes_it_in_its_row_requotes_new_people_and_confirms_once() 
 fn cancelling_a_chosen_plan_closes_its_row_without_another_request() {
     let mut h = BillingFixture::new();
     h.f.surface.update(&mut h.f.cx, |s, cx| {
-        s.plan_page.controller.target = Some(Target::Plan(PlanId::Enterprise));
+        s.plan_page.controller.target = Some(Target::Plan(PlanId::Team));
         s.plan_page.controller.seats = 4;
         cx.notify();
     });
@@ -736,4 +722,89 @@ fn cancelling_a_chosen_plan_closes_its_row_without_another_request() {
         assert_eq!(s.plan_page.controller.seats, 2);
     });
     assert!(h.requests("plan/quote").is_empty());
+}
+
+#[test]
+fn owner_can_resume_a_scheduled_cancellation_in_app_while_past_due_fails_closed() {
+    let server = Arc::new(Mutex::new(Server::default()));
+    let catalog = v4_catalog();
+    let ending = json!({
+        "org_id": "o1", "plan_id": "team_v2", "status": "cancel_scheduled",
+        "seat_quantity": 1, "source_revision": 2, "portal_available": true,
+        "seat_changes_available": true, "current_period_end": "2027-01-08T00:00:00Z",
+        "cancel_at_period_end": true, "add_ons": []
+    });
+    let active = json!({
+        "org_id": "o1", "plan_id": "team_v2", "status": "active",
+        "seat_quantity": 1, "source_revision": 3, "portal_available": true,
+        "seat_changes_available": true, "current_period_end": "2027-01-08T00:00:00Z",
+        "cancel_at_period_end": false, "add_ons": []
+    });
+    {
+        let mut s = server.lock().unwrap();
+        s.replies.insert(
+            "/billing/catalog".into(),
+            (0..8).map(|_| Ok(catalog.clone())).collect(),
+        );
+        s.replies.insert(
+            "/billing/organizations/o1/summary".into(),
+            (0..4).map(|_| Ok(ending.clone())).collect(),
+        );
+    }
+    let mut h = BillingFixture::with_server(server);
+    h.f.draw();
+    let buttons = h.f.buttons();
+    assert!(
+        buttons.contains(&"Resume renewal".to_owned()),
+        "{buttons:?}"
+    );
+    assert!(!buttons.contains(&"Stop renewal".to_owned()), "{buttons:?}");
+
+    {
+        let mut s = h.server.lock().unwrap();
+        s.replies.insert(
+            "/billing/organizations/o1/summary".into(),
+            VecDeque::from([Ok(active)]),
+        );
+        s.replies.insert(
+            "/billing/organizations/o1/subscription/cancel".into(),
+            VecDeque::from([Ok(json!({"ok": true, "cancel_at_period_end": false}))]),
+        );
+    }
+
+    h.f.cx.update(|w, cx| w.click("plan-resume-renewal", cx));
+    h.wait(|s| {
+        !s.plan_page.controller.acting
+            && !s.plan_page.controller.resume_requested
+            && s.plan_page
+                .snapshot
+                .summary
+                .as_ref()
+                .is_some_and(|summary| !summary.cancel_at_period_end)
+    });
+    h.f.draw();
+    let calls = h.requests("subscription/cancel");
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].body, Some(json!({"cancel_at_period_end": false})));
+    assert!(calls[0].key.as_deref().is_some_and(|k| !k.is_empty()));
+    let buttons = h.f.buttons();
+    assert!(
+        !buttons.contains(&"Resume renewal".to_owned()),
+        "{buttons:?}"
+    );
+    assert!(buttons.contains(&"Stop renewal".to_owned()), "{buttons:?}");
+
+    // Delinquent spaces must fix payment first, never expose one-click resume.
+    h.f.surface.update(&mut h.f.cx, |s, cx| {
+        let summary = s.plan_page.snapshot.summary.as_mut().unwrap();
+        summary.status = "past_due".into();
+        summary.cancel_at_period_end = true;
+        cx.notify();
+    });
+    h.f.draw();
+    let buttons = h.f.buttons();
+    assert!(
+        !buttons.contains(&"Resume renewal".to_owned()),
+        "{buttons:?}"
+    );
 }
