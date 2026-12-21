@@ -380,8 +380,8 @@ fn adjacent_tools_of_a_turn_group_in_order_within_a_bound() {
     live[1]["status"] = json!("running");
     assert_eq!(
         grouped(live)[0].row.estimated_height,
-        68.,
-        "summary plus live preview"
+        34.,
+        "the live action replaces the summary in place"
     );
     let many: Vec<Value> = (0..AGENT_TOOL_GROUP_LIMIT * 2 + 3)
         .map(|i| {

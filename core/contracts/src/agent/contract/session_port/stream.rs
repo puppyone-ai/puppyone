@@ -6,11 +6,10 @@
 //! (`RuntimeHostAgentExecutor`) so neither polls `ResumeSession` during normal
 //! streaming.
 use super::types::{
-    ArtifactKind, ArtifactSource, DurableRunState, DurableToolCall, ReplyPhase, RunArtifact,
-    RunEventKind,
+    ArtifactKind, ArtifactSource, DurableActivity, DurableRunState, DurableToolCall, ReplyPhase,
+    RunArtifact, RunEventKind,
 };
 use crate::agent::contract::dto::{Activity, AgentProjection, Question, TranscriptMessage};
-use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
 /// What separates two of a turn's assistant messages in its run text.
@@ -71,13 +70,30 @@ pub fn text_offset_before(
     in_turn: &dyn Fn(Option<&str>) -> bool,
     sequence: i64,
 ) -> u64 {
-    let before: Vec<usize> = written_messages(projection, in_turn)
-        .iter()
-        .filter(|m| m.sequence < sequence)
-        .map(|m| m.text.len())
+    offsets_for_turn(projection, in_turn)(sequence)
+}
+
+// Build one prefix index per frame. A burst of calls at the same boundary
+// need not rescan and sort the entire message history once per call.
+pub(super) fn offsets_for_turn(
+    projection: &AgentProjection,
+    in_turn: &dyn Fn(Option<&str>) -> bool,
+) -> impl Fn(i64) -> u64 + use<> {
+    let mut bytes = 0;
+    let ends: Vec<_> = written_messages(projection, in_turn)
+        .into_iter()
+        .map(|m| {
+            if bytes > 0 {
+                bytes += MESSAGE_GAP.len();
+            }
+            bytes += m.text.len();
+            (m.sequence, bytes as u64)
+        })
         .collect();
-    let gaps = before.len().saturating_sub(1) * MESSAGE_GAP.len();
-    (before.iter().sum::<usize>() + gaps) as u64
+    move |sequence| {
+        let n = ends.partition_point(|(seq, _)| *seq < sequence);
+        if n == 0 { 0 } else { ends[n - 1].1 }
+    }
 }
 
 /// Why a turn of the turns `in_turn` accepts failed, in the Agent's own
@@ -101,6 +117,8 @@ pub fn turn_failure_reason(
 pub struct IncrementalStep {
     /// Ordered incremental Channel 1 events produced since the previous frame.
     pub events: Vec<RunEventKind>,
+    /// Changed non-tool display records. None means retain the current set.
+    pub activities: Option<Vec<DurableActivity>>,
     /// Completion may arrive without a text delta. Match the UTF-8 extent so a
     /// delayed boundary cannot close a newer answer in this same turn.
     pub completed_reply_bytes: Option<usize>,
@@ -130,6 +148,7 @@ pub struct IncrementalRunProjector {
     /// Each assistant message sent so far, with the bytes of it sent.
     emitted_messages: Vec<(String, usize)>,
     emitted_tools: HashMap<String, DurableToolCall>,
+    emitted_activities: Vec<DurableActivity>,
     emitted_questions: Vec<Question>,
     emitted_artifacts: HashMap<String, RunArtifact>,
     last_state: DurableRunState,
@@ -144,6 +163,7 @@ impl IncrementalRunProjector {
             emitted_text_bytes: 0,
             emitted_messages: Vec::new(),
             emitted_tools: HashMap::new(),
+            emitted_activities: Vec::new(),
             emitted_questions: Vec::new(),
             emitted_artifacts: HashMap::new(),
             last_state: DurableRunState::Running,
@@ -168,6 +188,7 @@ impl IncrementalRunProjector {
             emitted_text_bytes: 0,
             emitted_messages: Vec::new(),
             emitted_tools: HashMap::new(),
+            emitted_activities: Vec::new(),
             emitted_questions: Vec::new(),
             emitted_artifacts: HashMap::new(),
             last_state: DurableRunState::Running,
@@ -223,72 +244,20 @@ impl IncrementalRunProjector {
             }
         }
 
-        // 2. Diff tool activities (preserving structured `ActivityMedia`).
+        let (tools, activities) = super::turn_activities(projection, &matches_turn);
+        if activities != self.emitted_activities {
+            self.emitted_activities.clone_from(&activities);
+            step.activities = Some(activities);
+        }
+        for tool in tools {
+            self.emit_tool_if_changed(tool, &mut step.events);
+        }
         for activity in &projection.activities {
-            if !matches_turn(activity.turn_id.as_deref()) {
-                continue;
-            }
-            let call_id = activity
-                .item_id
-                .clone()
-                .unwrap_or_else(|| activity.id.clone());
-            let mut state = match activity.status.as_str() {
-                "running" => "executing".to_owned(),
-                "failed" => "failed".to_owned(),
-                "cancelled" => "rejected".to_owned(),
-                _ => "completed".to_owned(),
-            };
-            if approval_ids.contains(&call_id) {
-                state = "waiting".to_owned();
-            }
-            let next_tool = DurableToolCall {
-                call_id: call_id.clone(),
-                name: activity.label.clone(),
-                input: serde_json::to_value(&activity.detail).unwrap_or(Value::Null),
-                state,
-                output_text: activity.output.clone(),
-                media: activity.media.clone(),
-                is_error: activity.status == "failed",
-                text_offset: Some(text_offset_before(
-                    projection,
-                    &matches_turn,
-                    activity.sequence,
-                )),
-            };
-            self.emit_tool_if_changed(next_tool, &mut step.events);
-            if activity.status != "running"
-                && activity.status != "failed"
-                && activity.status != "cancelled"
+            if matches_turn(activity.turn_id.as_deref())
+                && matches!(activity.status.as_str(), "completed" | "succeeded")
                 && let Some(artifact) = extract_activity_artifact(activity)
             {
                 self.emit_artifact_if_changed(artifact, &mut step.events);
-            }
-        }
-
-        // 3. Emit standalone pending approvals that do not yet have a matching activity row.
-        for approval in &projection.approvals {
-            if !matches_turn(Some(approval.turn_id.as_str())) {
-                continue;
-            }
-            if !self.emitted_tools.contains_key(&approval.request_id) {
-                let next_tool = DurableToolCall {
-                    call_id: approval.request_id.clone(),
-                    name: approval.title.clone(),
-                    input: json!({
-                        "command": approval.command,
-                        "path": approval.grant_root,
-                    }),
-                    state: "waiting".into(),
-                    output_text: String::new(),
-                    media: Vec::new(),
-                    is_error: false,
-                    text_offset: Some(text_offset_before(
-                        projection,
-                        &matches_turn,
-                        approval.sequence,
-                    )),
-                };
-                self.emit_tool_if_changed(next_tool, &mut step.events);
             }
         }
 
@@ -444,7 +413,10 @@ impl IncrementalRunProjector {
     }
 
     fn emit_tool_if_changed(&mut self, next: DurableToolCall, out: &mut Vec<RunEventKind>) {
-        let is_terminal = matches!(next.state.as_str(), "completed" | "failed" | "rejected");
+        let is_terminal = matches!(
+            next.state.as_str(),
+            "completed" | "failed" | "rejected" | "interrupted" | "unknown"
+        );
         match self.emitted_tools.get(&next.call_id) {
             None => {
                 let kind = if is_terminal {

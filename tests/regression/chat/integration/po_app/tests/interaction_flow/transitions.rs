@@ -22,7 +22,7 @@ fn command(state: &str) -> DurableRun {
 fn end(cx: &mut TestAppContext, phase: &str, final_state: DurableRunState) {
     let (chat, cx) = setup(cx, Some(command(phase)));
     cx.simulate_input("next message");
-    assert!(cx.debug_bounds(ACTIVE).is_some());
+    assert_eq!(cx.debug_bounds(ACTIVE).is_some(), phase != "waiting");
     click(cx, STEP);
     assert!(cx.debug_bounds(DETAIL).is_some());
     if final_state == DurableRunState::Stopped {

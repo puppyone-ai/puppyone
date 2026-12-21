@@ -2,7 +2,8 @@
 use super::capabilities::MachineCapabilities;
 use super::interaction::QuestionAnswerEntry;
 use crate::agent::contract::dto::{
-    AccountState, ActivityMedia, LocalConnectionsSnapshot, PromptMention, Question,
+    AccountState, Activity, ActivityMedia, Approval, LocalConnectionsSnapshot, PromptMention,
+    Question,
 };
 use crate::agent::contract::protocol::StageFile;
 use serde::{Deserialize, Serialize};
@@ -342,6 +343,28 @@ impl DurableRunState {
     }
 }
 
+/// A transcript event that is not a tool. Keep the native sequence for
+/// interleaving events at the same assistant-text boundary.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DurableActivity {
+    pub activity: Activity,
+    pub text_offset: u64,
+}
+
+/// Native step identity and presentation metadata. Independent of provider
+/// controlled input, so a tool argument can never become an approval request.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ToolOrigin {
+    pub kind: String,
+    pub label_code: Option<String>,
+    pub sequence: i64,
+    pub created_at_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approval: Option<Approval>,
+}
+
 /// Unified tool execution record inside a [`DurableRun`].
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -365,6 +388,8 @@ pub struct DurableToolCall {
     /// all come before the text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_offset: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<Box<ToolOrigin>>,
 }
 
 /// Visual or rich-document artifact kind emitted by an Agent turn.
@@ -492,6 +517,8 @@ pub struct DurableRun {
     pub error_message: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<DurableToolCall>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub activities: Vec<DurableActivity>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub questions: Vec<Question>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

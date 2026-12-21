@@ -1,16 +1,14 @@
 //! Incremental timeline reconciliation, jump-free `ListState` updates,
 //! allocation-free row signature hashing, and offscreen row text lookup.
-use crate::features::chat_session::domain::history_presentation::agent_history_notice;
 use super::super::markdown;
-use super::super::tool_group_presentation::{
-    AgentTranscriptRow, focused_tool, group_agent_tool_rows,
-};
+use super::super::tool_group_presentation::{AgentTranscriptRow, group_agent_tool_rows};
 use super::live_tail::live_tail_for;
 use super::transcript_layout::{AGENT_TIMELINE_SPACING, build_agent_timeline_layout};
 use super::transcript_rows::{STANDARD_CONTROL_SIZE, build_agent_timeline};
 use super::turn_header::{TURN_LIVE_KIND, hoist_turn_headers};
 use super::view::{TranscriptModel, TranscriptView};
 use crate::agent::contract::dto::Part;
+use crate::features::chat_session::domain::history_presentation::agent_history_notice;
 use gpui::SharedString;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -26,25 +24,57 @@ impl TranscriptView {
             m.input.pending.as_ref(),
         );
         let grouped = group_agent_tool_rows(&timeline.rows, &timeline.parts, STANDARD_CONTROL_SIZE);
+        use crate::features::chat_session::domain::turn_feedback::{TurnFeedback, turn_feedback};
+        let p = &m.input.projection;
+        let feedback = turn_feedback(p);
+        let mut tools = false;
+        let inspect = p.running_turn().is_some_and(|turn| {
+            let mut inspecting = m
+                .open_turn_timelines
+                .contains(&format!("row:turn-live:{turn}"));
+            for r in grouped
+                .iter()
+                .filter(|r| r.tool_group && r.row.turn_id.as_deref() == Some(turn))
+            {
+                tools = true;
+                inspecting |= m.open_folds.contains(&format!("{}:work", r.row.id))
+                    || m.group_selected.contains_key(&r.row.id)
+                    || (r.part_ids.len() == 1
+                        && m.expanded
+                            .contains(&format!("{}:{}", r.row.id, r.part_ids[0])));
+            }
+            inspecting
+        });
+        let owns = tools && !inspect && matches!(feedback, TurnFeedback::Working);
+        let show_live = !owns
+            && !matches!(feedback, TurnFeedback::Waiting | TurnFeedback::Attention)
+            && !m.reply_owns_progress();
+        m.tool_owns_progress = owns;
         let rows = hoist_turn_headers(
             grouped,
             &m.input.projection,
             STANDARD_CONTROL_SIZE,
-            !m.reply_owns_progress(),
+            show_live,
         );
+        for row in rows.iter().filter(|r| r.tool_group && r.part_ids.len() > 1) {
+            if !m.expanded.is_empty()
+                && m.expanded
+                    .contains(&format!("{}:{}", row.row.id, row.part_ids[0]))
+                && m.rows
+                    .iter()
+                    .any(|old| old.row.id == row.row.id && old.part_ids.len() == 1)
+            {
+                m.open_folds.insert(format!("{}:work", row.row.id));
+            }
+        }
         let layout_rows: Vec<_> = rows.iter().map(|row| row.row.clone()).collect();
         let layout =
             build_agent_timeline_layout(&layout_rows, &HashMap::new(), AGENT_TIMELINE_SPACING);
         m.gaps = layout.gaps.iter().map(|gap| *gap as f32).collect();
         let previous_parts = Arc::clone(&m.parts);
         let has_turn_live = rows.iter().any(|row| row.row.kind == TURN_LIVE_KIND);
-        let tail = live_tail_for(&m.input, has_turn_live);
+        let tail = live_tail_for(&m.input, has_turn_live || m.tool_owns_progress);
         let history_notice = agent_history_notice(&m.input.projection);
-        m.tool_focus = if m.input.working && m.input.submission_stage.is_none() {
-            focused_tool(&m.input.projection, &rows, &timeline.parts)
-        } else {
-            None
-        };
         m.parts = Arc::new(timeline.parts);
         m.rows = Arc::new(rows);
         // Capture wall-clock send time once per optimistic pending submission so
@@ -136,6 +166,7 @@ impl TranscriptView {
                 m.copied_part = None;
                 self.copied_reset = None;
                 m.pending_times.clear();
+                m.progress = Default::default();
                 m.expanded.clear();
                 m.group_selected.clear();
                 m.open_folds.clear();
@@ -263,7 +294,7 @@ impl TranscriptModel {
         ]);
         for id in &row.part_ids {
             hasher.update(id.as_bytes());
-            if self.tool_focus.as_ref() == Some(id) {
+            if self.progress.focus.as_ref() == Some(id) {
                 hasher.update(b"tool-focus");
             }
             if let Some(part) = self.parts.get(id) {

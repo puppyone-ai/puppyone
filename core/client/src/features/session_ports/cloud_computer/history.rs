@@ -5,8 +5,8 @@
 //! [`SessionSummary`] and [`DurableRun`] timelines so sleeping cloud computers
 //! render lists and transcripts without waking the VM.
 use crate::agent::contract::session_port::{
-    DurableRun, DurableRunState, DurableToolCall, SessionPortError, SessionPortErrorCode,
-    SessionSummary, SessionVisibility,
+    DurableActivity, DurableRun, DurableRunState, DurableToolCall, SessionPortError,
+    SessionPortErrorCode, SessionSummary, SessionVisibility, ToolOrigin,
 };
 use crate::workspace::cloud::agent_compute_api::{
     HostChatEventRecord, HostChatEventsPage, HostChatSessionRecord,
@@ -284,6 +284,13 @@ fn map_tool_state(raw: Option<&str>, kind: &str) -> &'static str {
     if lower == "waiting" || lower == "waiting_approval" || kind.contains("approval_requested") {
         return "waiting";
     }
+    match lower.as_str() {
+        "cancelled" | "canceled" | "interrupted" | "stopped" => return "interrupted",
+        "unknown" | "outcome-unknown" => return "unknown",
+        "blocked" | "waiting-for-user" => return "blocked",
+        "pending" | "queued" => return "pending",
+        _ => {}
+    }
     if lower == "approved" {
         return "approved";
     }
@@ -406,11 +413,87 @@ fn apply_event_to_turn(
                 builder.run.error_message = Some(reason);
             }
         }
+        "reasoning.summary.delta" | "plan.updated" => {
+            use crate::agent::contract::dto::Activity;
+            let plan = kind == "plan.updated";
+            let activity_kind = if plan { "plan" } else { "reasoning" };
+            let id = format!(
+                "{activity_kind}:{}",
+                event
+                    .item_id
+                    .as_deref()
+                    .or_else(|| event.envelope.get("itemId").and_then(Value::as_str))
+                    .unwrap_or("current")
+            );
+            let previous = builder
+                .run
+                .activities
+                .iter_mut()
+                .find(|r| r.activity.id == id);
+            let mut detail = if plan { payload.clone() } else { Map::new() };
+            if !plan {
+                // Only a public summary delta may be displayed. An ACP
+                // boundary carries no text, even if other fields are present.
+                let boundary = payload.get("boundary") == Some(&Value::Bool(true));
+                let mut summary = previous
+                    .as_ref()
+                    .and_then(|r| r.activity.detail.text("delta"))
+                    .unwrap_or_default()
+                    .to_owned();
+                if !boundary {
+                    summary.push_str(
+                        payload
+                            .get("delta")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default(),
+                    );
+                }
+                detail.insert("delta".into(), Value::String(summary));
+                detail.insert("boundary".into(), Value::Bool(boundary));
+            }
+            let status = if payload.get("completed") == Some(&Value::Bool(true))
+                || payload.get("status").and_then(Value::as_str) == Some("completed")
+            {
+                "completed"
+            } else {
+                "running"
+            };
+            let detail = serde_json::from_value(Value::Object(detail)).unwrap_or_default();
+            if let Some(record) = previous {
+                record.activity.detail = detail;
+                record.activity.status = status.into();
+            } else {
+                builder.run.activities.push(DurableActivity {
+                    text_offset: builder.run.assistant_text.len() as u64,
+                    activity: Activity {
+                        id,
+                        turn_id: Some(builder.run.id.clone()),
+                        item_id: event.item_id.clone(),
+                        kind: activity_kind.into(),
+                        sequence: event.sequence as i64,
+                        label_code: Some(
+                            if plan {
+                                "plan-updated"
+                            } else {
+                                "reasoning-summary"
+                            }
+                            .into(),
+                        ),
+                        detail,
+                        status: status.into(),
+                        ..Default::default()
+                    },
+                });
+            }
+        }
         _ if kind.starts_with("tool.")
             || (kind.starts_with("item.")
                 && (payload.contains_key("tool")
                     || payload.contains_key("toolName")
-                    || payload.contains_key("name"))) =>
+                    || matches!(
+                        payload.get("kind").and_then(Value::as_str),
+                        Some("tool" | "command" | "file-change")
+                    ))) =>
         {
             let src = payload
                 .get("tool")
@@ -421,6 +504,7 @@ fn apply_event_to_turn(
                 src.get("callId").and_then(Value::as_str),
                 src.get("call_id").and_then(Value::as_str),
                 event.item_id.as_deref(),
+                event.envelope.get("itemId").and_then(Value::as_str),
             ])
             .map(str::to_owned)
             .unwrap_or_else(|| format!("tool-{}", event.sequence));
@@ -468,6 +552,23 @@ fn apply_event_to_turn(
                             .and_then(Value::as_str)
                             .is_some_and(|e| !e.is_empty())
                 });
+            let origin = existing
+                .as_ref()
+                .and_then(|t| t.origin.clone())
+                .or_else(|| {
+                    let kind = src.get("kind").and_then(Value::as_str)?;
+                    matches!(kind, "tool" | "command" | "file-change").then(|| {
+                        Box::new(ToolOrigin {
+                            kind: kind.to_owned(),
+                            sequence: event.sequence as i64,
+                            ..Default::default()
+                        })
+                    })
+                });
+            let text_offset = existing
+                .as_ref()
+                .and_then(|t| t.text_offset)
+                .or(Some(builder.run.assistant_text.len() as u64));
             if !builder.tools.contains_key(&call_id) {
                 builder.tool_order.push(call_id.clone());
             }
@@ -481,7 +582,8 @@ fn apply_event_to_turn(
                     output_text,
                     media: existing.map(|t| t.media).unwrap_or_default(),
                     is_error,
-                    text_offset: None,
+                    text_offset,
+                    origin,
                 },
             );
             builder.run.tools = builder

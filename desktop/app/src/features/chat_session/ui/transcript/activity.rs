@@ -15,9 +15,11 @@ use super::super::elements::{
 };
 use super::super::markdown;
 use super::super::theme::AgentTheme;
-use super::super::tool_group_presentation::{live_preview, progress_summary, single_bucket};
+use super::super::tool_group_presentation::single_bucket;
 use super::view::{TranscriptEvent, TranscriptModel, TranscriptView, on_transcript_click};
 use crate::agent::contract::dto::Part;
+use crate::features::chat_session::domain::tool_progress::attention;
+use crate::localization::{Arg, format_number, t, tf};
 use crate::theme;
 use crate::theme::visuals;
 use crate::ui::appearance::ActiveAppearance;
@@ -32,6 +34,17 @@ use std::sync::Arc;
 type CopyHandler = std::rc::Rc<dyn Fn(String, &mut Window, &mut App)>;
 
 impl TranscriptModel {
+    fn paused_tool_label(&self) -> &'static str {
+        let p = &self.input.projection;
+        t(if p.presentation.as_ref().is_some_and(|p| p.stopping) {
+            "agent.composer.stopping"
+        } else if !p.approvals.is_empty() || !p.questions.is_empty() {
+            "agent.status.waitingForUser"
+        } else {
+            "agent.toolStep.unconfirmed"
+        })
+    }
+
     /// An activity part standalone, as a tool-group step, or nested inside an
     /// expanded group.
     #[allow(clippy::too_many_arguments)]
@@ -113,14 +126,36 @@ impl TranscriptModel {
         let root = self.skin.root(Region::Activity);
         let custom = root.find(Slot::ActivityTitle).is_some();
         let template = super::activity_template::layout(&self.skin, shell);
+        let issue = in_group.then(|| attention(part)).flatten();
         let title = StepTitle {
-            text: &shell.title,
+            text: issue.map_or(&shell.title, |key| t(key)),
             moving: self
-                .tool_focus
+                .progress
+                .focus
                 .as_deref()
                 .filter(|id| *id == part_id && !cx.reduce_motion() && !self.reduce_motion),
         };
-        let line = if let Some(render) = self.skin.regions.activity {
+        let line = if in_group
+            && !step_open
+            && issue.is_none()
+            && self.progress.show_summary(part)
+            && self
+                .rows
+                .get(row_index)
+                .is_some_and(|r| r.part_ids.len() == 1)
+            && self.skin.regions.activity.is_none()
+            && !custom
+            && template.is_none()
+        {
+            work_summary_line(
+                format!("tool-work-{row_id}:work"),
+                shell.title.clone(),
+                self.progress.is_running(part),
+                has_detail,
+                disclosure,
+                &a,
+            )
+        } else if let Some(render) = self.skin.regions.activity {
             use super::activity_template::{kind, step_status};
             let mut ui = po_ui_templates::native::ActivityUi {
                 inks: parts::inks(&palette),
@@ -244,7 +279,7 @@ impl TranscriptModel {
                     expandable: has_detail,
                     expanded: step_open,
                     disclosure,
-                    active: shell.active(),
+                    active: shell.active() && self.progress.is_running(part),
                     nested,
                 },
                 &a,
@@ -272,6 +307,8 @@ impl TranscriptModel {
                     m.disclosures
                         .set_target(format!("tool-step:{key}"), &row, now_open, animate);
                 }
+                s.refresh();
+                s.sync_live_timeline_ticker(cx);
                 s.splice_row(&row, cx);
                 cx.notify();
             }))
@@ -520,7 +557,33 @@ impl TranscriptModel {
             return rows.into_any_element();
         }
         let group = v_flex().min_w_0().mx(px(visuals::tools().outer_margin));
+        let focus = parts
+            .iter()
+            .find(|p| self.progress.focus.as_ref() == Some(&p.id));
+        let issue = parts.iter().find(|p| attention(p).is_some());
+        // A single step still opens its exact evidence in one click. Keep
+        // that disclosure when the next operation joins the same group.
         if let [part] = parts {
+            if let ActivityView::Shell(mut shell) = activity_view(part) {
+                let expanded = self.expanded.contains(&format!("{row_id}:{}", part.id))
+                    || self.group_selected.contains_key(row_id);
+                if !expanded
+                    && issue.is_none()
+                    && focus.is_none()
+                    && self.progress.show_summary(part)
+                {
+                    shell.title = self.progress.summary(parts);
+                    shell.subject = None;
+                    shell.metadata = None;
+                } else if shell.active() && !self.progress.tracks(part) {
+                    shell.title = self.paused_tool_label().into();
+                }
+                return group
+                    .child(self.render_shell(
+                        row_index, row_id, part, &shell, true, false, weak, window, cx,
+                    ))
+                    .into_any_element();
+            }
             return group
                 .child(self.render_activity(row_index, row_id, part, true, false, weak, window, cx))
                 .into_any_element();
@@ -533,12 +596,71 @@ impl TranscriptModel {
         let disclosure = self.disclosures.frame(&disclosure_key, open);
         let fold_height = self.disclosures.height_slot(&disclosure_key);
         let (toggle, splice) = (key.clone(), row_id.to_string());
-        let line = work_summary_line(
-            format!("tool-work-{key}"),
-            progress_summary(parts),
-            disclosure,
-            &a,
-        )
+        let featured = issue.or(focus);
+        let line = if !open
+            && let Some(part) = featured
+            && let ActivityView::Shell(shell) = activity_view(part)
+        {
+            let alert = attention(part);
+            let extra = self.progress.concurrent.saturating_sub(1);
+            let metadata = (alert.is_none() && extra > 0).then(|| {
+                div()
+                    .flex_none()
+                    .text_color(a.text_meta)
+                    .child(tf(
+                        "agent.toolStep.more",
+                        &[("value", Arg::Text(format_number(extra as i64)))],
+                    ))
+                    .into_any_element()
+            });
+            step_line(
+                StepLine {
+                    id: format!("tool-work-{key}").into(),
+                    icon: if alert.is_some() {
+                        Icon::new("circle-alert")
+                            .with_size(px(visuals::tools().icon))
+                            .color(palette.warning)
+                            .into_any_element()
+                    } else {
+                        step_icon(shell.icon, &a)
+                    },
+                    title: StepTitle {
+                        text: alert.map_or(&shell.title, |key| t(key)),
+                        moving: (alert.is_none() && !cx.reduce_motion() && !self.reduce_motion)
+                            .then_some(part.id.as_str()),
+                    },
+                    subject: shell.subject.as_ref().map(|s| subject_element(s, &a)),
+                    metadata,
+                    expandable: true,
+                    expanded: false,
+                    disclosure,
+                    active: alert.is_none(),
+                    nested: false,
+                },
+                &a,
+            )
+        } else {
+            let summary = if let Some(key) = issue.and_then(|p| attention(p)) {
+                t(key).to_owned()
+            } else if parts.iter().any(|p| {
+                super::super::activity::agent_tool_steps::is_active_tool_status(&p.status)
+                    && !self.progress.tracks(p)
+            }) {
+                self.paused_tool_label().to_owned()
+            } else {
+                self.progress.summary(parts)
+            };
+            let active =
+                !open && issue.is_none() && parts.iter().any(|p| self.progress.is_running(p));
+            work_summary_line(
+                format!("tool-work-{key}"),
+                summary,
+                active,
+                true,
+                disclosure,
+                &a,
+            )
+        }
         .debug_selector({
             let selector = format!("agent-work-fold:{row_id}");
             move || selector
@@ -547,24 +669,16 @@ impl TranscriptModel {
             s.toggle_tool_fold(&toggle, &splice, cx);
         }));
         let mut group = group.child(line);
-        // While closing, keep the outgoing body as the only owner of its steps.
-        // Mounting the preview too would duplicate live controls and image cards.
+        // The folded line owns progress. Only an explicit disclosure mounts
+        // individual steps and their controls.
         if !disclosure.visible(open) {
-            let preview = live_preview(parts);
-            let hidden: Vec<_>;
-            let strip_parts = if let Some(live) = preview {
-                hidden = parts.iter().filter(|p| p.id != live.id).cloned().collect();
-                hidden.as_slice()
-            } else {
-                parts
-            };
             let weak_open = weak.clone();
             let open_file: OpenFile = Rc::new(move |path, _, cx| {
                 let _ = weak_open.update(cx, |_, cx| cx.emit(TranscriptEvent::OpenFile(path)));
             });
             let strip = render_viewed_images_strip(
                 &key,
-                strip_parts,
+                parts,
                 self.input.workspace_root.as_deref(),
                 self.input.media_source.as_ref(),
                 Some(open_file),
@@ -573,11 +687,6 @@ impl TranscriptModel {
                 window,
                 cx,
             );
-            if let Some(part) = preview {
-                group = group.child(
-                    self.render_activity(row_index, row_id, part, true, false, weak, window, cx),
-                );
-            }
             group = group.children(strip);
         } else {
             let mut body = v_flex().min_w_0().mt(px(visuals::spacing().micro));
@@ -731,6 +840,8 @@ impl TranscriptView {
             m.disclosures
                 .set_target(format!("tool-fold:{key}"), row_id, now_open, animate);
         }
+        self.refresh();
+        self.sync_live_timeline_ticker(cx);
         self.splice_row(row_id, cx);
         cx.notify();
     }

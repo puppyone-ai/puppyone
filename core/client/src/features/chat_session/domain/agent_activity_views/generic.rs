@@ -29,6 +29,17 @@ pub(super) fn generic_view(activity: &Part) -> ActivityView {
         AgentToolStepKind::Fetch | AgentToolStepKind::Search
     ) {
         step_verb(kind_key(step_kind), &status)
+    } else if tool.is_empty() || tool == "tool" {
+        if activity.label.trim().is_empty() {
+            t(if is_active_tool_status(&status) {
+                "agent.activity.working"
+            } else {
+                "agent.toolStep.operation"
+            })
+            .to_owned()
+        } else {
+            activity.label.trim().to_owned()
+        }
     } else {
         format_agent_tool_name(&tool)
     };

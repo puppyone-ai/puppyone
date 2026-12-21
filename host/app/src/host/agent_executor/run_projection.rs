@@ -1,7 +1,7 @@
 //! Projection of stored native history into the Channel 1 wire format.
 use super::*;
 use crate::agent::contract::session_port::{
-    text_offset_before, turn_assistant_text, turn_failure_reason, turn_reply_phase,
+    turn_activities, turn_assistant_text, turn_failure_reason, turn_reply_phase,
 };
 
 /// Projects a full `po-agent` [`AgentProjection`] snapshot (including turns
@@ -24,55 +24,8 @@ pub fn project_projection_to_durable_runs(
             .unwrap_or_default();
         let in_turn = |id: Option<&str>| id == Some(turn_id);
         let assistant_text = turn_assistant_text(projection, &in_turn);
-        let mut tools: Vec<DurableToolCall> = projection
-            .activities
-            .iter()
-            .filter(|a| a.turn_id.as_deref() == Some(turn_id))
-            .map(|a| DurableToolCall {
-                call_id: a.item_id.clone().unwrap_or_else(|| a.id.clone()),
-                name: a.label.clone(),
-                input: serde_json::to_value(&a.detail).unwrap_or(Value::Null),
-                state: match a.status.as_str() {
-                    "running" => "executing".into(),
-                    "failed" => "failed".into(),
-                    "cancelled" => "rejected".into(),
-                    _ => "completed".into(),
-                },
-                output_text: a.output.clone(),
-                media: a.media.clone(),
-                is_error: a.status == "failed",
-                text_offset: Some(text_offset_before(projection, &in_turn, a.sequence)),
-            })
-            .collect();
-        let mut has_pending_approval = false;
-        for approval in projection
-            .approvals
-            .iter()
-            .filter(|a| a.turn_id.as_str() == turn_id)
-        {
-            has_pending_approval = true;
-            if let Some(existing) = tools.iter_mut().find(|t| t.call_id == approval.request_id) {
-                existing.state = "waiting".into();
-            } else {
-                tools.push(DurableToolCall {
-                    call_id: approval.request_id.clone(),
-                    name: approval.title.clone(),
-                    input: serde_json::json!({
-                        "command": approval.command,
-                        "path": approval.grant_root,
-                    }),
-                    state: "waiting".into(),
-                    output_text: String::new(),
-                    media: Vec::new(),
-                    is_error: false,
-                    text_offset: Some(text_offset_before(
-                        projection,
-                        &in_turn,
-                        approval.sequence,
-                    )),
-                });
-            }
-        }
+        let (tools, activities) = turn_activities(projection, &in_turn);
+        let has_pending_approval = tools.iter().any(|t| t.state == "waiting");
         let questions = projection
             .questions
             .iter()
@@ -123,6 +76,7 @@ pub fn project_projection_to_durable_runs(
             assistant_text,
             reply_phase: turn_reply_phase(projection, &in_turn),
             tools,
+            activities,
             questions,
             error_message: (state == DurableRunState::Failed)
                 .then(|| turn_failure_reason(projection, &in_turn))
@@ -147,54 +101,13 @@ pub fn project_to_host_output(
         None => true,
     };
     let assistant_text = turn_assistant_text(projection, &matches_turn);
-    let mut tools: Vec<DurableToolCall> = projection
-        .activities
-        .iter()
-        .filter(|a| matches_turn(a.turn_id.as_deref()))
-        .map(|a| DurableToolCall {
-            call_id: a.item_id.clone().unwrap_or_else(|| a.id.clone()),
-            name: a.label.clone(),
-            input: serde_json::to_value(&a.detail).unwrap_or(Value::Null),
-            state: match a.status.as_str() {
-                "running" => "executing".into(),
-                "failed" => "failed".into(),
-                "cancelled" => "rejected".into(),
-                _ => "completed".into(),
-            },
-            output_text: a.output.clone(),
-            media: a.media.clone(),
-            is_error: a.status == "failed",
-            text_offset: Some(text_offset_before(projection, &matches_turn, a.sequence)),
-        })
-        .collect();
-    let pending_approval = projection
-        .approvals
-        .iter()
-        .find(|a| matches_turn(Some(a.turn_id.as_str())));
-    if let Some(approval) = pending_approval {
-        if let Some(existing) = tools.iter_mut().find(|t| t.call_id == approval.request_id) {
-            existing.state = "waiting".into();
-        } else {
-            tools.push(DurableToolCall {
-                call_id: approval.request_id.clone(),
-                name: approval.title.clone(),
-                input: serde_json::json!({
-                    "command": approval.command,
-                    "path": approval.grant_root,
-                }),
-                state: "waiting".into(),
-                output_text: String::new(),
-                media: Vec::new(),
-                is_error: false,
-                text_offset: None,
-            });
-        }
-    }
+    let (tools, _) = turn_activities(projection, &matches_turn);
+    let has_pending_approval = tools.iter().any(|t| t.state == "waiting");
     let terminal = projection
         .presentation
         .as_ref()
         .map(|p| p.terminal_state.as_str());
-    let state = if pending_approval.is_some() {
+    let state = if has_pending_approval {
         DurableRunState::WaitingApproval
     } else {
         match terminal {

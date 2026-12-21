@@ -26,7 +26,7 @@ use crate::agent::contract::protocol::{
 };
 use crate::agent::contract::session_port::{
     AgentAvailability, AgentCatalogMode, AgentListing, BackgroundProcessInfo,
-    BackgroundProcessOutput, BackgroundProcessState, DurableRun, DurableRunState, DurableToolCall,
+    BackgroundProcessOutput, BackgroundProcessState, DurableRun, DurableRunState,
     HostManagedComputeInfo, HostModelConnectionInfo, IncrementalRunProjector, IncrementalStep,
     InputPart, ModelConnectionsRead, ProviderAccountStatus, ProviderCapability, ProviderModelInfo,
     RunEventKind, SessionPortError, SessionPortErrorCode, SessionSummary, StageReferenceInput,
