@@ -7455,6 +7455,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "gpui-kit",
+ "gpui-pre-apple",
  "image",
  "po-contracts",
  "po-platform",

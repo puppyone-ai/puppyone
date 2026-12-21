@@ -37,17 +37,23 @@ slices before transferring any cached layouts. An unavailable range is a cache
 miss, and the next text layout can be shaped normally. Covered by
 `stale_line_ranges_miss_instead_of_indexing_a_shorter_frame`.
 
-# Cached `TextLayout` reuse (`StyledText::with_layout`)
+# Cached `TextLayout` reuse (`StyledText::with_cached_layout`)
 
 In virtualized chat transcripts (`list()`), scrolling rebuilds visible `RichText`
 elements on every frame. `TextLayout::layout` already short-circuits when its
 `TextLayoutInner` holds a cached size for the same `wrap_width`, but
 `StyledText::new` always started with an empty `TextLayout::default()`. Adding
-`StyledText::with_layout(self, layout: TextLayout) -> Self` in
-`src/elements/text.rs` lets `src/ui/rich_text` reuse the previously shaped
+`StyledText::with_cached_layout` in `src/elements/text.rs` lets
+`desktop/ui/src/ui/rich_text` reuse the previously shaped
 `TextLayout` across scroll frames when text, runs, style, scale factor, and
 container width are unchanged, avoiding repeated `shape_text` and `resolve_font`
 work on every 120Hz scroll tick.
+
+The column width used for cache lookup is a hint. A parent can measure the
+same paragraph at a different width during resize. Each hit supplies the
+original shared text runs alongside the layout so remeasurement preserves
+weight, italics, colors and decorations. Unchanged widths still skip shaping
+without copying the run vector. Covered by `cached_reflow_preserves_inline_fonts`.
 
 # Tail append motion for existing chats
 
