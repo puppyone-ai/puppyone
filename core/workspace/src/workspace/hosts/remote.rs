@@ -300,6 +300,15 @@ pub trait Cloud: Send + Sync {
     fn catalog(&self) -> Result<Value, HostError>;
     /// `POST /hosts/devices/{device}/ssh-certificate`.
     fn certificate(&self, device: &str, public_key: &str) -> Result<Value, HostError>;
+    /// Older issuers cannot authorize Computer CLI. Never retry with a desktop key.
+    fn exec_certificate(
+        &self,
+        _device: &str,
+        _folder: &str,
+        _public_key: &str,
+    ) -> Result<Value, HostError> {
+        Err(HostError::new("not_allowed"))
+    }
     /// Signed revocation only. An earlier server may purge history on DELETE.
     fn revoke(&self, device: &str) -> Result<Value, HostError>;
     /// The origin a tunnel uses when the certificate names no gateway.
@@ -395,7 +404,7 @@ impl BrokerCloud {
             &self.cancel,
         );
         if let Err(ref error) = result {
-            super::status_client::note_signed_refusal(&self.binding, &headers, error);
+            super::status_client::note_signed_refusal(&self.broker, &self.binding, &headers, error);
         }
         result.map_err(|e| auth_failure(&e))
     }
@@ -406,6 +415,50 @@ impl BrokerCloud {
             return Err(HostError::new("invalid_response"));
         }
         Ok(())
+    }
+
+    fn issue(
+        &self,
+        device: &str,
+        public_key: &str,
+        folder: Option<&str>,
+    ) -> Result<Value, HostError> {
+        if !uuid(device) || folder.is_some_and(|f| !uuid(f)) {
+            return Err(HostError::new("invalid_request"));
+        }
+        let mut body = json!({ "public_key": public_key });
+        let target = match folder {
+            Some(id) => {
+                body["exec_folder_id"] = json!(id);
+                format!("exec-v1:{device}:{id}:{public_key}")
+            }
+            None => device.to_owned(),
+        };
+        let headers = super::status_client::caller_headers_for_account(
+            &self.broker,
+            &self.binding,
+            "ssh-certificate",
+            &target,
+            &self.cancel,
+        )
+        .map_err(caller_failure)?;
+        let request = ApiRequest {
+            idempotency_key: None,
+            method: reqwest::Method::POST,
+            path: format!("/hosts/devices/{device}/ssh-certificate"),
+            query: vec![],
+            body: Some(body),
+        };
+        let result = self.broker.request_scoped_with_headers(
+            &self.binding,
+            &request,
+            &headers,
+            &self.cancel,
+        );
+        if let Err(ref err) = result {
+            super::status_client::note_signed_refusal(&self.broker, &self.binding, &headers, err);
+        }
+        result.map_err(|e| auth_failure(&e))
     }
 }
 
@@ -430,35 +483,18 @@ impl Cloud for BrokerCloud {
             })
     }
     fn certificate(&self, device: &str, public_key: &str) -> Result<Value, HostError> {
-        if !uuid(device) {
-            return Err(HostError::new("invalid_request"));
-        }
-        let headers = super::status_client::caller_headers_for_account(
-            &self.broker,
-            &self.binding,
-            "ssh-certificate",
-            device,
-            &self.cancel,
-        )
-        .map_err(caller_failure)?;
-        let request = ApiRequest {
-            idempotency_key: None,
-            method: reqwest::Method::POST,
-            path: format!("/hosts/devices/{device}/ssh-certificate"),
-            query: vec![],
-            body: Some(json!({ "public_key": public_key })),
-        };
-        let result = self.broker.request_scoped_with_headers(
-            &self.binding,
-            &request,
-            &headers,
-            &self.cancel,
-        );
-        if let Err(ref err) = result {
-            super::status_client::note_signed_refusal(&self.binding, &headers, err);
-        }
-        result.map_err(|e| auth_failure(&e))
+        self.issue(device, public_key, None)
     }
+
+    fn exec_certificate(
+        &self,
+        device: &str,
+        folder: &str,
+        public_key: &str,
+    ) -> Result<Value, HostError> {
+        self.issue(device, public_key, Some(folder))
+    }
+
     fn revoke(&self, device: &str) -> Result<Value, HostError> {
         let result = self.access(device, "revoke")?;
         if result["revoked"].as_bool().is_none() {
@@ -488,7 +524,7 @@ impl Cloud for BrokerCloud {
             self.broker
                 .host_tunnel_with_headers(&self.binding, url, &headers, &self.cancel);
         if let Err(ref err) = result {
-            super::status_client::note_signed_refusal(&self.binding, &headers, err);
+            super::status_client::note_signed_refusal(&self.broker, &self.binding, &headers, err);
         }
         result
             .map(|socket| Box::new(socket) as Box<dyn Socket>)
@@ -732,7 +768,11 @@ impl Hosts {
         Ok(())
     }
 
-    async fn connect(&self, folder: &str) -> Result<(Access, Option<RelayRoute>), HostError> {
+    pub(super) async fn connect(
+        &self,
+        folder: &str,
+        target: Option<&super::computer::Target>,
+    ) -> Result<(Access, Option<RelayRoute>), HostError> {
         let devices = self.catalog().await?;
         let mut owners = devices
             .iter()
@@ -750,17 +790,43 @@ impl Hosts {
         {
             return Err(HostError::new("folder_unavailable"));
         }
+        if target.is_some_and(|selected| !selected.matches(device, folder)) {
+            return Err(HostError::new("folder_unavailable"));
+        }
         self.bind_folder(&device.id, folder)?;
         let key = new_key();
         let (id, line) = (device.registration().to_owned(), public_line(&key));
+        let scoped = target.map(|_| folder.to_owned());
         let issued = self
-            .blocking(move |cloud| cloud.certificate(&id, &line))
+            .blocking(move |cloud| match scoped {
+                Some(folder) => cloud.exec_certificate(&id, &folder, &line),
+                None => cloud.certificate(&id, &line),
+            })
             .await?;
         let (Some(certificate), Some(host_key)) =
             (issued["certificate"].as_str(), issued["host_key"].as_str())
         else {
             return Err(HostError::new("folder_unavailable"));
         };
+        if target.is_some() {
+            // Reject a silent downgrade before opening a tunnel. The Host verifies
+            // the CA signature, exact account and device during authentication.
+            let cert = russh::keys::Certificate::from_openssh(certificate.trim())
+                .map_err(|_| HostError::new("not_allowed"))?;
+            if !cert
+                .key_id()
+                .strip_prefix("exec-v1:")
+                .and_then(|key| key.split_once(':'))
+                .is_some_and(|(owner, id)| !owner.is_empty() && id == folder)
+                || !cert
+                    .valid_principals()
+                    .iter()
+                    .any(|p| p == device.registration())
+                || cert.public_key() != key.public_key().key_data()
+            {
+                return Err(HostError::new("not_allowed"));
+            }
+        }
         let base = issued["gateway_url"]
             .as_str()
             .filter(|v| !v.is_empty())
@@ -798,7 +864,7 @@ impl Hosts {
             open.last_used = Instant::now();
             return Ok(open.access.clone());
         }
-        let (access, route) = self.connect(&folder).await?;
+        let (access, route) = self.connect(&folder, None).await?;
         let access = Arc::new(access);
         *current = Some(SlotEntry {
             route,

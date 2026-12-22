@@ -118,7 +118,6 @@ pub fn visuals(dark: bool) -> Visuals {
             tree_gradient_end: 0.62,
             sidebar_search: 0.7,
             spinner_track: 0.35,
-            remote_badge: 0.14,
             card_selected: 0.22,
             card_selected_hover: 0.28,
             card_hover: 0.13,

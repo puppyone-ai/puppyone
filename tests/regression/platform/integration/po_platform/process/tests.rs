@@ -450,3 +450,16 @@ mod windows_tests {
         );
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn sanitized_agent_shell_keeps_the_computer_account_guard() {
+    let temp = tempfile::tempdir().unwrap();
+    let result = run_sanitized_shell_command(
+        &format!("printenv {MANAGED_AGENT_ENV}"),
+        temp.path(),
+        Duration::from_secs(5),
+        &AtomicBool::new(false),
+    ).unwrap();
+    assert_eq!(result, b"1\n");
+}

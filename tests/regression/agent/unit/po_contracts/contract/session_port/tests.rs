@@ -2081,3 +2081,54 @@ fn a_pending_command_has_one_actionable_owner_and_reappears_when_started() {
     assert_eq!(display.activities[0].kind, "command");
     assert_eq!(display.activities[0].status, "running");
 }
+
+#[test]
+fn computer_is_local_only_and_never_part_of_the_display_prompt() {
+    use crate::agent::contract::protocol::{AgentRequest, StartTurn};
+    let dir = std::env::temp_dir().join("po-turn-test");
+    let computer = ComputerReference {
+        alias: "CNM".into(),
+        executable: dir
+            .join(ComputerReference::binary_name())
+            .to_string_lossy()
+            .into_owned(),
+    };
+    let mut turn = SubmitTurn {
+        request_id: "r1".into(),
+        parts: vec![
+            InputPart::Text {
+                text: "Compare @CNM".into(),
+            },
+            InputPart::Computer(computer.clone()),
+        ],
+        ..Default::default()
+    };
+    let wire = serde_json::to_value(&turn).unwrap();
+    let decoded: SubmitTurn = serde_json::from_value(wire).unwrap();
+    assert_eq!(decoded.prompt_text(), "Compare @CNM");
+    let local = MachineCapabilities::local(vec![], true, false);
+    decoded.validate_for(&local).unwrap();
+    assert!(
+        decoded
+            .validate_for(&MachineCapabilities::remote_host(vec![]))
+            .is_err()
+    );
+    assert!(
+        decoded
+            .validate_for(&MachineCapabilities::cloud_computer(vec![]))
+            .is_err()
+    );
+    turn.parts.push(InputPart::Computer(computer.clone()));
+    assert!(turn.validate_for(&local).is_err());
+    let request = AgentRequest::StartTurn(StartTurn {
+        root_path: std::env::temp_dir().to_string_lossy().into_owned(),
+        session_id: "chat-1".into(),
+        prompt: decoded.prompt_text(),
+        computer: Some(computer.clone()),
+        ..Default::default()
+    })
+    .to_value()
+    .unwrap();
+    assert_eq!(request["computer"], json!(computer));
+    assert_eq!(request["prompt"], "Compare @CNM");
+}

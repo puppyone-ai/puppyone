@@ -68,11 +68,11 @@ pub use stream::{
 };
 pub use types::{
     ALLOWED_IMAGE_MIMES, ArtifactKind, ArtifactSource, AttachmentKind, BackgroundProcessInfo,
-    BackgroundProcessOutput, BackgroundProcessState, DurableActivity, DurableRun, DurableRunState,
-    DurableToolCall, HostManagedComputeInfo, HostModelConnectionInfo, InlineAttachment, InputPart,
-    ModelConnectionsRead, ProviderAccountStatus, ReplyPhase, RunArtifact, RunEvent, RunEventKind,
-    SessionCommand, SessionCommandOutcome, SessionControlAction, SessionPortError,
-    SessionPortErrorCode, SessionSummary, SessionVisibility, StageReferenceInput, SubmitTurn,
-    ToolOrigin,
+    BackgroundProcessOutput, BackgroundProcessState, ComputerReference, DurableActivity,
+    DurableRun, DurableRunState, DurableToolCall, HostManagedComputeInfo, HostModelConnectionInfo,
+    InlineAttachment, InputPart, ModelConnectionsRead, ProviderAccountStatus, ReplyPhase,
+    RunArtifact, RunEvent, RunEventKind, SessionCommand, SessionCommandOutcome,
+    SessionControlAction, SessionPortError, SessionPortErrorCode, SessionSummary,
+    SessionVisibility, StageReferenceInput, SubmitTurn, ToolOrigin,
 };
 pub use wake::{ComputeWakeState, TeamSessionMeta};

@@ -90,18 +90,18 @@ pub fn close_host_devices_rollout(cx: &mut App) {
 /// ADE starts on a computer. Keep Home out of every sidebar layout and
 /// command route until the overview is available again.
 pub(crate) fn ade_overview_enabled(_cx: &App) -> bool {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "dev-capture"))]
     if _cx.has_global::<OverviewFixture>() {
         return true;
     }
     false
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "dev-capture"))]
 struct OverviewFixture;
-#[cfg(test)]
+#[cfg(any(test, feature = "dev-capture"))]
 impl gpui::Global for OverviewFixture {}
-#[cfg(test)]
+#[cfg(any(test, feature = "dev-capture"))]
 pub(crate) fn enable_overview_fixture(cx: &mut App) {
     cx.set_global(OverviewFixture);
 }

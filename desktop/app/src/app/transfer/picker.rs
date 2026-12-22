@@ -1,21 +1,29 @@
 //! Only open the chosen destination. No catalog-wide probes, no workspace
 //! activation, and no reuse of the explorer's selection during async browsing.
 use super::*;
+use crate::{
+    features::settings::AdeFilesView,
+    ui::components::ComputerIdentity,
+    workspace::files_browser::{BrowserEntry, BrowserNav},
+};
 
 #[derive(Clone)]
 pub(super) struct Place {
+    pub identity: ComputerIdentity,
     pub title: String,
     pub target: Option<WorkspaceTarget>,
 }
 
 pub(super) struct Folder {
     pub ws: Arc<Workspace>,
-    pub path: PathBuf,
-    pub title: String,
-    pub children: Vec<Node>,
+    pub nav: BrowserNav,
+    pub place: Place,
+    pub children: Vec<BrowserEntry>,
 }
 
 pub(super) struct Picker {
+    pub grid: bool,
+    pub scroll: UniformListScrollHandle,
     pub focus: FocusHandle,
     pub places: Vec<Place>,
     pub current: Option<Folder>,
@@ -35,7 +43,8 @@ impl Picker {
     }
 
     pub fn new(
-        machines: Vec<(Machine, String)>,
+        machines: Vec<(Machine, String, ComputerIdentity)>,
+        view: AdeFilesView,
         ws: &Arc<Workspace>,
         action: Action,
         too_large: bool,
@@ -49,17 +58,22 @@ impl Picker {
             ws.can_move_out()
         };
         let local_only = action == Action::Move && (!guarded || too_large);
-        for (machine, title) in machines {
+        for (machine, title, identity) in machines {
             match machine {
                 Machine::Local => {
                     places.push(Place {
                         title,
+                        identity,
                         target: None,
                     });
                 }
                 Machine::Cloud(id) => {
                     let target = Some(WorkspaceTarget::Cloud(id));
-                    places.push(Place { title, target });
+                    places.push(Place {
+                        title,
+                        target,
+                        identity,
+                    });
                 }
                 Machine::Remote(device_id) => {
                     let Some(catalog) = hosts::current(cx) else {
@@ -75,6 +89,7 @@ impl Picker {
                         });
                         places.push(Place {
                             title: format!("{} · {}", title, host.path_label(folder)),
+                            identity: identity.clone(),
                             target,
                         });
                     }
@@ -114,6 +129,8 @@ impl Picker {
             };
         Self {
             places,
+            grid: view == AdeFilesView::Grid,
+            scroll: UniformListScrollHandle::new(),
             local_only,
             too_large,
             focus: cx.focus_handle(),
@@ -172,6 +189,8 @@ pub(super) enum Navigate {
     Open(Place),
     Child(PathBuf),
     Back,
+    Forward,
+    Computers,
 }
 
 impl Transfers {
@@ -184,9 +203,11 @@ impl Transfers {
             return None;
         }
         if let Some(current) = &picker.current {
-            return (current.path == std::path::Path::new(folder)).then_some(0);
+            return (current.nav.current == std::path::Path::new(folder)).then_some(0);
         }
-        picker.places.iter().position(|p| matches!(&p.target,Some(WorkspaceTarget::Remote{folder_id,..}) if folder_id == folder))
+        picker.places.iter().position(|p| {
+            matches!(&p.target, Some(WorkspaceTarget::Remote { folder_id, .. }) if folder_id == folder)
+        })
     }
 
     pub(super) fn navigate_transfer(&mut self, nav: Navigate, cx: &mut Context<Self>) {
@@ -204,8 +225,9 @@ impl Transfers {
             return;
         }
         picker.error = None;
-        let (title, ws, path) = match nav {
-            Navigate::Open(Place { title, target }) => {
+        let (place, ws, history) = match nav {
+            Navigate::Open(place) => {
+                let target = place.target.clone();
                 if picker.blocked(target.as_ref(), &panel.ws) {
                     return;
                 }
@@ -220,29 +242,41 @@ impl Transfers {
                         cx.notify();
                         return;
                     };
-                    picker.load(title, PathBuf::new(), load, cx);
+                    picker.load(place, BrowserNav::default(), load, cx);
                     return;
                 }
-                (title, panel.ws.clone(), PathBuf::new())
+                (place, panel.ws.clone(), BrowserNav::default())
             }
-            Navigate::Child(path) => {
+            step => {
                 let Some(cur) = &picker.current else { return };
-                (cur.title.clone(), cur.ws.clone(), path)
-            }
-            Navigate::Back => {
-                let Some(cur) = &picker.current else { return };
-                let Some(parent) = cur.path.parent() else {
-                    picker.current = None;
-                    cx.notify();
-                    return;
-                };
-                (cur.title.clone(), cur.ws.clone(), parent.to_owned())
+                let mut history = cur.nav.clone();
+                match step {
+                    Navigate::Child(path) => {
+                        if !history.go(path) {
+                            return;
+                        }
+                    }
+                    Navigate::Forward => {
+                        if history.go_forward().is_none() {
+                            return;
+                        }
+                    }
+                    Navigate::Back if history.go_back().is_some() => {}
+                    Navigate::Back | Navigate::Computers => {
+                        picker.current = None;
+                        picker.scroll = UniformListScrollHandle::new();
+                        cx.notify();
+                        return;
+                    }
+                    Navigate::Open(_) => unreachable!(),
+                }
+                (cur.place.clone(), cur.ws.clone(), history)
             }
         };
-        let child = path.clone();
+        let child = history.current.clone();
         picker.load(
-            title,
-            path,
+            place,
+            history,
             Box::new(move || {
                 let nodes = ws.list(&child)?;
                 Ok((ws, nodes))
@@ -253,16 +287,28 @@ impl Transfers {
 }
 
 impl Picker {
-    fn load(&mut self, title: String, path: PathBuf, load: Load, cx: &mut Context<Transfers>) {
+    fn load(&mut self, place: Place, nav: BrowserNav, load: Load, cx: &mut Context<Transfers>) {
         self.pending = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
-                    let (ws, mut children) = load()?;
+                    let (ws, children) = load()?;
                     let caps = ws.capabilities();
                     if !caps.create || !caps.write {
                         return Err(Error::unsupported());
                     }
-                    children.retain(|n| n.folder);
+                    let children = children
+                        .into_iter()
+                        .filter(|node| node.folder)
+                        .map(|node| BrowserEntry {
+                            path: node.path,
+                            name: node.name,
+                            selector: String::new(),
+                            folder: true,
+                            folder_empty: node.empty.unwrap_or(false),
+                            size_text: String::new(),
+                            modified_ms: node.modified_ms,
+                        })
+                        .collect::<Vec<_>>();
                     Ok((ws, children))
                 })
                 .await;
@@ -278,10 +324,11 @@ impl Picker {
                 picker.pending = None;
                 match result {
                     Ok((ws, children)) => {
+                        picker.scroll = UniformListScrollHandle::new();
                         picker.current = Some(Folder {
                             ws,
-                            path,
-                            title,
+                            nav,
+                            place,
                             children,
                         })
                     }

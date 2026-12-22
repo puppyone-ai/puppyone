@@ -29,8 +29,17 @@ mod imp {
     pub(super) fn open_url(_: &str) -> Result<(), String> {
         Err(crate::localization::t("native.desktop.openUnsupported").into())
     }
+    pub(super) fn confirm_computer_command(_: &str) -> bool {
+        false
+    }
     pub(super) fn show_about_panel() {}
     pub(super) fn send_notification(_title: &str, _body: &str) {}
+}
+
+/// The account CLI requires a separate user gesture. No terminal input,
+/// environment flag or non-interactive fallback can accept the prompt.
+pub fn confirm_computer_command(details: &str) -> bool {
+    imp::confirm_computer_command(details)
 }
 
 /// Reveals `path` in the OS file manager (Finder / Explorer / FileManager1).

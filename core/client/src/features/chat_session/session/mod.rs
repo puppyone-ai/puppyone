@@ -6,6 +6,7 @@
 //! [`AgentSessionPort`](crate::agent::contract::session_port::AgentSessionPort);
 //! the ports live in `features/session_ports`.
 mod client;
+mod computer;
 mod display;
 mod history;
 #[cfg(test)]
@@ -16,6 +17,7 @@ mod state;
 mod turn;
 
 pub use client::UnifiedSessionController;
+pub use computer::ComputerSelection;
 pub use history::{HISTORY_LIMIT, HistoryLoad, PortHistory, history_row, history_state};
 pub use references::{Adding, ReferencesAdded, WorkspaceEntry};
 pub use state::UnifiedSessionState;

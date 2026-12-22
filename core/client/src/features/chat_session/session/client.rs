@@ -37,6 +37,7 @@ pub(super) struct ControllerCore {
     /// The draft's references, for machines that take them inline.
     pub(super) references: Mutex<InlineReferences>,
     pub(super) controls: Mutex<super::turn::ControlFeedback>,
+    pub(super) computer: Mutex<Option<super::computer::ComputerTurn>>,
     /// The session's display as last read.
     pub(super) display: Mutex<FollowedDisplay>,
     /// A worker follows the display of a port that does not wake the client.
@@ -210,6 +211,7 @@ impl UnifiedSessionController {
             state: Mutex::new(state),
             references: Mutex::default(),
             controls: Mutex::default(),
+            computer: Mutex::default(),
             display: Mutex::default(),
             following: AtomicBool::new(false),
             follow_wanted: AtomicBool::new(false),
@@ -233,6 +235,7 @@ impl UnifiedSessionController {
         if self.snapshot().session_id.is_some() {
             return;
         }
+        self.core.revoke_computer();
         let next_caps = next_port.capabilities();
         let next_provider = next_caps.providers.first().map(|p| p.id.clone());
         *self.core.port.lock().unwrap() = next_port.clone();
@@ -295,6 +298,7 @@ impl UnifiedSessionController {
         }
         let pushes = self.core.pushes.load(Ordering::SeqCst);
         let mut state = merge(base, status, &display, pushes);
+        self.core.reconcile_computer(&state);
         // Reconcile on the snapshot. An early push must not clear the
         // private request id that the in-flight receipt still needs.
         let shown = state.reconcile_submission(&display);
@@ -458,6 +462,7 @@ impl UnifiedSessionController {
 
     pub fn close(&self) {
         self.core.closed.store(true, Ordering::SeqCst);
+        self.core.revoke_computer();
         self.core.wake_waiting_reader();
         if let Some(unsub) = self.core.wake_subscription.lock().unwrap().take() {
             unsub();

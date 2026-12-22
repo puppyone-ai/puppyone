@@ -402,6 +402,7 @@ class WindowsTargetTest(unittest.TestCase):
             root = Path(tmp)
             fake_exe = root / 'puppy-one-rust.exe'
             fake_exe.write_bytes(b'MZ-binary')
+            (root / 'computer.exe').write_bytes(b'MZ-cli')
             fake_pdfium_root = root / 'pdfium'
             (fake_pdfium_root / 'bin').mkdir(parents=True)
             fake_dll = fake_pdfium_root / 'bin/pdfium.dll'
@@ -446,6 +447,7 @@ class WindowsTargetTest(unittest.TestCase):
             with zipfile.ZipFile(archive) as zf:
                 names = set(zf.namelist())
                 self.assertIn('puppy-one-rust.exe', names)
+                self.assertEqual(zf.read('computer.exe'), b'MZ-cli')
                 self.assertIn('pdfium.dll', names)
                 self.assertIn('resources/build-info.json', names)
 
@@ -470,6 +472,9 @@ class LinuxTargetTest(unittest.TestCase):
             root = Path(tmp)
             fake_bin = root / 'puppy-one-rust'
             fake_bin.write_bytes(b'\x7fELF-binary')
+            with self.assertRaisesRegex(SystemExit, 'Missing Computer CLI'):
+                bundle.stage_computer(fake_bin, root / 'out')
+            (root / 'computer').write_bytes(b'cli')
             fake_pdfium_root = root / 'pdfium'
             (fake_pdfium_root / 'lib').mkdir(parents=True)
             fake_so = fake_pdfium_root / 'lib/libpdfium.so'
@@ -480,6 +485,8 @@ class LinuxTargetTest(unittest.TestCase):
                 root / 'PuppyOne.AppDir', fake_bin, release, cloud, policy, pdfium=fake_so
             )
             self.assertTrue((appdir / 'AppRun').is_file())
+            self.assertIn('--computer', (appdir / 'AppRun').read_text())
+            self.assertEqual((appdir / 'usr/bin/computer').read_bytes(), b'cli')
             self.assertTrue((appdir / 'usr/bin/puppy-one-rust').is_file())
             self.assertTrue((appdir / 'usr/lib/libpdfium.so').is_file())
             desktop_text = (appdir / f'{policy["id"]}.desktop').read_text(encoding='utf-8')
@@ -493,6 +500,7 @@ class LinuxTargetTest(unittest.TestCase):
             self.assertIn('Version: 0.4.5-internal.4', control)
             self.assertIn('Architecture: amd64', control)
             self.assertTrue((deb_root / 'usr/lib/puppyone/libpdfium.so').is_file())
+            self.assertEqual((deb_root / 'usr/bin/computer').read_bytes(), b'cli')
 
             checksums = linux_target.write_checksums(root, [fake_bin])
             self.assertIn('puppy-one-rust', checksums.read_text(encoding='utf-8'))
@@ -567,6 +575,9 @@ class PackagedBuildTest(unittest.TestCase):
         # The executable reports what it was stamped with, as the real one does.
         executable.write_text(f"#!/bin/sh\ncat <<'JSON'\n{json.dumps(reported)}\nJSON\n")
         executable.chmod(executable.stat().st_mode | stat.S_IEXEC)
+        cli = executable.with_name('computer')
+        cli.write_text(f'#!/bin/sh\necho "computer {build["version"]}"\n')
+        cli.chmod(cli.stat().st_mode | stat.S_IEXEC)
         with (app / 'Contents/Info.plist').open('wb') as f:
             plistlib.dump(identity.info_plist(build, [], {}), f)
         stem = f'puppyone-{build["version"]}-arm64'
@@ -575,6 +586,17 @@ class PackagedBuildTest(unittest.TestCase):
         archive.write_bytes(b'zip')
         feed.write(out, channel, build['version'], [archive], released=build['builtAt'])
         return app, build
+
+    def test_reject_mismatched_and_missing_computer(self):
+        with tempfile.TemporaryDirectory() as out:
+            app, _ = self.release(out)
+            cli = app / 'Contents/MacOS/computer'
+            cli.write_text('#!/bin/sh\necho "computer obsolete"\n')
+            with self.assertRaisesRegex(ValueError, 'Computer CLI version'):
+                packaged.verify_macos(out, 'internal', verify_icon=lambda a, c: None)
+            cli.unlink()
+            with self.assertRaisesRegex(ValueError, 'Missing executable Computer CLI'):
+                packaged.verify_macos(out, 'internal', verify_icon=lambda a, c: None)
 
     def test_the_app_its_executable_its_feed_and_the_artifacts_name_one_build(self):
         with tempfile.TemporaryDirectory() as out:

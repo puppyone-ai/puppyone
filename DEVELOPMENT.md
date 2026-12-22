@@ -187,9 +187,9 @@ Workflow files live in `.github/workflows/`.
 |---|---|---|
 | `rust-tests.yml` | PRs, pushes to integration and release branches, nightly and manual runs | Always emit Build. Run affected PR tests, validate macOS regression sections on pushes, and assemble release evidence for desktop candidates. |
 | `rust-cross-platform.yml` | Selected by the planner or triggered manually | Windows and Linux checks. Windows installation runs for candidates and installer changes. Linux packaging runs nightly, on package changes, on request or with the `ci:packages` PR label. |
-| `mobile-tests.yml` | Selected PRs, integration pushes, nightly or manual runs | Route iOS, Android and shared mobile Rust checks. For a frozen candidate the required Build owns the affected mobile and Host jobs; ordinary integration pushes remain independent. |
-| `rust-editor-gates.yml` | Frozen candidates, nightly, affected changes or manual | Measure frame costs and run long Markdown fuzzing. |
-| `desktop-internal-build.yml` (Desktop Internal Release) | Manual dispatch once the exact push is visible | Compile independently. Packaging needs the green push; publication also requires both installations and protected staging. |
+| `mobile-tests.yml` | Selected PRs, integration pushes, nightly or manual runs | Route iOS, Android and shared mobile Rust checks. On frozen pushes the desktop Build owns the affected Rust bridge checks. Native app tests run separately. |
+| `rust-editor-gates.yml` | Nightly or manual diagnostics | Measure frame costs and run long Markdown fuzzing. |
+| `desktop-internal-build.yml` (Desktop Internal Release) | Manual dispatch once the exact push is visible | Compile in parallel. Verify both installations and protected staging before attestation and publication. |
 | `desktop-stable-release.yml` (Desktop Stable Release) | Run by hand by the owner | Promotes the given internal build to a stable release: macOS signing and notarization, Windows packaging, upload to the update feed. Signing runs in the `desktop-signing` environment and needs the owner's approval |
 | `desktop-update-feed-monitor.yml` | Every 6 hours | Checks that the update feed is correct, so users can get the latest stable release |
 
@@ -197,18 +197,24 @@ Workflow files live in `.github/workflows/`.
 
 Include `[full-ci]` in the frozen commit pushed to `qubits`. Manual `full=true` rehearses the checks but cannot replace that push. The 01:30 China-time audit pins one `qubits` SHA, including on retries, and writes `qubits-audit-<attempt>` even on test failures. The audit is not release evidence. Protected staging uses its own authorization.
 
-Run full desktop acceptance once on GitHub for the frozen `qubits` push. Compare the entire candidate
-against `main`, not just the last push. In addition to macOS native, workspace and release sections,
-Windows probes, regression and the signed installer lifecycle, require Linux packages, both Host targets,
-iOS, Android, bridge, editor budgets and long fuzz. Retry infrastructure failures in the same run while
-artifacts remain available. Preserve failed attempts. A source fix starts a new candidate.
+Run full desktop acceptance once on GitHub for the frozen `qubits` push. The planner compares the
+whole tree against `main`. Schema 2 records macOS native, workspace and release checks, both Host
+targets, Windows and Linux regression, and lightweight NSIS verification. Linux packages and the
+shared Rust bridge follow their inputs. Native phone builds run separately. Reserve long editor fuzzing
+and timing measurements for diagnostics. Only a direct `rust-cross-platform.yml` dispatch with
+`signed_product_pair=true` builds two full test-signed products. A newer frozen push supersedes older
+first-attempt acceptance. Retry failed jobs within the same run while the artifacts are available.
 
-Once the push is visible, dispatch Internal on the same ref. The default is a non-publishing rehearsal.
-For an authorized Internal publication explicitly enable `publish_release`; staging credentials and the
-screen runner must be ready. Read-only workers compile the app and SDK separately on each OS. The
-packagers verify the shared identity and producer digests after acceptance. Stable compiles its own
-components from the approved main tag. Authenticode builds retain protected in-job compilation because
-the expected publisher is a build input. Signing and distribution remain protected operations.
+Dispatch Internal on the same ref once the push is visible. The default rehearsal cannot be promoted.
+For publication enable `publish_release`. Check staging credentials and the Screen relay before compiling.
+Read-only jobs build app and SDK per platform. Windows packages and installs during acceptance. GitHub
+queues the macOS handoff behind acceptance and the job verifies the pinned push and receipt. Both
+installations and live checks must pass before attestation. Successful distribution of both bundles
+records the Internal tag and acceptance run number for Stable.
+
+Stable compiles its own components from the approved main tag. Authenticode builds retain protected
+in-job compilation because the expected publisher is a build input. Signing and distribution remain
+protected operations. See [TESTING.md](TESTING.md) for Windows upgrade requirements.
 
 The same-repository `qubits` → `main` release PR and the merge push may reuse this result. Verify the
 actual Git parents, candidate ancestry, unchanged Git tree, exact base, source hashes, latest trusted

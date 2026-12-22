@@ -1,25 +1,25 @@
-use super::{picker::Navigate, *};
+use super::*;
 use crate::{
     theme::{self, visuals},
     ui::{
         appearance::ActiveAppearance,
-        components::{Button, ButtonVariant, Dialog, Icon, IconButton},
+        components::{Button, ButtonVariant, Dialog, FileTileIcon, Icon},
     },
 };
 use gpui_kit::{
-    base::{Disableable, h_flex, v_flex},
+    base::{Disableable, h_flex},
     component::Sizable as _,
 };
 
 impl Render for Transfers {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.transfer_view(cx)
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.transfer_view(window.viewport_size(), cx)
             .unwrap_or_else(|| Empty.into_any_element())
     }
 }
 
 impl Transfers {
-    fn transfer_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn transfer_view(&self, viewport: Size<Pixels>, cx: &mut Context<Self>) -> Option<AnyElement> {
         let panel = self.transfer.as_ref()?;
         let spacing = visuals::spacing();
         let t = cx.palette();
@@ -76,47 +76,61 @@ impl Transfers {
                     .into_any_element(),
             );
         };
-        let count = picker
-            .current
-            .as_ref()
-            .map_or(picker.places.len(), |cur| cur.children.len());
         let loading = picker.pending.is_some();
         let shell = cx.weak_entity();
-        let name = panel.path.file_name()?.to_string_lossy();
+        let browser = self.browser.read(cx);
+        let name = panel.path.file_name()?.to_string_lossy().into_owned();
+        let artwork = if panel.folder {
+            FileTileIcon::folder(browser.icon_theme(cx))
+        } else {
+            FileTileIcon::file(name.clone(), browser.icon_theme(cx))
+        };
+        // Fit five standard Files tiles, or reflow within a smaller window.
+        let files = visuals::files();
+        let inset = spacing.panel;
+        let frame = 2. * spacing.stroke;
+        let window_gutter = 2. * spacing.panel;
+        let width = (5. * files.tile_width
+            + 4. * files.column_gap
+            + 2. * files.grid_inset
+            + 2. * inset
+            + frame)
+            .min((f32::from(viewport.width) - window_gutter).max(files.tile_width));
+        let body_width = width - 2. * inset - frame;
+        let heading = h_flex()
+            .min_w_0()
+            .items_center()
+            .gap(px(spacing.normal))
+            .text_size(px(theme::ty().left.content))
+            .child(
+                div()
+                    .flex_none()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(t.text)
+                    .child(panel.action.label()),
+            )
+            .child(div().flex_none().child(artwork.size_px(files.icon)))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(t.muted)
+                    .child(name.clone()),
+            );
         let mut dialog = Dialog::new("file-transfer")
             .focus_handle(picker.focus.clone())
-            .title(panel.action.label())
+            .width(width)
+            .inset(inset)
+            .header_bottom(spacing.normal)
+            .body_padding(0., spacing.section)
+            .center_header()
+            .accessibility_label(format!("{} {}", panel.action.label(), name))
+            .heading(heading)
             .on_close(move |_, cx| {
                 let _ = shell.update(cx, |s, cx| s.dismiss_picker(cx));
             })
-            .child(
-                div()
-                    .truncate()
-                    .text_color(t.muted)
-                    .text_size(px(ty.label))
-                    .child(name.into_owned()),
-            );
-        if let Some(cur) = &picker.current {
-            let title = if cur.path.as_os_str().is_empty() {
-                cur.title.clone()
-            } else {
-                format!("{} / {}", cur.title, cur.path.display())
-            };
-            dialog = dialog.child(
-                h_flex()
-                    .gap(px(spacing.tight))
-                    .child(
-                        IconButton::new("transfer-up", "arrow-left")
-                            .small()
-                            .label(tr("ade.files.back"))
-                            .disabled(loading)
-                            .on_click(
-                                cx.listener(|s, _, _, cx| s.navigate_transfer(Navigate::Back, cx)),
-                            ),
-                    )
-                    .child(div().flex_1().truncate().child(title)),
-            );
-        } else if picker.local_only && !loading {
+            .child(self.destination_browser(picker, body_width, viewport.height, cx));
+        if picker.current.is_none() && picker.local_only && !loading {
             dialog = dialog.child(
                 div()
                     .text_color(t.muted)
@@ -128,87 +142,6 @@ impl Transfers {
                     })),
             );
         }
-        let list = if loading || count == 0 {
-            let text = if loading {
-                tr("ade.files.loading")
-            } else if picker.current.is_none() {
-                tr("ade.transfer.unavailable")
-            } else {
-                tr("ade.transfer.noFolders")
-            };
-            v_flex()
-                .size_full()
-                .justify_center()
-                .items_center()
-                .text_color(t.muted)
-                .child(text)
-                .into_any_element()
-        } else {
-            uniform_list(
-                "transfer-folders",
-                count,
-                cx.processor(|s, range: std::ops::Range<usize>, _, cx| {
-                    let Some(Panel {
-                        stage: Stage::Choose(picker),
-                        ws,
-                        ..
-                    }) = &s.transfer
-                    else {
-                        return Vec::new();
-                    };
-                    range
-                        .filter_map(|index| {
-                            let (title, icon, nav) = if let Some(cur) = &picker.current {
-                                let node = cur.children.get(index)?;
-                                (
-                                    node.name.clone(),
-                                    "folder",
-                                    Navigate::Child(node.path.clone()),
-                                )
-                            } else {
-                                let place = picker.places.get(index)?.clone();
-                                let icon =
-                                    if matches!(place.target, Some(WorkspaceTarget::Cloud(_))) {
-                                        "cloud"
-                                    } else {
-                                        "monitor"
-                                    };
-                                (place.title.clone(), icon, Navigate::Open(place))
-                            };
-                            let blocked = matches!(&nav, Navigate::Open(place) if picker.blocked(place.target.as_ref(),ws));
-                            let t = cx.palette();
-                            let spacing = visuals::spacing();
-                            Some(
-                                h_flex()
-                                    .id(("transfer-location", index))
-                                    .debug_selector(move || format!("transfer-location-{index}"))
-                                    .h(px(visuals::drawer().files.toolbar))
-                                    .gap(px(spacing.inline))
-                                    .px(px(spacing.normal))
-                                    .rounded(px(visuals::corners().field))
-                                    .child(Icon::new(icon))
-                                    .child(div().flex_1().truncate().child(title))
-                                    .when(blocked, |row| row.text_color(t.muted))
-                                    .when(!blocked, |row| row
-                                        .cursor_pointer()
-                                        .hover(move |r| r.bg(t.hover))
-                                        .child(Icon::new("chevron-right"))
-                                        .on_click(cx.listener(move |s, _, _, cx| {
-                                            s.navigate_transfer(nav.clone(), cx)
-                                        }))),
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                }),
-            )
-            .size_full()
-            .into_any_element()
-        };
-        dialog = dialog.child(
-            div()
-                .h(px(visuals::drawer().files.toolbar * 6.))
-                .child(list),
-        );
         if let Some(error) = picker.error {
             dialog = dialog.child(div().text_color(t.danger).child(error));
         }
@@ -239,8 +172,8 @@ impl Transfers {
         }
         if let Some(cur) = &picker.current {
             let same = Arc::ptr_eq(&cur.ws, &panel.ws)
-                && (panel.path.parent() == Some(&cur.path)
-                    || (panel.folder && cur.path.starts_with(&panel.path)));
+                && (panel.path.parent() == Some(&cur.nav.current)
+                    || (panel.folder && cur.nav.current.starts_with(&panel.path)));
             dialog = dialog.footer(
                 Button::new("transfer-confirm")
                     .debug_selector(|| "transfer-confirm".into())
@@ -255,7 +188,7 @@ impl Transfers {
                             && p.pending.is_none()
                             && let Some(cur) = &p.current
                         {
-                            s.choose_folder(cur.ws.clone(), cur.path.clone(), cx);
+                            s.choose_folder(cur.ws.clone(), cur.nav.current.clone(), cx);
                         }
                     })),
             );

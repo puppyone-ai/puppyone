@@ -545,6 +545,9 @@ impl HostService {
                 .clone()
                 .map(|s| s as Arc<dyn super::exec::Execution>),
         );
+        if self.authority == super::access::AgentAuthority::PersonalOwner {
+            ssh.enable_computer_cli();
+        }
         ssh.git = self
             .sandbox
             .clone()

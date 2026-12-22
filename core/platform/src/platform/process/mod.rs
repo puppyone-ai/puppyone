@@ -1,6 +1,10 @@
 //! Bounded, cancellable child processes, isolated process groups / Windows
 //! Job Objects, and bootstrap pipes (`capabilities.md`). No process or pipe is
 //! owned by a view.
+/// Managed providers inherit this through shells. The per-turn client uses
+/// its own endpoint and never opens the terminal user's Computer account.
+pub const MANAGED_AGENT_ENV: &str = "PUPPYONE_MANAGED_AGENT";
+
 mod pipes;
 mod signals;
 #[cfg(unix)]
@@ -196,6 +200,24 @@ pub fn detach_daemon_std(command: &mut Command) {
     let _ = command;
 }
 
+/// Publish the current executable under a private, temporary CLI name.
+/// A Windows hard link does not require symlink privileges.
+pub fn link_current_executable(path: &Path) -> std::io::Result<()> {
+    let exe = std::env::current_exe()?;
+    #[cfg(unix)]
+    return std::os::unix::fs::symlink(exe, path);
+    #[cfg(not(unix))]
+    std::fs::hard_link(exe, path)
+}
+
+/// Invoke a literal executable path in the native shell (PowerShell or sh).
+pub fn shell_invocation(executable: &str) -> String {
+    #[cfg(windows)]
+    return format!("& '{}'", executable.replace('\'', "''"));
+    #[cfg(not(windows))]
+    format!("'{}'", executable.replace('\'', "'\\''"))
+}
+
 /// Returns candidate executable paths for `name` inside `dir`, accounting for
 /// Windows executable extensions (`.exe`, `.cmd`, `.bat`) when `name` has none.
 pub fn executable_candidates(dir: &Path, name: &str) -> Vec<std::path::PathBuf> {
@@ -376,7 +398,7 @@ pub fn exit_signal_name(status: &std::process::ExitStatus) -> Option<String> {
 }
 
 mod wsl;
-pub use wsl::WslSandbox;
+pub use wsl::{WslSandbox, scoped_shell_args};
 
 /// Folder-execution sandbox available on this OS.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -583,7 +605,7 @@ pub fn run_sanitized_shell_command(
             "PROCESSOR_ARCHITECTURE",
             "OS",
         ];
-        let mut owned_env: Vec<(String, String)> = Vec::new();
+        let mut owned_env = vec![(MANAGED_AGENT_ENV.to_owned(), "1".to_owned())];
         owned_env.push((
             "PATH".into(),
             super::environment::search_path()
@@ -667,6 +689,7 @@ pub fn run_sanitized_shell_command(
                 "-i",
                 &path,
                 &home,
+                &format!("{MANAGED_AGENT_ENV}=1"),
                 "LANG=en_US.UTF-8",
                 "/bin/bash",
                 "-c",

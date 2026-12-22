@@ -10,8 +10,7 @@ use crate::{
     localization::t as tr,
     theme::Theme,
     ui::components::{
-        Segment, SegmentLayout, SegmentedControl, SettingRow, SettingsList, SettingsSection,
-        Switch,
+        Segment, SegmentLayout, SegmentedControl, SettingRow, SettingsList, SettingsSection, Switch,
     },
 };
 use gpui::{prelude::*, *};
@@ -70,13 +69,14 @@ impl SettingsWorkspaceSurface {
                 ),
         );
 
-        let developer = ui_templates::developer_mode();
+        let developer = !ui_templates::can_select_style();
         let section = section
             .when(!developer, |s| s.child(self.creative_settings(cx)))
             .when(developer || self.style_tools_expanded, |s| {
                 s.child(self.template_settings(cx))
             });
         let section = match state.workspace_view {
+            WorkspaceView::Agent if developer => section,
             WorkspaceView::Agent => section
                 .child(self.style_section(&state, t, cx))
                 .child(self.ade_sidebar(&state, cx)),

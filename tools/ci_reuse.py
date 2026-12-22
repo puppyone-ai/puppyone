@@ -80,9 +80,9 @@ def prepare(folder, expected, hashes, dest, *, promotion=None):
                      'unverified source')
     if promotion:
         base, tree = promotion
-        sections.validate_matrix(receipt.get('platformMatrix'))
         sections.require(full and receipt.get('promotionBase') == base and receipt.get('sourceTree') == tree,
                          'candidate does not cover this release diff')
+        sections.verify_scope(receipt.get('platformMatrix'), base, expected['baseCommit'])
         for key in ('sectionRuns', 'sectionCommits', 'checks'):
             sections.require(receipt.get(key) == combined[key], f'inconsistent candidate {key}')
     if full:

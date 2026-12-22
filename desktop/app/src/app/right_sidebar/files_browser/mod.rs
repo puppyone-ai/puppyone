@@ -13,8 +13,11 @@
 //! - Emits [`FilesBrowserEvent::OpenFile`] when a file is clicked in `Grid` or
 //!   `List` mode so `ContextDrawer` drills cleanly into `Surface::Preview`.
 mod empty_state;
+mod items;
 mod reflow;
 mod views;
+
+pub(in crate::app) use items::{file_control, grid_row};
 
 use self::reflow::GridReflow;
 pub(super) use self::state::{collapse_breadcrumbs, path_breadcrumbs, selector_path};
@@ -106,7 +109,7 @@ struct FolderPosition {
 }
 
 /// Finder-style 3-view browser entity over the window's shared `Explorer`.
-pub(super) struct FilesBrowser {
+pub(in crate::app) struct FilesBrowser {
     pub(super) skin: std::sync::Arc<crate::features::ui_templates::Skin>,
     explorer: Entity<Explorer>,
     session: Entity<ExplorerSession>,

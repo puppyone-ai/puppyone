@@ -320,7 +320,6 @@ impl ContextDrawer {
         cx.notify();
     }
 
-    #[cfg(test)]
     pub(super) fn files_browser(&self) -> &Entity<FilesBrowser> {
         &self.files_browser
     }

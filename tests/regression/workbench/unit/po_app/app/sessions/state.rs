@@ -25,6 +25,24 @@ fn tab(
 }
 
 #[test]
+fn remote_chat_marks_only_reflect_activity_and_unread_messages() {
+    use RemoteSessionState::*;
+    for state in [Unknown, AppNotRunning, Finished, Closed] {
+        assert_eq!(Mark::from_remote(Some(state), false), None);
+        assert_eq!(Mark::from_remote(Some(state), true), Some(Mark::Unread));
+    }
+    for (state, mark) in [
+        (NeedsApproval, Mark::Waiting),
+        (NeedsAnswer, Mark::Waiting),
+        (Running, Mark::Running),
+        (Failed, Mark::Failed),
+    ] {
+        assert_eq!(Mark::from_remote(Some(state), false), Some(mark));
+        assert_eq!(Mark::from_remote(Some(state), true), Some(mark));
+    }
+}
+
+#[test]
 fn opening_a_remote_chat_does_not_erase_its_directory_identity() {
     use crate::agent::contract::session_port::SessionSummary;
     use crate::app::sessions::{Library, Machine, follow_tab};

@@ -19,6 +19,11 @@ pub type Started = (
     async_channel::Receiver<Event>,
     Option<Value>,
 );
+/// Read a point-in-time copy without starting a second profile writer.
+pub fn snapshot() -> Result<Option<Value>, String> {
+    super::ui_state_store::read(&super::data_dir().join("preferences.json"))
+}
+
 pub fn start() -> Started {
     spawn(None)
 }

@@ -1,7 +1,7 @@
 name: Mobile acceptance
 
-# PRs and release candidates use the caller's complete diff. Ordinary
-# ordinary integration pushes and manual runs remain independent.
+# On a frozen push the caller owns bridge checks. Native app acceptance
+# runs independently against the same main-to-candidate diff.
 on:
   workflow_call:
     inputs:
@@ -20,7 +20,6 @@ permissions:
 
 jobs:
   plan:
-    if: inputs.selected_plan != '' || github.event_name != 'push' || !contains(github.event.head_commit.message, '[full-ci]')
     runs-on: ubuntu-24.04
     outputs:
       plan: ${{ inputs.selected_plan || steps.plan.outputs.plan }}
@@ -36,7 +35,12 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           FULL: ${{ (github.event_name == 'push' && contains(github.event.head_commit.message, '[full-ci]')) }}
           PACKAGES: ${{ contains(github.event.pull_request.labels.*.name, 'ci:packages') }}
-        run: python3 -B tools/ci_plan.py
+        run: |
+          if [[ "$FULL" == true && "$GITHUB_REF" == refs/heads/qubits ]]; then
+            python3 -B tools/ci_plan.py --phone-apps-only
+          else
+            python3 -B tools/ci_plan.py
+          fi
 
   ios:
     needs: plan

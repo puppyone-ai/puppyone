@@ -1272,7 +1272,7 @@ impl AgentHostRuntimeDriver {
                         workspace_paths.push(relative_path.clone());
                     }
                 }
-                InputPart::Text { .. } | InputPart::Attachment(_) => {}
+                InputPart::Text { .. } | InputPart::Computer(_) | InputPart::Attachment(_) => {}
             }
         }
         if !workspace_paths.is_empty()
@@ -1412,6 +1412,7 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
                 ..Default::default()
             },
             prompt,
+            computer: ctx.turn.computer().cloned(),
             model: ctx.turn.model_id.clone(),
             effort: ctx.turn.effort.clone(),
             mode: ctx.turn.mode_id.clone(),

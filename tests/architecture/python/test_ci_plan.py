@@ -45,12 +45,20 @@ class RoutingTests(unittest.TestCase):
             self.assertIn('a'*40 + '...' + 'b'*40, run.call_args.args[0])
 
     def test_new_unknown_and_shared_changes_expand(self):
-        for paths in [[], ['core/contracts/src/lib.rs'], ['Cargo.lock'], ['tests/config/testing-contract.toml'],
+        for paths in [['core/contracts/src/lib.rs'], ['Cargo.lock'], ['tests/config/testing-contract.toml'],
                       ['future-platform/ui'], ['tools/ci_plan.py']]:
             result = select(*paths)
             self.assertTrue(all(result[k] for k in ('ios', 'android', 'bridge', 'mac', 'windows', 'linux')))
         self.assertIsNone(ci_plan.changed_files('0'*40, 'a'*40, False))
         self.assertIsNone(ci_plan.changed_files('--bad-ref', 'b'*40, True))
+
+    def test_unavailable_history_expands_but_identical_trees_do_not_repeat_the_matrix(self):
+        missing = ci_plan.plan('push', 'qubits', None)
+        same = ci_plan.plan('push', 'qubits', [])
+        for key in ('mac', 'windows', 'linux', 'bridge', 'ios', 'android', 'packages', 'linux_packages'):
+            self.assertTrue(missing[key], key)
+            self.assertFalse(same[key], key)
+        self.assertTrue(select(event='push', full=True)['packages'])
 
     def test_native_package_checks_stay_on_their_os(self):
         win = select('tools/release/windows_signing_policy.py')
@@ -84,8 +92,9 @@ class RoutingTests(unittest.TestCase):
         for kwargs in [dict(full=True), dict(branch='main'), dict(branch='release/v1')]:
             full = select('mobile/ios/Page.swift', event='push', **kwargs)
             self.assertTrue(full['full'] and full['receipt'] and full['windows'] and full['packages'])
-            self.assertTrue(all(full[k] for k in ('linux_packages', 'linux', 'mobile', 'ios',
-                                                   'android', 'host', 'bridge', 'diagnostics')))
+            self.assertTrue(full['linux'] and full['host'])
+            self.assertFalse(any(full[k] for k in ('linux_packages', 'mobile', 'ios',
+                                                    'android', 'bridge', 'diagnostics')))
             self.assertEqual(full['sections'], ['native', 'workspace', 'release'])
         pr = select('README.md', branch='main', full=True)
         self.assertFalse(pr['full'] or pr['receipt'])
@@ -130,7 +139,7 @@ class RoutingTests(unittest.TestCase):
         self.assertFalse(nightly['full'])
         self.assertIn('release', nightly['sections'])
         self.assertTrue(nightly['mobile'] and nightly['host'] and nightly['diagnostics'])
-        self.assertEqual(nightly['installer'], 'full')
+        self.assertEqual(nightly['installer'], 'light')
 
     def test_build_accepts_only_the_planned_skips(self):
         result = select('mobile/ios/Chat.swift')
@@ -147,10 +156,12 @@ class RoutingTests(unittest.TestCase):
             ci_plan.validate_jobs(select('Cargo.lock', event='push', full=True), jobs)
         release = select('Cargo.lock', event='push', full=True)
         selected = {k: {'result': 'success'} for k in jobs}
+        selected['diagnostics'] = {'result': 'skipped'}
         ci_plan.validate_jobs(release, selected)
         for name in ('receipt', 'macos', 'cross-platform', 'host', 'mobile', 'diagnostics'):
+            wrong = 'success' if name == 'diagnostics' else 'skipped'
             with self.assertRaises(ValueError):
-                ci_plan.validate_jobs(release, {**selected, name: {'result': 'skipped'}})
+                ci_plan.validate_jobs(release, {**selected, name: {'result': wrong}})
 
     def test_host_is_required_on_affected_pr_and_has_one_owner_on_push(self):
         for path in ('host/app/src/lib.rs', 'core/workspace/src/lib.rs',
@@ -199,14 +210,15 @@ class RoutingTests(unittest.TestCase):
                      'connectedDebugAndroidTest', 'check_mobile_results.py android-ui'):
             self.assertIn(step, workflow)
 
-    def test_diagnostics_share_the_frozen_nightly_and_candidate_snapshot(self):
+    def test_diagnostics_only_run_on_nightly_or_manual_snapshots(self):
         workflows = ci_plan.ROOT / '.github/workflows'
         desktop = (workflows / 'rust-tests.yml').read_text()
         diagnostics = (workflows / 'rust-editor-gates.yml').read_text()
         self.assertIn('uses: ./.github/workflows/rust-editor-gates.yml', desktop)
         self.assertIn('workflow_call:', diagnostics)
         self.assertFalse(select('desktop/app/src/main.rs')['diagnostics'])
-        self.assertTrue(select('README.md', event='push', full=True)['diagnostics'])
+        self.assertFalse(select('README.md', event='push', full=True)['diagnostics'])
+        self.assertTrue(select('README.md', event='schedule')['diagnostics'])
         self.assertNotIn('schedule:', diagnostics)
         self.assertIn('schedule:', desktop)
         self.assertIn('git/ref/heads/qubits', desktop)

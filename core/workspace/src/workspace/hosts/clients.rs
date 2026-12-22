@@ -63,7 +63,7 @@ pub fn list(broker: &Arc<Broker>) -> Result<Vec<AccessClient>, Error> {
         body: None,
     };
     let value = broker.request_scoped(&binding, &request, &Cancellation::default())?;
-    let own = client_identity(&binding).existing_for(&binding.user);
+    let own = client_identity(broker, &binding).existing_for(&binding.user);
     if broker.signed_in_binding().as_ref() != Some(&binding) {
         return Err(Error::SessionChanged);
     }
@@ -88,7 +88,7 @@ impl AccessClient {
         };
         let result = broker
             .request_scoped_with_headers(binding, &request, &proof, &cancel)
-            .inspect_err(|error| note_signed_refusal(binding, &proof, error))?;
+            .inspect_err(|error| note_signed_refusal(broker, binding, &proof, error))?;
         // False means it was already absent. The next view always re-reads the account inventory.
         result["revoked"]
             .as_bool()

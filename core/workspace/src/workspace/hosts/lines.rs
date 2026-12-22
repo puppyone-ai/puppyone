@@ -211,7 +211,7 @@ impl HostError {
             outcome_unknown: false,
         }
     }
-    fn lost(mutating: bool) -> Self {
+    pub(super) fn lost(mutating: bool) -> Self {
         Self {
             outcome_unknown: mutating,
             ..Self::new("network_unavailable")

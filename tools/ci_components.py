@@ -10,7 +10,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools/release'))
@@ -34,32 +33,30 @@ def select(runs, repo, branch, sha):
     return run
 
 
-def pin(wait):
+def pin(verify):
     repo, branch, sha = (os.environ[k] for k in ('GITHUB_REPOSITORY', 'GITHUB_REF_NAME', 'GITHUB_SHA'))
-    deadline = time.monotonic() + 165 * 60
-    while True:
-        data = subprocess.check_output(['gh', 'api', '--method', 'GET',
-            f'repos/{repo}/actions/workflows/rust-tests.yml/runs', '-f', 'event=push',
-            '-f', f'branch={branch}', '-f', f'head_sha={sha}'], timeout=40)
-        run = select(json.loads(data)['workflow_runs'], repo, branch, sha)
-        if not wait:
-            if branch == 'qubits' and '[full-ci]' not in run['head_commit']['message'].lower():
-                raise ValueError('push the frozen qubits candidate with [full-ci] first')
-            with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
-                print(f"run={run['id']}", file=output)
-            return
+    data = subprocess.check_output(['gh', 'api', '--method', 'GET',
+        f'repos/{repo}/actions/workflows/rust-tests.yml/runs', '-f', 'event=push',
+        '-f', f'branch={branch}', '-f', f'head_sha={sha}'], timeout=40)
+    run = select(json.loads(data)['workflow_runs'], repo, branch, sha)
+    if verify:
         if str(run['id']) != os.environ['PINNED_PUSH']:
             raise ValueError('a newer push superseded the selected run')
-        if run['status'] == 'completed':
-            return
-        if time.monotonic() >= deadline:
-            raise TimeoutError('candidate validation still pending; retry the gate, not the builds')
-        time.sleep(45)
+        if run['status'] != 'completed':
+            raise ValueError('validation still pending; retry the gate after acceptance')
+        return
+    if branch == 'qubits' and '[full-ci]' not in run['head_commit']['message'].lower():
+        raise ValueError('push the frozen qubits candidate with [full-ci] first')
+    # Match the acceptance concurrency group. Queueing saves runner time.
+    # Only the exact push result above authorizes downstream work.
+    lane = 'candidate' if branch == 'qubits' and run['run_attempt'] == 1 else run['id']
+    with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+        print(f"run={run['id']}", f"group=rust-tests-{lane}", sep='\n', file=output)
 
 
 def payload_files(kind, windows):
     if kind == 'app':
-        return ['release/puppy-one-rust' + ('.exe' if windows else '')]
+        return ['release/' + name + ('.exe' if windows else '') for name in ('puppy-one-rust', 'computer')]
     if kind != 'sdk':
         raise ValueError('unknown release component')
     return ['native-ui/' + f for f in (native_ui.ARCHIVE, 'native-ui-sdk.sha256', 'native-ui-rustc.txt')]
@@ -142,10 +139,10 @@ def component(kind, build):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('pin', 'wait', 'app', 'sdk', 'restore'))
+    parser.add_argument('action', choices=('pin', 'verify', 'app', 'sdk', 'restore'))
     action = parser.parse_args().action
-    if action in ('pin', 'wait'):
-        pin(action == 'wait')
+    if action in ('pin', 'verify'):
+        pin(action == 'verify')
     elif action == 'restore':
         for item in ('app', 'sdk'):
             component(item, False)

@@ -1,4 +1,4 @@
-"""Check the installed executable and its native PDF engine against the staging tree."""
+"""Check the installed app, Computer CLI and native PDF engine against the staging tree."""
 import hashlib
 from pathlib import Path
 import sys
@@ -10,7 +10,7 @@ def digest(path):
 
 
 def verify(staged, installed):
-    for name in ('puppy-one-rust.exe', 'pdfium.dll'):
+    for name in ('puppy-one-rust.exe', 'computer.exe', 'pdfium.dll'):
         expected = digest(staged / name)
         if digest(installed / name) != expected:
             raise ValueError(f'Installed {name} differs from {staged / name}')

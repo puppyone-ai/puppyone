@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 
 BANNER = """use po_ui_templates::native::prelude::*;
@@ -50,16 +51,22 @@ def check_card_and_tile(png, scale, edge, centre, *, overview=False):
     # Inspect actual paint, including the glyphs on an inherited native row.
     from PIL import Image
     with Image.open(png) as image:
-        sidebar = image.convert("RGB").crop((0, 0, round(255 * scale), round(240 * scale)))
+        # The separate computer row and the offline notice can push the
+        # selected session below the fold of the former 240pt test crop.
+        sidebar = image.convert("RGB").crop((0, 0, round(250 * scale), image.height))
     def pixels(region, matches):
         for y in range(region.height):
             for x in range(region.width):
                 if matches(*region.getpixel((x, y))):
                     yield x, y
 
-    ink = [x for x, _ in pixels(sidebar, lambda r, g, b: r > 205 and g < 60 and b > 205)]
-    if not overview and (len(ink) < 25 or max(ink) - min(ink) < 35 * scale):
-        raise RuntimeError(f'{png.name}: selected title colour did not reach the native glyphs')
+    ink = list(pixels(sidebar, lambda r, g, b: r > 205 and g < 60 and b > 205))
+    if not overview:
+        if len(ink) < 25:
+            raise RuntimeError(f'{png.name}: missing selected title colour')
+        xs, ys = zip(*ink)
+        if max(xs) - min(xs) < 35 * scale or max(ys) - min(ys) > 24 * scale:
+            raise RuntimeError(f'{png.name}: expected a single line of selected title glyphs')
     # Only the selected tile has this fill. Home, computer and add share
     # the frame and exactly one of them must be selected.
     grid = sidebar.crop((0, 0, sidebar.width, round(105 * scale)))
@@ -88,7 +95,7 @@ def check(binary, output, profile, verify_pixels):
     official.write_text(EXIT)
     output.mkdir(parents=True, exist_ok=True)
 
-    def capture(name, style=None, failure=None, mode='dark', drawer=False, expected_width=None, overview=False):
+    def capture(name, style=None, failure=None, mode='dark', drawer=False, expected_width=None, overview=False, saved=None):
         png = profile / f'{name}.png'
         env = {k: v for k, v in os.environ.items() if not k.startswith('PUPPYONE_')}
         env.update(PUPPYONE_RUST_DATA_DIR=str(profile), PUPPYONE_APPEARANCE_DIR=str(appearance),
@@ -111,6 +118,8 @@ def check(binary, output, profile, verify_pixels):
         if drawer:
             env['PUPPYONE_CAPTURE_SCENARIO'] = ('view:agent;preset-fixture;chat-fixture;'
                 'show-context-drawer;wait:1150' + ';wait:0' * 12)
+        if saved:
+            env['PUPPYONE_CAPTURE_SAVED'] = saved
         args = [binary] + (['--capture-trusted-ui', style] if style else [])
         run = subprocess.run(args, cwd=profile, env=env, capture_output=True, timeout=240)
         if failure:
@@ -151,6 +160,27 @@ def check(binary, output, profile, verify_pixels):
     entry = draft / 'native.rs'
     entry.write_text(BANNER)
     capture('single-file', 'my-style')
+    # Across two fresh app processes a personal card must use its approved
+    # binary, even if the live editor now contains a broken native view.
+    personal = styles / 'creative-fixture'
+    session = appearance / 'creative' / personal.name
+    personal.mkdir()
+    session.mkdir(parents=True)
+    record = session / 'session.json'
+    record.write_text(json.dumps(dict(base='default', name='', original='', native=False)))
+    (personal / 'native.rs').write_text(BANNER)
+    capture('published', personal.name, saved='save')
+    (personal / 'native.rs').write_text('compile_error!("must not read the editing directory");')
+    capture('reopened', personal.name, saved='open')
+    if verify_pixels:
+        from PIL import Image
+        for name in ('published', 'reopened'):
+            with Image.open(output / (name + '.png')) as frame:
+                if frame.convert('RGB').getpixel((frame.width // 2, 8)) != (53, 221, 191):
+                    raise RuntimeError(f'{name}: missing native GPUI banner')
+    snapshot = session / json.loads(record.read_text())['generation']
+    (snapshot / 'native.rs').write_text(EXIT)
+    capture('changed-snapshot', personal.name, saved='open', failure='Saved build requires approval')
     picker = draft / 'canvas.rs'
     picker.write_text('use po_ui_templates::theme::Swatches;\n'
                       'pub const LIGHT: Swatches = [Some(0xfff0faff), None, None, None, None, None];\n'
@@ -188,8 +218,9 @@ pub fn view(ui: &mut PaneHeaderUi) -> impl IntoElement {
             from PIL import Image
             with Image.open(png) as image:
                 bar = image.convert('RGB').crop((round(294 * scale), 0, image.width, round(56 * scale)))
-            title = [i % bar.width for i, (r, g, b) in enumerate(bar.getdata()) if r > 210 and g < 55 and b > 210]
-            mark = [i % bar.width for i, (r, g, b) in enumerate(bar.getdata()) if r < 55 and g > 210 and b < 55]
+            pixels = bar.get_flattened_data() if hasattr(bar, 'get_flattened_data') else bar.getdata()
+            title = [i % bar.width for i, (r, g, b) in enumerate(pixels) if r > 210 and g < 55 and b > 210]
+            mark = [i % bar.width for i, (r, g, b) in enumerate(pixels) if r < 55 and g > 210 and b < 55]
             if len(title) < 10 or len(mark) < 5 or max(title) >= min(mark):
                 raise RuntimeError(f'{mode}: native title/mark did not paint separately in reverse order: {len(title)}, {len(mark)}')
         header.unlink()
@@ -222,6 +253,7 @@ use gpui_kit::{Styled, rgb, px};
 pub fn view() -> Widget {
 '''
         metrics.write_text(VISUALS.replace('    v\n', '    v.sidebar.tile_size = 40.;\n    v\n'))
+        grid = parts.parent / 'computer_grid.rs'
         for layout, mode, width, body, size in [
             ('native-card', 'dark', 40, '.child(card_body())', ''),
             ('split-card', 'light', 32, '.child(agent_icon()).child(chat_title())', '.size(px(32.))'),
@@ -229,17 +261,33 @@ pub fn view() -> Widget {
             tile.write_text(head + 'computer_tile()' + size +
                             '.selected_bg(rgb(0x00ff00)).child(computer_icon())\n}')
             card.write_text(head + 'chat_card().selected_text_color(rgb(0xff00ff))' + body + '\n}')
+            if not grid.exists():
+                # An inherited Default grid lives beside the native window
+                # controls. The first button must fit the compact title bar.
+                png, scale = capture('titlebar-card', 'my-style', mode=mode)
+                check_card_and_tile(png, scale, 28, 106 if sys.platform == 'darwin' else 32)
+                # An explicit grid owns its placement and size. Use the SDK
+                # with the exact same picker, outside the title bar.
+                grid.write_text('''use gpui_kit::{Styled, px};
+use po_ui_templates::sidebar::*;
+pub fn view() -> Sidebar {
+    sidebar().flex().flex_col()
+        .child(computer_grid().gap(px(4.)))
+        .child(machine_header().group_by_path().h(px(32.)).trailing([NewChat]))
+        .child(search_box())
+        .child(chat_list(SelectedMachine, SingleLine).flex_1())
+        .child(account_footer())
+}
+''')
             png, scale = capture(layout, 'my-style', mode=mode)
-            # Home owns the first grid slot. This fixture inherits the 4pt
-            # gap of default/agent_sidebar/computer_grid.rs. Check both
-            # centres so a tile size change cannot silently move the row.
-            check_card_and_tile(png, scale, width, 42 + width + 4)
+            # Home is gated in regular sessions, so the computer is first.
+            check_card_and_tile(png, scale, width, 42)
             print('PASS', layout, flush=True)
             home = layout + '-home'
             png, scale = capture(home, 'my-style', mode=mode, overview=True)
             check_card_and_tile(png, scale, width, 42, overview=True)
             print('PASS', home, flush=True)
-        for path in (card, tile, metrics):
+        for path in (card, tile, grid, metrics):
             path.unlink()
     roles.write_text(roles.read_text().replace('60.', 'if dark { 60. } else { f32::NAN }'))
     capture('invalid-components', 'my-style', failure='Invalid header, tile centre or inset')

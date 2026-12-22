@@ -171,6 +171,7 @@ def stage(stage_dir, binary, release, cloud, policy, *, pdfium=None, resources=N
 
     exe_dst = stage_dir / EXECUTABLE
     shutil.copy2(binary, exe_dst)
+    bundle.stage_computer(binary, stage_dir)
 
     pdfium_path = Path(pdfium) if pdfium is not None else (ROOT / 'vendor/pdfium/bin/pdfium.dll')
     if pdfium_path.is_file():
@@ -329,6 +330,7 @@ def package(args):
     native_ui.stage(target, stamps, stage_dir, skip_build=args.skip_build)
     if signing['signing']:
         sign_binary(stage_dir / EXECUTABLE, signing['signing'])
+        sign_binary(stage_dir / 'computer.exe', signing['signing'])
 
     portable = archive_zip(stage_dir, portable_zip)
     nsi_script = render_nsis(

@@ -43,22 +43,31 @@ for a desktop candidate. The planner combines both sides of renames. Missing dif
 source inputs widen the selection. The required Build check rejects unexpected skips. A quick
 run never issues a release receipt. See [DEVELOPMENT.md](DEVELOPMENT.md) for promotion and evidence reuse.
 
-The Windows installer fixture builder and native probes run in parallel. Only the two temporary
-CI-signed installers, feed and public certificate pass to the installer smoke job. It verifies the
-run-bound digest before trusting the fixture, then runs the already compiled update probe. While the
-artifacts are retained, retrying a failed smoke job does not rebuild them. These fixtures test the
-signed updater, even if the previous production installer was unsigned; they are never shipped.
-The lightweight pair uses the same NSIS template and the real probe. Invalid SHA-512, signer and
-signature must be rejected. The 120-second execution budget is telemetry, never a bypass. Keep the
-complete signed product pair as well until Windows parity is proven and explicitly approved via
-`DESKTOP_NSIS_PARITY=approved-v1`. Only narrowly allowlisted changes in a frozen `qubits` diff can
-then omit that pair. Unknown, installer-sensitive, forced and nightly plans still require it.
+For a frozen push the desktop Build requires macOS native, workspace and release checks, Windows
+and Linux regression, both Host targets and the lightweight Windows installer checks. Linux packaging
+and cross-compiling the phone bridge follow the full release diff. Native iOS and Android checks run
+in Mobile acceptance independently. Nightly and manual diagnostics cover frame budgets and long fuzzing.
 
-Internal and Stable launch real products and verify CLI handshakes. In addition to fresh installation,
-Stable verifies an actual manual upgrade on a clean Windows runner using the previous public release,
-its GitHub SHA-256 and tag, and the exact candidate bundle. Missing history, a trapped Host, changed
-user data/preferences, installation or uninstall failures block publication. This does not grant
-unsigned builds automatic updates.
+Automatic Windows installer checks use the real NSIS template with tiny payloads and the already
+compiled Rust updater probe. The probe rejects an incorrect digest, publisher and signature. Its
+120-second execution budget is telemetry. Only a standalone **Rust cross-platform CI** dispatch with
+`signed_product_pair=true` also builds and exercises the two complete test-signed products. The
+temporary installers, feed and public certificate have a run-bound digest and cannot enter publication.
+Retry a failed smoke job within its original run while the inputs are retained.
+
+Internal and Stable install their own product bytes and verify the application, Computer CLI, PDFium,
+registration, launch and Host handshake. Stable also checks a manual upgrade from the previous public
+release using its GitHub SHA-256 and tag. A trapped Host, changed workspace or preferences, invalid
+installer or incomplete uninstall blocks publication. Unsigned releases require an explicit acknowledgement
+and receive no automatic updates. Authenticode mode additionally requires a trusted signed public baseline,
+a matching publisher and a successful update through the real Rust updater using the candidate feed.
+The two test-signed fixtures cannot qualify an unsigned public baseline.
+
+To time one release, pass only its frozen pushes, related Internal and promotion runs and one
+successful Stable run to `python3 -B tools/ci_health.py owner/repo --release-runs ID ID ...`.
+Elapsed time spans the first push through Stable, including retries and operator delay. The first
+failed job is measured at completion. Start latency includes dependencies and approvals. Compilation
+counts cover the per-platform app and SDK component steps, excluding tests and in-job signing builds.
 
 ## Test Layers
 

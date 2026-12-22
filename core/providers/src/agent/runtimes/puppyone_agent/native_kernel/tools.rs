@@ -470,6 +470,7 @@ fn run_git_argv(root: &Path, args: &[&str]) -> Result<String, String> {
     crate::platform::process::hide_console_std(&mut cmd);
     let output = cmd
         .current_dir(crate::platform::paths::process_cwd(root))
+        .env(crate::platform::process::MANAGED_AGENT_ENV, "1")
         .env("GIT_TERMINAL_PROMPT", "0")
         .args(args)
         .output()

@@ -46,3 +46,48 @@ fn a_command_in_the_seatbelt_stays_in_its_folder() {
             .success()
     );
 }
+
+#[test]
+fn computer_command_uses_only_its_project_and_system_tools() {
+    let scratch = tempfile::tempdir().unwrap();
+    let home = scratch.path().canonicalize().unwrap();
+    let project = home.join("project (one)");
+    std::fs::create_dir(&project).unwrap();
+    std::fs::write(home.join("sibling"), "private").unwrap();
+    std::os::unix::fs::symlink(home.join("sibling"), project.join("link")).unwrap();
+    let sandbox = FolderSandbox::detect(home.clone(), vec![], "/unused".into());
+    let run = |command: &str| {
+        let plan = sandbox
+            .prepare(&project, &Run::Scoped(command.into()))
+            .unwrap();
+        std::process::Command::new(plan.program)
+            .args(plan.args)
+            .current_dir(&project)
+            .env_clear()
+            .envs(plan.env)
+            .output()
+            .unwrap()
+    };
+    let result = run("echo ok > note && cat note && git init -q && git status --short");
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(result.stdout.starts_with(b"ok\n"));
+    assert!(!run("cat ../sibling").status.success());
+    assert!(!run("cat link").status.success());
+    assert!(!run("echo bad > ../sibling").status.success());
+    assert_eq!(
+        std::fs::read_to_string(home.join("sibling")).unwrap(),
+        "private"
+    );
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    assert!(
+        !run(&format!("nc -z -w 1 127.0.0.1 {port}"))
+            .status
+            .success()
+    );
+    assert!(sandbox.prepare(&home, &Run::Scoped("true".into())).is_err());
+}

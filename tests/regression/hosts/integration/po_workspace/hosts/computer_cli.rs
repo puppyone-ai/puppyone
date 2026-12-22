@@ -1,0 +1,120 @@
+use super::*;
+use crate::workspace::hosts::testing::{FOLDER, fake};
+
+#[tokio::test]
+async fn only_the_selected_alias_and_current_turn_can_execute() {
+    let root = tempfile::tempdir().unwrap();
+    let cloud = fake(root.path().to_owned());
+    let hosts = Hosts::new(cloud.clone());
+    let device = hosts.catalog().await.unwrap().remove(0);
+    let target = Target::resolve(&device, FOLDER).unwrap();
+    let lease = Lease::open(hosts, target, "CNM".into()).await.unwrap();
+    let dir = Path::new(&lease.reference.executable)
+        .parent()
+        .unwrap()
+        .to_owned();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    assert_eq!(
+        invoke(&dir, &["list".into()], &mut out, &mut err)
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(out, b"CNM\n");
+    let mut args = ["exec", "other", "--", "echo", "ok"].map(str::to_owned);
+    assert_eq!(invoke(&dir, &args, &mut out, &mut err).await.unwrap(), 2);
+    assert!(cloud.tunnels.lock().unwrap().is_empty());
+    args[1] = "CNM".into();
+    #[cfg(unix)]
+    {
+        assert_eq!(invoke(&dir, &args, &mut out, &mut err).await.unwrap(), 0);
+        assert_eq!(out, b"CNM\nok\n");
+    }
+    drop(lease);
+    assert!(invoke(&dir, &args, &mut out, &mut err).await.is_err());
+}
+
+#[tokio::test]
+async fn stalled_request_does_not_block_a_second_caller_and_both_end_with_the_turn() {
+    let root = tempfile::tempdir().unwrap();
+    let hosts = Hosts::new(fake(root.path().to_owned()));
+    let device = hosts.catalog().await.unwrap().remove(0);
+    let lease = Lease::open(
+        hosts,
+        Target::resolve(&device, FOLDER).unwrap(),
+        "Mac".into(),
+    )
+    .await
+    .unwrap();
+    let dir = Path::new(&lease.reference.executable).parent().unwrap();
+    let mut stalled = local_ipc::connect(&lease.endpoint).await.unwrap();
+    let mut out = Vec::new();
+    let code = timeout(
+        Duration::from_secs(2),
+        invoke(dir, &["list".into()], &mut out, &mut Vec::new()),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!((code, out), (0, b"Mac\n".to_vec()));
+    drop(lease);
+    assert!(
+        timeout(Duration::from_secs(2), stalled.read_u8())
+            .await
+            .unwrap()
+            .is_err()
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn dropping_the_lease_stops_two_concurrent_remote_processes() {
+    let root = tempfile::tempdir().unwrap();
+    let cloud = fake(root.path().to_owned());
+    let hosts = Hosts::new(cloud.clone());
+    let device = hosts.catalog().await.unwrap().remove(0);
+    let lease = Lease::open(
+        hosts,
+        Target::resolve(&device, FOLDER).unwrap(),
+        "Mac".into(),
+    )
+    .await
+    .unwrap();
+    let launch = |name: &'static str| {
+        let dir = Path::new(&lease.reference.executable)
+            .parent()
+            .unwrap()
+            .to_owned();
+        tokio::spawn(async move {
+            let script = format!("echo started > {name}; sleep 2; echo late > {name}.late");
+            let args = ["exec", "Mac", "--", "sh", "-c", &script].map(str::to_owned);
+            invoke(&dir, &args, &mut Vec::new(), &mut Vec::new()).await
+        })
+    };
+    let (a, b) = (launch("one"), launch("two"));
+    timeout(Duration::from_secs(4), async {
+        while !root.path().join("one").exists() || !root.path().join("two").exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    drop(lease);
+    for job in [a, b] {
+        assert!(
+            timeout(Duration::from_secs(1), job)
+                .await
+                .unwrap()
+                .unwrap()
+                .is_err()
+        );
+    }
+    tokio::time::sleep(Duration::from_millis(2150)).await;
+    for file in ["one.late", "two.late"] {
+        assert!(
+            !root.path().join(file).exists(),
+            "{file} outlived the lease"
+        );
+    }
+    assert_eq!(cloud.tunnels.lock().unwrap().len(), 2);
+}
