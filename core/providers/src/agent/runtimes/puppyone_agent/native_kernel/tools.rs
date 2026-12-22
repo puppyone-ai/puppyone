@@ -24,9 +24,9 @@ const COMPUTER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120
 const COMPUTER_GUIDE: &str = "Operate this computer's own desktop, which the user can watch live. \
 Runs one desktop driver action and returns its result as text. `launch_app` {name} or `list_windows` {} gives `pid` and `window_id`; `get_window_state` {pid, window_id, query?} \
 returns the accessibility tree, whose rows carry an `element_token`; act with `click` {pid, element_token}, \
-`type_text` {pid, element_token?, text}, `press_key` {pid, key}, `hotkey` {pid, keys} or `scroll`; \
+`type_text` {pid, element_token, text} into that field, `press_key` {pid, key}, `hotkey` {pid, keys} or `scroll`; \
 then read `get_window_state` again to confirm the result, and never reuse a token from an older read. \
-If a result says the background is unavailable, repeat the action with window_id and delivery_mode \"foreground\". \
+If a result says delivery failed or the background is unavailable, repeat the action with window_id and delivery_mode \"foreground\". \
 `run_steps` {steps: [{tool, args}]} batches actions. For a web page in Chrome or Edge read \
 `get_guide` {topic: \"browser\"} first. `list_apps` {} lists programs.";
 
@@ -535,14 +535,27 @@ pub fn operate(
     {
         return Err("A desktop action name is required, such as get_window_state.".into());
     }
-    let arguments = match input.get("arguments") {
+    let mut arguments = match input.get("arguments") {
         None | Some(Value::Null) => json!({}),
         Some(arguments) if arguments.is_object() => arguments.clone(),
         Some(_) => return Err("Desktop action arguments must be an object.".into()),
     };
+    // Each call is a program of its own: without a shared session, a token read
+    // by one is stale to the next.
+    arguments
+        .as_object_mut()
+        .unwrap()
+        .entry("session")
+        .or_insert_with(|| "agent".into());
+    let arguments = arguments.to_string();
+    // A guide is prose; everything else is structured.
+    let command: &[&str] = match action {
+        "get_guide" => &["call", "--text", action, &arguments],
+        _ => &["call", action, &arguments],
+    };
     crate::platform::process::run(
         driver,
-        &["call", action, &arguments.to_string()],
+        command,
         root,
         None,
         COMPUTER_TIMEOUT,

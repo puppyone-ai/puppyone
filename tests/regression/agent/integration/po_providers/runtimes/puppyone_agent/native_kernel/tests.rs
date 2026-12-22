@@ -620,11 +620,15 @@ fn desktop_arguments_reach_the_driver_without_a_shell() {
     assert_eq!(
         run(json!({ "action": "type_text", "arguments": { "text": "say \"hi\"; $(id) 你好" } }))
             .unwrap(),
-        r#"call|type_text|{"text":"say \"hi\"; $(id) 你好"}|"#
+        r#"call|type_text|{"text":"say \"hi\"; $(id) 你好","session":"agent"}|"#
     );
     assert_eq!(
-        run(json!({ "action": "list_windows" })).unwrap(),
-        "call|list_windows|{}|"
+        run(json!({ "action": "list_windows", "arguments": { "session": "own" } })).unwrap(),
+        r#"call|list_windows|{"session":"own"}|"#
+    );
+    assert_eq!(
+        run(json!({ "action": "get_guide" })).unwrap(),
+        r#"call|--text|get_guide|{"session":"agent"}|"#
     );
     std::fs::write(&driver, "#!/bin/sh\necho '{ \"steps\": [{ \"tree\": \"[0] Save\", \"screenshot_png_b64\": \"iVBOR\" }] }'\n").unwrap();
     assert_eq!(
