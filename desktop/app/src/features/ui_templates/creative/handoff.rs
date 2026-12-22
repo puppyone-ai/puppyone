@@ -8,6 +8,14 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
+gpui::actions!(appearance, [QuitAfterAppearance]);
+
+/// Sent only after the child's last window passed the ordinary quit barriers.
+/// Closing a window with Cmd-W instead returns to the retained workspace.
+pub(crate) fn finished_quitting() {
+    request(":quit");
+}
+
 static PROMOTED: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn can_select() -> bool {

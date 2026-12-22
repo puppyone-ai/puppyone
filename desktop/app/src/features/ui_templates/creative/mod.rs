@@ -8,12 +8,14 @@ use std::collections::BTreeMap;
 mod activation;
 mod handoff;
 pub(crate) use activation::{restore, wear};
-pub(crate) use handoff::{can_select, promote};
+pub(crate) use handoff::{QuitAfterAppearance, can_select, finished_quitting, promote};
 mod board;
 mod chat;
 mod draft;
 pub(super) use board::Sample;
 pub(crate) use board::first_frame;
+#[cfg(feature = "dev-capture")]
+pub(super) use draft::Draft as CaptureDraft;
 #[cfg(test)]
 #[path = "../../../../../../tests/regression/ui/integration/po_app/ui_templates/creative.rs"]
 mod integration_tests;

@@ -471,12 +471,18 @@ pub(crate) fn run() {
         app::on_global_shell_actions(cx, to_active);
         cx.set_dock_menu(app::dock_menu());
         app::on_app_actions(cx);
+        cx.on_action(|_: &features::ui_templates::QuitAfterAppearance, cx| {
+            app::windows::quit_all(cx)
+        });
         // `window-all-closed`: on macOS the app stays until it is quit (a
         // capture ends with its window).
         cx.on_window_closed(move |cx, _| {
             if cx.windows().is_empty()
                 && (background || developer || app::windows::last_close_quits(cx))
             {
+                if developer && app::windows::quitting(cx) {
+                    features::ui_templates::finished_quitting();
+                }
                 cx.quit();
             }
         })

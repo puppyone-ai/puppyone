@@ -41,10 +41,34 @@ impl Drop for Pending {
     }
 }
 
+#[derive(Clone)]
+struct Selection {
+    style: Option<String>,
+    sidebar: Option<(String, String)>,
+}
+impl Selection {
+    fn previous(p: &Preferences, item: &Saved) -> Self {
+        if current(p) == item.id {
+            return Self {
+                style: (item.base != "default").then(|| item.base.clone()),
+                sidebar: None,
+            };
+        }
+        Self {
+            style: p.experimental.workbench_template.clone(),
+            sidebar: p.experimental.left_sidebar_template.clone(),
+        }
+    }
+    fn restore(self, p: &mut Preferences) {
+        p.experimental.workbench_template = self.style;
+        p.experimental.left_sidebar_template = self.sidebar;
+    }
+}
+
 struct Active {
     id: String,
     generation: String,
-    fallback: String,
+    fallback: Selection,
     serial: u64,
     window: Window,
 }
@@ -143,7 +167,17 @@ impl Style {
 
 fn set_selection(id: &str, prefs: &Entity<PreferencesStore>, cx: &mut App) {
     let store = templates::global(cx);
-    if let Some(style) = store.read(cx).styles().into_iter().find(|s| s.id == id) {
+    if id == "official" {
+        prefs.update(cx, |p, cx| {
+            p.change(
+                |p| {
+                    p.experimental.workbench_template = Some("official".into());
+                    p.experimental.left_sidebar_template = None;
+                },
+                cx,
+            )
+        });
+    } else if let Some(style) = store.read(cx).styles().into_iter().find(|s| s.id == id) {
         prefs.update(cx, |p, cx| p.change(|p| style.apply(p), cx));
     }
 }
@@ -178,7 +212,7 @@ pub(crate) fn wear(id: &str, prefs: &Entity<PreferencesStore>, cx: &mut App) {
 
 fn select(id: &str, prefs: &Entity<PreferencesStore>, restoring: bool, cx: &mut App) {
     let store = templates::global(cx);
-    if !store.read(cx).styles().iter().any(|s| s.id == id) {
+    if id != "official" && !store.read(cx).styles().iter().any(|s| s.id == id) {
         return;
     }
     let native = store
@@ -303,7 +337,7 @@ fn select(id: &str, prefs: &Entity<PreferencesStore>, restoring: bool, cx: &mut 
     });
     set_selection(id, prefs, cx);
     if was_native {
-        front(handle, cx);
+        cx.defer(move |cx| front(handle, cx));
     }
 }
 
@@ -354,19 +388,13 @@ pub(super) fn activate(
     let handle = owner(cx);
     let serial = store.update(cx, |s, cx| {
         s.select_author(None, cx);
-        let current = current(&prefs.read(cx).state);
+        let prior = &prefs.read(cx).state;
         let r = &mut s.creative.runtime;
         let fallback = r
             .live
             .as_ref()
             .map(|active| active.fallback.clone())
-            .unwrap_or_else(|| {
-                if current == item.id {
-                    item.base.clone()
-                } else {
-                    current.to_owned()
-                }
-            });
+            .unwrap_or_else(|| Selection::previous(prior, &item));
         r.cancel();
         r.owner = handle;
         r.live = Some(Active {
@@ -399,6 +427,7 @@ pub(super) fn activate(
 fn monitor(item: Saved, serial: u64, prefs: Entity<PreferencesStore>, cx: &mut App) {
     let store = templates::global(cx).downgrade();
     cx.spawn(async move |cx| {
+        let mut quitting = false;
         loop {
             cx.background_executor()
                 .timer(Duration::from_millis(250))
@@ -415,6 +444,9 @@ fn monitor(item: Saved, serial: u64, prefs: Entity<PreferencesStore>, cx: &mut A
             }) else {
                 return;
             };
+            if request.as_deref() == Some(":quit") {
+                quitting = true;
+            }
             if let Some(result) = exit {
                 cx.update(|cx| {
                     let Ok(Some(live)) = store.update(cx, |s, cx| {
@@ -427,8 +459,12 @@ fn monitor(item: Saved, serial: u64, prefs: Entity<PreferencesStore>, cx: &mut A
                     }) else {
                         return;
                     };
+                    if quitting && result.is_ok() {
+                        cx.dispatch_action(&super::handoff::QuitAfterAppearance);
+                        return;
+                    }
                     if current(&prefs.read(cx).state) == item.id {
-                        set_selection(&live.fallback, &prefs, cx);
+                        prefs.update(cx, |p, cx| p.change(|p| live.fallback.restore(p), cx));
                     }
                     if let Err(message) = result {
                         failed(&item, &prefs, false, Some(message), cx);
@@ -438,6 +474,7 @@ fn monitor(item: Saved, serial: u64, prefs: Entity<PreferencesStore>, cx: &mut A
             }
             if let Some(request) = request {
                 cx.update(|cx| match request.as_str() {
+                    ":quit" => {}
                     ":edit" => cx.dispatch_action(&OpenCreative),
                     ":new" => cx.dispatch_action(&NewCreative),
                     id => wear(id, &prefs, cx),

@@ -27,11 +27,41 @@ pub(super) struct Program {
     pub kit: PathBuf,
     pub inputs: blake3::Hash,
     digest: blake3::Hash,
+    runtime: blake3::Hash,
 }
 impl Program {
     pub(super) fn read(exe: &Path, kit: &Path, inputs: blake3::Hash) -> Result<Self> {
+        // The SDK directory name identifies the packaged archive. Also bind
+        // the actual dynamic runtime, since its extracted copy is writable.
+        let manifest = workspace::bounded_read(&kit.join("externs.txt"), 4096)?;
+        let name = std::str::from_utf8(&manifest)
+            .map_err(err)?
+            .lines()
+            .find_map(|line| line.strip_prefix("puppyone_desktop="))
+            .filter(|name| Path::new(name).file_name() == Some((*name).as_ref()))
+            .ok_or("Missing native appearance runtime")?;
+        let library = kit.join(name);
+        if !library.symlink_metadata().is_ok_and(|m| m.is_file()) {
+            return Err("Invalid native appearance runtime".into());
+        }
+        let mut runtime = blake3::Hasher::new();
+        runtime.update(&manifest);
+        runtime
+            .update_reader(fs::File::open(library).map_err(err)?)
+            .map_err(err)?;
+        Self::with_runtime(exe, kit, inputs, runtime.finalize())
+    }
+
+    // The runtime was checked on the build worker. Copying an approved
+    // preview on Save only needs to verify the small style program again.
+    fn with_runtime(
+        exe: &Path,
+        kit: &Path,
+        inputs: blake3::Hash,
+        runtime: blake3::Hash,
+    ) -> Result<Self> {
         let mut hash = blake3::Hasher::new();
-        hash.update(inputs.as_bytes());
+        hash.update(runtime.as_bytes()).update(inputs.as_bytes());
         // The linked kit and stdlib paths are part of the executable's ABI.
         hash.update(kit.as_os_str().as_encoded_bytes()).update(&[0]);
         if !exe
@@ -49,6 +79,7 @@ impl Program {
             exe: exe.into(),
             kit: kit.into(),
             inputs,
+            runtime,
             digest: hash.finalize(),
         })
     }
@@ -125,14 +156,16 @@ impl Release {
         }
         let stage = tempfile::tempdir_in(&self.folder.cache).map_err(err)?;
         let copy = Program::copy(&program.exe, stage.path())?;
-        if Program::read(&copy, &program.kit, signature)?.digest != program.digest {
+        if Program::with_runtime(&copy, &program.kit, signature, program.runtime)?.digest
+            != program.digest
+        {
             return Err("The preview executable changed".into());
         }
         let dest = self.cached(&program.digest);
         if !dest.exists() {
             fs::rename(stage.path(), &dest).map_err(err)?;
         } else if !dest.symlink_metadata().is_ok_and(|m| m.is_dir())
-            || !Program::read(&executable(&dest), &program.kit, signature)
+            || !Program::with_runtime(&executable(&dest), &program.kit, signature, program.runtime)
                 .is_ok_and(|p| p.digest == program.digest)
         {
             // Replace just this cache entry. Never follow, overwrite or execute a bad link.
@@ -184,3 +217,7 @@ impl Release {
         Ok(Launch::Ready(window))
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../../../tests/regression/ui/integration/po_app/ui_templates/studio/published.rs"]
+mod integration_tests;

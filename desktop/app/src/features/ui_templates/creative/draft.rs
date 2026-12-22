@@ -201,7 +201,7 @@ fn read_source(path: &Path) -> Result<Files> {
     distribution::snapshot(path).map_err(err)
 }
 
-pub(super) struct Draft {
+pub(in crate::features::ui_templates) struct Draft {
     root: PathBuf,
     pub id: String,
     pub base: String,

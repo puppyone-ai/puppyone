@@ -88,7 +88,7 @@ def check(binary, output, profile, verify_pixels):
     official.write_text(EXIT)
     output.mkdir(parents=True, exist_ok=True)
 
-    def capture(name, style=None, failure=None, mode='dark', drawer=False, expected_width=None, overview=False):
+    def capture(name, style=None, failure=None, mode='dark', drawer=False, expected_width=None, overview=False, saved=None):
         png = profile / f'{name}.png'
         env = {k: v for k, v in os.environ.items() if not k.startswith('PUPPYONE_')}
         env.update(PUPPYONE_RUST_DATA_DIR=str(profile), PUPPYONE_APPEARANCE_DIR=str(appearance),
@@ -111,6 +111,8 @@ def check(binary, output, profile, verify_pixels):
         if drawer:
             env['PUPPYONE_CAPTURE_SCENARIO'] = ('view:agent;preset-fixture;chat-fixture;'
                 'show-context-drawer;wait:1150' + ';wait:0' * 12)
+        if saved:
+            env['PUPPYONE_CAPTURE_SAVED'] = saved
         args = [binary] + (['--capture-trusted-ui', style] if style else [])
         run = subprocess.run(args, cwd=profile, env=env, capture_output=True, timeout=240)
         if failure:
@@ -151,6 +153,27 @@ def check(binary, output, profile, verify_pixels):
     entry = draft / 'native.rs'
     entry.write_text(BANNER)
     capture('single-file', 'my-style')
+    # Across two fresh app processes a personal card must use its approved
+    # binary, even if the live editor now contains a broken native view.
+    personal = styles / 'creative-fixture'
+    session = appearance / 'creative' / personal.name
+    personal.mkdir()
+    session.mkdir(parents=True)
+    record = session / 'session.json'
+    record.write_text(json.dumps(dict(base='default', name='', original='', native=False)))
+    (personal / 'native.rs').write_text(BANNER)
+    capture('published', personal.name, saved='save')
+    (personal / 'native.rs').write_text('compile_error!("must not read the editing directory");')
+    capture('reopened', personal.name, saved='open')
+    if verify_pixels:
+        from PIL import Image
+        for name in ('published', 'reopened'):
+            with Image.open(output / (name + '.png')) as frame:
+                if frame.convert('RGB').getpixel((frame.width // 2, 8)) != (53, 221, 191):
+                    raise RuntimeError(f'{name}: missing native GPUI banner')
+    snapshot = session / json.loads(record.read_text())['generation']
+    (snapshot / 'native.rs').write_text(EXIT)
+    capture('changed-snapshot', personal.name, saved='open', failure='Saved build requires approval')
     picker = draft / 'canvas.rs'
     picker.write_text('use po_ui_templates::theme::Swatches;\n'
                       'pub const LIGHT: Swatches = [Some(0xfff0faff), None, None, None, None, None];\n'

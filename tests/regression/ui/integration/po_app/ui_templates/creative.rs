@@ -431,3 +431,112 @@ fn saving_only_an_accent_preserves_the_entire_base_layout(cx: &mut gpui::TestApp
         }
     });
 }
+
+#[test]
+fn publishing_a_native_generation_never_follows_later_draft_edits() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut d = Draft::open(tmp.path(), "soda", true).unwrap();
+    fs::write(d.folder().join("native.rs"), "// preview A").unwrap();
+    d.scan().unwrap();
+    let approved = d.signature();
+    let item = d
+        .publish("Aurora", |candidate, inputs| {
+            assert!(candidate.native);
+            assert_eq!(inputs, approved);
+            Ok(())
+        })
+        .unwrap();
+    let snapshot = tmp
+        .path()
+        .join("creative")
+        .join(&d.id)
+        .join(&item.generation);
+    let staged = tmp.path().join("staged");
+    assert_eq!(
+        super::super::studio::workspace::fingerprint(&snapshot, Some(&staged)).unwrap(),
+        approved
+    );
+    fs::write(d.folder().join("native.rs"), "compile_error!(\"B\");").unwrap();
+    let denied = d.publish("Broken", |_, signature| {
+        assert_ne!(signature, approved);
+        Err("stale preview".into())
+    });
+    assert!(denied.is_err());
+    assert_eq!(saved(tmp.path())[0].generation, item.generation);
+    assert_eq!(saved(tmp.path())[0].name, "Aurora");
+    assert_eq!(
+        fs::read_to_string(staged.join("native.rs")).unwrap(),
+        "// preview A"
+    );
+    d.reset().unwrap();
+    assert_eq!(d.signature(), approved);
+}
+
+#[gpui::test]
+fn unverified_native_save_preserves_the_editor_and_previous_choice(cx: &mut gpui::TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let (editor, prefs, store, _) = editor_test(cx, tmp.path());
+    let handle = cx.update(|cx| cx.windows()[0]);
+    let mut w = gpui::VisualTestContext::from_window(handle, cx);
+    w.update(|win, cx| {
+        editor.update(cx, |s, cx| {
+            let d = s.draft.as_mut().unwrap();
+            fs::write(d.folder().join("native.rs"), "// unverified").unwrap();
+            d.scan().unwrap();
+            s.show(window::Panel::Save, win, cx);
+            s.accept(win, cx);
+            assert!(s.error.is_some());
+            assert!(s.draft.as_ref().unwrap().native());
+        })
+    });
+    w.run_until_parked();
+    w.update(|_, cx| {
+        assert!(store.read(cx).creative.saved.is_empty());
+        assert_eq!(current(&prefs.read(cx).state), "default");
+        assert!(cx.windows().contains(&handle));
+    });
+    assert!(saved(tmp.path()).is_empty());
+}
+
+#[gpui::test]
+fn selecting_a_builtin_cancels_a_pending_native_switch_and_preserves_sidebar_choice(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::AppContext as _;
+    cx.update(|cx| {
+        let prefs = cx.new(|_| PreferencesStore::memory());
+        let store = super::super::global(cx);
+        store.update(cx, |s, _| {
+            s.catalog = super::super::native::catalog().unwrap();
+            s.keep_creative(Saved {
+                id: "creative-test".into(),
+                generation: "save-test".into(),
+                base: "default".into(),
+                name: "Pending".into(),
+                native: true,
+                colors: Swatches::default(),
+            });
+        });
+        wear("creative-test", &prefs, cx);
+        assert_eq!(store.read(cx).switching_style(), Some("creative-test"));
+        assert_eq!(current(&prefs.read(cx).state), "default");
+        wear("paper", &prefs, cx);
+        assert!(store.read(cx).switching_style().is_none());
+        assert_eq!(current(&prefs.read(cx).state), "paper");
+        wear("../not-a-style", &prefs, cx);
+        assert_eq!(current(&prefs.read(cx).state), "paper");
+        wear("default", &prefs, cx);
+        assert!(
+            prefs
+                .read(cx)
+                .state
+                .experimental
+                .left_sidebar_template
+                .is_none()
+        );
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert_eq!(super::super::global(cx).read(cx).switching_style(), None);
+    });
+}

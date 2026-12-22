@@ -16,9 +16,10 @@ mod integration_tests;
 pub(crate) use integration_tests::{afterglow_skin, install_afterglow, soda_skin, studio_skin};
 mod creative;
 pub(crate) use creative::{
-    can_select as can_select_style, creative_window, first_frame as creative_frame,
-    menu as style_menu, open as open_creative, promote as promote_appearance,
-    restore as restore_appearance, split_bounds as creative_bounds, wear as wear_style,
+    QuitAfterAppearance, can_select as can_select_style, creative_window, finished_quitting,
+    first_frame as creative_frame, menu as style_menu, open as open_creative,
+    promote as promote_appearance, restore as restore_appearance, split_bounds as creative_bounds,
+    wear as wear_style,
 };
 mod distribution;
 #[cfg(test)]

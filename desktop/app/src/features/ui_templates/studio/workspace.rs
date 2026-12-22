@@ -310,7 +310,10 @@ impl Workspace {
 }
 /// A generation and its draft have different roots. Hash the exact same
 /// relative inputs whether checking the editor, staging or reopening a look.
-pub(super) fn fingerprint(root: &Path, copy_to: Option<&Path>) -> Result<blake3::Hash, String> {
+pub(in crate::features::ui_templates) fn fingerprint(
+    root: &Path,
+    copy_to: Option<&Path>,
+) -> Result<blake3::Hash, String> {
     if !root.symlink_metadata().is_ok_and(|m| m.is_dir()) {
         return Err("Missing local template directory".into());
     }

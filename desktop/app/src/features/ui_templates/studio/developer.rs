@@ -240,10 +240,37 @@ pub(crate) fn capture(id: &str) -> Result<(), String> {
     {
         return Err("An isolated capture profile is required".into());
     }
+    use super::super::creative;
+    use super::{Launch, Release};
     let folder = Workspace::current(id);
-    folder.prepare()?;
-    let mut active =
-        build(&folder, folder.signature()?, &AtomicBool::new(false))?.ok_or("inputs changed")?;
+    let flag = AtomicBool::new(false);
+    let mut active = match std::env::var("PUPPYONE_CAPTURE_SAVED").as_deref() {
+        Ok("open") => {
+            let item = creative::read_saved(&folder.config)
+                .into_iter()
+                .find(|s| s.id == id && s.native)
+                .ok_or("Missing saved style")?;
+            match Release::new(id, &item.generation)?.launch(None, &flag)? {
+                Launch::Ready(window) => window,
+                Launch::Confirm(_) => return Err("Saved build requires approval".into()),
+            }
+        }
+        mode => {
+            folder.prepare()?;
+            let window = build(&folder, folder.signature()?, &flag)?.ok_or("inputs changed")?;
+            if mode == Ok("save") {
+                let mut draft = creative::CaptureDraft::open(&folder.config, id, false)?;
+                if draft.id != id || window.sample.is_none() {
+                    return Err("Missing native preview".into());
+                }
+                draft.sample = window.sample.clone();
+                draft.publish("Native fixture", |item, sig| {
+                    Release::new(id, &item.generation)?.approve(&window, sig)
+                })?;
+            }
+            window
+        }
+    };
     let deadline = Instant::now() + Duration::from_secs(35);
     loop {
         if let Some(done) = active.exited() {
