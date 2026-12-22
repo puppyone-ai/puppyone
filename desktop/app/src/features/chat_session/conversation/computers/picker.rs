@@ -23,30 +23,20 @@ fn empty_message(local: bool, filtered: bool, cx: &App) -> &'static str {
     }
 }
 
-use gpui_kit::base::input::{Enter, Escape, IndentInline, MoveDown, MoveUp};
-use std::rc::Rc;
-enum MenuKey {
+use gpui_kit::base::input::{Enter, Escape, IndentInline, MoveDown, MoveLeft, MoveRight, MoveUp};
+use std::{cell::Cell, rc::Rc};
+pub(super) enum MenuKey {
     Up,
     Down,
     Accept,
     Dismiss,
+    Back,
+    Expand,
 }
 type KeyHandler = Rc<dyn Fn(&MenuKey, &mut Window, &mut App)>;
 pub(crate) struct Popup {
     body: AnyElement,
     keys: KeyHandler,
-}
-impl super::Peer {
-    fn pick(&self) -> Pick {
-        let mut targets = self.folders.iter().filter_map(|f| f.command.as_ref());
-        if let Some(one) = targets.next()
-            && targets.next().is_none()
-        {
-            Pick::Choose(one.clone())
-        } else {
-            Pick::Peer(Some(self.id.clone()))
-        }
-    }
 }
 impl DraftComputer {
     pub(crate) fn wrap(
@@ -67,6 +57,8 @@ impl DraftComputer {
         let indent = picker.keys.clone();
         let up = picker.keys.clone();
         let down = picker.keys.clone();
+        let back = picker.keys.clone();
+        let expand = picker.keys.clone();
         let dismiss = picker.keys;
         div()
             .w_full()
@@ -79,6 +71,8 @@ impl DraftComputer {
             .capture_action(move |_: &IndentInline, w, cx| indent(&MenuKey::Accept, w, cx))
             .capture_action(move |_: &MoveUp, w, cx| up(&MenuKey::Up, w, cx))
             .capture_action(move |_: &MoveDown, w, cx| down(&MenuKey::Down, w, cx))
+            .capture_action(move |_: &MoveLeft, w, cx| back(&MenuKey::Back, w, cx))
+            .capture_action(move |_: &MoveRight, w, cx| expand(&MenuKey::Expand, w, cx))
             .capture_action(move |_: &Escape, w, cx| dismiss(&MenuKey::Dismiss, w, cx))
             .child(editor)
             .child(
@@ -117,33 +111,92 @@ impl DraftComputer {
         let filtered = !options.is_empty();
         if let Some(range) = self.query.clone() {
             let query = text.get(range)?.strip_prefix('@')?.to_lowercase();
-            options.retain(|r| r.alias.to_lowercase().starts_with(&query));
+            options.retain(|r| {
+                r.alias.to_lowercase().contains(&query) || r.label.to_lowercase().contains(&query)
+            });
         }
-        let entries: Vec<_> = options
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| p.status.is_none() && self.peer.is_none())
-            .map(|(i, p)| (i, p.pick()))
-            .collect();
+        let peer = self
+            .peer
+            .as_ref()
+            .and_then(|id| options.iter().find(|p| p.id == *id));
+        // Keyboard and mouse consume the exact same actions. Disabled rows
+        // keep their visual position but never take keyboard focus.
+        let mut entries = Vec::new();
+        let mut folders = Vec::new();
+        if let Some(peer) = peer {
+            for (i, folder) in peer.folders.iter().enumerate() {
+                if let Some(target) = &folder.command {
+                    entries.push((folders.len(), Pick::Choose(peer.choice(Some(target)))));
+                    folders.push((i, folder));
+                }
+                if let Some(root) = hosts::AttachmentRoot::capture(&peer.id, &folder.id, cx) {
+                    entries.push((folders.len(), Pick::Browse(root)));
+                    folders.push((i, folder));
+                }
+            }
+        } else {
+            for (i, p) in options
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| p.status.is_none())
+            {
+                entries.push((i, Pick::Choose(p.choice(None))));
+            }
+        }
         let cursor = self.highlighted.min(entries.len().saturating_sub(1));
         let active = entries.get(cursor).map(|(i, _)| *i);
+        let cursor = Cell::new(cursor);
+        let scroll = self.scroll.clone();
+        let nested = peer.is_some();
+        let browser = self.browser.clone();
+        let parent = self.peer.clone();
         let handle = action.clone();
+        let actions = entries.clone();
         let keys: KeyHandler = Rc::new(cx.listener(move |this, key: &MenuKey, w, cx| {
             if input.update(cx, |i, cx| i.composing(w, cx)) {
                 return;
             }
-            let count = entries.len();
-            let choice = match key {
-                MenuKey::Dismiss => Pick::Dismiss,
-                MenuKey::Up if count > 0 => Pick::Highlight((cursor + count - 1) % count),
-                MenuKey::Down if count > 0 => Pick::Highlight((cursor + 1) % count),
-                MenuKey::Accept if count > 0 => entries[cursor].1.clone(),
-                _ => return,
-            };
+            if matches!(key, MenuKey::Back) && !nested {
+                handle(this, Pick::Dismiss, w, cx);
+                return;
+            }
             w.prevent_default();
             cx.stop_propagation();
+            if let Some(browser) = &browser
+                && !matches!(key, MenuKey::Dismiss)
+            {
+                if !browser.update(cx, |view, cx| view.navigate(key, cx)) {
+                    handle(this, Pick::Peer(parent.clone()), w, cx);
+                }
+                return;
+            }
+            let count = actions.len();
+            let choice = match key {
+                MenuKey::Dismiss => Pick::Dismiss,
+                MenuKey::Back => Pick::Peer(None),
+                _ if count == 0 => return,
+                MenuKey::Up | MenuKey::Down => {
+                    // Several physical key events can land before a paint.
+                    let step = if matches!(key, MenuKey::Up) {
+                        count - 1
+                    } else {
+                        1
+                    };
+                    let to = (cursor.get() + step) % count;
+                    cursor.set(to);
+                    scroll.scroll_to_item(actions[to].0);
+                    Pick::Highlight(to)
+                }
+                MenuKey::Accept => actions[cursor.get()].1.clone(),
+                MenuKey::Expand => match &actions[cursor.get()].1 {
+                    Pick::Choose(choice) if !nested => Pick::Peer(Some(choice.device.clone())),
+                    Pick::Browse(root) => Pick::Browse(root.clone()),
+                    _ => return,
+                },
+            };
             handle(this, choice, w, cx);
         }));
+        let selected = highlight(a);
         let hover = a.row_hover;
         let close = action.clone();
         let dismiss = div()
@@ -214,12 +267,9 @@ impl DraftComputer {
             .w_full()
             .id("computer-choices")
             .max_h(px(222.))
-            .overflow_y_scroll();
-        if let Some(peer) = self
-            .peer
-            .as_ref()
-            .and_then(|id| options.iter().find(|p| p.id == *id))
-        {
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll);
+        if let Some(peer) = peer {
             let back = action.clone();
             panel = panel
                 .child(
@@ -249,63 +299,53 @@ impl DraftComputer {
                     a,
                 ));
             }
-            for (i, folder) in peer.folders.iter().enumerate() {
-                if let Some(choice) = folder.command.clone() {
-                    let choose = action.clone();
-                    list = list.child(
-                        item()
-                            .id(("select-computer", i))
-                            .debug_selector(move || format!("select-computer-{i}"))
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover))
-                            .child(icon("terminal", a))
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .flex_1()
-                                    .truncate()
-                                    .child(folder.name.clone()),
-                            )
-                            .child(tag(t("hosts.tools.terminal"), a))
-                            .on_click(cx.listener(move |this, _, w, cx| {
-                                choose(this, Pick::Choose(choice.clone()), w, cx)
-                            })),
-                    );
-                }
-                if let Some(root) = hosts::AttachmentRoot::capture(&peer.id, &folder.id, cx) {
-                    let open = action.clone();
-                    list = list.child(
-                        item()
-                            .id(("browse-computer", i))
-                            .debug_selector(move || format!("browse-computer-{i}"))
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover))
-                            .child(icon("folder-open", a))
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .flex_1()
-                                    .truncate()
-                                    .child(folder.name.clone()),
-                            )
-                            .child(tag(t("puppytwo.inspector.files"), a))
-                            .child(icon("chevron-right", a))
-                            .on_click(cx.listener(move |this, _, w, cx| {
-                                open(this, Pick::Browse(root.clone()), w, cx)
-                            })),
-                    );
-                }
+            for ((i, folder), (index, pick)) in folders.into_iter().zip(entries) {
+                let shell = matches!(&pick, Pick::Choose(_));
+                let kind = if shell {
+                    "select-computer"
+                } else {
+                    "browse-computer"
+                };
+                let choose = action.clone();
+                list = list.child(
+                    item()
+                        .id((kind, i))
+                        .debug_selector(move || format!("{kind}-{i}"))
+                        .cursor_pointer()
+                        .when(active == Some(index), |r| r.bg(selected))
+                        .when(active != Some(index), |r| r.hover(move |s| s.bg(hover)))
+                        .child(icon(if shell { "terminal" } else { "folder-open" }, a))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .truncate()
+                                .child(folder.name.clone()),
+                        )
+                        .child(tag(
+                            t(if shell {
+                                "hosts.tools.terminal"
+                            } else {
+                                "puppytwo.inspector.files"
+                            }),
+                            a,
+                        ))
+                        .when(!shell, |r| r.child(icon("chevron-right", a)))
+                        .on_click(
+                            cx.listener(move |this, _, w, cx| choose(this, pick.clone(), w, cx)),
+                        ),
+                );
             }
         } else {
             if options.is_empty() {
                 list = list.child(hint(empty_message(local, filtered, cx), a));
             }
+            let mut choices = entries.into_iter();
             for (i, peer) in options.into_iter().enumerate() {
-                let pick = peer.pick();
                 let row = item()
                     .id(("computer-peer", i))
                     .debug_selector(move || format!("computer-peer-{i}"))
-                    .when(active == Some(i), |r| r.bg(hover))
+                    .when(active == Some(i), |r| r.bg(selected))
                     .child(mark(&peer))
                     .child(div().min_w_0().flex_1().truncate().child(peer.label));
                 list = if let Some(status) = peer.status {
@@ -314,12 +354,13 @@ impl DraftComputer {
                             .child(tag(status, a).debug_selector(|| "computer-disabled".into())),
                     )
                 } else {
+                    let (_, pick) = choices.next()?;
                     let open = action.clone();
                     let more = action.clone();
                     let id = peer.id.clone();
                     list.child(
                         row.cursor_pointer()
-                            .hover(move |d| d.bg(hover))
+                            .when(active != Some(i), |r| r.hover(move |d| d.bg(hover)))
                             .child(
                                 div()
                                     .id(("computer-folders", i))
@@ -348,6 +389,10 @@ impl DraftComputer {
             body: panel.child(list).into_any_element(),
         })
     }
+}
+
+pub(super) fn highlight(a: &AgentTheme) -> Rgba {
+    theme::alpha(a.accent, theme::visuals::tints().mention_selected)
 }
 
 fn mark(peer: &super::Peer) -> ComputerMark {

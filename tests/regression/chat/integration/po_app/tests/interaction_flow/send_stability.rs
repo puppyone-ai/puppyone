@@ -361,3 +361,87 @@ fn computer_picker_in_first_turn_passes_a_reference_only_after_selection(cx: &mu
     assert_eq!(turns[0].computer().unwrap().alias, "Desk");
     assert_eq!(turns[0].prompt_text(), "compare @Desk");
 }
+
+#[gpui::test]
+fn computer_picker_in_reply_navigates_online_peers_and_keeps_typing(cx: &mut TestAppContext) {
+    use crate::features::{cloud::account, flags, hosts};
+    use crate::workspace::hosts::computer::cli::CommandAccess;
+    let (chat, cx) = history(cx);
+    cx.update(|_, cx| {
+        let (broker, browser) = crate::cloud::auth::account_fixture();
+        account::install_fixture(broker, browser, cx);
+        flags::open_host_devices_rollout(cx);
+        let data = json!({"devices":[
+            {"id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","name":"CNM","state":"active","online":true,
+                "folders":[{"name":"Home","id":"11111111-1111-4111-8111-111111111111","revision":2,
+                "state":"active","is_home":true,"capabilities":["folder.read"]}]},
+            {"id":"cccccccc-cccc-4ccc-8ccc-cccccccccccc","name":"Offline","state":"active",
+                "online":false,"folders":[]},
+            {"id":"dddddddd-dddd-4ddd-8ddd-dddddddddddd","name":"Studio Mac","state":"active","online":true,
+                "folders":[{"name":"One","id":"22222222-2222-4222-8222-222222222222","revision":2,
+                "state":"active","capabilities":["folder.read","folder.write","folder.shell"]},
+                {"name":"Two","id":"33333333-3333-4333-8333-333333333333","revision":2,
+                "state":"active","capabilities":["folder.read","folder.write","folder.shell"]}]}
+        ]});
+        let pool = hosts::account_hosts(cx).unwrap();
+        hosts::global(cx).update(cx, |h, cx| {
+            h.install_fixture(&data, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", cx);
+            h.install(pool, h.devices().to_vec(), cx);
+        });
+    });
+    let access = |cx: &mut VisualTestContext| {
+        chat.panel.update_in(cx, |panel, window, cx| {
+            panel.computer.selection(&chat.ctrl.snapshot(), window, cx).unwrap().unwrap().access
+        })
+    };
+    let card = cx.debug_bounds(CARD).unwrap();
+    cx.simulate_input(" @");
+    draw(cx);
+    assert_eq!(cx.debug_bounds(CARD), Some(card));
+    cx.simulate_keystrokes("down down up enter");
+    draw(cx);
+    assert!(cx.debug_bounds("computer-picker").is_none());
+    assert!(cx.debug_bounds("agent-mention:@Studio-Mac:ready").is_some());
+    assert!(chat.machine.turns.lock().unwrap().is_empty());
+    cx.simulate_input("检查状态");
+    draw(cx);
+    assert_eq!(chat.text(cx).trim(), "继续 @Studio-Mac检查状态");
+    let CommandAccess::Ask { folders, request } = access(cx) else { panic!("expected a project choice") };
+    assert_eq!(folders.len(), 2);
+    assert!(!cx.has_pending_prompt());
+    let (reply, mut answer) = tokio::sync::oneshot::channel();
+    assert!(request.send(reply).is_ok());
+    cx.run_until_parked();
+    assert!(cx.has_pending_prompt());
+    cx.simulate_prompt_answer(&crate::localization::bidi_isolate("Two"));
+    cx.run_until_parked();
+    assert_eq!(answer.try_recv(), Ok(1));
+
+    click(cx, "agent-mention:@Studio-Mac:ready");
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert_eq!(chat.text(cx).trim(), "继续 @CNM检查状态");
+    assert!(matches!(access(cx), CommandAccess::MentionOnly));
+    assert!(chat.machine.turns.lock().unwrap().is_empty());
+    cx.simulate_keystrokes("enter");
+    chat.until(cx, |_| !chat.machine.turns.lock().unwrap().is_empty());
+    let turns = chat.machine.turns.lock().unwrap();
+    assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0].computer().unwrap().alias, "CNM");
+}
+
+#[gpui::test]
+fn computer_picker_in_reply_never_submits_an_empty_result(cx: &mut TestAppContext) {
+    let (chat, cx) = history(cx);
+    cx.simulate_input(" @missing");
+    draw(cx);
+    assert!(cx.debug_bounds("computer-empty").is_some());
+    cx.simulate_keystrokes("down enter");
+    draw(cx);
+    assert!(chat.machine.turns.lock().unwrap().is_empty());
+    assert_eq!(chat.text(cx), "继续 @missing");
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(cx.debug_bounds("computer-picker").is_none());
+    assert_eq!(chat.text(cx), "继续 @missing");
+}

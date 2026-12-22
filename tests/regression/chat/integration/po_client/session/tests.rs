@@ -418,7 +418,7 @@ fn computer_lease_is_revoked_on_refusal_and_close_without_polluting_the_draft() 
         chat.set_draft("compare @CNM".into());
         chat.submit_draft_with_computer(Some(super::ComputerSelection {
             hosts: hosts.clone(),
-            target: Target::resolve(&device, FOLDER).unwrap(),
+            access: Target::resolve(&device, FOLDER).unwrap().into(),
             alias: "CNM".into(),
         }))
         .unwrap();

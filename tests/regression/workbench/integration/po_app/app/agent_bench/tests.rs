@@ -3152,7 +3152,17 @@ fn computer_picker_in_launcher_lists_peers_and_pins_only_the_clicked_folder(
     let panel = cx.debug_bounds("computer-picker").unwrap();
     assert!(panel.size.width <= gpui::px(250.) && panel.size.height <= gpui::px(124.));
     assert!(cx.debug_bounds("select-computer-0").is_none());
-    let home = cx.debug_bounds("computer-peer-1").unwrap();
+    // A Home-only computer can be mentioned without opening a browser.
+    cx.simulate_keystrokes("down enter");
+    draw(cx);
+    assert!(cx.debug_bounds("computer-picker").is_none());
+    assert!(cx.debug_bounds("agent-mention:@Laptop:ready").is_some());
+    assert!(input.read_with(cx, |i, cx| i.current_text(cx)).starts_with("@Laptop"));
+    cx.simulate_keystrokes("backspace");
+    draw(cx);
+    cx.simulate_input("@");
+    draw(cx);
+    let home = cx.debug_bounds("computer-folders-1").unwrap();
     cx.simulate_click(home.center(), gpui::Modifiers::default());
     draw(cx);
     assert!(cx.debug_bounds("browse-computer-0").is_some());
@@ -3268,16 +3278,20 @@ fn computer_picker_in_launcher_attaches_one_file_from_home_without_shell(cx: &mu
     });
     draw(cx);
     cx.simulate_input("@");
-    for selector in ["computer-peer-0", "browse-computer-0", "computer-file-0"] {
+    for selector in ["computer-folders-0", "browse-computer-0", "computer-file-0"] {
         let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
             cx.run_until_parked();
             draw(cx);
             if let Some(bounds) = cx.debug_bounds(selector) {
-                if selector == "computer-peer-0" {
+                if selector == "computer-folders-0" {
                     assert!(cx.debug_bounds("computer-disabled").is_some());
+                    cx.simulate_keystrokes("right");
+                } else if selector == "computer-file-0" {
+                    cx.simulate_keystrokes("enter");
+                } else {
+                    cx.simulate_click(bounds.center(), gpui::Modifiers::default());
                 }
-                cx.simulate_click(bounds.center(), gpui::Modifiers::default());
                 break;
             }
             assert!(std::time::Instant::now() < end, "missing {selector}");

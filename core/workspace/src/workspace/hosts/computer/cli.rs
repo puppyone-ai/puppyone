@@ -5,6 +5,7 @@ use super::{Hosts, Output, Target};
 use crate::agent::contract::session_port::ComputerReference;
 use crate::platform::{fs, local_ipc};
 use crate::workspace::hosts::remote::runtime;
+use futures_util::future::{BoxFuture, FutureExt, Shared};
 use std::{
     io::{self, Write},
     path::Path,
@@ -12,6 +13,7 @@ use std::{
     time::Duration,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
@@ -21,6 +23,46 @@ const STDERR: u8 = 2;
 const EXIT: u8 = 3;
 const UNKNOWN: &str = "Computer command outcome unknown. Do not retry automatically.";
 const LIFETIME: Duration = Duration::from_secs(30 * 60);
+
+/// A mention names a computer. Only a specific project can authorize exec.
+/// For an ambiguous selection the client returns an index into the pinned
+/// candidates. Neither the agent nor a later catalog update can add a target.
+pub enum CommandAccess {
+    Folder(Target),
+    MentionOnly,
+    Ask {
+        folders: Vec<Target>,
+        request: oneshot::Sender<oneshot::Sender<usize>>,
+    },
+}
+
+impl From<Target> for CommandAccess {
+    fn from(target: Target) -> Self {
+        Self::Folder(target)
+    }
+}
+
+type TurnFolder = Shared<BoxFuture<'static, Result<Target, &'static str>>>;
+
+impl CommandAccess {
+    // Poll lazily on the first valid exec. Even concurrent callers share
+    // one decision, including cancellation, until the lease is dropped.
+    async fn resolve(self) -> Result<Target, &'static str> {
+        let denied = "No project was selected for this turn. Do not run this command elsewhere.";
+        match self {
+            Self::Folder(target) => Ok(target),
+            Self::MentionOnly => Err(
+                "No shared project allows Terminal on this computer. Do not run this command elsewhere.",
+            ),
+            Self::Ask { folders, request } => {
+                let (reply, answer) = oneshot::channel();
+                request.send(reply).map_err(|_| denied)?;
+                let index = answer.await.map_err(|_| denied)?;
+                folders.get(index).cloned().ok_or(denied)
+            }
+        }
+    }
+}
 
 /// Owned by exactly one submitting chat. Stop also drops in-flight SSH I/O.
 pub struct Lease {
@@ -39,7 +81,12 @@ impl Drop for Lease {
 }
 
 impl Lease {
-    pub async fn open(hosts: Arc<Hosts>, target: Target, alias: String) -> io::Result<Self> {
+    pub async fn open(
+        hosts: Arc<Hosts>,
+        access: impl Into<CommandAccess>,
+        alias: String,
+    ) -> io::Result<Self> {
+        let folder = access.into().resolve().boxed().shared();
         let directory = tempfile::Builder::new()
             .prefix("po-turn-")
             .rand_bytes(20)
@@ -73,11 +120,11 @@ impl Lease {
                         _ = requests.join_next(), if !requests.is_empty() => {}
                         stream = listener.accept(), if requests.len() < 8 => {
                             let Ok(mut stream) = stream else { break };
-                            let (hosts, target, alias) = (hosts.clone(), target.clone(), alias.clone());
+                            let (hosts, folder, alias) = (hosts.clone(), folder.clone(), alias.clone());
                             requests.spawn(async move {
                                 let ready = timeout(Duration::from_secs(5), request(&mut stream, &token)).await;
                                 if let Ok(Ok(args)) = ready {
-                                    let _ = respond(&mut stream, &hosts, &target, &alias, &args).await;
+                                    let _ = respond(&mut stream, &hosts, folder, &alias, &args).await;
                                 }
                             });
                         }
@@ -123,7 +170,7 @@ async fn frame(stream: &mut local_ipc::Stream, kind: u8, data: &[u8]) -> io::Res
 async fn respond(
     stream: &mut local_ipc::Stream,
     hosts: &Hosts,
-    target: &Target,
+    folder: TurnFolder,
     alias: &str,
     args: &[String],
 ) -> io::Result<()> {
@@ -135,9 +182,20 @@ async fn respond(
         [op, name, sep, argv @ ..]
             if op == "exec" && name == alias && sep == "--" && !argv.is_empty() =>
         {
+            let target = tokio::select! {
+                _ = stream.read_u8() => return Ok(()),
+                result = folder => result,
+            };
+            let target = match target {
+                Ok(target) => target,
+                Err(reason) => {
+                    frame(stream, STDERR, reason.as_bytes()).await?;
+                    return exit_status(stream, 125).await;
+                }
+            };
             let result = tokio::select! {
                 _ = stream.read_u8() => return Ok(()),
-                result = hosts.computer_exec(target, argv) => result,
+                result = hosts.computer_exec(&target, argv) => result,
             };
             match result {
                 Ok(mut command) => loop {
@@ -175,6 +233,10 @@ async fn respond(
             2
         }
     };
+    exit_status(stream, code).await
+}
+
+async fn exit_status(stream: &mut local_ipc::Stream, code: u32) -> io::Result<()> {
     stream.write_u8(EXIT).await?;
     stream.write_u32(code).await
 }

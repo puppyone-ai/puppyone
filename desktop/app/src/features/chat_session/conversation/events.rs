@@ -206,13 +206,13 @@ impl UnifiedChatConversation {
             cx.emit(UnifiedChatEvent::ComputeIntent { submit: true });
         }
         self.transcript.update(cx, |t, _| t.follow_submission());
-        self.send_user_draft(cx);
+        self.send_user_draft(window, cx);
         self.on_state_change(window, cx);
     }
 
     /// The composer and the launcher's one-shot handoff share this boundary.
-    pub(super) fn send_user_draft(&mut self, cx: &mut Context<Self>) {
-        let selection = match self.computer.selection(&self.session.snapshot(), cx) {
+    pub(super) fn send_user_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let selection = match self.computer.selection(&self.session.snapshot(), window, cx) {
             Ok(selection) => selection,
             Err(notice) => {
                 self.drop_notice = Some(notice.into());

@@ -118,3 +118,101 @@ async fn dropping_the_lease_stops_two_concurrent_remote_processes() {
     }
     assert_eq!(cloud.tunnels.lock().unwrap().len(), 2);
 }
+
+#[tokio::test]
+async fn mentioning_a_computer_without_a_project_never_opens_a_tunnel() {
+    let root = tempfile::tempdir().unwrap();
+    let cloud = fake(root.path().to_owned());
+    let lease = Lease::open(
+        Hosts::new(cloud.clone()),
+        CommandAccess::MentionOnly,
+        "CNM".into(),
+    )
+    .await
+    .unwrap();
+    let dir = Path::new(&lease.reference.executable).parent().unwrap();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    assert_eq!(
+        invoke(dir, &["list".into()], &mut out, &mut err)
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(out, b"CNM\n");
+    let args = ["exec", "CNM", "--", "echo", "ok"].map(str::to_owned);
+    assert_eq!(invoke(dir, &args, &mut out, &mut err).await.unwrap(), 125);
+    assert!(String::from_utf8(err).unwrap().contains("Terminal"));
+    assert!(cloud.tunnels.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn folder_question_waits_for_exec_and_cancellation_is_final_for_the_turn() {
+    let root = tempfile::tempdir().unwrap();
+    let cloud = fake(root.path().to_owned());
+    let hosts = Hosts::new(cloud.clone());
+    let device = hosts.catalog().await.unwrap().remove(0);
+    let (request, mut question) = oneshot::channel();
+    let access = CommandAccess::Ask {
+        folders: vec![Target::resolve(&device, FOLDER).unwrap()],
+        request,
+    };
+    let lease = Lease::open(hosts, access, "CNM".into()).await.unwrap();
+    let dir = Path::new(&lease.reference.executable).parent().unwrap();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    invoke(dir, &["list".into()], &mut out, &mut err)
+        .await
+        .unwrap();
+    let mut args = ["exec", "other", "--", "echo", "ok"].map(str::to_owned);
+    assert_eq!(invoke(dir, &args, &mut out, &mut err).await.unwrap(), 2);
+    assert!(matches!(
+        question.try_recv(),
+        Err(oneshot::error::TryRecvError::Empty)
+    ));
+    args[1] = "CNM".into();
+    let (result, ()) = tokio::join!(invoke(dir, &args, &mut out, &mut err), async {
+        drop(
+            timeout(Duration::from_secs(3), question)
+                .await
+                .unwrap()
+                .unwrap(),
+        )
+    });
+    assert_eq!(result.unwrap(), 125);
+    assert_eq!(invoke(dir, &args, &mut out, &mut err).await.unwrap(), 125);
+    assert!(cloud.tunnels.lock().unwrap().is_empty());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn simultaneous_commands_use_one_explicit_project_choice() {
+    let root = tempfile::tempdir().unwrap();
+    let cloud = fake(root.path().to_owned());
+    let hosts = Hosts::new(cloud.clone());
+    let device = hosts.catalog().await.unwrap().remove(0);
+    let chosen = Target::resolve(&device, FOLDER).unwrap();
+    let mut stale = chosen.clone();
+    stale.revision += 1;
+    let (request, question) = oneshot::channel();
+    let access = CommandAccess::Ask {
+        folders: vec![stale, chosen],
+        request,
+    };
+    let lease = Lease::open(hosts, access, "CNM".into()).await.unwrap();
+    let dir = Path::new(&lease.reference.executable).parent().unwrap();
+    let args = ["exec", "CNM", "--", "echo", "ok"].map(str::to_owned);
+    let run = || async {
+        let mut out = Vec::new();
+        let code = invoke(dir, &args, &mut out, &mut Vec::new()).await.unwrap();
+        assert_eq!((code, out), (0, b"ok\n".to_vec()));
+    };
+    timeout(Duration::from_secs(5), async {
+        tokio::join!(run(), run(), async {
+            let reply = question.await.unwrap();
+            assert!(cloud.tunnels.lock().unwrap().is_empty());
+            reply.send(1).unwrap();
+        });
+    })
+    .await
+    .unwrap();
+    assert_eq!(cloud.tunnels.lock().unwrap().len(), 2);
+}

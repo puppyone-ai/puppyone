@@ -3,14 +3,14 @@
 use super::{UnifiedSessionState, client::ControllerCore};
 use crate::agent::contract::session_port::{ComputerReference, DurableRun, SessionPortError};
 use crate::workspace::hosts::{
-    computer::{Target, cli::Lease},
+    computer::cli::{CommandAccess, Lease},
     remote::{Hosts, runtime},
 };
 use std::sync::{Arc, atomic::Ordering};
 
 pub struct ComputerSelection {
     pub hosts: Arc<Hosts>,
-    pub target: Target,
+    pub access: CommandAccess,
     pub alias: String,
 }
 
@@ -30,7 +30,7 @@ impl ControllerCore {
         let lease = runtime()
             .block_on(Lease::open(
                 selection.hosts,
-                selection.target,
+                selection.access,
                 selection.alias,
             ))
             .map_err(|_| {

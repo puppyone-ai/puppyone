@@ -1,11 +1,12 @@
 //! Explicit computer mentions in a private local chat. A text match can
-//! show a picker. Only an explicit selection pins a particular device and shared folder.
+//! show a picker. A selection pins a device and its eligible projects for this turn.
 use super::{UnifiedChatConversation, UnifiedSessionState};
 use crate::agent::contract::dto::PromptMention;
 use crate::agent::contract::session_port::MachineKind;
-use crate::features::chat_session::{AgentTheme, session::ComputerSelection};
+use crate::features::chat_session::AgentTheme;
 use crate::features::{flags, hosts};
 use crate::localization::t;
+mod access;
 mod browser;
 mod picker;
 use crate::workspace::hosts::computer::Target;
@@ -18,7 +19,9 @@ use std::ops::Range;
 pub(crate) struct Choice {
     alias: String,
     token_id: String,
-    target: Target,
+    device: String,
+    registration: String,
+    targets: Vec<Target>,
 }
 
 #[derive(Clone, Default)]
@@ -30,6 +33,7 @@ pub(crate) struct DraftComputer {
     query: Option<Range<usize>>,
     changing: bool,
     highlighted: usize,
+    scroll: ScrollHandle,
     peer: Option<String>,
     browser: Option<Entity<Browser>>,
 }
@@ -89,11 +93,12 @@ fn replace(draft: &mut String, files: &mut [PromptMention], range: Range<usize>,
 struct Folder {
     id: String,
     name: String,
-    command: Option<Choice>,
+    command: Option<Target>,
 }
 
 struct Peer {
     id: String,
+    registration: String,
     alias: String,
     label: String,
     platform: String,
@@ -102,10 +107,35 @@ struct Peer {
 }
 
 impl Peer {
+    // Pin the identity and the snapshot of eligible projects. An empty
+    // snapshot stays mention-only even if permissions change before send.
+    fn choice(&self, folder: Option<&Target>) -> Choice {
+        let targets = match folder {
+            Some(target) => vec![target.clone()],
+            None => self
+                .folders
+                .iter()
+                .filter_map(|f| f.command.clone())
+                .collect(),
+        };
+        Choice {
+            device: self.id.clone(),
+            registration: self.registration.clone(),
+            alias: self.alias.clone(),
+            token_id: format!("{COMPUTER_TOKEN}{}:{}", self.platform, self.label),
+            targets,
+        }
+    }
+
     fn contains(&self, choice: &Choice) -> bool {
-        self.folders
-            .iter()
-            .any(|f| f.command.as_ref() == Some(choice))
+        self.status.is_none()
+            && self.id == choice.device
+            && self.registration == choice.registration
+            && self.alias == choice.alias
+            && choice
+                .targets
+                .iter()
+                .all(|t| self.folders.iter().any(|f| f.command.as_ref() == Some(t)))
     }
 }
 
@@ -120,7 +150,10 @@ fn rows(cx: &App) -> Vec<Peer> {
     catalog
         .others()
         .map(|device| {
-            let alias = alias(&device.name);
+            let mut alias = alias(&device.name);
+            if alias.is_empty() || alias.len() > 256 {
+                alias = "Computer".into();
+            }
             let label = catalog.device_label(device);
             let status = if device.paused() {
                 Some(t("native.chatApps.statusPaused"))
@@ -134,13 +167,7 @@ fn rows(cx: &App) -> Vec<Peer> {
                 .filter(|_| status.is_none())
                 .map(|path| {
                     let name = device.path_label(path);
-                    let command = Target::resolve(device, &path.id)
-                        .filter(|_| !alias.is_empty() && alias.len() <= 256)
-                        .map(|target| Choice {
-                            alias: alias.clone(),
-                            token_id: format!("{COMPUTER_TOKEN}{}:{label}", device.platform),
-                            target,
-                        });
+                    let command = Target::resolve(device, &path.id);
                     Folder {
                         id: path.id.clone(),
                         name,
@@ -150,6 +177,7 @@ fn rows(cx: &App) -> Vec<Peer> {
                 .collect();
             Peer {
                 id: device.id.clone(),
+                registration: device.registration().to_owned(),
                 alias,
                 label,
                 platform: device.platform.clone(),
@@ -220,8 +248,11 @@ impl DraftComputer {
     pub(crate) fn change(&mut self) {
         self.close_menu();
         self.changing = self.selected.is_some();
+        self.scroll.scroll_to_item(0);
     }
     pub(crate) fn show_peer(&mut self, peer: Option<String>) {
+        self.highlighted = 0;
+        self.scroll.scroll_to_item(0);
         self.peer = peer;
         self.browser = None;
     }
@@ -254,6 +285,9 @@ impl DraftComputer {
                     && self.text_only.as_deref() != Some(&text[r.start + 1..r.end])
                     && !text[caret..].starts_with(['/', '\\', '@'])
             });
+        if self.query.is_some() {
+            self.scroll.scroll_to_item(0);
+        }
     }
     fn selected_range(&self, text: &str) -> Option<Range<usize>> {
         let choice = self.selected.as_ref()?;
@@ -355,51 +389,6 @@ impl DraftComputer {
         self.close_menu();
         true
     }
-
-    pub(super) fn selection(
-        &self,
-        state: &UnifiedSessionState,
-        cx: &App,
-    ) -> Result<Option<ComputerSelection>, &'static str> {
-        if !local(state) {
-            return if self.selected.is_some() {
-                Err(t("agent.computer.unavailable"))
-            } else {
-                Ok(None)
-            };
-        }
-        self.resolve(&state.draft, &state.draft_mentions, cx)
-    }
-
-    pub(crate) fn resolve(
-        &self,
-        text: &str,
-        files: &[PromptMention],
-        cx: &App,
-    ) -> Result<Option<ComputerSelection>, &'static str> {
-        let typed = mention(text, files).map(|r| &text[r.start + 1..r.end]);
-        if let Some(choice) = &self.selected {
-            if self.selected_range(text).is_none() || !rows(cx).iter().any(|r| r.contains(choice)) {
-                return Err(t("agent.computer.unavailable"));
-            }
-            let hosts = hosts::current(cx)
-                .and_then(|catalog| catalog.hosts())
-                .ok_or_else(|| t("agent.computer.unavailable"))?;
-            return Ok(Some(ComputerSelection {
-                hosts,
-                target: choice.target.clone(),
-                alias: choice.alias.clone(),
-            }));
-        }
-        if let Some(name) = typed
-            && !name.is_empty()
-            && self.text_only.as_deref() != typed
-            && rows(cx).iter().any(|c| c.alias.eq_ignore_ascii_case(name))
-        {
-            return Err(t("agent.computer.select"));
-        }
-        Ok(None)
-    }
 }
 
 impl UnifiedChatConversation {
@@ -419,13 +408,12 @@ impl UnifiedChatConversation {
             a,
             cx,
             |this, action, window, cx| {
-                let mut current = this.session.snapshot();
                 this.drop_notice = None;
                 match action {
                     Pick::Highlight(i) => this.computer.highlight(i),
                     Pick::Peer(peer) => this.computer.show_peer(peer),
                     Pick::Browse(root) => {
-                        let session_id = current.session_id.clone();
+                        let session_id = this.session.snapshot().session_id;
                         this.computer.browse(
                             root,
                             window,
@@ -453,8 +441,9 @@ impl UnifiedChatConversation {
                             },
                         );
                     }
-                    Pick::Dismiss => this.computer.dismiss(&current.draft),
+                    Pick::Dismiss => this.computer.dismiss(&this.session.snapshot().draft),
                     Pick::Choose(choice) => {
+                        let mut current = this.session.snapshot();
                         if local(&current)
                             && this.computer.choose(
                                 choice,

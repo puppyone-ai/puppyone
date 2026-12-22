@@ -33,7 +33,6 @@ impl AgentBenchLauncher {
                 let Some(page) = this.pages.get_mut(&slot) else {
                     return;
                 };
-                let (mut text, mut files) = prompt_document(input.read(cx), cx);
                 match action {
                     Pick::Highlight(i) => page.computer.highlight(i),
                     Pick::Peer(peer) => page.computer.show_peer(peer),
@@ -54,8 +53,9 @@ impl AgentBenchLauncher {
                             },
                         );
                     }
-                    Pick::Dismiss => page.computer.dismiss(&text),
+                    Pick::Dismiss => page.computer.dismiss(&input.read(cx).current_text(cx)),
                     Pick::Choose(choice) => {
+                        let (mut text, mut files) = prompt_document(input.read(cx), cx);
                         if local && page.computer.choose(choice, &mut text, &mut files, cx) {
                             let content = prompt_content(&text, &files);
                             let caret = page.computer.after_token(&text);

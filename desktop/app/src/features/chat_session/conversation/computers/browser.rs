@@ -1,8 +1,8 @@
-//! Browse one explicitly selected read grant. Only the clicked file is read.
+//! Browse one explicitly selected read grant. Only the selected file is read.
 //! Closing the menu drops the view and cancels delivery to the draft.
 use super::{
     DraftComputer,
-    picker::{hint, icon, item},
+    picker::{MenuKey, highlight, hint, icon, item},
 };
 use crate::{
     features::{chat_session::AgentTheme, hosts::AttachmentRoot},
@@ -24,6 +24,8 @@ pub(super) struct Browser {
     ws: Option<Arc<Workspace>>,
     path: PathBuf,
     nodes: Vec<Node>,
+    cursor: usize,
+    scroll: UniformListScrollHandle,
     task: Option<Task<()>>,
     failure: Option<&'static str>,
 }
@@ -49,6 +51,8 @@ impl DraftComputer {
                 root,
                 path: PathBuf::new(),
                 nodes: Vec::new(),
+                cursor: 0,
+                scroll: Default::default(),
                 task: None,
                 failure: None,
             };
@@ -84,7 +88,48 @@ impl Browser {
         self.load(None, cx);
         true
     }
+    // False returns to the project's folder list.
+    pub(super) fn navigate(&mut self, key: &MenuKey, cx: &mut Context<Self>) -> bool {
+        if matches!(key, MenuKey::Back) {
+            return self.up(cx);
+        }
+        let count = self.nodes.len();
+        if count == 0 {
+            return true;
+        }
+        match key {
+            MenuKey::Up | MenuKey::Down => {
+                let step = if matches!(key, MenuKey::Up) {
+                    count - 1
+                } else {
+                    1
+                };
+                self.cursor = (self.cursor + step) % count;
+                self.scroll
+                    .scroll_to_item(self.cursor, ScrollStrategy::Nearest);
+                cx.notify();
+            }
+            MenuKey::Accept => self.open(self.cursor, cx),
+            MenuKey::Expand if self.nodes[self.cursor].folder => self.open(self.cursor, cx),
+            _ => {}
+        }
+        true
+    }
+
+    fn open(&mut self, i: usize, cx: &mut Context<Self>) {
+        let Some(node) = self.nodes.get(i).cloned() else {
+            return;
+        };
+        if node.folder {
+            self.path = node.path.clone();
+        }
+        self.load((!node.folder).then_some(node), cx);
+    }
+
     fn load(&mut self, file: Option<Node>, cx: &mut Context<Self>) {
+        self.cursor = 0;
+        self.scroll = Default::default();
+        cx.notify();
         self.nodes.clear();
         self.task = None;
         self.failure = None;
@@ -149,6 +194,7 @@ impl Render for Browser {
             len,
             cx.processor(move |view, range: std::ops::Range<usize>, _, cx| {
                 let hover = a.row_hover;
+                let selected = highlight(&a);
                 range
                     .filter_map(|i| {
                         let node = view.nodes.get(i)?.clone();
@@ -157,19 +203,13 @@ impl Render for Browser {
                                 .id(("computer-file", i))
                                 .debug_selector(move || format!("computer-file-{i}"))
                                 .cursor_pointer()
-                                .hover(move |s| s.bg(hover))
+                                .when(view.cursor == i, |r| r.bg(selected))
+                                .when(view.cursor != i, |r| r.hover(move |s| s.bg(hover)))
                                 .child(icon(if node.folder { "folder-open" } else { "file" }, &a))
                                 .child(div().flex_1().min_w_0().truncate().child(node.name.clone()))
                                 .when(node.folder, |row| row.child(icon("chevron-right", &a)))
                                 .on_click(cx.listener(move |view, _, _, cx| {
-                                    if view.task.is_some() {
-                                        return;
-                                    }
-                                    if node.folder {
-                                        view.path = node.path.clone();
-                                    }
-                                    view.load((!node.folder).then(|| node.clone()), cx);
-                                    cx.notify();
+                                    view.open(i, cx);
                                 })),
                         )
                     })
@@ -177,6 +217,7 @@ impl Render for Browser {
             }),
         )
         .w_full()
+        .track_scroll(&self.scroll)
         .h(px(32. * len.min(7) as f32))
         .into_any_element()
     }
