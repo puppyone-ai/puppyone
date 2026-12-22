@@ -1019,7 +1019,11 @@ impl Shell {
                 crate::features::cloud::account::install_offline(cx);
                 if state == "gate" || state == "account" {
                     self.agent.sidebar.update(cx, |_, cx| cx.notify());
-                } else if state == "sign-in" || state == "add" || state == "sign-wait" {
+                } else if state == "sign-in"
+                    || state.starts_with("sign-in-")
+                    || state == "add"
+                    || state == "sign-wait"
+                {
                     self.cloud
                         .update(cx, |c, cx| c.ade_login_lab(state, window, cx));
                 } else {
