@@ -25,6 +25,7 @@ mod local_catalog;
 mod location;
 mod machine_pool;
 mod new_machine;
+mod onboarding;
 mod panels;
 mod pending;
 mod place;

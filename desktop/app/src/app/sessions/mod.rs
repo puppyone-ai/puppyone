@@ -949,6 +949,19 @@ impl Sessions {
             .is_some_and(|c| self.started(c))
     }
 
+    /// A pending library restore is not a new installation. A live turn
+    /// counts as history even before its thread id has been persisted.
+    pub(in crate::app) fn first_local_chat(&self) -> bool {
+        self.loaded
+            && self.active_machine().is_local()
+            && !self
+                .library
+                .cards
+                .iter()
+                .flat_map(|card| &card.sessions)
+                .any(|session| self.started(session))
+    }
+
     /// Whether card `card` is listed: one of its sessions has started.
     pub fn listed(&self, card: &Card) -> bool {
         self.machine_visible(&card.machine)

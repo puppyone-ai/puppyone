@@ -930,6 +930,30 @@ impl AgentBenchLauncher {
                     _ => None,
                 }
             }));
+        let local_launcher = context.ade_view
+            && !cloud
+            && !remote
+            && skin.regions.launcher.is_none()
+            && !skin.has_background(Region::Workbench)
+            && portrait.is_none();
+        let preview = (cfg!(debug_assertions) && local_launcher).then(|| {
+            window.use_keyed_state(("ade-intro-preview", key_id), cx, |_, _| {
+                None::<Entity<onboarding::Board>>
+            })
+        });
+        let board = preview.as_ref().and_then(|state| state.read(cx).clone()).or_else(|| {
+            let sessions = self.sessions.as_ref()?.upgrade()?;
+            if !local_launcher || !sessions.read(cx).first_local_chat() {
+                return None;
+            }
+            // Keep the board alive across resizes, without observing its
+            // frame notifications from the surrounding chat workbench.
+            let state = window.use_keyed_state(("ade-onboarding", key_id), cx, |_, cx| {
+                cx.new(|_| onboarding::Board::new())
+            });
+            Some(state.read(cx).clone())
+        });
+        let onboarding = board.is_some();
         let (stage, recent_section) = if let Some(render) = skin.regions.launcher {
             let mut ui = po_ui_templates::native::LauncherUi {
                 inks: crate::features::ui_templates::inks(&t),
@@ -975,6 +999,12 @@ impl AgentBenchLauncher {
                 div()
                     .id(("launcher", key_id))
                     .debug_selector(|| "launcher-page".into())
+                    .when_some(preview, |d, replay| {
+                        let previewing = replay.read(cx).is_some();
+                        let dismiss = replay.clone();
+                        d.capture_key_down(move |e, _, cx| onboarding::replay(&replay, e, cx))
+                            .when(previewing, |d| onboarding::capture_escape(d, dismiss))
+                    })
                     .size_full()
                     .overflow_y_scroll()
                     .track_scroll(&scroll)
@@ -995,10 +1025,16 @@ impl AgentBenchLauncher {
                                     d.pb(px(visuals::spacing().footer))
                                 })
                                 .items_center()
-                                // The prompt sits at the page's optical centre:
-                                // two balanced halves around it. Notices and setup
-                                // hang in the lower half, so they never move it.
-                                .child(div().flex_1().min_h(px(context.skin.gutter())))
+                                // The intro uses the free space above the prompt.
+                                // Regular launchers balance both halves, keeping
+                                // the prompt centred as notices and setup change.
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_h(px(context.skin.gutter()))
+                                        .w_full()
+                                        .children(board),
+                                )
                                 .child(
                                     stage
                                         .debug_selector(|| "launcher-stage".into())
@@ -1007,7 +1043,7 @@ impl AgentBenchLauncher {
                                 )
                                 .child(
                                     v_flex()
-                                        .flex_1()
+                                        .when(!onboarding, |d| d.flex_1())
                                         .min_h(px(context.skin.gutter()))
                                         .w_full()
                                         .min_w_0()

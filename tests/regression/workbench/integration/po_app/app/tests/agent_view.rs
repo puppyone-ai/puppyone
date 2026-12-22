@@ -1437,6 +1437,42 @@ fn chats_file_into_spaces_come_out_and_archive_by_choice(cx: &mut TestAppContext
     assert!(cx.debug_bounds("agent-sidebar-archived").is_none());
 }
 
+#[gpui::test]
+fn ade_wired_board_belongs_to_the_first_local_launcher(cx: &mut TestAppContext) {
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    for (w, h) in [(1440., 900.), (1080., 700.), (1280., 800.)] {
+        cx.simulate_resize(size(px(w), px(h)));
+        draw(cx);
+        let board = cx.debug_bounds("ade-onboarding-board").expect("first local launcher");
+        let stage = cx.debug_bounds("launcher-stage").unwrap();
+        let input = cx.debug_bounds("launcher-composer-input").unwrap();
+        assert!(board.size.height > px(180.), "art bounds {board:?}");
+        assert!(board.bottom() <= stage.top() && stage.top() < input.top());
+        assert!(input.bottom() <= px(h));
+        assert!((board.center().x - stage.center().x).abs() < px(1.));
+    }
+    view.update(cx, |s, cx| {
+        s.agent.sessions.update(cx, |sessions, cx| {
+            sessions.add_saved_session_for_test("Existing chat", None);
+            cx.notify();
+        });
+        s.agent.launcher.update(cx, |_, cx| cx.notify());
+    });
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("ade-onboarding-board").is_none());
+    let input = cx.debug_bounds("launcher-composer-input").unwrap();
+    cx.simulate_click(input.center(), Modifiers::none());
+    cx.simulate_keystrokes("alt-shift-l");
+    draw(cx);
+    assert!(cx.debug_bounds("ade-onboarding-board").is_some(), "developer replay");
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(cx.debug_bounds("ade-onboarding-board").is_none());
+    assert!(cx.debug_bounds("launcher-composer-input").is_some());
+}
+
 /// Resizing the Shell window must update the main-canvas launcher composer
 /// width and centering on the exact same draw frame (zero lag / zero drift).
 #[gpui::test]
