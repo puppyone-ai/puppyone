@@ -1,8 +1,12 @@
 //! One transfer entity per window. A dialog captures the admitted
 //! workspace and resource at click time, never the current selection at reply.
 use super::{
-    agent_sidebar::AgentSidebar, cloud_authority, explorer::ExplorerSession,
-    session::DocumentSession, sessions::Machine,
+    agent_sidebar::AgentSidebar,
+    cloud_authority,
+    explorer::ExplorerSession,
+    right_sidebar::{FilesBrowser, RightSidebar},
+    session::DocumentSession,
+    sessions::Machine,
 };
 use crate::{
     cloud::auth::Cancellation,
@@ -19,6 +23,7 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 use std::{path::PathBuf, sync::Arc, time::Duration};
+mod destinations;
 mod picker;
 mod view;
 use picker::Picker;
@@ -60,6 +65,7 @@ pub(super) struct Transfers {
     session: Entity<ExplorerSession>,
     docs: Entity<DocumentSession>,
     sidebar: Entity<AgentSidebar>,
+    browser: Entity<FilesBrowser>,
     transfer: Option<Panel>,
 }
 
@@ -107,12 +113,14 @@ impl Transfers {
         session: &Entity<ExplorerSession>,
         docs: &Entity<DocumentSession>,
         sidebar: &Entity<AgentSidebar>,
+        drawer: &Entity<RightSidebar>,
         cx: &mut App,
     ) -> Entity<Self> {
-        cx.new(|_| Self {
+        cx.new(|cx| Self {
             session: session.clone(),
             docs: docs.clone(),
             sidebar: sidebar.clone(),
+            browser: drawer.read(cx).files_presentation(cx),
             transfer: None,
         })
     }
@@ -181,6 +189,7 @@ impl Transfers {
             Action::Download | Action::Upload | Action::UploadFolder => Stage::Native,
             Action::Copy | Action::Move => Stage::Choose(Picker::new(
                 self.sidebar.read(cx).transfer_machines(cx),
+                self.browser.read(cx).view_mode(cx),
                 &ws,
                 action,
                 too_large,

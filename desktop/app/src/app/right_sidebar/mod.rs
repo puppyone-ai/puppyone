@@ -17,6 +17,7 @@ mod context_drawer;
 mod files_browser;
 mod files_shell;
 
+pub(in crate::app) use files_browser::{FilesBrowser, file_control, grid_row};
 pub(in crate::app) use context_drawer::{ActiveComputerBadge, inspector_header_height};
 
 use super::{context::ContextHandles, panes::PaneLayout};
@@ -158,6 +159,10 @@ pub(super) struct RightSidebar {
 impl EventEmitter<SidebarEvent> for RightSidebar {}
 
 impl RightSidebar {
+    pub(in crate::app) fn files_presentation(&self, cx: &App) -> Entity<FilesBrowser> {
+        self.context_drawer.read(cx).files_browser().clone()
+    }
+
     pub fn new(
         surface: Surface,
         preferences: Entity<PreferencesStore>,

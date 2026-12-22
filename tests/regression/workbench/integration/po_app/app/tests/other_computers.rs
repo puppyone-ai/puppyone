@@ -1262,6 +1262,12 @@ fn transfer_move_from_local_to_another_computers_subfolder(cx: &mut TestAppConte
     use crate::app::transfer::Action;
     let (remote, view, cx, folder) = open_remote_fixture(cx);
     std::fs::create_dir(remote.path().join("Inbox")).unwrap();
+    // Multiple virtualised rows make a stale scroll offset or a row/column
+    // mapping mistake visible when switching layouts.
+    for i in 0..40 {
+        std::fs::create_dir(remote.path().join(format!("Z-{i:02}"))).unwrap();
+    }
+    let drawer_mode = view.read_with(cx, |s, cx| s.prefs.store.read(cx).state.ade_files_view);
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     std::fs::write(root.join("one.txt"), "hello").unwrap();
@@ -1319,9 +1325,52 @@ fn transfer_move_from_local_to_another_computers_subfolder(cx: &mut TestAppConte
         settle_cloud(&view, cx, "remote destination opened", &|s, cx| {
             s.transfers.read(cx).test_destination("").is_some()
         });
+        draw(cx);
+        assert_eq!(
+            cx.debug_bounds("transfer-grid").is_some(),
+            drawer_mode == crate::features::settings::AdeFilesView::Grid
+        );
+        click(cx, "transfer-view-grid");
+        draw(cx);
+        let tile = cx.debug_bounds("transfer-location-0").unwrap();
+        let next = cx.debug_bounds("transfer-location-1").unwrap();
+        assert_eq!(tile.top(), next.top());
+        assert!(tile.right() <= next.left());
+        let body = cx.debug_bounds("transfer-grid").unwrap();
+        assert!(body.contains(&tile.center()));
+        cx.simulate_event(ScrollWheelEvent {
+            position: body.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), -body.size.height * 2.)),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        draw(cx);
+        assert!(cx.debug_bounds("transfer-location-0").is_none());
+        click(cx, "transfer-view-list");
+        draw(cx);
+        let first = cx.debug_bounds("transfer-location-0").unwrap();
+        let second = cx.debug_bounds("transfer-location-1").unwrap();
+        assert_eq!(first.left(), second.left());
+        assert!(first.bottom() <= second.top());
+        assert!(first.size.width > tile.size.width);
+        if path == "tree" {
+            click(cx, "transfer-view-grid");
+        }
         click(cx, "transfer-location-0");
         settle_cloud(&view, cx, "remote subfolder opened", &|s, cx| {
             s.transfers.read(cx).test_destination("Inbox").is_some()
+        });
+        click(cx, "transfer-back");
+        settle_cloud(&view, cx, "back to the destination root", &|s, cx| {
+            s.transfers.read(cx).test_destination("").is_some()
+        });
+        click(cx, "transfer-forward");
+        settle_cloud(&view, cx, "forward to Inbox", &|s, cx| {
+            s.transfers.read(cx).test_destination("Inbox").is_some()
+        });
+        view.read_with(cx, |s, cx| {
+            assert_eq!(s.prefs.store.read(cx).state.ade_files_view, drawer_mode);
+            assert_eq!(s.workspace_root(cx).as_deref(), Some(root.as_path()));
         });
         click(cx, "transfer-confirm");
         settle_cloud(&view, cx, "local original removed", &|s, cx| {
