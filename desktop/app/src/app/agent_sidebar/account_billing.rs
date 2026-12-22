@@ -158,10 +158,22 @@ impl AgentSidebar {
             let authority = cloud::current_memberships(cx)
                 .and_then(|m| m.authority())
                 .map(str::to_owned);
+            // Reserve space for the icon and label before distributing the spare width.
+            // Long translations wrap the action row instead of shrinking the type.
+            let label_width = tr(key)
+                .chars()
+                .map(|c| if c.is_ascii() { 0.54 } else { 1. })
+                .sum::<f32>()
+                * ty.left.content;
             secondary(id, key)
+                .flex_basis(px(theme::control() + label_width))
+                .min_w_0()
                 .leading(Icon::new(icon).small().color(t.sidebar_text))
                 .flex_grow(1.)
-                .px(px(sp.inline))
+                .max_w_full()
+                .text_size(px(ty.left.content))
+                .font_weight(FontWeight::NORMAL)
+                .px(px(sp.compact))
                 .on_click(cx.listener(move |s, _, _, cx| {
                     if authority.is_none()
                         || cloud::current_memberships(cx).and_then(|m| m.authority())
@@ -275,7 +287,7 @@ impl AgentSidebar {
                 cx.notify();
             });
         });
-        let width = theme::control() * 10.;
+        let width = theme::control() * 11.;
         move |menu, window, _| {
             let menu = menu
                 .variant(MenuVariant::Project)

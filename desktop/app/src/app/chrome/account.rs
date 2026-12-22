@@ -64,7 +64,7 @@ impl WindowChrome {
             user_account::organization_items(cx, true, go(navigation::Navigate::CreateSpace));
         move |menu| {
             user_account::fill_account_menu(
-                menu,
+                menu.min_w(px(220.)).max_w(px(320.)),
                 email,
                 muted,
                 None,

@@ -13,8 +13,6 @@ use crate::{
 };
 use gpui::*;
 
-const MENU_WIDTH: f32 = 220.;
-
 /// Public window-level projection of the process-wide user account kernel.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::app) enum UserAccountState {
@@ -78,8 +76,6 @@ pub(in crate::app) fn fill_account_menu(
 ) -> Menu {
     let menu = menu
         .variant(MenuVariant::Project)
-        .min_w(px(MENU_WIDTH))
-        .max_w(px(320.))
         .item(MenuItem::new(email).fact(true).color(muted))
         .separator();
     let menu = if let Some(billing) = billing {
