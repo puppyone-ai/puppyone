@@ -736,30 +736,30 @@
       "method": "GET",
       "path": "/api/v1/projects/{param}/workbench/file",
       "sources": [
-        "core/workspace/src/workspace/cloud/client.rs:246"
+        "core/workspace/src/workspace/cloud/client.rs:266"
       ]
     },
     {
       "method": "PUT",
       "path": "/api/v1/projects/{param}/workbench/file",
       "sources": [
-        "core/workspace/src/workspace/cloud/client.rs:265",
-        "core/workspace/src/workspace/cloud/client.rs:291"
+        "core/workspace/src/workspace/cloud/client.rs:285",
+        "core/workspace/src/workspace/cloud/client.rs:311"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/projects/{param}/workbench/files",
       "sources": [
-        "core/workspace/src/workspace/cloud/client.rs:201",
-        "core/workspace/src/workspace/cloud/client.rs:235"
+        "core/workspace/src/workspace/cloud/client.rs:203",
+        "core/workspace/src/workspace/cloud/client.rs:240"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/projects/{param}/workbench/files",
       "sources": [
-        "core/workspace/src/workspace/cloud/client.rs:327"
+        "core/workspace/src/workspace/cloud/client.rs:379"
       ]
     },
     {
