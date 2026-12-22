@@ -453,7 +453,7 @@ impl AgentBenchLauncher {
         } else if opened {
             tr("puppytwo.picker.signInFinish").into()
         } else if runnable {
-            tr("puppytwo.picker.signInBody").into()
+            tf("puppytwo.picker.signInBody", &args()).into()
         } else {
             tf("puppytwo.picker.signInElsewhere", &args()).into()
         };
