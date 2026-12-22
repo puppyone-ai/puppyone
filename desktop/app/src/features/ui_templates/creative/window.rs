@@ -56,6 +56,7 @@ pub(crate) fn open(
     cx: &mut App,
 ) {
     if templates::developer_mode() {
+        super::handoff::request(if fresh { ":new" } else { ":edit" });
         return;
     }
     if let Some(h) = creative_window(cx)
@@ -64,6 +65,10 @@ pub(crate) fn open(
     {
         return;
     }
+    let origin = cx.active_window();
+    templates::global(cx).update(cx, |s, _| {
+        s.creative.runtime.editing(origin);
+    });
     let result = cx.open_window(options, move |window, cx| {
         let view = cx.new(|cx| {
             let mut s = Creative::new(prefs, window, cx);
@@ -368,26 +373,47 @@ impl Creative {
         let value = self.input.read(cx).current_text(cx);
         match self.panel {
             Panel::Save => {
+                self.pull_sample(cx);
                 let Some(d) = &mut self.draft else { return };
-                match d.save(&value) {
+                let verified = d.verified;
+                let owns = self.owns_preview;
+                let templates = self.templates.clone();
+                let result = d.publish(&value, |item, signature| {
+                    let t = templates.read(cx);
+                    let error = || tr("creative.waitPreview").to_string();
+                    if !owns
+                        || verified != Some(signature)
+                        || t.author.as_ref() != Some(&item.id)
+                        || t.author_status().0 != AuthorStatus::Live
+                        || t.studio.sample.as_ref().map(|(sig, _)| *sig) != Some(signature)
+                    {
+                        return Err(error());
+                    }
+                    let live = t.studio.window.as_ref().ok_or_else(error)?;
+                    templates::studio::Release::new(&item.id, &item.generation)?
+                        .approve(live, signature)
+                });
+                match result {
                     Ok(item) => {
-                        let id = item.id.clone();
-                        if self.owns_preview && item.native && d.verified.is_some() {
-                            let t = self.templates.read(cx);
-                            if t.author.as_ref() == Some(&id)
-                                && t.author_status().0 == AuthorStatus::Live
-                                && t.studio.sample.as_ref().map(|(sig, _)| *sig) == d.verified
-                            {
-                                t.finish_creative();
-                                self.owns_preview = false;
-                            }
-                        }
                         let owner = cx.entity_id();
-                        self.templates.update(cx, |s, cx| {
-                            s.keep_creative(item);
+                        let active = self.templates.update(cx, |s, cx| {
+                            let active = if item.native {
+                                s.studio.window.take()
+                            } else {
+                                None
+                            };
+                            s.keep_creative(item.clone());
                             s.clear_preview(owner, cx);
+                            s.register_themes();
+                            cx.notify();
+                            active
                         });
-                        wear(&id, &self.prefs, cx);
+                        self.owns_preview = false;
+                        if let Some(active) = active {
+                            super::activation::activate(item, active, &self.prefs, cx);
+                        } else {
+                            wear(&item.id, &self.prefs, cx);
+                        }
                         window.remove_window();
                     }
                     Err(err) => {

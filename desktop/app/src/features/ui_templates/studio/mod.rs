@@ -1,7 +1,10 @@
 //! Local authoring is started explicitly, never by the package watcher.
 //! Every session launches independent GPUI windows. The official catalog stays intact.
 mod developer;
+mod published;
+pub(super) use developer::Window;
 pub(crate) use developer::inspect_native;
+pub(super) use published::{Launch, Release};
 #[cfg(all(test, feature = "native-probes"))]
 #[path = "../../../../../../tests/regression/ui/native/po_app/ui_templates/studio/e2e_native_tests.rs"]
 mod e2e_native_tests;
@@ -40,6 +43,7 @@ pub(crate) enum Status {
 pub(super) struct Studio {
     status: Status,
     preview: bool,
+    pub(super) window: Option<Window>,
     base: Option<Catalog>,
     #[cfg(test)]
     trial: Option<workspace::Trial>,
@@ -54,7 +58,6 @@ impl Studio {
 }
 struct Session {
     cancel: Arc<AtomicBool>,
-    frozen: Arc<AtomicBool>,
     _job: Task<()>,
 }
 impl Drop for Session {
@@ -200,13 +203,6 @@ impl TemplateStore {
         .detach();
     }
 
-    /// Saving keeps an approved, visible instance open. The session ends its
-    /// file watch immediately. Future edits require a new grant.
-    pub(super) fn finish_creative(&self) {
-        if let Some(session) = &self.studio.session {
-            session.frozen.store(true, Ordering::Release);
-        }
-    }
     pub(crate) fn stop_preview(&mut self, cx: &mut Context<Self>) {
         if let Some(base) = self.studio.base.take() {
             self.catalog = base;
@@ -221,7 +217,6 @@ impl TemplateStore {
             return;
         }
         let cancel = Arc::new(AtomicBool::new(false));
-        let frozen = Arc::new(AtomicBool::new(false));
         let flag = cancel.clone();
         let job = cx.spawn(async move |this, cx| {
             let result = cx
@@ -246,11 +241,7 @@ impl TemplateStore {
         });
         self.studio = Studio {
             status: Status::Installing,
-            session: Some(Session {
-                cancel,
-                frozen,
-                _job: job,
-            }),
+            session: Some(Session { cancel, _job: job }),
             ..Default::default()
         };
         cx.notify();
@@ -267,8 +258,6 @@ impl TemplateStore {
             return;
         }
         let cancel = Arc::new(AtomicBool::new(false));
-        let frozen = Arc::new(AtomicBool::new(false));
-        let keep_window = frozen.clone();
         let flag = cancel.clone();
         let job = cx.spawn(async move |this, cx| {
             let init = folder.clone();
@@ -298,9 +287,10 @@ impl TemplateStore {
             }
             let mut previous = None;
             let mut pending = None;
-            let mut window: Option<developer::Window> = None;
             while !flag.load(Ordering::Acquire) {
-                if let Some(result) = window.as_mut().and_then(|w| w.exited()) {
+                if let Ok(Some(result)) =
+                    this.update(cx, |s, _| s.studio.window.as_mut().and_then(Window::exited))
+                {
                     let _ = this.update(cx, |s, cx| {
                         s.studio = Studio::default();
                         if let Err(e) = result {
@@ -310,12 +300,6 @@ impl TemplateStore {
                         cx.notify();
                     });
                     return;
-                }
-                if keep_window.load(Ordering::Acquire) {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(550))
-                        .await;
-                    continue;
                 }
                 let src = folder.clone();
                 let result = cx.background_spawn(async move { src.signature() }).await;
@@ -357,7 +341,7 @@ impl TemplateStore {
                             match outcome {
                                 Ok(Some(next)) => {
                                     store.studio.sample = signature.zip(next.sample.clone());
-                                    window = Some(next);
+                                    store.studio.window = Some(next);
                                     store.studio.status = Status::Live;
                                     store.studio.error = None;
                                 }
@@ -381,11 +365,7 @@ impl TemplateStore {
         });
         self.studio = Studio {
             status: Status::Preparing,
-            session: Some(Session {
-                cancel,
-                frozen,
-                _job: job,
-            }),
+            session: Some(Session { cancel, _job: job }),
             ..Default::default()
         };
         cx.notify();

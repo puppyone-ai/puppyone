@@ -855,7 +855,10 @@ impl Shell {
             }
             Step::SidebarFixture => self.agent.sessions.update(cx, |s, cx| s.lab_fixture(cx)),
             Step::PresetFixture => self.agent.sessions.update(cx, |s, cx| s.lab_preset(cx)),
-            Step::OverviewFixture => self.show_overview(window, cx),
+            Step::OverviewFixture => {
+                crate::features::flags::enable_overview_fixture(cx);
+                self.show_overview(window, cx);
+            }
             Step::ShowContextDrawer => self.panes.update(cx, |p, cx| {
                 p.set_right_open(true, cx);
             }),

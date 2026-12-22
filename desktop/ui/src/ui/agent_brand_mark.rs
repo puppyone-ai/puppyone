@@ -79,6 +79,16 @@ pub fn svg_path(runtime: AgentMark, dark: bool) -> Option<String> {
 /// Sidebar and pane marks use one theme ink, even when the catalogue only
 /// supplies colour artwork. Keep the original assets for launchers and menus.
 pub fn navigation_mark(runtime: AgentMark, size: f32, theme: &crate::theme::Theme) -> Div {
+    navigation_mark_with_ink(runtime, size, theme, theme.ink_tertiary())
+}
+
+/// The same mask and metrics as the sidebar, with an explicit SDK tint.
+pub fn navigation_mark_with_ink(
+    runtime: AgentMark,
+    size: f32,
+    theme: &crate::theme::Theme,
+    ink: Rgba,
+) -> Div {
     let slot = div()
         .size(px(size))
         .flex_none()
@@ -88,7 +98,6 @@ pub fn navigation_mark(runtime: AgentMark, size: f32, theme: &crate::theme::Them
     let Some(spec) = runtime.spec() else {
         return slot;
     };
-    let ink = theme.ink_tertiary();
     let brand = &spec.brand;
     let asset = asset_file(&spec, theme.dark);
     let path = brand

@@ -88,23 +88,6 @@ fn current(prefs: &Preferences, styles: &[Style]) -> (Option<String>, Option<Str
     }
 }
 
-/// Wear `style`: its whole look if it has one, its sidebar if it has any
-/// (keeping the one already chosen from it), Official for the rest.
-fn wear(prefs: &mut Preferences, style: &Style) {
-    let exp = &mut prefs.experimental;
-    exp.workbench_template = style.themed.then(|| style.id.clone());
-    let kept = exp
-        .left_sidebar_template
-        .as_ref()
-        .is_some_and(|(package, view)| *package == style.id && style.views.contains(view));
-    if !kept {
-        exp.left_sidebar_template = style
-            .views
-            .first()
-            .map(|view| (style.id.clone(), view.clone()));
-    }
-}
-
 /// An official sidebar drawn small in the colours: computer tiles over
 /// rows, an indented tree, a rail beside rows, section heads, or rows of
 /// two lines.
@@ -512,7 +495,6 @@ impl SettingsWorkspaceSurface {
         let total_styles = styles.len() + 1;
 
         let prefs = self.preferences.clone();
-        let reset = templates.clone();
         let official_picture = match default
             .and_then(|s| s.preview)
             .or_else(|| ui_templates::official_preview(dark))
@@ -528,18 +510,7 @@ impl SettingsWorkspaceSurface {
             official_picture,
             t,
         )
-        .on_click(move |_, _, cx| {
-            reset.update(cx, |s, cx| s.select_author(None, cx));
-            prefs.update(cx, |p, cx| {
-                p.change(
-                    |p| {
-                        p.experimental.workbench_template = None;
-                        p.experimental.left_sidebar_template = None;
-                    },
-                    cx,
-                )
-            })
-        });
+        .on_click(move |_, _, cx| ui_templates::wear_style("default", &prefs, cx));
         let shown = visible_styles(&styles, selected.as_deref(), self.styles_expanded);
         let packages = shown.into_iter().map(|style| {
             let prefs = self.preferences.clone();
@@ -555,10 +526,15 @@ impl SettingsWorkspaceSurface {
                     view_picture(WorkspaceView::Agent, &pack, dark, PICTURE, t)
                 }
             };
-            let tag = (!style.themed && !style.colors)
-                .then(|| tr("settings.appearance.style.sidebarOnly").into());
+            let tag = if templates.read(cx).switching_style() == Some(&style.id) {
+                Some(tr("creative.opening").into())
+            } else if templates.read(cx).creative_native(&style.id) {
+                Some("GPUI".into())
+            } else {
+                (!style.themed && !style.colors)
+                    .then(|| tr("settings.appearance.style.sidebarOnly").into())
+            };
             let chosen = style.clone();
-            let reset = templates.clone();
             choice_card(
                 format!("style-{}", style.id),
                 Caption::new(
@@ -574,10 +550,7 @@ impl SettingsWorkspaceSurface {
                 picture,
                 t,
             )
-            .on_click(move |_, _, cx| {
-                reset.update(cx, |s, cx| s.select_author(None, cx));
-                prefs.update(cx, |p, cx| p.change(|p| wear(p, &chosen), cx))
-            })
+            .on_click(move |_, _, cx| ui_templates::wear_style(&chosen.id, &prefs, cx))
         });
 
         let toggle_all = can_expand.then(|| {
