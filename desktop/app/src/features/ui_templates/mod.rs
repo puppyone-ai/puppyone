@@ -16,8 +16,9 @@ mod integration_tests;
 pub(crate) use integration_tests::{afterglow_skin, install_afterglow, soda_skin, studio_skin};
 mod creative;
 pub(crate) use creative::{
-    creative_window, first_frame as creative_frame, menu as style_menu, open as open_creative,
-    split_bounds as creative_bounds, wear as wear_style,
+    can_select as can_select_style, creative_window, first_frame as creative_frame,
+    menu as style_menu, open as open_creative, promote as promote_appearance,
+    restore as restore_appearance, split_bounds as creative_bounds, wear as wear_style,
 };
 mod distribution;
 #[cfg(test)]
@@ -60,10 +61,16 @@ pub(crate) fn inks(t: &crate::theme::Theme) -> po_ui_templates::native::Inks {
     }
 }
 pub(crate) use native::{DEVELOPER, RegionViews, reject as reject_developer_style};
+pub(crate) fn developer_style_id() -> Option<&'static str> {
+    Some(DEVELOPER.get()?.id)
+}
 pub(crate) fn developer_mode() -> bool {
     DEVELOPER.get().is_some()
 }
 pub(crate) fn creative_preview_bounds(cx: &App) -> Option<gpui::Bounds<gpui::Pixels>> {
+    if std::env::var_os("PUPPYONE_SAVED_APPEARANCE").is_some() {
+        return None;
+    }
     DEVELOPER.get()?.id.strip_prefix("creative-")?;
     creative_bounds(cx).map(|(preview, _)| preview)
 }
@@ -448,6 +455,7 @@ impl TemplateStore {
                     }
                     Err(e) => store.error = Some(e.to_string()),
                 }
+                store.sources_loaded(cx);
                 cx.notify();
             });
         }));

@@ -149,19 +149,7 @@ impl Workspace {
     }
 
     pub fn signature(&self) -> Result<blake3::Hash, String> {
-        let source = self.source();
-        if !source.symlink_metadata().is_ok_and(|s| s.is_dir()) {
-            return Err("Missing local template directory".into());
-        }
-        let files = inputs(&source)?;
-        let mut hash = blake3::Hasher::new();
-        for path in files {
-            let data = bounded_read(&path, MAX_SOURCE)?;
-            hash.update(path.as_os_str().as_encoded_bytes())
-                .update(&[0])
-                .update(blake3::hash(&data).as_bytes());
-        }
-        Ok(hash.finalize())
+        fingerprint(&self.source(), None)
     }
 
     #[cfg(test)]
@@ -320,6 +308,38 @@ impl Workspace {
         Ok(blake3::hash(&bytes))
     }
 }
+/// A generation and its draft have different roots. Hash the exact same
+/// relative inputs whether checking the editor, staging or reopening a look.
+pub(super) fn fingerprint(root: &Path, copy_to: Option<&Path>) -> Result<blake3::Hash, String> {
+    if !root.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return Err("Missing local template directory".into());
+    }
+    let mut hash = blake3::Hasher::new();
+    if let Some(dest) = copy_to {
+        fs::create_dir(dest).map_err(err)?;
+    }
+    for path in inputs(root)? {
+        let relative = path.strip_prefix(root).map_err(|e| e.to_string())?;
+        let bytes = bounded_read(&path, MAX_SOURCE)?;
+        hash_input(&mut hash, relative, &bytes);
+        if let Some(dest) = copy_to {
+            let file = dest.join(relative);
+            fs::create_dir_all(file.parent().unwrap()).map_err(err)?;
+            fs::write(file, bytes).map_err(err)?;
+        }
+    }
+    Ok(hash.finalize())
+}
+pub(in crate::features::ui_templates) fn hash_input(
+    h: &mut blake3::Hasher,
+    path: &Path,
+    bytes: &[u8],
+) {
+    h.update(path.as_os_str().as_encoded_bytes())
+        .update(&[0])
+        .update(blake3::hash(bytes).as_bytes());
+}
+
 pub(in crate::features::ui_templates) fn bounded_read(
     path: &Path,
     max: u64,
@@ -341,7 +361,7 @@ pub(in crate::features::ui_templates) fn bounded_read(
 fn err(e: std::io::Error) -> String {
     e.to_string()
 }
-fn regular_dir(path: &Path) -> Result<(), String> {
+pub(super) fn regular_dir(path: &Path) -> Result<(), String> {
     fs::create_dir_all(path).map_err(err)?;
     if path.symlink_metadata().map_err(err)?.is_dir() {
         Ok(())

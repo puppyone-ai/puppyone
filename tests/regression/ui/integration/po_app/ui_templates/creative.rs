@@ -413,6 +413,7 @@ fn saving_only_an_accent_preserves_the_entire_base_layout(cx: &mut gpui::TestApp
                     name: "Green".into(),
                     colors,
                     native: false,
+                    generation: "save-test".into(),
                 });
             }
         });

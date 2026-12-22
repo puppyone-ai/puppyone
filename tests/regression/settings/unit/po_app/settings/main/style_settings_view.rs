@@ -62,7 +62,7 @@ fn a_style_sets_its_look_and_sidebar_together() {
     let mut prefs = Preferences::default();
     assert_eq!(current(&prefs, &styles), (None, None));
 
-    wear(&mut prefs, &afterglow);
+    afterglow.apply(&mut prefs);
     assert_eq!(
         prefs.experimental.workbench_template.as_deref(),
         Some("afterglow")
@@ -74,7 +74,7 @@ fn a_style_sets_its_look_and_sidebar_together() {
     assert_eq!(current(&prefs, &styles), (Some("afterglow".into()), None));
 
     // A sidebar-only package wears Official for the rest.
-    wear(&mut prefs, &midnight);
+    midnight.apply(&mut prefs);
     assert_eq!(prefs.experimental.workbench_template, None);
     assert_eq!(
         prefs.experimental.left_sidebar_template,
@@ -82,7 +82,7 @@ fn a_style_sets_its_look_and_sidebar_together() {
     );
     // Choosing it again keeps the sidebar already chosen from it.
     prefs.experimental.left_sidebar_template = Some(("midnight".into(), "sunset".into()));
-    wear(&mut prefs, &midnight);
+    midnight.apply(&mut prefs);
     assert_eq!(
         prefs.experimental.left_sidebar_template,
         Some(("midnight".into(), "sunset".into()))

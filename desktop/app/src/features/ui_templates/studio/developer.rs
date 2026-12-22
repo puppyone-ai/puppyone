@@ -1,8 +1,9 @@
 //! A generation owns its executable and window. Only switch after a first
 //! frame. The signed app never dlopens this code, even on a second launch.
-use super::workspace::{MAX_SOURCE, Workspace, bounded_read, inputs};
+use super::workspace::{self, Workspace, bounded_read};
 use crate::platform::template_tools;
 use sha2::{Digest, Sha256};
+use std::io::Write;
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -51,7 +52,8 @@ pub(super) fn unpack(resources: &Path, cache: &Path) -> Result<PathBuf, String> 
     Ok(dir)
 }
 
-pub(super) struct Window {
+pub(in crate::features::ui_templates) struct Window {
+    pub(super) program: super::published::Program,
     process: Option<(Child, tempfile::TempDir)>,
     ready: bool,
     pub sample: Option<super::super::creative::Sample>,
@@ -77,6 +79,27 @@ impl Drop for Window {
 }
 
 impl Window {
+    pub fn promote(&mut self) -> Result<(), String> {
+        self.process
+            .as_mut()
+            .and_then(|(child, _)| child.stdin.as_mut())
+            .ok_or("The appearance window closed")?
+            .write_all(b"+")
+            .map_err(err)
+    }
+    pub fn request(&self) -> Option<String> {
+        let (_, stage) = self.process.as_ref()?;
+        let file = stage.path().join("select");
+        if !file.exists() {
+            return None;
+        }
+        let received = stage.path().join("reading");
+        fs::rename(&file, &received).ok()?;
+        let data = bounded_read(&received, 128);
+        let _ = fs::remove_file(received);
+        String::from_utf8(data.ok()?).ok()
+    }
+
     pub fn exited(&mut self) -> Option<Result<(), String>> {
         let (child, stage) = self.process.as_mut()?;
         match child.try_wait() {
@@ -99,28 +122,12 @@ pub(crate) fn inspect_native(id: &str) -> Result<String, String> {
     style_source::generate(Path::new("style"), id)
 }
 
-fn snapshot(
+pub(super) fn compile(
     folder: &Workspace,
+    kit: &Path,
     stage: &Path,
-    before: blake3::Hash,
     cancel: &AtomicBool,
-) -> Result<bool, String> {
-    let source = folder.source();
-    let destination = stage.join("style");
-    fs::create_dir(&destination).map_err(err)?;
-    let mut hash = blake3::Hasher::new();
-    for path in inputs(&source)? {
-        let bytes = bounded_read(&path, MAX_SOURCE)?;
-        hash.update(path.as_os_str().as_encoded_bytes())
-            .update(&[0])
-            .update(blake3::hash(&bytes).as_bytes());
-        let dest = destination.join(path.strip_prefix(&source).map_err(err)?);
-        fs::create_dir_all(dest.parent().unwrap()).map_err(err)?;
-        fs::write(dest, bytes).map_err(err)?;
-    }
-    if hash.finalize() != before {
-        return Ok(false);
-    }
+) -> Result<PathBuf, String> {
     // Parsing is fallible, including stack exhaustion in a deeply nested
     // Rust file. Let a short-lived process read just the captured inputs.
     let code = template_tools::native_registration(stage, &folder.id, cancel)?;
@@ -129,7 +136,7 @@ fn snapshot(
         format!("{code}\nfn main(){{puppyone_desktop::launch_with_regions(style(), regions)}}\n"),
     )
     .map_err(err)?;
-    Ok(true)
+    template_tools::native_window(&folder.cache, kit, stage, cancel)
 }
 
 pub(super) fn build(
@@ -149,15 +156,33 @@ pub(super) fn start(
 ) -> Result<Option<Window>, String> {
     let temp = tempfile::tempdir_in(&folder.cache).map_err(err)?;
     let stage = temp.path();
-    if !snapshot(folder, stage, before, cancel)? {
+    let source = folder.source();
+    if workspace::fingerprint(&source, Some(&stage.join("style")))? != before {
         return Ok(None);
     }
-    let exe = template_tools::native_window(&folder.cache, kit, stage, cancel)?;
-    if cancel.load(Ordering::Acquire) || folder.signature()? != before {
+    let exe = compile(folder, kit, stage, cancel)?;
+    let program = super::published::Program::read(&exe, kit, before)?;
+    run(temp, &source, program, cancel, false)
+}
+
+pub(super) fn run(
+    temp: tempfile::TempDir,
+    source: &Path,
+    program: super::published::Program,
+    cancel: &AtomicBool,
+    published: bool,
+) -> Result<Option<Window>, String> {
+    let stage = temp.path();
+    let before = program.inputs;
+    if cancel.load(Ordering::Acquire) || workspace::fingerprint(source, None)? != before {
         return Ok(None);
     }
     let ready = stage.join("ready");
-    let mut cmd = template_tools::developer_command(exe, stage, kit)?;
+    let mut cmd = template_tools::developer_command(program.exe.clone(), stage, &program.kit)?;
+    cmd.env_remove("PUPPYONE_SAVED_APPEARANCE");
+    if published {
+        cmd.env("PUPPYONE_SAVED_APPEARANCE", "1");
+    }
     let child = cmd
         .current_dir(stage)
         .env("PUPPYONE_NATIVE_READY", &ready)
@@ -166,6 +191,7 @@ pub(super) fn start(
         .map_err(err)?;
     let mut running = Window {
         process: Some((child, temp)),
+        program,
         ready: false,
         sample: None,
     };
@@ -186,12 +212,15 @@ pub(super) fn start(
         }
         std::thread::sleep(Duration::from_millis(40));
     }
-    if folder.signature()? != before {
+    if workspace::fingerprint(source, None)? != before {
         return Ok(None);
     }
     running.sample = bounded_read(&ready, 640)
         .ok()
         .and_then(|bytes| super::super::creative::Sample::decode(&bytes));
+    if published && running.sample.is_none() {
+        return Err("The saved appearance did not return a valid first frame".into());
+    }
     running.ready = true;
     Ok(Some(running))
 }

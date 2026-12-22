@@ -114,6 +114,7 @@ pub(in crate::features::ui_templates) struct Saved {
     pub base: String,
     pub colors: Swatches,
     pub native: bool,
+    pub generation: String,
 }
 
 fn read_record(root: &Path, id: &str) -> Option<Record> {
@@ -167,6 +168,7 @@ pub(super) fn saved(root: &Path) -> Vec<Saved> {
                 base: r.base,
                 colors: colors.over(cached.as_ref()),
                 native: r.native,
+                generation: r.generation?,
             })
         })
         .collect()
@@ -337,12 +339,9 @@ impl Draft {
     }
     pub fn signature(&self) -> blake3::Hash {
         let mut hash = blake3::Hasher::new();
-        let folder = self.folder();
         for (name, bytes) in &self.last {
             if authored(name) {
-                hash.update(folder.join(name).as_os_str().as_encoded_bytes())
-                    .update(&[0])
-                    .update(blake3::hash(bytes).as_bytes());
+                workspace::hash_input(&mut hash, name, bytes);
             }
         }
         hash.finalize()
@@ -494,7 +493,18 @@ impl Draft {
         self.undo.clear();
         Ok(())
     }
+    #[cfg(test)]
     pub fn save(&mut self, name: &str) -> Result<Saved> {
+        self.publish(name, |_, _| Ok(()))
+    }
+
+    /// The generation pointer is committed last. A denied, outdated or failed
+    /// native build must leave the last usable personal appearance untouched.
+    pub fn publish(
+        &mut self,
+        name: &str,
+        approve: impl FnOnce(&Saved, blake3::Hash) -> Result<()>,
+    ) -> Result<Saved> {
         self.scan()?;
         let name = name.trim();
         if name.is_empty() || name.chars().count() > 48 || name.chars().any(char::is_control) {
@@ -509,18 +519,23 @@ impl Draft {
         next.generation = Some(generation.clone());
         next.name = name.into();
         next.native = native;
+        let item = Saved {
+            id: self.id.clone(),
+            base: self.base.clone(),
+            name: name.into(),
+            colors,
+            native,
+            generation: generation.clone(),
+        };
+        if native {
+            approve(&item, self.signature())?;
+        }
         fs::rename(stage.path(), meta.join(&generation)).map_err(err)?;
         if let Some(sample) = &self.sample {
             workspace::atomic_write(&meta, &format!("{generation}.board"), &sample.encode())?;
         }
         self.commit(next)?;
         self.name = name.into();
-        Ok(Saved {
-            id: self.id.clone(),
-            base: self.base.clone(),
-            name: name.into(),
-            colors,
-            native,
-        })
+        Ok(item)
     }
 }
