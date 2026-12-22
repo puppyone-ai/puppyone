@@ -130,12 +130,12 @@ describe("Rust desktop acceptance workflow", () => {
     ]));
   });
 
-  it("rejects a path filter or a cancelled push, which would leave a release commit unverified", () => {
+  it("rejects a path filter or cancellation of a pinned candidate by ordinary pushes", () => {
     expect(inspectRustAcceptanceWorkflow(
       workflow.replace("  pull_request:\n", "  pull_request:\n    paths: ['puppy-one-rust/**']\n"),
     )).toEqual(expect.arrayContaining([expect.stringMatching(/path filter/)]));
     expect(inspectRustAcceptanceWorkflow(
-      workflow.replace("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", "cancel-in-progress: true"),
+      workflow.replace(/cancel-in-progress: .+/, "cancel-in-progress: true"),
     )).toEqual(expect.arrayContaining([expect.stringMatching(/must not cancel/)]));
   });
 });

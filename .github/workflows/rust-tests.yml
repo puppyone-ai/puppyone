@@ -18,12 +18,11 @@ on:
 permissions:
   contents: read
 
-env:
-  NSIS_PARITY: ${{ vars.DESKTOP_NSIS_PARITY }}
-
 concurrency:
-  group: rust-tests-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # Only the first attempt of a newer frozen push may supersede the old
+  # candidate. Ordinary pushes, retries, nightly audits and main stay isolated.
+  group: rust-tests-${{ (github.event_name == 'push' && github.ref == 'refs/heads/qubits' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[full-ci]') && 'candidate') || github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/qubits' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[full-ci]')) }}
 
 jobs:
   fast-gate:
@@ -162,7 +161,6 @@ jobs:
       windows: ${{ fromJSON(needs.fast-gate.outputs.plan).windows }}
       linux: ${{ fromJSON(needs.fast-gate.outputs.plan).linux }}
       packages: ${{ fromJSON(needs.fast-gate.outputs.plan).packages }}
-      installer: ${{ fromJSON(needs.fast-gate.outputs.plan).installer }}
       linux_packages: ${{ fromJSON(needs.fast-gate.outputs.plan).linux_packages }}
 
   macos:
@@ -172,7 +170,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 130
     strategy:
-      fail-fast: false
+      fail-fast: ${{ github.event_name != 'schedule' }}
       matrix:
         section: ${{ fromJSON(needs.fast-gate.outputs.plan).sections }}
     env:
@@ -275,6 +273,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ needs.fast-gate.outputs.snapshot }}
+          fetch-depth: 0
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           pattern: rust-section-*

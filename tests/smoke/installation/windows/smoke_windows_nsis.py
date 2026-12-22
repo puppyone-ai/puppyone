@@ -332,7 +332,8 @@ Write-Output $cert.Thumbprint
     return result.stdout.strip().splitlines()[-1].strip()
 
 
-def run_updater(folder: Path, installed_exe: Path, *, light=False):
+def run_updater(folder: Path, installed_exe: Path, *, light=False, current='0.4.90',
+                expected='0.4.91', publisher='PuppyOne'):
     handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(folder))
     with http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler) as server:
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -342,9 +343,9 @@ def run_updater(folder: Path, installed_exe: Path, *, light=False):
                 **os.environ,
                 'PUPPYONE_SMOKE_FEED_URL': f'http://127.0.0.1:{server.server_address[1]}',
                 'PUPPYONE_SMOKE_INSTALLED_EXE': str(installed_exe),
-                'PUPPYONE_SMOKE_CURRENT_VERSION': '0.4.90',
-                'PUPPYONE_SMOKE_EXPECTED_VERSION': '0.4.91',
-                'PUPPYONE_SMOKE_EXPECTED_PUBLISHERS': 'PuppyOne',
+                'PUPPYONE_SMOKE_CURRENT_VERSION': current,
+                'PUPPYONE_SMOKE_EXPECTED_VERSION': expected,
+                'PUPPYONE_SMOKE_EXPECTED_PUBLISHERS': publisher,
                 'PUPPYONE_SMOKE_LIGHT': '1' if light else '0',
             }
             if os.environ.get('PUPPYONE_CI_UPDATE_PROBE') == '1':

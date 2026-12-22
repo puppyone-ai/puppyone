@@ -1,8 +1,8 @@
 const PINNED_ACTION_PATTERN = /uses:\s+actions\/[A-Za-z0-9_.-]+@[a-f0-9]{40}(?:\s+#.*)?$/gm;
 const UNPINNED_ACTION_PATTERN = /uses:\s+actions\/[A-Za-z0-9_.-]+@(?![a-f0-9]{40}(?:\s|$))[^ \n]+/g;
 
-// Desktop Internal Release trusts this workflow's push runs, so every commit on
-// a release branch must get one: no path filter and no cancelled pushes.
+// Desktop Internal Release trusts this workflow's push runs, so only superseded
+// candidates and pull requests can be cancelled by a later run.
 export function inspectRustAcceptanceWorkflow(workflowSource) {
   workflowSource = normalizeNewlines(workflowSource);
   const errors = inspectSource(workflowSource, "Rust desktop acceptance workflow");
@@ -10,7 +10,7 @@ export function inspectRustAcceptanceWorkflow(workflowSource) {
   requireSnippets(workflowSource, errors, [
     ["pull_request:", "Rust desktop acceptance must run for pull requests"],
     ["branches: [qubits, main]", "Rust desktop acceptance must run for pushes to qubits and main"],
-    ["cancel-in-progress: ${{ github.event_name == 'pull_request' }}", "a newer push must not cancel the run a release commit needs"],
+    ["cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/qubits' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[full-ci]')) }}", "a newer ordinary push must not cancel the run a release commit needs"],
     ["permissions:\n  contents: read", "Rust desktop acceptance must use a read-only default token"],
     ["tools/verify.py", "Rust desktop acceptance must run the release verification checks"],
     ["tools/check-test-layout.py", "Rust desktop acceptance must enforce the AST test-layout contract"],
@@ -46,7 +46,7 @@ export function inspectInternalReleaseWorkflow(workflowSource) {
     ["build-windows:", "the Internal workflow must build Windows in its own native job"],
     ["runs-on: windows-2025", "the Internal Windows build must use the pinned Windows runner"],
     ["publish_release:", "the internal workflow must expose one atomic publish switch"],
-    ["needs: [build, build-windows, live]", "Internal needs real installation and live staging checks before publication"],
+    ["needs: [build, build-windows, live, attest]", "Internal needs real installation and live staging checks before publication"],
     ["test \"$CI_RUN_ID\" = \"$PINNED_PUSH\"", "Internal must not silently switch acceptance runs"],
     ["product_upgrade.py internal", "Internal must launch and uninstall the actual Windows product"],
     ["Test shared release-infrastructure and Rust release tooling", "the internal build must run shared release-infrastructure and Rust release tooling tests on macOS"],
@@ -81,6 +81,17 @@ export function inspectInternalReleaseWorkflow(workflowSource) {
     ["publish_github_release: false", "Internal GitHub release records must remain collaborator-only drafts"],
     ["r2-prefix \"desktop/internal/mac/${RELEASE_TAG}\"", "the internal manifest must use the internal R2 channel"],
   ]);
+  requireJobSnippet(workflowSource, errors, "promotion-ready", "needs: [freeze, build, build-windows, live, attest, publish, publish-windows]", "only a published pair may qualify for Stable");
+  requireJobSnippet(workflowSource, errors, "staging-preflight", "environment: staging-live-tests", "check protected staging access before compilation");
+  requireJobSnippet(workflowSource, errors, "staging-preflight", "CLOUD_SCREEN_DOCKER_CONTAINER", "preflight the Screen runner before compilation");
+  requireJobSnippet(workflowSource, errors, "freeze", "needs: staging-preflight", "preflight live dependencies before compiling Internal");
+  requireJobSnippet(workflowSource, errors, "attest", "needs: [build, build-windows, live]", "Internal provenance must follow both installations and live checks");
+  requireJobSnippet(workflowSource, errors, "resolve", "group: ${{ needs.freeze.outputs.gate_group }}", "Internal must queue behind the selected acceptance");
+  for (const job of ["build", "build-windows"]) {
+    for (const snippet of [": write", "secrets.", "actions/attest@"]) {
+      forbidJobSnippet(workflowSource, errors, job, snippet, "Internal packagers must have read-only access");
+    }
+  }
   forbidSnippets(workflowSource, errors, [
     ["upload_r2:", "R2 and GitHub publication must not be independently selectable"],
     ["create_github_release:", "R2 and GitHub publication must not be independently selectable"],
@@ -98,8 +109,9 @@ export function inspectInternalReleaseWorkflow(workflowSource) {
     "Build ad-hoc macOS package",
     "Verify packaged Internal Build Identity",
     "Create self-describing release bundle",
-    "Attest published binaries and checksums",
     "Upload build-once release bundle",
+    "Upload build-once Windows Internal release bundle",
+    "Attest published binaries and checksums",
   ], "Internal build");
   inspectPinnedActions(workflowSource, errors);
   return errors;
@@ -161,6 +173,7 @@ export function inspectStableReleaseWorkflow(workflowSource) {
     ["--build-info generated/desktop-build-info.json", "Stable release metadata must consume Build Identity"],
     ["--promotion-source-tag", "Stable release metadata must retain Internal promotion evidence"],
   ]);
+  requireJobSnippet(workflowSource, errors, "upgrade-windows", "product_upgrade.py signed-update", "signed Windows updates require the real product updater test");
   forbidSnippets(workflowSource, errors, [
     ["push:\n    tags:", "pushing a Stable tag must not publish without explicit candidate selection"],
     ["R2_ACCESS_KEY_ID", "the stable build workflow must not receive R2 deployment credentials"],

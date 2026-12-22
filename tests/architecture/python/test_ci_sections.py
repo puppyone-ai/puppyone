@@ -170,7 +170,7 @@ class SectionReceipts(unittest.TestCase):
             with patch.multiple(ci, ROOT=root, OUT=out), patch.object(ci, 'context', return_value=self.context), \
                     patch.object(ci, 'source_hashes', return_value=self.hashes), \
                     patch('source_identity.source_hashes', return_value=self.hashes), \
-                    patch.dict('os.environ', push), patch('builtins.print'), \
+                    patch('ci_plan.changed_files', return_value=['Cargo.lock']), patch.dict('os.environ', push), patch('builtins.print'), \
                     patch('ci_sections.subprocess.check_output', return_value=tree + '\n') as git:
                 ci.join(True)
                 git.assert_called_once_with(['git', 'rev-parse', 'HEAD^{tree}'], cwd=root, text=True)
@@ -178,7 +178,7 @@ class SectionReceipts(unittest.TestCase):
                 self.assertTrue(report['passed'])
                 self.assertEqual(report['sourceTree'], tree)
                 self.assertEqual(report['promotionBase'], push['RELEASE_BASE'])
-                self.assertEqual(ci.validate_matrix(report['platformMatrix'])['installer'], 'full')
+                self.assertEqual(ci.validate_matrix(report['platformMatrix'])['installer'], 'light')
                 coverage = root / 'artifacts/coverage/result.json'
                 coverage.parent.mkdir()
                 ci.write(coverage, dict(passed=False, thresholdFailures=['regressed']))

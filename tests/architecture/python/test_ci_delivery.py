@@ -11,6 +11,7 @@ import ci_audit
 import ci_components
 import ci_plan
 import ci_sections
+import ci_stable
 
 with patch.object(sys, 'path', [str(ci_plan.ROOT / 'tests/smoke/installation/windows'), *sys.path]):
     import product_upgrade
@@ -18,31 +19,36 @@ with patch.object(sys, 'path', [str(ci_plan.ROOT / 'tests/smoke/installation/win
 
 
 class Delivery(unittest.TestCase):
-    def test_release_matrix_cannot_omit_a_platform_or_implicitly_approve_light(self):
+    def test_desktop_matrix_retains_every_required_check_and_records_only_light(self):
         path = 'desktop/app/src/features/settings/main/view.rs'
-        for files, allowed, expected in [([path], True, 'light'), ([path], False, 'full'),
-                ([path, 'host/src/lib.rs'], True, 'full'), (['unowned'], True, 'full'),
-                ([], True, 'full'), ([path.replace('view', 'updater')], True, 'full'),
-                (['tests/regression/chat/host.rs'], True, 'full')]:
-            plan = ci_plan.plan('push', 'qubits', files, full=True, light_approved=allowed)
-            self.assertEqual(plan['installer'], expected)
+        for files in ([path], [path, 'host/src/lib.rs'], ['unowned'], [], None,
+                      [path.replace('view', 'updater')], ['tests/regression/chat/host.rs']):
+            plan = ci_plan.plan('push', 'qubits', files, full=True)
+            self.assertEqual(plan['installer'], 'light')
             for key in ci_sections.MATRIX:
                 with self.assertRaises(ValueError):
                     ci_sections.matrix_evidence(dict(plan, **{key: False}))
             proof = ci_sections.matrix_evidence(plan)
-            with patch.dict(os.environ, NSIS_PARITY='approved-v1'):
-                self.assertEqual(ci_sections.validate_matrix(proof), proof)
-            if expected == 'light':
-                with patch.dict(os.environ, NSIS_PARITY=''), self.assertRaises(ValueError):
-                    ci_sections.validate_matrix(proof)
+            self.assertEqual(ci_sections.validate_matrix(proof), proof)
+            for change in (dict(schema=1), dict(installer='full'), dict(required=[]),
+                           dict(required=proof['required'] + ['mobile'])):
+                with self.assertRaises(ValueError):
+                    ci_sections.validate_matrix(dict(proof, **change))
         for event, branch in [('push', 'main'), ('schedule', 'main'), ('pull_request', 'main'),
                               ('workflow_dispatch', 'qubits')]:
-            plan = ci_plan.plan(event, branch, [path], full=True, light_approved=True)
-            self.assertEqual(plan['installer'], 'full')
-            self.assertTrue(plan['host'] and plan['mobile'] and plan['diagnostics'])
+            plan = ci_plan.plan(event, branch, [path], full=True)
+            self.assertEqual(plan['installer'], 'light')
+            self.assertTrue(plan['host'])
+            self.assertEqual(plan['diagnostics'], event in ('schedule', 'workflow_dispatch'))
             self.assertFalse(plan['quick'])
             if event == 'pull_request':
                 self.assertFalse(plan['receipt'])
+
+    def test_conditional_platform_cannot_disappear_at_promotion(self):
+        proof = ci_sections.matrix_evidence(ci_plan.plan('push', 'qubits', ['README.md'], full=True))
+        for files in (['core/contracts/foo.rs'], ['tools/release/targets/linux.py'], None):
+            with patch('ci_plan.changed_files', return_value=files), self.assertRaises(ValueError):
+                ci_sections.verify_scope(proof, 'a'*40, 'b'*40)
 
     def test_version_exception_rejects_any_other_manifest_change(self):
         def lock(version, **extra):
@@ -71,6 +77,96 @@ class Delivery(unittest.TestCase):
                 return_value=json.dumps({'workflow_runs': [run, queued]})), self.assertRaises(ValueError):
             ci_components.pin(True)
 
+    def test_internal_queues_behind_the_exact_push_and_never_polls(self):
+        for branch, attempt, group in [('qubits', 1, 'candidate'), ('main', 1, '42'), ('qubits', 2, '42')]:
+            run = dict(event='push', head_branch=branch, head_sha='a'*40, id=42, run_attempt=attempt,
+                       head_commit={'message': 'release [FULL-CI]'}, head_repository={'full_name': 'org/app'},
+                       status='in_progress')
+            with tempfile.TemporaryDirectory() as tmp:
+                output = Path(tmp) / 'pin'
+                env = dict(GITHUB_REPOSITORY='org/app', GITHUB_REF_NAME=branch, GITHUB_SHA=run['head_sha'],
+                           GITHUB_OUTPUT=str(output), PINNED_PUSH='42')
+                with patch.dict(os.environ, env), patch('ci_components.subprocess.check_output') as api:
+                    api.return_value = json.dumps({'workflow_runs': [run]})
+                    ci_components.pin(False)
+                    self.assertEqual(output.read_text().splitlines(), ['run=42', f'group=rust-tests-{group}'])
+                    with self.assertRaisesRegex(ValueError, 'pending'):
+                        ci_components.pin(True)
+                    api.return_value = json.dumps({'workflow_runs': [dict(run, status='completed', conclusion='success')]})
+                    ci_components.pin(True)
+                    self.assertEqual(api.call_count, 3)
+
+    def test_manual_pair_is_disabled_for_every_caller_and_mandatory_when_requested(self):
+        workflow = (ci_plan.ROOT / '.github/workflows/rust-cross-platform.yml').read_text()
+        condition = ("github.event_name == 'workflow_dispatch' && github.workflow == 'Rust cross-platform CI'"
+                     " && inputs.signed_product_pair")
+        self.assertIn('default: false', workflow.split('signed_product_pair:', 1)[1].split('permissions:', 1)[0])
+        for job in ('windows-nsis-fixtures', 'windows-nsis-smoke'):
+            self.assertIn('if: ' + condition, workflow.split(f'  {job}:', 1)[1].split('runs-on:', 1)[0])
+        self.assertIn('FULL: ${{ ' + condition + ' }}', workflow)
+        self.assertIn("'windows-nsis-fixtures': 'FULL', 'windows-nsis-smoke': 'FULL'", workflow)
+        self.assertIn("'windows-light-fixtures': 'INSTALL', 'windows-light-smoke': 'INSTALL'", workflow)
+
+    def test_native_phone_push_is_independent_of_the_frozen_bridge(self):
+        for paths, apps, bridge in [(['desktop/app/src/main.rs'], (False, False), False),
+                                    (['mobile/ios/Chat.swift'], (True, False), False),
+                                    (['mobile/android/ui/Chat.kt'], (False, True), False),
+                                    (['mobile/bridge/src/lib.rs'], (True, True), True),
+                                    (None, (True, True), True)]:
+            desktop = ci_plan.plan('push', 'qubits', paths, full=True)
+            self.assertEqual((desktop['mobile'], desktop['bridge']), (bridge, bridge))
+            self.assertFalse(desktop['ios'] or desktop['android'])
+            argv = ['ci_plan.py', '--event', 'push', '--branch', 'qubits', '--full', '--phone-apps-only']
+            with patch.dict(os.environ, {}, clear=True), patch.object(sys, 'argv', argv), \
+                    patch('ci_plan.subprocess.check_output', return_value='a'*40), \
+                    patch('ci_plan.changed_files', return_value=paths), patch('builtins.print') as emit:
+                ci_plan.main()
+                self.assertEqual(json.loads(emit.call_args.args[0]), dict(ios=apps[0], android=apps[1], bridge=False))
+
+    def test_signed_product_requires_trusted_source_and_the_exact_feed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = Path(tmp)
+            new = bundle / 'puppyone-0.6.3-x64-setup.exe'
+            old = bundle / 'old.exe'
+            new.write_bytes(b'product')
+            security = dict(kind='authenticode', signed=True, timestamped=True, digestAlgorithm='sha256',
+                            publisherNames=['CN=Publisher, C=SG'])
+            def resolve(**updates):
+                (bundle / 'release.json').write_text(json.dumps({'security': dict(security, **updates)}))
+                return product_upgrade.signed_source(old, new, bundle, '0.6.3')
+            product_upgrade.feed.write(bundle, 'stable', '0.6.3', [new], target_os='win')
+            with patch.object(product_upgrade.smoke, 'run') as verify:
+                self.assertEqual(resolve(), 'Publisher')
+                self.assertEqual(verify.call_args.kwargs['env']['PREVIOUS'], str(old))
+                verify.side_effect = RuntimeError('untrusted')
+                with self.assertRaises(RuntimeError):
+                    resolve()
+                for change in [dict(signed=False), dict(timestamped=False), dict(publisherNames=[])]:
+                    with self.assertRaises(ValueError):
+                        resolve(**change)
+                new.write_bytes(b'changed')
+                with self.assertRaises(ValueError):
+                    resolve()
+                self.assertEqual(verify.call_count, 2)
+
+    def test_stable_requires_the_published_pair_for_this_exact_candidate(self):
+        args = ('org/app', 'qubits', 'a'*40, 'v0.6.3-internal.55', '42')
+        run = dict(id=8, event='workflow_dispatch', run_number=55, head_sha=args[2], head_branch='qubits',
+                   head_repository={'full_name': args[0]}, conclusion='success', status='completed')
+        job = dict(name='Internal published · v0.6.3-internal.55 · CI 42', conclusion='success')
+        def verify(r, jobs):
+            with patch('ci_stable.subprocess.check_output', side_effect=[
+                    json.dumps({'workflow_runs': [r]}), json.dumps({'jobs': jobs})]):
+                ci_stable.require_internal(*args)
+        verify(run, [job])
+        for jobs in ([], [job, job], [dict(job, conclusion='skipped')], [dict(job, name=job['name']+'0')]):
+            with self.assertRaises(ValueError):
+                verify(run, jobs)
+        for change in [dict(head_branch='main'), dict(head_sha='b'*40), dict(run_number=54),
+                       dict(conclusion='failure'), dict(head_repository={'full_name': 'fork/app'})]:
+            with self.assertRaises(ValueError):
+                verify(dict(run, **change), [job])
+
     def test_component_restoration_binds_every_input_and_rejects_extras(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
@@ -96,6 +192,9 @@ class Delivery(unittest.TestCase):
             binary = folder / 'target/package/release/puppy-one-rust'
             binary.parent.mkdir(parents=True)
             binary.write_bytes(b'compiled')
+            cli = binary.with_name('computer')
+            cli.write_bytes(b'CLI')
+            self.assertIn('release/computer.exe', ci_components.payload_files('app', True))
             out = folder / 'out'
             env = dict(GITHUB_SHA='a'*40, GITHUB_REF='refs/tags/v0.6.2', GITHUB_EVENT_NAME='workflow_dispatch',
                        GITHUB_RUN_NUMBER='10', COMPONENT_TIMESTAMP='2026-12-18T10:00:00.000Z',
@@ -110,12 +209,17 @@ class Delivery(unittest.TestCase):
                 self.assertEqual(cargo.call_args.kwargs['env']['PUPPYONE_BUILD_CHANNEL'], 'stable')
                 os.environ['APP_DIGEST'] = out.read_text().strip().split('=')[1]
                 binary.unlink()
+                cli.unlink()
                 ci_components.component('app', False)
                 self.assertEqual(binary.read_bytes(), b'compiled')
                 for key, value in [('GITHUB_SHA', 'c'*40), ('GITHUB_RUN_ID', '122'),
                                    ('COMPONENT_TIMESTAMP', '2026-12-18T11:00:00.000Z')]:
                     with patch.dict(os.environ, {key: value}), self.assertRaises(ValueError):
                         ci_components.component('app', False)
+                self.assertEqual(cli.read_bytes(), b'CLI')
+                (folder / 'stable-app/release/computer').write_bytes(b'changed')
+                with self.assertRaises(ValueError):
+                    ci_components.component('app', False)
                 cargo.assert_called_once()
 
     def test_latest_is_a_unique_public_older_version_with_an_independent_digest(self):
