@@ -3368,6 +3368,77 @@ fn agent_sidebar_settings_reaches_appearance_without_an_account(cx: &mut TestApp
 }
 
 #[gpui::test]
+fn organization_footer_shows_owner_balance_and_opens_billing(cx: &mut TestAppContext) {
+    use crate::features::cloud;
+    use serde_json::json;
+
+    let (view, cx) = setup_agent_view(cx);
+    let fallback = with_catalog(cloud_project_responder());
+    let (broker, browser, _live) = crate::cloud::auth::responding_live_account_fixture(
+        std::sync::Arc::new(move |r| {
+            Ok(match r.path.as_str() {
+                "/organizations/" => json!([
+                    {"id":"org-personal","name":"Personal","is_default":true,"role":"owner","can_create_projects":true,"can_manage_space":true},
+                    {"id":"org-team","name":"Design","role":"member","billing_plan_id":"enterprise_v2","can_create_projects":false}
+                ]),
+                "/organizations/org-personal/access" => json!({
+                    "org_id":"org-personal","user_id":"alice","role":"owner","can_manage_billing":true
+                }),
+                "/billing/catalog" => json!({"schema_version":"1.0","runtime":{"unit_seconds":60},
+                    "plans":[{"id":"team_v2","name":"Team","public":true,"purchasable":true,
+                    "currency":"USD","price_per_seat_cents":2000,"seats":{"minimum":1,"maximum":14}}]}),
+                "/billing/organizations/org-personal/summary" => json!({
+                    "org_id":"org-personal","plan_id":"team_v2","status":"active","seat_quantity":1,
+                    "current_period_end":"2027-01-01T12:00:00Z"
+                }),
+                "/billing/organizations/org-personal/usage" => json!({"runtime":{
+                    "org_id":"org-personal","allowance":{"granted_units":2400,"consumed_units":1860,
+                    "reserved_units":60,"unit_seconds":60,"resets_at":"2027-01-01T12:00:00Z"}
+                }}),
+                _ => return fallback(r),
+            })
+        }),
+    );
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(|p| {
+                p.experimental.cloud_workspace = true;
+                p.experimental.payments = true;
+            }, cx)
+        });
+        cloud::account::install_fixture(broker, browser, cx);
+    });
+    settle_cloud(&view, cx, "active organization", &|_, cx| {
+        cloud::active_organization(cx).is_some_and(|o| o.id == "org-personal")
+    });
+    let trigger = cx.debug_bounds("agent-sidebar-account").unwrap();
+    cx.simulate_click(trigger.center(), Modifiers::none());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while cx.debug_bounds("ade-hours-meter").is_none() {
+        assert!(std::time::Instant::now() < deadline, "owner hours did not load");
+        cx.run_until_parked();
+        draw(cx);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    draw(cx);
+    let settings = cx.debug_bounds("ade-organization-settings").unwrap();
+    let plan = cx.debug_bounds("ade-account-plan").unwrap();
+    let meter = cx.debug_bounds("ade-hours-meter").unwrap();
+    assert_eq!(settings.top(), plan.top(), "settings={settings:?}, plan={plan:?}, meter={meter:?}");
+    assert!(settings.bottom() <= meter.top() && plan.bottom() <= meter.top());
+    assert!(cx.debug_bounds("ade-hours-meter-remaining-7").is_some());
+    assert!(cx.debug_bounds("ade-hours-meter-remaining-8").is_none());
+    assert!(cx.debug_bounds("account-organization-org-personal").is_none());
+    assert!(cx.debug_bounds("account-organization-org-team").is_some());
+    assert!(cx.debug_bounds("ade-account-topup").is_none());
+    cx.simulate_click(plan.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    view.read_with(cx, |s, cx| assert!(s.has_dialog("Task(Settings)", cx)));
+    assert!(cx.debug_bounds("ade-hours-meter").is_none());
+}
+
+#[gpui::test]
 fn agent_view_shared_user_account_footer_signs_in_and_opens_account_menu(
     cx: &mut TestAppContext,
 ) {
@@ -3407,8 +3478,7 @@ fn agent_view_shared_user_account_footer_signs_in_and_opens_account_menu(
     command(&view, cx, Command::Escape);
     draw(cx);
 
-    // 2. Signed-in state: footer switches to one avatar + space row and opens the
-    //    shared Account menu (email / Account / Settings / Sign out).
+    // 2. The single avatar opens the organization first and the account on demand.
     let (broker, browser, _live) =
         crate::cloud::auth::responding_live_account_fixture(with_catalog(cloud_project_responder()));
     cx.update(|_, cx| account::install_fixture(broker, browser, cx));
@@ -3459,6 +3529,25 @@ fn agent_view_shared_user_account_footer_signs_in_and_opens_account_menu(
         .and_then(|s| s.account)
         .map(|a| a.email)
         .expect("signed-in account email");
+    let details = cx
+        .debug_bounds("ade-personal-account")
+        .expect("same menu opens personal credit and account");
+    assert!(cx.debug_bounds("ade-account-topup").is_none());
+    cx.simulate_click(details.center(), Modifiers::none());
+    draw(cx);
+    draw(cx);
+    let back = cx
+        .debug_bounds("ade-account-back")
+        .expect("back to organization");
+    cx.simulate_click(back.center(), Modifiers::none());
+    draw(cx);
+    draw(cx);
+    let details = cx
+        .debug_bounds("ade-personal-account")
+        .expect("organization menu restored");
+    cx.simulate_click(details.center(), Modifiers::none());
+    draw(cx);
+    draw(cx);
     let email_row: &'static str = Box::leak(format!("menu-item:{email}").into_boxed_str());
     let account_item: &'static str = Box::leak(
         format!(

@@ -319,6 +319,11 @@ fn agent_hours_come_from_the_allowance_or_the_legacy_balance() {
             reserved: Some(1.)
         }
     );
+    let last_minute = usage(2399, 2400, 0, None);
+    assert_eq!(
+        resolve_agent_hours(Some(&last_minute)).remaining,
+        Some(1. / 60.)
+    );
     let legacy: Usage = serde_json::from_value(json!({"runtime": {"org_id": "o1",
             "available_units": 120, "consumed_units": 300, "granted_units": 0}, "storage": {}}))
     .unwrap();

@@ -2031,10 +2031,6 @@ impl Shell {
                 });
             }
             AgentSidebarEvent::TopUp => self.open_credit_sheet(window, cx),
-            AgentSidebarEvent::StorageFull(org) => self.open_capacity_billing(
-                crate::features::settings::BillingIntent::Storage(org.clone()),
-                cx,
-            ),
             AgentSidebarEvent::ManagePlan(org) => self.show_settings(
                 Some(crate::features::settings::Page::Plan),
                 Some(org.clone()),

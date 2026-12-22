@@ -374,7 +374,8 @@ pub fn resolve_agent_hours(usage: Option<&Usage>) -> AgentHours {
     let runtime = &usage.runtime;
     let allowance = runtime.allowance.as_ref();
     let seconds = allowance.map_or(DEFAULT_UNIT_SECONDS, |a| a.unit_seconds);
-    let hours = |units: f64| Some(units_to_hours(units, seconds));
+    // Keep the last minute and the warning threshold precise. Round only the label.
+    let hours = |units: f64| Some(units * seconds as f64 / SECONDS_PER_HOUR);
     let (used, total, reserved) = match allowance {
         Some(a) => (
             hours(a.consumed_units as f64),

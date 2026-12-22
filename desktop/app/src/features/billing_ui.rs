@@ -164,29 +164,3 @@ pub(crate) fn radio(on: bool, t: Theme) -> Div {
             d.child(div().size(px(8.)).rounded_full().bg(t.accent))
         })
 }
-pub(crate) fn meter(used: f64, total: f64, compact: bool, t: Theme) -> Div {
-    let fill = if total > 0. {
-        (used / total).clamp(0., 1.)
-    } else {
-        0.
-    };
-    let ink = if fill >= 1. {
-        t.danger
-    } else if fill >= 0.8 {
-        t.warning
-    } else {
-        t.text
-    };
-    h_flex().gap(px(2.)).children((0..40).map(|i| {
-        div()
-            .flex_none()
-            .w(px(3.))
-            .h(px(if compact { 8. } else { 14. }))
-            .rounded(px(1.))
-            .bg(if i < (fill * 40.).round() as usize {
-                ink
-            } else {
-                t.divider
-            })
-    }))
-}
