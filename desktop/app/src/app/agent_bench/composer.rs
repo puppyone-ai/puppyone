@@ -59,7 +59,10 @@ impl AgentBenchLauncher {
             self.has_attachments(slot)
         };
         let ready = active.is_some() || remote.is_some_and(|draft| draft.selected().is_some());
-        let can_send = (has_text || has_attachments) && chats && ready;
+        let can_send = (has_text || has_attachments)
+            && chats
+            && ready
+            && !self.pages.get(&slot).is_some_and(|p| p.computer.menu_open());
         let picker_open = self.is_picker_open(slot);
         let visual = self.render_visual_attachments(slot, window, cx);
         let has_visual = visual.is_some();

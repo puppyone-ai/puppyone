@@ -235,6 +235,10 @@ impl DraftComputer {
             || text.contains('@')
     }
 
+    pub(crate) fn menu_open(&self) -> bool {
+        self.changing || self.query.is_some()
+    }
+
     pub(crate) fn close_menu(&mut self) {
         self.peer = None;
         self.browser = None;

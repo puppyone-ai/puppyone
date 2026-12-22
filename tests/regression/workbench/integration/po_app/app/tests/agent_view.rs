@@ -8918,3 +8918,123 @@ fn path_and_saved_headings_remeasure_together_when_only_spacing_changes(cx: &mut
     assert_eq!((spaced.1, spaced.2), (normal.1, normal.2));
     assert_eq!(measure(cx, None), normal);
 }
+
+#[gpui::test]
+fn ade_blank_computer_mention_on_the_first_keystroke(cx: &mut TestAppContext) {
+    use crate::features::{cloud::account, flags, hosts};
+    let (view, cx) = setup_agent_view(cx);
+    cx.simulate_resize(size(px(1000.), px(710.)));
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| p.experimental.workbench_template = Some("poster".into()),
+                cx,
+            )
+        });
+    });
+    cx.update(|w, cx| {
+        w.activate_window();
+        let (broker, browser) = crate::cloud::auth::account_fixture();
+        account::install_fixture(broker, browser, cx);
+        flags::open_host_devices_rollout(cx);
+        let data = serde_json::json!({"devices":[
+            {"id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","name":"CNM","state":"active","online":true,
+            "folders":[{"name":"Home","id":"11111111-1111-4111-8111-111111111111","revision":2,
+                "state":"active","is_home":true,"capabilities":["folder.read"]}]}
+        ]});
+        let pool = hosts::account_hosts(cx).unwrap();
+        hosts::global(cx).update(cx, |h, cx| {
+            h.install_fixture(&data, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", cx);
+            h.install(pool, h.devices().to_vec(), cx);
+        });
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let input = view.read_with(cx, |s, cx| {
+        let (_, tab) = s
+            .agent
+            .bench
+            .read(cx)
+            .active_blank_launcher()
+            .expect("This Mac");
+        s.agent.launcher.read(cx).tab_input(tab).unwrap()
+    });
+    let editor = cx
+        .debug_bounds("launcher-composer-input")
+        .expect("empty editor");
+    cx.simulate_click(editor.center(), Modifiers::none());
+    draw(cx);
+    cx.simulate_input("@");
+    draw(cx);
+    assert_eq!(input.read_with(cx, |i, cx| i.current_text(cx)), "@");
+    assert!(
+        cx.debug_bounds("computer-picker").is_some(),
+        "the first @ opens the picker"
+    );
+    assert!(
+        cx.debug_bounds("computer-peer-0").is_some(),
+        "CNM is available"
+    );
+    // A direct submit can arrive without passing through key capture.
+    input.update(cx, |_, cx| {
+        cx.emit(crate::ui::form_input::InputEvent::Submit)
+    });
+    draw(cx);
+    assert_eq!(input.read_with(cx, |i, cx| i.current_text(cx)), "@");
+    assert!(cx.debug_bounds("computer-peer-0").is_some());
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert!(cx.debug_bounds("agent-mention:@CNM:ready").is_some());
+    cx.simulate_input("你好");
+    assert_eq!(
+        input.read_with(cx, |i, cx| i.current_text(cx)).trim(),
+        "@CNM你好"
+    );
+
+    let sessions = view.read_with(cx, |s, _| s.agent.sessions.clone());
+    let card = sessions.read_with(cx, |s, _| s.shown_for_test()).unwrap();
+    cx.update(|w, cx| sessions.update(cx, |s, cx| s.new_session(Some("second".into()), w, cx)));
+    cx.run_until_parked();
+    draw(cx);
+    let (bench, tab, next) = view.read_with(cx, |s, cx| {
+        let (_, tab) = s.agent.bench.read(cx).active_blank_launcher().unwrap();
+        (
+            s.agent.bench.clone(),
+            tab,
+            s.agent.launcher.read(cx).tab_input(tab).unwrap(),
+        )
+    });
+    assert_ne!(next.entity_id(), input.entity_id());
+    assert!(next.read_with(cx, |i, cx| i.current_text(cx)).is_empty());
+    // Preparing a chat temporarily prevents creation, but editing stays live.
+    use crate::features::agent_bench::ItemKind;
+    let permit = bench
+        .update(cx, |b, cx| b.reserve_creation(ItemKind::Chat, tab, cx))
+        .unwrap();
+    draw(cx);
+    let editor = cx.debug_bounds("launcher-composer-input").unwrap();
+    cx.simulate_click(editor.center(), Modifiers::none());
+    draw(cx);
+    cx.simulate_input("@");
+    draw(cx);
+    assert!(
+        cx.debug_bounds("computer-peer-0").is_some(),
+        "the picker does not depend on admission to start a session"
+    );
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(cx.debug_bounds("computer-picker").is_none());
+    cx.simulate_keystrokes("backspace");
+    cx.simulate_input("@");
+    cx.simulate_keystrokes("down enter");
+    draw(cx);
+    assert!(
+        cx.debug_bounds("agent-mention:@CNM:ready").is_some(),
+        "a quick Enter in New Chat selects the computer"
+    );
+    bench.update(cx, |b, cx| b.cancel_creation(permit, cx));
+    cx.update(|w, cx| sessions.update(cx, |s, cx| s.show_card(&card, None, w, cx)));
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("agent-mention:@CNM:ready").is_some());
+}

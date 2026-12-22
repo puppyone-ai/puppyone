@@ -104,7 +104,7 @@ impl DraftComputer {
         cx: &mut Context<V>,
         action: impl Fn(&mut V, Pick, &mut Window, &mut Context<V>) + Clone + 'static,
     ) -> Option<Popup> {
-        if !self.changing && self.query.is_none() {
+        if !self.menu_open() {
             return None;
         }
         let mut options = if local { rows(cx) } else { Vec::new() };

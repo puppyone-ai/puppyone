@@ -873,11 +873,9 @@ impl AgentBenchLauncher {
             hero_card
         };
 
-        let hero_card = if chats {
-            self.with_computer_picker(hero_card, slot, !cloud && !remote, &a, cx)
-        } else {
-            hero_card
-        };
+        // Admission can change while a session is preparing. It gates sending,
+        // never the draft's picker or its keyboard handlers.
+        let hero_card = self.with_computer_picker(hero_card, slot, !cloud && !remote, &a, cx);
 
         // Quiet drop/attachment status notice (e.g. cross-workspace refusal).
         let notice_row = self.notice(slot).map(|message| {

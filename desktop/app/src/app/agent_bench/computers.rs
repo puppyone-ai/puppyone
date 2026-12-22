@@ -15,12 +15,12 @@ impl AgentBenchLauncher {
         let Some(page) = self.pages.get(&slot) else {
             return editor;
         };
+        if !page.computer.menu_open() {
+            return editor;
+        }
         let Some(input) = page.input.clone() else {
             return editor;
         };
-        if !page.computer.needs_document(input.read(cx).text()) {
-            return editor;
-        }
         let text = input.read(cx).current_text(cx);
         let picker = page.computer.picker(
             &text,

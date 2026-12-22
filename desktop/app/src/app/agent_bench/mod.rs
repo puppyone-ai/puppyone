@@ -1531,11 +1531,13 @@ impl AgentBenchLauncher {
         self.sync_page_attachments(slot, cx);
         if let Some(page) = self.pages.get_mut(&slot)
             && let Some(input) = &page.input
-            && page.computer.needs_document(input.read(cx).text())
         {
-            let (text, files) = crate::features::chat_session::prompt_document(input.read(cx), cx);
+            // Read the document and caret from the same edit, including the
+            // first keystroke before the input's cached value catches up.
+            let field = input.read(cx);
+            let (text, files) = crate::features::chat_session::prompt_document(field, cx);
             page.computer.edited(&text, &files);
-            page.computer.query_at(&text, &files, input.read(cx).caret(cx));
+            page.computer.query_at(&text, &files, field.caret(cx));
         }
         self.clear_notice(slot);
         cx.notify();
@@ -2179,7 +2181,11 @@ impl AgentBenchLauncher {
         let Some(input) = self.pages.get(&slot).and_then(|p| p.input.clone()) else {
             return;
         };
-        if input.update(cx, |i, cx| i.composing(window, cx)) {
+        // Submit can also arrive directly from the editor or a button.
+        // Never turn an unconfirmed picker query into the first message.
+        if self.pages.get(&slot).is_some_and(|p| p.computer.menu_open())
+            || input.update(cx, |i, cx| i.composing(window, cx))
+        {
             return;
         }
         self.sync_page_attachments(slot, cx);
