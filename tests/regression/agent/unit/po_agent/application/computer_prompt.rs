@@ -12,6 +12,10 @@ fn computer_hint_only_reaches_the_selected_provider_turn() {
     let sent = provider_prompt(original, &request).unwrap();
     assert!(sent.starts_with(original));
     assert!(sent.contains(" exec CNM -- "));
+    assert!(sent.contains("one-time approval"));
+    assert!(sent.contains("before dispatch"));
+    assert!(sent.contains("Never substitute"));
+    assert!(sent.contains("retry an unknown outcome"));
     assert_eq!(request["prompt"], original);
     assert_eq!(provider_prompt(original, &json!({})).unwrap(), original);
     request["computer"]["alias"] = json!("other\nname");

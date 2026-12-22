@@ -258,17 +258,44 @@ pub fn dispatch() -> Option<i32> {
     };
     let result = runtime().block_on(invoke(dir, &argv, &mut io::stdout(), &mut io::stderr()));
     Some(result.unwrap_or_else(|err| {
-        eprintln!("Computer CLI unavailable ({err}). {UNKNOWN}");
+        eprintln!("{err}");
         125
     }))
 }
 
-async fn invoke(
+#[derive(Debug)]
+enum InvocationError {
+    Local(io::Error),
+    Unconfirmed(io::Error),
+}
+
+impl std::fmt::Display for InvocationError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Local(err) => {
+                write!(
+                    f,
+                    "Computer CLI could not connect locally ({err}). No command was sent."
+                )?;
+                if err.kind() == io::ErrorKind::PermissionDenied {
+                    write!(
+                        f,
+                        " If blocked by the local sandbox, request the provider's one-time approval for this exact invocation. Do not change remote permissions."
+                    )?;
+                }
+                Ok(())
+            }
+            Self::Unconfirmed(err) => write!(f, "Computer CLI interrupted ({err}). {UNKNOWN}"),
+        }
+    }
+}
+
+// The receiver cannot dispatch before it has the argument frame. Once we
+// start writing that frame, treat any lost acknowledgement conservatively.
+async fn prepare_invocation(
     dir: &Path,
     args: &[String],
-    out: &mut (impl Write + Send),
-    err: &mut (impl Write + Send),
-) -> io::Result<i32> {
+) -> io::Result<(local_ipc::Stream, Vec<u8>)> {
     let token = std::fs::read(dir.join("token"))?;
     let data = serde_json::to_vec(args)?;
     if token.len() != 32 || data.len() > MAX_FRAME {
@@ -277,7 +304,30 @@ async fn invoke(
     let mut stream = local_ipc::connect(&local_ipc::named_endpoint_path(dir, "exec.sock")).await?;
     stream.write_all(&token).await?;
     stream.write_u32(data.len() as u32).await?;
-    stream.write_all(&data).await?;
+    Ok((stream, data))
+}
+
+async fn invoke(
+    dir: &Path,
+    args: &[String],
+    out: &mut (impl Write + Send),
+    err: &mut (impl Write + Send),
+) -> Result<i32, InvocationError> {
+    let (mut stream, data) = prepare_invocation(dir, args)
+        .await
+        .map_err(InvocationError::Local)?;
+    exchange(&mut stream, &data, out, err)
+        .await
+        .map_err(InvocationError::Unconfirmed)
+}
+
+async fn exchange(
+    stream: &mut local_ipc::Stream,
+    data: &[u8],
+    out: &mut (impl Write + Send),
+    err: &mut (impl Write + Send),
+) -> io::Result<i32> {
+    stream.write_all(data).await?;
     loop {
         let dest: &mut (dyn Write + Send) = match stream.read_u8().await? {
             EXIT => return Ok(stream.read_u32().await? as i32),
@@ -285,7 +335,7 @@ async fn invoke(
             STDERR => err,
             _ => return Err(io::ErrorKind::InvalidData.into()),
         };
-        dest.write_all(&read_frame(&mut stream).await?)?;
+        dest.write_all(&read_frame(stream).await?)?;
         dest.flush()?;
     }
 }

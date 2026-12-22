@@ -31,7 +31,21 @@ async fn only_the_selected_alias_and_current_turn_can_execute() {
         assert_eq!(out, b"CNM\nok\n");
     }
     drop(lease);
-    assert!(invoke(&dir, &args, &mut out, &mut err).await.is_err());
+    let failure = invoke(&dir, &args, &mut out, &mut err).await.unwrap_err();
+    assert!(matches!(failure, InvocationError::Local(_)));
+    assert!(!failure.to_string().contains("approval"));
+}
+
+#[test]
+fn only_a_local_denial_before_dispatch_can_request_provider_approval() {
+    let denied = || io::Error::from(io::ErrorKind::PermissionDenied);
+    let local = InvocationError::Local(denied()).to_string();
+    assert!(local.contains("No command was sent"));
+    assert!(local.contains("one-time approval"));
+    assert!(!local.contains(UNKNOWN));
+    let interrupted = InvocationError::Unconfirmed(denied()).to_string();
+    assert!(interrupted.contains(UNKNOWN));
+    assert!(!interrupted.contains("approval"));
 }
 
 #[tokio::test]

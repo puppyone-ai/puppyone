@@ -59,7 +59,7 @@ fn provider_prompt(prompt: &str, request: &Value) -> AgentResult<String> {
     let alias = reference.alias;
     let cli = crate::platform::process::shell_invocation(&reference.executable);
     Ok(format!(
-        "{prompt}\n\n[Computer selected for this turn only]\nUse your local shell to run {cli} list or {cli} exec {alias} -- <program> [args...] for @{alias}. Each invocation starts in the selected remote folder. Never substitute another computer, fall back to local execution or retry an unknown outcome."
+        "{prompt}\n\n[Computer selected for this turn only]\nUse your local shell to run {cli} list or {cli} exec {alias} -- <program> [args...] for @{alias}. The CLI needs a private local IPC connection. If the sandbox blocks it before dispatch, request the provider's one-time approval for that exact CLI invocation only, if available. Never request a persistent rule. Local IPC denial says nothing about remote permissions. Each exec starts in the selected remote folder. Never substitute another computer, fall back to local execution or retry an unknown outcome."
     ))
 }
 
