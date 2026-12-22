@@ -1,8 +1,5 @@
-//! Rendering for ADE View's "New cloud machine" modal sheet:
-//! calm hero computer logo with a bottom-right pencil badge that toggles an
-//! on-demand appearance picker (shape + color), inline editable name + real
-//! model/year, current organization with per-computer collaborator
-//! invites, and in-place 3-step live boot card.
+//! One cloud-computer draft. Appearance stays visible while sharing and
+//! connection instructions each get their own page.
 use super::{BootDetail, BootStep, NewCloudMachine, NewMachineSheet, Phase, destination};
 use crate::app::dialogs::DialogKey;
 use crate::localization::{Arg, t as tr, tf};
@@ -11,8 +8,8 @@ use crate::theme::{self, Theme};
 use crate::ui::{
     appearance::ActiveAppearance,
     components::{
-        Button, ButtonVariant, COMPUTER_COLORS, ComputerMark, ComputerShape, Icon, IconButton,
-        PersonMark, Spinner, SurfaceFrame, computer_color_label_key, tooltip,
+        Button, ButtonVariant, COMPUTER_COLORS, ComputerMark, Icon, IconButton, PersonMark,
+        Spinner, SurfaceFrame, computer_color_label_key, tooltip,
     },
 };
 use crate::workspace::cloud::machines::{OrganizationMembership, mark_initial, mark_tone};
@@ -24,7 +21,6 @@ use gpui_kit::{
 use std::time::Duration;
 
 use po_ui_templates::surface::{Region, Slot};
-const HERO_MARK_SIZE: f32 = 72.;
 
 impl NewCloudMachine {
     pub(super) fn render_dialog(
@@ -65,6 +61,10 @@ impl NewCloudMachine {
 
         let body = match &sheet.phase {
             Phase::Pick => self.render_pick_body(sheet, &teams, &t, cx),
+            Phase::Guide { copied } => return self.render_guide(sheet, *copied, cx),
+            Phase::Access { invalid_email } => {
+                return self.render_access(sheet, *invalid_email, &t, cx);
+            }
             Phase::Booting {
                 step,
                 detail,
@@ -97,7 +97,10 @@ impl NewCloudMachine {
             .max_h((viewport.height - px(32.)).max(px(0.)))
             .child(
                 v_flex()
+                    .id("new-cloud-computer-content")
                     .w_full()
+                    .min_h_0()
+                    .overflow_y_scroll()
                     .gap(px(node.gap_px().into()))
                     .on_mouse_down(
                         MouseButton::Left,
@@ -133,7 +136,7 @@ impl NewCloudMachine {
         let surface = node.paint.apply(surface, false);
 
         let host = cx.weak_entity();
-        BaseDialog::new(cx)
+        let dialog = BaseDialog::new(cx)
             .accessibility_label(tr("ade.newMachine.title"))
             .focus_handle(sheet.focus.clone())
             .close_on_escape(true)
@@ -144,7 +147,23 @@ impl NewCloudMachine {
                 false
             })
             .backdrop(div().size_full().bg(t.backdrop))
-            .popup(surface)
+            .popup(surface);
+        div()
+            .when(!booting && !sheet.editing_name, |d| {
+                d.on_key_down(cx.listener(|s, event: &KeyDownEvent, _, cx| {
+                    if event.keystroke.modifiers != Modifiers::none() {
+                        return;
+                    }
+                    let step = match event.keystroke.key.as_str() {
+                        "left" => -1,
+                        "right" => 1,
+                        _ => return,
+                    };
+                    s.step_shape(step, cx);
+                    cx.stop_propagation();
+                }))
+            })
+            .child(dialog)
             .into_any_element()
     }
 
@@ -156,8 +175,9 @@ impl NewCloudMachine {
             .justify_between()
             .child(
                 div()
-                    .text_size(px(visuals::labels().meta))
-                    .text_color(t.muted)
+                    .text_size(px(theme::font_size(14.)))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(t.text)
                     .child(tr("ade.newMachine.title")),
             )
             .child(
@@ -172,8 +192,99 @@ impl NewCloudMachine {
             .into_any_element()
     }
 
-    /// Clean hero stage: centered 72px computer logo with a small bottom-right
-    /// pencil badge that opens/closes the appearance customizer (no banner strip).
+    fn render_guide(
+        &self,
+        sheet: &NewMachineSheet,
+        copied: bool,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        use crate::features::billing_ui as ui;
+        let host = cx.weak_entity();
+        let dialog = ui::sheet(
+            "ade-connect-computer",
+            tr("hosts.settings.add"),
+            "laptop",
+            cx.palette().accent,
+        )
+        .focus_handle(sheet.focus.clone())
+        .on_close(move |w, cx| {
+            let _ = host.update(cx, |s, cx| s.back_or_dismiss(w, cx));
+        });
+        let host = cx.weak_entity();
+        crate::app::computer_guide::render(
+            dialog,
+            crate::app::user_account::email(cx).unwrap_or_default(),
+            ui::secondary("ade-new-machine-guide-back", "ade.newMachine.back")
+                .on_click(cx.listener(|s, _, w, cx| s.back_or_dismiss(w, cx))),
+            copied,
+            move |cx| {
+                let _ = host.update(cx, |s, cx| {
+                    if let Some(sheet) = &mut s.sheet
+                        && let Phase::Guide { copied } = &mut sheet.phase
+                    {
+                        *copied = true;
+                        cx.notify();
+                    }
+                });
+            },
+            cx,
+        )
+    }
+
+    fn render_access(
+        &self,
+        sheet: &NewMachineSheet,
+        invalid_email: bool,
+        t: &Theme,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        use crate::features::billing_ui as ui;
+        let host = cx.weak_entity();
+        let email = crate::app::user_account::email(cx).unwrap_or_default();
+        ui::sheet(
+            "ade-machine-access",
+            tr("ade.newMachine.access"),
+            "user-round",
+            t.accent,
+        )
+        .focus_handle(sheet.focus.clone())
+        .on_close(move |w, cx| {
+            let _ = host.update(cx, |s, cx| s.back_or_dismiss(w, cx));
+        })
+        .child(
+            h_flex()
+                .gap(px(visuals::spacing().normal))
+                .items_center()
+                .child(crate::app::user_account::avatar(&email, 22.))
+                .child(ui::text(email, 13., 20., t.text).flex_1().truncate()),
+        )
+        .child(self.render_collaborator_picker(
+            sheet,
+            sheet.organization_id.as_deref().unwrap_or_default(),
+            t,
+            cx,
+        ))
+        .when(invalid_email, |d| {
+            d.child(
+                ui::text(tr("ade.newMachine.invalidEmail"), 12., 18., t.danger)
+                    .debug_selector(|| "ade-new-machine-invalid-email".into()),
+            )
+        })
+        .footer(
+            ui::action(
+                "ade-new-machine-access-done",
+                tr("ade.newMachine.done"),
+                ButtonVariant::Solid,
+            )
+            .on_click(cx.listener(|s, _, w, cx| {
+                if s.add_invite_email(cx) {
+                    s.back_or_dismiss(w, cx);
+                }
+            })),
+        )
+        .into_any_element()
+    }
+
     fn render_hero(
         &self,
         sheet: &NewMachineSheet,
@@ -182,7 +293,11 @@ impl NewCloudMachine {
         cx: &Context<Self>,
     ) -> AnyElement {
         let mark = ComputerMark::new(sheet.shape, sheet.color)
-            .size(HERO_MARK_SIZE)
+            .size(if booting {
+                72.
+            } else {
+                visuals::bench().machine_icon
+            })
             .still(!booting)
             .busy(booting, "ade-new-machine-hero-busy");
 
@@ -201,59 +316,94 @@ impl NewCloudMachine {
             mark.into_any_element()
         };
 
-        let editing = sheet.customizing_appearance;
-        let badge_bg = if editing { t.selected } else { t.panel };
-        let badge_hover = t.hover;
-        let badge_border = if editing { t.text } else { t.border };
-        let badge_fg = if editing { t.text } else { t.muted };
-        let pencil_badge = (!booting).then(|| {
+        let current = div()
+            .id("ade-new-machine-hero-logo")
+            .debug_selector(|| "ade-new-machine-current".into())
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(animated_mark);
+        if booting {
+            return h_flex()
+                .w_full()
+                .justify_center()
+                .child(current)
+                .into_any_element();
+        }
+        let neighbor = |step| {
+            let shape = Self::adjacent(sheet.shape, step);
+            let label = shape.real_name();
             div()
-                .id("ade-new-machine-customize")
-                .debug_selector(|| "ade-new-machine-customize".into())
-                .absolute()
-                .right(px(-2.))
-                .bottom(px(-2.))
-                .size(px(visuals::bench().machine_badge))
-                .rounded_full()
-                .bg(badge_bg)
-                .border_1()
-                .border_color(badge_border)
+                .id(SharedString::from(format!(
+                    "ade-new-machine-shape-{}",
+                    shape.id()
+                )))
+                .debug_selector(move || {
+                    if step < 0 {
+                        "ade-new-machine-left-preview"
+                    } else {
+                        "ade-new-machine-right-preview"
+                    }
+                    .into()
+                })
                 .flex()
                 .items_center()
                 .justify_center()
+                .size(px(52.))
+                .rounded(px(visuals::corners().panel))
                 .cursor(theme::clickable_cursor())
-                .hover(move |s| s.bg(badge_hover))
-                .tooltip(tooltip(tr("puppytwo.computer.customize")))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(|s, _, _, cx| s.toggle_customize_appearance(cx)))
+                .tooltip(tooltip(label))
+                .opacity(0.5)
+                .hover(|d| d.opacity(1.))
+                .on_click(cx.listener(move |s, _, _, cx| s.select_shape(shape, cx)))
                 .child(
-                    Icon::new(if editing { "check" } else { "pencil" })
-                        .with_size(px(12.))
-                        .stroke(1.8)
-                        .color(badge_fg),
+                    ComputerMark::new(shape, sheet.color)
+                        .ink(t.subtle, t.dark)
+                        .size(visuals::bench().machine_icon * 0.45)
+                        .still(true),
                 )
-        });
-
-        let logo_slot = div()
-            .id("ade-new-machine-hero-logo")
-            .relative()
-            .size(px(visuals::bench().machine_icon))
-            .flex()
-            .items_center()
-            .justify_center()
-            .when(!booting, |d| {
-                d.cursor(theme::clickable_cursor())
-                    .on_click(cx.listener(|s, _, _, cx| s.toggle_customize_appearance(cx)))
-            })
-            .child(animated_mark)
-            .children(pencil_badge);
-
-        div()
+        };
+        let arrow = |id: &'static str, icon: &'static str, label: &'static str, step| {
+            IconButton::new(id, icon)
+                .debug_selector(move || id.into())
+                .label(tr(label))
+                .with_size(px(28.))
+                .color(t.muted)
+                .on_click(cx.listener(move |s, _, _, cx| s.step_shape(step, cx)))
+        };
+        h_flex()
+            .id("ade-new-machine-carousel")
+            .debug_selector(|| "ade-new-machine-carousel".into())
             .w_full()
-            .flex()
+            .px(px(visuals::spacing().dialog))
             .items_center()
-            .justify_center()
-            .child(logo_slot)
+            .justify_between()
+            .on_scroll_wheel(cx.listener(|s, e: &ScrollWheelEvent, _, cx| {
+                if let Some(sheet) = &mut s.sheet
+                    && let (Some(step), _) =
+                        sheet
+                            .swipe
+                            .on_wheel(e.touch_phase, e.delta, std::time::Instant::now())
+                {
+                    s.step_shape(step, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .child(arrow(
+                "ade-new-machine-prev",
+                "chevron-left",
+                "ade.newMachine.previousLook",
+                -1,
+            ))
+            .child(neighbor(-1))
+            .child(current)
+            .child(neighbor(1))
+            .child(arrow(
+                "ade-new-machine-next",
+                "chevron-right",
+                "ade.newMachine.nextLook",
+                1,
+            ))
             .into_any_element()
     }
 
@@ -265,17 +415,10 @@ impl NewCloudMachine {
         cx: &Context<Self>,
     ) -> AnyElement {
         let name = self.display_name(cx);
-        let display_or_ellipsis = if name.is_empty() {
-            "…".to_owned()
-        } else {
-            name.clone()
-        };
         let chosen = destination(teams, sheet.organization_id.as_deref());
         let can_submit = !name.trim().is_empty() && chosen.is_some();
 
-        // Seamless inline-editable centered title: one always-mounted centered
-        // Semibold 15/20 `TextInput` so clicking, typing, and blurring keep the
-        // exact same typography, alignment, and box height with zero jump.
+        // Keep one centered input mounted so focusing it never moves the name.
         let editing = sheet.editing_name;
         let hover_bg = theme::alpha(t.text, 0.05);
         let focus_bg = if t.dark {
@@ -302,7 +445,11 @@ impl NewCloudMachine {
             .cursor(CursorStyle::IBeam)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|s, _, window, cx| s.focus_name_input(window, cx)))
-            .child(sheet.name_input.clone());
+            .child(div().w(px(18.)).flex_none())
+            .child(div().flex_1().min_w_0().child(sheet.name_input.clone()))
+            .child(div().w(px(18.)).flex_none().when(!editing, |d| {
+                d.child(Icon::new("pencil").with_size(px(13.)).color(t.subtle))
+            }));
 
         let real_subtitle = format!("{} · {}", sheet.shape.real_name(), sheet.shape.year());
         let name_block = v_flex()
@@ -320,192 +467,207 @@ impl NewCloudMachine {
                     .child(real_subtitle),
             );
 
-        // On-demand appearance customizer (compact 6×2 retro logos + 8 icon colors),
-        // shown only after clicking the small pencil badge on the hero logo.
-        let appearance_panel: Option<AnyElement> = sheet.customizing_appearance.then(|| {
-            let panel_bg = if t.dark {
-                theme::alpha(t.text, 0.04)
+        let mut color_row = h_flex()
+            .w_full()
+            .max_w(px(278.))
+            .items_center()
+            .justify_between();
+        for (idx, &hex) in COMPUTER_COLORS.iter().enumerate() {
+            let selected = hex == sheet.color;
+            let ring_color = if selected {
+                t.text
             } else {
-                theme::alpha(t.hover, 0.55)
+                theme::fade(t.text, 0.)
             };
-            let tile_bg = if t.dark {
-                theme::alpha(t.text, 0.05)
-            } else {
-                theme::mix(t.sidebar, t.canvas, 0.55)
-            };
-            let hover_bg = t.hover;
-            let sel_bg = t.selected;
-            let mut shape_grid = v_flex().w_full().gap(px(visuals::spacing().compact));
-            for chunk in ComputerShape::CLOUD_PICKER_ORDER.chunks(6) {
-                let mut row = h_flex().w_full().gap(px(visuals::spacing().compact));
-                for &shape in chunk {
-                    let selected = shape == sheet.shape;
-                    let tip = tr(shape.label_key()).to_owned();
-                    row = row.child(
+            color_row = color_row.child(
+                div()
+                    .id(("ade-new-machine-color", idx))
+                    .debug_selector(move || format!("ade-new-machine-color-{idx}"))
+                    .size(px(28.))
+                    .rounded_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .border(px(1.5))
+                    .border_color(ring_color)
+                    .cursor(theme::clickable_cursor())
+                    .tooltip(tooltip(tr(computer_color_label_key(hex))))
+                    .on_click(cx.listener(move |s, _, _, cx| s.select_color(hex, cx)))
+                    .child(
                         div()
-                            .id(SharedString::from(format!(
-                                "ade-new-machine-shape-{}",
-                                shape.id()
-                            )))
-                            .debug_selector(move || format!("ade-new-machine-shape-{}", shape.id()))
-                            .flex_1()
-                            .min_w_0()
-                            .h(px(visuals::bench().choice_height))
-                            .rounded(px(visuals::corners().field))
-                            .bg(if selected { sel_bg } else { tile_bg })
-                            .border(px(if selected { 1.5 } else { 1. }))
-                            .border_color(if selected {
-                                t.text
-                            } else {
-                                theme::fade(t.border, 0.)
-                            })
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor(theme::clickable_cursor())
-                            .hover(move |s| s.bg(if selected { sel_bg } else { hover_bg }))
-                            .tooltip(tooltip(tip))
-                            .on_click(cx.listener(move |s, _, _, cx| s.select_shape(shape, cx)))
-                            .child(ComputerMark::new(shape, sheet.color).size(21.).still(true)),
-                    );
-                }
-                for _ in chunk.len()..6 {
-                    row = row.child(div().flex_1().min_w_0());
-                }
-                shape_grid = shape_grid.child(row);
-            }
+                            .size(px(19.))
+                            .rounded_full()
+                            .bg(theme::computer_mark_body(hex, t.dark)),
+                    ),
+            );
+        }
 
-            let mut color_row = h_flex()
-                .w_full()
-                .justify_center()
-                .gap(px(visuals::spacing().normal))
-                .items_center();
-            for (idx, &hex) in COMPUTER_COLORS.iter().enumerate() {
-                let selected = hex == sheet.color;
-                let ring_color = if selected {
-                    t.text
-                } else {
-                    theme::fade(t.text, 0.)
-                };
-                color_row = color_row.child(
-                    div()
-                        .id(("ade-new-machine-color", idx))
-                        .debug_selector(move || format!("ade-new-machine-color-{idx}"))
-                        .size(px(22.))
-                        .rounded_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .border(px(1.5))
-                        .border_color(ring_color)
-                        .cursor(theme::clickable_cursor())
-                        .tooltip(tooltip(tr(computer_color_label_key(hex))))
-                        .on_click(cx.listener(move |s, _, _, cx| s.select_color(hex, cx)))
-                        .child(
-                            div()
-                                .size(px(15.))
-                                .rounded_full()
-                                .bg(theme::computer_mark_body(hex, t.dark)),
-                        ),
-                );
-            }
-
-            v_flex()
-                .id("ade-new-machine-appearance-panel")
-                .debug_selector(|| "ade-new-machine-appearance-panel".into())
-                .w_full()
-                .mb(px(visuals::components().launcher.new_machine_gap))
-                .p(px(visuals::spacing().content))
-                .gap(px(visuals::spacing().content))
-                .rounded(px(visuals::bench().hero_radius))
-                .bg(panel_bg)
-                .border_1()
-                .border_color(t.divider)
-                .child(shape_grid)
-                .child(color_row)
-                .into_any_element()
-        });
-
-        // Full-bleed horizontal divider.
-        let divider = div()
-            .mx(px(-visuals::spacing().dialog))
-            .h(px(1.))
-            .bg(t.divider)
-            .mb(px(visuals::spacing().content));
-
-        let mut owner_section = v_flex().w_full().gap(px(visuals::spacing().micro));
+        let mut owner_section = v_flex()
+            .w_full()
+            .pt(px(visuals::spacing().block))
+            .gap(px(visuals::spacing().compact))
+            .border_t_1()
+            .border_color(t.divider);
         if let Some(org) = teams.first() {
             let id = org.id.clone();
             owner_section = owner_section.child(
                 h_flex()
                     .debug_selector(move || format!("ade-current-organization-{id}"))
-                    .gap(px(visuals::spacing().inline))
-                    .child(crate::features::cloud::machine_mark(org))
+                    .w_full()
+                    .min_h(px(visuals::bench().field_height))
+                    .gap(px(visuals::spacing().section))
+                    .items_center()
                     .child(
                         div()
-                            .text_color(t.muted)
                             .text_size(px(visuals::labels().meta))
-                            .child(tf(
-                                "ade.newMachine.forTeam",
-                                &[("team", Arg::Text(crate::features::cloud::machine_name(org)))],
-                            )),
+                            .text_color(t.muted)
+                            .child(tr("ade.newMachine.workspace")),
+                    )
+                    .child(div().flex_1())
+                    .when(!sheet.invited_emails.is_empty(), |d| {
+                        d.child(
+                            h_flex()
+                                .id("ade-workspace-invites")
+                                .debug_selector(|| "ade-workspace-invites".into())
+                                .items_center()
+                                .gap(px(visuals::spacing().tight))
+                                .text_color(t.muted)
+                                .text_size(px(visuals::labels().meta))
+                                .tooltip(tooltip(tr("ade.newMachine.workspaceInvite")))
+                                .child(Icon::new("mail").with_size(px(13.)).color(t.muted))
+                                .child(sheet.invited_emails.len().to_string()),
+                        )
+                    })
+                    .child(
+                        h_flex()
+                            .min_w_0()
+                            .gap(px(visuals::spacing().control))
+                            .items_center()
+                            .child(crate::features::cloud::machine_mark(org))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_color(t.text)
+                                    .text_size(px(theme::font_size(13.)))
+                                    .child(crate::features::cloud::machine_name(org)),
+                            ),
                     ),
             );
         }
         if let Some(org) = chosen {
-            owner_section =
-                owner_section.child(self.render_collaborator_picker(sheet, &org.id, t, cx));
+            owner_section = owner_section.child(self.access_row(sheet, &org.id, t, cx));
         } else {
             owner_section = owner_section.child(tr("ade.newMachine.noSpaceAvailable"));
         }
 
-        // Footer: clean right-aligned Cancel + "Turn on {name}".
-        let turn_on_label = tf(
-            "ade.newMachine.turnOn",
-            &[("name", Arg::Text(display_or_ellipsis))],
-        );
-        let footer = h_flex()
-            .w_full()
-            .items_center()
-            .justify_end()
-            .gap(px(visuals::spacing().normal))
-            .mt(px(visuals::spacing().panel))
-            .child(
-                Button::new("ade-new-machine-cancel")
-                    .debug_selector(|| "ade-new-machine-cancel".into())
-                    .variant(ButtonVariant::Secondary)
-                    .label(tr("ade.newMachine.cancel"))
-                    .h(px(visuals::bench().field_height))
-                    .on_click(cx.listener(|s, _, _, cx| s.dismiss(cx))),
-            )
-            .child(
-                Button::new("ade-new-machine-submit")
-                    .debug_selector(|| "ade-new-machine-submit".into())
-                    .variant(ButtonVariant::Solid)
-                    .label(turn_on_label)
-                    .h(px(visuals::bench().field_height))
-                    .disabled(!can_submit)
-                    .on_click(cx.listener(|s, _, window, cx| s.submit(window, cx))),
-            );
-
         v_flex()
             .w_full()
+            .items_center()
             .child(name_block)
-            .children(appearance_panel)
-            .child(divider)
-            .child(owner_section)
+            .child(color_row)
+            .child(owner_section.mt(px(visuals::spacing().wide)))
             .when_some(sheet.error.clone(), |d, err| {
                 d.child(
                     div()
                         .debug_selector(|| "ade-new-machine-error".into())
                         .mt(px(visuals::spacing().normal))
-                        .px(px(visuals::spacing().normal))
                         .text_size(px(visuals::labels().meta))
                         .text_color(t.danger)
                         .child(err),
                 )
             })
-            .child(footer)
+            .child(
+                Button::new("ade-new-machine-submit")
+                    .debug_selector(|| "ade-new-machine-submit".into())
+                    .variant(ButtonVariant::Solid)
+                    .label(tr("ade.newMachine.create"))
+                    .w_full()
+                    .h(px(38.))
+                    .mt(px(visuals::spacing().panel))
+                    .disabled(!can_submit)
+                    .on_click(cx.listener(|s, _, window, cx| s.submit(window, cx))),
+            )
+            .when(self.can_connect_existing(cx), |d| {
+                d.child(
+                    Button::new("ade-new-machine-guide")
+                        .debug_selector(|| "ade-new-machine-guide".into())
+                        .variant(ButtonVariant::Ghost)
+                        .small()
+                        .label(tr("ade.newMachine.connectExisting"))
+                        .trailing(Icon::new("chevron-right").with_size(px(12.)).color(t.muted))
+                        .mt(px(visuals::spacing().normal))
+                        .on_click(cx.listener(|s, _, w, cx| s.open_guide(w, cx))),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn access_row(
+        &self,
+        sheet: &NewMachineSheet,
+        team_id: &str,
+        t: &Theme,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let email = crate::app::user_account::email(cx).unwrap_or_default();
+        let count = sheet.invited_user_ids.len();
+        let mut people = h_flex()
+            .items_center()
+            .when(count == 0, |d| {
+                d.child(
+                    div()
+                        .mr(px(visuals::spacing().normal))
+                        .text_size(px(visuals::labels().meta))
+                        .text_color(t.muted)
+                        .child(tr("ade.newMachine.onlyYou")),
+                )
+            })
+            .child(crate::app::user_account::avatar(&email, 22.));
+        let names = self
+            .team_members
+            .get(team_id)
+            .into_iter()
+            .flatten()
+            .filter(|m| sheet.invited_user_ids.contains(&m.user_id))
+            .map(|m| (mark_tone(&m.user_id) as usize, m.label().to_owned()));
+        for (i, (tone, label)) in names.take(3).enumerate() {
+            people = people.child(
+                div()
+                    .id(("new-access-avatar", i))
+                    .ml(px(-visuals::spacing().mark))
+                    .debug_selector(move || format!("ade-new-machine-guest-{i}"))
+                    .tooltip(tooltip(label.clone()))
+                    .child(PersonMark::new(tone, mark_initial(&label)).side(22.)),
+            );
+        }
+        h_flex()
+            .w_full()
+            .min_h(px(visuals::bench().field_height))
+            .gap(px(visuals::spacing().control))
+            .items_center()
+            .child(
+                div()
+                    .text_size(px(visuals::labels().meta))
+                    .text_color(t.muted)
+                    .child(tr("ade.newMachine.access")),
+            )
+            .child(div().flex_1())
+            .child(people)
+            .when(count > 3, |d| {
+                d.child(div().text_color(t.muted).child(format!("+{}", count - 3)))
+            })
+            .child(
+                IconButton::new("ade-new-machine-access", "plus")
+                    .debug_selector(|| "ade-new-machine-access".into())
+                    .label(tr("ade.newMachine.inviteHeading"))
+                    .with_size(px(visuals::bench().machine_badge))
+                    .color(t.muted)
+                    .rounded_full()
+                    .border_1()
+                    .border_color(t.border_strong)
+                    .on_click(cx.listener(|s, _, w, cx| s.open_access(w, cx))),
+            )
             .into_any_element()
     }
 
@@ -577,10 +739,15 @@ impl NewCloudMachine {
             );
         }
 
+        let mut pending = h_flex()
+            .w_full()
+            .flex_wrap()
+            .gap(px(visuals::spacing().inline))
+            .items_center();
         for (idx, email) in sheet.invited_emails.iter().enumerate() {
             let email_rm = email.clone();
             let selector = format!("ade-new-machine-email-{idx}");
-            chips = chips.child(
+            pending = pending.child(
                 h_flex()
                     .id(SharedString::from(selector.clone()))
                     .debug_selector(move || selector.clone())
@@ -621,7 +788,6 @@ impl NewCloudMachine {
             );
         }
 
-        let has_chips = !members.is_empty() || !sheet.invited_emails.is_empty();
         let invite_row = h_flex()
             .w_full()
             .gap(px(visuals::spacing().inline))
@@ -646,10 +812,12 @@ impl NewCloudMachine {
                     .variant(ButtonVariant::Outline)
                     .label(tr("ade.newMachine.inviteAdd"))
                     .h(px(28.))
-                    .on_click(cx.listener(|s, _, _, cx| s.add_invite_email(cx))),
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.add_invite_email(cx);
+                    })),
             );
 
-        let mut panel = v_flex()
+        let panel = v_flex()
             .id("ade-new-machine-collaborators")
             .debug_selector(|| "ade-new-machine-collaborators".into())
             .w_full()
@@ -666,18 +834,18 @@ impl NewCloudMachine {
                     .text_color(t.muted)
                     .child(tr("ade.newMachine.inviteHeading")),
             );
-        if has_chips {
-            panel = panel.child(chips);
-        } else {
-            panel = panel.child(
+        panel
+            .when(!members.is_empty(), |d| d.child(chips))
+            .child(
                 div()
                     .text_size(px(visuals::labels().note))
+                    .text_color(t.muted)
                     .line_height(relative(1.4))
-                    .text_color(t.subtle)
-                    .child(tr("ade.newMachine.noTeammatesYet")),
-            );
-        }
-        panel.child(invite_row).into_any_element()
+                    .child(tr("ade.newMachine.workspaceInvite")),
+            )
+            .when(!sheet.invited_emails.is_empty(), |d| d.child(pending))
+            .child(invite_row)
+            .into_any_element()
     }
 
     #[allow(clippy::too_many_arguments)]

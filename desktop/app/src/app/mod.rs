@@ -22,6 +22,7 @@ mod cloud_computer_ui;
 mod cloud_members_ui;
 pub(crate) mod coachmarks;
 mod command;
+mod computer_guide;
 mod context;
 mod create_machine;
 mod dialogs;

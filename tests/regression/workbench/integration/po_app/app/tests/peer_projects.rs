@@ -568,6 +568,14 @@ fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppCont
             assert!(fleet.endpoints[0].turns.lock().unwrap().is_empty());
             return;
         }
+        // The setup guide is reached from cloud creation in an enabled workspace.
+        view.update(cx, |s, cx| {
+            s.prefs.store.update(cx, |p, cx| {
+                p.change(|p| p.experimental.cloud_workspace = true, cx);
+            });
+        });
+        cx.run_until_parked();
+        draw(cx);
         // Visibility belongs to this sidebar, independent of grants and platform.
         let mut linux = fleet.catalog.clone();
         linux["devices"][2]["platform"] = json!("linux");
@@ -596,7 +604,11 @@ fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppCont
                 assert_eq!(cx.debug_bounds(TILE[remote]).is_none(), hidden);
                 if hidden {
                     click(cx, "agent-sidebar-grid-add");
+                    click(cx, "ade-new-machine-guide");
                     click(cx, "agent-sidebar-restore-computer");
+                    click(cx, "ade-new-machine-guide-back");
+                    command(&view, cx, Command::Escape);
+                    draw(cx);
                     assert!(cx.debug_bounds(TILE[remote]).is_some());
                 }
             }

@@ -2043,16 +2043,11 @@ impl Shell {
             AgentSidebarEvent::RefreshCloudCatalog => {
                 self.refresh_cloud_catalog(true, cx);
             }
-            AgentSidebarEvent::SignIn | AgentSidebarEvent::AddComputer => {
+            AgentSidebarEvent::SignIn => {
                 self.set_popover(None, cx);
-                use window_cloud::sign_in::Reason;
-                let reason = if matches!(event, AgentSidebarEvent::AddComputer) {
-                    Reason::AddComputer
-                } else {
-                    Reason::Account
-                };
-                self.cloud
-                    .update(cx, |c, cx| c.open_ade_sign_in(reason, window, cx));
+                self.cloud.update(cx, |c, cx| {
+                    c.open_ade_sign_in(window_cloud::sign_in::Reason::Account, window, cx)
+                });
             }
             AgentSidebarEvent::TopUp => self.open_credit_sheet(window, cx),
             AgentSidebarEvent::StorageFull(org) => self.open_capacity_billing(
