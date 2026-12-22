@@ -51,7 +51,7 @@ fn describe(event: &ComposerEvent) -> String {
         ComposerEvent::Submit => "submit".into(),
         ComposerEvent::Stop => "stop".into(),
         ComposerEvent::Paste(_) => "paste".into(),
-        ComposerEvent::PickFiles => "pick files".into(),
+        ComposerEvent::ToggleResources => "toggle resources".into(),
         ComposerEvent::Command(name) => format!("command {name}"),
         ComposerEvent::SetShared(shared) => format!("shared {shared}"),
         ComposerEvent::SetChatSync(synced) => format!("chat-sync {synced}"),
@@ -644,7 +644,7 @@ fn replies_keep_actions_inline_and_model_and_effort_below_the_card(cx: &mut Test
     let send = cx.debug_bounds("agent-composer-action").unwrap();
     cx.simulate_click(attach.center(), Modifiers::none());
     cx.simulate_click(send.center(), Modifiers::none());
-    assert_eq!(*log.borrow(), ["pick files", "submit"]);
+    assert_eq!(*log.borrow(), ["toggle resources", "submit"]);
 }
 
 #[gpui::test]
@@ -839,7 +839,7 @@ fn afterglow_controls_follow_capabilities_and_running_state(cx: &mut TestAppCont
     assert!(attach.top() < send.top());
     cx.simulate_click(attach.center(), Modifiers::none());
     cx.simulate_click(send.center(), Modifiers::none());
-    assert_eq!(log.borrow().as_slice(), ["pick files"]);
+    assert_eq!(log.borrow().as_slice(), ["toggle resources"]);
     composer.update_in(cx, |c, w, cx| {
         c.set_input(
             ComposerInput {
@@ -855,5 +855,5 @@ fn afterglow_controls_follow_capabilities_and_running_state(cx: &mut TestAppCont
     assert!(cx.debug_bounds("agent-template-attach").is_none());
     let stop = cx.debug_bounds("agent-composer-action").unwrap();
     cx.simulate_click(stop.center(), Modifiers::none());
-    assert_eq!(log.borrow().as_slice(), ["pick files", "stop"]);
+    assert_eq!(log.borrow().as_slice(), ["toggle resources", "stop"]);
 }

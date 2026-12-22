@@ -87,7 +87,7 @@ impl UnifiedChatConversation {
             ComposerEvent::Submit => self.submit(window, cx),
             ComposerEvent::Stop => self.session.stop(),
             ComposerEvent::Paste(pasted) => self.stage_pasted_files(pasted, window, cx),
-            ComposerEvent::PickFiles => self.pick_files(window, cx),
+            ComposerEvent::ToggleResources => self.computer.toggle_menu(),
             ComposerEvent::SetShared(shared) => self.session.set_shared(*shared),
             ComposerEvent::SetChatSync(synced) => {
                 if let (Some(toggle), Some(sid)) = (

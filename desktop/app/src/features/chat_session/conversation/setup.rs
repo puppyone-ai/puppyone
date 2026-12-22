@@ -106,6 +106,16 @@ impl UnifiedChatConversation {
         (!trimmed.is_empty()).then(|| trimmed.to_owned())
     }
 
+    pub(crate) fn set_launcher_submission(
+        &mut self,
+        submission: super::computers::LauncherSubmission,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.computer = submission.computer;
+        self.set_seeded_submission(submission.prompt, window, cx);
+    }
+
     /// Arms a one-shot launcher handoff (text + optional staged attachments)
     /// that stages references once the runtime settles and auto-submits.
     pub fn set_seeded_submission(

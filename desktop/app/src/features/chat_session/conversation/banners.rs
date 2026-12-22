@@ -48,9 +48,6 @@ impl UnifiedChatConversation {
             ));
         }
 
-        if let Some(picker) = self.computer_picker(snapshot, &a, cx) {
-            banners.push(picker);
-        }
         if let Some(notice) = self.drop_notice.clone() {
             banners.push(subtle_dock_banner(
                 "hosted-drop-notice",

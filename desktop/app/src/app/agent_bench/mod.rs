@@ -13,6 +13,7 @@
 //! - [`history`] — Cross-runtime History browser hosting and session restore.
 mod attachments;
 mod composer;
+mod computers;
 mod history;
 #[cfg(test)]
 #[path = "../../../../../tests/regression/workbench/integration/po_app/app/agent_bench/tests.rs"]
@@ -45,8 +46,9 @@ use crate::features::agent_bench::{
     AgentBench, AgentBenchHost, AgentBenchItem, AgentBenchView, Id, ItemKind, LauncherContext,
     PendingCard, RetainedItem,
 };
+use crate::features::chat_session::computers::LauncherSubmission;
 use crate::features::chat_session::{
-    AgentSessionControl, AgentSessionControlId, HistoryBrowser, PickerEvent, SeededSubmission,
+    AgentSessionControl, AgentSessionControlId, HistoryBrowser, PickerEvent,
     SessionPickers, filter_launcher_inspection,
 };
 use crate::features::cloud::{CloudCatalog, hosted_installation};
@@ -668,7 +670,7 @@ impl AgentBenchLauncher {
             && self.remote_draft(LauncherSlot::Tab(tab)).is_none()
         {
             let slot = LauncherSlot::of(group, Some(tab));
-            self.page_mut(slot, cx).target = DraftTarget::Cloud(project_id.clone());
+            self.page_mut(slot, cx).set_target(DraftTarget::Cloud(project_id.clone()));
             let cloud_root = ConnectionTarget::cloud_tab_root(&project_id);
             workbench.update(cx, |wb, cx| {
                 wb.set_launcher_root(tab, cloud_root, cx);
@@ -755,7 +757,7 @@ impl AgentBenchLauncher {
         }
         for page in self.pages.values_mut() {
             if page.target.cloud_id() == Some(project_id) {
-                page.target = DraftTarget::Local;
+                page.set_target(DraftTarget::Local);
             }
         }
         if let Some(workbench) = self.workbench.upgrade()
@@ -1008,7 +1010,7 @@ impl AgentBenchLauncher {
         }
         for page in self.pages.values_mut() {
             if matches!(&page.target, DraftTarget::Cloud(id) if id == project_id) {
-                page.target = DraftTarget::Local;
+                page.set_target(DraftTarget::Local);
                 page.members_popover_open = false;
             }
         }
@@ -1056,7 +1058,7 @@ impl AgentBenchLauncher {
         self.active_cloud_target = None;
         self.pending_cloud_prompt = None;
         for page in self.pages.values_mut() {
-            page.target = DraftTarget::Local;
+            page.set_target(DraftTarget::Local);
         }
         let home = crate::platform::paths::home_dir();
         if let Some(workbench) = self.workbench.upgrade() {
@@ -1119,7 +1121,7 @@ impl AgentBenchLauncher {
                 {
                     let slot = LauncherSlot::of(group, Some(tab));
                     if let Some(page) = self.pages.get_mut(&slot) {
-                        page.target = DraftTarget::Local;
+                        page.set_target(DraftTarget::Local);
                     }
                     workbench.update(cx, |wb, cx| {
                         wb.set_launcher_root(tab, root.clone(), cx);
@@ -1527,6 +1529,13 @@ impl AgentBenchLauncher {
 
     fn on_input_changed(&mut self, slot: LauncherSlot, cx: &mut Context<Self>) {
         self.sync_page_attachments(slot, cx);
+        if let Some(page) = self.pages.get_mut(&slot)
+            && let Some(input) = &page.input
+            && page.computer.needs_document(input.read(cx).text())
+        {
+            let (text, files) = crate::features::chat_session::prompt_document(input.read(cx), cx);
+            page.computer.edited(&text, &files);
+        }
         self.clear_notice(slot);
         cx.notify();
     }
@@ -2280,11 +2289,24 @@ impl AgentBenchLauncher {
                     .and_then(|wb| wb.read(cx).group_of(id))
             })
             .unwrap_or(fallback_group);
-        let submission = self.build_seeded_submission(slot, cx);
+        let mut computer = self.page_mut(slot, cx).computer.clone();
+        computer.close_menu();
+        if target_cloud.is_none() && computer.needs_document(&prompt) {
+            let (text, files) = crate::features::chat_session::prompt_document(input.read(cx), cx);
+            if let Err(reason) = computer.resolve(&text, &files, cx) {
+                self.set_notice(slot, reason, cx);
+                return;
+            }
+        }
+        let submission = LauncherSubmission {
+            prompt: self.build_seeded_submission(slot, cx),
+            computer,
+        };
         self.set_picker_open(slot, false, cx);
         self.clear_notice(slot);
         if let Some(page) = self.pages.get_mut(&slot) {
             page.attachments.clear();
+            page.computer = Default::default();
         }
         input.update(cx, |i, cx| i.set_text("", cx));
         if let Some(cloud_project) = target_cloud {
@@ -2812,23 +2834,20 @@ impl AgentBenchLauncher {
             group,
             tab,
             runtime_id,
-            SeededSubmission {
-                text: initial_prompt.to_owned(),
-                ..Default::default()
-            },
+            LauncherSubmission::plain(initial_prompt),
             window,
             cx,
         );
     }
 
     /// Launches a fresh local Agent chat tab on `runtime_id` with a full
-    /// [`SeededSubmission`] (text segments + staged file/image attachments).
+    /// [`LauncherSubmission`] (text segments + staged file/image attachments).
     fn launch_seeded_submission(
         &mut self,
         group: Id,
         tab: Option<Id>,
         runtime_id: &str,
-        submission: SeededSubmission,
+        submission: LauncherSubmission,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

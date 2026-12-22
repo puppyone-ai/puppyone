@@ -148,7 +148,7 @@ pub enum ComposerEvent {
     /// `onPaste`: images and files from the clipboard.
     Paste(PastedFiles),
     /// `+`: files from this computer.
-    PickFiles,
+    ToggleResources,
     /// A slash command was chosen.
     Command(String),
     /// Toggled collaborative task visibility (`true` = Team visible, `false` = Only me).
@@ -316,7 +316,47 @@ pub fn can_submit(state: &AgentControllerState, view: &AgentChatViewModel) -> bo
         && (!view.running || (view.queue_available && !state.stopping))
 }
 
-/// UTF-16 offset → byte offset in `text`.
+/// Read an editor and its inline file tokens together in UTF-16 units.
+pub(crate) fn prompt_document(input: &TextInput, cx: &App) -> (String, Vec<PromptMention>) {
+    // Read with the tokens: right after an insertion the cached text
+    // is still the previous one.
+    let text = input.current_text(cx);
+    let mentions = input
+        .token_spans(cx)
+        .into_iter()
+        .filter(|(_, range)| {
+            range.start <= range.end
+                && range.end <= text.len()
+                && text.is_char_boundary(range.start)
+                && text.is_char_boundary(range.end)
+        })
+        .map(|(id, range)| PromptMention {
+            reference_id: id,
+            start: crate::text::len16(&text[..range.start]),
+            end: crate::text::len16(&text[..range.end]),
+        })
+        .collect();
+    (text, mentions)
+}
+
+pub(crate) fn prompt_content(text: &str, mentions: &[PromptMention]) -> InputContent {
+    let mut content = InputContent::new(text.to_owned());
+    for mention in mentions {
+        let start = byte_offset(text, mention.start);
+        let end = byte_offset(text, mention.end);
+        let id = mention.reference_id.clone();
+        let label = text[start..end].to_string();
+        if let Ok(next) = content
+            .clone()
+            .with_token(start..end, InlineToken::new(id, label))
+        {
+            content = next;
+        }
+    }
+    content
+}
+
+/// UTF-16 offset to byte offset in the editor.
 fn byte_offset(text: &str, units: usize) -> usize {
     crate::text::head16(text, units).len()
 }
@@ -482,26 +522,7 @@ impl ComposerView {
     /// The composer's document as `(text, mentions)`: each token is one
     /// mention, its range in UTF-16 units.
     fn composer_document(&self, cx: &App) -> (String, Vec<PromptMention>) {
-        let input = self.input.read(cx);
-        // Read with the tokens: right after an insertion the cached text
-        // is still the previous one.
-        let text = input.current_text(cx);
-        let mentions = input
-            .token_spans(cx)
-            .into_iter()
-            .filter(|(_, range)| {
-                range.start <= range.end
-                    && range.end <= text.len()
-                    && text.is_char_boundary(range.start)
-                    && text.is_char_boundary(range.end)
-            })
-            .map(|(id, range)| PromptMention {
-                reference_id: id,
-                start: crate::text::len16(&text[..range.start]),
-                end: crate::text::len16(&text[..range.end]),
-            })
-            .collect();
-        (text, mentions)
+        prompt_document(self.input.read(cx), cx)
     }
 
     /// Whether `reference` belongs on the 40px visual image shelf rather than
@@ -521,19 +542,7 @@ impl ComposerView {
         if draft != self.shown_draft {
             let current = self.composer_document(cx);
             if current != draft {
-                let mut content = InputContent::new(draft.0.clone());
-                for mention in &draft.1 {
-                    let start = byte_offset(&draft.0, mention.start);
-                    let end = byte_offset(&draft.0, mention.end);
-                    let id = mention.reference_id.clone();
-                    let label = draft.0[start..end].to_string();
-                    if let Ok(next) = content
-                        .clone()
-                        .with_token(start..end, InlineToken::new(id, label))
-                    {
-                        content = next;
-                    }
-                }
+                let content = prompt_content(&draft.0, &draft.1);
                 self.input
                     .update(cx, |input, cx| input.set_content(content, window, cx));
             }

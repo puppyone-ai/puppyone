@@ -38,7 +38,7 @@ impl ComposerView {
                     Icon::new("plus").with_size(px(16.)).stroke(1.75),
                 )
                 .debug_selector(|| "agent-template-attach".into())
-                .label(t("agent.reference.addFromComputer"))
+                .label(t("agent.computer.add"))
                 .no_tooltip()
                 .with_size(px(COMPOSER_ACTION))
                 .size(px(COMPOSER_ACTION))
@@ -55,7 +55,7 @@ impl ComposerView {
                     },
                 )
                 .disabled(view.composer_disabled)
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(ComposerEvent::PickFiles)))
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(ComposerEvent::ToggleResources)))
                 .into_any_element(),
             );
         }

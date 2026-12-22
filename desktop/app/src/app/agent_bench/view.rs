@@ -873,6 +873,12 @@ impl AgentBenchLauncher {
             hero_card
         };
 
+        let hero_card = if chats {
+            self.with_computer_picker(hero_card, slot, group, tab, !cloud && !remote, &a, cx)
+        } else {
+            hero_card
+        };
+
         // Quiet drop/attachment status notice (e.g. cross-workspace refusal).
         let notice_row = self.notice(slot).map(|message| {
             let selector = format!("launcher-notice:{message}");

@@ -404,6 +404,7 @@ impl DraftTarget {
 /// Cohesive per-tab UI state for one launcher page instance.
 pub(super) struct LauncherPageState {
     pub input: Option<Entity<TextInput>>,
+    pub computer: crate::features::chat_session::computers::DraftComputer,
     pub pickers: Option<Entity<SessionPickers>>,
     pub picker_open: bool,
     /// The Agent one install away whose install the open session menu shows
@@ -440,9 +441,15 @@ pub(super) struct LauncherPageState {
 }
 
 impl LauncherPageState {
+    pub fn set_target(&mut self, target: DraftTarget) {
+        self.computer = Default::default();
+        self.target = target;
+    }
+
     pub fn new(heading_focus: FocusHandle, place_menu_focus: FocusHandle) -> Self {
         Self {
             input: None,
+            computer: Default::default(),
             pickers: None,
             picker_open: false,
             install_preview: None,

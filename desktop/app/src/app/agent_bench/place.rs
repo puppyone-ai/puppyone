@@ -190,7 +190,7 @@ impl AgentBenchLauncher {
         self.pool.close_isolated();
         let slot = LauncherSlot::Tab(tab);
         self.active_cloud_target = target.cloud_id().map(str::to_owned);
-        self.page_mut(slot, cx).target = target;
+        self.page_mut(slot, cx).set_target(target);
         match &self.pages[&slot].target {
             DraftTarget::Cloud(project) => {
                 let project = project.clone();
@@ -254,7 +254,7 @@ impl AgentBenchLauncher {
         };
         let cloud_root = ConnectionTarget::cloud_tab_root(&project_id);
         let moved = workbench.update(cx, |wb, cx| wb.set_launcher_root(tab, cloud_root, cx));
-        self.page_mut(slot, cx).target = DraftTarget::Cloud(project_id.clone());
+        self.page_mut(slot, cx).set_target(DraftTarget::Cloud(project_id.clone()));
         self.active_cloud_target = Some(project_id.clone());
         self.ensure_cloud_chat_plane(&project_id, cx);
         self.pool.begin_connect(&project_id);
@@ -354,7 +354,7 @@ impl AgentBenchLauncher {
             return false;
         };
         let was_cloud = self.is_slot_cloud(slot, None) || self.active_cloud_target.is_some();
-        self.page_mut(slot, cx).target = DraftTarget::Local;
+        self.page_mut(slot, cx).set_target(DraftTarget::Local);
         self.active_cloud_target = None;
         self.pending_cloud_prompt = None;
         let moved = workbench.update(cx, |wb, cx| wb.set_launcher_root(tab, root.clone(), cx));

@@ -117,6 +117,19 @@ pub fn current(cx: &App) -> Option<&HostCatalog> {
     .then_some(catalog)
 }
 
+/// A picker should distinguish an empty list from a catalog that cannot be read yet.
+pub fn catalog_notice(cx: &App) -> Option<&'static str> {
+    if crate::features::cloud::account::broker_and_binding(cx).is_none() {
+        Some("native.billing.signComputer")
+    } else if read(cx).is_some_and(|c| c.reading()) {
+        Some("agent.computer.loading")
+    } else if read(cx).is_some_and(|c| c.error()) {
+        Some("hosts.access.network")
+    } else {
+        None
+    }
+}
+
 /// The signed-in account's Hosts pool, or `None` when signed out.
 pub fn account_hosts(cx: &mut App) -> Option<Arc<Hosts>> {
     if crate::features::cloud::account::signing_in(cx) {

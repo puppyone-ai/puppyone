@@ -6,23 +6,23 @@ use crate::agent::contract::session_port::MachineKind;
 use crate::features::chat_session::{AgentTheme, session::ComputerSelection};
 use crate::features::{flags, hosts};
 use crate::localization::{bidi_isolate, t};
-use crate::theme;
+mod picker;
 use crate::workspace::hosts::computer::Target;
-use gpui::{prelude::*, *};
-use gpui_kit::base::{h_flex, v_flex};
+use gpui::*;
 use std::ops::Range;
 
 #[derive(Clone, PartialEq, Eq)]
-pub(super) struct Choice {
+pub(crate) struct Choice {
     alias: String,
     label: String,
     target: Target,
 }
 
-#[derive(Default)]
-pub(super) struct DraftComputer {
+#[derive(Clone, Default)]
+pub(crate) struct DraftComputer {
     selected: Option<Choice>,
-    text_only: bool,
+    text_only: Option<String>,
+    menu: bool,
 }
 
 fn alias(name: &str) -> String {
@@ -65,7 +65,13 @@ fn replace(draft: &mut String, files: &mut [PromptMention], range: Range<usize>,
     let start = draft[..range.start].encode_utf16().count();
     let old = draft[range.clone()].encode_utf16().count();
     let space = if range.end == draft.len() { " " } else { "" };
-    let replacement = format!("@{name}{space}");
+    let prefix = if range.is_empty() && draft[..range.start].ends_with(|c: char| !c.is_whitespace())
+    {
+        " "
+    } else {
+        ""
+    };
+    let replacement = format!("{prefix}@{name}{space}");
     let new = replacement.encode_utf16().count();
     for file in files.iter_mut().filter(|m| m.start >= start + old) {
         file.start = file.start - old + new;
@@ -74,49 +80,158 @@ fn replace(draft: &mut String, files: &mut [PromptMention], range: Range<usize>,
     draft.replace_range(range, &replacement);
 }
 
-fn choices(state: &UnifiedSessionState, cx: &App) -> Vec<Choice> {
-    if !state.draft.contains('@')
-        || state.capabilities.machine_kind != MachineKind::Local
-        || state.shared
-        || !flags::host_devices_available(cx)
-    {
-        return Vec::new();
+struct Row {
+    alias: String,
+    label: String,
+    target: Result<Target, &'static str>,
+}
+
+impl Row {
+    fn choice(&self) -> Option<Choice> {
+        Some(Choice {
+            alias: self.alias.clone(),
+            label: self.label.clone(),
+            target: self.target.as_ref().ok()?.clone(),
+        })
+    }
+}
+
+/// Keep visible peers discoverable even when none of their grants allows a command.
+/// The sidebar is not an authority. Only use the current account's catalog.
+fn rows(cx: &App) -> Vec<Row> {
+    let mut rows = Vec::new();
+    if !flags::host_devices_available(cx) {
+        return rows;
     }
     let Some(catalog) = hosts::current(cx) else {
-        return Vec::new();
+        return rows;
     };
-    let mut rows = Vec::new();
-    for device in catalog.others().filter(|d| catalog.reachable(d, cx)) {
+    for device in catalog.others() {
         let name = alias(&device.name);
-        if name.is_empty() || name.len() > 256 {
+        let label = bidi_isolate(&catalog.device_label(device));
+        let reason = if device.paused() {
+            Some(t("native.chatApps.statusPaused"))
+        } else if !catalog.reachable(device, cx) {
+            Some(t("hosts.paths.offline"))
+        } else if name.is_empty() || name.len() > 256 || device.id.starts_with("vm:") {
+            Some(t("agent.computer.unavailable"))
+        } else if !device.readable_projects().any(|f| !f.is_home) {
+            Some(t("agent.computer.needsFolder"))
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
+            rows.push(Row {
+                alias: name,
+                label,
+                target: Err(reason),
+            });
             continue;
         }
-        for folder in device.readable_projects() {
-            if let Some(target) = Target::resolve(device, &folder.id) {
-                let label = format!(
-                    "{}  /  {}",
-                    bidi_isolate(&catalog.device_label(device)),
-                    bidi_isolate(&device.path_label(folder))
-                );
-                rows.push(Choice {
-                    alias: name.clone(),
-                    label,
-                    target,
-                });
-            }
+        for folder in device.readable_projects().filter(|f| !f.is_home) {
+            rows.push(Row {
+                alias: name.clone(),
+                label: format!("{}  /  {}", label, bidi_isolate(&device.path_label(folder))),
+                target: Target::resolve(device, &folder.id)
+                    .ok_or_else(|| t("agent.computer.needsTerminal")),
+            });
         }
     }
     rows
 }
 
+/// Desktop-only, per-launch intent. Never serialized into a chat or its history.
+pub(crate) struct LauncherSubmission {
+    pub prompt: crate::features::chat_session::SeededSubmission,
+    pub computer: DraftComputer,
+}
+
+impl LauncherSubmission {
+    pub(crate) fn plain(text: &str) -> Self {
+        Self {
+            prompt: crate::features::chat_session::SeededSubmission {
+                text: text.to_owned(),
+                ..Default::default()
+            },
+            computer: Default::default(),
+        }
+    }
+}
+
+pub(crate) enum Pick {
+    Attach,
+    Dismiss,
+    Choose(Choice),
+}
+
+fn local(state: &UnifiedSessionState) -> bool {
+    state.capabilities.machine_kind == MachineKind::Local && !state.shared
+}
+
 impl DraftComputer {
-    pub(super) fn edited(&mut self, text: &str, files: &[PromptMention]) {
-        self.text_only = false;
-        if let Some(choice) = &self.selected
-            && !mention(text, files).is_some_and(|r| text[r.start + 1..r.end] == choice.alias)
+    pub(crate) fn needs_document(&self, text: &str) -> bool {
+        self.menu || self.selected.is_some() || self.text_only.is_some() || text.contains('@')
+    }
+
+    pub(crate) fn toggle_menu(&mut self) {
+        self.menu = !self.menu;
+    }
+
+    pub(crate) fn close_menu(&mut self) {
+        self.menu = false;
+    }
+
+    pub(crate) fn dismiss(&mut self, text: &str, files: &[PromptMention]) {
+        if !self.menu {
+            self.selected = None;
+            self.text_only = mention(text, files).map(|r| text[r.start + 1..r.end].to_owned());
+        }
+        self.close_menu();
+    }
+
+    pub(crate) fn edited(&mut self, text: &str, files: &[PromptMention]) {
+        self.close_menu();
+        let typed = mention(text, files).map(|r| &text[r.start + 1..r.end]);
+        if self.text_only.as_deref() != typed {
+            self.text_only = None;
+        }
+        if self
+            .selected
+            .as_ref()
+            .is_some_and(|c| Some(c.alias.as_str()) != typed)
         {
             self.selected = None;
         }
+    }
+
+    pub(crate) fn choose(
+        &mut self,
+        choice: Choice,
+        text: &mut String,
+        files: &mut [PromptMention],
+        cx: &App,
+    ) -> bool {
+        if !rows(cx)
+            .iter()
+            .any(|r| r.choice().as_ref() == Some(&choice))
+        {
+            return false;
+        }
+        let range = mention(text, files).filter(|r| {
+            !self.menu
+                || self.selected.is_some()
+                || (r.end == text.len()
+                    && choice
+                        .alias
+                        .to_lowercase()
+                        .starts_with(&text[r.start + 1..r.end].to_lowercase()))
+        });
+        let end = text.len();
+        replace(text, files, range.unwrap_or(end..end), &choice.alias);
+        self.selected = Some(choice);
+        self.text_only = None;
+        self.close_menu();
+        true
     }
 
     pub(super) fn selection(
@@ -124,16 +239,27 @@ impl DraftComputer {
         state: &UnifiedSessionState,
         cx: &App,
     ) -> Result<Option<ComputerSelection>, &'static str> {
-        if self.text_only {
-            return Ok(None);
+        if !local(state) {
+            return if self.selected.is_some() {
+                Err(t("agent.computer.unavailable"))
+            } else {
+                Ok(None)
+            };
         }
-        let Some(range) = mention(&state.draft, &state.draft_mentions) else {
-            return Ok(None);
-        };
-        let typed = &state.draft[range.start + 1..range.end];
-        let options = choices(state, cx);
+        self.resolve(&state.draft, &state.draft_mentions, cx)
+    }
+
+    pub(crate) fn resolve(
+        &self,
+        text: &str,
+        files: &[PromptMention],
+        cx: &App,
+    ) -> Result<Option<ComputerSelection>, &'static str> {
+        let typed = mention(text, files).map(|r| &text[r.start + 1..r.end]);
         if let Some(choice) = &self.selected {
-            if typed != choice.alias || !options.contains(choice) {
+            if typed != Some(&choice.alias)
+                || !rows(cx).iter().any(|r| r.choice().as_ref() == Some(choice))
+            {
                 return Err(t("agent.computer.unavailable"));
             }
             let hosts = hosts::current(cx)
@@ -145,7 +271,11 @@ impl DraftComputer {
                 alias: choice.alias.clone(),
             }));
         }
-        if options.iter().any(|c| c.alias.eq_ignore_ascii_case(typed)) {
+        if let Some(name) = typed
+            && !name.is_empty()
+            && self.text_only.as_deref() != typed
+            && rows(cx).iter().any(|c| c.alias.eq_ignore_ascii_case(name))
+        {
             return Err(t("agent.computer.select"));
         }
         Ok(None)
@@ -159,125 +289,45 @@ impl UnifiedChatConversation {
         a: &AgentTheme,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if state.running() || state.submitting || self.computer.text_only {
+        if state.submitting {
             return None;
         }
-        let range = mention(&state.draft, &state.draft_mentions)?;
-        let typed = &state.draft[range.start + 1..range.end];
-        let mut rows = choices(state, cx);
-        let selected = self.computer.selected.as_ref();
-        if let Some(choice) = selected {
-            rows.retain(|c| c == choice);
-        } else {
-            let partial = range.end == state.draft.len();
-            rows.retain(|c| {
-                c.alias.eq_ignore_ascii_case(typed)
-                    || (partial && c.alias.to_lowercase().starts_with(&typed.to_lowercase()))
-            });
-            if rows.is_empty() {
-                return None;
-            }
-        }
-        let title = if rows.is_empty() {
-            t("agent.computer.unavailable")
-        } else if selected.is_some() {
-            t("agent.computer.selected")
-        } else {
-            t("agent.computer.select")
-        };
-        let hover = a.row_hover;
-        let mut list = v_flex()
-            .id("computer-choices")
-            .max_h(px(124.))
-            .overflow_y_scroll();
-        for (index, row) in rows.into_iter().enumerate() {
-            let range = range.clone();
-            let label = h_flex()
-                .min_w_0()
-                .gap(px(8.))
-                .px(px(6.))
-                .py(px(5.))
-                .child(
-                    div()
-                        .text_color(a.text)
-                        .truncate()
-                        .child(format!("@{}", row.alias)),
-                )
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(a.text_muted)
-                        .child(row.label.clone()),
-                );
-            list = if selected.is_some() {
-                list.child(label)
-            } else {
-                let draft = state.draft.clone();
-                list.child(
-                    label
-                        .id(("select-computer", index))
-                        .rounded(px(5.))
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            let mut current = this.session.snapshot();
-                            if current.draft != draft || !choices(&current, cx).contains(&row) {
-                                return;
-                            }
-                            replace(
+        self.computer.picker(
+            &state.draft,
+            &state.draft_mentions,
+            local(state),
+            a,
+            cx,
+            |this, action, window, cx| {
+                let mut current = this.session.snapshot();
+                this.drop_notice = None;
+                match action {
+                    Pick::Attach => {
+                        this.computer.close_menu();
+                        this.pick_files(window, cx);
+                    }
+                    Pick::Dismiss => this
+                        .computer
+                        .dismiss(&current.draft, &current.draft_mentions),
+                    Pick::Choose(choice) => {
+                        if local(&current)
+                            && this.computer.choose(
+                                choice,
                                 &mut current.draft,
                                 &mut current.draft_mentions,
-                                range.clone(),
-                                &row.alias,
-                            );
+                                cx,
+                            )
+                        {
                             this.set_draft(current.draft, current.draft_mentions);
-                            this.computer.selected = Some(row.clone());
-                            this.drop_notice = None;
                             this.on_state_change(window, cx);
-                            this.focus_composer(window, cx);
-                        })),
-                )
-            };
-        }
-        Some(
-            v_flex()
-                .w_full()
-                .p(px(6.))
-                .rounded(px(8.))
-                .border_1()
-                .border_color(a.border_subtle)
-                .bg(a.composer_surface)
-                .text_size(px(theme::ty().left.meta))
-                .child(
-                    h_flex()
-                        .justify_between()
-                        .gap(px(6.))
-                        .px(px(6.))
-                        .text_color(a.text_muted)
-                        .child(div().min_w_0().child(title))
-                        .child(
-                            div()
-                                .id("computer-as-text")
-                                .cursor_pointer()
-                                .rounded(px(4.))
-                                .px(px(4.))
-                                .py(px(3.))
-                                .hover(move |s| s.bg(hover))
-                                .child(t("agent.computer.textOnly"))
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.computer = DraftComputer {
-                                        text_only: true,
-                                        selected: None,
-                                    };
-                                    this.drop_notice = None;
-                                    this.focus_composer(window, cx);
-                                    cx.notify();
-                                })),
-                        ),
-                )
-                .child(list)
-                .into_any_element(),
+                        } else {
+                            this.drop_notice = Some(t("agent.computer.unavailable").into());
+                        }
+                    }
+                }
+                this.focus_composer(window, cx);
+                cx.notify();
+            },
         )
     }
 }

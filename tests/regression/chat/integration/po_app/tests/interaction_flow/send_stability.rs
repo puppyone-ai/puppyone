@@ -291,3 +291,60 @@ fn sending_moves_history_gradually_and_the_receipt_does_not_restart_it(cx: &mut 
     assert!(frames.windows(2).all(|p| p[0] >= p[1]), "{frames:?}");
     assert_eq!(frames[14], frames[16]);
 }
+
+#[gpui::test]
+fn computer_picker_in_reply_keeps_the_editor_in_place_and_offers_local_files(
+    cx: &mut TestAppContext,
+) {
+    let (chat, cx) = history(cx);
+    let attach = cx.debug_bounds("agent-template-attach").unwrap();
+    cx.simulate_input(" @");
+    draw(cx);
+    assert!(cx.debug_bounds("computer-empty").is_some());
+    assert!(cx.debug_bounds("computer-attach-files").is_none());
+    assert_eq!(cx.debug_bounds("agent-template-attach"), Some(attach));
+    click(cx, "computer-as-text");
+    assert!(cx.debug_bounds("computer-picker").is_none());
+    click(cx, "agent-template-attach");
+    assert!(cx.debug_bounds("computer-attach-files").is_some());
+    assert!(cx.debug_bounds("computer-empty").is_some());
+    assert_eq!(chat.text(cx), "继续 @");
+}
+
+#[gpui::test]
+fn computer_picker_in_first_turn_passes_a_reference_only_after_selection(cx: &mut TestAppContext) {
+    use crate::features::chat_session::computers::LauncherSubmission;
+    use crate::features::{cloud::account, flags, hosts};
+    let (chat, cx) = setup_on(cx, super::combined::models(), None);
+    cx.update(|_,cx| {
+        let (broker,browser) = crate::cloud::auth::account_fixture();
+        account::install_fixture(broker,browser,cx);
+        flags::open_host_devices_rollout(cx);
+        let data = json!({"devices":[
+            {"id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","name":"Desk","state":"active","online":true,
+            "folders":[{"name":"Project","id":"11111111-1111-4111-8111-111111111111","revision":2,
+            "state":"active","capabilities":["folder.read","folder.write","folder.shell"]}]}
+        ]});
+        let pool = hosts::account_hosts(cx).unwrap();
+        hosts::global(cx).update(cx,|h,cx| {
+            h.install_fixture(&data,"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",cx);
+            h.install(pool,h.devices().to_vec(),cx);
+        });
+    });
+    cx.simulate_input("compare @Desk");
+    draw(cx);
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert!(chat.machine.turns.lock().unwrap().is_empty());
+    click(cx, "select-computer-0");
+    let mut submission = LauncherSubmission::plain(&chat.text(cx));
+    submission.computer = chat.panel.read_with(cx, |panel, _| panel.computer.clone());
+    chat.panel.update_in(cx, |panel, window, cx| {
+        panel.set_launcher_submission(submission, window, cx)
+    });
+    chat.until(cx, |_| !chat.machine.turns.lock().unwrap().is_empty());
+    let turns = chat.machine.turns.lock().unwrap();
+    assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0].computer().unwrap().alias, "Desk");
+    assert_eq!(turns[0].prompt_text(), "compare @Desk");
+}

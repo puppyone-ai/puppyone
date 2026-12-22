@@ -3092,3 +3092,87 @@ fn local_launcher_distinguishes_host_inventory_from_legacy_and_missing_installat
     assert_eq!(rows[0].label, "From the Host");
     assert!(rows[0].executable.as_os_str().is_empty());
 }
+
+#[gpui::test]
+fn computer_picker_in_launcher_lists_peers_and_pins_only_the_clicked_folder(
+    cx: &mut TestAppContext,
+) {
+    use crate::features::{cloud::account, flags, hosts};
+    let (workbench, launcher, cx) = compose(cx);
+    let root = tempfile::tempdir().unwrap();
+    launcher.update(cx, |l, cx| l.show_local(root.path().to_owned(), cx));
+    let tab = workbench
+        .update(cx, |w, cx| w.new_launcher_tab(0, cx))
+        .unwrap();
+    draw(cx);
+    let input = launcher.read_with(cx, |l, _| l.tab_input(tab)).unwrap();
+    cx.update(|window, cx| {
+        window.activate_window();
+        input.focus_handle(cx).focus(window, cx);
+    });
+    draw(cx);
+    let bounds = cx.debug_bounds("launcher-composer-input").unwrap();
+    cx.simulate_input("@");
+    draw(cx);
+    draw(cx);
+    assert!(cx.debug_bounds("computer-empty").is_some());
+    assert_eq!(cx.debug_bounds("launcher-composer-input"), Some(bounds));
+
+    cx.update(|_,cx| {
+        let (broker,browser) = crate::cloud::auth::account_fixture();
+        account::install_fixture(broker,browser,cx);
+        flags::open_host_devices_rollout(cx);
+        let catalog = serde_json::json!({"devices":[
+            {"id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","name":"Studio PC","online":true,"state":"active",
+            "folders":[{"id":"11111111-1111-4111-8111-111111111111","name":"Project","state":"active","revision":7,
+            "capabilities":["folder.read","folder.write","folder.shell"]}]},
+            {"id":"cccccccc-cccc-4ccc-8ccc-cccccccccccc","name":"Laptop","online":true,"state":"active",
+            "folders":[{"id":"22222222-2222-4222-8222-222222222222","name":"Home","state":"active","is_home":true,
+            "capabilities":["folder.read","folder.write","folder.shell"]}]}
+        ]});
+        let pool = hosts::account_hosts(cx).unwrap();
+        hosts::global(cx).update(cx, |h,cx| {
+            h.install_fixture(&catalog,"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",cx);
+            h.install(pool,h.devices().to_vec(),cx);
+        });
+    });
+    let attach = cx.debug_bounds("launcher-attach-trigger").unwrap();
+    cx.simulate_click(attach.center(), gpui::Modifiers::default());
+    draw(cx);
+    assert!(cx.debug_bounds("computer-attach-files").is_some());
+    assert!(cx.debug_bounds("computer-disabled").is_some());
+    assert!(cx.debug_bounds("select-computer-1").is_none());
+    let target = cx.debug_bounds("select-computer-0").unwrap();
+    cx.simulate_click(target.center(), gpui::Modifiers::default());
+    draw(cx);
+    draw(cx);
+    let text = input.read_with(cx, |i, cx| i.current_text(cx));
+    assert_eq!(text, "@Studio-PC ");
+    launcher.read_with(cx, |l, cx| {
+        let state = &l.pages[&LauncherSlot::Tab(tab)].computer;
+        assert_eq!(
+            state.resolve(&text, &[], cx).unwrap().unwrap().alias,
+            "Studio-PC"
+        );
+        assert!(
+            crate::features::chat_session::computers::DraftComputer::default()
+                .resolve(&text, &[], cx)
+                .is_err()
+        );
+    });
+    cx.update(|_, cx| {
+        hosts::global(cx).update(cx, |h, cx| {
+            let mut peers = h.devices().to_vec();
+            peers[0].folders[0].revision += 1;
+            h.install(h.hosts().unwrap(), peers, cx);
+        })
+    });
+    launcher.read_with(cx, |l, cx| {
+        assert!(
+            l.pages[&LauncherSlot::Tab(tab)]
+                .computer
+                .resolve(&text, &[], cx)
+                .is_err()
+        );
+    });
+}
