@@ -5,17 +5,24 @@ use crate::features::sub_theme_catalog::style_id;
 use draft::{Saved, Swatches};
 use std::collections::BTreeMap;
 
+mod activation;
+mod handoff;
+pub(crate) use activation::{restore, wear};
+pub(crate) use handoff::{QuitAfterAppearance, can_select, finished_quitting, promote};
 mod board;
 mod chat;
 mod draft;
 pub(super) use board::Sample;
 pub(crate) use board::first_frame;
+#[cfg(feature = "dev-capture")]
+pub(super) use draft::Draft as CaptureDraft;
 #[cfg(test)]
 #[path = "../../../../../../tests/regression/ui/integration/po_app/ui_templates/creative.rs"]
 mod integration_tests;
 
 #[derive(Default)]
 pub(super) struct Library {
+    runtime: activation::Runtime,
     saved: BTreeMap<String, Saved>,
     pub(super) preview: Option<Preview>,
     counter: u64,
@@ -73,6 +80,12 @@ impl TemplateStore {
         if !item.id.starts_with("creative-") || !Self::bundled_ids().any(|v| v == item.base) {
             return;
         }
+        if super::native::is_developer_id(&item.id) {
+            // A promoted native child already has its compiled regions and
+            // theme. Reading card metadata must never replace that bundle.
+            self.creative.saved.insert(item.id.clone(), item);
+            return;
+        }
         let Some(mut installed) = self.catalog.bundles.get(&item.base).cloned() else {
             return;
         };
@@ -89,6 +102,9 @@ impl TemplateStore {
         self.sources.insert(item.id.clone());
         self.catalog.bundles.insert(item.id.clone(), installed);
         self.creative.saved.insert(item.id.clone(), item);
+    }
+    pub(crate) fn creative_native(&self, id: &str) -> bool {
+        self.creative.saved.get(id).is_some_and(|s| s.native)
     }
     pub(crate) fn creative_name(&self, id: &str) -> Option<&str> {
         self.creative.saved.get(id).map(|s| s.name.as_str())
@@ -198,29 +214,4 @@ pub(crate) fn menu(p: &Preferences, cx: &App) -> Vec<(String, String, bool)> {
         entries.push((id.to_owned(), title, current(p) == id));
     }
     entries
-}
-
-pub(crate) fn wear(id: &str, prefs: &Entity<PreferencesStore>, cx: &mut App) {
-    if super::developer_mode() {
-        return;
-    }
-    let store = super::global(cx);
-    let Some(style) = store.read(cx).styles().into_iter().find(|s| s.id == id) else {
-        return;
-    };
-    let is_default = id == "default";
-    let sidebar = style
-        .views
-        .first()
-        .filter(|_| !is_default)
-        .map(|v| (id.to_owned(), v.clone()));
-    prefs.update(cx, |prefs, cx| {
-        prefs.change(
-            |p| {
-                p.experimental.workbench_template = (!is_default).then(|| id.to_owned());
-                p.experimental.left_sidebar_template = sidebar;
-            },
-            cx,
-        )
-    });
 }

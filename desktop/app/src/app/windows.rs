@@ -136,6 +136,7 @@ pub(super) fn shared_preferences(fixture: bool, cx: &mut App) -> Entity<Preferen
         return shared.0.clone();
     }
     let store = cx.new(PreferencesStore::new);
+    crate::features::ui_templates::restore_appearance(&store, cx);
     cx.set_global(SharedPreferences(store.clone()));
     store
 }

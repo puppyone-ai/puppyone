@@ -32,16 +32,18 @@ pub struct PaneHeaderUi {
     pub location: Option<Stateful<Div>>,
     pub actions: Option<AnyElement>,
     #[doc(hidden)]
-    pub grip: Option<Box<dyn FnOnce(Rgba) -> AnyElement>>,
+    pub grip: Option<Box<dyn FnOnce(Option<Rgba>) -> AnyElement>>,
     #[doc(hidden)]
     pub caption: Option<Stateful<Div>>,
 }
 impl PaneHeaderUi {
+    /// Use the standard navigation ink for brands and the pane ink for shell marks.
     pub fn mark(&mut self) -> Option<AnyElement> {
-        self.mark_with(self.ink)
+        self.grip.take().map(|make| make(None))
     }
+    /// Tint the same draggable control, including monochrome provider assets.
     pub fn mark_with(&mut self, color: Rgba) -> Option<AnyElement> {
-        self.grip.take().map(|make| make(color))
+        self.grip.take().map(|make| make(Some(color)))
     }
     /// Wrap the title area, not the grip or buttons, in the OS drag region.
     pub fn caption(&mut self, content: impl IntoElement) -> Option<AnyElement> {

@@ -65,6 +65,15 @@ pub struct PreferencesStore {
 impl EventEmitter<PreferencesChanged> for PreferencesStore {}
 impl PreferencesStore {
     pub fn new(cx: &mut Context<Self>) -> Self {
+        // A developer workbench shares the Host, never the profile writer.
+        // In particular, closing an old window cannot undo a newer selection.
+        if let Some(id) = crate::features::ui_templates::developer_style_id() {
+            let mut store = Self::memory();
+            store.loaded_with(preference_storage::snapshot());
+            store.state.experimental.workbench_template = Some(id.to_owned());
+            store.state.experimental.left_sidebar_template = None;
+            return store;
+        }
         Self::with_storage(preference_storage::start(), cx)
     }
     #[cfg(test)]

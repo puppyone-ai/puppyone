@@ -112,7 +112,7 @@ pub fn theme_menu(label: impl Fn(&str) -> gpui::SharedString) -> Menu {
             OpenThemesFolder,
         ),
     ];
-    if !ui_templates::developer_mode() {
+    if ui_templates::can_select_style() {
         actions.push(MenuItem::separator());
         STYLES.with(|slot| {
             actions.extend(slot.borrow().iter().map(|(id, name, selected)| {

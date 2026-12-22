@@ -8,7 +8,9 @@ use gpui::{prelude::*, *};
 use gpui_kit::base::{h_flex, v_flex};
 impl Creative {
     pub(super) fn overlay(&self, cx: &Context<Self>) -> AnyElement {
+        let native = self.panel == Panel::Save && self.draft.as_ref().is_some_and(|d| d.native());
         let (title, action) = match self.panel {
+            Panel::Save if native => ("saveTitle", "saveUse"),
             Panel::Save => ("saveTitle", "save"),
             Panel::Colour(_) => ("hex", "apply"),
             Panel::Restore => ("reset", "reset"),
@@ -44,6 +46,9 @@ impl Creative {
                         .border_color(template_color(fixed::FIELD_EDGE))
                         .child(self.input.clone()),
                 )
+            })
+            .when(native, |p| {
+                p.child(div().text_size(px(12.)).child(tr("creative.runNotice")))
             })
             .when(self.panel == Panel::Restore, |p| {
                 p.child(div().text_size(px(12.)).child(tr("creative.confirmReset")))

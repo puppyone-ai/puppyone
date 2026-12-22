@@ -160,14 +160,21 @@ pub(crate) fn run() {
     });
     application.run(move |cx: &mut App| {
         if developer && std::env::var_os("PUPPYONE_NATIVE_READY").is_some() {
-            let (close, parent) = async_channel::bounded(1);
+            let (commands, parent) = async_channel::bounded(4);
             std::thread::spawn(move || {
+                use std::io::Read;
                 let mut input = std::io::stdin().lock();
-                let _ = std::io::copy(&mut input, &mut std::io::sink());
-                let _ = close.send_blocking(());
+                let mut byte = [0];
+                while input.read_exact(&mut byte).is_ok() {
+                    if byte[0] == b'+' && commands.send_blocking(()).is_err() {
+                        break;
+                    }
+                }
             });
             cx.spawn(async move |cx| {
-                let _ = parent.recv().await;
+                while parent.recv().await.is_ok() {
+                    cx.update(features::ui_templates::promote_appearance);
+                }
                 cx.update(app::windows::quit_all);
             })
             .detach();
@@ -464,12 +471,18 @@ pub(crate) fn run() {
         app::on_global_shell_actions(cx, to_active);
         cx.set_dock_menu(app::dock_menu());
         app::on_app_actions(cx);
+        cx.on_action(|_: &features::ui_templates::QuitAfterAppearance, cx| {
+            app::windows::quit_all(cx)
+        });
         // `window-all-closed`: on macOS the app stays until it is quit (a
         // capture ends with its window).
         cx.on_window_closed(move |cx, _| {
             if cx.windows().is_empty()
                 && (background || developer || app::windows::last_close_quits(cx))
             {
+                if developer && app::windows::quitting(cx) {
+                    features::ui_templates::finished_quitting();
+                }
                 cx.quit();
             }
         })
