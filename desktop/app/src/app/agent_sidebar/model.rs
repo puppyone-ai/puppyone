@@ -129,12 +129,15 @@ impl AgentSidebar {
     }
 
     /// File destinations use the very same visibility and naming rules as the rail.
-    pub(in crate::app) fn transfer_machines(&self, cx: &App) -> Vec<(Machine, String)> {
+    pub(in crate::app) fn transfer_machines(
+        &self,
+        cx: &App,
+    ) -> Vec<(Machine, String, ComputerIdentity)> {
         let sessions = self.sessions.read(cx);
         self.resolve_machines(sessions, &self.visible_cloud_entries(sessions, cx), cx)
             .into_iter()
             .filter(|m| !m.creating && m.remote_online != Some(false))
-            .map(|m| (m.machine, m.display_name.to_string()))
+            .map(|m| (m.machine, m.display_name.to_string(), m.identity))
             .collect()
     }
 

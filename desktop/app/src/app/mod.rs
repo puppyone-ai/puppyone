@@ -275,7 +275,7 @@ impl Shell {
         })
         .detach();
         let mut s = Self {
-            transfers: transfer::Transfers::attach(&explorer_session, &docs, &agent.sidebar, cx),
+            transfers: transfer::Transfers::attach(&explorer_session, &docs, &agent.sidebar, &sidebar, cx),
             session: session::WindowSession::new(docs, project, key.clone()),
             agent,
             explorer: explorer::ExplorerPane {
