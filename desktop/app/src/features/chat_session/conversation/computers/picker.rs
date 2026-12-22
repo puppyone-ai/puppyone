@@ -1,12 +1,12 @@
 //! Both composers open the same resource menu. Keep the popup out of the
 //! layout so typing @ doesn't move the input or reflow the transcript.
-use super::{DraftComputer, Pick, mention, rows};
-use crate::agent::contract::dto::PromptMention;
+use super::{DraftComputer, Pick, rows};
 use crate::features::chat_session::AgentTheme;
 use crate::features::{flags, hosts};
 use crate::localization::t;
 use crate::theme;
 use crate::ui::components::{ComputerMark, Icon, peer_identity};
+use crate::ui::form_input::TextInput;
 use gpui::{prelude::*, *};
 use gpui_kit::base::{POPUP_PRIORITY, h_flex, v_flex};
 use gpui_kit::component::Sizable as _;
@@ -23,33 +23,63 @@ fn empty_message(local: bool, filtered: bool, cx: &App) -> &'static str {
     }
 }
 
+use gpui_kit::base::input::{Enter, Escape, IndentInline, MoveDown, MoveUp};
+use std::rc::Rc;
+enum MenuKey {
+    Up,
+    Down,
+    Accept,
+    Dismiss,
+}
+type KeyHandler = Rc<dyn Fn(&MenuKey, &mut Window, &mut App)>;
+pub(crate) struct Popup {
+    body: AnyElement,
+    keys: KeyHandler,
+}
+impl super::Peer {
+    fn pick(&self) -> Pick {
+        let mut targets = self.folders.iter().filter_map(|f| f.command.as_ref());
+        if let Some(one) = targets.next()
+            && targets.next().is_none()
+        {
+            Pick::Choose(one.clone())
+        } else {
+            Pick::Peer(Some(self.id.clone()))
+        }
+    }
+}
 impl DraftComputer {
     pub(crate) fn wrap(
         &self,
         editor: AnyElement,
-        picker: Option<AnyElement>,
+        picker: Option<Popup>,
         below: bool,
     ) -> AnyElement {
         let Some(picker) = picker else {
             return editor;
         };
-        if self.selected.is_some() && !self.menu {
-            return v_flex()
-                .w_full()
-                .min_w_0()
-                .gap(px(6.))
-                .child(picker)
-                .child(editor)
-                .into_any_element();
-        }
         let (corner, offset) = if below {
             (Anchor::TopLeft, 6.)
         } else {
             (Anchor::BottomLeft, -6.)
         };
+        let accept = picker.keys.clone();
+        let indent = picker.keys.clone();
+        let up = picker.keys.clone();
+        let down = picker.keys.clone();
+        let dismiss = picker.keys;
         div()
             .w_full()
             .relative()
+            .capture_action(move |e: &Enter, w, cx| {
+                if !e.shift && !e.secondary {
+                    accept(&MenuKey::Accept, w, cx)
+                }
+            })
+            .capture_action(move |_: &IndentInline, w, cx| indent(&MenuKey::Accept, w, cx))
+            .capture_action(move |_: &MoveUp, w, cx| up(&MenuKey::Up, w, cx))
+            .capture_action(move |_: &MoveDown, w, cx| down(&MenuKey::Down, w, cx))
+            .capture_action(move |_: &Escape, w, cx| dismiss(&MenuKey::Dismiss, w, cx))
             .child(editor)
             .child(
                 div()
@@ -63,7 +93,7 @@ impl DraftComputer {
                                 .anchor(corner)
                                 .offset(point(px(0.), px(offset)))
                                 .snap_to_window_with_margin(px(8.))
-                                .child(picker),
+                                .child(picker.body),
                         )
                         .with_priority(POPUP_PRIORITY),
                     ),
@@ -74,33 +104,46 @@ impl DraftComputer {
     pub(crate) fn picker<V: 'static>(
         &self,
         text: &str,
-        files: &[PromptMention],
+        input: Entity<TextInput>,
         local: bool,
         a: &AgentTheme,
         cx: &mut Context<V>,
         action: impl Fn(&mut V, Pick, &mut Window, &mut Context<V>) + Clone + 'static,
-    ) -> Option<AnyElement> {
-        let range = mention(text, files);
-        let typed = range.as_ref().map(|r| &text[r.start + 1..r.end]);
-        let selected = !self.menu && self.selected.is_some();
-        if !self.menu && !selected && (typed.is_none() || typed == self.text_only.as_deref()) {
+    ) -> Option<Popup> {
+        if !self.changing && self.query.is_none() {
             return None;
         }
         let mut options = if local { rows(cx) } else { Vec::new() };
         let filtered = !options.is_empty();
-        if selected {
-            options.retain(|r| self.selected.as_ref().is_some_and(|c| r.contains(c)));
-        } else if !self.menu {
-            let query = typed?.to_lowercase();
-            let partial = range?.end == text.len();
-            options.retain(|r| {
-                r.alias.eq_ignore_ascii_case(&query)
-                    || (partial && r.alias.to_lowercase().starts_with(&query))
-            });
-            if !partial && (query.is_empty() || options.is_empty()) {
-                return None;
-            }
+        if let Some(range) = self.query.clone() {
+            let query = text.get(range)?.strip_prefix('@')?.to_lowercase();
+            options.retain(|r| r.alias.to_lowercase().starts_with(&query));
         }
+        let entries: Vec<_> = options
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.status.is_none() && self.peer.is_none())
+            .map(|(i, p)| (i, p.pick()))
+            .collect();
+        let cursor = self.highlighted.min(entries.len().saturating_sub(1));
+        let active = entries.get(cursor).map(|(i, _)| *i);
+        let handle = action.clone();
+        let keys: KeyHandler = Rc::new(cx.listener(move |this, key: &MenuKey, w, cx| {
+            if input.update(cx, |i, cx| i.composing(w, cx)) {
+                return;
+            }
+            let count = entries.len();
+            let choice = match key {
+                MenuKey::Dismiss => Pick::Dismiss,
+                MenuKey::Up if count > 0 => Pick::Highlight((cursor + count - 1) % count),
+                MenuKey::Down if count > 0 => Pick::Highlight((cursor + 1) % count),
+                MenuKey::Accept if count > 0 => entries[cursor].1.clone(),
+                _ => return,
+            };
+            w.prevent_default();
+            cx.stop_propagation();
+            handle(this, choice, w, cx);
+        }));
         let hover = a.row_hover;
         let close = action.clone();
         let dismiss = div()
@@ -115,37 +158,15 @@ impl DraftComputer {
                 cx.stop_propagation();
                 close(this, Pick::Dismiss, w, cx)
             }));
-        if let Some(choice) = self.selected.as_ref().filter(|_| selected) {
-            let peer = options.first();
-            return Some(
-                h_flex()
-                    .w_full()
-                    .min_w_0()
-                    .gap(px(7.))
-                    .px(px(6.))
-                    .text_color(a.text_muted)
-                    .text_size(px(theme::ty().left.meta))
-                    .when_some(peer, |d, p| d.child(mark(p)))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .truncate()
-                            .child(if peer.is_some() {
-                                format!("{} · {}", choice.label, t("hosts.tools.terminal"))
-                            } else {
-                                t("agent.computer.unavailable").to_owned()
-                            }),
-                    )
-                    .child(dismiss)
-                    .into_any_element(),
-            );
-        }
         let mut panel = v_flex()
             .id("computer-picker")
             .debug_selector(|| "computer-picker".into())
+            .on_mouse_down_out(cx.listener({
+                let dismiss = action.clone();
+                move |this, _, w, cx| dismiss(this, Pick::Dismiss, w, cx)
+            }))
             .occlude()
-            .w(px(248.))
+            .w(px(228.))
             .p(px(5.))
             .rounded(px(10.))
             .shadow_md()
@@ -160,8 +181,9 @@ impl DraftComputer {
             let browser = browser.clone();
             let view = browser.read(cx);
             let header = view.title();
-            return Some(
-                panel
+            return Some(Popup {
+                keys,
+                body: panel
                     .child(
                         h_flex()
                             .w_full()
@@ -186,7 +208,7 @@ impl DraftComputer {
                     .child(divider(a))
                     .child(self.browser.as_ref()?.clone())
                     .into_any_element(),
-            );
+            });
         }
         let mut list = v_flex()
             .w_full()
@@ -275,47 +297,15 @@ impl DraftComputer {
                 }
             }
         } else {
-            if self.menu {
-                let attach = action.clone();
-                panel = panel.child(
-                    h_flex()
-                        .w_full()
-                        .child(
-                            item()
-                                .id("computer-attach-files")
-                                .debug_selector(|| "computer-attach-files".into())
-                                .flex_1()
-                                .min_w_0()
-                                .cursor_pointer()
-                                .hover(move |d| d.bg(hover))
-                                .child(icon("paperclip", a))
-                                .child(div().truncate().child(t("agent.computer.files")))
-                                .on_click(cx.listener(move |this, _, w, cx| {
-                                    attach(this, Pick::Attach, w, cx)
-                                })),
-                        )
-                        .child(dismiss),
-                );
-                if !options.is_empty() {
-                    panel = panel.child(divider(a));
-                }
-            } else {
-                panel = panel.child(
-                    h_flex()
-                        .h(px(25.))
-                        .pl(px(8.))
-                        .justify_between()
-                        .child(tag(t("puppytwo.sidebar.computers"), a))
-                        .child(dismiss),
-                );
-            }
-            if options.is_empty() && !self.menu {
+            if options.is_empty() {
                 list = list.child(hint(empty_message(local, filtered, cx), a));
             }
             for (i, peer) in options.into_iter().enumerate() {
+                let pick = peer.pick();
                 let row = item()
                     .id(("computer-peer", i))
                     .debug_selector(move || format!("computer-peer-{i}"))
+                    .when(active == Some(i), |r| r.bg(hover))
                     .child(mark(&peer))
                     .child(div().min_w_0().flex_1().truncate().child(peer.label));
                 list = if let Some(status) = peer.status {
@@ -325,18 +315,38 @@ impl DraftComputer {
                     )
                 } else {
                     let open = action.clone();
+                    let more = action.clone();
+                    let id = peer.id.clone();
                     list.child(
                         row.cursor_pointer()
                             .hover(move |d| d.bg(hover))
-                            .child(icon("chevron-right", a))
-                            .on_click(cx.listener(move |this, _, w, cx| {
-                                open(this, Pick::Peer(Some(peer.id.clone())), w, cx)
-                            })),
+                            .child(
+                                div()
+                                    .id(("computer-folders", i))
+                                    .debug_selector(move || format!("computer-folders-{i}"))
+                                    .size(px(22.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(4.))
+                                    .hover(move |s| s.bg(hover))
+                                    .child(icon("chevron-right", a))
+                                    .on_click(cx.listener(move |this, _, w, cx| {
+                                        cx.stop_propagation();
+                                        more(this, Pick::Peer(Some(id.clone())), w, cx)
+                                    })),
+                            )
+                            .on_click(
+                                cx.listener(move |this, _, w, cx| open(this, pick.clone(), w, cx)),
+                            ),
                     )
                 };
             }
         }
-        Some(panel.child(list).into_any_element())
+        Some(Popup {
+            keys,
+            body: panel.child(list).into_any_element(),
+        })
     }
 }
 

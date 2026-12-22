@@ -117,6 +117,7 @@ impl UnifiedChatConversation {
         } = chat;
         let caps = &snapshot.capabilities;
         let mut composer = ComposerInput::of(agent, view, |id| self.session.reference_preview(id));
+        self.computer.decorate(&composer.draft, &mut composer.draft_mentions);
         let teammate = snapshot.is_teammate_readonly();
         if self.creative {
             composer.hide_placeholder = true;

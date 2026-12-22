@@ -65,7 +65,7 @@ impl AgentBenchLauncher {
         let has_visual = visual.is_some();
 
         // Leading control in the composer toolbar:
-        // Both the launch and reply composers offer local files and computer resources.
+        // The plus button opens the native file picker directly.
         let plus_btn = div()
             .debug_selector(|| "launcher-attach-trigger".into())
             .child(
@@ -73,7 +73,7 @@ impl AgentBenchLauncher {
                     ("launcher-attach-trigger", key_id),
                     Icon::new("plus").with_size(px(16.)).stroke(1.75),
                 )
-                .label(tr("agent.computer.add"))
+                .label(tr("agent.computer.files"))
                 .no_tooltip()
                 .with_size(px(COMPOSER_ACTION))
                 .size(px(COMPOSER_ACTION))
@@ -90,8 +90,9 @@ impl AgentBenchLauncher {
                 )
                 .disabled(!chats)
                 .on_click(cx.listener(move |s, _, w, cx| {
-                    s.page_mut(slot, cx).computer.toggle_menu();
+                    s.page_mut(slot, cx).computer.close_menu();
                     s.focus_page(slot, group, tab, w, cx);
+                    s.pick_external_files(slot, group, tab, w, cx);
                     cx.notify();
                 })),
             );

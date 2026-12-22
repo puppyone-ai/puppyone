@@ -98,7 +98,6 @@
   "ade.newMachine.workspace": "Workspace",
   "ade.newMachine.workspaceInvite": "Email invites people to the workspace. After they join, you can share this computer with them.",
   "ade.switch.connectingMachine": "Connecting to {machine}…",
-  "agent.computer.add": "Add files or a computer",
   "agent.computer.loading": "Loading computers…",
   "agent.computer.empty": "No other computers",
   "agent.computer.localOnly": "Computer access requires a private chat on this computer.",

@@ -5,6 +5,8 @@
 //! hears every request as a [`ComposerEvent`]; the composer holds only the
 //! editor and what it last showed of the draft.
 mod attachments;
+mod chip;
+pub(crate) use chip::prompt_chip;
 mod commands;
 mod layout;
 use crate::theme::visuals;
@@ -148,7 +150,8 @@ pub enum ComposerEvent {
     /// `onPaste`: images and files from the clipboard.
     Paste(PastedFiles),
     /// `+`: files from this computer.
-    ToggleResources,
+    PickFiles,
+    ChangeComputer,
     /// A slash command was chosen.
     Command(String),
     /// Toggled collaborative task visibility (`true` = Team visible, `false` = Only me).
@@ -195,18 +198,22 @@ fn token_renderer(
         let status = reference
             .as_ref()
             .map_or(ReferenceStatus::Ready, |r| r.status);
-        let selector = format!("agent-mention:{label}:{}", status_name(status));
-        let chip = mention_chip(&a, label, status == ReferenceStatus::Resolving)
-            .debug_selector(move || selector)
-            .when(token.is_selected(), |d| {
-                d.bg(theme::alpha(a.accent, visuals::tints().mention_selected))
-            });
-        match reference.filter(|r| r.status == ReferenceStatus::Error) {
-            Some(reference) => {
-                failed_mention(chip, &reference, palette.danger, &composer).into_any_element()
-            }
-            None => chip.into_any_element(),
+        if let Some(reference) = reference.filter(|r| r.status == ReferenceStatus::Error) {
+            let selector = format!("agent-mention:{label}:error");
+            let chip = mention_chip(&a, label, false).debug_selector(move || selector);
+            return failed_mention(chip, &reference, palette.danger, &composer).into_any_element();
         }
+        let composer = composer.clone();
+        let id = token.token().id().to_string();
+        prompt_chip(token, &a, status, move |remove, w, cx| {
+            let _ = composer.update(cx, |c, cx| {
+                if remove {
+                    c.act_on_mention("remove", &id, w, cx)
+                } else {
+                    cx.emit(ComposerEvent::ChangeComputer)
+                }
+            });
+        })
     })
 }
 
@@ -514,6 +521,15 @@ impl ComposerView {
     /// Focuses the prompt input.
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         self.input.focus_handle(cx).focus(window, cx);
+    }
+    pub(crate) fn editor(&self) -> Entity<TextInput> {
+        self.input.clone()
+    }
+    pub(crate) fn caret(&self, cx: &App) -> usize {
+        self.input.read(cx).caret(cx)
+    }
+    pub(crate) fn place_caret(&self, offset: usize, cx: &mut App) {
+        self.input.update(cx, |input, cx| input.place_caret(offset, cx));
     }
     /// Current `(text, mentions)` shown in the prompt input.
     pub fn document(&self, cx: &App) -> (String, Vec<PromptMention>) {

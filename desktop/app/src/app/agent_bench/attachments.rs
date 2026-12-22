@@ -7,7 +7,7 @@ use crate::agent::contract::reference_input::classify_agent_attachment;
 use crate::agent::contract::session_port::{AttachmentKind, InlineAttachment, MachineCapabilities};
 use crate::features::chat_session::{
     AgentTheme, SeededAttachment, SeededPromptSegment, SeededSubmission, attachment_thumbnail,
-    mention_chip, mime_for,
+    prompt_chip, mime_for,
 };
 use crate::localization::{Arg, t as tr, tf};
 use crate::theme;
@@ -22,18 +22,34 @@ use gpui_kit::base::h_flex;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-/// Renders atomic inline `@path` mention tokens inside the launcher composer
-/// using the exact shared [`mention_chip`] primitive from active Agent Chat.
-pub(super) fn launcher_token_renderer() -> TokenRenderer {
-    Rc::new(|token, _, cx| {
-        let palette = cx.palette();
-        let a = AgentTheme::new(&palette);
-        let label = token.token().label().to_string();
-        mention_chip(&a, label, false)
-            .when(token.is_selected(), |d| {
-                d.bg(theme::alpha(a.accent, visuals::tints().mention_selected))
-            })
-            .into_any_element()
+/// The same atomic editor tokens as in an open conversation.
+pub(super) fn launcher_token_renderer(
+    launcher: WeakEntity<AgentBenchLauncher>,
+    slot: LauncherSlot,
+) -> TokenRenderer {
+    Rc::new(move |token, _, cx| {
+        let a = AgentTheme::new(&cx.palette());
+        let launcher = launcher.clone();
+        let id = token.token().id().to_string();
+        prompt_chip(
+            token,
+            &a,
+            crate::agent::contract::dto::ReferenceStatus::Ready,
+            move |remove, w, cx| {
+                let _ = launcher.update(cx, |this, cx| {
+                    if remove {
+                        this.remove_attachment(slot, &id, w, cx);
+                        this.on_input_changed(slot, cx);
+                    } else if let Some(page) = this.pages.get_mut(&slot) {
+                        page.computer.change();
+                    }
+                    if let Some(input) = this.pages.get(&slot).and_then(|p| p.input.as_ref()) {
+                        input.focus_handle(cx).focus(w, cx);
+                    }
+                    cx.notify();
+                });
+            },
+        )
     })
 }
 
@@ -634,9 +650,12 @@ impl AgentBenchLauncher {
         }
         let (mut text, mut files) =
             crate::features::chat_session::prompt_document(input.read(cx), cx);
-        if page.computer.consume_file_query(&mut text, &mut files) {
+        if let Some(caret) = page.computer.consume_file_query(&mut text, &mut files) {
             let content = crate::features::chat_session::prompt_content(&text, &files);
-            input.update(cx, |field, cx| field.set_content(content, window, cx));
+            input.update(cx, |field, cx| {
+                field.set_content(content, window, cx);
+                field.place_caret(caret, cx);
+            });
         }
         let id = page.alloc_attachment_id();
         let mime = mime_for(&file.name);

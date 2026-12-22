@@ -874,7 +874,7 @@ impl AgentBenchLauncher {
         };
 
         let hero_card = if chats {
-            self.with_computer_picker(hero_card, slot, group, tab, !cloud && !remote, &a, cx)
+            self.with_computer_picker(hero_card, slot, !cloud && !remote, &a, cx)
         } else {
             hero_card
         };

@@ -1,11 +1,11 @@
 //! Explicit computer mentions in a private local chat. A text match can
-//! show a picker. Only a click pins a particular device and shared folder.
+//! show a picker. Only an explicit selection pins a particular device and shared folder.
 use super::{UnifiedChatConversation, UnifiedSessionState};
 use crate::agent::contract::dto::PromptMention;
 use crate::agent::contract::session_port::MachineKind;
 use crate::features::chat_session::{AgentTheme, session::ComputerSelection};
 use crate::features::{flags, hosts};
-use crate::localization::{bidi_isolate, t};
+use crate::localization::t;
 mod browser;
 mod picker;
 use crate::workspace::hosts::computer::Target;
@@ -17,7 +17,7 @@ use std::ops::Range;
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Choice {
     alias: String,
-    label: String,
+    token_id: String,
     target: Target,
 }
 
@@ -25,7 +25,11 @@ pub(crate) struct Choice {
 pub(crate) struct DraftComputer {
     selected: Option<Choice>,
     text_only: Option<String>,
-    menu: bool,
+    // Only a visual span. Never handed to the Host as a file reference.
+    span: Option<PromptMention>,
+    query: Option<Range<usize>>,
+    changing: bool,
+    highlighted: usize,
     peer: Option<String>,
     browser: Option<Entity<Browser>>,
 }
@@ -66,23 +70,20 @@ fn mention(draft: &str, files: &[PromptMention]) -> Option<Range<usize>> {
     })
 }
 
-fn replace(draft: &mut String, files: &mut [PromptMention], range: Range<usize>, name: &str) {
-    let start = draft[..range.start].encode_utf16().count();
-    let old = draft[range.clone()].encode_utf16().count();
-    let space = if range.end == draft.len() { " " } else { "" };
-    let prefix = if range.is_empty() && draft[..range.start].ends_with(|c: char| !c.is_whitespace())
-    {
-        " "
-    } else {
-        ""
-    };
-    let replacement = format!("{prefix}@{name}{space}");
-    let new = replacement.encode_utf16().count();
+fn edit(draft: &mut String, files: &mut [PromptMention], range: Range<usize>, replacement: &str) {
+    let start = crate::text::len16(&draft[..range.start]);
+    let old = crate::text::len16(&draft[range.clone()]);
+    let new = crate::text::len16(replacement);
     for file in files.iter_mut().filter(|m| m.start >= start + old) {
         file.start = file.start - old + new;
         file.end = file.end - old + new;
     }
-    draft.replace_range(range, &replacement);
+    draft.replace_range(range, replacement);
+}
+
+fn replace(draft: &mut String, files: &mut [PromptMention], range: Range<usize>, name: &str) {
+    let space = if range.end == draft.len() { " " } else { "" };
+    edit(draft, files, range, &format!("@{name}{space}"));
 }
 
 struct Folder {
@@ -137,7 +138,7 @@ fn rows(cx: &App) -> Vec<Peer> {
                         .filter(|_| !alias.is_empty() && alias.len() <= 256)
                         .map(|target| Choice {
                             alias: alias.clone(),
-                            label: format!("{} / {}", bidi_isolate(&label), bidi_isolate(&name)),
+                            token_id: format!("{COMPUTER_TOKEN}{}:{label}", device.platform),
                             target,
                         });
                     Folder {
@@ -177,8 +178,9 @@ impl LauncherSubmission {
     }
 }
 
+#[derive(Clone)]
 pub(crate) enum Pick {
-    Attach,
+    Highlight(usize),
     Dismiss,
     Choose(Choice),
     Peer(Option<String>),
@@ -189,91 +191,165 @@ fn local(state: &UnifiedSessionState) -> bool {
     state.capabilities.machine_kind == MachineKind::Local && !state.shared
 }
 
+const COMPUTER_TOKEN: &str = "computer-mention:";
+pub(crate) fn is_computer_token(id: &str) -> bool {
+    id.starts_with(COMPUTER_TOKEN)
+}
+pub(crate) fn token_identity(id: &str) -> Option<(&str, &str)> {
+    id.strip_prefix(COMPUTER_TOKEN)?.split_once(':')
+}
+
 impl DraftComputer {
     pub(crate) fn needs_document(&self, text: &str) -> bool {
-        self.menu || self.selected.is_some() || self.text_only.is_some() || text.contains('@')
-    }
-
-    pub(crate) fn toggle_menu(&mut self) {
-        let open = !self.menu;
-        self.close_menu();
-        self.menu = open;
+        self.query.is_some()
+            || self.selected.is_some()
+            || self.text_only.is_some()
+            || text.contains('@')
     }
 
     pub(crate) fn close_menu(&mut self) {
         self.peer = None;
         self.browser = None;
-        self.menu = false;
+        self.query = None;
+        self.changing = false;
+        self.highlighted = 0;
     }
-
+    pub(crate) fn highlight(&mut self, index: usize) {
+        self.highlighted = index;
+    }
+    pub(crate) fn change(&mut self) {
+        self.close_menu();
+        self.changing = self.selected.is_some();
+    }
     pub(crate) fn show_peer(&mut self, peer: Option<String>) {
         self.peer = peer;
         self.browser = None;
     }
 
-    pub(crate) fn consume_file_query(
-        &mut self,
-        text: &mut String,
-        files: &mut [PromptMention],
-    ) -> bool {
-        let query = mention(text, files).filter(|r| {
-            r.end == text.len()
-                && (!self.menu || r.len() == 1)
-                && self.selected.is_none()
-                && self.text_only.is_none()
-        });
-        self.close_menu();
-        if let Some(range) = query {
-            text.truncate(range.start);
-            return true;
-        }
-        false
-    }
-
-    pub(crate) fn dismiss(&mut self, text: &str, files: &[PromptMention]) {
-        if !self.menu {
-            self.selected = None;
-            self.text_only = mention(text, files).map(|r| text[r.start + 1..r.end].to_owned());
-        }
-        self.close_menu();
-    }
-
+    // The editor moves the token with the text. Only an already selected
+    // device can follow it. A pasted name or restored draft cannot grant access.
     pub(crate) fn edited(&mut self, text: &str, files: &[PromptMention]) {
         self.close_menu();
+        self.span = self.selected.as_ref().and_then(|choice| {
+            files
+                .iter()
+                .find(|m| m.reference_id == choice.token_id)
+                .cloned()
+        });
+        if self.selected_range(text).is_none() {
+            self.selected = None;
+            self.span = None;
+        }
         let typed = mention(text, files).map(|r| &text[r.start + 1..r.end]);
         if self.text_only.as_deref() != typed {
             self.text_only = None;
         }
-        if self
-            .selected
-            .as_ref()
-            .is_some_and(|c| Some(c.alias.as_str()) != typed)
+    }
+    pub(crate) fn query_at(&mut self, text: &str, files: &[PromptMention], caret: usize) {
+        self.query = text
+            .get(..caret)
+            .and_then(|prefix| mention(prefix, files))
+            .filter(|r| {
+                r.end == caret
+                    && self.text_only.as_deref() != Some(&text[r.start + 1..r.end])
+                    && !text[caret..].starts_with(['/', '\\', '@'])
+            });
+    }
+    fn selected_range(&self, text: &str) -> Option<Range<usize>> {
+        let choice = self.selected.as_ref()?;
+        let span = self.span.as_ref()?;
+        let range =
+            crate::text::head16(text, span.start).len()..crate::text::head16(text, span.end).len();
+        (text.get(range.clone())?.strip_prefix('@')? == choice.alias).then_some(range)
+    }
+    pub(crate) fn after_token(&self, text: &str) -> usize {
+        self.selected_range(text).map_or(text.len(), |r| r.end)
+    }
+    pub(super) fn decorate(&self, text: &str, files: &mut Vec<PromptMention>) {
+        if let Some(span) = self.span.as_ref()
+            && self.selected_range(text).is_some()
+            && !files
+                .iter()
+                .any(|m| m.start < span.end && span.start < m.end)
         {
-            self.selected = None;
+            files.push(span.clone());
         }
     }
-
+    pub(super) fn trim_leading(&mut self, text: &str) {
+        // The first text-only submission is trimmed before entering the session.
+        if let Some(span) = &mut self.span {
+            let removed =
+                crate::text::len16(&text[..text.len() - crate::text::trim_start(text).len()]);
+            span.start = span.start.saturating_sub(removed);
+            span.end = span.end.saturating_sub(removed);
+        }
+    }
+    pub(crate) fn consume_file_query(
+        &mut self,
+        text: &mut String,
+        files: &mut [PromptMention],
+    ) -> Option<usize> {
+        let query = self.query.clone();
+        self.close_menu();
+        if let Some(range) = query
+            && text.get(range.clone()).is_some_and(|s| s.starts_with('@'))
+        {
+            let caret = range.start;
+            edit(text, files, range, "");
+            return Some(caret);
+        }
+        None
+    }
+    pub(crate) fn dismiss(&mut self, text: &str) {
+        if let Some(r) = &self.query {
+            self.text_only = text
+                .get(r.clone())
+                .and_then(|s| s.strip_prefix('@'))
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+        }
+        self.close_menu();
+    }
     pub(crate) fn choose(
         &mut self,
         choice: Choice,
         text: &mut String,
-        files: &mut [PromptMention],
+        files: &mut Vec<PromptMention>,
         cx: &App,
     ) -> bool {
         if !rows(cx).iter().any(|r| r.contains(&choice)) {
             return false;
         }
-        let range = mention(text, files).filter(|r| {
-            !self.menu
-                || self.selected.is_some()
-                || (r.end == text.len()
-                    && choice
-                        .alias
-                        .to_lowercase()
-                        .starts_with(&text[r.start + 1..r.end].to_lowercase()))
-        });
-        let end = text.len();
-        replace(text, files, range.unwrap_or(end..end), &choice.alias);
+        let old = self.selected_range(text);
+        let Some(mut range) = (if self.changing {
+            old.clone()
+        } else {
+            self.query.clone()
+        }) else {
+            return false;
+        };
+        if !text.get(range.clone()).is_some_and(|s| s.starts_with('@')) {
+            return false;
+        }
+        files.retain(|m| !is_computer_token(&m.reference_id));
+        if let Some(prev) = old
+            && prev != range
+        {
+            if prev.end <= range.start {
+                range = range.start - prev.len()..range.end - prev.len();
+            }
+            edit(text, files, prev, "");
+        }
+        let start = crate::text::len16(&text[..range.start]);
+        replace(text, files, range, &choice.alias);
+        let span = PromptMention {
+            reference_id: choice.token_id.clone(),
+            start,
+            end: start + 1 + crate::text::len16(&choice.alias),
+        };
+        files.push(span.clone());
+        files.sort_by_key(|m| m.start);
+        self.span = Some(span);
         self.selected = Some(choice);
         self.text_only = None;
         self.close_menu();
@@ -303,7 +379,7 @@ impl DraftComputer {
     ) -> Result<Option<ComputerSelection>, &'static str> {
         let typed = mention(text, files).map(|r| &text[r.start + 1..r.end]);
         if let Some(choice) = &self.selected {
-            if typed != Some(&choice.alias) || !rows(cx).iter().any(|r| r.contains(choice)) {
+            if self.selected_range(text).is_none() || !rows(cx).iter().any(|r| r.contains(choice)) {
                 return Err(t("agent.computer.unavailable"));
             }
             let hosts = hosts::current(cx)
@@ -332,13 +408,13 @@ impl UnifiedChatConversation {
         state: &UnifiedSessionState,
         a: &AgentTheme,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Option<picker::Popup> {
         if state.submitting {
             return None;
         }
         self.computer.picker(
             &state.draft,
-            &state.draft_mentions,
+            self.composer.read(cx).editor(),
             local(state),
             a,
             cx,
@@ -346,6 +422,7 @@ impl UnifiedChatConversation {
                 let mut current = this.session.snapshot();
                 this.drop_notice = None;
                 match action {
+                    Pick::Highlight(i) => this.computer.highlight(i),
                     Pick::Peer(peer) => this.computer.show_peer(peer),
                     Pick::Browse(root) => {
                         let session_id = current.session_id.clone();
@@ -362,23 +439,21 @@ impl UnifiedChatConversation {
                                 {
                                     return;
                                 }
-                                if this.computer.consume_file_query(
+                                this.computer
+                                    .decorate(&snapshot.draft, &mut snapshot.draft_mentions);
+                                if let Some(caret) = this.computer.consume_file_query(
                                     &mut snapshot.draft,
                                     &mut snapshot.draft_mentions,
                                 ) {
                                     this.set_draft(snapshot.draft, snapshot.draft_mentions);
+                                    this.on_state_change(window, cx);
+                                    this.composer.update(cx, |c, cx| c.place_caret(caret, cx));
                                 }
                                 this.add_computer_file(file, window, cx);
                             },
                         );
                     }
-                    Pick::Attach => {
-                        this.computer.close_menu();
-                        this.pick_files(window, cx);
-                    }
-                    Pick::Dismiss => this
-                        .computer
-                        .dismiss(&current.draft, &current.draft_mentions),
+                    Pick::Dismiss => this.computer.dismiss(&current.draft),
                     Pick::Choose(choice) => {
                         if local(&current)
                             && this.computer.choose(
@@ -388,8 +463,10 @@ impl UnifiedChatConversation {
                                 cx,
                             )
                         {
+                            let caret = this.computer.after_token(&current.draft);
                             this.set_draft(current.draft, current.draft_mentions);
                             this.on_state_change(window, cx);
+                            this.composer.update(cx, |c, cx| c.place_caret(caret, cx));
                         } else {
                             this.drop_notice = Some(t("agent.computer.unavailable").into());
                         }

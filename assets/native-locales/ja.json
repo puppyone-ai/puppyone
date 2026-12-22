@@ -98,7 +98,6 @@
   "ade.newMachine.workspace": "ワークスペース",
   "ade.newMachine.workspaceInvite": "メールでワークスペースに招待します。参加後にこのコンピュータを共有できます。",
   "ade.switch.connectingMachine": "{machine} に接続中…",
-  "agent.computer.add": "ファイルまたはコンピュータを追加",
   "agent.computer.loading": "コンピュータを読み込み中…",
   "agent.computer.empty": "他のコンピュータはありません",
   "agent.computer.localOnly": "コンピュータへのアクセスには、このコンピュータの非公開チャットを使ってください。",

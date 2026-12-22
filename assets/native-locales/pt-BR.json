@@ -98,7 +98,6 @@
   "ade.newMachine.workspace": "Espaço de trabalho",
   "ade.newMachine.workspaceInvite": "O e-mail convida para o espaço de trabalho. Depois que a pessoa entrar, você poderá compartilhar o computador.",
   "ade.switch.connectingMachine": "Conectando a {machine}…",
-  "agent.computer.add": "Adicionar arquivos ou um computador",
   "agent.computer.loading": "Carregando computadores…",
   "agent.computer.empty": "Nenhum outro computador",
   "agent.computer.localOnly": "Use um chat privado neste computador para acessar outros computadores.",

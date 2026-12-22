@@ -1535,6 +1535,7 @@ impl AgentBenchLauncher {
         {
             let (text, files) = crate::features::chat_session::prompt_document(input.read(cx), cx);
             page.computer.edited(&text, &files);
+            page.computer.query_at(&text, &files, input.read(cx).caret(cx));
         }
         self.clear_notice(slot);
         cx.notify();
@@ -2123,10 +2124,11 @@ impl AgentBenchLauncher {
             return input;
         }
         let initial_placeholder = launcher_placeholder(self.active_installation().as_ref());
+        let launcher = cx.weak_entity();
         let input = cx.new(|cx| {
             let mut input = TextInput::new(initial_placeholder, true, 64_000, window, cx);
             crate::features::chat_session::session_menu::configure_prompt(&mut input, cx);
-            input.token_renderer = Some(attachments::launcher_token_renderer());
+            input.token_renderer = Some(attachments::launcher_token_renderer(launcher, slot));
             input
         });
         cx.subscribe_in(

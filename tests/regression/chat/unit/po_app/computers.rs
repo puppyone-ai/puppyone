@@ -20,17 +20,13 @@ fn computer_suggestions_ignore_email_paths_and_file_chips() {
 }
 
 #[test]
-fn attaching_from_plus_preserves_unrelated_text_and_consumes_only_a_bare_trigger() {
+fn choosing_a_file_replaces_only_the_query_at_the_caret() {
     let mut picker = super::DraftComputer::default();
-    let mut text = "请看 @team".to_owned();
-    picker.toggle_menu();
-    assert!(!picker.consume_file_query(&mut text, &mut []));
-    assert_eq!(text, "请看 @team");
-    picker.toggle_menu();
-    text.push_str(" @");
-    assert!(picker.consume_file_query(&mut text, &mut []));
-    assert_eq!(text, "请看 @team ");
-    text.push_str("@CN");
-    assert!(picker.consume_file_query(&mut text, &mut []));
-    assert_eq!(text, "请看 @team ");
+    let mut text = "请看 @team @CN 后面的内容".to_owned();
+    picker.query_at(&text, &[], "请看 @team @CN".len());
+    assert_eq!(
+        picker.consume_file_query(&mut text, &mut []),
+        Some("请看 @team ".len())
+    );
+    assert_eq!(text, "请看 @team  后面的内容");
 }

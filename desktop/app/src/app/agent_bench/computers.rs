@@ -4,13 +4,10 @@ use super::*;
 use crate::features::chat_session::{AgentTheme, computers::Pick, prompt_content, prompt_document};
 
 impl AgentBenchLauncher {
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn with_computer_picker(
         &self,
         editor: AnyElement,
         slot: LauncherSlot,
-        group: Id,
-        tab: Option<Id>,
         local: bool,
         theme: &AgentTheme,
         cx: &mut Context<Self>,
@@ -24,10 +21,10 @@ impl AgentBenchLauncher {
         if !page.computer.needs_document(input.read(cx).text()) {
             return editor;
         }
-        let (text, files) = prompt_document(input.read(cx), cx);
+        let text = input.read(cx).current_text(cx);
         let picker = page.computer.picker(
             &text,
-            &files,
+            input.clone(),
             local,
             theme,
             cx,
@@ -38,6 +35,7 @@ impl AgentBenchLauncher {
                 };
                 let (mut text, mut files) = prompt_document(input.read(cx), cx);
                 match action {
+                    Pick::Highlight(i) => page.computer.highlight(i),
                     Pick::Peer(peer) => page.computer.show_peer(peer),
                     Pick::Browse(root) => {
                         page.computer.browse(
@@ -56,15 +54,15 @@ impl AgentBenchLauncher {
                             },
                         );
                     }
-                    Pick::Attach => {
-                        page.computer.close_menu();
-                        this.pick_external_files(slot, group, tab, window, cx);
-                    }
-                    Pick::Dismiss => page.computer.dismiss(&text, &files),
+                    Pick::Dismiss => page.computer.dismiss(&text),
                     Pick::Choose(choice) => {
                         if local && page.computer.choose(choice, &mut text, &mut files, cx) {
                             let content = prompt_content(&text, &files);
-                            input.update(cx, |field, cx| field.set_content(content, window, cx));
+                            let caret = page.computer.after_token(&text);
+                            input.update(cx, |field, cx| {
+                                field.set_content(content, window, cx);
+                                field.place_caret(caret, cx);
+                            });
                         } else {
                             this.set_notice(
                                 slot,

@@ -303,10 +303,13 @@ fn computer_picker_in_reply_keeps_the_editor_in_place_and_offers_local_files(
     assert!(cx.debug_bounds("computer-empty").is_some());
     assert!(cx.debug_bounds("computer-attach-files").is_none());
     assert_eq!(cx.debug_bounds("agent-template-attach"), Some(attach));
-    click(cx, "computer-as-text");
-    assert!(cx.debug_bounds("computer-picker").is_none());
     click(cx, "agent-template-attach");
-    assert!(cx.debug_bounds("computer-attach-files").is_some());
+    assert!(cx.did_prompt_for_paths());
+    cx.simulate_path_prompt_response(|p| {
+        assert!(p.files && p.multiple && !p.directories);
+        None
+    });
+    assert!(cx.debug_bounds("computer-picker").is_none());
     assert!(cx.debug_bounds("computer-empty").is_none());
     assert_eq!(chat.text(cx), "继续 @");
 }
@@ -336,8 +339,17 @@ fn computer_picker_in_first_turn_passes_a_reference_only_after_selection(cx: &mu
     cx.simulate_keystrokes("enter");
     draw(cx);
     assert!(chat.machine.turns.lock().unwrap().is_empty());
+    assert!(cx.debug_bounds("agent-mention:@Desk:ready").is_some());
+    click(cx, "agent-mention:@Desk:ready");
+    assert!(cx.debug_bounds("computer-peer-0").is_some());
     click(cx, "computer-peer-0");
-    click(cx, "select-computer-0");
+    click(cx, "remove-token:@Desk");
+    assert_eq!(chat.text(cx).trim(), "compare");
+    cx.simulate_input("@");
+    draw(cx);
+    click(cx, "computer-peer-0");
+    assert!(cx.debug_bounds("agent-mention:@Desk:ready").is_some());
+    assert!(cx.debug_bounds("computer-picker").is_none());
     let mut submission = LauncherSubmission::plain(&chat.text(cx));
     submission.computer = chat.panel.read_with(cx, |panel, _| panel.computer.clone());
     chat.panel.update_in(cx, |panel, window, cx| {

@@ -3112,9 +3112,20 @@ fn computer_picker_in_launcher_lists_peers_and_pins_only_the_clicked_folder(
     });
     draw(cx);
     let bounds = cx.debug_bounds("launcher-composer-input").unwrap();
+    let attach = cx.debug_bounds("launcher-attach-trigger").unwrap();
+    cx.simulate_click(attach.center(), gpui::Modifiers::default());
+    draw(cx);
+    assert!(cx.did_prompt_for_paths());
+    assert!(cx.debug_bounds("computer-picker").is_none());
+    cx.simulate_path_prompt_response(|p| {
+        assert!(p.multiple && p.files && !p.directories);
+        None
+    });
+    draw(cx);
     cx.simulate_input("@");
     draw(cx);
     draw(cx);
+    assert_eq!(input.read_with(cx, |i, cx| i.current_text(cx)), "@");
     assert!(cx.debug_bounds("computer-empty").is_some());
     assert_eq!(cx.debug_bounds("launcher-composer-input"), Some(bounds));
 
@@ -3136,10 +3147,7 @@ fn computer_picker_in_launcher_lists_peers_and_pins_only_the_clicked_folder(
             h.install(pool,h.devices().to_vec(),cx);
         });
     });
-    let attach = cx.debug_bounds("launcher-attach-trigger").unwrap();
-    cx.simulate_click(attach.center(), gpui::Modifiers::default());
     draw(cx);
-    assert!(cx.debug_bounds("computer-attach-files").is_some());
     assert!(cx.debug_bounds("computer-disabled").is_none());
     let panel = cx.debug_bounds("computer-picker").unwrap();
     assert!(panel.size.width <= gpui::px(250.) && panel.size.height <= gpui::px(124.));
@@ -3156,12 +3164,42 @@ fn computer_picker_in_launcher_lists_peers_and_pins_only_the_clicked_folder(
     cx.simulate_click(pc.center(), gpui::Modifiers::default());
     draw(cx);
     assert!(cx.debug_bounds("select-computer-1").is_none());
-    let target = cx.debug_bounds("select-computer-0").unwrap();
-    cx.simulate_click(target.center(), gpui::Modifiers::default());
+    assert!(cx.debug_bounds("computer-picker").is_none());
+    assert!(cx.debug_bounds("agent-mention:@Studio-PC:ready").is_some());
+    // Deleting the computer removes its per-turn selection. Mentioning it again
+    // in the middle of a sentence must keep the cursor beside the chip.
+    cx.simulate_keystrokes("backspace");
+    draw(cx);
+    assert!(cx.debug_bounds("agent-mention:@Studio-PC:ready").is_none());
+    assert!(
+        input
+            .read_with(cx, |i, cx| i.current_text(cx))
+            .trim()
+            .is_empty()
+    );
+    cx.simulate_input("@");
+    draw(cx);
+    let pc = cx.debug_bounds("computer-peer-0").unwrap();
+    cx.simulate_click(pc.center(), gpui::Modifiers::default());
+    draw(cx);
+    let file = root.path().join("sales.csv");
+    std::fs::write(&file, "sales\n42").unwrap();
+    let add = cx.debug_bounds("launcher-attach-trigger").unwrap();
+    cx.simulate_click(add.center(), gpui::Modifiers::default());
+    draw(cx);
+    assert!(cx.did_prompt_for_paths());
+    cx.simulate_path_prompt_response(|_| Some(vec![file]));
+    cx.run_until_parked();
     draw(cx);
     draw(cx);
+    assert!(cx.debug_bounds("agent-mention:@Studio-PC:ready").is_some());
+    let remove = cx.debug_bounds("remove-token:@sales.csv").unwrap();
+    cx.simulate_click(remove.center(), gpui::Modifiers::default());
+    draw(cx);
+    assert!(cx.debug_bounds("remove-token:@sales.csv").is_none());
+    assert!(cx.debug_bounds("agent-mention:@Studio-PC:ready").is_some());
     let text = input.read_with(cx, |i, cx| i.current_text(cx));
-    assert_eq!(text, "@Studio-PC ");
+    assert_eq!(text.trim(), "@Studio-PC");
     launcher.read_with(cx, |l, cx| {
         let state = &l.pages[&LauncherSlot::Tab(tab)].computer;
         assert_eq!(
@@ -3223,12 +3261,14 @@ fn computer_picker_in_launcher_attaches_one_file_from_home_without_shell(cx: &mu
         });
     });
     draw(cx);
-    for selector in [
-        "launcher-attach-trigger",
-        "computer-peer-0",
-        "browse-computer-0",
-        "computer-file-0",
-    ] {
+    let input = launcher.read_with(cx, |l, _| l.tab_input(tab)).unwrap();
+    cx.update(|window, cx| {
+        window.activate_window();
+        input.focus_handle(cx).focus(window, cx);
+    });
+    draw(cx);
+    cx.simulate_input("@");
+    for selector in ["computer-peer-0", "browse-computer-0", "computer-file-0"] {
         let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
             cx.run_until_parked();

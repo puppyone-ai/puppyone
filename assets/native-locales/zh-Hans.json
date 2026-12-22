@@ -98,7 +98,6 @@
   "ade.newMachine.workspace": "当前工作区",
   "ade.newMachine.workspaceInvite": "邮件会邀请对方加入工作区。对方加入后，你可以再与其共享这台电脑。",
   "ade.switch.connectingMachine": "正在连接 {machine}…",
-  "agent.computer.add": "添加文件或电脑",
   "agent.computer.loading": "正在加载电脑…",
   "agent.computer.empty": "暂无其他电脑",
   "agent.computer.localOnly": "请在本机的私有对话中使用电脑资源。",

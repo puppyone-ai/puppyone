@@ -98,7 +98,6 @@
   "ade.newMachine.workspace": "Arbeitsbereich",
   "ade.newMachine.workspaceInvite": "Die E-Mail lädt in den Arbeitsbereich ein. Nach dem Beitritt kannst du diesen Computer freigeben.",
   "ade.switch.connectingMachine": "Verbindung zu {machine} wird hergestellt…",
-  "agent.computer.add": "Dateien oder Computer hinzufügen",
   "agent.computer.loading": "Computer werden geladen…",
   "agent.computer.empty": "Keine weiteren Computer",
   "agent.computer.localOnly": "Nutze für den Computerzugriff einen privaten Chat auf diesem Computer.",
