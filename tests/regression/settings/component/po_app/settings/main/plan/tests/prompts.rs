@@ -210,6 +210,7 @@ fn set_machine_space(h: &mut BillingFixture, org: &str) {
                 name: "Work".into(),
                 org: Some(org.into()),
                 updated: None,
+                windows: false,
                 can_rename: false,
                 can_delete: false,
                 appearance: None,

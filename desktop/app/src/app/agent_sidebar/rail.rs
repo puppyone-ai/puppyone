@@ -341,24 +341,25 @@ impl AgentSidebar {
         if !crate::features::flags::ade_overview_enabled(cx) {
             return None;
         }
-        let tile = self.tile_frame(
-            "agent-sidebar-overview".into(),
-            "agent-sidebar-overview".into(),
-            edge,
-            self.overview,
-            t,
-        )
-        .tooltip(tooltip(tr("ade.overview.title")))
-        .on_click(cx.listener(|_, _, _, cx| cx.emit(AgentSidebarEvent::ToggleOverview)))
-        .child(
-            Icon::product(ProductIcon::Computers)
-                .with_size(px(visuals::sidebar().rail_icon))
-                .color(if self.overview {
-                    t.text
-                } else {
-                    t.ink_secondary()
-                }),
-        );
+        let tile = self
+            .tile_frame(
+                "agent-sidebar-overview".into(),
+                "agent-sidebar-overview".into(),
+                edge,
+                self.overview,
+                t,
+            )
+            .tooltip(tooltip(tr("ade.overview.title")))
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(AgentSidebarEvent::ToggleOverview)))
+            .child(
+                Icon::product(ProductIcon::Computers)
+                    .with_size(px(visuals::sidebar().rail_icon))
+                    .color(if self.overview {
+                        t.text
+                    } else {
+                        t.ink_secondary()
+                    }),
+            );
         Some(tile)
     }
 
@@ -1022,6 +1023,7 @@ impl AgentSidebar {
             Machine::Remote(device) => crate::features::hosts::current(cx)
                 .and_then(|c| c.other_device(device))
                 .map(|d| d.platform.as_str()),
+            Machine::Cloud(_) if m.entry.as_ref().is_some_and(|e| e.windows) => Some("windows"),
             Machine::Cloud(_) => Some("linux"),
         };
         let os = system_icon(platform);

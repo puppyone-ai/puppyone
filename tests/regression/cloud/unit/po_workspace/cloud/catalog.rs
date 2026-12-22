@@ -164,3 +164,19 @@ fn computer_directory_rejects_conflicting_owners_routes_and_duplicates() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].id, "ok");
 }
+
+#[test]
+fn the_catalog_says_which_computers_run_windows() {
+    let row = |id: &str, system: Option<&str>| {
+        let mut row = serde_json::json!({"id": id, "name": id, "org_id": "o"});
+        if let Some(system) = system {
+            row["computer_platform"] = system.into();
+        }
+        row
+    };
+    let list = serde_json::json!({
+        "data": [row("a", Some("windows")), row("b", Some("linux")), row("c", None)]
+    });
+    let windows: Vec<bool> = parse_projects(&list).iter().map(|e| e.windows).collect();
+    assert_eq!(windows, [true, false, false]);
+}

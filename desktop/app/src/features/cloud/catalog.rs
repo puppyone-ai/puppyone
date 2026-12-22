@@ -98,6 +98,7 @@ mod cache {
                         name: p["name"].as_str()?.to_owned(),
                         org: p["org_id"].as_str().map(str::to_owned),
                         updated: p["updated"].as_i64(),
+                        windows: p["windows"] == true,
                         can_rename: p["can_rename"].as_bool().unwrap_or(false),
                         can_delete: p["can_delete"].as_bool().unwrap_or(false),
                         appearance: p
@@ -124,7 +125,7 @@ mod cache {
             .iter()
             .map(|e| {
                 json!({"id": e.id, "name": e.name, "org_id": e.org, "updated": e.updated,
-                    "can_rename": e.can_rename, "can_delete": e.can_delete,
+                    "windows": e.windows, "can_rename": e.can_rename, "can_delete": e.can_delete,
                     "appearance": e.appearance})
             })
             .collect();
