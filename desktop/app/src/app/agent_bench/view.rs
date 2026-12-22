@@ -942,8 +942,14 @@ impl AgentBenchLauncher {
             })
         });
         let board = preview.as_ref().and_then(|state| state.read(cx).clone()).or_else(|| {
+            if !local_launcher {
+                return None;
+            }
             let sessions = self.sessions.as_ref()?.upgrade()?;
-            if !local_launcher || !sessions.read(cx).first_local_chat() {
+            let always = self.preferences.as_ref().is_some_and(|store| {
+                store.read(cx).state.experimental.always_onboarding
+            });
+            if !sessions.read(cx).show_local_onboarding(always) {
                 return None;
             }
             // Keep the board alive across resizes, without observing its

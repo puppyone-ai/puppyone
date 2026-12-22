@@ -1330,6 +1330,7 @@
   "settings.appearance.style.sidebar": "サイドバー",
   "settings.appearance.style.sidebarOnly": "サイドバーのみ",
   "settings.appearance.style.title": "スタイル",
+  "settings.experimental.alwaysOnboarding.title": "オンボーディングを常に表示",
   "settings.experimental.groups.leftSidebar": "左サイドバー機能",
   "settings.experimental.groups.view": "表示",
   "settings.experimental.hiddenHeader.detail": "プロジェクトウィンドウ上部のバーをなくします。場所とプロジェクトはサイドバーの下部へ、変更や Agent などのボタンはドキュメントの上へ移ります。",

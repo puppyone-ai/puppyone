@@ -1330,6 +1330,7 @@
   "settings.appearance.style.sidebar": "Sidebar",
   "settings.appearance.style.sidebarOnly": "Sidebar only",
   "settings.appearance.style.title": "Style",
+  "settings.experimental.alwaysOnboarding.title": "Always onboarding",
   "settings.experimental.groups.leftSidebar": "Left Sidebar Features",
   "settings.experimental.groups.view": "View",
   "settings.experimental.hiddenHeader.detail": "Project windows drop the bar along the top. The place and project move to the bottom of the sidebar; Changes and the Agent sit above the document.",

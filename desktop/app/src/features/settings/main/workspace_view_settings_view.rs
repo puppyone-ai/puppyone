@@ -326,6 +326,27 @@ impl SettingsWorkspaceSurface {
         )
     }
 
+    pub(super) fn appearance_switch(
+        &self,
+        key: &'static str,
+        title: SharedString,
+        value: bool,
+        set: fn(&mut Preferences, bool),
+    ) -> SettingRow {
+        let prefs = self.preferences.clone();
+        SettingRow::new(title.clone()).control(
+            div()
+                .debug_selector(move || format!("experimental-switch-{key}"))
+                .child(
+                    Switch::new(SharedString::from(key), title)
+                        .checked(value)
+                        .on_change(move |on, _, cx| {
+                            prefs.update(cx, |p, cx| p.change(|p| set(p, on), cx))
+                        }),
+                ),
+        )
+    }
+
     /// The IDE View's window: its Header and what it carries, how files
     /// open, where the project switcher sits, and Home.
     pub(super) fn ide_window(&self, state: &Preferences, t: Theme) -> SettingsSubsection {
@@ -351,25 +372,6 @@ impl SettingsWorkspaceSurface {
                     .into_any_element(),
             )
         };
-        let switch = |key: &'static str,
-                      title: SharedString,
-                      value: bool,
-                      set: fn(&mut Preferences, bool)| {
-            let prefs = prefs.clone();
-            SettingRow::new(title.clone()).control(
-                div()
-                    .debug_selector(move || format!("experimental-switch-{key}"))
-                    .child(
-                        Switch::new(SharedString::from(key), title)
-                            .checked(value)
-                            .on_change(move |on, _, cx| {
-                                prefs.update(cx, |p, cx| p.change(|p| set(p, on), cx))
-                            }),
-                    )
-                    .into_any_element(),
-            )
-        };
-
         // Header elements (`HeaderElementsSetting`, `.desktop-settings-tool-list`):
         // 32px items, 8px start padding, a 14px subtle glyph 7px before the
         // 13px label, the switch 8px after it.
@@ -436,7 +438,7 @@ impl SettingsWorkspaceSurface {
 
         SettingsSubsection::new()
             .title(tr("settings.appearance.ideWindow"))
-            .child(switch(
+            .child(self.appearance_switch(
                 "showHeader",
                 tr("native.experimental.showHeader.title").into(),
                 !state.experimental.hidden_header,
@@ -477,7 +479,7 @@ impl SettingsWorkspaceSurface {
                         .into_any_element(),
                 ),
             )
-            .child(switch(
+            .child(self.appearance_switch(
                 "showHomeViewControls",
                 tr("native.experimental.showHomeViewControls.title").into(),
                 !state.experimental.hide_home_view_controls,
