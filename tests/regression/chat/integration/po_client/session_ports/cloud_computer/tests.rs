@@ -193,6 +193,17 @@ impl TestAgent for CloudHost {
     }
 }
 
+/// A cloud computer's Host, listed as the Cloud lists one: addressed by its
+/// project, enrolled under [`DEVICE`].
+fn cloud_host(
+    root: std::path::PathBuf,
+    host: Arc<dyn TestAgent>,
+) -> Arc<crate::workspace::hosts::testing::Fake> {
+    let fake = fake_with_agent(root, host);
+    *fake.address.lock().unwrap() = Some(format!("vm:{}", uuid::Uuid::from_u128(1)));
+    fake
+}
+
 fn port_on(
     cloud: &Arc<Cloud>,
     host: &Arc<CloudHost>,
@@ -200,7 +211,7 @@ fn port_on(
 ) -> (CloudComputerSessionPort, tempfile::TempDir) {
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
-    let hosts = Hosts::new(fake_with_agent(root, host.clone()));
+    let hosts = Hosts::new(cloud_host(root, host.clone()));
     let client = Client::new(cloud.clone());
     let reach: Reach = {
         let hosts = hosts.clone();
@@ -300,7 +311,7 @@ fn a_cloud_follow_up_is_verified_against_the_woken_host_before_sending() {
     let host = Arc::new(CloudHost::default());
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
-    let hosts = Hosts::new(fake_with_agent(root, host.clone()));
+    let hosts = Hosts::new(cloud_host(root, host.clone()));
     let reach_host: Reach = {
         let client = Client::new(cloud);
         let hosts = hosts.clone();
@@ -359,7 +370,7 @@ fn a_cloud_computer_without_a_host_says_so() {
 fn access_on(cloud: &Arc<Cloud>, host: &Arc<CloudHost>) -> (Access, tempfile::TempDir) {
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
-    let hosts = Hosts::new(fake_with_agent(root, host.clone()));
+    let hosts = Hosts::new(cloud_host(root, host.clone()));
     (
         Access {
             client: Client::new(cloud.clone()),
@@ -450,7 +461,7 @@ fn a_cli_signs_in_in_a_terminal_on_its_computer() {
     let sign_in = drive(&mut agents, step, &access).expect("the sign-in opens");
     assert_eq!(sign_in.agent, "github-copilot");
     assert_eq!(sign_in.launcher, "github-copilot --sign-in");
-    assert_eq!(sign_in.host.device_id, DEVICE);
+    assert!(sign_in.host.device_id.starts_with("vm:"));
     assert_eq!(agents.readiness("proj-1", "copilot"), Readiness::SigningIn);
     let row = status_row_for(&agents, "proj-1", "copilot", "Studio", false).unwrap();
     assert_eq!(row.tone, StatusTone::Waiting);
@@ -680,7 +691,7 @@ fn cloud_computer_surfaces_per_model_reasoning_efforts_and_passes_selection_to_h
     let host = Arc::new(ReasoningCloudHost::default());
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
-    let hosts = Hosts::new(fake_with_agent(root, host.clone()));
+    let hosts = Hosts::new(cloud_host(root, host.clone()));
     let access = Access {
         client: Client::new(cloud.clone()),
         hosts: hosts.clone(),
@@ -789,7 +800,7 @@ fn probe_reads_backend_catalog_without_waking_and_prefers_host_capabilities() {
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     let access = Access {
         client: Client::new(cloud.clone()),
-        hosts: Hosts::new(fake_with_agent(root, host)),
+        hosts: Hosts::new(cloud_host(root, host)),
     };
     let mut agents = ComputerAgents::new(Pace::FAST);
 
@@ -952,7 +963,7 @@ fn sleeping_cloud_computer_lists_sessions_and_reads_history_without_waking() {
     let host = Arc::new(CloudHost::default());
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
-    let hosts = Hosts::new(fake_with_agent(root, host));
+    let hosts = Hosts::new(cloud_host(root, host));
     let client = Client::new(cloud.clone());
     let access = Access {
         client: client.clone(),

@@ -113,6 +113,8 @@ impl Authorities for Ca {
 /// tunnels that end at the host's SSH server.
 pub struct Fake {
     device: String,
+    /// The stable address the catalog gives it, as for a cloud computer's.
+    pub address: Mutex<Option<String>>,
     ca: PrivateKey,
     host: HostSsh,
     host_key: String,
@@ -179,7 +181,9 @@ impl Cloud for Fake {
         if self.host.agent_sessions.is_some() {
             capabilities.push("folder.agent");
         }
+        let address = self.address.lock().unwrap().clone();
         Ok(json!({"devices": [{
+            "device_id": address.unwrap_or_else(|| self.device.clone()),
             "id": self.device, "name": "Studio Mac", "platform": "darwin", "state": "active",
             "revision": 1, "online": *self.online.lock().unwrap(), "last_seen_at": null,
             "folders": [{"id": FOLDER, "name": "notes", "state": "active", "revision": 3,
@@ -281,6 +285,7 @@ pub fn fake_computer(
     ))));
     host.agent_sessions = handler;
     Arc::new(Fake {
+        address: Mutex::default(),
         device: device.into(),
         host,
         ca,

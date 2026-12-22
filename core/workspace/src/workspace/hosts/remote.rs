@@ -755,7 +755,8 @@ impl Hosts {
     /// Bind the exact target before passing a folder-only handle to a client.
     /// A new login uses a new pool. Reconnection must never change devices.
     pub fn bind_folder(&self, device: &str, folder: &str) -> Result<(), HostError> {
-        if !uuid(device) || !uuid(folder) {
+        // A cloud computer's stable address is `vm:<project>`, not a UUID.
+        if !uuid(device.strip_prefix("vm:").unwrap_or(device)) || !uuid(folder) {
             return Err(HostError::new("invalid_request"));
         }
         let mut bindings = self.devices_by_folder.lock().unwrap();
