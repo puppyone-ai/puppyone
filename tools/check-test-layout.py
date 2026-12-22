@@ -122,12 +122,12 @@ def inherited_context(
     return mod_names, features
 
 
-def cargo_targets(root: Path = ROOT) -> dict[str, set[str]]:
-    """Only explicit Cargo [[test]] entries may bypass the module graph."""
+def cargo_targets(root: Path = ROOT, *, kind="test") -> dict[str, set[str]]:
+    """Collect actual manifest entries. A binary root still needs a test module."""
     targets = {}
     for directory in ("core", "desktop", "host", "mobile"):
         for manifest in (root / directory).glob("*/Cargo.toml"):
-            for target in tomllib.loads(manifest.read_text(encoding="utf-8")).get("test", []):
+            for target in tomllib.loads(manifest.read_text(encoding="utf-8")).get(kind, []):
                 if "path" in target:
                     path = (manifest.parent / target["path"]).resolve().relative_to(root).as_posix()
                     targets[path] = set(target.get("required-features", []))
@@ -187,7 +187,8 @@ def validate_layout(
     incoming, reachable = build_module_graph(files)
     targets = cargo_targets()
     indexed = {f["path"] for f in files}
-    mounted = {p for p in indexed if ROOT_ENTRY.match(p)} | set(targets)
+    roots = {p for p in indexed if ROOT_ENTRY.match(p)} | set(cargo_targets(kind="bin"))
+    mounted = roots | set(targets)
     # Walk from real crate roots. A disconnected pair of mod files is not a mounted suite.
     children = {f["path"]: [m["path"] for m in f.get("modules", [])] for f in files}
     pending = list(mounted)
@@ -224,7 +225,7 @@ def validate_layout(
         if (
             policy.get("require_reachable_test_files", True)
             and CRATE_SOURCE.match(rel_path)
-            and not ROOT_ENTRY.match(rel_path)
+            and rel_path not in roots
             and f.get("verificationOnly", False)
             and rel_path not in reachable
         ):

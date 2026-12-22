@@ -250,4 +250,4 @@ pub async fn execute_agent_start_transaction(
 
 #[cfg(test)]
 #[path = "../../../../../../tests/regression/agent/unit/po_agent/application/computer_prompt.rs"]
-mod computer_tests;
+mod unit_tests;

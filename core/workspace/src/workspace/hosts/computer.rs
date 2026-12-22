@@ -113,4 +113,4 @@ impl Command {
 
 #[cfg(test)]
 #[path = "../../../../../tests/regression/hosts/integration/po_workspace/hosts/computer.rs"]
-mod tests;
+mod integration_tests;

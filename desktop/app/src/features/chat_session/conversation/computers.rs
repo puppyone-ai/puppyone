@@ -284,4 +284,4 @@ impl UnifiedChatConversation {
 
 #[cfg(test)]
 #[path = "../../../../../../tests/regression/chat/unit/po_app/computers.rs"]
-mod tests;
+mod unit_tests;

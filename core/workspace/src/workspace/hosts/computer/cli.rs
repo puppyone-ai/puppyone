@@ -220,4 +220,4 @@ async fn invoke(
 
 #[cfg(test)]
 #[path = "../../../../../../tests/regression/hosts/integration/po_workspace/hosts/computer_cli.rs"]
-mod tests;
+mod integration_tests;
