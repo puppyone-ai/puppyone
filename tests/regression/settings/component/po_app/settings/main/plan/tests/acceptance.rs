@@ -389,6 +389,10 @@ fn current_plan_shows_remaining_hours_even_when_storage_is_full() {
         f.contains("40 h total");
         f.contains(left);
         f.cells("plan-hours-meter", count);
+        let value = f.cx.debug_bounds("plan-hours-meter-left").unwrap();
+        let meter = f.cx.debug_bounds("plan-hours-meter").unwrap();
+        assert!(value.size.width > px(0.) && value.bottom() <= meter.top());
+        assert!((value.right() - meter.right()).abs() <= px(1.));
         assert!(f.cx.debug_bounds("plan-storage-meter").is_none());
         f.excludes("Storage");
         f.excludes("Free up space");
