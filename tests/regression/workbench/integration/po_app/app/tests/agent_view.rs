@@ -21,6 +21,56 @@ fn setup_agent_view(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestC
     (view, cx)
 }
 
+#[gpui::test]
+fn first_chat_setup_previews_a_suggestion_until_a_chat_is_started(cx: &mut TestAppContext) {
+    use crate::platform::local_agent_setup::{self as setup, companion::Presence};
+    let (view, cx) = setup_agent_view(cx);
+    let Some((id, selector)) = [
+        ("cursor", "launcher-first-setup-cursor"),
+        ("codex", "launcher-first-setup-codex"),
+    ]
+    .into_iter()
+    .find(|(id, _)| {
+        setup::route(id).is_some_and(|route| route.platforms.contains(&setup::platform()))
+    }) else {
+        return;
+    };
+    cx.update(|_, cx| {
+        crate::features::local_agents::activation_store(cx).update(cx, |store, cx| {
+            store.fixture_companions(vec![(id, Presence::Present)]);
+            cx.notify();
+        });
+    });
+    // The test discovery service reports all CLIs missing on a background worker.
+    for _ in 0..200 {
+        cx.run_until_parked();
+        draw(cx);
+        if cx.debug_bounds(selector).is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let button = cx.debug_bounds(selector).expect("first chat setup shortcut");
+    assert!(button.top() >= cx.debug_bounds("launcher-composer-input").unwrap().bottom());
+    cx.simulate_click(button.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("launcher-install").is_some());
+    assert!(cx.debug_bounds("launcher-installing").is_none());
+    cx.simulate_keystrokes("escape");
+    view.update(cx, |s, cx| {
+        s.agent.sessions.update(cx, |sessions, cx| {
+            sessions.add_saved_session_for_test("Existing chat", None);
+            cx.notify();
+        });
+        s.agent.launcher.update(cx, |_, cx| cx.notify());
+    });
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("launcher-composer-input").is_some());
+    assert!(cx.debug_bounds(selector).is_none());
+}
+
 /// Appearance also contains template authoring controls. GPUI can report a
 /// painted button below the scroll clip, so bring it into the middle of
 /// the page with real wheel events before sending the pointer click.
