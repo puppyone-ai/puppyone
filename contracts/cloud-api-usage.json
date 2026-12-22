@@ -712,9 +712,9 @@
       "sources": [
         "core/workspace/src/workspace/cloud/agents.rs:234",
         "core/workspace/src/workspace/cloud/mod.rs:95",
-        "core/workspace/src/workspace/cloud/opening.rs:491",
-        "core/workspace/src/workspace/cloud/opening.rs:525",
-        "core/workspace/src/workspace/cloud/opening.rs:592",
+        "core/workspace/src/workspace/cloud/opening.rs:507",
+        "core/workspace/src/workspace/cloud/opening.rs:530",
+        "core/workspace/src/workspace/cloud/opening.rs:597",
         "core/workspace/src/workspace/cloud/sandbox.rs:283"
       ]
     },
@@ -722,7 +722,7 @@
       "method": "POST",
       "path": "/api/v1/projects/{param}/workbench",
       "sources": [
-        "core/workspace/src/workspace/cloud/opening.rs:564"
+        "core/workspace/src/workspace/cloud/opening.rs:569"
       ]
     },
     {
