@@ -308,6 +308,7 @@ impl MachinePool {
             restore_session_id,
             &agent,
             None,
+            None,
             initial_prompt,
             initial_attachments,
             shared,
@@ -327,6 +328,7 @@ impl MachinePool {
         restore_session_id: Option<&str>,
         agent: &str,
         model: Option<String>,
+        mode: Option<String>,
         initial_prompt: Option<String>,
         window: &mut Window,
         cx: &mut App,
@@ -337,6 +339,7 @@ impl MachinePool {
             restore_session_id,
             agent,
             model,
+            mode,
             initial_prompt,
             Vec::new(),
             false,
@@ -367,7 +370,12 @@ impl MachinePool {
             } => {
                 port.select_provider(provider);
                 let controller = UnifiedSessionController::new(port, None, current_user, wake);
-                controller.set_controls(model, effort, mode);
+                if let Some(mode) = mode {
+                    controller.set_turn_mode(mode);
+                }
+                if model.is_some() || effort.is_some() {
+                    controller.set_controls(model, effort, None);
+                }
                 controller
             }
             RemoteChat::Restore { port, session } => {

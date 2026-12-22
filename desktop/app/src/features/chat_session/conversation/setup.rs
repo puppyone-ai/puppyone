@@ -113,6 +113,9 @@ impl UnifiedChatConversation {
         cx: &mut Context<Self>,
     ) {
         self.computer = submission.computer;
+        if let Some(mode) = submission.mode {
+            self.choose_turn_mode(mode);
+        }
         if submission.prompt.attachments.is_empty() {
             self.computer.trim_leading(&submission.prompt.text);
         }
@@ -157,7 +160,12 @@ impl UnifiedChatConversation {
     }
 
     /// `preferredRuntimeId`, `preferredRoute` from the Workbench item.
-    pub fn set_routing(&mut self, routing: AgentRouting, cx: &mut Context<Self>) {
+    pub fn set_routing(&mut self, mut routing: AgentRouting, cx: &mut Context<Self>) {
+        if routing.preferred_route.mode.is_some()
+            && self.session.snapshot().selected_mode_id.is_some()
+        {
+            routing.preferred_route.mode = None;
+        }
         if self.setup.routing == routing {
             return;
         }

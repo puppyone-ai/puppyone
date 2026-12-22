@@ -11,6 +11,9 @@
 //!
 //! The card is one fixed height whatever Agent or model is chosen, so the rail's
 //! marks never move under the pointer; a long model list scrolls inside it.
+mod permission;
+pub(crate) use permission::{mode_control, permission_picker};
+
 use super::super::elements::effort_label;
 use super::super::theme::AgentTheme;
 use super::reasoning_slider::ReasoningFooter;

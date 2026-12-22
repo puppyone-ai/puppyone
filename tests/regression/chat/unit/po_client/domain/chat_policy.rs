@@ -5,6 +5,31 @@ use serde_json::json;
 use std::collections::HashMap;
 
 #[test]
+fn permission_picker_does_not_restore_an_approval_override_from_preferences() {
+    use crate::agent::contract::session_port::permission;
+    let state = AgentControllerState {
+        selected_runtime_id: Some("agent".into()),
+        inspection: Some(
+            serde_json::from_value(json!({
+                "selectedRuntimeId": "agent",
+                "modes": [{"id": permission::ACCEPT_EDITS}]
+            }))
+            .unwrap(),
+        ),
+        ..Default::default()
+    };
+    let routing = AgentRouting {
+        preferred_runtime_id: state.selected_runtime_id.clone(),
+        preferred_route: AgentRoutePreference {
+            mode: Some(permission::ACCEPT_EDITS.into()),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    assert!(pending_preferences(&state, &[], &routing).ready());
+}
+
+#[test]
 fn a_preference_applies_only_to_its_session_less_runtime() {
     let mut state = AgentControllerState {
             selected_runtime_id: Some("codex".into()),

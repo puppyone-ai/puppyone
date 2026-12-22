@@ -118,6 +118,15 @@ impl UnifiedChatConversation {
         let caps = &snapshot.capabilities;
         let mut composer = ComposerInput::of(agent, view, |id| self.session.reference_preview(id));
         self.computer.decorate(&composer.draft, &mut composer.draft_mentions);
+        if let Some(mode) = &snapshot.selected_mode_id
+            && let Some(control) = composer
+                .session_controls
+                .iter_mut()
+                .find(|c| c.id == crate::features::chat_session::AgentSessionControlId::Mode)
+        {
+            control.value = Some(mode.clone());
+        }
+        composer.configuration_disabled |= view.read_only;
         let teammate = snapshot.is_teammate_readonly();
         if self.creative {
             composer.hide_placeholder = true;

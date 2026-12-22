@@ -73,7 +73,7 @@ pub static CODEX_CAPABILITIES: LazyLock<Value> = LazyLock::new(|| {
         "attachments": true,
         "contextReferences": true,
         "modelSelection": true,
-        "modeSelection": false,
+        "modeSelection": true,
         "slashCommands": false,
         "sessionHistory": true,
         "history": { "discovery": "paged", "exactOpen": "supported", "hydration": "paged" },
@@ -91,7 +91,7 @@ pub static CODEX_CAPABILITIES: LazyLock<Value> = LazyLock::new(|| {
         "protocol": { "name": "codex-app-server", "version": 1 },
         "constraints": {
             "modelSwitch": "turn-boundary",
-            "modeSwitch": "unsupported",
+            "modeSwitch": "turn-boundary",
             "forkRequiresIdle": true,
             "compactionRequiresIdle": true,
         },
@@ -164,6 +164,10 @@ pub struct Inner {
     listener_id: Cell<Option<u64>>,
     park_on_dispose: Cell<bool>,
     pub(super) thread_id: RefCell<Option<String>>,
+    // turn/start overrides persist in the native thread. Keep the actual initial
+    // policy (including a granular policy), not an assumed product default.
+    initial_approval: RefCell<Option<Value>>,
+    approval_overridden: Cell<bool>,
     active_turn_id: RefCell<Option<String>>,
     terminal_turn_ids: RefCell<Vec<String>>,
     pending_turn_start: RefCell<Option<Rc<PendingTurnStart>>>,
@@ -386,6 +390,8 @@ impl CodexAppServerAdapter {
                 listener_id: Cell::new(None),
                 park_on_dispose: Cell::new(false),
                 thread_id: RefCell::default(),
+                initial_approval: RefCell::default(),
+                approval_overridden: Cell::new(false),
                 active_turn_id: RefCell::default(),
                 terminal_turn_ids: RefCell::default(),
                 pending_turn_start: RefCell::default(),

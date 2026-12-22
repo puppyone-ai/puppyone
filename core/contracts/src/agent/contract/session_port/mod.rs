@@ -14,6 +14,7 @@ pub mod conformance;
 mod controls;
 mod display_feed;
 mod interaction;
+pub mod permission;
 mod port;
 mod session_state;
 mod stream;

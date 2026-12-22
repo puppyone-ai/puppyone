@@ -246,6 +246,12 @@ impl ClaudeAgentSdkAdapter {
         project_instructions: Option<Value>,
     ) -> AgentResult<Option<Value>> {
         let inner = &self.0;
+        let permission_mode = match mode.as_deref() {
+            Some("agent") | None => "default",
+            Some("plan") => "plan",
+            Some(crate::agent::contract::session_port::permission::ACCEPT_EDITS) => "acceptEdits",
+            _ => return Err(AgentError::new("Unsupported Claude Code permission mode.")),
+        };
         // Model and permission mode are updated dynamically via `set_model` /
         // `set_permission_mode`; only spawn-time options (`effort` and
         // `project_instructions`) require restarting the persistent query.
@@ -263,16 +269,7 @@ impl ClaudeAgentSdkAdapter {
             && inner.query_configuration_key.borrow().as_deref() == Some(configuration_key.as_str())
         {
             active.set_model(model.filter(|m| !m.is_empty())).await?;
-            active
-                .set_permission_mode(
-                    if mode.as_deref() == Some("plan") {
-                        "plan"
-                    } else {
-                        "default"
-                    }
-                    .into(),
-                )
-                .await?;
+            active.set_permission_mode(permission_mode.into()).await?;
             return Ok(None);
         }
         self.close_persistent_query(Some("Claude Code query configuration changed."))
@@ -295,7 +292,7 @@ impl ClaudeAgentSdkAdapter {
                 QuerySelection {
                     model,
                     effort,
-                    mode,
+                    permission_mode,
                     resume: if resuming { session.clone() } else { None },
                     session_id: if resuming { None } else { session },
                     project_instructions,

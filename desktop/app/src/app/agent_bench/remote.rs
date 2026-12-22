@@ -77,6 +77,14 @@ impl RemoteDraft {
             .find(|row| row.id == id && row.availability == AgentAvailability::SignInRequired)
     }
 
+    pub(super) fn modes(&self) -> Option<&AgentSessionControl> {
+        session_menu::mode_control(&self.controls)
+    }
+
+    pub(super) fn port_key(&self) -> std::sync::Weak<HostClient> {
+        Arc::downgrade(&self.port)
+    }
+
     pub fn selected(&self) -> Option<&ProviderCapability> {
         let id = self.choices.selected_runtime_id.as_deref()?;
         self.providers().iter().find(|p| p.id == id)
@@ -425,8 +433,12 @@ impl AgentBenchLauncher {
                         && (draft.providers().iter().any(|p| p.id == id)
                             || draft.sign_in_row(&id).is_some_and(|row| row.can_sign_in))
                     {
+                        let changed = draft.choices.selected_runtime_id.as_ref() != Some(&id);
                         draft.choices.selected_runtime_id = Some(id);
                         draft.refresh_controls();
+                        if changed {
+                            s.page_mut(slot, cx).permission = None;
+                        }
                         cx.notify();
                     }
                 });
@@ -473,6 +485,10 @@ impl AgentBenchLauncher {
             self.set_picker_open(slot, true, cx);
             return;
         };
+        let Ok(mode) = self.draft_permission(slot, &provider.id, None, cx) else {
+            self.reject_draft_permission(slot, cx);
+            return;
+        };
         let Some(permit) = bench.update(cx, |w, cx| w.reserve_creation(ItemKind::Chat, tab, cx))
         else {
             return;
@@ -489,7 +505,7 @@ impl AgentBenchLauncher {
             provider: provider.id.clone(),
             model: value(AgentSessionControlId::Model),
             effort: value(AgentSessionControlId::Effort),
-            mode: value(AgentSessionControlId::Mode),
+            mode,
         };
         let item = self
             .pool

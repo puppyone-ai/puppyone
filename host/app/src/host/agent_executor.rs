@@ -1650,6 +1650,16 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
         turn: &SubmitTurn,
     ) -> Result<Option<String>, SessionPortError> {
         let root_str = self.ensure_root_authorized(root_path)?;
+        if self.managed_guest_roots
+            && turn
+                .mode_id
+                .as_deref()
+                .is_some_and(crate::agent::contract::session_port::permission::is_permission)
+        {
+            return Err(SessionPortError::invalid_input(
+                "Permission changes are unavailable in shared folders.",
+            ));
+        }
         if turn
             .provider_id
             .as_deref()

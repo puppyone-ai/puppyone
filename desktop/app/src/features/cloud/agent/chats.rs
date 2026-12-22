@@ -240,6 +240,7 @@ impl CloudComputerChats {
         restore_session_id: Option<&str>,
         agent: &str,
         model: Option<String>,
+        initial_mode: Option<String>,
         initial_prompt: Option<String>,
         initial_attachments: Vec<CloudAttachment>,
         shared: bool,
@@ -291,6 +292,11 @@ impl CloudComputerChats {
         }
         let has_initial_submit = !parts.is_empty();
         if has_initial_submit {
+            if restore_session_id.is_none()
+                && let Some(mode) = initial_mode
+            {
+                controller.set_turn_mode(mode);
+            }
             controller.submit(parts).map_err(|err| err.message)?;
         }
         let built_in = is_built_in_agent(agent);

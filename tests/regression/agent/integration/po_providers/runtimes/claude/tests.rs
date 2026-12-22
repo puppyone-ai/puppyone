@@ -188,6 +188,7 @@ struct PersistentState {
     done: Cell<bool>,
     initialization_calls: Cell<usize>,
     set_model_calls: RefCell<Vec<Option<String>>>,
+    permission_modes: RefCell<Vec<String>>,
     closes: Cell<usize>,
 }
 
@@ -283,7 +284,8 @@ impl ClaudeQuery for PersistentQuery {
         self.0.set_model_calls.borrow_mut().push(model);
         Box::pin(async { Ok(()) })
     }
-    fn set_permission_mode(&self, _mode: String) -> LocalBoxFuture<'static, AgentResult<()>> {
+    fn set_permission_mode(&self, mode: String) -> LocalBoxFuture<'static, AgentResult<()>> {
+        self.0.permission_modes.borrow_mut().push(mode);
         Box::pin(async { Ok(()) })
     }
     fn interrupt(&self) -> LocalBoxFuture<'static, AgentResult<()>> {
@@ -626,6 +628,54 @@ fn completed(fixture: &Fixture, turn_id: &Value) -> bool {
         .of("turn.completed")
         .iter()
         .any(|event| event["turnId"] == *turn_id)
+}
+
+#[test]
+fn permission_picker_configures_new_and_live_queries_without_restarting() {
+    use crate::agent::contract::session_port::permission;
+    use crate::agent::runtime::adapter_commands::command;
+    run_local(async {
+        let query = PersistentQuery::default();
+        let sdk = persistent_sdk(vec![query.clone()]);
+        let fixture = create_adapter(sdk.clone(), default_environment(), None);
+        fixture
+            .adapter
+            .create_session(command(json!({})))
+            .await
+            .unwrap();
+        for (index, mode) in [permission::ACCEPT_EDITS, "plan", "agent"]
+            .iter()
+            .enumerate()
+        {
+            let turn = fixture
+                .adapter
+                .start_turn(command(json!({
+                    "prompt":"test", "mode":mode
+                })))
+                .await
+                .unwrap();
+            wait_for(|| query.messages().len() == index + 1).await;
+            query.finish("ok");
+            wait_for(|| completed(&fixture, &json!(turn.turn_id))).await;
+        }
+        assert_eq!(sdk.calls.borrow().len(), 1);
+        assert_eq!(
+            sdk.options(0).permission_mode.as_deref(),
+            Some("acceptEdits")
+        );
+        assert_eq!(*query.0.permission_modes.borrow(), ["plan", "default"]);
+        assert!(
+            fixture
+                .adapter
+                .start_turn(command(json!({
+                    "prompt":"test", "mode":permission::NEVER
+                })))
+                .await
+                .is_err()
+        );
+        assert_eq!(query.messages().len(), 3);
+        fixture.adapter.dispose().await.unwrap();
+    });
 }
 
 #[test]

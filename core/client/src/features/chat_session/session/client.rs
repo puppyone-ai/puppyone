@@ -246,6 +246,7 @@ impl UnifiedSessionController {
         self.core.patch(|s| {
             s.capabilities = next_caps;
             s.selected_provider_id = next_provider;
+            s.selected_mode_id = None;
             s.error = None;
             s.diagnostic = None;
             s.submitting = false;
@@ -409,6 +410,13 @@ impl UnifiedSessionController {
         } else {
             std::thread::spawn(work);
         }
+    }
+
+    /// A composer choice belongs to the next submit, not to a running turn.
+    /// Capture it synchronously so an immediate Send (including a queued send)
+    /// never races a control RPC or answers a pending request.
+    pub fn set_turn_mode(&self, mode: String) {
+        self.core.patch(|s| s.selected_mode_id = Some(mode));
     }
 
     pub fn set_controls(&self, model: Option<String>, effort: Option<String>, mode: Option<String>) {

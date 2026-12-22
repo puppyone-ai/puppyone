@@ -407,6 +407,60 @@ fn indexes_native_session_metadata_on_explicit_refresh_without_persisting_transc
 }
 
 #[test]
+fn permission_picker_checks_the_live_catalog_and_does_not_inherit_prior_approvals() {
+    use crate::agent::contract::session_port::permission;
+    run(async {
+        let harness = create_service_harness(HarnessOptions {
+            answer_turns: true,
+            on_adapter: Some(Rc::new(|adapter| {
+                adapter.always("inspect", |_| Box::pin(async {
+                    Ok(json!({
+                        "account":{"requiresOpenaiAuth":false},
+                        "models":[{"id":"gpt-5","model":"gpt-5","displayName":"GPT-5","isDefault":true}],
+                        "capabilities":{"modeSelection":true,"manualApprovals":true},
+                        "modes":[{"id":"agent","isDefault":true},{"id":permission::ACCEPT_EDITS}]
+                    }))
+                }));
+            })),
+            ..Default::default()
+        });
+        let (owner, _) = create_sender(32);
+        let snapshot = harness
+            .service
+            .create_session(&owner, &json!({"runtimeId":"codex"}), "/workspace")
+            .await
+            .unwrap();
+        let request = |mode: Option<&str>| {
+            json!({
+                "sessionId":snapshot["session"]["id"], "prompt":"test", "mode":mode
+            })
+        };
+        assert!(
+            harness
+                .service
+                .start_turn(&owner, &request(Some(permission::NEVER)), None)
+                .await
+                .is_err()
+        );
+        assert!(harness.adapter(0).calls("startTurn").is_empty());
+        harness
+            .service
+            .start_turn(&owner, &request(Some(permission::ACCEPT_EDITS)), None)
+            .await
+            .unwrap();
+        settle().await;
+        harness
+            .service
+            .start_turn(&owner, &request(None), None)
+            .await
+            .unwrap();
+        let turns = harness.adapter(0).calls("startTurn");
+        assert_eq!(turns[0]["mode"], permission::ACCEPT_EDITS);
+        assert!(turns[1]["mode"].is_null());
+    });
+}
+
+#[test]
 fn rejects_a_model_that_is_not_in_the_inspected_connected_provider_catalog() {
     run(async {
         let harness = create_service_harness(HarnessOptions::default());

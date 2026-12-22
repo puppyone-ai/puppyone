@@ -333,6 +333,7 @@ impl AgentBenchLauncher {
             &agent,
             None,
             None,
+            None,
             window,
             cx,
         ) {
