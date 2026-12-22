@@ -59,14 +59,20 @@ fn wrong_quote_or_terminal_failure_never_resumes() {
 #[test]
 fn member_or_failed_access_never_exposes_cached_owner_readings() {
     let mut s = snapshot();
-    assert_eq!(usage_summary(&s).len(), 2);
+    assert!(usage_summary(&s, "acme").unwrap().hours.is_some());
+    assert!(usage_summary(&s, "other").is_none());
+    s.usage.as_mut().unwrap().runtime.org_id = "other".into();
+    assert!(usage_summary(&s, "acme").unwrap().hours.is_none());
+    s.loading = true;
+    assert!(usage_summary(&s, "acme").is_none());
+    s.loading = false;
     for access in [None, Some(false)] {
         s.can_manage_billing = access;
-        assert!(usage_summary(&s).is_empty());
+        assert!(usage_summary(&s, "acme").is_none());
     }
     s.can_manage_billing = Some(true);
     s.error = true;
-    assert!(usage_summary(&s).is_empty());
+    assert!(usage_summary(&s, "acme").is_none());
 }
 #[test]
 fn stale_pack_catalog_cannot_authorize_sales() {

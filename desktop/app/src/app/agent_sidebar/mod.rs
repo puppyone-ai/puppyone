@@ -130,7 +130,6 @@ pub(in crate::app) enum AgentSidebarEvent {
     /// Opens the shared Sign-In dialog from the sidebar's account footer.
     SignIn,
     TopUp,
-    StorageFull(String),
     ManagePlan(String),
     /// Opens Settings from the sidebar footer or its account menu.
     OpenSettings(Page),
@@ -234,6 +233,7 @@ pub(super) struct AgentSidebar {
     section_expanded: HashSet<String>,
     /// Whether the shared bottom Account popover menu is open.
     account_menu_open: bool,
+    account_details: bool,
     account_billing: Option<account_billing::Readings>,
     menu: Option<SidebarMenu>,
     customizing: Option<customize::ComputerCustomize>,
@@ -310,7 +310,7 @@ impl AgentSidebar {
             .detach();
         crate::features::cloud::account::observe(window, cx, |s, _, cx| {
             if !matches!(user_account::state(cx), UserAccountState::SignedIn { .. }) {
-                s.account_menu_open = false;
+                s.close_account_menu();
                 crate::features::cloud::global_chat_sessions(cx)
                     .update(cx, |idx, cx| idx.clear(cx));
             } else {
@@ -340,6 +340,7 @@ impl AgentSidebar {
             local_folded: false,
             section_expanded: HashSet::new(),
             account_menu_open: false,
+            account_details: false,
             account_billing: None,
             menu: None,
             customizing: None,
@@ -860,7 +861,7 @@ impl AgentSidebar {
     pub(super) fn new_local_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.menu = None;
         self.customizing = None;
-        self.account_menu_open = false;
+        self.close_account_menu();
         self.local_folded = false;
         self.layout_dirty = true;
         if self.view.groups_by_path() {
@@ -881,7 +882,7 @@ impl AgentSidebar {
     ) {
         self.menu = None;
         self.customizing = None;
-        self.account_menu_open = false;
+        self.close_account_menu();
         self.cloud_folded.insert(project_id.clone(), false);
         self.sessions.update(cx, |s, cx| {
             s.new_session_on(Machine::cloud(project_id), None, window, cx);
@@ -898,7 +899,7 @@ impl AgentSidebar {
     ) {
         self.menu = None;
         self.customizing = None;
-        self.account_menu_open = false;
+        self.close_account_menu();
         self.remote_folded.insert(device_id.clone(), false);
         self.sessions.update(cx, |s, cx| {
             s.new_session_on(Machine::remote(device_id), None, window, cx);
@@ -952,7 +953,7 @@ impl AgentSidebar {
     ) {
         self.menu = None;
         self.customizing = None;
-        self.account_menu_open = false;
+        self.close_account_menu();
         self.cloud_folded.insert(project_id.clone(), false);
         let live = self.sessions.read(cx).is_cloud_live(&project_id, cx);
         self.sessions.update(cx, |s, cx| {
@@ -1027,7 +1028,7 @@ impl AgentSidebar {
             ))
             .on_click(cx.listener(|s, _, _, cx| {
                 s.menu = None;
-                s.account_menu_open = false;
+                s.close_account_menu();
                 cx.emit(AgentSidebarEvent::OpenSettings(Page::General));
                 cx.notify();
             }))
@@ -1119,6 +1120,12 @@ impl AgentSidebar {
                             email.clone()
                         }
                     });
+                #[cfg(feature = "dev-capture")]
+                let display_label = if crate::lab::billing_frame("account") {
+                    "Acme Research".to_owned()
+                } else {
+                    display_label
+                };
                 let avatar = div()
                     .debug_selector(|| "agent-sidebar-account-avatar".into())
                     .size(px(metric::SIDEBAR_ICON_SLOT))
@@ -1172,7 +1179,6 @@ impl AgentSidebar {
                 let open = self.account_menu_open;
                 #[cfg(feature = "dev-capture")]
                 let open = open || crate::lab::billing_frame("account");
-                let muted = t.muted;
                 let mut popover = PopoverMenu::new("agent-sidebar-account-menu")
                     .w_full()
                     .anchor(Anchor::BottomLeft)
@@ -1184,11 +1190,11 @@ impl AgentSidebar {
                             let _ = host.update(cx, |s, cx| {
                                 if s.account_menu_open != *opened {
                                     s.menu = None;
-                                    s.account_menu_open = *opened;
                                     if *opened {
+                                        s.account_menu_open = true;
                                         s.load_account_billing(cx);
                                     } else {
-                                        s.account_billing = None;
+                                        s.close_account_menu();
                                     }
                                     cx.notify();
                                 }
@@ -1197,72 +1203,7 @@ impl AgentSidebar {
                     })
                     .trigger(trigger);
                 if open {
-                    let on_account = {
-                        let host = host.clone();
-                        move |_: &mut Window, cx: &mut App| {
-                            let _ = host.update(cx, |s, cx| {
-                                s.account_menu_open = false;
-                                cx.emit(AgentSidebarEvent::OpenSettings(Page::Account));
-                                cx.notify();
-                            });
-                        }
-                    };
-                    let on_settings = {
-                        let host = host.clone();
-                        move |_: &mut Window, cx: &mut App| {
-                            let _ = host.update(cx, |s, cx| {
-                                s.account_menu_open = false;
-                                cx.emit(AgentSidebarEvent::OpenSettings(Page::General));
-                                cx.notify();
-                            });
-                        }
-                    };
-                    let mut organizations = user_account::organization_items(cx, {
-                        let host = host.clone();
-                        move |_, cx| {
-                            let _ = host.update(cx, |s, cx| {
-                                s.account_menu_open = false;
-                                cx.emit(AgentSidebarEvent::CreateOrganization);
-                                cx.notify();
-                            });
-                        }
-                    });
-                    if let Some(active) = crate::features::cloud::active_organization(cx) {
-                        let org = active.id.clone();
-                        let host = host.clone();
-                        organizations.push(
-                            MenuItem::new(tr("home.menu.spaceSettings"))
-                                .icon("settings")
-                                .on_click(move |_, cx| {
-                                    if crate::features::cloud::active_organization(cx)
-                                        .is_some_and(|m| m.id == org)
-                                    {
-                                        let _ = host.update(cx, |s, cx| {
-                                            s.account_menu_open = false;
-                                            cx.emit(AgentSidebarEvent::OpenSettings(
-                                                Page::SpaceSettings,
-                                            ));
-                                            cx.notify();
-                                        });
-                                    }
-                                }),
-                        );
-                    }
-                    let billing = self.account_billing_view(t, cx);
-                    popover = popover.menu(move |mut menu, _, _| {
-                        if billing.is_some() || !organizations.is_empty() {
-                            menu = menu.w(px(280.));
-                        }
-                        user_account::fill_account_menu(
-                            menu,
-                            email,
-                            muted,
-                            billing,
-                            organizations,
-                            on_account,
-                            on_settings,
-                        )
-                    });
+                    popover = popover.menu(self.organization_menu(email, *t, cx));
                 }
                 popover.into_any_element()
             }
