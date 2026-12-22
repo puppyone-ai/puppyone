@@ -1290,3 +1290,33 @@ fn cloud_history_keeps_named_metadata_and_reasoning_out_of_tool_counts() {
     assert_eq!(runs[0].tools[0].state, "interrupted");
     assert_eq!(runs[0].tools[0].origin.as_ref().unwrap().kind, "command");
 }
+
+/// The Built-in Agent names every message of a turn alike: a reopened chat
+/// still shows each one, whole, with the tools where they ran.
+#[test]
+fn a_turns_messages_stay_whole_when_the_agent_names_them_alike() {
+    let mut fold = history::CloudHistoryFold::default();
+    let event = |sequence: u64, kind: &str, item: &str, payload: Value| {
+        json!({"sequence": sequence, "kind": kind, "turn_id": "t", "item_id": item,
+            "envelope": {"type": kind, "payload": payload}, "emitted_at": ""})
+    };
+    let page = json!({
+        "session": {"id": "s", "provider_id": "puppyone-agent"},
+        "last_sequence": 9,
+        "events": [
+            event(1, "turn.started", "", json!({"prompt": "Go"})),
+            event(2, "assistant.delta", "a", json!({"delta": "Opening."})),
+            event(3, "assistant.completed", "a", json!({"text": "Opening."})),
+            event(4, "assistant.completed", "a", json!({"text": "Opening."})),
+            event(5, "tool.started", "c1", json!({"tool": "computer"})),
+            event(6, "tool.completed", "c1", json!({"tool": "computer"})),
+            event(7, "assistant.completed", "a", json!({"text": "Typing."})),
+            event(8, "assistant.delta", "a", json!({"delta": "Do"})),
+            event(9, "assistant.delta", "a", json!({"delta": "ne."})),
+        ],
+    });
+    assert!(fold.apply_page(&serde_json::from_value(page).unwrap()));
+    let run = &fold.runs()[0];
+    assert_eq!(run.assistant_text, "Opening.\n\nTyping.\n\nDone.");
+    assert_eq!(run.tools[0].text_offset, Some("Opening.".len() as u64));
+}
