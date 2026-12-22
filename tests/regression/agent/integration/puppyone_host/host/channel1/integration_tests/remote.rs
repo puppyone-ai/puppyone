@@ -397,6 +397,7 @@ impl HostAgentExecutor for StreamingHostExecutor {
                     media: Vec::new(),
                     is_error: false,
                     text_offset: None,
+                    origin: None,
                 },
             });
             wait_stage(3);
@@ -414,6 +415,7 @@ impl HostAgentExecutor for StreamingHostExecutor {
                     }],
                     is_error: false,
                     text_offset: None,
+                    origin: None,
                 },
             });
             sink.emit(RunEventKind::TextDelta {
@@ -693,6 +695,7 @@ async fn host_service_auto_publishes_workspace_fs_diff_artifacts_over_channel1()
                     media: vec![],
                     is_error: false,
                     text_offset: None,
+                    origin: None,
                 }],
                 state: DurableRunState::Succeeded,
                 error_code: None,

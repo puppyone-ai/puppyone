@@ -240,6 +240,7 @@ fn project_durable_runs_produces_transcript_parts_and_preserves_tool_media() {
             }],
             is_error: false,
             text_offset: None,
+            origin: None,
         }],
         ..Default::default()
     }];
@@ -819,6 +820,7 @@ fn project_durable_runs_handles_team_attribution_approvals_and_terminal_states()
             media: Vec::new(),
             is_error: false,
             text_offset: None,
+            origin: None,
         }],
         sender_id: Some("user-alice".into()),
         sender_name: Some("Alice".into()),
@@ -1915,4 +1917,167 @@ fn automatic_hooks_and_legacy_display_notices_do_not_split_an_answer() {
     assert_eq!(show(&run).activities.len(), 1);
     run.tools[0].name = "The requested file cannot be read.".into();
     assert_eq!(show(&run).activities.len(), 2);
+}
+
+#[test]
+fn native_activities_preserve_semantics_and_order_on_both_paths() {
+    use crate::agent::contract::dto::{Activity, AgentProjection, Approval};
+    let mut projection = AgentProjection::default();
+    projection.running_turn_id = Some("t".into());
+    for (index, kind) in [
+        "reasoning",
+        "command",
+        "plan",
+        "file-change",
+        "error",
+        "notification",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        projection.activities.push(
+            Activity {
+                id: format!("activity-{index}"),
+                item_id: Some(format!("id-{index}")),
+                turn_id: Some("t".into()),
+                kind: kind.into(),
+                sequence: index as i64 + 1,
+                detail: serde_json::from_value(if kind == "reasoning" {
+                    json!({"delta":"","boundary":true,"status":"working"})
+                } else {
+                    json!({})
+                })
+                .unwrap(),
+                status: if kind == "file-change" {
+                    "interrupted"
+                } else {
+                    "running"
+                }
+                .into(),
+                label_code: Some(format!("label-{kind}")),
+                ..Default::default()
+            }
+            .into(),
+        );
+    }
+    projection.approvals.push(
+        Approval {
+            request_id: "permission".into(),
+            turn_id: "t".into(),
+            kind: "command".into(),
+            cwd: Some("/project".into()),
+            reason: Some("check build".into()),
+            sequence: 7,
+            available_decisions: vec!["accept".into(), "decline".into()],
+            ..Default::default()
+        }
+        .into(),
+    );
+    let mut projector = IncrementalRunProjector::new(Some("t".into()));
+    let delta = projector.observe(&projection);
+    let (tools, activities) = turn_activities(&projection, &|id| id == Some("t"));
+    assert_eq!(delta.activities.as_ref(), Some(&activities));
+    assert!(projector.observe(&projection).activities.is_none());
+    let sent: Vec<_> = delta
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            RunEventKind::ToolStarted { tool } | RunEventKind::ToolCompleted { tool } => {
+                Some(tool.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sent, tools);
+    assert_eq!(tools.len(), 3); // two calls and one permission address
+    assert_eq!(activities.len(), 4);
+    let mut run = DurableRun {
+        id: "run".into(),
+        state: DurableRunState::WaitingApproval,
+        tools,
+        activities,
+        ..Default::default()
+    };
+    run = serde_json::from_value(json!(run)).unwrap();
+    let live = project_durable_runs(&[run.clone()], None);
+    assert_eq!(
+        live.activities
+            .iter()
+            .map(|a| a.kind.as_str())
+            .collect::<Vec<_>>(),
+        ["reasoning", "command", "plan", "file-change", "error"]
+    );
+    assert_eq!(
+        live.activities[1].label_code.as_deref(),
+        Some("label-command")
+    );
+    assert_eq!(live.activities[3].status, "interrupted");
+    assert_eq!(live.approvals[0].cwd.as_deref(), Some("/project"));
+    assert_eq!(live.approvals[0].turn_id, "run");
+    run.state = DurableRunState::Succeeded;
+    let history = project_durable_runs(&[run], None);
+    assert!(history.approvals.is_empty());
+    assert_eq!(
+        history
+            .activities
+            .iter()
+            .map(|a| a.kind.as_str())
+            .collect::<Vec<_>>(),
+        ["command", "plan", "file-change", "error"]
+    );
+    assert_eq!(history.activities[0].status, "unknown");
+}
+
+#[test]
+fn an_old_reasoning_boundary_never_splits_text_or_swallows_a_real_unnamed_tool() {
+    let ghost = DurableToolCall {
+        call_id: "r".into(),
+        state: "completed".into(),
+        input: json!({"boundary":true,"delta":"","status":"working"}),
+        text_offset: Some(2),
+        ..Default::default()
+    };
+    let mut run = DurableRun {
+        id: "t".into(),
+        state: DurableRunState::Succeeded,
+        assistant_text: "one answer".into(),
+        tools: vec![ghost.clone()],
+        ..Default::default()
+    };
+    let display = project_durable_runs(&[run.clone()], None);
+    assert!(display.activities.is_empty());
+    assert_eq!(display.messages.last().unwrap().text, "one answer");
+    run.tools.push(DurableToolCall {
+        call_id: "a".into(),
+        output_text: "ok".into(),
+        ..ghost
+    });
+    assert_eq!(project_durable_runs(&[run], None).activities.len(), 1);
+}
+
+#[test]
+fn a_pending_command_has_one_actionable_owner_and_reappears_when_started() {
+    use crate::agent::contract::dto::{Activity, AgentProjection, Approval};
+    let mut p = AgentProjection::default();
+    p.activities.push(Activity {
+        id: "call".into(), kind: "command".into(), status: "running".into(),
+        turn_id: Some("t".into()), ..Default::default()
+    }.into());
+    p.approvals.push(Approval {
+        request_id: "call".into(), turn_id: "t".into(),
+        kind: "command".into(), command: Some("pwd".into()), ..Default::default()
+    }.into());
+    let mut run = DurableRun {
+        id: "t".into(), state: DurableRunState::WaitingApproval,
+        tools: turn_activities(&p, &|_| true).0, ..Default::default()
+    };
+    let display = project_durable_runs(&[run.clone()], None);
+    assert!(display.activities.is_empty());
+    assert_eq!(display.approvals[0].command.as_deref(), Some("pwd"));
+    run.state = DurableRunState::Running;
+    run.tools[0].state = "executing".into();
+    let display = project_durable_runs(&[run], None);
+    assert!(display.approvals.is_empty());
+    assert_eq!(display.activities[0].kind, "command");
+    assert_eq!(display.activities[0].status, "running");
 }

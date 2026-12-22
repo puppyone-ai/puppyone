@@ -71,11 +71,7 @@ impl UnifiedChatConversation {
                 .first()
                 .map(|q| q.as_ref().clone());
             docks.question_resolving = true;
-            docks.approval = agent
-                .projection
-                .approvals
-                .first()
-                .map(|a| a.as_ref().clone());
+            docks.approvals = agent.projection.approvals.clone();
             docks.approval_resolving = true;
         }
         if let (Some(sync), Some(approval)) = (&chat_sync, &view.approval)
@@ -169,7 +165,8 @@ impl UnifiedChatConversation {
     /// Shows the conversation, with this computer's files for a session
     /// in a workspace here.
     pub(super) fn sync_transcript(&mut self, chat: &ChatRead, cx: &mut Context<Self>) {
-        let mut transcript = TranscriptInput::of(&chat.agent, &chat.view);
+        let mut transcript =
+            TranscriptInput::of(&chat.agent, &chat.view, chat.session.pending_transcript());
         let root = self.session.workspace_root().unwrap_or_default();
         if !root.is_empty() {
             let root_path = PathBuf::from(&root);

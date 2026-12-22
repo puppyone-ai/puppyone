@@ -12,13 +12,21 @@ fn history_with_motion_preference(
     cx: &mut TestAppContext,
     reduce_motion: bool,
 ) -> (Chat, &mut VisualTestContext) {
+    history_on(cx, reduce_motion, super::combined::models())
+}
+
+fn history_on(
+    cx: &mut TestAppContext,
+    reduce_motion: bool,
+    caps: MachineCapabilities,
+) -> (Chat, &mut VisualTestContext) {
     cx.update(|cx| cx.set_reduce_motion(reduce_motion));
     let mut previous = running();
     previous.provider_id = Some("codex".into());
     previous.prompt = "继续".into();
     previous.state = DurableRunState::Succeeded;
     previous.assistant_text = "A paragraph of history.\n\n".repeat(22);
-    let (chat, cx) = setup_on(cx, super::combined::models(), Some(previous));
+    let (chat, cx) = setup_on(cx, caps, Some(previous));
     cx.simulate_resize(size(px(538.), px(625.)));
     cx.simulate_input("继续");
     draw(cx);
@@ -33,8 +41,8 @@ fn advance(cx: &mut VisualTestContext, ms: u64) {
     draw(cx);
 }
 
-fn submit(cx: &mut TestAppContext, push_first: bool) {
-    let (chat, cx) = history(cx);
+fn submit(cx: &mut TestAppContext, caps: MachineCapabilities, push_first: bool) {
+    let (chat, cx) = history_on(cx, false, caps);
     let card = cx.debug_bounds(CARD).unwrap();
     let release = chat.machine.delay(cx);
     cx.simulate_keystrokes("enter");
@@ -57,6 +65,10 @@ fn submit(cx: &mut TestAppContext, push_first: bool) {
             r.prompt = "继续".into();
         });
         draw(cx);
+        let state = chat.ctrl.snapshot();
+        assert!(state.submitting, "the receipt is still outstanding");
+        assert!(state.pending_prompt.is_none());
+        assert!(state.pending_transcript().is_none());
         assert!(
             cx.debug_bounds(preview).is_none(),
             "duplicate pending bubble"
@@ -83,12 +95,19 @@ fn submit(cx: &mut TestAppContext, push_first: bool) {
 
 #[gpui::test]
 fn early_push_replaces_only_its_own_preview(cx: &mut TestAppContext) {
-    submit(cx, true);
+    submit(cx, super::combined::models(), true);
+}
+
+#[gpui::test]
+fn host_early_push_does_not_render_a_second_bubble(cx: &mut TestAppContext) {
+    let mut caps = super::combined::models();
+    caps.reports_session_state = true;
+    submit(cx, caps, true);
 }
 
 #[gpui::test]
 fn normal_receipt_keeps_the_submitted_bubble_in_place(cx: &mut TestAppContext) {
-    submit(cx, false);
+    submit(cx, super::combined::models(), false);
 }
 
 #[gpui::test]

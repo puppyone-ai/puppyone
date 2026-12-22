@@ -45,32 +45,63 @@ fn the_question_surface_really_leaves_the_painted_scene(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
-fn scrolling_a_long_permission_to_its_buttons_does_not_scroll_the_next_card(
-    cx: &mut TestAppContext,
-) {
+fn scrolling_the_expanded_command_keeps_both_decisions_visible(cx: &mut TestAppContext) {
     let mut run = permissions(2);
     run.tools[0].name = "bash".into();
     run.tools[0].input = json!({"command":"inspect\n".repeat(60)});
     let (chat, cx) = setup(cx, Some(run));
+    let collapsed = cx.debug_bounds("agent-approval-dock").unwrap();
+    assert!(collapsed.contains(&cx.debug_bounds(ALLOW).unwrap().center()));
+    assert!(cx.debug_bounds("agent-approval-content").is_none());
+    click(cx, "agent-approval-toggle");
     let card = cx.debug_bounds("agent-approval-dock").unwrap();
+    assert!(card.size.height > collapsed.size.height);
     let before = cx.debug_bounds(ALLOW).unwrap();
-    assert!(
-        before.bottom() > card.bottom(),
-        "fixture must require scrolling"
-    );
+    assert!(card.contains(&before.center()));
+    let viewport = cx.debug_bounds("agent-approval-content").unwrap();
+    assert!(viewport.bottom() <= before.top());
     cx.simulate_event(ScrollWheelEvent {
-        position: card.center(),
+        position: viewport.center(),
         delta: ScrollDelta::Pixels(point(px(0.), px(-5000.))),
         ..Default::default()
     });
     draw(cx);
-    assert!(card.contains(&cx.debug_bounds(ALLOW).unwrap().center()));
+    assert_eq!(cx.debug_bounds(ALLOW).unwrap(), before);
+    assert!(card.contains(&cx.debug_bounds(DENY).unwrap().center()));
     click(cx, ALLOW);
+    assert!(cx.debug_bounds("agent-approval-content").is_none());
     let next = cx.debug_bounds("agent-approval-dock").unwrap();
     assert!(next.contains(&cx.debug_bounds(DENY).unwrap().center()));
     click(cx, DENY);
     assert!(cx.debug_bounds(ALLOW).is_none());
     assert_eq!(chat.machine.controls.lock().unwrap().len(), 2);
+}
+
+#[gpui::test]
+fn reviewing_out_of_order_only_resolves_the_visible_request(cx: &mut TestAppContext) {
+    let mut run = permissions(3);
+    run.tools[0].input = json!({"command":"first\n".repeat(40)});
+    run.tools[1].input = json!({"command":"second\n".repeat(30)});
+    let (chat, cx) = setup(cx, Some(run));
+    cx.simulate_input("draft");
+    draw(cx);
+    click(cx, "agent-approval-toggle");
+    click(cx, "agent-approval-next");
+    assert!(cx.debug_bounds("agent-approval-content").is_none());
+    assert!(cx.debug_bounds("agent-approval-status:2 / 3").is_some());
+    click(cx, "agent-approval-previous");
+    assert!(cx.debug_bounds("agent-approval-status:1 / 3").is_some());
+    click(cx, "agent-approval-next");
+    assert!(chat.machine.controls.lock().unwrap().is_empty());
+    click(cx, DENY);
+    assert!(matches!(&chat.machine.controls.lock().unwrap()[0].1,
+        SessionControlAction::ResolveApproval {call_id,allow:false,..} if call_id=="call-1"));
+    assert!(cx.debug_bounds("agent-approval-status:1 / 2").is_some());
+    click(cx, ALLOW);
+    assert!(matches!(&chat.machine.controls.lock().unwrap()[1].1,
+        SessionControlAction::ResolveApproval {call_id,allow:true,..} if call_id=="call-0"));
+    assert!(cx.debug_bounds("agent-approval-next").is_none());
+    assert_eq!(chat.text(cx), "draft");
 }
 
 #[gpui::test]

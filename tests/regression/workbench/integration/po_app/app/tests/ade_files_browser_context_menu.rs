@@ -84,6 +84,10 @@ fn ade_files_browser_icons_list_search_and_nested_folder_right_click_reuse_explo
         cx.debug_bounds(rename_sel).is_some(),
         "Icons right-click renders the shared Explorer Rename menu item"
     );
+    for key in ["ade.transfer.copy", "ade.transfer.move"] {
+        assert!(cx.debug_bounds(menu_item_selector(key)).is_some());
+    }
+    assert!(cx.debug_bounds(menu_item_selector("ade.transfer.download")).is_none());
     assert!(cx.debug_bounds(copy_path_sel).is_some());
     assert!(cx.debug_bounds(change_type_sel).is_some());
     assert!(
@@ -146,6 +150,17 @@ fn ade_files_browser_icons_list_search_and_nested_folder_right_click_reuse_explo
         .unwrap()
         .center();
     right_click(cx, nested_tile);
+    for key in [
+        "ade.transfer.copy",
+        "ade.transfer.move",
+        "ade.transfer.upload",
+        "ade.transfer.uploadFolder",
+    ] {
+        assert!(
+            cx.debug_bounds(menu_item_selector(key)).is_some(),
+            "missing folder action {key}"
+        );
+    }
     assert!(
         cx.debug_bounds(new_entry_sel).is_some(),
         "nested folder inside a collapsed Tree parent must still show folder actions"
@@ -270,4 +285,95 @@ fn ade_files_browser_icons_list_search_and_nested_folder_right_click_reuse_explo
             })
         );
     });
+}
+
+#[gpui::test]
+fn transfer_picker_cancels_then_copies_saved_bytes_to_the_chosen_native_folder(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx) = setup(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    command(
+        &view,
+        cx,
+        Command::SetWorkspaceView(crate::features::settings::WorkspaceView::Agent),
+    );
+    cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+    cx.run_until_parked();
+    draw(cx);
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
+    let dashboard = root.join("dashboard");
+    let nested = dashboard.join("nested");
+    let empty = root.join("empty");
+    std::fs::create_dir_all(&nested).unwrap();
+    std::fs::create_dir_all(&empty).unwrap();
+    std::fs::write(root.join("README.md"), "# Workspace\n").unwrap();
+    std::fs::write(dashboard.join("report.md"), "# Report\n").unwrap();
+
+    view.update_in(cx, |s, w, cx| {
+        s.session
+            .docs
+            .update(cx, |d, _| d.begin(Intent::OpenFolder(root.clone())));
+        s.receive(w, cx);
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        view.update_in(cx, |s, w, cx| s.receive(w, cx));
+        cx.run_until_parked();
+        draw(cx);
+        if view.read_with(cx, |s, cx| {
+            s.workspace_root(cx).as_deref() == Some(root.as_path())
+                && !s.explorer.session.read(cx).tree().roots.is_empty()
+        }) {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "folder failed to list"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+
+    // Open the right Context Drawer on Files (defaults to Icons / Grid view).
+    command(&view, cx, Command::ToggleFiles);
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("ade-files-grid").is_some());
+
+    let source = root.join("README.md");
+    let trigger = |cx: &mut VisualTestContext| {
+        let tile = cx.debug_bounds("ade-files-item:README.md").unwrap();
+        right_click(cx, tile.center());
+        let button = cx
+            .debug_bounds(menu_item_selector("ade.transfer.copy"))
+            .unwrap();
+        cx.simulate_click(button.center(), Modifiers::none());
+        cx.run_until_parked();
+        draw(cx);
+        let local = cx
+            .debug_bounds("transfer-location-0")
+            .expect("local computer");
+        cx.simulate_click(local.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert!(cx.did_prompt_for_paths());
+    };
+    trigger(cx);
+    cx.simulate_path_prompt_response(|_| None);
+    cx.run_until_parked();
+    draw(cx);
+    assert!(view.read_with(cx, |s, cx| s.transfers.read(cx).idle()));
+    trigger(cx);
+    cx.simulate_path_prompt_response(|options| {
+        assert!(options.directories && !options.multiple && !options.files);
+        Some(vec![empty.clone()])
+    });
+    cx.run_until_parked();
+    draw(cx);
+    assert_eq!(
+        std::fs::read(empty.join("README.md")).unwrap(),
+        std::fs::read(source).unwrap()
+    );
+    assert_eq!(view.read_with(cx, |s, cx| s.workspace_root(cx)), Some(root));
 }

@@ -273,7 +273,6 @@ fn status_decides(
     } else {
         t("agent.composer.placeholder.default").into()
     };
-    view.pending_submission_id = snapshot.pending_request_id.clone();
     view.steer_available = snapshot.capabilities.supports_steer;
 }
 

@@ -1,10 +1,13 @@
 //! [`UnifiedSessionState`]: what the session client shows the chat at one
 //! moment, beside the conversation itself (the display).
-use crate::agent::contract::dto::{DraftReference, PromptMention};
+use crate::agent::contract::dto::{AgentProjection, DraftReference, PromptMention};
 use crate::agent::contract::session_port::{
     AgentControllerState, ComputeWakeState, MachineCapabilities, ProviderCapability,
-    SessionBindingMode, SessionControlSpec, SessionDiagnostic, SessionPortError,
-    SlashCommandSpec, TeamSessionMeta,
+    SessionBindingMode, SessionControlSpec, SessionDiagnostic, SessionPortError, SlashCommandSpec,
+    TeamSessionMeta,
+};
+use crate::features::chat_session::domain::transcript_rows::{
+    PendingTranscriptSubmission, shows_submission,
 };
 
 /// The session at one moment: the client's own state (draft, references,
@@ -29,8 +32,8 @@ pub struct UnifiedSessionState {
     pub draft_mentions: Vec<PromptMention>,
     pub pending_request_id: Option<String>,
     pub pending_prompt: Option<String>,
-    /// The run the machine created for the client's own pending turn; the
-    /// pending message gives way once the display shows that run.
+    /// Available only after the receipt. A push can already have shown
+    /// this request's user message before we learn the run id.
     pub pending_run_id: Option<String>,
     pub shared: bool,
     pub current_user_id: Option<String>,
@@ -78,6 +81,63 @@ pub struct UnifiedSessionState {
 }
 
 impl UnifiedSessionState {
+    pub(super) fn clear_submission(&mut self) {
+        self.pending_request_id = None;
+        self.pending_prompt = None;
+        self.pending_run_id = None;
+    }
+
+    /// Resolve the preview against this exact frame. A displayed message
+    /// retires the preview, but only the receipt can finish the actual send.
+    pub(super) fn reconcile_submission(&mut self, display: &AgentProjection) -> Option<String> {
+        if self.pending_request_id.is_none() {
+            self.pending_request_id = self
+                .agent
+                .as_ref()
+                .and_then(|a| a.pending_intent.as_ref())
+                .map(|intent| intent.id.clone())
+                .filter(|id| !id.is_empty());
+        }
+        let mut confirmed_run = None;
+        if let Some(request) = self.pending_request_id.as_deref()
+            && shows_submission(display, request, self.pending_run_id.as_deref())
+        {
+            confirmed_run = self.pending_run_id.take();
+            self.clear_submission();
+        }
+        if let Some(agent) = self.agent.as_mut() {
+            agent.pending_prompt.clone_from(&self.pending_prompt);
+            if agent.pending_intent.as_ref().is_some_and(|intent| {
+                self.pending_request_id.as_deref() != Some(intent.id.as_str())
+            }) {
+                agent.pending_intent = None;
+            }
+        }
+        confirmed_run
+    }
+
+    /// The transcript consumes one identified preview on every machine.
+    pub fn pending_transcript(&self) -> Option<PendingTranscriptSubmission> {
+        let id = self
+            .pending_request_id
+            .as_ref()
+            .filter(|id| !id.is_empty())?;
+        let prompt = self.pending_prompt.as_ref()?;
+        let intent = self.agent.as_ref().and_then(|a| a.pending_intent.as_ref());
+        let references = intent.map(|i| i.references.clone()).unwrap_or_default();
+        if prompt.is_empty() && references.is_empty() {
+            return None;
+        }
+        Some(PendingTranscriptSubmission {
+            id: id.clone(),
+            prompt: prompt.clone(),
+            references,
+            prompt_mentions: intent
+                .map(|i| i.prompt_mentions.clone())
+                .unwrap_or_default(),
+        })
+    }
+
     pub fn running(&self) -> bool {
         self.is_running
     }

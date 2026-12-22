@@ -210,9 +210,7 @@ impl UnifiedSessionController {
                         s.pending_run_id = Some(run.id);
                     }
                     Err(err) => {
-                        s.pending_request_id = None;
-                        s.pending_prompt = None;
-                        s.pending_run_id = None;
+                        s.clear_submission();
                         // A refused turn comes back to the composer, unless
                         // the person already wrote something new. When it may
                         // have reached the machine after all, it does not:

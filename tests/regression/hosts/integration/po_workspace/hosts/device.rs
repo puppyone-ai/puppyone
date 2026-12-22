@@ -194,3 +194,143 @@ fn a_folder_on_another_computer_reads_saves_and_watches_like_a_workspace() {
     // No local path ever stands for a file on another computer.
     assert!(workspace.absolute(Path::new("note.md")).is_err());
 }
+
+#[test]
+fn transfer_over_the_files_channel_round_trips_binary_and_removes_only_the_copied_revision() {
+    use crate::workspace::transfer::File;
+    let temp = tempfile::tempdir().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
+    let local = tempfile::tempdir().unwrap();
+    let cloud = fake(root.clone());
+    let hosts = Hosts::new(cloud.clone());
+    let opened = || Opened {
+        api: "https://api.puppyone.ai/api/v1".into(),
+        account: ACCOUNT.into(),
+        device: DEVICE.into(),
+        folder: FOLDER.into(),
+        name: "shared".into(),
+        host: "Studio Mac".into(),
+        writable: true,
+    };
+    let remote = workspace(hosts.clone(), opened()).unwrap();
+    // No advertisement (including old Hosts) means no cross-machine delete.
+    assert!(!remote.can_move_out());
+    remote.list(Path::new("")).unwrap();
+    assert!(remote.can_move_out());
+    let path = Path::new("binary.bin");
+    let input = local.path().join(path);
+    let bytes = [0, 0xff, b'\r', b'\n', 0x08, 0];
+    std::fs::write(&input, bytes).unwrap();
+    let target = || remote.transfer_file(path).unwrap();
+    File::picked(input.clone()).copy_to(target()).unwrap();
+    assert_eq!(std::fs::read(root.join(path)).unwrap(), bytes);
+    let duplicate = File::picked(input).copy_to(target()).unwrap_err();
+    assert_eq!(duplicate.kind, ErrorKind::AlreadyExists);
+    let download = local.path().join("download");
+    target().copy_to(File::picked(download.clone())).unwrap();
+    assert_eq!(std::fs::read(download).unwrap(), bytes);
+    let pending = target()
+        .begin_move(File::picked(local.path().join("first")))
+        .unwrap();
+    std::fs::write(root.join(path), b"edited").unwrap();
+    assert!(pending.finish().is_err());
+    assert_eq!(std::fs::read(root.join(path)).unwrap(), b"edited");
+    let moved = local.path().join("second");
+    target()
+        .begin_move(File::picked(moved.clone()))
+        .unwrap()
+        .finish()
+        .unwrap();
+    assert_eq!(std::fs::read(moved).unwrap(), b"edited");
+    assert!(!root.join(path).exists());
+
+    let mut read_only = opened();
+    read_only.writable = false;
+    let (ro, _) = open(hosts, read_only).unwrap();
+    assert!(!ro.can_move_out());
+    assert!(
+        File::picked(local.path().join("second"))
+            .copy_to(ro.transfer_file(path).unwrap())
+            .is_err()
+    );
+    assert!(!root.join(path).exists());
+}
+
+#[test]
+fn transfer_between_two_ssh_hosts_dispatches_each_mutation_once_and_keeps_source_on_failure() {
+    use super::super::{
+        files::{Folders, Grant},
+        protocol::Capability,
+        testing::fake_computer,
+    };
+    struct Shared(std::path::PathBuf);
+    impl Folders for Shared {
+        fn resolve(&self, folder: &str) -> Option<Grant> {
+            (folder == FOLDER).then(|| Grant {
+                root: self.0.clone(),
+                active: true,
+                capabilities: vec![Capability::Read, Capability::Write],
+            })
+        }
+    }
+    let machine = |device: &str| {
+        let temp = tempfile::tempdir().unwrap();
+        let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
+        let relay = fake_computer(device, Arc::new(Shared(root)), None);
+        let hosts = Hosts::new(relay.clone());
+        let (ws, _) = open(
+            hosts.clone(),
+            Opened {
+                api: "https://api.puppyone.ai/api/v1".into(),
+                account: ACCOUNT.into(),
+                device: device.into(),
+                folder: FOLDER.into(),
+                name: "files".into(),
+                host: device.into(),
+                writable: true,
+            },
+        )
+        .unwrap();
+        (ws, temp, relay, hosts)
+    };
+    let (source, a, _, _) = machine(DEVICE);
+    let (target, b, relay, hosts) = machine("dddddddd-dddd-4ddd-8ddd-dddddddddddd");
+    let path = Path::new("跨机器.bin");
+    let original = a.path().join(path);
+    let destination = b.path().join(path);
+    std::fs::write(&original, b"binary\x00\xff").unwrap();
+    let send = || {
+        source
+            .transfer_file(path)
+            .unwrap()
+            .begin_move(target.transfer_file(path).unwrap())
+    };
+    hosts.close(FOLDER);
+    relay.tunnels.lock().unwrap().clear();
+    *relay.lose.lock().unwrap() = 1;
+    assert!(send().is_err());
+    assert_eq!(relay.tunnels.lock().unwrap().len(), 1);
+    assert!(original.exists() && !destination.exists());
+    let pending = send().unwrap();
+    assert_eq!(std::fs::read(&destination).unwrap(), b"binary\x00\xff");
+    assert!(original.exists());
+    pending.finish().unwrap();
+    assert!(!original.exists());
+    let root = Path::new("相册");
+    std::fs::create_dir_all(a.path().join(root).join("nested/empty")).unwrap();
+    std::fs::write(a.path().join(root).join("nested/photo.bin"), [255, 0]).unwrap();
+    let pending = source
+        .transfer_file(root)
+        .unwrap()
+        .transfer_folder(target.transfer_file(root).unwrap(), true)
+        .unwrap()
+        .unwrap();
+    assert!(b.path().join(root).join("nested/empty").is_dir());
+    assert_eq!(
+        std::fs::read(b.path().join(root).join("nested/photo.bin")).unwrap(),
+        [255, 0]
+    );
+    assert!(a.path().join(root).is_dir());
+    pending.finish().unwrap();
+    assert!(!a.path().join(root).exists());
+}

@@ -354,6 +354,11 @@ impl FileService {
             },
             Request::Mkdir { path } => self.mkdir(folder, path),
             Request::Move { path, destination } => self.move_entry(folder, path, destination),
+            Request::RemoveEmptyDir { path } => self.remove_empty_dir(folder, path),
+            Request::RemoveIfRevision {
+                path,
+                expected_revision,
+            } => self.remove_if_revision(folder, path, expected_revision),
             Request::Remove { path } => self.remove(folder, path),
             // Git is the host's Git service's, never the file service's.
             Request::Git(_) => Err("folder_unavailable"),
@@ -369,6 +374,7 @@ impl FileService {
         if !Self::entry(&dir, &name)?.is_dir() {
             return Err("not_found");
         }
+        let mut incomplete = false;
         let mut entries = Vec::new();
         for (count, item) in dir.read_dir(at(&name)).map_err(io)?.enumerate() {
             if count >= MAX_DIRECTORY_ENTRIES {
@@ -376,9 +382,11 @@ impl FileService {
             }
             let item = item.map_err(io)?;
             let Ok(child) = item.file_name().into_string() else {
+                incomplete = true;
                 continue;
             };
             if !shareable_name(&child) {
+                incomplete = true;
                 continue;
             }
             let path = if name.is_empty() {
@@ -387,10 +395,12 @@ impl FileService {
                 format!("{name}/{child}")
             };
             let Ok(metadata) = dir.symlink_metadata(&path) else {
+                incomplete = true;
                 continue;
             };
             if platform_fs::cap_is_redirect(&metadata) || !(metadata.is_file() || metadata.is_dir())
             {
+                incomplete = true;
                 continue;
             }
             entries.push(describe(&child, &metadata));
@@ -401,7 +411,7 @@ impl FileService {
                 .cmp(&(b.kind == Kind::File, b.name.as_bytes()))
         });
         self.recheck(folder, &dir, Capability::Read)?;
-        let mut result = json!({ "entries": entries });
+        let mut result = json!({ "entries": entries, "remove_if_revision": true, "remove_empty_dir": true, "incomplete": incomplete });
         // Only an admitted root listing, inside the encrypted files channel,
         // carries this optional presentation hint. It never enters GET /hosts.
         if name.is_empty() {
@@ -537,6 +547,36 @@ impl FileService {
         platform_fs::exclusive_rename(&source, leaf, &dest, next).map_err(io)?;
         Ok(json!({}))
     }
+    fn remove_empty_dir(&self, folder: &str, requested: &str) -> Outcome {
+        let name = relative_path(requested, false)?;
+        let lock = self.lock(folder.to_owned());
+        let _held = lock.lock().unwrap();
+        let dir = self.admit(folder, Capability::Write)?;
+        let metadata = Self::entry(&dir, &name)?;
+        if !metadata.is_dir() {
+            return Err("unsupported_file");
+        }
+        let (parent, leaf) = parent_dir(&dir, &name)?;
+        self.recheck(folder, &dir, Capability::Read)?;
+        self.recheck(folder, &dir, Capability::Write)?;
+        parent.remove_dir(leaf).map_err(io)?;
+        Ok(json!({ "removed_empty_dir": true }))
+    }
+    fn remove_if_revision(&self, folder: &str, requested: &str, expected: &str) -> Outcome {
+        let name = relative_path(requested, false)?;
+        let lock = self.lock(folder.to_owned());
+        let _held = lock.lock().unwrap();
+        let dir = self.admit(folder, Capability::Write)?;
+        self.recheck(folder, &dir, Capability::Read)?;
+        Self::entry(&dir, &name)?;
+        let (parent, leaf) = parent_dir(&dir, &name)?;
+        crate::workspace::local::transfer::remove_matching(&parent, leaf, expected, || {
+            self.recheck(folder, &dir, Capability::Read)?;
+            self.recheck(folder, &dir, Capability::Write)
+        })?;
+        Ok(json!({ "removed_revision": expected }))
+    }
+
     pub fn remove(&self, folder: &str, requested: &str) -> Outcome {
         let name = relative_path(requested, false)?;
         let lock = self.lock(folder.to_owned());

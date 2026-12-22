@@ -37,6 +37,32 @@ pub trait DataPort: Send + Sync {
     /// per admission, never shared between independently opened handles.
     fn revoke(&self) {}
     fn list(&self, path: &RelativePath) -> Result<Vec<Entry>>;
+    /// Saved bytes, independent of editor encoding and preview support.
+    fn read_bytes_for_transfer(&self, _path: &RelativePath) -> Result<std::sync::Arc<[u8]>> {
+        Err(Error::unsupported())
+    }
+    /// Create only. Success acknowledges the exact bytes, never just dispatch.
+    fn create_bytes(&self, _path: &RelativePath, _bytes: &[u8]) -> Result<()> {
+        Err(Error::unsupported())
+    }
+    /// A fresh listing for the transfer plan. Never use the filtered Explorer tree.
+    fn list_for_transfer(&self, _path: &RelativePath) -> Result<Vec<Entry>> {
+        Err(Error::unsupported())
+    }
+    fn supports_empty_remove(&self) -> bool {
+        false
+    }
+    /// Must fail if the directory contains even one unlisted or newly added child.
+    fn remove_empty_dir(&self, _path: &RelativePath) -> Result<()> {
+        Err(Error::unsupported())
+    }
+    fn supports_conditional_remove(&self) -> bool {
+        false
+    }
+    fn remove_if_revision(&self, _path: &RelativePath, _revision: &str) -> Result<()> {
+        Err(Error::unsupported())
+    }
+
     fn create(
         &self,
         _parent: &RelativePath,

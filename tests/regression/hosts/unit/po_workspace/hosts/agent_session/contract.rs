@@ -247,6 +247,7 @@ fn tool(state: &str, output: &str, media: bool) -> DurableToolCall {
         },
         is_error: false,
         text_offset: None,
+        origin: None,
     }
 }
 

@@ -3286,6 +3286,9 @@ impl Shell {
                 d.rename(path.clone(), *change_type, *folder, window, cx)
             }),
             ExplorerEvent::Error(error) => self.show_error(error.clone(), cx),
+            ExplorerEvent::Transfer(action, id) => self
+                .transfers
+                .update(cx, |t, cx| t.start_transfer(*action, id, cx)),
             ExplorerEvent::CopyLink { path, folder } => self
                 .cloud
                 .update(cx, |c, cx| c.copy_link(path, *folder, cx)),

@@ -435,3 +435,86 @@ fn stat_entry_and_read_head_work_on_files_exceeding_text_limit() {
     assert_eq!(head.len(), 64);
     assert!(head.starts_with(b"%PDF-1.7\nheader-bytes\n"));
 }
+
+#[test]
+fn transfer_boundary_cancellation_collision_and_revocation_preserve_the_original() {
+    use transfer::{File, MAX_BYTES};
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let source = Workspace::open(a.path()).unwrap();
+    let target = Workspace::open(b.path()).unwrap();
+    let file = Path::new("bytes.bin");
+    let from = || source.transfer_file(file).unwrap();
+    let to = || target.transfer_file(file).unwrap();
+    let original = a.path().join(file);
+    let dest = b.path().join(file);
+    let bytes = vec![0xf1; MAX_BYTES as usize];
+    std::fs::write(&original, &bytes).unwrap();
+    from().copy_to(to()).unwrap();
+    assert_eq!(std::fs::read(&dest).unwrap().len(), bytes.len());
+    std::fs::write(&dest, b"keep").unwrap();
+    assert!(from().begin_move(to()).is_err());
+    assert_eq!(std::fs::read(&dest).unwrap(), b"keep");
+    assert_eq!(std::fs::read_dir(b.path()).unwrap().count(), 1);
+    std::fs::remove_file(&dest).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&original)
+        .unwrap()
+        .set_len(MAX_BYTES + 1)
+        .unwrap();
+    assert!(from().copy_to(File::picked(dest.clone())).is_err());
+    assert!(!dest.exists());
+    std::fs::write(&original, b"").unwrap();
+    drop(from().begin_move(to()).unwrap());
+    assert!(original.exists());
+    assert_eq!(std::fs::metadata(&dest).unwrap().len(), 0);
+    std::fs::remove_file(&dest).unwrap();
+    let pending = from().begin_move(to()).unwrap();
+    source.revoke();
+    assert_eq!(pending.finish().unwrap_err().kind, ErrorKind::StaleLease);
+    assert!(original.exists() && dest.exists());
+}
+
+#[test]
+fn transfer_folder_preserves_hidden_and_empty_entries_and_keeps_changed_sources() {
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let source = Workspace::open(a.path()).unwrap();
+    let target = Workspace::open(b.path()).unwrap();
+    let dir = Path::new("tree");
+    let root = a.path().join(dir);
+    std::fs::create_dir_all(root.join("nested/empty")).unwrap();
+    std::fs::write(root.join("nested/.hidden"), [0, 255]).unwrap();
+    let from = || source.transfer_file(dir).unwrap();
+    let to = |name: &str| target.transfer_file(Path::new(name)).unwrap();
+    assert!(
+        from()
+            .transfer_folder(
+                source.transfer_file(Path::new("tree/nested/tree")).unwrap(),
+                false
+            )
+            .is_err()
+    );
+    let pending = from().transfer_folder(to("copy"), true).unwrap().unwrap();
+    assert!(b.path().join("copy/nested/empty").is_dir());
+    assert_eq!(
+        std::fs::read(b.path().join("copy/nested/.hidden")).unwrap(),
+        [0, 255]
+    );
+    std::fs::write(root.join("new"), "new").unwrap();
+    assert!(pending.finish().is_err());
+    assert!(root.join("nested/.hidden").exists());
+    assert!(from().transfer_folder(to("copy"), true).is_err());
+    assert!(!b.path().join("copy/new").exists());
+    let pending = from().transfer_folder(to("next"), true).unwrap().unwrap();
+    std::fs::write(root.join("new"), "changed").unwrap();
+    assert!(pending.finish().is_err());
+    assert_eq!(std::fs::read(root.join("new")).unwrap(), b"changed");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(a.path(), root.join("loop")).unwrap();
+        assert!(from().transfer_folder(to("looped"), false).is_err());
+        assert!(!b.path().join("looped").exists());
+    }
+}

@@ -111,7 +111,10 @@ fn exercise_tool(cx: &mut TestAppContext, status: &str) {
     let detail = leak(format!("agent-step-detail:{id}"));
     const TURN_LIVE: &str = "agent-row:row:turn-live:t";
     frame(&view, cx, p);
-    assert!(cx.debug_bounds(TURN_LIVE).is_some());
+    assert!(
+        cx.debug_bounds(TURN_LIVE).is_none(),
+        "one tool line owns progress"
+    );
     assert!(
         cx.debug_bounds(LIVE).is_none(),
         "live-tail must not duplicate the active turn-live header"

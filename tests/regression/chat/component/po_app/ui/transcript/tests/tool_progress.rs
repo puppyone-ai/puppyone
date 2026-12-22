@@ -66,26 +66,34 @@ fn selectors(
 }
 
 #[test]
-fn the_summary_counts_only_settled_work_and_prefers_execution_to_pending() {
-    use super::super::super::tool_group_presentation::{live_preview, progress_summary};
+fn a_burst_commits_counts_on_a_deadline_without_losing_events() {
+    use crate::features::chat_session::domain::tool_progress::*;
+    use std::time::Instant;
     crate::localization::set_current("en");
+    let mut clock = ToolProgress::default();
     let mut tools: Vec<_> = batch(24, 12, &[34, 35])
         .parts
         .iter()
         .filter(|p| matches!(p.kind.as_str(), "command" | "tool"))
         .cloned()
         .collect();
-    assert_eq!(tools.len(), 36);
+    let now = Instant::now();
     assert_eq!(
-        progress_summary(&tools),
-        "Ran 24 commands, used 10 tools · Working × 2"
+        clock.observe(Some("work"), tools.iter().map(AsRef::as_ref), now),
+        Some(now + PROGRESS_INTERVAL)
     );
-    std::sync::Arc::make_mut(&mut tools[35]).status = "pending".into();
-    std::sync::Arc::make_mut(&mut tools[34]).status = "in-progress".into();
-    assert_eq!(live_preview(&tools).unwrap().id, tools[34].id);
-    std::sync::Arc::make_mut(&mut tools[34]).status = "completed".into();
-    assert_eq!(live_preview(&tools).unwrap().id, tools[35].id);
-    assert_eq!(progress_summary(&tools), "Ran 24 commands, used 11 tools");
+    assert_eq!(clock.summary(&tools), "Ran 24 commands, used 10 tools");
+    std::sync::Arc::make_mut(&mut tools[35]).status = "completed".into();
+    clock.observe(Some("work"), tools.iter().map(AsRef::as_ref), now);
+    assert!(clock.focus.is_none());
+    assert_eq!(clock.summary(&tools), "Ran 24 commands, used 10 tools");
+    clock.observe(
+        Some("work"),
+        tools.iter().map(AsRef::as_ref),
+        now + PROGRESS_INTERVAL,
+    );
+    assert_eq!(clock.focus.as_ref(), Some(&tools[34].id));
+    assert_eq!(clock.summary(&tools), "Ran 24 commands, used 11 tools");
 }
 
 #[gpui::test]
@@ -95,14 +103,14 @@ fn a_new_parallel_batch_never_spills_the_previous_steps(cx: &mut TestAppContext)
     let (fold, history) = selectors(&view, cx);
     assert_eq!(history.len(), 34);
     let before = cx.debug_bounds(fold).unwrap();
-    for (count, active, current) in [
-        (11, vec![34], Some(34)),
-        (12, vec![34, 35], Some(35)),
-        (22, (34..46).collect(), Some(45)),
-        (22, vec![34, 39], Some(39)),
-        (22, vec![34], Some(34)),
-        (22, vec![], None),
-        (23, vec![46], Some(46)),
+    for (count, active) in [
+        (11, vec![34]),
+        (12, vec![34, 35]),
+        (22, (34..46).collect()),
+        (22, vec![34, 39]),
+        (22, vec![34]),
+        (22, vec![]),
+        (23, vec![46]),
     ] {
         render(&view, cx, batch(24, count, &active));
         let summary = cx
@@ -117,12 +125,8 @@ fn a_new_parallel_batch_never_spills_the_previous_steps(cx: &mut TestAppContext)
             .enumerate()
             .filter_map(|(i, id)| cx.debug_bounds(id).map(|_| i))
             .collect();
-        assert_eq!(visible, current.into_iter().collect::<Vec<_>>());
-        if let Some(i) = current {
-            let preview = cx.debug_bounds(steps[i]).unwrap();
-            assert_eq!(preview.top(), summary.bottom());
-            assert!(preview.size.height <= summary.size.height + px(1.));
-        }
+        assert!(visible.is_empty(), "no extra preview row");
+        assert_eq!(summary, before);
     }
 }
 
@@ -145,28 +149,35 @@ fn only_the_current_tool_verb_moves_without_reflowing_the_group(cx: &mut TestApp
             .map(|id| leak(format!("agent-tool-sheen:{id}")))
             .collect::<Vec<_>>()
     });
-    let latest = cx
-        .debug_bounds(verbs[2])
-        .expect("current command has a verb sheen");
-    let row = cx.debug_bounds(steps[2]).unwrap();
-    assert!(latest.left() > row.left() && latest.right() < row.right());
-    for ms in [90, 470, 880, 900, 610] {
+    let row = cx.debug_bounds(fold).unwrap();
+    let advance = |cx: &mut VisualTestContext, ms| {
         cx.executor()
             .advance_clock(std::time::Duration::from_millis(ms));
         draw(cx);
-        assert_eq!(cx.debug_bounds(verbs[2]), Some(latest));
-        assert_eq!(cx.debug_bounds(steps[2]), Some(row));
+    };
+    advance(cx, 299);
+    assert!(verbs.iter().all(|id| cx.debug_bounds(id).is_none()));
+    advance(cx, 1);
+    let oldest = cx
+        .debug_bounds(verbs[0])
+        .expect("oldest command owns motion");
+    assert!(oldest.left() > row.left() && oldest.right() < row.right());
+    for ms in [90, 470, 880, 900, 610] {
+        advance(cx, ms);
+        assert_eq!(cx.debug_bounds(verbs[0]), Some(oldest));
+        assert_eq!(cx.debug_bounds(fold), Some(row));
+        assert!(steps.iter().all(|id| cx.debug_bounds(id).is_none()));
     }
     let toggle = cx.debug_bounds(fold).unwrap().center();
     cx.simulate_click(toggle, Modifiers::none());
     draw(cx);
     for (index, step) in steps.iter().enumerate() {
         assert!(cx.debug_bounds(step).is_some());
-        assert_eq!(cx.debug_bounds(verbs[index]).is_some(), index == 2);
+        assert_eq!(cx.debug_bounds(verbs[index]).is_some(), index == 0);
     }
-    render(&view, cx, batch(3, 0, &[0, 1]));
+    render(&view, cx, batch(3, 0, &[1, 2]));
     assert!(cx.debug_bounds(verbs[1]).is_some());
-    assert!(cx.debug_bounds(verbs[2]).is_none());
+    assert!(cx.debug_bounds(verbs[0]).is_none());
     render(&view, cx, batch(3, 0, &[]));
     for verb in verbs {
         assert!(cx.debug_bounds(verb).is_none());
@@ -190,6 +201,9 @@ fn verb_motion_obeys_the_active_turn_connection_and_motion_preference(cx: &mut T
     let shine = leak(format!("agent-tool-sheen:{id}"));
     let step = leak(format!("agent-step:{id}"));
     let bounds = cx.debug_bounds(step).unwrap();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
+    draw(cx);
     assert!(cx.debug_bounds(shine).is_some());
     let mut disconnected = live.clone();
     disconnected.connection_status = Some(
@@ -210,6 +224,9 @@ fn verb_motion_obeys_the_active_turn_connection_and_motion_preference(cx: &mut T
         assert!(cx.debug_bounds(step).is_some());
         assert!(cx.debug_bounds(shine).is_none());
         render(&view, cx, live.clone());
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(300));
+        draw(cx);
         assert!(cx.debug_bounds(shine).is_some());
     }
     cx.update(|_, cx| cx.set_reduce_motion(true));
@@ -247,4 +264,109 @@ fn a_manual_fold_choice_survives_completion_and_another_command(cx: &mut TestApp
     for step in steps {
         assert!(cx.debug_bounds(step).is_none(), "{step} reopened");
     }
+}
+
+#[gpui::test]
+fn a_short_call_finishes_without_ever_mounting_a_preview_or_a_second_header(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx) = setup(cx);
+    render(&view, cx, batch(1, 0, &[0]));
+    let id = view.read_with(cx, |v, _| {
+        v.model
+            .borrow()
+            .rows
+            .iter()
+            .find(|r| r.tool_group)
+            .unwrap()
+            .row
+            .id
+            .clone()
+    });
+    let row = leak(format!("agent-row:{id}"));
+    let bounds = cx.debug_bounds(row).unwrap();
+    for (n, busy) in [
+        (1, vec![]),
+        (2, vec![1]),
+        (2, vec![]),
+        (3, vec![2]),
+        (3, vec![]),
+    ] {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(45));
+        render(&view, cx, batch(n, 0, &busy));
+        assert_eq!(cx.debug_bounds(row), Some(bounds));
+        assert!(cx.debug_bounds("agent-row:row:turn-live:work").is_none());
+        assert!(cx.debug_bounds("agent-row:live-tail").is_none());
+        assert!(view.read_with(cx, |v, _| v.model.borrow().progress.focus.is_none()));
+    }
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(100));
+    draw(cx);
+    assert_eq!(cx.debug_bounds(row), Some(bounds));
+    view.read_with(cx, |v, _| {
+        let m = v.model.borrow();
+        let group = m.rows.iter().find(|r| r.tool_group).unwrap();
+        let parts: Vec<_> = group
+            .part_ids
+            .iter()
+            .map(|id| m.parts[id].clone())
+            .collect();
+        assert_eq!(m.progress.summary(&parts), "Ran 3 commands");
+    });
+}
+
+#[test]
+fn errors_and_hooks_never_turn_into_success_counts_or_own_motion() {
+    use crate::features::chat_session::domain::tool_progress::*;
+    use std::time::Instant;
+    crate::localization::set_current("en");
+    let mut clock = ToolProgress::default();
+    let mut tools: Vec<_> = batch(6, 0, &[0, 1])
+        .parts
+        .iter()
+        .filter(|p| p.kind == "command")
+        .cloned()
+        .collect();
+    std::sync::Arc::make_mut(&mut tools[0]).detail =
+        serde_json::from_value(json!({"kind":"hook"})).unwrap();
+    std::sync::Arc::make_mut(&mut tools[2]).status = "failed".into();
+    std::sync::Arc::make_mut(&mut tools[3]).status = "unknown".into();
+    std::sync::Arc::make_mut(&mut tools[4]).status = "interrupted".into();
+    let now = Instant::now();
+    for at in [now, now + PROGRESS_INTERVAL] {
+        clock.observe(Some("work"), tools.iter().map(AsRef::as_ref), at);
+        assert_eq!(clock.summary(&tools), "Ran 1 command");
+        assert_eq!(attention(&tools[2]), Some("agent.status.failed"));
+        assert_eq!(attention(&tools[3]), Some("agent.toolStep.unconfirmed"));
+        assert_eq!(attention(&tools[4]), Some("agent.status.stopped"));
+    }
+    assert_eq!(clock.focus.as_ref(), Some(&tools[1].id));
+    assert_eq!(clock.concurrent, 1);
+    assert_eq!(
+        clock.observe(
+            None,
+            tools.iter().map(AsRef::as_ref),
+            now + PROGRESS_INTERVAL
+        ),
+        None
+    );
+    assert!(clock.focus.is_none());
+}
+
+#[gpui::test]
+fn opening_the_first_step_keeps_its_evidence_visible_when_the_next_one_joins(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx) = setup(cx);
+    render(&view, cx, batch(1, 0, &[0]));
+    let (fold, steps) = selectors(&view, cx);
+    let step = cx.debug_bounds(steps[0]).unwrap();
+    cx.simulate_click(step.center(), Modifiers::none());
+    draw(cx);
+    let detail = leak(steps[0].replace("agent-step:", "agent-step-detail:"));
+    assert!(cx.debug_bounds(detail).is_some());
+    render(&view, cx, batch(2, 0, &[1]));
+    assert!(cx.debug_bounds(fold).is_some());
+    assert!(cx.debug_bounds(detail).is_some());
 }

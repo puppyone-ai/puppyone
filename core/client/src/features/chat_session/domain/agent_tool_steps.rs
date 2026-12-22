@@ -37,7 +37,7 @@ pub enum AgentToolStepSegment {
     },
 }
 
-const ACTIVE_STATUSES: &[&str] = &["running", "pending", "in-progress"];
+const ACTIVE_STATUSES: &[&str] = &["running", "pending", "queued", "in-progress"];
 
 /// `isActiveToolStatus(status)`.
 pub fn is_active_tool_status(status: &str) -> bool {
@@ -153,6 +153,9 @@ pub fn agent_tool_step_segments_with(
 }
 
 fn fold_bucket(part: &Part, policy: FoldingPolicy) -> Option<FoldBucket> {
+    if super::tool_progress::attention(part).is_some() {
+        return None;
+    }
     if !is_tool_activity(part) {
         return None;
     }

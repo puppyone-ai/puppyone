@@ -9,6 +9,7 @@ use crate::features::chat_session::domain::session_controls::QuestionResolution;
 use crate::features::chat_session::domain::view_model::AgentChatViewModel;
 use crate::theme::visuals;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 mod approval;
 mod question;
@@ -17,12 +18,10 @@ use crate::ui::form_input::TextInput;
 use gpui::{prelude::*, *};
 use gpui_kit::base::v_flex;
 
-/// What the docks show: the request on top of each queue, and whether its
-/// answer is on its way.
+/// Pending approvals for the visible turn, the current question and delivery state.
 #[derive(Clone, Default)]
 pub struct DocksInput {
-    pub approval: Option<Approval>,
-    pub approvals: usize,
+    pub approvals: Vec<Arc<Approval>>,
     pub approval_resolving: bool,
     pub question: Option<Question>,
     pub questions: usize,
@@ -35,8 +34,19 @@ pub struct DocksInput {
 impl DocksInput {
     pub fn of(state: &AgentControllerState, view: &AgentChatViewModel) -> Self {
         Self {
-            approval: view.approval.clone(),
-            approvals: state.projection.approvals.len(),
+            // Respect the view's read-only / terminal gate, even when the
+            // projection still contains requests from a previous snapshot.
+            approvals: state
+                .projection
+                .approvals
+                .iter()
+                .filter(|request| {
+                    view.approval
+                        .as_ref()
+                        .is_some_and(|top| top.turn_id == request.turn_id)
+                })
+                .cloned()
+                .collect(),
             approval_resolving: view.approval_resolving,
             question: view.question.clone(),
             questions: state.projection.questions.len(),
@@ -64,7 +74,10 @@ impl EventEmitter<DockEvent> for DocksView {}
 pub struct DocksView {
     column: f32,
     data: DocksInput,
+    approval_index: usize,
+    approval_expanded: bool,
     approval_scroll: ScrollHandle,
+    approval_scope_scroll: ScrollHandle,
     question_scroll: ScrollHandle,
     /// `AgentQuestionDock`'s answers per question index, per request.
     question_answers: HashMap<String, HashMap<usize, Vec<String>>>,
@@ -76,7 +89,10 @@ impl DocksView {
         Self {
             column,
             data: DocksInput::default(),
+            approval_index: 0,
+            approval_expanded: false,
             approval_scroll: ScrollHandle::new(),
+            approval_scope_scroll: ScrollHandle::new(),
             question_scroll: ScrollHandle::new(),
             question_answers: HashMap::new(),
             question_inputs: HashMap::new(),
@@ -87,15 +103,33 @@ impl DocksView {
         self.column = width;
         cx.notify();
     }
+
+    fn select_approval(&mut self, index: usize) {
+        self.approval_index = index;
+        self.approval_expanded = false;
+        self.approval_scroll = ScrollHandle::new();
+        self.approval_scope_scroll = ScrollHandle::new();
+    }
+
     pub fn set_input(&mut self, data: DocksInput, cx: &mut Context<Self>) {
-        // New requests must show their own scope from the top. Do not reset
-        // the reader's position on a busy or streaming update of the same one.
-        fn approval_key(a: &Approval) -> (&str, &str) {
-            (&a.turn_id, &a.request_id)
-        }
-        if self.data.approval.as_ref().map(approval_key) != data.approval.as_ref().map(approval_key)
-        {
-            self.approval_scroll = ScrollHandle::new();
+        // Keep the selected request through queue reordering and busy updates.
+        // A different request or a revised command starts collapsed at the top.
+        let current = self.data.approvals.get(self.approval_index);
+        let index = current.and_then(|old| {
+            data.approvals
+                .iter()
+                .position(|new| old.turn_id == new.turn_id && old.request_id == new.request_id)
+        });
+        match (current, index) {
+            (Some(old), Some(i))
+                if old.command == data.approvals[i].command
+                    && old.title == data.approvals[i].title
+                    && old.reason == data.approvals[i].reason =>
+            {
+                self.approval_index = i;
+            }
+            (None, None) if data.approvals.is_empty() => {}
+            _ => self.select_approval(index.unwrap_or_default()),
         }
         // A busy/retrying interaction keeps its draft. A replacement must not
         // inherit answers or keep native editors from finished turns alive.
@@ -118,6 +152,13 @@ impl DocksView {
         cx.notify();
     }
     fn dock_card(&self, a: &AgentTheme, id: &'static str, scroll: &ScrollHandle) -> Stateful<Div> {
+        self.dock_frame(a, id)
+            .max_h(px(360.))
+            .overflow_y_scroll()
+            .track_scroll(scroll)
+    }
+
+    fn dock_frame(&self, a: &AgentTheme, id: &'static str) -> Stateful<Div> {
         let m = theme::ty();
         v_flex()
             .id(id)
@@ -126,9 +167,6 @@ impl DocksView {
             .w_full()
             .max_w(px(self.column))
             .mx_auto()
-            .max_h(px(360.))
-            .overflow_y_scroll()
-            .track_scroll(scroll)
             .flex_shrink_0()
             .px(px(visuals::components().composer.prompt_padding))
             .py(px(visuals::spacing().section))
@@ -145,15 +183,15 @@ impl Render for DocksView {
     /// The approval dock, then the question dock, 8px apart in the dock
     /// region (`desktop-agent-dock-region`).
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let data = self.data.clone();
-        let approval = data
-            .approval
-            .as_ref()
-            .map(|approval| self.render_approval_dock(approval, data.approvals, cx));
-        let question = data
-            .question
-            .as_ref()
-            .map(|question| self.render_question_dock(question, data.questions, window, cx));
+        let approval = self
+            .data
+            .approvals
+            .get(self.approval_index)
+            .map(|approval| self.render_approval_dock(approval, cx));
+        let question =
+            self.data.question.clone().map(|question| {
+                self.render_question_dock(&question, self.data.questions, window, cx)
+            });
         v_flex()
             .w_full()
             .gap(px(visuals::spacing().normal))

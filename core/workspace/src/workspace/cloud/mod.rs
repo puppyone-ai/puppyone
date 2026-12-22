@@ -385,6 +385,13 @@ impl Cloud {
     }
 }
 impl DataPort for Cloud {
+    fn read_bytes_for_transfer(&self, path: &RelativePath) -> Result<Arc<[u8]>> {
+        Ok(self.shared.file(path)?.bytes)
+    }
+    fn create_bytes(&self, path: &RelativePath, bytes: &[u8]) -> Result<()> {
+        self.write_new(path, bytes).map(|_| ())
+    }
+
     fn workspace_target(&self) -> Option<super::machine::WorkspaceTarget> {
         Some(super::machine::WorkspaceTarget::Cloud(
             self.shared.runtime.project_id.clone(),
@@ -469,6 +476,21 @@ impl DataPort for Cloud {
         }
         self.shared.change("move", from, Some(&destination))?;
         Ok(destination)
+    }
+    fn list_for_transfer(&self, path: &RelativePath) -> Result<Vec<Entry>> {
+        self.shared.live_listing(path, true)
+    }
+    fn supports_conditional_remove(&self) -> bool {
+        self.shared.guarded_moves.load(Ordering::Acquire)
+    }
+    fn supports_empty_remove(&self) -> bool {
+        self.supports_conditional_remove()
+    }
+    fn remove_if_revision(&self, path: &RelativePath, revision: &str) -> Result<()> {
+        self.shared.remove_guarded(path, Some(revision))
+    }
+    fn remove_empty_dir(&self, path: &RelativePath) -> Result<()> {
+        self.shared.remove_guarded(path, None)
     }
     fn remove(&self, path: &RelativePath) -> Result<()> {
         self.shared.change("remove", path, None)

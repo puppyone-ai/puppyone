@@ -49,8 +49,15 @@ fn show(
     view.update(cx, |v, cx| {
         v.set_input(
             DocksInput {
-                approval: Some(approval),
-                approvals,
+                approvals: (0..approvals)
+                    .map(|i| {
+                        let mut request = approval.clone();
+                        if i > 0 {
+                            request.request_id = format!("queued-{i}");
+                        }
+                        Arc::new(request)
+                    })
+                    .collect(),
                 approval_resolving: resolving,
                 runtime_label: "Codex".into(),
                 ..Default::default()
@@ -68,6 +75,7 @@ fn advancing_the_queue_starts_at_the_new_scope_not_the_previous_scroll_offset(
     let (view, _, cx) = setup(cx);
     let first = approval(json!({"command": "review\n".repeat(60)}));
     show(&view, cx, first.clone(), 2, false);
+    toggle(cx);
     view.update(cx, |v, _| {
         v.approval_scroll.set_offset(point(px(0.), px(-80.)))
     });
@@ -80,6 +88,12 @@ fn advancing_the_queue_starts_at_the_new_scope_not_the_previous_scroll_offset(
 
 fn leak(text: String) -> &'static str {
     Box::leak(text.into_boxed_str())
+}
+
+fn toggle(cx: &mut VisualTestContext) {
+    let at = cx.debug_bounds("agent-approval-toggle").unwrap().center();
+    cx.simulate_click(at, Modifiers::default());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
 }
 
 fn press(cx: &mut VisualTestContext, decision: &str) {
@@ -134,7 +148,7 @@ fn the_approval_dock_offers_every_decision_once_and_states_its_scope(cx: &mut Te
     );
     assert!(
         cx.debug_bounds("agent-approval-status:Needs your approval")
-            .is_some()
+            .is_none()
     );
     for decision in ["decline", "acceptForSession", "accept"] {
         press(cx, decision);
@@ -150,7 +164,7 @@ fn the_approval_dock_offers_every_decision_once_and_states_its_scope(cx: &mut Te
         3,
         false,
     );
-    assert!(cx.debug_bounds("agent-approval-status:3 pending").is_some());
+    assert!(cx.debug_bounds("agent-approval-status:1 / 3").is_some());
     assert!(cx.debug_bounds("agent-approval:acceptForSession").is_none());
     show(
         &view,
@@ -186,4 +200,190 @@ fn the_approval_dock_offers_every_decision_once_and_states_its_scope(cx: &mut Te
         cx.debug_bounds(leak(format!("agent-approval-detail:{policy}")))
             .is_some()
     );
+}
+
+#[gpui::test]
+fn title_only_script_stays_compact_and_copies_verbatim_at_narrow_width(cx: &mut TestAppContext) {
+    let (view, decisions, cx) = setup(cx);
+    view.update(cx, |v, cx| v.set_column(330., cx));
+    let script = format!(
+        "python3 - <<'EOF'\n{}EOF\n",
+        "    print('例子')\n".repeat(60)
+    );
+    for fields in [
+        json!({"title": script, "cwd": "/projects/calendar"}),
+        json!({"title": &script[..script.find("例子").unwrap()], "reason": script, "cwd": "/projects/calendar"}),
+        json!({"title": "Bash", "reason": script, "command": script, "cwd": "/projects/calendar"}),
+    ] {
+        show(&view, cx, approval(fields), 3, false);
+        let compact = cx.debug_bounds("agent-approval-dock").unwrap();
+        assert!(compact.size.height < px(190.), "{compact:?}");
+        assert!(
+            cx.debug_bounds("agent-approval-title:Run this Python script?")
+                .is_some()
+        );
+        assert!(cx.debug_bounds("agent-approval-content").is_none());
+        assert!(compact.contains(&cx.debug_bounds("agent-approval:accept").unwrap().center()));
+        toggle(cx);
+        let card = cx.debug_bounds("agent-approval-dock").unwrap();
+        let content = cx.debug_bounds("agent-approval-content").unwrap();
+        assert!(
+            content.size.height > px(50.) && card.size.height < px(360.),
+            "{card:?} {content:?}"
+        );
+        let copy = cx.debug_bounds("agent-approval-copy").unwrap().center();
+        cx.simulate_click(copy, Modifiers::default());
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|c| c.text()).as_deref(),
+            Some(script.as_str())
+        );
+        toggle(cx);
+        assert_eq!(cx.debug_bounds("agent-approval-dock").unwrap(), compact);
+    }
+    assert!(decisions.borrow().is_empty());
+}
+
+#[gpui::test]
+fn approval_selection_follows_the_request_through_reordering_and_changed_content(
+    cx: &mut TestAppContext,
+) {
+    let (view, decisions, cx) = setup(cx);
+    let first = Arc::new(approval(json!({"command":"first"})));
+    let second = Arc::new(approval(json!({"requestId":"req-2", "command":"second"})));
+    let draw = |cx: &mut VisualTestContext, approvals| {
+        view.update(cx, |v, cx| {
+            v.set_input(
+                DocksInput {
+                    approvals,
+                    ..Default::default()
+                },
+                cx,
+            )
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+    };
+    draw(cx, vec![first.clone(), second.clone()]);
+    let next = cx.debug_bounds("agent-approval-next").unwrap().center();
+    cx.simulate_click(next, Modifiers::default());
+    toggle(cx);
+    draw(cx, vec![second.clone(), first.clone()]);
+    assert!(cx.debug_bounds("agent-approval-status:1 / 2").is_some());
+    assert!(cx.debug_bounds("agent-approval-content").is_some());
+    let changed = Arc::new(approval(
+        json!({"requestId":"req-2", "command":"updated", "replyStatus":"dispatching"}),
+    ));
+    draw(cx, vec![first, changed]);
+    assert!(
+        cx.debug_bounds("agent-approval-status:Submitting…")
+            .is_some()
+    );
+    assert!(cx.debug_bounds("agent-approval-content").is_none());
+    press(cx, "accept");
+    assert!(decisions.borrow().is_empty());
+}
+
+#[gpui::test]
+fn oversized_single_line_and_distinct_reason_do_not_change_the_collapsed_height(
+    cx: &mut TestAppContext,
+) {
+    let (view, _, cx) = setup(cx);
+    view.update(cx, |v, cx| v.set_column(320., cx));
+    let reason = "Read the first 12 rows";
+    let mut height = None;
+    for cmd in ["head -n 12 data.csv".to_string(), "x".repeat(6000)] {
+        show(
+            &view,
+            cx,
+            approval(
+                json!({"command":cmd,"reason":reason,"title":"Run command","cwd":"/projects/calendar"}),
+            ),
+            1,
+            false,
+        );
+        assert!(
+            cx.debug_bounds("agent-approval-detail:Read the first 12 rows")
+                .is_some()
+        );
+        let collapsed = cx.debug_bounds("agent-approval-dock").unwrap();
+        assert_eq!(
+            *height.get_or_insert(collapsed.size.height),
+            collapsed.size.height
+        );
+        toggle(cx);
+        let card = cx.debug_bounds("agent-approval-dock").unwrap();
+        assert!(card.contains(&cx.debug_bounds("agent-approval:accept").unwrap().center()));
+        assert!(card.size.height <= px(360.));
+        let copy = cx.debug_bounds("agent-approval-copy").unwrap().center();
+        cx.simulate_click(copy, Modifiers::default());
+        assert_eq!(cx.read_from_clipboard().and_then(|c| c.text()), Some(cmd));
+        toggle(cx);
+    }
+}
+
+#[gpui::test]
+fn a_large_scope_cannot_push_the_decisions_off_the_card(cx: &mut TestAppContext) {
+    let (view, _, cx) = setup(cx);
+    view.update(cx, |v, cx| v.set_column(330., cx));
+    let actions: Vec<_> = (0..40)
+        .map(|i| json!({"type":"read","path":format!("file-{i}")}))
+        .collect();
+    show(
+        &view,
+        cx,
+        approval(json!({
+            "commandActions":actions, "policyChangeRequested":true, "title":"Read project files",
+            "grantRoot":"/workspace/generated", "cwd":"/workspace",
+            "availableDecisions":["accept","acceptForSession","decline"]
+        })),
+        1,
+        false,
+    );
+    let card = cx.debug_bounds("agent-approval-dock").unwrap();
+    assert!(card.size.height <= px(360.), "{card:?}");
+    for action in [
+        "agent-approval:decline",
+        "agent-approval:acceptForSession",
+        "agent-approval:accept",
+    ] {
+        let button = cx.debug_bounds(action).unwrap();
+        assert!(card.contains(&button.center()), "{card:?} {button:?}");
+    }
+    let viewport = cx.debug_bounds("agent-approval-scope").unwrap();
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: viewport.center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-5000.))),
+        ..Default::default()
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let last = cx
+        .debug_bounds("agent-approval-detail:• read: file-39")
+        .unwrap();
+    assert!(viewport.contains(&last.center()), "{last:?} {viewport:?}");
+}
+
+#[gpui::test]
+fn a_directory_wraps_before_the_approval_actions(cx: &mut TestAppContext) {
+    let (view, _, cx) = setup(cx);
+    view.update(cx, |v, cx| v.set_column(372., cx));
+    show(
+        &view,
+        cx,
+        approval(json!({
+            "title":"Run rg -n padding src", "command":"rg -n padding src",
+            "reason":"Search the project for padding declarations", "cwd":"/reference/project",
+            "availableDecisions":["accept","acceptForSession","decline"]
+        })),
+        1,
+        false,
+    );
+    assert!(
+        cx.debug_bounds("agent-approval-title:Run this command?")
+            .is_some()
+    );
+    let deny = cx.debug_bounds("agent-approval:decline").unwrap();
+    let session = cx.debug_bounds("agent-approval:acceptForSession").unwrap();
+    let once = cx.debug_bounds("agent-approval:accept").unwrap();
+    assert_eq!(deny.top(), session.top());
+    assert_eq!(deny.top(), once.top());
+    assert!(deny.right() <= session.left() && session.right() <= once.left());
 }

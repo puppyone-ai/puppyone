@@ -29,6 +29,7 @@ mod editor_area;
 mod editor_start;
 mod editor_workbench;
 mod explorer;
+mod transfer;
 mod file_mode;
 mod file_sheet;
 mod header;
@@ -77,6 +78,7 @@ pub struct Shell {
     agent: agent_bench::AgentCore,
     /// First-class Context core: per-project Explorer session and view.
     explorer: explorer::ExplorerPane,
+    transfers: Entity<transfer::Transfers>,
     /// First-class Context core: editor area (main canvas in Files view, Context Drawer Preview in Agent view).
     editor: Entity<editor_area::EditorArea>,
     /// First-class Context core auxiliaries: Git source control, Cloud history, and remote host tools.
@@ -273,6 +275,7 @@ impl Shell {
         })
         .detach();
         let mut s = Self {
+            transfers: transfer::Transfers::attach(&explorer_session, &docs, &agent.sidebar, cx),
             session: session::WindowSession::new(docs, project, key.clone()),
             agent,
             explorer: explorer::ExplorerPane {
@@ -304,6 +307,7 @@ impl Shell {
         s.wire(&s.panes.clone(), Self::pane_event, window, cx);
         s.wire(&s.explorer.session.clone(), Self::explorer_session_event, window, cx);
         s.wire(&s.explorer.view.clone(), Self::explorer_event, window, cx);
+        s.wire(&s.transfers, |s, err, _, cx| s.show_error(err.0, cx), window, cx);
         s.wire(&s.prefs.store.clone(), Self::preferences_event, window, cx);
         s.wire_core_preferences(cx);
         cx.observe_in(&s.editor, window, |s, _, w, cx| s.sync_window_title(w, cx))
@@ -479,6 +483,7 @@ impl Shell {
     }
     fn modal(&self, cx: &App) -> bool {
         !self.dialogs.read(cx).is_empty()
+            || self.transfers.read(cx).choosing()
             || (self.files(cx).error.is_some() && !self.files(cx).cloud_conflict())
     }
     fn show_error(&mut self, error: impl Into<String>, cx: &mut Context<Self>) {
@@ -783,7 +788,9 @@ impl Render for Shell {
                 cx,
             )
         };
-        root.children(layers).child(self.dialogs.clone())
+        root.children(layers)
+            .child(self.transfers.clone())
+            .child(self.dialogs.clone())
     }
 }
 

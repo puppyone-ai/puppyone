@@ -128,6 +128,16 @@ impl AgentSidebar {
                 ))
     }
 
+    /// File destinations use the very same visibility and naming rules as the rail.
+    pub(in crate::app) fn transfer_machines(&self, cx: &App) -> Vec<(Machine, String)> {
+        let sessions = self.sessions.read(cx);
+        self.resolve_machines(sessions, &self.visible_cloud_entries(sessions, cx), cx)
+            .into_iter()
+            .filter(|m| !m.creating && m.remote_online != Some(false))
+            .map(|m| (m.machine, m.display_name.to_string()))
+            .collect()
+    }
+
     /// Resolves `This Mac` plus every visible Cloud Computer into a unified
     /// list of [`MachineDescriptor`]s shared by all sidebar layouts.
     pub(super) fn resolve_machines(

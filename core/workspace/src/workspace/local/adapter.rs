@@ -99,6 +99,9 @@ pub(in crate::workspace) fn open_file_parent(path: &Path) -> Result<Arc<dyn Prov
         None,
     )
 }
+pub(in crate::workspace) fn open_transfer_parent(path: &Path) -> Result<Arc<dyn Provider>> {
+    provider(Workspace::open_with(path, false)?, Limits::LOCAL, None)
+}
 fn provider(
     inner: Arc<Workspace>,
     limits: Limits,
@@ -142,6 +145,62 @@ fn provider(
 }
 
 impl DataPort for LocalProvider {
+    fn read_bytes_for_transfer(&self, path: &RelativePath) -> Result<Arc<[u8]>> {
+        let (parent, leaf) = self.inner.parent(path.as_path())?;
+        super::transfer::read(&parent, &leaf).map(Into::into)
+    }
+    fn create_bytes(&self, path: &RelativePath, bytes: &[u8]) -> Result<()> {
+        let (parent, leaf) = self.inner.parent(path.as_path())?;
+        super::transfer::create(&parent, &leaf, bytes)
+    }
+    fn list_for_transfer(&self, path: &RelativePath) -> Result<Vec<Entry>> {
+        let dir = self.inner.directory(path.as_path())?;
+        let mut entries = Vec::new();
+        for child in dir.entries().map_err(super::io)? {
+            let child = child.map_err(super::io)?;
+            let name = child
+                .file_name()
+                .into_string()
+                .map_err(|_| Error::unsupported())?;
+            let meta = dir.symlink_metadata(&name).map_err(super::io)?;
+            if crate::platform::fs::cap_is_redirect(&meta) || !(meta.is_file() || meta.is_dir()) {
+                return Err(Error::unsupported());
+            }
+            if entries.len() >= super::super::hosts::protocol::MAX_DIRECTORY_ENTRIES {
+                return Err(Error::new(ErrorKind::InvalidInput, "too_many_entries"));
+            }
+            entries.push(Entry {
+                path: RelativePath::new(&path.as_path().join(&name))?,
+                name,
+                folder: meta.is_dir(),
+                size: meta.is_file().then(|| meta.len()),
+                modified_ms: None,
+                empty: None,
+            });
+        }
+        Ok(entries)
+    }
+    fn supports_empty_remove(&self) -> bool {
+        true
+    }
+    fn remove_empty_dir(&self, path: &RelativePath) -> Result<()> {
+        let (parent, leaf) = self.inner.parent(path.as_path())?;
+        let meta = parent.symlink_metadata(&leaf).map_err(super::io)?;
+        if !meta.is_dir() || crate::platform::fs::cap_is_redirect(&meta) {
+            return Err(Error::unsupported());
+        }
+        parent.remove_dir(leaf).map_err(super::io)
+    }
+    fn supports_conditional_remove(&self) -> bool {
+        true
+    }
+    fn remove_if_revision(&self, path: &RelativePath, revision: &str) -> Result<()> {
+        let lock = super::write_lock(self.inner.path.join(path.as_path()));
+        let _held = lock.lock().unwrap();
+        let (parent, leaf) = self.inner.parent(path.as_path())?;
+        super::transfer::remove_matching(&parent, &leaf, revision, || Ok(())).map_err(Error::from)
+    }
+
     fn descriptor(&self) -> Descriptor {
         self.descriptor.clone()
     }
