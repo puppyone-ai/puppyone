@@ -25,7 +25,6 @@ mod local_catalog;
 mod location;
 mod machine_pool;
 mod new_machine;
-mod onboarding;
 mod panels;
 mod pending;
 mod place;
@@ -386,13 +385,6 @@ impl AgentBenchLauncher {
         store: Entity<PreferencesStore>,
         cx: &mut Context<Self>,
     ) {
-        crate::features::settings::observe_slice(
-            &store,
-            |prefs| prefs.state.experimental.always_onboarding,
-            |_, _, cx| cx.notify(),
-            cx,
-        )
-        .detach();
         self.chats.set_preference_store(store.clone());
         self.sync_selection_from_store(&store, cx);
         // Observe the store for delayed disk loads, history permission grants,

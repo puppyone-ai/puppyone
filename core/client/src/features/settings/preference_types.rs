@@ -237,7 +237,7 @@ pub enum HomeSpaceLayout {
 pub struct Experimental {
     /// `enableHostDevices`: the owner's other computers (`VITE_HOST_DEVICES_ENABLED`).
     pub host_devices: bool,
-    /// Show the first ADE scene on every local launcher, including returning users.
+    /// Replay the ADE opening scene at every application launch.
     pub always_onboarding: bool,
     pub always_show_onboarding_coachmarks: bool,
     pub editor_tabs_in_header: bool,
@@ -494,6 +494,8 @@ pub struct Preferences {
     pub homepage_project_sort: HomepageSort,
     /// `puppyone.desktop.firstRunSignInCompleted.v1`.
     pub first_run_sign_in_completed: bool,
+    /// Acknowledged via Get Started. Independent of sign-in and chat history.
+    pub ade_onboarding_completed: bool,
     /// `puppyone.desktop.copiedTemplateChecked.v1`: the clipboard was
     /// looked at once for a store link copied before installing.
     pub copied_template_checked: bool,
@@ -613,6 +615,7 @@ impl Default for Preferences {
             homepage_project_layout: HomepageLayout::Grid,
             homepage_project_sort: HomepageSort::Modified,
             first_run_sign_in_completed: false,
+            ade_onboarding_completed: false,
             copied_template_checked: false,
             explorer_pins: Default::default(),
             workspace_view: WorkspaceView::Agent,

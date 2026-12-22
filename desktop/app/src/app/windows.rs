@@ -294,6 +294,18 @@ impl WindowFrame {
         }
     }
 
+    /// Capture and count frames for every surface, including the startup scene.
+    pub(super) fn begin_render(&mut self, window: &mut Window, cx: &mut Context<Shell>) {
+        crate::platform::watchdog::activity("shell.render");
+        #[cfg(test)]
+        {
+            self.frames += 1;
+        }
+        if !self.captured && std::env::var_os("PUPPYONE_SCREENSHOT").is_some() {
+            cx.defer_in(window, |s, w, cx| s.capture_tick(w, cx));
+        }
+    }
+
     pub(super) fn align_window_buttons(&mut self, window: &Window, ade_title_row: bool) {
         let title_row_height = if ade_title_row {
             theme::visuals::components().pane_header.height

@@ -1437,40 +1437,73 @@ fn chats_file_into_spaces_come_out_and_archive_by_choice(cx: &mut TestAppContext
     assert!(cx.debug_bounds("agent-sidebar-archived").is_none());
 }
 
-#[gpui::test]
-fn ade_wired_board_belongs_to_the_first_local_launcher(cx: &mut TestAppContext) {
-    let (view, cx) = setup_agent_view(cx);
-    cx.update(|_, cx| cx.set_reduce_motion(true));
-    for (w, h) in [(1440., 900.), (1080., 700.), (1280., 800.)] {
-        cx.simulate_resize(size(px(w), px(h)));
-        draw(cx);
-        let board = cx.debug_bounds("ade-onboarding-board").expect("first local launcher");
-        let stage = cx.debug_bounds("launcher-stage").unwrap();
-        let input = cx.debug_bounds("launcher-composer-input").unwrap();
-        assert!(board.size.height > px(180.), "art bounds {board:?}");
-        assert!(board.bottom() <= stage.top() && stage.top() < input.top());
-        assert!(input.bottom() <= px(h));
-        assert!((board.center().x - stage.center().x).abs() < px(1.));
-    }
+/// Simulate a new application launch on the same saved preferences.
+fn enter_ade_startup(view: &Entity<Shell>, cx: &mut VisualTestContext) {
     view.update(cx, |s, cx| {
-        s.agent.sessions.update(cx, |sessions, cx| {
-            sessions.add_saved_session_for_test("Existing chat", None);
-            cx.notify();
-        });
-        s.agent.launcher.update(cx, |_, cx| cx.notify());
+        s.intro = ade_intro::Intro::for_launch(true);
+        cx.notify();
     });
     cx.run_until_parked();
     draw(cx);
-    assert!(cx.debug_bounds("ade-onboarding-board").is_none());
+}
+
+#[gpui::test]
+fn ade_intro_owns_the_window_until_get_started(cx: &mut TestAppContext) {
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    enter_ade_startup(&view, cx);
+    assert!(cx.debug_bounds("ade-get-started").is_none());
+    cx.simulate_keystrokes("enter escape");
+    draw(cx);
+    assert!(cx.debug_bounds("ade-intro").is_some());
+    for (w, h) in [(1440., 900.), (1080., 700.), (1280., 800.)] {
+        cx.simulate_resize(size(px(w), px(h)));
+        draw(cx);
+        let board = cx.debug_bounds("ade-onboarding-board").expect("first scene");
+        assert_eq!(board.size, size(px(w), px(h)));
+        for hidden in ["launcher-page", "launcher-stage", "launcher-composer-input",
+                       "agent-sidebar-grid-machine-local", "ade-get-started"] {
+            assert!(cx.debug_bounds(hidden).is_none(), "{hidden}");
+        }
+    }
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    view.update(cx, |_, cx| cx.notify());
+    draw(cx);
+    let button = cx.debug_bounds("ade-get-started").expect("accessible resting frame");
+    assert!((button.center().x - px(640.)).abs() < px(1.));
+    assert!(button.top() > px(660.) && button.bottom() < px(800.));
+    cx.simulate_click(button.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("ade-intro").is_none());
+    assert!(cx.debug_bounds("launcher-composer-input").is_some());
+    assert!(view.read_with(cx, |s, cx| s.prefs.store.read(cx).state.ade_onboarding_completed));
+    enter_ade_startup(&view, cx);
+    assert!(cx.debug_bounds("ade-intro").is_none());
     let input = cx.debug_bounds("launcher-composer-input").unwrap();
     cx.simulate_click(input.center(), Modifiers::none());
     cx.simulate_keystrokes("alt-shift-l");
     draw(cx);
-    assert!(cx.debug_bounds("ade-onboarding-board").is_some(), "developer replay");
+    assert!(cx.debug_bounds("ade-onboarding-board").is_some());
+    assert!(cx.debug_bounds("launcher-page").is_none());
     cx.simulate_keystrokes("escape");
     draw(cx);
     assert!(cx.debug_bounds("ade-onboarding-board").is_none());
     assert!(cx.debug_bounds("launcher-composer-input").is_some());
+}
+
+#[gpui::test]
+fn ade_intro_skips_secondary_windows_and_ide(cx: &mut TestAppContext) {
+    let (view, cx) = setup_agent_view(cx);
+    assert!(!ade_intro::Intro::for_launch(false).active());
+    command(&view, cx, Command::SetWorkspaceView(crate::features::settings::WorkspaceView::Files));
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(|p| p.experimental.always_onboarding = true, cx);
+        });
+    });
+    enter_ade_startup(&view, cx);
+    assert!(cx.debug_bounds("ade-intro").is_none());
 }
 
 #[gpui::test]
@@ -1488,6 +1521,11 @@ fn always_onboarding_is_a_hidden_ade_preference_independent_of_history(cx: &mut 
     });
     cx.run_until_parked();
     draw(cx);
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(|p| p.ade_onboarding_completed = true, cx);
+        });
+    });
     let selector = "experimental-switch-alwaysOnboarding";
     assert!(cx.debug_bounds("ade-onboarding-board").is_none());
     for enabled in [true, false] {
@@ -1523,8 +1561,19 @@ fn always_onboarding_is_a_hidden_ade_preference_independent_of_history(cx: &mut 
             let restored: Preferences = serde_json::from_value(saved).unwrap();
             assert_eq!(restored.experimental.always_onboarding, enabled);
         });
-        assert_eq!(cx.debug_bounds("ade-onboarding-board").is_some(), enabled);
-        assert!(cx.debug_bounds("launcher-composer-input").is_some());
+        // Changing the setting should not hijack the current workspace.
+        assert!(cx.debug_bounds("ade-onboarding-board").is_none());
+        for _ in 0..2 {
+            enter_ade_startup(&view, cx);
+            assert_eq!(cx.debug_bounds("ade-onboarding-board").is_some(), enabled);
+            if enabled {
+                let button = cx.debug_bounds("ade-get-started").unwrap();
+                cx.simulate_click(button.center(), Modifiers::none());
+                cx.run_until_parked();
+                draw(cx);
+            }
+            assert!(cx.debug_bounds("launcher-composer-input").is_some());
+        }
     }
 }
 

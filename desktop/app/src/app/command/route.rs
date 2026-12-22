@@ -3,6 +3,51 @@
 use super::super::*;
 
 impl Shell {
+    pub(in crate::app) fn finish_intro(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let ade_intro::Intro::Playing { preview, .. } = self.intro else {
+            return;
+        };
+        self.intro = ade_intro::Intro::Done;
+        if !preview {
+            self.prefs.store.update(cx, |s, cx| {
+                s.change(|p| p.ade_onboarding_completed = true, cx)
+            });
+        }
+        cx.notify();
+        cx.defer_in(window, |s, w, cx| {
+            if s.modal(cx) {
+                s.focus_dialogs(w, cx);
+            } else if s.is_agent_view(cx) && !s.intro.active() {
+                s.agent
+                    .bench
+                    .update(cx, |bench, cx| bench.focus_active(w, cx));
+            }
+        });
+    }
+
+    pub(in crate::app) fn intro_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = &event.keystroke;
+        if cfg!(debug_assertions) && ade_intro::replay_key(key) {
+            self.intro.play(self.intro.previewing(), window, cx);
+        } else if key.modifiers == Modifiers::none() {
+            match key.key.as_str() {
+                "escape" if self.intro.previewing() => self.finish_intro(window, cx),
+                "enter" | "space" if self.intro.ready(cx) => {
+                    self.finish_intro(window, cx);
+                }
+                _ => return,
+            }
+        } else {
+            return;
+        }
+        cx.stop_propagation();
+    }
+
     /// Escape on the topmost dialog, each with its own cancel: the Documents
     /// error, then the top of the dialog layer.
     pub(in crate::app) fn dismiss_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -381,6 +426,18 @@ impl Shell {
     ) {
         let k = &e.keystroke;
         let mods = k.modifiers;
+        if cfg!(debug_assertions)
+            && ade_intro::replay_key(k)
+            && self.is_agent_view(cx)
+            && !self.modal(cx)
+            && !self.agent.bench.read(cx).dialog_open()
+            && !self.cloud.read(cx).screen_interactive(cx)
+        {
+            self.intro.play(true, window, cx);
+            self.frame.focus.focus(window, cx);
+            cx.stop_propagation();
+            return;
+        }
         let cycle = mods.alt && k.key == "s";
         if (!cycle && !self.agent.overview.open())
             || mods.platform
@@ -485,6 +542,22 @@ impl Shell {
         crate::platform::watchdog::activity("shell.command");
         if command == Command::QuitApp {
             windows::quit_all(cx);
+            return;
+        }
+        // Menu commands also arrive without a focused view. Never pass them
+        // through the opening scene to the workspace being restored.
+        if self.intro.active() {
+            match command {
+                Command::Quit | Command::CloseEditorOrWindow => {
+                    // Keep the normal close barrier without acknowledging the intro.
+                    self.intro = ade_intro::Intro::Done;
+                    self.command(Command::Quit, window, cx);
+                }
+                Command::Minimize => window.minimize_window(),
+                Command::Zoom => window.zoom_window(),
+                Command::Escape if self.intro.previewing() => self.finish_intro(window, cx),
+                _ => {}
+            }
             return;
         }
         // A file window has no project to leave, browse or share, and

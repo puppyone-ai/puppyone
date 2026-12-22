@@ -1,6 +1,6 @@
-//! First local ADE launcher. The picture owns its clock so the composer,
-//! agent discovery and the sidebar don't run on the animation's frame loop.
-mod art;
+//! Render only this entity on animation frames, leaving the shell idle.
+use super::art::{CABLES, DEVICES, SLOT, Stroke, XY};
+use crate::ui::components::{Button, ButtonVariant};
 use crate::{
     theme,
     ui::{
@@ -9,13 +9,17 @@ use crate::{
         motion::{cubic_bezier, frozen_time},
     },
 };
-use art::{CABLES, DEVICES, SLOT, Stroke, XY};
 use gpui::{prelude::*, *};
 use std::time::Instant;
 
 const WIDTH: f32 = 960.;
 const HEIGHT: f32 = 848.;
 const REST: f32 = 6.;
+// The last cable pulse fades in from 4.4 to 5.2 seconds.
+const REVEAL: f32 = 5.2;
+fn action_opacity(t: f32) -> f32 {
+    fade(t, REVEAL, 0.4)
+}
 
 /// Fit once to the actual pane. A resize changes only the transform, never time.
 #[derive(Clone, Copy)]
@@ -271,15 +275,24 @@ impl Painter<'_> {
     }
 }
 
-pub(super) struct Board {
-    start: Instant,
+pub(in crate::app) struct Board {
+    start: Option<Instant>,
+    ready: bool,
 }
+
+pub(super) struct GetStarted;
+impl EventEmitter<GetStarted> for Board {}
 
 impl Board {
     pub(super) fn new() -> Self {
         Self {
-            start: Instant::now(),
+            start: None,
+            ready: false,
         }
+    }
+
+    pub(super) fn ready(&self) -> bool {
+        self.ready
     }
 }
 
@@ -293,8 +306,14 @@ impl Render for Board {
             t * REST
         } else {
             window.request_animation_frame();
-            self.start.elapsed().as_secs_f32()
+            self.start
+                .get_or_insert_with(Instant::now)
+                .elapsed()
+                .as_secs_f32()
         };
+        let opacity = action_opacity(t);
+        self.ready = opacity > 0.;
+        let start = cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(GetStarted));
         with_bounds("ade-onboarding-art", move |bounds, _, _| {
             let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
             let fit = Fit::new(w, h);
@@ -365,47 +384,36 @@ impl Render for Board {
                     );
                 }
             }
+            // Reserve the same geometry from frame zero. Only mount the
+            // action once it is visible, so early clicks cannot skip the art.
+            if opacity > 0. {
+                let center = f32::from(fit.point([480., 780.]).y).min(h - 34.);
+                panel = panel.child(
+                    div()
+                        .absolute()
+                        .top(px(center - 20.))
+                        .left_0()
+                        .w_full()
+                        .flex()
+                        .justify_center()
+                        .opacity(opacity)
+                        .child(
+                            Button::new("ade-get-started")
+                                .debug_selector(|| "ade-get-started".into())
+                                .variant(ButtonVariant::Solid)
+                                .label(crate::localization::t("ade.onboarding.getStarted"))
+                                .h(px(40.))
+                                .min_w(px(148.))
+                                .on_click(start),
+                        ),
+                );
+            }
             panel.into_any_element()
         })
         .size_full()
     }
 }
 
-/// The same debug shortcut as the IDE intro, scoped to the focused local
-/// launcher. A preview is ephemeral and never changes onboarding preferences.
-pub(super) fn replay(preview: &Entity<Option<Entity<Board>>>, event: &KeyDownEvent, cx: &mut App) {
-    let key = &event.keystroke;
-    let mods = key.modifiers;
-    let start = key.key.eq_ignore_ascii_case("l")
-        && mods.alt
-        && mods.shift
-        && !mods.platform
-        && !mods.control;
-    if start || (key.key == "escape" && mods == Modifiers::none() && preview.read(cx).is_some()) {
-        preview.update(cx, |state, cx| {
-            *state = start.then(|| cx.new(|_| Board::new()));
-            cx.notify();
-        });
-        cx.stop_propagation();
-    }
-}
-
-pub(super) fn capture_escape(
-    page: Stateful<Div>,
-    preview: Entity<Option<Entity<Board>>>,
-) -> Stateful<Div> {
-    let close = move |cx: &mut App| {
-        preview.update(cx, |state, cx| {
-            *state = None;
-            cx.notify();
-        });
-        cx.stop_propagation();
-    };
-    let input = close.clone();
-    page.capture_action(move |_: &gpui_kit::base::input::Escape, _, cx| input(cx))
-        .capture_action(move |_: &crate::app::command::Escape, _, cx| close(cx))
-}
-
 #[cfg(test)]
-#[path = "../../../../../../tests/regression/workbench/unit/po_app/app/agent_bench/onboarding.rs"]
+#[path = "../../../../../tests/regression/workbench/unit/po_app/app/ade_intro.rs"]
 mod unit_tests;
