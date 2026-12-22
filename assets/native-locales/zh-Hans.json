@@ -1330,6 +1330,7 @@
   "settings.appearance.style.sidebar": "侧栏",
   "settings.appearance.style.sidebarOnly": "仅侧栏",
   "settings.appearance.style.title": "风格",
+  "settings.experimental.alwaysOnboarding.title": "始终显示新手引导",
   "settings.experimental.groups.leftSidebar": "左侧栏功能",
   "settings.experimental.groups.view": "视图",
   "settings.experimental.hiddenHeader.detail": "项目窗口不再显示顶部的整条 Header。位置和项目移到侧栏左下角，更改和 Agent 等按钮移到文档上方。",

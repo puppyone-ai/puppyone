@@ -1330,6 +1330,7 @@
   "settings.appearance.style.sidebar": "사이드바",
   "settings.appearance.style.sidebarOnly": "사이드바만",
   "settings.appearance.style.title": "스타일",
+  "settings.experimental.alwaysOnboarding.title": "온보딩 항상 표시",
   "settings.experimental.groups.leftSidebar": "왼쪽 사이드바 기능",
   "settings.experimental.groups.view": "보기",
   "settings.experimental.hiddenHeader.detail": "프로젝트 창 상단의 막대를 없앱니다. 위치와 프로젝트는 사이드바 아래로, 변경 사항과 Agent 등의 버튼은 문서 위로 옮겨집니다.",

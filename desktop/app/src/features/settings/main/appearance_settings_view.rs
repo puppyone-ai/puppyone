@@ -10,7 +10,8 @@ use crate::{
     localization::t as tr,
     theme::Theme,
     ui::components::{
-        Segment, SegmentLayout, SegmentedControl, SettingRow, SettingsList, SettingsSection, Switch,
+        Segment, SegmentLayout, SegmentedControl, SettingRow, SettingsList, SettingsSection,
+        SettingsSubsection, Switch,
     },
 };
 use gpui::{prelude::*, *};
@@ -73,7 +74,20 @@ impl SettingsWorkspaceSurface {
         let section = section
             .when(!developer, |s| s.child(self.creative_settings(cx)))
             .when(developer || self.style_tools_expanded, |s| {
-                s.child(self.template_settings(cx))
+                // Keep ADE experiments behind Creative Mode's ••• disclosure.
+                s.when(state.workspace_view == WorkspaceView::Agent, |s| {
+                    s.child(
+                        SettingsSubsection::new()
+                            .title(tr(Page::Experimental.title()))
+                            .child(self.appearance_switch(
+                                "alwaysOnboarding",
+                                tr("settings.experimental.alwaysOnboarding.title").into(),
+                                state.experimental.always_onboarding,
+                                |p, on| p.experimental.always_onboarding = on,
+                            )),
+                    )
+                })
+                .child(self.template_settings(cx))
             });
         let section = match state.workspace_view {
             WorkspaceView::Agent if developer => section,

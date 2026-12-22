@@ -1330,6 +1330,7 @@
   "settings.appearance.style.sidebar": "Seitenleiste",
   "settings.appearance.style.sidebarOnly": "Nur Seitenleiste",
   "settings.appearance.style.title": "Stil",
+  "settings.experimental.alwaysOnboarding.title": "Einführung immer anzeigen",
   "settings.experimental.groups.leftSidebar": "Linke Seitenleiste",
   "settings.experimental.groups.view": "Ansicht",
   "settings.experimental.hiddenHeader.detail": "Projektfenster verlieren die Leiste oben. Ort und Projekt wandern ans Ende der Seitenleiste; Änderungen und der Agent stehen über dem Dokument.",
