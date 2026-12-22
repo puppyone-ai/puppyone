@@ -44,7 +44,9 @@ pub(crate) const DEFAULT_PRFLX_ACCEPTANCE_MIN_WAIT: Duration = Duration::from_mi
 pub(crate) const DEFAULT_RELAY_ACCEPTANCE_MIN_WAIT: Duration = Duration::from_millis(2000);
 
 /// Max binding request before considering a pair failed.
-pub(crate) const DEFAULT_MAX_BINDING_REQUESTS: u16 = 7;
+/// Checks run every 200 ms: 10 s. The other side starts later than this one, by
+/// the signaling round trip, and until it sends its firewall drops these.
+pub(crate) const DEFAULT_MAX_BINDING_REQUESTS: u16 = 50;
 
 /// The number of bytes that can be buffered before we start to error.
 pub(crate) const MAX_BUFFER_SIZE: usize = 1000 * 1000; // 1MB

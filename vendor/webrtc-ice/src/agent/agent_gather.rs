@@ -1,4 +1,4 @@
-use std::net::{Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::str::FromStr;
 use std::sync::Arc;
 
@@ -77,6 +77,8 @@ struct GatherCandidatesSrflxParams {
     port_min: u16,
     net: Arc<Net>,
     agent_internal: Arc<AgentInternal>,
+    interface_filter: Arc<Option<InterfaceFilterFn>>,
+    ip_filter: Arc<Option<IpFilterFn>>,
 }
 
 impl Agent {
@@ -127,6 +129,8 @@ impl Agent {
                         port_min: ephemeral_config.port_min(),
                         net: Arc::clone(&params.net),
                         agent_internal: Arc::clone(&params.agent_internal),
+                        interface_filter: Arc::clone(&params.interface_filter),
+                        ip_filter: Arc::clone(&params.ip_filter),
                     };
                     let w1 = wg.worker();
                     tokio::spawn(async move {
@@ -606,7 +610,14 @@ impl Agent {
             port_min,
             net,
             agent_internal,
+            interface_filter,
+            ip_filter,
         } = params;
+
+        // The unspecified address follows the default route, which a TUN proxy
+        // or VPN without UDP support owns. Ask from each interface as well.
+        let local_ips =
+            local_interfaces(&net, &interface_filter, &ip_filter, &network_types, false).await;
 
         let wg = WaitGroup::new();
         for network_type in network_types {
@@ -614,7 +625,18 @@ impl Agent {
                 continue;
             }
 
-            for url in &urls {
+            let unspecified: IpAddr = if network_type.is_ipv4() {
+                Ipv4Addr::UNSPECIFIED.into()
+            } else {
+                Ipv6Addr::UNSPECIFIED.into()
+            };
+            let addresses = std::iter::once(unspecified).chain(
+                local_ips
+                    .iter()
+                    .copied()
+                    .filter(|ip| ip.is_ipv4() == network_type.is_ipv4()),
+            );
+            for (url, address) in addresses.flat_map(|ip| urls.iter().map(move |url| (url, ip))) {
                 let network = network_type.to_string();
                 let is_ipv4 = network_type.is_ipv4();
                 let url = url.clone();
@@ -643,11 +665,7 @@ impl Agent {
                         &net2,
                         port_max,
                         port_min,
-                        if is_ipv4 {
-                            SocketAddr::new(Ipv4Addr::new(0, 0, 0, 0).into(), 0)
-                        } else {
-                            SocketAddr::new(Ipv6Addr::new(0, 0, 0, 0, 0, 0, 0, 0).into(), 0)
-                        },
+                        SocketAddr::new(address, 0),
                     )
                     .await
                     {
