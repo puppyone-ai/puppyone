@@ -63,6 +63,7 @@ fn matinee_keeps_default_mounts_and_offers_only_an_explicit_chat_action() {
     let catalog = catalog().unwrap();
     for dark in [false, true] {
         let skin = catalog.bundles["matinee"].appearance(dark);
+        assert!(skin.preview.is_some());
         assert_eq!(skin.panels.len(), 2);
         for (panel, url) in [
             ("hongguo", "https://hongguoduanju.com/"),
