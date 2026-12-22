@@ -1012,15 +1012,6 @@ impl Sessions {
         }
     }
 
-    /// Latest coarse P3 status for a remote physical computer's card, if any.
-    pub fn remote_session_state(
-        &self,
-        card: &Card,
-    ) -> Option<crate::workspace::hosts::status_client::RemoteSessionState> {
-        let front = self.focused(card).or(card.sessions.first())?;
-        self.remote_hint(&remote_key(front)?)
-    }
-
     fn remote_hint(
         &self,
         key: &RemoteSessionKey,
@@ -1041,15 +1032,7 @@ impl Sessions {
             return local_mark;
         }
         let key = remote_key(self.library.session(session)?)?;
-        use crate::workspace::hosts::status_client::RemoteSessionState;
-        match self.remote_hint(&key) {
-            Some(RemoteSessionState::NeedsApproval | RemoteSessionState::NeedsAnswer) => {
-                Some(Mark::Waiting)
-            }
-            Some(RemoteSessionState::Running) => Some(Mark::Running),
-            Some(RemoteSessionState::Failed) => Some(Mark::Failed),
-            _ => self.remote_unread.contains(&key).then_some(Mark::Unread),
-        }
+        Mark::from_remote(self.remote_hint(&key), self.remote_unread.contains(&key))
     }
 
     /// A card's most pressing mark.

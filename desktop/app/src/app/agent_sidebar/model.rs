@@ -72,8 +72,6 @@ pub(super) struct CardPresentation {
     pub is_shared_team: bool,
     pub chat_origin: Option<(crate::workspace::cloud::chat_apps::Platform, String)>,
     pub updated_at_ms: Option<i64>,
-    /// Current state reported by the executing computer, never the client's origin.
-    pub remote_badge: Option<SharedString>,
 }
 
 /// Formats an optional Unix-millisecond timestamp as a compact localized
@@ -392,16 +390,6 @@ impl AgentSidebar {
             (None, None)
         };
 
-        use crate::workspace::hosts::status_client::RemoteSessionState;
-        let remote_badge = match s.remote_session_state(card) {
-            Some(RemoteSessionState::Unknown) => Some("hosts.agent.state.unknown"),
-            Some(RemoteSessionState::AppNotRunning) => Some("hosts.agent.state.appNotRunning"),
-            Some(RemoteSessionState::NeedsApproval) => Some("hosts.agent.state.needsApproval"),
-            Some(RemoteSessionState::NeedsAnswer) => Some("hosts.agent.state.needsAnswer"),
-            _ => None,
-        }
-        .map(|key| SharedString::from(tr(key)));
-
         CardPresentation {
             title,
             loading,
@@ -419,7 +407,6 @@ impl AgentSidebar {
             is_shared_team,
             chat_origin,
             updated_at_ms: card.updated_at_ms(),
-            remote_badge,
         }
     }
 }
