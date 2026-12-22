@@ -599,6 +599,16 @@ impl AgentBenchLauncher {
         self.pool.isolated_project()
     }
 
+    fn draft_root(&self, slot: LauncherSlot, cx: &App) -> Option<PathBuf> {
+        if let LauncherSlot::Tab(id) = slot
+            && let Some(bench) = self.workbench.upgrade()
+            && let Some(root) = bench.read(cx).tab_root(id)
+        {
+            return Some(root.clone());
+        }
+        self.shown.root.clone()
+    }
+
     pub(super) fn is_slot_cloud(&self, slot: LauncherSlot, root: Option<&std::path::Path>) -> bool {
         self.slot_cloud_project(slot, root).is_some()
     }
@@ -1449,6 +1459,16 @@ impl AgentBenchLauncher {
                 .as_ref()
                 .is_none_or(|store| store.read(cx).loaded);
             let runtime_id = self.selection.select_explicit(&id, store_loaded);
+            for page in self.pages.values_mut() {
+                if matches!(page.target, DraftTarget::Local)
+                    && page
+                        .permission
+                        .as_ref()
+                        .is_some_and(|(owner, _)| owner.runtime != runtime_id)
+                {
+                    page.permission = None;
+                }
+            }
             if store_loaded && let Some(store) = self.preferences.clone() {
                 store.update(cx, |store, cx| {
                     store.change(
@@ -1770,31 +1790,8 @@ impl AgentBenchLauncher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.is_slot_cloud(slot, None) {
-            let store_loaded = self
-                .preferences
-                .as_ref()
-                .is_none_or(|store| store.read(cx).loaded);
-            let runtime_id = self.selection.select_explicit(&id, store_loaded);
-            if store_loaded && let Some(store) = self.preferences.clone() {
-                store.update(cx, |store, cx| {
-                    store.change(
-                        |p| p.agent_routing = p.agent_routing.select_runtime(Some(&runtime_id)),
-                        cx,
-                    )
-                });
-            }
-            self.routing = self.routing.select_runtime(Some(&runtime_id));
-            self.chats.set_preferences(
-                self.hidden_agents.clone(),
-                self.routing.clone(),
-                self.payments,
-                cx,
-            );
-        }
+        self.select_agent_live(slot, id, cx);
         self.set_picker_open(slot, false, cx);
-        self.sync_placeholders(cx);
-        self.check_active_models(ModelCheck::Menu, cx);
         self.focus_page(slot, group, tab, window, cx);
         cx.notify();
     }
@@ -2066,7 +2063,7 @@ impl AgentBenchLauncher {
         pickers
     }
 
-    /// Persists a fine-grained parameter choice (`Model`, `Effort`, `Mode`) for
+    /// Persists a model or effort choice for
     /// the active local Agent into `PreferencesStore.agent_routing` and syncs
     /// `AgentChats` immediately so the very next submitted turn uses it.
     fn select_control(
@@ -2189,13 +2186,7 @@ impl AgentBenchLauncher {
             return;
         }
         self.sync_page_attachments(slot, cx);
-        let tab_root = tab
-            .and_then(|id| {
-                self.workbench
-                    .upgrade()
-                    .and_then(|wb| wb.read(cx).tab_root(id).cloned())
-            })
-            .or_else(|| self.shown.root.clone());
+        let tab_root = self.draft_root(slot, cx);
         let remote = self.is_remote_slot(slot, tab_root.as_deref());
         let target_cloud = self.slot_cloud_project(slot, tab_root.as_deref());
         let prompt = input.read(cx).current_text(cx);
@@ -2306,14 +2297,26 @@ impl AgentBenchLauncher {
                 return;
             }
         }
+        let runtime = local_choice
+            .as_ref()
+            .map(agent_chat_runtime_id)
+            .or_else(|| computer_choice.as_ref().map(|c| c.agent.clone()));
+        let Ok(mode) = runtime.as_deref().map_or(Ok(None), |id| {
+            self.draft_permission(slot, id, target_cloud.as_deref(), cx)
+        }) else {
+            self.reject_draft_permission(slot, cx);
+            return;
+        };
         let submission = LauncherSubmission {
             prompt: self.build_seeded_submission(slot, cx),
+            mode,
             computer,
         };
         self.set_picker_open(slot, false, cx);
         self.clear_notice(slot);
         if let Some(page) = self.pages.get_mut(&slot) {
             page.attachments.clear();
+            page.permission = None;
             page.computer = Default::default();
         }
         input.update(cx, |i, cx| i.set_text("", cx));
@@ -2325,6 +2328,7 @@ impl AgentBenchLauncher {
                     group,
                     tab,
                     choice,
+                    submission.mode,
                     prompt,
                     window,
                     cx,
@@ -2452,6 +2456,7 @@ impl AgentBenchLauncher {
         group: Id,
         tab: Option<Id>,
         choice: crate::features::cloud::agent_compute::AgentChoice,
+        mode: Option<String>,
         prompt: String,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -2502,6 +2507,7 @@ impl AgentBenchLauncher {
             None,
             &choice.agent,
             choice.model,
+            mode,
             Some(prompt),
             window,
             cx,
@@ -3183,6 +3189,7 @@ impl AgentBenchLauncher {
                         root,
                         thread.as_deref(),
                         &agent,
+                        None,
                         None,
                         None,
                         window,

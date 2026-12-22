@@ -179,6 +179,22 @@ impl UnifiedSessionController {
             Err(SessionPortError::conflict(
                 "Wait for the Host to confirm the chat's Agent.",
             ))
+        } else if turn.mode_id.as_ref().is_some_and(|mode| {
+            crate::agent::contract::session_port::permission::is_permission(mode)
+                && !snap
+                    .active_provider()
+                    .is_some_and(|p| p.modes.contains(mode))
+        }) {
+            // Do not downgrade this submit. Release a stale override so the
+            // user can send again even if the picker itself has disappeared.
+            self.core.patch(|s| {
+                if s.selected_mode_id == turn.mode_id {
+                    s.selected_mode_id = None;
+                }
+            });
+            Err(SessionPortError::invalid_input(crate::localization::t(
+                "agent.permissions.unavailable",
+            )))
         } else {
             turn.validate_for(&snap.capabilities)
         };

@@ -309,6 +309,7 @@ pub(super) fn resolve_runtime_controls(
     let selected_mode = route
         .mode
         .as_deref()
+        .filter(|id| !crate::agent::contract::session_port::permission::is_permission(id))
         .filter(|id| modes.iter().any(|m| m.id == *id))
         .or_else(|| {
             modes
@@ -372,13 +373,8 @@ pub(super) fn route_patch_for_control(
             effort: Some(Some(value.to_owned())),
             mode: None,
         },
-        AgentSessionControlId::Mode => AgentRoutePatch {
-            provider_id: None,
-            model_id: None,
-            variant: None,
-            effort: None,
-            mode: Some(Some(value.to_owned())),
-        },
+        // Mode is a draft choice, never a model-routing preference.
+        AgentSessionControlId::Mode => AgentRoutePatch::default(),
     }
 }
 
@@ -405,6 +401,8 @@ impl DraftTarget {
 pub(super) struct LauncherPageState {
     pub input: Option<Entity<TextInput>>,
     pub computer: crate::features::chat_session::computers::DraftComputer,
+    /// An explicit mode for this draft and target only, never a route.
+    pub permission: Option<(super::composer::DraftAgent, String)>,
     pub pickers: Option<Entity<SessionPickers>>,
     pub picker_open: bool,
     /// The Agent one install away whose install the open session menu shows
@@ -443,6 +441,7 @@ pub(super) struct LauncherPageState {
 impl LauncherPageState {
     pub fn set_target(&mut self, target: DraftTarget) {
         self.computer = Default::default();
+        self.permission = None;
         self.target = target;
     }
 
@@ -450,6 +449,7 @@ impl LauncherPageState {
         Self {
             input: None,
             computer: Default::default(),
+            permission: None,
             pickers: None,
             picker_open: false,
             install_preview: None,

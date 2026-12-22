@@ -96,8 +96,11 @@ pub fn pending_preferences(
     let model = applies
         && model_available
         && state.selected_model.as_deref() != preferred_model_id.as_deref();
-    let mode_available = some(&route.mode)
-        .is_some_and(|mode| inspection.is_some_and(|i| i.mode_list().iter().any(|m| m.id == mode)));
+    // Approval overrides are never restored from account or workbench preferences.
+    let mode_available = some(&route.mode).is_some_and(|mode| {
+        !crate::agent::contract::session_port::permission::is_permission(mode)
+            && inspection.is_some_and(|i| i.mode_list().iter().any(|m| m.id == mode))
+    });
     let mode = applies && mode_available && state.selected_mode.as_deref() != some(&route.mode);
     let selected_profile = runtime_models
         .iter()

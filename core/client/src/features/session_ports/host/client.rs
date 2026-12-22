@@ -1228,10 +1228,10 @@ impl AgentSessionPort for HostClient {
             } else if let Some(effort) = selected.effort.clone() {
                 turn.effort = Some(effort);
             }
-            if turn.mode_id.is_some() {
-                selected.mode = turn.mode_id.clone();
-            } else if let Some(mode) = selected.mode.clone() {
-                turn.mode_id = Some(mode);
+            // A turn is not a settings write. In particular a rejected mode
+            // must not become the implicit policy on the next submission.
+            if turn.mode_id.is_none() {
+                turn.mode_id.clone_from(&selected.mode);
             }
         }
         if self.shared.connector.machine_kind() == MachineKind::Local

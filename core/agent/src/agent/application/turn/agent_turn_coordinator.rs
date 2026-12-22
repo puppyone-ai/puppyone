@@ -100,7 +100,13 @@ impl AgentTurnCoordinator {
             (
                 normalize_optional_string(request.get("model")).or(state.selected_model.clone()),
                 normalize_optional_string(request.get("effort")).or(state.selected_effort.clone()),
-                normalize_optional_string(request.get("mode")).or(state.selected_mode.clone()),
+                // Another client or a restored session must not silently opt this
+                // message into the previous sender's approval policy.
+                normalize_optional_string(request.get("mode")).or_else(|| {
+                    state.selected_mode.clone().filter(|m| {
+                        !crate::agent::contract::session_port::permission::is_permission(m)
+                    })
+                }),
             )
         };
         let prepared = prepare_agent_turn_reference_input(
@@ -134,6 +140,16 @@ impl AgentTurnCoordinator {
             .require_available_model(&session, model.as_deref())?;
         self.runtime
             .require_available_effort(&session, model.as_deref(), effort.as_deref())?;
+        if let Some(id) = mode.as_deref()
+            && crate::agent::contract::session_port::permission::is_permission(id)
+            && (session.is_sandboxed()
+                || !session.capability("modeSelection")
+                || !session.typed_modes().iter().any(|m| m.id == id))
+        {
+            return Err(AgentError::new(
+                "This permission mode is not available for this chat.",
+            ));
+        }
         // The staging lease belongs to the authenticated sender. Carry it
         // through queueing without trusting a client-supplied principal.
         let mut dispatch = request.clone();

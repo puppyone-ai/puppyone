@@ -28,6 +28,7 @@ impl AgentBenchLauncher {
         &self,
         active: Option<&Installation>,
         cloud_project: Option<&str>,
+        controls: &[AgentSessionControl],
         cx: &mut App,
     ) -> (String, Option<String>) {
         if let Some(project_id) = cloud_project {
@@ -38,7 +39,7 @@ impl AgentBenchLauncher {
         let fallback = active
             .map(|i| i.label.clone())
             .unwrap_or_else(|| tr("terminal.launcher.title").to_owned());
-        session_menu::trigger_summary(&self.active_controls(cx), &fallback)
+        session_menu::trigger_summary(controls, &fallback)
     }
 
     /// Whether `runtime_id` wears the "!": it needs a sign-in, or its models

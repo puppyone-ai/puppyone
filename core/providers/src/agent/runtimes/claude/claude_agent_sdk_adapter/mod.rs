@@ -339,7 +339,7 @@ async fn with_timeout<T>(
 struct QuerySelection {
     model: Option<String>,
     effort: Option<String>,
-    mode: Option<String>,
+    permission_mode: &'static str,
     resume: Option<String>,
     session_id: Option<String>,
     project_instructions: Option<Value>,

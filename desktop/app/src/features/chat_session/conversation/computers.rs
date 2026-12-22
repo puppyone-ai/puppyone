@@ -205,6 +205,7 @@ fn rows(cx: &App) -> Vec<Peer> {
 /// Desktop-only, per-launch intent. Never serialized into a chat or its history.
 pub(crate) struct LauncherSubmission {
     pub prompt: crate::features::chat_session::SeededSubmission,
+    pub mode: Option<String>,
     pub computer: DraftComputer,
 }
 
@@ -215,6 +216,7 @@ impl LauncherSubmission {
                 text: text.to_owned(),
                 ..Default::default()
             },
+            mode: None,
             computer: Default::default(),
         }
     }
