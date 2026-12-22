@@ -1,6 +1,9 @@
 //! One footer trigger. The current organization owns the plan; the account owns AI credit.
 use super::*;
 use crate::features::{billing_ui::*, cloud, model_connections as models};
+use crate::ui::components::ButtonVariant;
+
+const ORGANIZATION_MENU_WIDTH: f32 = 320.;
 
 pub(super) struct Readings {
     namespace: String,
@@ -153,26 +156,37 @@ impl AgentSidebar {
         });
         let ty = theme::ty();
         let sp = visuals::spacing();
+        // Keep the prototype's columns stable across system fonts. At larger
+        // sizes or for longer translations, let the actions wrap as a pair.
+        let columns = match crate::localization::current_id().code() {
+            "en" if ty.ui.hint <= 13. => Some((4., 3.)),
+            "zh-Hans" => Some((1., 1.)),
+            _ => None,
+        };
         let button = |id, key, icon: &'static str, plan: bool| {
             let target = org.id.clone();
             let authority = cloud::current_memberships(cx)
                 .and_then(|m| m.authority())
                 .map(str::to_owned);
-            // Reserve space for the icon and label before distributing the spare width.
-            // Long translations wrap the action row instead of shrinking the type.
-            let label_width = tr(key)
-                .chars()
-                .map(|c| if c.is_ascii() { 0.54 } else { 1. })
-                .sum::<f32>()
-                * ty.left.content;
-            secondary(id, key)
-                .flex_basis(px(theme::control() + label_width))
+            action(id, tr(key), ButtonVariant::Outline)
                 .min_w_0()
-                .leading(Icon::new(icon).small().color(t.sidebar_text))
+                .leading(
+                    Icon::new(icon)
+                        .with_size(px(sp.group))
+                        .color(t.sidebar_text),
+                )
                 .flex_grow(1.)
+                .when_some(columns, |b, (settings, billing)| {
+                    b.flex_basis(px(0.))
+                        .flex_grow(if plan { billing } else { settings })
+                })
                 .max_w_full()
-                .text_size(px(ty.left.content))
+                .h(px(theme::control() - sp.micro))
+                .text_size(px(ty.ui.hint))
+                .line_height(px(ty.left.line_height))
+                .text_color(theme::mix(t.text, t.muted, 0.58))
                 .font_weight(FontWeight::NORMAL)
+                .border_color(t.border_strong)
                 .px(px(sp.compact))
                 .on_click(cx.listener(move |s, _, _, cx| {
                     if authority.is_none()
@@ -194,8 +208,10 @@ impl AgentSidebar {
         };
         let actions = h_flex()
             .w_full()
+            .min_w_0()
             .flex_wrap()
-            .gap(px(sp.compact))
+            .mt(px(sp.block))
+            .gap(px(sp.inline))
             .child(button(
                 "ade-organization-settings",
                 "native.organization.settings",
@@ -214,18 +230,18 @@ impl AgentSidebar {
             v_flex()
                 .w_full()
                 .min_w_0()
-                .px(px(metric::MENU_ITEM_PADDING_INLINE))
+                .px(px(sp.content))
                 .py(px(sp.normal))
-                .gap(px(sp.normal))
                 .child(
                     v_flex()
                         .w_full()
                         .min_w_0()
+                        .gap(px(sp.micro))
                         .child(
                             div()
-                                .text_size(px(ty.left.content))
-                                .line_height(px(ty.left.line_height))
-                                .font_weight(FontWeight::MEDIUM)
+                                .text_size(px(ty.ui.label))
+                                .line_height(px(ty.left.line_height + sp.micro))
+                                .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(t.text)
                                 .truncate()
                                 .child(cloud::machine_name(org)),
@@ -241,7 +257,7 @@ impl AgentSidebar {
                 .child(actions)
                 .children(
                     plan.and_then(|p| p.hours)
-                        .map(|h| h.view("ade-hours-meter", true, t)),
+                        .map(|h| h.view("ade-hours-meter", true, t).mt(px(sp.group))),
                 )
                 .into_any_element(),
         )
@@ -287,8 +303,10 @@ impl AgentSidebar {
                 cx.notify();
             });
         });
-        let width = theme::control() * 11.;
         move |menu, window, _| {
+            let sp = visuals::spacing();
+            let width =
+                px(ORGANIZATION_MENU_WIDTH).min(window.viewport_size().width - px(sp.panel));
             let menu = menu
                 .variant(MenuVariant::Project)
                 .fill(t.overlay)
@@ -296,7 +314,8 @@ impl AgentSidebar {
                     shell_divider: t.border_strong,
                     ..t
                 })
-                .w(px(width.max(320.)).min(window.viewport_size().width - px(16.)));
+                .w(width)
+                .max_w(width);
             if details {
                 let back = MenuItem::new(tr("ade.files.back"))
                     .selector("ade-account-back")
@@ -323,8 +342,20 @@ impl AgentSidebar {
             menu.item(
                 MenuItem::new(tr("settings.sidebar.account"))
                     .selector("ade-personal-account")
-                    .detail(email)
-                    .trailing(Icon::new("chevron-right").small().color(t.muted))
+                    .color(t.sidebar_text)
+                    .trailing(
+                        h_flex()
+                            .gap(px(sp.normal))
+                            .child(
+                                div()
+                                    .max_w(width * 0.6)
+                                    .truncate()
+                                    .text_size(px(theme::ty().left.meta))
+                                    .text_color(t.muted)
+                                    .child(email),
+                            )
+                            .child(Icon::new("chevron-right").small().color(t.muted)),
+                    )
                     .stay_open()
                     .on_click(switch_page),
             )

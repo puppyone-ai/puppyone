@@ -136,7 +136,7 @@ pub(crate) fn usage_summary(snapshot: &PlanSnapshot, org: &str) -> Option<Organi
     if holding.subscribed {
         if let Some(cents) = holding.monthly_cents {
             facts.push(tf(
-                "settings.plan.monthlyFor",
+                "native.organization.monthlyPrice",
                 &[(
                     "amount",
                     f::currency_amount(cents, &holding.currency).into(),
