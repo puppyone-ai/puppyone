@@ -102,6 +102,43 @@ final class ComputerPageNavigationUITests: XCTestCase {
     }
 
     /// The stream does not establish ownership: even a sole running session must be addressed explicitly.
+    func testScreenTrackpadAndKeyboardStayInsideComputerPage() {
+        openComputer("todo", named: "To-Do-List")
+        app.buttons["tab-Screen"].tap()
+        XCTAssertTrue(app.buttons["screen-input"].waitForExistence(timeout: 5))
+        app.buttons["screen-input"].tap()
+        let any = app.descendants(matching: .any)
+        let pad = any["screen-trackpad"]
+        XCTAssertTrue(pad.waitForExistence(timeout: 3))
+        XCTAssertFalse(any["screen-box"].exists)
+        XCTAssertTrue(app.buttons["computer-settings"].exists)
+        XCTAssertTrue(app.buttons["screen-left"].isHittable)
+        XCTAssertTrue(app.buttons["screen-right"].isHittable)
+        for tab in ["Chats", "Files", "Screen"] {
+            XCTAssertTrue(app.buttons["tab-\(tab)"].isHittable)
+        }
+        pad.swipeUp()
+        app.buttons["screen-keyboard"].tap()
+        let field = app.textFields["screen-text"]
+        XCTAssertTrue(field.waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["screen-return"].exists)
+        field.typeText("draft")
+        XCTAssertFalse(app.buttons["screen-return"].exists)
+        XCTAssertTrue(app.buttons["screen-type"].exists)
+        app.buttons["screen-hide-keyboard"].tap()
+        XCTAssertTrue(pad.waitForExistence(timeout: 3))
+        app.buttons["screen-keyboard"].tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 3))
+        XCTAssertEqual(field.value as? String, "draft")
+        app.buttons["screen-type"].tap()
+        XCTAssertTrue(app.buttons["screen-return"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["tab-Screen"].isSelected)
+        app.buttons["tab-Files"].tap()
+        app.buttons["tab-Screen"].tap()
+        XCTAssertTrue(any["screen-box"].waitForExistence(timeout: 3))
+        XCTAssertFalse(pad.exists)
+    }
+
     func testTheBoxOnScreenRequiresAChosenChat() {
         openComputer("todo", named: "To-Do-List")
         app.buttons["tab-Screen"].tap()
