@@ -119,9 +119,14 @@ fn identity_for_binding(binding: &Binding) -> DeviceIdentity {
     DeviceIdentity::personal(&dir, Box::new(Keychain), binding.environment.api())
 }
 
-pub(super) fn client_identity(binding: &Binding) -> DeviceIdentity {
+pub(super) fn client_identity(broker: &Broker, binding: &Binding) -> DeviceIdentity {
     DeviceIdentity::new(
-        crate::platform::paths::data_dir().join("client-access").join("identity.json"),
+        broker
+            .computer_profile
+            .clone()
+            .unwrap_or_else(crate::platform::paths::data_dir)
+            .join("client-access")
+            .join("identity.json"),
         Box::new(Keychain),
         binding.environment.api(),
     )
@@ -157,7 +162,7 @@ pub fn caller_headers_for_account(
             .caller_proof_headers(&owner, scope, target)
             .map_err(|_| AuthError::Unavailable);
     }
-    let identity = client_identity(binding);
+    let identity = client_identity(broker, binding);
     if identity.retired(&binding.user) {
         return Err(removed_error("device_revoked"));
     }
@@ -169,6 +174,8 @@ pub fn caller_headers_for_account(
     };
     let name = crate::platform::environment::hostname();
     let name = if name.trim().is_empty() { "PuppyOne" } else { &name };
+    let cli_name = broker.computer_profile.as_ref().map(|_| format!("{name} (Computer CLI)"));
+    let name = cli_name.as_deref().unwrap_or(name);
     let mut refused = None;
     let owner = identity.register_client(&binding.user, name, platform, |body| {
         let request = ApiRequest {
@@ -237,6 +244,7 @@ pub fn is_removed(binding: &Binding) -> bool {
 
 /// A late response for an old key must never forget a newer registration.
 pub(super) fn note_signed_refusal(
+    broker: &Broker,
     binding: &Binding,
     headers: &[(String, String)],
     error: &AuthError,
@@ -247,7 +255,7 @@ pub(super) fn note_signed_refusal(
             .find(|(key, _)| key == super::identity::CALLER_DEVICE_HEADER)
     {
         let (identity, id) = match device.strip_prefix(CLIENT_PREFIX) {
-            Some(id) => (client_identity(binding), id),
+            Some(id) => (client_identity(broker, binding), id),
             None => (identity_for_binding(binding), device.as_str()),
         };
         if let Some(owner) = identity.existing_for(&binding.user) {
@@ -311,7 +319,7 @@ pub fn report_session_status(
     };
     let result = broker.request_scoped_with_headers(binding, &request, &headers, cancel);
     if let Err(ref err) = result {
-        note_signed_refusal(binding, &headers, err);
+        note_signed_refusal(broker, binding, &headers, err);
     }
     result
 }
@@ -339,7 +347,7 @@ pub fn report_session_snapshot(
     };
     let result = broker.request_scoped_with_headers(binding, &request, &headers, cancel);
     if let Err(ref err) = result {
-        note_signed_refusal(binding, &headers, err);
+        note_signed_refusal(broker, binding, &headers, err);
     }
     result
 }
@@ -363,7 +371,7 @@ pub fn renew_window_heartbeat(
     };
     let result = broker.request_scoped_with_headers(binding, &request, &headers, cancel);
     if let Err(ref err) = result {
-        note_signed_refusal(binding, &headers, err);
+        note_signed_refusal(broker, binding, &headers, err);
     }
     result
 }
@@ -402,7 +410,7 @@ pub fn fetch_statuses(
     };
     let result = broker.request_scoped_with_headers(binding, &request, &headers, cancel);
     if let Err(ref err) = result {
-        note_signed_refusal(binding, &headers, err);
+        note_signed_refusal(broker, binding, &headers, err);
     }
     let value = result?;
     parse_statuses_response(&value).ok_or(AuthError::InvalidResponse)
@@ -543,7 +551,7 @@ pub fn stream_status_events(
     let mut sink = status_stream_sink(on_connected, on_event);
     let result = broker.stream_with_headers(binding, &request, &headers, cancel, &mut sink);
     if let Err(ref err) = result {
-        note_signed_refusal(binding, &headers, err);
+        note_signed_refusal(broker, binding, &headers, err);
     }
     result
 }

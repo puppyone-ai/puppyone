@@ -17,6 +17,21 @@ def digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def stage_computer(binary, directory):
+    """Ship the matching native terminal client next to Desktop."""
+    name = 'computer.exe' if Path(binary).suffix.lower() == '.exe' else 'computer'
+    source = Path(binary).with_name(name)
+    if not source.is_file() or not source.stat().st_size:
+        raise SystemExit(f'Missing Computer CLI: {source}. Build both Desktop binaries.')
+    destination = Path(directory) / name
+    shutil.copy2(source, destination)
+    if name == 'computer':
+        destination.chmod(destination.stat().st_mode | 0o111)
+    if digest(destination) != digest(source):
+        raise SystemExit(f'Packaged Computer CLI mismatch: {destination}')
+    return destination
+
+
 def file_mode_extensions():
     """`createFileModeExtensions` over the bundled format registry."""
     registry = json.loads((ROOT / 'assets/formats/file-formats.json').read_text())

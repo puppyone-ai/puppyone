@@ -1,5 +1,6 @@
 [package]
 name = "po-app"
+default-run = "puppy-one-rust"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,6 +9,10 @@ publish = false
 [[bin]]
 name = "puppy-one-rust"
 path = "src/main.rs"
+
+[[bin]]
+name = "computer"
+path = "computer/main.rs"
 
 [lib]
 name = "puppyone_desktop"
