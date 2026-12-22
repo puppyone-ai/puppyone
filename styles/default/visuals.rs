@@ -249,7 +249,7 @@ pub fn visuals(dark: bool) -> Visuals {
             overview_flight_ms: 390.,
         },
         bench: Bench {
-            machine_icon: 82.,
+            machine_icon: 92.,
             machine_badge: 24.,
             choice_height: 34.,
             field_width: 240.,

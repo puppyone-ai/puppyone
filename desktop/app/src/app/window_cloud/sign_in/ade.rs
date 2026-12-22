@@ -70,6 +70,7 @@ impl WindowCloud {
         let t = cx.palette();
         let state = self.sign_in.as_ref().unwrap();
         let weak = cx.weak_entity();
+        let close = weak.clone();
         let showing = state.instructions;
         let d = sheet(
             "ade-account",
@@ -83,9 +84,8 @@ impl WindowCloud {
         )
         .focus_handle(self.dialog_focus.clone())
         .on_close(move |w, cx| {
-            let _ = weak.update(cx, |s, cx| s.close_sign_in(w, cx));
+            let _ = close.update(cx, |s, cx| s.close_sign_in(w, cx));
         });
-        let snapshot = account::snapshot(cx);
         if showing {
             let email = super::super::super::user_account::email(cx).unwrap_or_default();
             #[cfg(feature = "dev-capture")]
@@ -94,92 +94,24 @@ impl WindowCloud {
             } else {
                 email
             };
-            let steps = v_flex().gap(px(10.)).children(
-                [
-                    "native.billing.install",
-                    "native.billing.allow",
-                    "native.billing.sidebar",
-                ]
-                .into_iter()
-                .enumerate()
-                .map(|(i, key)| {
-                    h_flex()
-                        .gap(px(10.))
-                        .items_start()
-                        .child(
-                            text((i + 1).to_string(), 11., 18., t.muted)
-                                .size(px(20.))
-                                .flex_none()
-                                .rounded_full()
-                                .text_center()
-                                .border_1()
-                                .border_color(t.border_strong),
-                        )
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .child(text(tr(key), 13., 20., t.text))
-                                .when(i == 0, |d| {
-                                    d.child(
-                                        fine(
-                                            tf(
-                                                "native.billing.sameEmail",
-                                                &[("email", email.clone().into())],
-                                            ),
-                                            t,
-                                        )
-                                        .truncate(),
-                                    )
-                                }),
-                        )
-                }),
-            );
-            let tag = |label: &'static str, ink: Rgba| {
-                text(label, 11., 18., ink)
-                    .px(px(6.))
-                    .rounded(px(4.))
-                    .bg(theme::alpha(ink, 0.12))
-            };
-            return d
-                .child(headline(tr("native.billing.addTitle"), t))
-                .child(steps)
-                .child(
-                    box_frame(t)
-                        .child(row(tr("native.billing.files"), tag("Free", t.success), t))
-                        .child(row(
-                            tr("native.billing.screen"),
-                            tag("Pro / Team", t.purple),
-                            t,
-                        )),
-                )
-                .footer(
-                    secondary("ade-add-done", "common.action.close")
-                        .on_click(cx.listener(|s, _, w, cx| s.close_sign_in(w, cx))),
-                )
-                .footer(
-                    action(
-                        "ade-add-copy",
-                        tr(if state.copied {
-                            "native.billing.copied"
-                        } else {
-                            "native.billing.copyDownload"
-                        }),
-                        ButtonVariant::Solid,
-                    )
-                    .icon(Icon::new("copy").small())
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(
-                            "https://www.puppyone.ai/download".into(),
-                        ));
+            return crate::app::computer_guide::render(
+                d,
+                email,
+                secondary("ade-add-done", "common.action.close")
+                    .on_click(cx.listener(|s, _, w, cx| s.close_sign_in(w, cx))),
+                state.copied,
+                move |cx| {
+                    let _ = weak.update(cx, |s, cx| {
                         if let Some(state) = &mut s.sign_in {
                             state.copied = true;
+                            cx.notify();
                         }
-                        cx.notify();
-                    })),
-                )
-                .into_any_element();
+                    });
+                },
+                cx,
+            );
         }
+        let snapshot = account::snapshot(cx);
         let context = h_flex()
             .debug_selector(|| "cloud-sign-in-dialog".into())
             .gap(px(8.))

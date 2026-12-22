@@ -690,11 +690,8 @@ fn default_cloud_access_goes_from_sign_in_to_the_personal_machine_sheet(cx: &mut
     cx.update(|_, cx| account::install_fixture(broker, browser, cx));
     settle_cloud(&view, cx, "signed in", &|_, cx| account::has_account(cx));
     add(cx);
-    assert!(cx.debug_bounds("agent-sidebar-add-personal").is_some());
-    let cloud = cx.debug_bounds("agent-sidebar-add-cloud").unwrap();
-    cx.simulate_click(cloud.center(), Modifiers::none());
-    cx.run_until_parked();
-    draw(cx);
+    assert!(cx.debug_bounds("agent-sidebar-add-personal").is_none());
+    assert!(cx.debug_bounds("agent-sidebar-add-cloud").is_none());
     assert!(cx.debug_bounds("ade-new-cloud-machine").is_some());
     settle_cloud(
         &view,
@@ -717,6 +714,34 @@ fn default_cloud_access_goes_from_sign_in_to_the_personal_machine_sheet(cx: &mut
                 .page_available(Page::Plan, cx)
         );
     });
+    let open_access = cx.debug_bounds("ade-new-machine-access").unwrap();
+    cx.simulate_click(open_access.center(), Modifiers::none());
+    draw(cx);
+    cx.simulate_input("someone");
+    let done = cx.debug_bounds("ade-new-machine-access-done").unwrap();
+    cx.simulate_click(done.center(), Modifiers::none());
+    draw(cx);
+    assert!(cx.debug_bounds("ade-new-machine-invalid-email").is_some());
+    cx.simulate_input("@example.com");
+    draw(cx);
+    assert!(cx.debug_bounds("ade-new-machine-invalid-email").is_none());
+    let done = cx.debug_bounds("ade-new-machine-access-done").unwrap();
+    cx.simulate_click(done.center(), Modifiers::none());
+    draw(cx);
+    assert!(cx.debug_bounds("ade-workspace-invites").is_some());
+    assert!(cx.debug_bounds("ade-new-machine-guest-0").is_none());
+    for selector in ["ade-new-machine-guide", "ade-new-machine-guide-back"] {
+        let b = cx.debug_bounds(selector).expect(selector);
+        cx.simulate_click(b.center(), Modifiers::none());
+        cx.run_until_parked();
+        draw(cx);
+        assert_eq!(
+            cx.debug_bounds("ade-add-copy").is_some(),
+            selector == "ade-new-machine-guide"
+        );
+    }
+    assert!(cx.debug_bounds("ade-new-machine-carousel").is_some());
+    assert!(cx.debug_bounds("ade-workspace-invites").is_some());
     command(&view, cx, Command::Escape);
     assert_eq!(creates.load(Ordering::SeqCst), 0);
 }
@@ -774,7 +799,6 @@ fn computer_add_stays_visible_and_follows_account_and_cloud_setup(cx: &mut TestA
     assert!(add.left() >= local.right());
     assert_eq!(add.size, local.size);
     click_add("agent-sidebar-grid-add", cx);
-    click_add("agent-sidebar-add-cloud", cx);
     view.read_with(cx, |s, cx| {
         assert!(s.has_dialog("Task(Settings)", cx));
         let settings = s.dialogs.read(cx).settings.read(cx);
@@ -791,8 +815,13 @@ fn computer_add_stays_visible_and_follows_account_and_cloud_setup(cx: &mut TestA
     });
     command(&view, cx, Command::Escape);
     click_add("agent-sidebar-grid-add", cx);
-    click_add("agent-sidebar-add-cloud", cx);
     assert!(cx.debug_bounds("ade-new-cloud-machine").is_some());
+    command(&view, cx, Command::Escape);
+    cx.update(|_, cx| crate::features::flags::close_host_devices_rollout(cx));
+    configure(LeftSidebarLayout::ComputerRail, true, cx);
+    click_add("agent-sidebar-rail-add", cx);
+    assert!(cx.debug_bounds("ade-new-machine-carousel").is_some());
+    assert!(cx.debug_bounds("ade-new-machine-guide").is_none());
 }
 
 #[gpui::test]
@@ -4764,7 +4793,7 @@ fn left_sidebar_multi_session_card_marks_follow_experimental_feature_flag(
 /// boots a unified Cloud Computer without a separate desktop patch. It saves
 /// `ComputerIdentity` and connects live.
 #[gpui::test]
-fn ade_new_cloud_machine_dialog_picks_identity_livery_screen_and_boots_without_ide_create_project(
+fn ade_new_cloud_machine_carousel_preserves_identity_access_and_boots_in_current_workspace(
     cx: &mut TestAppContext,
 ) {
     new_machine_creation(cx, false);
@@ -4988,10 +5017,22 @@ fn new_machine_creation(cx: &mut TestAppContext, denials: bool) {
         cx.debug_bounds("ade-new-machine-hero-livery").is_none(),
         "New cloud machine dialog never shows a banner/livery strip"
     );
-    assert!(
-        cx.debug_bounds("ade-new-machine-appearance-panel").is_none(),
-        "appearance picker stays tucked away behind the pencil badge by default"
-    );
+    assert!(cx.debug_bounds("ade-new-machine-carousel").is_some());
+    assert!(cx.debug_bounds("ade-new-machine-collaborators").is_none());
+    assert!(cx.debug_bounds("ade-new-machine-access").is_some());
+    assert!(cx.debug_bounds("ade-new-machine-guest-0").is_none());
+    for color in [
+        "ade-new-machine-color-0",
+        "ade-new-machine-color-1",
+        "ade-new-machine-color-2",
+        "ade-new-machine-color-3",
+        "ade-new-machine-color-4",
+        "ade-new-machine-color-5",
+        "ade-new-machine-color-6",
+        "ade-new-machine-color-7",
+    ] {
+        assert!(cx.debug_bounds(color).is_some());
+    }
 
     // 1b. Clicking the computer name edits in place with zero layout/position shift.
     let name_before = cx
@@ -5037,31 +5078,54 @@ fn new_machine_creation(cx: &mut TestAppContext, denials: bool) {
         "blurring inline rename keeps identical geometry"
     );
 
-    // 2. Click the small bottom-right pencil badge on the computer logo to open
-    //    the appearance picker (all 11 shapes + 8 colors, no banner).
-    let customize_badge = cx
-        .debug_bounds("ade-new-machine-customize")
-        .expect("bottom-right pencil badge on hero logo");
-    cx.simulate_click(customize_badge.center(), Modifiers::none());
+    // The carousel covers the whole catalog, wraps, and allows direct
+    // selection of a neighbor. All choices preserve the draft.
+    let click = |cx: &mut VisualTestContext, id: &'static str| {
+        let button = cx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"));
+        cx.simulate_click(button.center(), Modifiers::none());
+        draw(cx);
+    };
+    let current = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |s, cx| {
+            s.agent.new_machine.read(cx).draft_identity(cx).unwrap().0
+        })
+    };
+    click(cx, "ade-new-machine-name");
+    cx.simulate_input("N");
     draw(cx);
-    assert!(cx.debug_bounds("ade-new-machine-appearance-panel").is_some());
-    assert!(cx.debug_bounds("ade-new-machine-shape-imacg3").is_some());
-    assert!(cx.debug_bounds("ade-new-machine-shape-imacg4").is_some());
-    assert!(cx.debug_bounds("ade-new-machine-shape-apple2").is_some());
-    assert!(cx.debug_bounds("ade-new-machine-shape-alto").is_some());
-    assert!(cx.debug_bounds("ade-new-machine-color-2").is_some());
-    // Clicking Apple II swaps the computer and updates the name.
-    let apple2 = cx.debug_bounds("ade-new-machine-shape-apple2").unwrap();
-    cx.simulate_click(apple2.center(), Modifiers::none());
+    let draft_name = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |s, cx| {
+            s.agent.new_machine.read(cx).draft_identity(cx).unwrap().1
+        })
+    };
+    let name = draft_name(cx);
+    assert!(name.contains('N'));
+    click(cx, "ade-new-machine-real-model");
+    let first = current(cx);
+    cx.simulate_keystrokes("right");
     draw(cx);
-    // Switch to Lamp (iMac G4) and collapse the appearance picker cleanly.
-    let imacg4 = cx.debug_bounds("ade-new-machine-shape-imacg4").unwrap();
-    cx.simulate_click(imacg4.center(), Modifiers::none());
+    assert_ne!(current(cx), first);
+    cx.simulate_keystrokes("left");
     draw(cx);
-    let customize_badge = cx.debug_bounds("ade-new-machine-customize").unwrap();
-    cx.simulate_click(customize_badge.center(), Modifiers::none());
-    draw(cx);
-    assert!(cx.debug_bounds("ade-new-machine-appearance-panel").is_none());
+    assert_eq!(current(cx), first);
+    let mut seen = std::collections::HashSet::new();
+    for _ in ComputerShape::CLOUD_PICKER_ORDER {
+        assert!(seen.insert(current(cx)));
+        click(cx, "ade-new-machine-next");
+    }
+    assert_eq!(first, current(cx));
+    click(cx, "ade-new-machine-prev");
+    click(cx, "ade-new-machine-right-preview");
+    assert_eq!(first, current(cx));
+    for _ in ComputerShape::CLOUD_PICKER_ORDER {
+        if current(cx) == ComputerShape::IMacG4 {
+            break;
+        }
+        click(cx, "ade-new-machine-next");
+    }
+    click(cx, "ade-new-machine-color-2");
 
     // 3. A read-only destination label replaces the per-creation picker.
     assert!(
@@ -5070,6 +5134,8 @@ fn new_machine_creation(cx: &mut TestAppContext, denials: bool) {
     );
     assert!(cx.debug_bounds("ade-organization-org-acme").is_none());
     assert!(cx.debug_bounds("ade-organization-org-personal").is_none());
+    click(cx, "ade-new-machine-access");
+    assert!(cx.debug_bounds("ade-new-machine-submit").is_none());
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
     while cx.debug_bounds("ade-new-machine-member-0").is_none() {
         assert!(std::time::Instant::now() < deadline, "missing Acme members");
@@ -5082,15 +5148,14 @@ fn new_machine_creation(cx: &mut TestAppContext, denials: bool) {
         "selecting a team keeps the dialog clean with no banner strip"
     );
 
-    // 4. Unified Cloud Computers omit the legacy "With a screen" switch, and
-    //    selecting Team computer reveals the per-computer collaborator picker.
+    // 4. Only the optional access page shows invitations.
     assert!(
         cx.debug_bounds("ade-new-machine-screen-switch").is_none(),
         "unified Cloud Computers omit the legacy With a screen switch"
     );
     assert!(
         cx.debug_bounds("ade-new-machine-collaborators").is_some(),
-        "Team computer reveals the per-computer collaborator picker"
+        "the access button opens the collaborator picker"
     );
     let first_member = cx
         .debug_bounds("ade-new-machine-member-0")
@@ -5098,12 +5163,17 @@ fn new_machine_creation(cx: &mut TestAppContext, denials: bool) {
     cx.simulate_click(first_member.center(), Modifiers::none());
     draw(cx);
 
-    // 5. Click "Turn on Lamp": creates project in org-acme as private, invites
+    click(cx, "ade-new-machine-access-done");
+    assert!(cx.debug_bounds("ade-new-machine-collaborators").is_none());
+    assert!(cx.debug_bounds("ade-new-machine-guest-0").is_some());
+    assert_eq!(current(cx), ComputerShape::IMacG4);
+    assert_eq!(draft_name(cx), name);
+    // 5. Creation in org-acme is private, invites
     //    only the selected collaborator, persists ComputerIdentity, connects
     //    to Live, and auto-closes cleanly.
     let submit = cx
         .debug_bounds("ade-new-machine-submit")
-        .expect("Turn on button");
+        .expect("Create computer button");
     cx.simulate_click(submit.center(), Modifiers::none());
     if denials {
         for selector in ["ade-new-machine-submit", "ade-new-machine-retry"] {
@@ -5160,6 +5230,7 @@ fn new_machine_creation(cx: &mut TestAppContext, denials: bool) {
             .resolve_computer_identities(&["project-lamp"]);
         let lamp = identities.get("project-lamp").expect("identity stored");
         assert_eq!(lamp.shape, ComputerShape::IMacG4);
+        assert_eq!(lamp.color, crate::ui::components::COMPUTER_COLORS[2]);
         assert!(lamp.name.as_deref().is_some_and(|n| !n.is_empty()));
         assert_eq!(
             s.agent.launcher.read(cx).effective_cloud_project().as_deref(),
