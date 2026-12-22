@@ -125,10 +125,9 @@ pub fn schema_with(computer: bool) -> Value {
 }
 
 fn project_tools() -> Value {
-    let shell = if cfg!(windows) {
-        "Windows PowerShell"
-    } else {
-        "shell"
+    let shell = match crate::platform::process::node_platform() {
+        "win32" => "Windows PowerShell",
+        _ => "shell",
     };
     let path = json!({ "type": "string", "description": "Path relative to the project, or absolute inside it." });
     json!([
