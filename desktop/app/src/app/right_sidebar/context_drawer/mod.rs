@@ -42,6 +42,8 @@ pub(in crate::app) fn inspector_header_height() -> f32 {
 pub(super) enum ContextDrawerEvent {
     OpenFiles,
     OpenFile(PathBuf),
+    ChooseRemoteFolder { device: String, at: Point<Pixels> },
+    ConnectChatApp { project: String },
     OpenScreen,
     ActivateScreen,
     OpenHistory,

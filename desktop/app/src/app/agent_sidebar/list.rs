@@ -600,6 +600,27 @@ impl AgentSidebar {
             .child(name)
     }
 
+    pub(super) fn new_group_button(&self, machine: Machine, cx: &Context<Self>) -> AnyElement {
+        let id = format!("agent-sidebar-new-group-{machine:?}");
+        div()
+            .debug_selector(|| "agent-sidebar-new-group".into())
+            .child(
+                RowActionButton::new(
+                    SharedString::from(id),
+                    Icon::new("plus")
+                        .small()
+                        .stroke(visuals::sidebar().action_stroke),
+                )
+                .quiet()
+                .label(tr("puppytwo.sidebar.newSpace"))
+                .on_click(cx.listener(move |s, _, window, cx| {
+                    cx.stop_propagation();
+                    s.new_space(machine.clone(), None, window, cx)
+                })),
+            )
+            .into_any_element()
+    }
+
     /// A quiet heading inside a computer — a Space's name, or "Chats".
     #[allow(clippy::too_many_arguments)]
     fn render_heading(
@@ -733,6 +754,13 @@ impl AgentSidebar {
                     .children(chevron)
                     .child(div().flex_1())
                     .children(trailing)
+                    .when(
+                        !ghost
+                            && place.space.is_none()
+                            && !place.machine.is_remote()
+                            && !self.search_open,
+                        |d| d.child(self.new_group_button(place.machine.clone(), cx)),
+                    )
                     .when(has_actions, |d| {
                         d.child(
                             h_flex()
@@ -2206,7 +2234,7 @@ impl AgentSidebar {
             .collect();
         let chats_heading = match query {
             Some(_) => shown_spaces && !cards.is_empty(),
-            None => !spaces.is_empty(),
+            None => !machine.is_remote() || !spaces.is_empty(),
         };
         if chats_heading {
             builder.push_row(
@@ -2747,6 +2775,7 @@ impl AgentSidebar {
             updated: None,
             can_rename: false,
             can_delete: false,
+            can_manage_members: false,
             appearance: None,
         };
         let entries = vec![
@@ -2769,6 +2798,7 @@ impl AgentSidebar {
             updated: None,
             can_rename: false,
             can_delete: false,
+            can_manage_members: false,
             appearance: None,
         }];
         self.lab_cloud = Some((entries, "lab-kyoto-trip".into()));

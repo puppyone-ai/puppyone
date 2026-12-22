@@ -375,6 +375,19 @@ fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppCont
     });
     cx.run_until_parked();
     draw(cx);
+    // Keep all fixture computers visible while testing navigation.
+    view.update(cx, |s, cx| {
+        s.panes.update(cx, |p, cx| {
+            p.begin_drag(
+                crate::app::panes::Side::Start,
+                point(px(p.explorer().width), px(100.)),
+                cx,
+            );
+            p.move_drag(point(px(380.), px(100.)), cx);
+            p.end_drag(true, cx);
+        })
+    });
+    draw(cx);
     const TILE: [&str; 3] = [
         "agent-sidebar-grid-machine-aaaa0000-0000-4111-8111-000000000001",
         "agent-sidebar-grid-machine-aaaa0000-0000-4111-8111-000000000002",
@@ -880,7 +893,22 @@ fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppCont
             .expect("authorized root hint");
         assert!(shared.ends_with(folder), "{shared}");
         if i == 2 {
-            click(cx, NOTES_ROW);
+            let tile = cx.debug_bounds(TILE[i]).unwrap().center();
+            cx.simulate_mouse_down(tile, MouseButton::Right, Modifiers::none());
+            cx.simulate_mouse_up(tile, MouseButton::Right, Modifiers::none());
+            draw(cx);
+            const NOTES_CHOICE: &str = "agent-sidebar-project-aaaa0000-0000-4111-8111-000000000003-eeee0000-0000-4111-8111-000000000003";
+            assert!(cx.debug_bounds(NOTES_CHOICE).is_none());
+            assert!(
+                cx.debug_bounds("agent-sidebar-toggle-remote-mute")
+                    .is_some()
+            );
+            assert!(cx.debug_bounds("agent-sidebar-hide-computer").is_some());
+            click(cx, "agent-sidebar-inspect-settings");
+            assert!(cx.debug_bounds("inspector-settings-appearance").is_none());
+            click(cx, "inspector-settings-back");
+            click(cx, "inspector-tab-files");
+            click(cx, NOTES_CHOICE);
             verify(i, NOTES, cx);
             view.read_with(cx, |s, cx| {
                 assert!(!s.agent.sessions.read(cx).chat_visible(cx))

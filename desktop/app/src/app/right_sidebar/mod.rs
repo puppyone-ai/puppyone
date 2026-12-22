@@ -92,6 +92,13 @@ impl Surface {
 pub(super) enum SidebarEvent {
     /// Changes "Open file" (`onOpenFile`), a path in the project.
     OpenFile(PathBuf),
+    ChooseRemoteFolder {
+        device: String,
+        at: Point<Pixels>,
+    },
+    ConnectChatApp {
+        project: String,
+    },
     /// Open a Settings page (e.g. Cloud Computer from the Screen resource empty state).
     OpenSettings(Page),
     /// A Changes operation failed, or its failure was dismissed.
@@ -236,6 +243,17 @@ impl RightSidebar {
         });
         cx.subscribe(&context_drawer, |s, _, event, cx| match event {
             ContextDrawerEvent::OpenFiles => s.open_files(cx),
+            ContextDrawerEvent::ChooseRemoteFolder { device, at } => {
+                cx.emit(SidebarEvent::ChooseRemoteFolder {
+                    device: device.clone(),
+                    at: *at,
+                })
+            }
+            ContextDrawerEvent::ConnectChatApp { project } => {
+                cx.emit(SidebarEvent::ConnectChatApp {
+                    project: project.clone(),
+                })
+            }
             ContextDrawerEvent::OpenFile(path) => cx.emit(SidebarEvent::OpenFile(path.clone())),
             ContextDrawerEvent::OpenScreen | ContextDrawerEvent::ActivateScreen
                 if s.home_detail() =>

@@ -56,6 +56,7 @@ mod account_billing;
 mod arc_dock;
 mod card_mark;
 mod card_row;
+mod computer_access;
 mod customize;
 mod drag;
 mod edges;
@@ -93,12 +94,6 @@ pub(in crate::app) enum AgentSidebarEvent {
     /// Brings the live provisioning status sheet for the currently creating
     /// Cloud Machine to the foreground without entering the machine.
     ShowCreatingMachineStatus,
-    /// Asks the window to open the permanent delete confirmation dialog for a
-    /// Cloud Computer (`project.delete` capability required).
-    DeleteCloudMachine {
-        project_id: String,
-        name: String,
-    },
     /// A project selection is bound to this window and login, including
     /// clicks delivered after the picker has disappeared.
     SelectRemoteMachine {
@@ -130,9 +125,6 @@ pub(in crate::app) enum AgentSidebarEvent {
     /// Refreshes device status on expansion. Only entering an authorized
     /// path requests its conversation history from the Host.
     SyncRemoteSessions(String),
-    /// Opens the Cloud project's "Add to chat" flow for `project_id` (ADE cloud machine menu):
-    /// straight on one app's steps, or the list of apps (`None`).
-    AddToChat(String, Option<crate::workspace::cloud::chat_apps::Platform>),
     /// Retries loading the shared Cloud Project catalog after a failure.
     RefreshCloudCatalog,
     /// Opens the shared Sign-In dialog from the sidebar's account footer.
@@ -200,6 +192,7 @@ enum MenuTarget {
     LocalMachine,
     CloudMachine(String),
     RemoteMachine(String),
+    RemoteProjects(String),
 }
 struct SidebarMenu {
     target: MenuTarget,
@@ -215,7 +208,7 @@ enum Naming {
 
 pub(super) struct AgentSidebar {
     dock: Option<arc_dock::Dock>,
-    titlebar: std::cell::Cell<Option<rail::TitlebarSlots>>,
+    picker_slots: std::cell::Cell<Option<rail::PickerSlots>>,
     overview: bool,
     overview_chat_open: bool,
     sessions: Entity<Sessions>,
@@ -244,6 +237,7 @@ pub(super) struct AgentSidebar {
     account_billing: Option<account_billing::Readings>,
     menu: Option<SidebarMenu>,
     customizing: Option<customize::ComputerCustomize>,
+    access: Option<computer_access::AccessPanel>,
     renaming: Option<(Naming, Entity<TextInput>)>,
     /// Virtualized list scroll state (renders only visible rows; clamps scroll
     /// offsets immediately in its wheel handler so top sticky headers never flicker).
@@ -294,6 +288,9 @@ impl AgentSidebar {
         cx.observe(&cloud_machines, |s, _, cx| {
             s.menu = None;
             s.customizing = None;
+            if s.access.is_some() && !s.access_current(cx) {
+                s.access = None;
+            }
             if s.account_menu_open {
                 s.load_account_billing(cx);
             }
@@ -327,7 +324,7 @@ impl AgentSidebar {
         let view = templates.read(cx).resolve(&preferences.read(cx).state);
         let sidebar = Self {
             dock: None,
-            titlebar: Default::default(),
+            picker_slots: Default::default(),
             overview: false,
             overview_chat_open: false,
             sessions,
@@ -346,6 +343,7 @@ impl AgentSidebar {
             account_billing: None,
             menu: None,
             customizing: None,
+            access: None,
             renaming: None,
             list_state: ListState::new(0, ListAlignment::Top, px(200.)),
             layout: layout::SidebarLayout::default(),
@@ -805,6 +803,7 @@ impl AgentSidebar {
 
     fn open_menu(&mut self, target: MenuTarget, at: Point<Pixels>, cx: &mut Context<Self>) {
         self.customizing = None;
+        self.access = None;
         let same = self.menu.as_ref().is_some_and(|m| m.target == target);
         self.menu = (!same).then_some(SidebarMenu { target, at });
         cx.notify();
@@ -1271,6 +1270,23 @@ impl AgentSidebar {
         Some(content)
     }
 
+    fn computer_settings_item(&self, machine: Machine, cx: &Context<Self>) -> MenuItem {
+        let sidebar = cx.weak_entity();
+        MenuItem::new(tr("puppytwo.computer.openSettings"))
+            .selector("agent-sidebar-inspect-settings")
+            .icon("settings")
+            .on_click(move |_, cx| {
+                let _ = sidebar.update(cx, |s, cx| {
+                    s.menu = None;
+                    cx.emit(AgentSidebarEvent::InspectComputer {
+                        machine: machine.clone(),
+                        surface: InspectComputerSurface::Settings,
+                    });
+                    cx.notify();
+                });
+            })
+    }
+
     fn render_menu(&self, s: &Sessions, cx: &Context<Self>) -> Option<AnyElement> {
         let open = self.menu.as_ref()?;
         let this = cx.weak_entity();
@@ -1437,87 +1453,42 @@ impl AgentSidebar {
                 }
                 menu = menu.separator().item(delete);
             }
-            MenuTarget::LocalMachine => {
+            MenuTarget::LocalMachine | MenuTarget::CloudMachine(_) => {
                 let entries = self.visible_cloud_entries(s, cx);
-                let cloud_ids: Vec<&str> = entries.iter().map(|e| e.id.as_str()).collect();
+                let ids: Vec<_> = entries.iter().map(|e| e.id.as_str()).collect();
+                let (key, name, machine, entry) = match &open.target {
+                    MenuTarget::CloudMachine(id) => {
+                        let entry = entries.iter().find(|e| &e.id == id)?;
+                        (
+                            id.clone(),
+                            entry.name.clone(),
+                            Machine::Cloud(id.clone()),
+                            Some(entry),
+                        )
+                    }
+                    _ => (
+                        "local".to_owned(),
+                        crate::app::agent_bench::this_machine_label().to_owned(),
+                        Machine::Local,
+                        None,
+                    ),
+                };
                 let identity = s
                     .library()
-                    .resolve_computer_identities(&cloud_ids)
-                    .remove("local")
+                    .resolve_computer_identities(&ids)
+                    .remove(&key)
                     .unwrap_or_else(ComputerIdentity::local_default);
-                let default_name = crate::app::agent_bench::this_machine_label().to_owned();
                 let at = open.at;
-                let weak_inspect_files = this.clone();
-                let weak_inspect_settings = this.clone();
-                let weak_new_space = this.clone();
-                let weak_customize = this.clone();
-                let weak_new_machine = this.clone();
-                let cloud_ready = crate::features::flags::cloud_enabled(&self.preferences, cx)
-                    && matches!(user_account::state(cx), UserAccountState::SignedIn { .. });
-                menu = menu
-                    .item(
-                        MenuItem::new(tr("puppytwo.computer.openFiles"))
-                            .selector("agent-sidebar-inspect-files")
-                            .icon("folder")
-                            .on_click(move |_, cx| {
-                                let _ = weak_inspect_files.update(cx, |s, cx| {
-                                    s.menu = None;
-                                    cx.emit(AgentSidebarEvent::InspectComputer {
-                                        machine: Machine::Local,
-                                        surface: InspectComputerSurface::Files,
-                                    });
-                                    cx.notify();
-                                });
-                            }),
-                    )
-                    .item(
-                        MenuItem::new(tr("puppytwo.computer.openSettings"))
-                            .selector("agent-sidebar-inspect-settings")
-                            .icon("settings")
-                            .on_click(move |_, cx| {
-                                let _ = weak_inspect_settings.update(cx, |s, cx| {
-                                    s.menu = None;
-                                    cx.emit(AgentSidebarEvent::InspectComputer {
-                                        machine: Machine::Local,
-                                        surface: InspectComputerSurface::Settings,
-                                    });
-                                    cx.notify();
-                                });
-                            }),
-                    )
-                    .separator()
-                    .item(
-                        MenuItem::new(tr("puppytwo.sidebar.newSpace"))
-                            .icon("layers")
-                            .on_click(move |window, cx| {
-                                let _ = weak_new_space.update(cx, |s, cx| {
-                                    s.new_space(Machine::Local, None, window, cx)
-                                });
-                            }),
-                    );
-                if cloud_ready {
-                    menu = menu.item(
-                        MenuItem::new(tr("puppytwo.place.newCloudMachine"))
-                            .selector("agent-sidebar-new-cloud-machine")
-                            .icon("plus")
-                            .on_click(move |_, cx| {
-                                let _ = weak_new_machine.update(cx, |s, cx| {
-                                    s.menu = None;
-                                    cx.emit(AgentSidebarEvent::NewCloudMachine);
-                                    cx.notify();
-                                });
-                            }),
-                    );
-                }
-                menu = menu.separator().item(
+                let customize = this.clone();
+                menu = menu.item(
                     MenuItem::new(tr("puppytwo.computer.customize"))
                         .selector("agent-sidebar-customize-computer")
                         .icon("sliders-horizontal")
                         .on_click(move |window, cx| {
-                            let _ = weak_customize.update(cx, |s, cx| {
+                            let _ = customize.update(cx, |s, cx| {
                                 s.begin_customize(
-                                    "local".into(),
-                                    default_name.clone(),
+                                    key.clone(),
+                                    name.clone(),
                                     identity.clone(),
                                     at,
                                     window,
@@ -1526,52 +1497,39 @@ impl AgentSidebar {
                             });
                         }),
                 );
+                if let Some(entry) = entry.filter(|e| e.can_manage_members) {
+                    let access = this.clone();
+                    let entry = entry.clone();
+                    menu = menu
+                        .item(
+                            MenuItem::new(tr("puppytwo.computer.manageAccess"))
+                                .selector("agent-sidebar-manage-access")
+                                .icon("users")
+                                .on_click(move |window, cx| {
+                                    let _ = access.update(cx, |s, cx| {
+                                        s.open_access(&entry, at, window, cx);
+                                    });
+                                }),
+                        )
+                        .separator();
+                }
+                menu = menu.item(self.computer_settings_item(machine, cx));
+            }
+            MenuTarget::RemoteProjects(device) => {
+                menu = self.project_menu(menu, device, s, cx)?;
             }
             MenuTarget::RemoteMachine(device_id) => {
                 let muted = crate::features::hosts::read_status_feed(cx)
                     .is_some_and(|f| f.is_device_muted(device_id));
-                let can_chat = self
-                    .sessions
-                    .read(cx)
-                    .remote_chat_folder(device_id, cx)
-                    .is_some();
+                menu = menu.item(self.computer_settings_item(Machine::remote(device_id), cx));
                 let mute_id = device_id.clone();
                 let weak_mute = this.clone();
-                menu = self.project_menu(menu, device_id, s, cx)?;
-                let screen_id = device_id.clone();
-                let screen_sidebar = this.clone();
-                menu = menu.item(
-                    MenuItem::new(tr("puppytwo.computer.openScreen"))
-                        .selector("agent-sidebar-inspect-screen")
-                        .icon("monitor")
-                        .on_click(move |_, cx| {
-                            let _ = screen_sidebar.update(cx, |sidebar, cx| {
-                                sidebar.menu = None;
-                                cx.emit(AgentSidebarEvent::InspectComputer {
-                                    machine: Machine::Remote(screen_id.clone()),
-                                    surface: InspectComputerSurface::Screen,
-                                });
-                                cx.notify();
-                            });
-                        }),
-                );
-                if can_chat {
-                    menu = menu.item(
-                        MenuItem::new(tr("puppytwo.sidebar.newChat"))
-                            .selector("agent-sidebar-new-remote-chat")
-                            .icon("plus")
-                            .on_click(act(
-                                |s, window, cx, id| s.new_remote_chat(id.to_owned(), window, cx),
-                                device_id.clone(),
-                            )),
-                    );
-                }
                 let mute_label = if muted {
                     tr("hosts.agent.unmuteNotifications")
                 } else {
                     tr("hosts.agent.muteNotifications")
                 };
-                menu = menu.separator().item(
+                menu = menu.item(
                     MenuItem::new(mute_label)
                         .selector("agent-sidebar-toggle-remote-mute")
                         .icon(if muted { "bell" } else { "bell-off" })
@@ -1590,7 +1548,7 @@ impl AgentSidebar {
                 let hide_id = device_id.clone();
                 let sidebar = this.clone();
                 let hidden = crate::features::hosts::current(cx)?.sidebar_hidden(device_id);
-                menu = menu.item(
+                menu = menu.separator().item(
                     MenuItem::new(tr(if hidden {
                         "hosts.settings.show"
                     } else {
@@ -1607,161 +1565,6 @@ impl AgentSidebar {
                         });
                     }),
                 );
-            }
-            MenuTarget::CloudMachine(project_id) => {
-                let entries = self.visible_cloud_entries(s, cx);
-                let cloud_ids: Vec<&str> = entries.iter().map(|e| e.id.as_str()).collect();
-                let identity = s
-                    .library()
-                    .resolve_computer_identities(&cloud_ids)
-                    .remove(project_id)
-                    .unwrap_or_else(ComputerIdentity::local_default);
-                let entry = entries.iter().find(|e| &e.id == project_id);
-                let default_name = entry
-                    .map(|e| e.name.clone())
-                    .unwrap_or_else(|| tr("cloud.home.location.cloud").to_owned());
-                let display_name = identity
-                    .name
-                    .clone()
-                    .filter(|n| !n.trim().is_empty())
-                    .unwrap_or_else(|| default_name.clone());
-                let can_delete = entry.is_some_and(|e| e.can_delete);
-                let at = open.at;
-                let custom_id = project_id.clone();
-                let files_id = project_id.clone();
-                let screen_id = project_id.clone();
-                let settings_id = project_id.clone();
-                let chat_id = project_id.clone();
-                let delete_id = project_id.clone();
-                let weak_inspect_files = this.clone();
-                let weak_inspect_screen = this.clone();
-                let weak_inspect_settings = this.clone();
-                let weak_add_to_chat = this.clone();
-                let weak_customize = this.clone();
-                let weak_new_machine = this.clone();
-                let weak_delete = this.clone();
-                let screen_on = crate::features::flags::cloud_screen_enabled(&self.preferences, cx);
-                menu = menu.item(
-                    MenuItem::new(tr("puppytwo.computer.openFiles"))
-                        .selector("agent-sidebar-inspect-files")
-                        .icon("folder")
-                        .on_click(move |_, cx| {
-                            let id = files_id.clone();
-                            let _ = weak_inspect_files.update(cx, |s, cx| {
-                                s.menu = None;
-                                cx.emit(AgentSidebarEvent::InspectComputer {
-                                    machine: Machine::Cloud(id),
-                                    surface: InspectComputerSurface::Files,
-                                });
-                                cx.notify();
-                            });
-                        }),
-                );
-                if screen_on {
-                    menu = menu.item(
-                        MenuItem::new(tr("puppytwo.computer.openScreen"))
-                            .selector("agent-sidebar-inspect-screen")
-                            .icon("monitor")
-                            .on_click(move |_, cx| {
-                                let id = screen_id.clone();
-                                let _ = weak_inspect_screen.update(cx, |s, cx| {
-                                    s.menu = None;
-                                    cx.emit(AgentSidebarEvent::InspectComputer {
-                                        machine: Machine::Cloud(id),
-                                        surface: InspectComputerSurface::Screen,
-                                    });
-                                    cx.notify();
-                                });
-                            }),
-                    );
-                }
-                menu = menu
-                    .item(
-                        MenuItem::new(tr("puppytwo.computer.openSettings"))
-                            .selector("agent-sidebar-inspect-settings")
-                            .icon("settings")
-                            .on_click(move |_, cx| {
-                                let id = settings_id.clone();
-                                let _ = weak_inspect_settings.update(cx, |s, cx| {
-                                    s.menu = None;
-                                    cx.emit(AgentSidebarEvent::InspectComputer {
-                                        machine: Machine::Cloud(id),
-                                        surface: InspectComputerSurface::Settings,
-                                    });
-                                    cx.notify();
-                                });
-                            }),
-                    )
-                    .item(add_to_chat_item(chat_id, weak_add_to_chat, cx))
-                    .separator()
-                    .item(
-                        MenuItem::new(tr("puppytwo.sidebar.newChat"))
-                            .icon("plus")
-                            .on_click(act(
-                                |s, window, cx, id| s.new_cloud_chat(id.to_owned(), window, cx),
-                                project_id.clone(),
-                            )),
-                    )
-                    .item(
-                        MenuItem::new(tr("puppytwo.sidebar.newSpace"))
-                            .icon("layers")
-                            .on_click(act(
-                                |s, window, cx, id| {
-                                    s.new_space(Machine::Cloud(id.to_owned()), None, window, cx)
-                                },
-                                project_id.clone(),
-                            )),
-                    )
-                    .item(
-                        MenuItem::new(tr("puppytwo.place.newCloudMachine"))
-                            .selector("agent-sidebar-new-cloud-machine")
-                            .icon("plus")
-                            .on_click(move |_, cx| {
-                                let _ = weak_new_machine.update(cx, |s, cx| {
-                                    s.menu = None;
-                                    cx.emit(AgentSidebarEvent::NewCloudMachine);
-                                    cx.notify();
-                                });
-                            }),
-                    )
-                    .separator()
-                    .item(
-                        MenuItem::new(tr("puppytwo.computer.customize"))
-                            .selector("agent-sidebar-customize-computer")
-                            .icon("sliders-horizontal")
-                            .on_click(move |window, cx| {
-                                let _ = weak_customize.update(cx, |s, cx| {
-                                    s.begin_customize(
-                                        custom_id.clone(),
-                                        default_name.clone(),
-                                        identity.clone(),
-                                        at,
-                                        window,
-                                        cx,
-                                    );
-                                });
-                            }),
-                    );
-                if can_delete {
-                    menu = menu.separator().item(
-                        MenuItem::new(tr("puppytwo.computer.delete"))
-                            .selector("agent-sidebar-delete-computer")
-                            .icon("trash-2")
-                            .danger()
-                            .on_click(move |_, cx| {
-                                let id = delete_id.clone();
-                                let name = display_name.clone();
-                                let _ = weak_delete.update(cx, |s, cx| {
-                                    s.menu = None;
-                                    cx.emit(AgentSidebarEvent::DeleteCloudMachine {
-                                        project_id: id,
-                                        name,
-                                    });
-                                    cx.notify();
-                                });
-                            }),
-                    );
-                }
             }
         }
         let (escape, dismiss) = (this.clone(), this.clone());
@@ -1979,56 +1782,8 @@ impl Render for AgentSidebar {
             .children(menu)
             .children(history)
             .children(customize_sheet)
+            .children(self.render_access(cx))
     }
-}
-
-/// "Add to chat" on a Cloud Machine: each chat app this Cloud offers in a
-/// submenu, so one press lands on that app's steps; the list of apps while
-/// they are not known yet.
-fn add_to_chat_item(project: String, weak: WeakEntity<AgentSidebar>, cx: &App) -> MenuItem {
-    let platforms = crate::features::cloud::read_global_chat_sessions(cx)
-        .map(|index| {
-            index
-                .platforms()
-                .iter()
-                .copied()
-                .filter(|p| *p != crate::workspace::cloud::chat_apps::Platform::Slack)
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    let item = MenuItem::new(tr("native.chatApps.addToChat"))
-        .selector("agent-sidebar-add-to-chat")
-        .icon("message-circle");
-    let open = move |weak: &WeakEntity<AgentSidebar>,
-                     project: &str,
-                     platform: Option<crate::workspace::cloud::chat_apps::Platform>,
-                     cx: &mut App| {
-        let _ = weak.update(cx, |s, cx| {
-            s.menu = None;
-            cx.emit(AgentSidebarEvent::AddToChat(project.to_owned(), platform));
-            cx.notify();
-        });
-    };
-    if platforms.is_empty() {
-        return item.on_click(move |_, cx| open(&weak, &project, None, cx));
-    }
-    item.submenu(move |_, _| {
-        Menu::new("agent-sidebar-add-to-chat-apps")
-            .variant(MenuVariant::SidebarAction)
-            .w(px(204.))
-            .items(platforms.iter().map(|&platform| {
-                let (weak, project) = (weak.clone(), project.clone());
-                let (logo, fills) = crate::features::cloud::chat_platform_logo(platform);
-                MenuItem::new(crate::features::cloud::chat_platform_name(platform))
-                    .selector(format!("agent-sidebar-add-to-chat:{}", platform.wire()))
-                    .icon_element(
-                        img(logo)
-                            .size(px(if fills { 14. } else { 13. }))
-                            .flex_none(),
-                    )
-                    .on_click(move |_, cx| open(&weak, &project, Some(platform), cx))
-            }))
-    })
 }
 
 /// Column wrapper placing [`AgentSidebar`] in the start pane (with optional
@@ -2058,14 +1813,26 @@ impl RenderOnce for AgentSidebarColumn {
         // During a resize the cached plane can be wider than the visible pane.
         // Rebuild only when a whole button fits or drops out, in the same frame.
         let sidebar = self.sidebar.read(cx);
-        let slots = (self.header.is_some()
-            && sidebar
-                .templates
-                .read(cx)
-                .uses_default_grid(&sidebar.preferences.read(cx).state))
-        .then(|| rail::TitlebarSlots::new(self.visible_width));
-        let changed = sidebar.titlebar.replace(slots) != slots;
-        let header = self.header.filter(|_| slots.is_none());
+        let prefs = &sidebar.preferences.read(cx).state;
+        let templates = sidebar.templates.read(cx);
+        let slots = if self.header.is_some() && templates.uses_default_grid(prefs) {
+            Some(rail::PickerSlots::titlebar(self.visible_width))
+        } else if self.visible_width > 0. && templates.resolve(prefs).arc_dock(prefs) {
+            let tile = templates
+                .skin(prefs.experimental.workbench_template.as_deref())
+                .resolve_computer_tile();
+            Some(rail::PickerSlots::dock(
+                self.visible_width,
+                tile.edge,
+                tile.left,
+            ))
+        } else {
+            None
+        };
+        let changed = sidebar.picker_slots.replace(slots) != slots;
+        let header = self
+            .header
+            .filter(|_| !slots.is_some_and(|s| s.in_titlebar));
         let has_header = header.is_some();
         v_flex()
             .size_full()

@@ -28,7 +28,6 @@ impl Dock {
             let previous = self.selected.replace(active.clone());
             self.slide = None;
             if let Some(to) = index(active) {
-                self.scroll.scroll_to_item(to);
                 if let Some(from) = previous.as_ref().and_then(index) {
                     self.slide = Some((
                         Timeline::start(Duration::from_millis(190)),
@@ -89,6 +88,7 @@ impl AgentSidebar {
         if self.menu.is_some()
             || self.account_menu_open
             || self.customizing.is_some()
+            || self.access.is_some()
             || self.history.is_some()
             || self.renaming.is_some()
             || cx.has_active_drag()

@@ -94,13 +94,39 @@ impl ContextDrawer {
         let settings_selected = self.surface == Surface::ComputerSettings;
         let secondary_selected = history_selected || settings_selected;
 
+        let folders = self.remote_device(cx).filter(|device| {
+            self.surface == Surface::Files
+                && crate::features::hosts::current(cx)
+                    .and_then(|catalog| {
+                        catalog
+                            .other_device(device)
+                            .filter(|host| catalog.reachable(host, cx))
+                    })
+                    .is_some_and(|host| host.readable_projects().nth(1).is_some())
+        });
         let files_tab = resource_tab(
             "inspector-tab-files",
             "inspector-tab-files",
             files_selected,
             tr("puppytwo.inspector.files").to_owned(),
         )
-        .on_click(cx.listener(|_, _, _, cx| cx.emit(ContextDrawerEvent::OpenFiles)));
+        .when(folders.is_some(), |d| {
+            d.gap(px(visuals::spacing().tight)).child(
+                Icon::new("chevron-down")
+                    .with_size(px(drawer_metrics.controls.small_icon))
+                    .color(t.muted),
+            )
+        })
+        .on_click(cx.listener(move |_, e: &ClickEvent, _, cx| {
+            if let Some(device) = &folders {
+                cx.emit(ContextDrawerEvent::ChooseRemoteFolder {
+                    device: device.clone(),
+                    at: e.position(),
+                });
+            } else {
+                cx.emit(ContextDrawerEvent::OpenFiles);
+            }
+        }));
 
         let screen_tab = show_screen_tab.then(|| {
             resource_tab(
