@@ -3,21 +3,19 @@
 //! meant an Agent at work for a conversation but a live process for a terminal, so
 //! an idle shell could not close).
 use crate::features::agent_bench::{GlobalTab, ItemKind, ItemStatus, RetainedItem};
+use crate::workspace::hosts::status_client::RemoteSessionState;
 
 /// P3 reports a thread, not a Run. Retire only a hint already observed when
 /// the direct session finished. Never compare these counters to Channel 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct RemoteObservation {
     pub version: (u64, u64),
-    pub state: crate::workspace::hosts::status_client::RemoteSessionState,
+    pub state: RemoteSessionState,
 }
 
 impl RemoteObservation {
-    pub fn after(
-        self,
-        retired: Option<(u64, u64)>,
-    ) -> Option<crate::workspace::hosts::status_client::RemoteSessionState> {
-        use crate::workspace::hosts::status_client::RemoteSessionState::*;
+    pub fn after(self, retired: Option<(u64, u64)>) -> Option<RemoteSessionState> {
+        use RemoteSessionState::*;
         if matches!(self.state, Running | NeedsApproval | NeedsAnswer)
             && retired.is_some_and(|version| self.version <= version)
         {
@@ -129,6 +127,20 @@ pub enum Mark {
 }
 
 impl Mark {
+    /// A chat has one activity mark. Machine availability belongs to the
+    /// computer and cannot displace an unread message in its chat list.
+    pub(super) fn from_remote(state: Option<RemoteSessionState>, unread: bool) -> Option<Self> {
+        use RemoteSessionState::*;
+        match state {
+            Some(NeedsApproval | NeedsAnswer) => Some(Self::Waiting),
+            Some(Running) => Some(Self::Running),
+            Some(Failed) => Some(Self::Failed),
+            Some(Unknown | AppNotRunning | Finished | Closed) | None => {
+                unread.then_some(Self::Unread)
+            }
+        }
+    }
+
     /// The mark of a session in `state`, `unread` or not.
     pub fn of(state: Option<State>, unread: bool) -> Option<Self> {
         match state {
