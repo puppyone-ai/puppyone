@@ -196,6 +196,24 @@ pub fn detach_daemon_std(command: &mut Command) {
     let _ = command;
 }
 
+/// Publish the current executable under a private, temporary CLI name.
+/// A Windows hard link does not require symlink privileges.
+pub fn link_current_executable(path: &Path) -> std::io::Result<()> {
+    let exe = std::env::current_exe()?;
+    #[cfg(unix)]
+    return std::os::unix::fs::symlink(exe, path);
+    #[cfg(not(unix))]
+    std::fs::hard_link(exe, path)
+}
+
+/// Invoke a literal executable path in the native shell (PowerShell or sh).
+pub fn shell_invocation(executable: &str) -> String {
+    #[cfg(windows)]
+    return format!("& '{}'", executable.replace('\'', "''"));
+    #[cfg(not(windows))]
+    format!("'{}'", executable.replace('\'', "'\\''"))
+}
+
 /// Returns candidate executable paths for `name` inside `dir`, accounting for
 /// Windows executable extensions (`.exe`, `.cmd`, `.bat`) when `name` has none.
 pub fn executable_candidates(dir: &Path, name: &str) -> Vec<std::path::PathBuf> {

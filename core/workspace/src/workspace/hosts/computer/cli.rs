@@ -1,0 +1,223 @@
+//! A provider launches the installed desktop binary under a per-turn CLI
+//! name. The client owns the local endpoint, account and selected target.
+//! The CLI never loads the desktop account or an SSH private key.
+use super::{Hosts, Output, Target};
+use crate::agent::contract::session_port::ComputerReference;
+use crate::platform::{fs, local_ipc};
+use crate::workspace::hosts::remote::runtime;
+use std::{
+    io::{self, Write},
+    path::Path,
+    sync::Arc,
+    time::Duration,
+};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::task::JoinHandle;
+use tokio::time::timeout;
+
+const MAX_FRAME: usize = 256 * 1024;
+const STDOUT: u8 = 1;
+const STDERR: u8 = 2;
+const EXIT: u8 = 3;
+const UNKNOWN: &str = "Computer command outcome unknown. Do not retry automatically.";
+const LIFETIME: Duration = Duration::from_secs(30 * 60);
+
+/// Owned by exactly one submitting chat. Stop also drops in-flight SSH I/O.
+pub struct Lease {
+    pub reference: ComputerReference,
+    worker: JoinHandle<()>,
+    _directory: tempfile::TempDir,
+    endpoint: std::path::PathBuf,
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        self.worker.abort();
+        // Long Unix paths can put the socket outside the temporary directory.
+        let _ = std::fs::remove_file(&self.endpoint);
+    }
+}
+
+impl Lease {
+    pub async fn open(hosts: Arc<Hosts>, target: Target, alias: String) -> io::Result<Self> {
+        let directory = tempfile::Builder::new()
+            .prefix("po-turn-")
+            .rand_bytes(20)
+            .tempdir()?;
+        let dir = directory.path();
+        fs::set_private_dir_permissions(dir)?;
+        let binary = dir.join(ComputerReference::binary_name());
+        let reference = ComputerReference {
+            alias: alias.clone(),
+            executable: binary
+                .to_str()
+                .ok_or_else(|| io::Error::other("Invalid CLI path"))?
+                .to_owned(),
+        };
+        if !reference.valid() {
+            return Err(io::Error::other("Invalid computer selection"));
+        }
+        crate::platform::process::link_current_executable(&binary)?;
+        let mut token = [0u8; 32];
+        getrandom::fill(&mut token).map_err(|_| io::Error::other("IPC unavailable"))?;
+        fs::open_private_create_new(&dir.join("token"))?.write_all(&token)?;
+        let endpoint = local_ipc::named_endpoint_path(dir, "exec.sock");
+        let listener = local_ipc::Listener::bind(&endpoint).await?;
+        let worker = runtime().spawn(async move {
+            // Serialize this turn's commands. A disconnected caller can't
+            // leave a detached task using its authority.
+            let _ = timeout(LIFETIME, async {
+                while let Ok(mut stream) = listener.accept().await {
+                    let ready = timeout(Duration::from_secs(5), request(&mut stream, &token)).await;
+                    if let Ok(Ok(args)) = ready {
+                        let _ = respond(&mut stream, &hosts, &target, &alias, &args).await;
+                    }
+                }
+            })
+            .await;
+        });
+        Ok(Self {
+            reference,
+            worker,
+            _directory: directory,
+            endpoint,
+        })
+    }
+}
+
+async fn read_frame(stream: &mut local_ipc::Stream) -> io::Result<Vec<u8>> {
+    let len = stream.read_u32().await? as usize;
+    if len > MAX_FRAME {
+        return Err(io::Error::other("Computer frame too large"));
+    }
+    let mut bytes = vec![0; len];
+    stream.read_exact(&mut bytes).await?;
+    Ok(bytes)
+}
+
+async fn request(stream: &mut local_ipc::Stream, token: &[u8; 32]) -> io::Result<Vec<String>> {
+    let mut received = [0u8; 32];
+    stream.read_exact(&mut received).await?;
+    if blake3::hash(&received) != blake3::hash(token) {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(serde_json::from_slice(&read_frame(stream).await?)?)
+}
+
+async fn frame(stream: &mut local_ipc::Stream, kind: u8, data: &[u8]) -> io::Result<()> {
+    stream.write_u8(kind).await?;
+    stream.write_u32(data.len() as u32).await?;
+    stream.write_all(data).await
+}
+
+async fn respond(
+    stream: &mut local_ipc::Stream,
+    hosts: &Hosts,
+    target: &Target,
+    alias: &str,
+    args: &[String],
+) -> io::Result<()> {
+    let code = match args {
+        [op] if op == "list" => {
+            frame(stream, STDOUT, format!("{alias}\n").as_bytes()).await?;
+            0
+        }
+        [op, name, sep, argv @ ..]
+            if op == "exec" && name == alias && sep == "--" && !argv.is_empty() =>
+        {
+            let result = tokio::select! {
+                _ = stream.read_u8() => return Ok(()),
+                result = hosts.computer_exec(target, argv) => result,
+            };
+            match result {
+                Ok(mut command) => loop {
+                    let output = tokio::select! {
+                        _ = stream.read_u8() => return Ok(()),
+                        output = command.next_output() => output,
+                    };
+                    match output {
+                        Ok(Output::Stdout(bytes)) => frame(stream, STDOUT, &bytes).await?,
+                        Ok(Output::Stderr(bytes)) => frame(stream, STDERR, &bytes).await?,
+                        Ok(Output::Exit(status)) => break status,
+                        Err(_) => return Err(io::Error::other(UNKNOWN)),
+                    }
+                },
+                Err(e) if e.outcome_unknown => return Err(io::Error::other(UNKNOWN)),
+                Err(e) => {
+                    frame(
+                        stream,
+                        STDERR,
+                        format!("Computer command refused ({})\n", e.code).as_bytes(),
+                    )
+                    .await?;
+                    125
+                }
+            }
+        }
+        _ => {
+            frame(
+                stream,
+                STDERR,
+                format!("Usage: computer list | computer exec {alias} -- PROGRAM [ARGS...]\n")
+                    .as_bytes(),
+            )
+            .await?;
+            2
+        }
+    };
+    stream.write_u8(EXIT).await?;
+    stream.write_u32(code).await
+}
+
+/// Run before single-instance routing, window setup or account initialization.
+pub fn dispatch() -> Option<i32> {
+    let mut args = std::env::args_os();
+    let path = std::path::PathBuf::from(args.next()?);
+    let dir = path.parent()?;
+    if path.file_stem()? != "computer" || !dir.file_name()?.to_str()?.starts_with("po-turn-") {
+        return None;
+    }
+    let Ok(argv) = args
+        .map(|arg| arg.into_string())
+        .collect::<Result<Vec<_>, _>>()
+    else {
+        eprintln!("Computer arguments must be UTF-8.");
+        return Some(2);
+    };
+    let result = runtime().block_on(invoke(dir, &argv, &mut io::stdout(), &mut io::stderr()));
+    Some(result.unwrap_or_else(|err| {
+        eprintln!("Computer CLI unavailable ({err}). {UNKNOWN}");
+        125
+    }))
+}
+
+async fn invoke(
+    dir: &Path,
+    args: &[String],
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> io::Result<i32> {
+    let token = std::fs::read(dir.join("token"))?;
+    let data = serde_json::to_vec(args)?;
+    if token.len() != 32 || data.len() > MAX_FRAME {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let mut stream = local_ipc::connect(&local_ipc::named_endpoint_path(dir, "exec.sock")).await?;
+    stream.write_all(&token).await?;
+    stream.write_u32(data.len() as u32).await?;
+    stream.write_all(&data).await?;
+    loop {
+        let dest: &mut dyn Write = match stream.read_u8().await? {
+            EXIT => return Ok(stream.read_u32().await? as i32),
+            STDOUT => out,
+            STDERR => err,
+            _ => return Err(io::ErrorKind::InvalidData.into()),
+        };
+        dest.write_all(&read_frame(&mut stream).await?)?;
+        dest.flush()?;
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../../../../tests/regression/hosts/integration/po_workspace/hosts/computer_cli.rs"]
+mod tests;

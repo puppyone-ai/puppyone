@@ -43,6 +43,26 @@ fn user_message_id(session: &SessionRef, command_id: &str) -> Value {
     })
 }
 
+/// Add the CLI hint only at the provider boundary. Titles, the optimistic
+/// transcript and persisted display events retain the original user text.
+fn provider_prompt(prompt: &str, request: &Value) -> AgentResult<String> {
+    let Some(value) = request.get("computer") else {
+        return Ok(prompt.to_owned());
+    };
+    let reference =
+        serde_json::from_value::<crate::agent::contract::session_port::ComputerReference>(
+            value.clone(),
+        )
+        .ok()
+        .filter(|r| r.valid())
+        .ok_or_else(|| AgentError::new("Invalid computer reference."))?;
+    let alias = reference.alias;
+    let cli = crate::platform::process::shell_invocation(&reference.executable);
+    Ok(format!(
+        "{prompt}\n\n[Computer selected for this turn only]\nUse your local shell to run {cli} list or {cli} exec {alias} -- <program> [args...] for @{alias}. Each invocation starts in the selected remote folder. Never substitute another computer, fall back to local execution or retry an unknown outcome."
+    ))
+}
+
 /// `executeAgentStartTransaction(context, { runtimeSession, emit, persistSoon, attachmentStore, onSettled })`.
 pub async fn execute_agent_start_transaction(
     context: StartContext,
@@ -79,7 +99,7 @@ pub async fn execute_agent_start_transaction(
         let references = prepared.references.clone();
         let adapter = session.adapter().ok_or_else(|| AgentError::new("The Agent runtime is disconnected."))?;
         let start = TurnStart {
-            prompt: prepared.prompt.clone(),
+            prompt: provider_prompt(&prepared.prompt, &request)?,
             client_user_message_id: user_message_id(&session, &command_id).as_str().map(str::to_owned),
             model: model.clone(),
             effort: effort.clone(),
@@ -227,3 +247,7 @@ pub async fn execute_agent_start_transaction(
     on_settled(&session);
     settled
 }
+
+#[cfg(test)]
+#[path = "../../../../../../tests/regression/agent/unit/po_agent/application/computer_prompt.rs"]
+mod computer_tests;

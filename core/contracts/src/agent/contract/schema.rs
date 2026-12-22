@@ -227,6 +227,21 @@ fn parse_agent_request_body(channel: &str, value: &Value) -> Contract<Value> {
                 .build()
         }
         "agent:turn-start" => Obj::new()
+            .opt(
+                "computer",
+                input
+                    .get("computer")
+                    .map(|value| {
+                        serde_json::from_value::<super::session_port::ComputerReference>(
+                            value.clone(),
+                        )
+                        .ok()
+                        .filter(|r| r.valid())
+                        .map(|_| value.clone())
+                        .ok_or_else(|| type_error("Invalid computer reference."))
+                    })
+                    .transpose()?,
+            )
             .set("rootPath", root_path(&input)?)
             .set("sessionId", session_id(&input)?)
             .opt(

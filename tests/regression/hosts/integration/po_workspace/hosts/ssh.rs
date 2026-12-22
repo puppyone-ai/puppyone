@@ -124,6 +124,20 @@ async fn a_folder_is_reached_only_with_the_clouds_certificate_for_this_device() 
     // authority, and a host the Cloud did not register.
     for (principal, key_id, window, signer, host_line) in [
         (
+            DEVICE,
+            format!("exec-v1:{ACCOUNT}:{DEVICE}"),
+            window,
+            ca.clone(),
+            public_line(&host_key),
+        ),
+        (
+            DEVICE,
+            format!("exec-v1:{ACCOUNT}:{FOLDER}"), // No personal Host opt-in
+            window,
+            ca.clone(),
+            public_line(&host_key),
+        ),
+        (
             "other-device",
             format!("user:{ACCOUNT}"),
             window,
@@ -602,4 +616,37 @@ fn only_safe_environment_crosses() {
     for name in ["PATH", "LD_PRELOAD", "LC_", "lc_all"] {
         assert!(!safe_env(name), "{name}");
     }
+}
+
+#[tokio::test]
+async fn computer_credential_cannot_reconnect_or_outlive_the_folder_grant() {
+    let root = tempfile::tempdir().unwrap();
+    let (ca, key, client) = (new_key(), new_key(), new_key());
+    let shared = Arc::new(Shared(root.path().to_owned(), Mutex::new(true)));
+    let mut host = HostSsh::new(
+        Arc::new(HostIdentity {
+            account: ACCOUNT.into(),
+            device: DEVICE.into(),
+            key: key.clone(),
+        }),
+        Arc::new(Ca(ca.public_key().clone())),
+        shared.clone(),
+        Some(Arc::new(super::super::testing::Plain)),
+    );
+    host.enable_computer_cli();
+    let open = |scope: String| {
+        let (a, b) = tokio::io::duplex(256 * 1024);
+        let host = host.clone();
+        let key = public_line(&key);
+        let cert = certificate(&ca, &client, DEVICE, &scope, (now() - 30, now() + 300));
+        let client = client.clone();
+        tokio::spawn(async move { host.serve(a, FOLDER.into()).await });
+        async move { Access::connect(b, FOLDER, client, &cert, &key).await }
+    };
+    assert!(open(format!("exec-v1:{ACCOUNT}:{DEVICE}")).await.is_err());
+    let id = format!("exec-v1:{ACCOUNT}:{FOLDER}");
+    let access = open(id.clone()).await.unwrap();
+    assert!(open(id).await.is_err());
+    *shared.1.lock().unwrap() = false;
+    assert!(access.exec("echo refused").await.is_err());
 }

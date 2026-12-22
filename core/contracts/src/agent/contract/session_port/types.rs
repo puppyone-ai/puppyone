@@ -133,6 +133,43 @@ impl InlineAttachment {
     }
 }
 
+/// Only a local invocation hint travels through Channel 1. The selected
+/// IDs, SSH credential and local IPC secret stay with the submitting client.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ComputerReference {
+    pub alias: String,
+    pub executable: String,
+}
+
+impl ComputerReference {
+    pub fn binary_name() -> String {
+        format!("computer{}", std::env::consts::EXE_SUFFIX)
+    }
+
+    pub fn valid(&self) -> bool {
+        let path = std::path::Path::new(&self.executable);
+        !self.alias.is_empty()
+            && self.alias.len() <= 256
+            && self
+                .alias
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
+            && self.executable.len() <= 4096
+            && !self.executable.chars().any(char::is_control)
+            && path.is_absolute()
+            && path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n == Self::binary_name())
+            && path
+                .parent()
+                .and_then(|dir| dir.file_name())
+                .and_then(|n| n.to_str())
+                .is_some_and(|name| name.starts_with("po-turn-"))
+    }
+}
+
 /// One typed part of a user's turn submission (`SubmitTurn`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -145,6 +182,7 @@ pub enum InputPart {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         display_name: Option<String>,
     },
+    Computer(ComputerReference),
     Attachment(InlineAttachment),
     /// A draft reference the machine staged itself
     /// ([`super::AttachmentCapabilities::staging`]), by its id.
@@ -181,6 +219,13 @@ pub struct SubmitTurn {
 }
 
 impl SubmitTurn {
+    pub fn computer(&self) -> Option<&ComputerReference> {
+        self.parts.iter().find_map(|part| match part {
+            InputPart::Computer(reference) => Some(reference),
+            _ => None,
+        })
+    }
+
     /// Joins text & mention parts into the canonical user prompt text.
     pub fn prompt_text(&self) -> String {
         let mut out = String::new();
@@ -194,7 +239,9 @@ impl SubmitTurn {
                     out.push('@');
                     out.push_str(relative_path);
                 }
-                InputPart::Attachment(_) | InputPart::StagedReference { .. } => {}
+                InputPart::Computer(_)
+                | InputPart::Attachment(_)
+                | InputPart::StagedReference { .. } => {}
             }
         }
         out
@@ -230,9 +277,19 @@ impl SubmitTurn {
                 "SubmitTurn requires a non-empty request_id.",
             ));
         }
+        let mut computer = false;
         let mut image_count = 0usize;
         let mut has_content = !self.prompt_text().trim().is_empty();
         for part in &self.parts {
+            if let InputPart::Computer(reference) = part {
+                if caps.machine_kind != super::MachineKind::Local || computer || !reference.valid()
+                {
+                    return Err(SessionPortError::invalid_input(
+                        "Select one computer in a local chat.",
+                    ));
+                }
+                computer = true;
+            }
             if let InputPart::StagedReference { .. } = part {
                 if !caps.attachments.staging {
                     return Err(SessionPortError::unsupported(

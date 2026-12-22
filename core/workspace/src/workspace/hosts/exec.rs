@@ -450,6 +450,24 @@ impl Execution for FolderSandbox {
     }
 }
 
+impl Run {
+    pub(super) fn capability(&self) -> super::protocol::Capability {
+        use super::protocol::Capability;
+        match self {
+            Self::Shell | Self::Command(_) => Capability::Shell,
+            Self::Agent(_) | Self::SignIn(_) => Capability::Agent,
+        }
+    }
+
+    /// Evaluate one coherent grant both at SSH admission and immediately
+    /// before spawn. The requested operation determines its own capability.
+    pub(super) fn allowed(&self, grant: &super::files::Grant) -> bool {
+        grant.active
+            && super::access::FolderAccess::from_grants(&grant.capabilities)
+                .allows(self.capability())
+    }
+}
+
 /// Bridges one session channel to `run` in the folder, until either ends.
 #[allow(clippy::too_many_arguments)]
 pub async fn bridge(
@@ -461,6 +479,7 @@ pub async fn bridge(
     env: Vec<(String, String)>,
     sizes: watch::Receiver<(u16, u16)>,
     channel: Channel<Msg>,
+    mut revoked: watch::Receiver<bool>,
 ) {
     let (mut read, write) = channel.split();
     let fail = |code: u32, message: &'static str| {
@@ -474,7 +493,10 @@ pub async fn bridge(
             let _ = write.close().await;
         }
     };
-    let Some(grant) = folders.resolve(&folder).filter(|g| g.active) else {
+    let Some(grant) = folders
+        .resolve(&folder)
+        .filter(|g| !*revoked.borrow() && run.allowed(g))
+    else {
         fail(126, "folder_unavailable").await;
         return;
     };
@@ -487,7 +509,9 @@ pub async fn bridge(
     };
     let env: Vec<(String, String)> = prepared.env.iter().cloned().chain(env).collect();
     let (input, inputs) = std::sync::mpsc::channel::<Vec<u8>>();
-    let (output, mut outputs) = mpsc::unbounded_channel::<(bool, Vec<u8>)>();
+    // Pipe readers are blocking threads. Apply backpressure after 1 MiB
+    // instead of buffering an unbounded command result behind a slow tunnel.
+    let (output, mut outputs) = mpsc::channel::<(bool, Vec<u8>)>(64);
     let (done, mut status) = mpsc::unbounded_channel::<u32>();
     let root = grant.root.clone();
     let spawned = match pty {
@@ -502,13 +526,21 @@ pub async fn bridge(
         }
     };
     let mut stdin_open = true;
+    let mut output_open = true;
     loop {
         tokio::select! {
-            message = read.wait(), if stdin_open => match message {
-                Some(ChannelMsg::Data { data }) => {
+            _ = revoked.changed() => {
+                end_group(pid);
+                // No exit status was observed. The client must not assume
+                // that a partially executed command is safe to replay.
+                let _ = write.close().await;
+                return;
+            }
+            message = read.wait() => match message {
+                Some(ChannelMsg::Data { data }) if stdin_open => {
                     let _ = input.send(data.to_vec());
                 }
-                Some(ChannelMsg::Eof) => {
+                Some(ChannelMsg::Eof) if stdin_open => {
                     let _ = input.send(Vec::new());
                     stdin_open = false;
                 }
@@ -519,14 +551,14 @@ pub async fn bridge(
                 }
                 _ => {}
             },
-            chunk = outputs.recv() => match chunk {
+            chunk = outputs.recv(), if output_open => match chunk {
                 Some((false, bytes)) => {
                     let _ = write.data_bytes(bytes).await;
                 }
                 Some((true, bytes)) => {
                     let _ = write.extended_data_bytes(1, bytes).await;
                 }
-                None => {}
+                None => output_open = false,
             },
             code = status.recv() => {
                 while let Ok(Some((stderr, bytes))) = tokio::time::timeout(
@@ -565,7 +597,7 @@ fn spawn_pty(
     pty: Pty,
     mut sizes: watch::Receiver<(u16, u16)>,
     inputs: std::sync::mpsc::Receiver<Vec<u8>>,
-    output: mpsc::UnboundedSender<(bool, Vec<u8>)>,
+    output: mpsc::Sender<(bool, Vec<u8>)>,
     done: mpsc::UnboundedSender<u32>,
 ) -> Result<i32, &'static str> {
     use portable_pty::{CommandBuilder, PtySize, native_pty_system};
@@ -605,7 +637,7 @@ fn spawn_pty(
     std::thread::spawn(move || {
         let mut buffer = [0u8; 16 * 1024];
         while let Ok(n) = reader.read(&mut buffer) {
-            if n == 0 || output.send((false, buffer[..n].to_vec())).is_err() {
+            if n == 0 || output.blocking_send((false, buffer[..n].to_vec())).is_err() {
                 break;
             }
         }
@@ -636,7 +668,7 @@ fn spawn_plain(
     root: PathBuf,
     env: Vec<(String, String)>,
     inputs: std::sync::mpsc::Receiver<Vec<u8>>,
-    output: mpsc::UnboundedSender<(bool, Vec<u8>)>,
+    output: mpsc::Sender<(bool, Vec<u8>)>,
     done: mpsc::UnboundedSender<u32>,
 ) -> Result<i32, &'static str> {
     let mut command = crate::platform::process::command(&prepared.program);
@@ -664,18 +696,17 @@ fn spawn_plain(
             }
         }
     });
-    let pipe = |mut from: Box<dyn Read + Send>,
-                err: bool,
-                output: mpsc::UnboundedSender<(bool, Vec<u8>)>| {
-        std::thread::spawn(move || {
-            let mut buffer = [0u8; 16 * 1024];
-            while let Ok(n) = from.read(&mut buffer) {
-                if n == 0 || output.send((err, buffer[..n].to_vec())).is_err() {
-                    break;
+    let pipe =
+        |mut from: Box<dyn Read + Send>, err: bool, output: mpsc::Sender<(bool, Vec<u8>)>| {
+            std::thread::spawn(move || {
+                let mut buffer = [0u8; 16 * 1024];
+                while let Ok(n) = from.read(&mut buffer) {
+                    if n == 0 || output.blocking_send((err, buffer[..n].to_vec())).is_err() {
+                        break;
+                    }
                 }
-            }
-        })
-    };
+            })
+        };
     let out = pipe(Box::new(stdout), false, output.clone());
     let err = pipe(Box::new(stderr), true, output);
     std::thread::spawn(move || {

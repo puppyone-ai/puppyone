@@ -115,6 +115,7 @@ impl UnifiedChatConversation {
                 self.setup.seed_armed = false;
             }
         }
+        self.computer.edited(&text, &mentions);
         self.session.set_draft_document(text, mentions);
     }
 
@@ -203,8 +204,18 @@ impl UnifiedChatConversation {
 
     /// The composer and the launcher's one-shot handoff share this boundary.
     pub(super) fn send_user_draft(&mut self, cx: &mut Context<Self>) {
-        match self.session.submit_draft() {
-            Ok(_) => cx.emit(UnifiedChatEvent::Submitted),
+        let selection = match self.computer.selection(&self.session.snapshot(), cx) {
+            Ok(selection) => selection,
+            Err(notice) => {
+                self.drop_notice = Some(notice.into());
+                return;
+            }
+        };
+        match self.session.submit_draft_with_computer(selection) {
+            Ok(_) => {
+                self.computer = Default::default();
+                cx.emit(UnifiedChatEvent::Submitted);
+            }
             Err(err) => self.drop_notice = Some(err.message.into()),
         }
     }

@@ -79,6 +79,13 @@ impl UnifiedSessionController {
     /// machine takes it (staged on the machine, inline image, workspace
     /// mention).
     pub fn submit_draft(&self) -> Result<String, SessionPortError> {
+        self.submit_draft_with_computer(None)
+    }
+
+    pub fn submit_draft_with_computer(
+        &self,
+        computer: Option<super::ComputerSelection>,
+    ) -> Result<String, SessionPortError> {
         let snapshot = self.snapshot();
         let mut parts = Vec::new();
         if !crate::text::trim(&snapshot.draft).is_empty() {
@@ -88,7 +95,7 @@ impl UnifiedSessionController {
         }
         let (references, inline) = self.take_reference_parts();
         parts.extend(references);
-        self.submit_with_draft(parts, snapshot, inline)
+        self.submit_with_draft(parts, snapshot, inline, computer)
     }
 
     /// Answers the pending question as the dock resolved it.
@@ -127,7 +134,7 @@ impl UnifiedSessionController {
     /// Sends `parts` as the next turn, with a fresh request id the machine
     /// dedupes on; the turn shows through the display.
     pub fn submit(&self, parts: Vec<InputPart>) -> Result<String, SessionPortError> {
-        self.submit_with_draft(parts, self.snapshot(), None)
+        self.submit_with_draft(parts, self.snapshot(), None, None)
     }
 
     fn submit_with_draft(
@@ -135,6 +142,7 @@ impl UnifiedSessionController {
         parts: Vec<InputPart>,
         snap: UnifiedSessionState,
         inline: Option<InlineReferences>,
+        computer: Option<super::ComputerSelection>,
     ) -> Result<String, SessionPortError> {
         let port = self.core.current_port();
         let visibility =
@@ -146,7 +154,7 @@ impl UnifiedSessionController {
                 } else {
                     SessionVisibility::Private
                 });
-        let turn = SubmitTurn {
+        let mut turn = SubmitTurn {
             mentions: snap.draft_mentions.clone(),
             request_id: uuid::Uuid::new_v4().to_string(),
             session_id: snap.session_id.clone(),
@@ -157,7 +165,17 @@ impl UnifiedSessionController {
             visibility,
             parts,
         };
-        let validation = if matches!(snap.binding_mode, SessionBindingMode::Restoring { .. }) {
+        let validation = if computer.is_some()
+            && (snap.capabilities.machine_kind
+                != crate::agent::contract::session_port::MachineKind::Local
+                || snap.shared
+                || snap.running()
+                || snap.submitting)
+        {
+            Err(SessionPortError::conflict(
+                "Select a computer in an idle private local chat.",
+            ))
+        } else if matches!(snap.binding_mode, SessionBindingMode::Restoring { .. }) {
             Err(SessionPortError::conflict(
                 "Wait for the Host to confirm the chat's Agent.",
             ))
@@ -174,6 +192,7 @@ impl UnifiedSessionController {
             }
             return Err(error);
         }
+        self.core.revoke_computer();
         let request_id = turn.request_id.clone();
         let prompt = turn.prompt_text();
         self.core.patch(|s| {
@@ -193,7 +212,14 @@ impl UnifiedSessionController {
         let core = self.core.clone();
         let sent_id = request_id.clone();
         self.dispatch(move || {
-            let sent = port.submit(turn);
+            let sent = (|| {
+                if let Some(selection) = computer {
+                    let reference = core.open_computer(&sent_id, selection)?;
+                    turn.parts.push(InputPart::Computer(reference));
+                }
+                port.submit(turn)
+            })();
+            core.computer_receipt(&sent_id, sent.as_ref().ok());
             let mut restored = None;
             core.patch(|s| {
                 // A launcher may already be on a different machine or even
@@ -296,6 +322,7 @@ impl UnifiedSessionController {
             return;
         }
         if let Some(target) = Self::control_target(&snap) {
+            self.core.revoke_computer();
             self.send_control(target, SessionControlAction::Stop);
         }
     }

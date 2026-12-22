@@ -402,3 +402,41 @@ fn switching_machines_retires_the_pending_send_and_its_late_receipt() {
     assert!(state.session_id.is_none() && state.error.is_none());
     assert_eq!(state.draft, "On machine two");
 }
+
+#[test]
+fn computer_lease_is_revoked_on_refusal_and_close_without_polluting_the_draft() {
+    use crate::workspace::hosts::{
+        computer::Target,
+        remote::{Hosts, runtime},
+        testing::{FOLDER, fake},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let hosts = Hosts::new(fake(dir.path().to_owned()));
+    let device = runtime().block_on(hosts.catalog()).unwrap().remove(0);
+    let (chat, answer) = held_chat();
+    let send = || {
+        chat.set_draft("compare @CNM".into());
+        chat.submit_draft_with_computer(Some(super::ComputerSelection {
+            hosts: hosts.clone(),
+            target: Target::resolve(&device, FOLDER).unwrap(),
+            alias: "CNM".into(),
+        }))
+        .unwrap();
+        wait_for("lease", || chat.core.computer.lock().unwrap().is_some());
+        assert_eq!(
+            chat.snapshot().pending_prompt.as_deref(),
+            Some("compare @CNM")
+        );
+    };
+    send();
+    answer
+        .send(Some(SessionPortError::unavailable("refused")))
+        .unwrap();
+    wait_for("refusal", || !chat.snapshot().submitting);
+    assert!(chat.core.computer.lock().unwrap().is_none());
+    assert_eq!(chat.snapshot().draft, "compare @CNM");
+    send();
+    chat.close();
+    assert!(chat.core.computer.lock().unwrap().is_none());
+    answer.send(None).unwrap();
+}

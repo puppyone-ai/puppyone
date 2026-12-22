@@ -121,6 +121,14 @@ pub struct Fake {
 }
 #[cfg(test)]
 impl Fake {
+    pub(crate) fn enforce(&self) {
+        self.host.enforce(FOLDER);
+    }
+
+    pub(crate) fn disconnect(&self) {
+        self.host.close_all();
+    }
+
     /// Exercise the production SSH byte bridge on both ends of a routed socket.
     pub(crate) fn ssh_stream(
         &self,
@@ -132,6 +140,29 @@ impl Fake {
         bytes(client)
     }
 }
+impl Fake {
+    fn issue(&self, device: &str, public_key: &str, key_id: String) -> Result<Value, HostError> {
+        assert_eq!(device, self.device);
+        let key = PublicKey::from_openssh(public_key).unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let mut builder = ssh_key::certificate::Builder::new(
+            [9u8; 16],
+            key.key_data().clone(),
+            now - 60,
+            now + 300,
+        )
+        .unwrap();
+        builder.cert_type(CertType::User).unwrap();
+        builder.key_id(key_id).unwrap();
+        builder.valid_principal(device).unwrap();
+        let certificate = builder.sign(&self.ca).unwrap().to_openssh().unwrap();
+        Ok(json!({"certificate": certificate, "host_key": self.host_key, "gateway_url": ""}))
+    }
+}
+
 impl Cloud for Fake {
     fn catalog(&self) -> Result<Value, HostError> {
         let mut capabilities = vec![
@@ -156,24 +187,16 @@ impl Cloud for Fake {
         Ok(json!({ "revoked": true }))
     }
     fn certificate(&self, device: &str, public_key: &str) -> Result<Value, HostError> {
-        assert_eq!(device, self.device);
-        let key = PublicKey::from_openssh(public_key).unwrap();
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
-        let mut builder = ssh_key::certificate::Builder::new(
-            [9u8; 16],
-            key.key_data().clone(),
-            now - 60,
-            now + 300,
-        )
-        .unwrap();
-        builder.cert_type(CertType::User).unwrap();
-        builder.key_id(format!("user:{ACCOUNT}")).unwrap();
-        builder.valid_principal(device).unwrap();
-        let certificate = builder.sign(&self.ca).unwrap().to_openssh().unwrap();
-        Ok(json!({"certificate": certificate, "host_key": self.host_key, "gateway_url": ""}))
+        self.issue(device, public_key, format!("user:{ACCOUNT}"))
+    }
+
+    fn exec_certificate(
+        &self,
+        device: &str,
+        folder: &str,
+        public_key: &str,
+    ) -> Result<Value, HostError> {
+        self.issue(device, public_key, format!("exec-v1:{ACCOUNT}:{folder}"))
     }
     fn origin(&self) -> url::Url {
         url::Url::parse("https://api.puppyone.ai").unwrap()
@@ -248,6 +271,7 @@ pub fn fake_computer(
         folders,
         Some(Arc::new(Plain)),
     );
+    host.enable_computer_cli();
     host.git = Some(Arc::new(super::git::GitService::new(Arc::new(
         super::git::PlainGit,
     ))));

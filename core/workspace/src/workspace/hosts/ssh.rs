@@ -5,7 +5,7 @@
 //! The host: its identity is this device's registered Ed25519 key; a
 //! client logs in only with an Ed25519 user certificate from the Cloud's SSH
 //! authority, for this device (principal), for this computer's account (key
-//! id `user:<account>`), valid now, with no critical options. The SSH user
+//! id `user:<account>` or `exec-v1:<account>:<folder>`), valid now, with no critical options. The SSH user
 //! is the folder, which must be the folder the tunnel was admitted for and
 //! still shared here. It serves the `puppyone-files` subsystem, and shell,
 //! pty and exec when an execution service is present; no forwarding of any
@@ -37,6 +37,17 @@ use std::{
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 
+mod agent_service;
+mod computer_service;
+
+/// The scope comes exclusively from the CA-signed key ID. Unknown or consumed
+/// scopes have no authority, even if the folder grants the owner every service.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scope {
+    Desktop,
+    Exec { expires: u64 },
+}
+
 /// At most this many SSH connections at once on a host.
 const MAX_CONNECTIONS: usize = 16;
 /// Environment a client may set.
@@ -67,6 +78,17 @@ pub fn verify_certificate(
     account: &str,
     now: u64,
 ) -> Result<(), &'static str> {
+    certificate_scope(certificate, authorities, device, account, None, now).map(|_| ())
+}
+
+fn certificate_scope(
+    certificate: &Certificate,
+    authorities: &[PublicKey],
+    device: &str,
+    account: &str,
+    folder: Option<&str>,
+    now: u64,
+) -> Result<Scope, &'static str> {
     if certificate.cert_type() != CertType::User {
         return Err("not a user certificate");
     }
@@ -87,13 +109,18 @@ pub fn verify_certificate(
     if !certificate.valid_principals().iter().any(|p| p == device) {
         return Err("certificate is for another device");
     }
-    if certificate.key_id() != format!("user:{account}") {
-        return Err("certificate is for another account");
-    }
     if !certificate.critical_options().is_empty() {
         return Err("certificate carries critical options");
     }
-    Ok(())
+    if certificate.key_id() == format!("user:{account}") {
+        return Ok(Scope::Desktop);
+    }
+    if folder.is_some_and(|id| certificate.key_id() == format!("exec-v1:{account}:{id}")) {
+        return Ok(Scope::Exec {
+            expires: certificate.valid_before(),
+        });
+    }
+    Err("certificate is for another account or folder")
 }
 
 /// Who this host is: its account, its device id and its device key.
@@ -112,6 +139,26 @@ pub trait Authorities: Send + Sync {
 type Open = (String, tokio::sync::watch::Sender<bool>);
 /// One capability-gated channel (e.g. bridged Channel 1), and how to end it.
 type OpenChannel = (String, Capability, tokio::sync::watch::Sender<bool>);
+/// Only personal Hosts install this replay guard. Its lifetime is the Host
+/// listener's, shared by all its SSH connections. Never evict live keys.
+#[derive(Default)]
+struct ExecKeys(Mutex<HashMap<ssh_key::Fingerprint, u64>>);
+
+impl ExecKeys {
+    fn claim(&self, certificate: &Certificate, now: u64) -> bool {
+        let key = certificate
+            .public_key()
+            .fingerprint(ssh_key::HashAlg::Sha256);
+        let mut keys = self.0.lock().unwrap();
+        keys.retain(|_, expires| *expires > now);
+        if keys.len() >= 4096 || keys.contains_key(&key) {
+            return false;
+        }
+        keys.insert(key, certificate.valid_before());
+        true
+    }
+}
+
 /// The host's SSH server.
 #[derive(Clone)]
 pub struct HostSsh {
@@ -129,6 +176,7 @@ pub struct HostSsh {
     /// Channel 1 structured Agent session daemon (`puppyone-agent-session`)
     /// used in tests and Phase 3.
     pub agent_sessions: Option<Arc<dyn Channel1Handler>>,
+    exec_keys: Option<Arc<ExecKeys>>,
     connections: Arc<Mutex<HashMap<u64, Open>>>,
     channel_stops: Arc<Mutex<HashMap<u64, OpenChannel>>>,
     /// Terminals and Agents other computers run here now (`running`).
@@ -163,12 +211,17 @@ impl HostSsh {
             git: None,
             agent_bridge_dir: None,
             agent_sessions: None,
+            exec_keys: None,
             connections: Arc::default(),
             channel_stops: Arc::default(),
             running: Arc::default(),
             next: Arc::default(),
         }
     }
+    pub(super) fn enable_computer_cli(&mut self) {
+        self.exec_keys = Some(Arc::default());
+    }
+
     fn allows(&self, folder: &str, capability: Option<Capability>) -> bool {
         self.folders.resolve(folder).is_some_and(|grant| {
             grant.active && capability.is_none_or(|c| grant.capabilities.contains(&c))
@@ -188,20 +241,23 @@ impl HostSsh {
     /// (such as bridged Channel 1) also end immediately when their capability
     /// is revoked even if read access remains.
     pub fn enforce(&self, folder: &str) {
-        {
-            let stops = self.channel_stops.lock().unwrap();
-            for (open, cap, stop) in stops.values() {
-                if open == folder && !self.allows(folder, Some(*cap)) {
-                    let _ = stop.send(true);
-                }
+        let access = self
+            .folders
+            .resolve(folder)
+            .filter(|g| g.active)
+            .map(|g| super::access::FolderAccess::from_grants(&g.capabilities))
+            .unwrap_or_default();
+        for (open, cap, stop) in self.channel_stops.lock().unwrap().values() {
+            if open == folder && !access.allows(*cap) {
+                let _ = stop.send(true);
             }
         }
-        if !self.allows(folder, Some(Capability::Agent))
+        if !access.allows(Capability::Agent)
             && let Some(endpoint) = &self.agent_sessions
         {
             endpoint.revoke_remote(Some(folder), None);
         }
-        if self.allows(folder, None) {
+        if access.read {
             return;
         }
         for (open, stop) in self.connections.lock().unwrap().values() {
@@ -254,6 +310,7 @@ impl HostSsh {
             ..Default::default()
         });
         let handler = Connection {
+            scope: None,
             host: self.clone(),
             folder,
             channels: HashMap::new(),
@@ -262,11 +319,16 @@ impl HostSsh {
             sizes: HashMap::new(),
         };
         let served = match server::run_stream(config, stream, handler).await {
-            Ok(session) => {
-                // Dropping the session ends its channels, and so what they run.
+            Ok(mut session) => {
+                // Dropping RunningSession detaches its worker. Explicitly
+                // disconnect so revocation also reaches the peer and children.
                 tokio::select! {
-                    _ = session => {}
-                    _ = stopped.changed() => {}
+                    _ = &mut session => {}
+                    _ = stopped.changed() => {
+                        let _ = session.handle().disconnect(
+                            russh::Disconnect::ByApplication, "Sharing stopped".into(), String::new()
+                        ).await;
+                    }
                 }
                 true
             }
@@ -279,6 +341,7 @@ impl HostSsh {
 
 /// One SSH connection to the host.
 struct Connection {
+    scope: Option<Scope>,
     host: HostSsh,
     folder: String,
     channels: HashMap<ChannelId, Channel<Msg>>,
@@ -288,6 +351,10 @@ struct Connection {
     sizes: HashMap<ChannelId, tokio::sync::watch::Sender<(u16, u16)>>,
 }
 impl Connection {
+    fn desktop(&self) -> bool {
+        self.scope == Some(Scope::Desktop)
+    }
+
     fn allows(&self, capability: Capability) -> bool {
         self.host.allows(&self.folder, Some(capability))
     }
@@ -302,20 +369,31 @@ impl Connection {
         &mut self,
         id: ChannelId,
         run: super::exec::Run,
-        capability: Capability,
         session: &mut Session,
     ) -> Result<(), russh::Error> {
         let pty = self.ptys.get(&id).cloned();
-        let needs_pty = !matches!(run, super::exec::Run::Command(_));
-        let allowed = self.allows(Capability::Write)
-            && self.allows(capability)
-            && (pty.is_some() || !needs_pty);
+        use super::exec::Run;
+        let ordinary = matches!(run, Run::Command(_));
+        let permitted = match self.scope {
+            Some(Scope::Desktop) => ordinary || pty.is_some(),
+            Some(Scope::Exec { expires }) => ordinary && pty.is_none() && Self::now() < expires,
+            None => false,
+        };
+        let allowed = permitted
+            && self
+                .host
+                .folders
+                .resolve(&self.folder)
+                .is_some_and(|grant| run.allowed(&grant));
         let Some(execution) = self.host.execution.clone().filter(|_| allowed) else {
             return session.channel_failure(id);
         };
         let Some(channel) = self.channels.remove(&id) else {
             return session.channel_failure(id);
         };
+        if !self.desktop() {
+            self.scope = None; // Spend this connection before dispatch, including on spawn failure.
+        }
         session.channel_success(id)?;
         let env = self.env.remove(&id).unwrap_or_default();
         let (size, sizes) =
@@ -348,8 +426,18 @@ impl Connection {
             );
         }
         let running = self.host.running.clone();
+        let stops = self.host.channel_stops.clone();
+        let (stop, revoked) = tokio::sync::watch::channel(false);
+        stops
+            .lock()
+            .unwrap()
+            .insert(key, (folder.clone(), run.capability(), stop));
         tokio::spawn(async move {
-            super::exec::bridge(execution, folders, folder, run, pty, env, sizes, channel).await;
+            super::exec::bridge(
+                execution, folders, folder, run, pty, env, sizes, channel, revoked,
+            )
+            .await;
+            stops.lock().unwrap().remove(&key);
             running.lock().unwrap().remove(&key);
         });
         Ok(())
@@ -389,11 +477,12 @@ impl server::Handler for Connection {
         }
         let identity = &self.host.identity;
         let check = |refresh| {
-            verify_certificate(
+            certificate_scope(
                 certificate,
                 &self.host.authorities.keys(refresh),
                 &identity.device,
                 &identity.account,
+                Some(&self.folder),
                 Self::now(),
             )
         };
@@ -403,7 +492,19 @@ impl server::Handler for Connection {
             other => other,
         };
         Ok(match verdict {
-            Ok(()) => Auth::Accept,
+            Ok(Scope::Exec { .. })
+                if !self
+                    .host
+                    .exec_keys
+                    .as_ref()
+                    .is_some_and(|keys| keys.claim(certificate, Self::now())) =>
+            {
+                Auth::reject()
+            }
+            Ok(scope) => {
+                self.scope = Some(scope);
+                Auth::Accept
+            }
             Err(_) => Auth::reject(),
         })
     }
@@ -423,127 +524,14 @@ impl server::Handler for Connection {
         name: &str,
         session: &mut Session,
     ) -> Result<(), Self::Error> {
-        if name == AGENT_SESSION_SUBSYSTEM {
-            if !self.allows(Capability::Agent) {
-                return session.channel_failure(id);
-            }
-            let Some(grant) = self
-                .host
-                .folders
-                .resolve(&self.folder)
-                .filter(|g| g.active && g.capabilities.contains(&Capability::Agent))
-            else {
-                return session.channel_failure(id);
-            };
-            if super::agent_session::is_home_directory(&grant.root)
-                && (self.host.agent_bridge_dir.is_some()
-                    || !self
-                        .host
-                        .folders
-                        .is_personal_home(&self.folder, &grant.root))
-            {
-                return session.channel_failure(id);
-            }
-            let (host, folder) = (self.host.clone(), self.folder.clone());
-            let allow: lines::Allow = {
-                let (host, folder) = (host.clone(), folder.clone());
-                Arc::new(move |capability| host.allows(&folder, Some(capability)))
-            };
-            if let Some(bridge_dir) = self.host.agent_bridge_dir.clone() {
-                let Some(channel) = self.channels.remove(&id) else {
-                    return session.channel_failure(id);
-                };
-                session.channel_success(id)?;
-                let key = host.next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
-                host.channel_stops
-                    .lock()
-                    .unwrap()
-                    .insert(key, (folder.clone(), Capability::Agent, stop_tx));
-                let stops = host.channel_stops.clone();
-                tokio::spawn(async move {
-                    super::agent_session::forward_ssh_channel(
-                        channel.into_stream(),
-                        bridge_dir,
-                        folder,
-                        grant.root,
-                        grant.capabilities,
-                        allow,
-                        stop_rx,
-                    )
-                    .await;
-                    stops.lock().unwrap().remove(&key);
-                });
-                return Ok(());
-            }
-            let Some(service) = self.host.agent_sessions.clone() else {
-                return session.channel_failure(id);
-            };
-            let Some(channel) = self.channels.remove(&id) else {
-                return session.channel_failure(id);
-            };
-            session.channel_success(id)?;
-            let resolve_root: super::agent_session::server::RootResolver = {
-                let folders = host.folders.clone();
-                Arc::new(move |fid| {
-                    folders
-                        .resolve(fid)
-                        .filter(|g| {
-                            g.active
-                                && g.capabilities.contains(&Capability::Agent)
-                                && (!super::agent_session::is_home_directory(&g.root)
-                                    || folders.is_personal_home(fid, &g.root))
-                        })
-                        .map(|g| g.root)
-                })
-            };
-            // Latch a withdrawal on this channel even if the folder is
-            // shared again before an in-flight request finishes.
-            let key = host.next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            let (tx, stop) = tokio::sync::watch::channel(false);
-            let stops = host.channel_stops.clone();
-            stops
-                .lock()
-                .unwrap()
-                .insert(key, (folder.clone(), Capability::Agent, tx));
-            let revoked = stop.clone();
-            let still_allowed: lines::Allow = Arc::new(move |cap| !*revoked.borrow() && allow(cap));
-            tokio::spawn(async move {
-                if still_allowed(Capability::Agent) {
-                    super::agent_session::server::serve_until(
-                        channel.into_stream(),
-                        service,
-                        folder,
-                        resolve_root,
-                        still_allowed,
-                        stop,
-                    )
-                    .await;
-                }
-                stops.lock().unwrap().remove(&key);
-            });
-            return Ok(());
-        }
-        if name != FILES_SUBSYSTEM || !self.allows(Capability::Read) {
+        if !self.desktop() {
             return session.channel_failure(id);
         }
-        let Some(channel) = self.channels.remove(&id) else {
-            return session.channel_failure(id);
-        };
-        session.channel_success(id)?;
-        let (host, folder) = (self.host.clone(), self.folder.clone());
-        let allow: lines::Allow = {
-            let (host, folder) = (host.clone(), folder.clone());
-            Arc::new(move |capability| host.allows(&folder, Some(capability)))
-        };
-        tokio::spawn(lines::serve(
-            channel.into_stream(),
-            host.files.clone(),
-            host.git.clone(),
-            folder,
-            allow,
-        ));
-        Ok(())
+        match name {
+            AGENT_SESSION_SUBSYSTEM => self.agent_session(id, session),
+            FILES_SUBSYSTEM => self.files(id, session),
+            _ => session.channel_failure(id),
+        }
     }
     #[allow(clippy::too_many_arguments)]
     async fn pty_request(
@@ -557,6 +545,9 @@ impl server::Handler for Connection {
         _: &[(russh::Pty, u32)],
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        if !self.desktop() {
+            return session.channel_failure(id);
+        }
         self.ptys.insert(
             id,
             super::exec::Pty {
@@ -574,7 +565,7 @@ impl server::Handler for Connection {
         value: &str,
         session: &mut Session,
     ) -> Result<(), Self::Error> {
-        if safe_env(name) && value.len() < 256 {
+        if self.desktop() && safe_env(name) && value.len() < 256 {
             self.env
                 .entry(id)
                 .or_default()
@@ -589,7 +580,7 @@ impl server::Handler for Connection {
         id: ChannelId,
         session: &mut Session,
     ) -> Result<(), Self::Error> {
-        self.start(id, super::exec::Run::Shell, Capability::Shell, session)
+        self.start(id, super::exec::Run::Shell, session)
     }
     async fn exec_request(
         &mut self,
@@ -601,37 +592,9 @@ impl server::Handler for Connection {
             return session.channel_failure(id);
         };
         if let Some(launcher) = command.strip_prefix(&format!("{AGENT_COMMAND} ")) {
-            if launcher.ends_with(super::protocol::SIGN_IN_FLAG) {
-                let Some(agent) = super::protocol::signing_in(launcher) else {
-                    return session.channel_failure(id);
-                };
-                return self.start(
-                    id,
-                    super::exec::Run::SignIn(agent.to_owned()),
-                    Capability::Agent,
-                    session,
-                );
-            }
-            let known = super::protocol::is_agent_launcher(launcher);
-            if !known {
-                return session.channel_failure(id);
-            }
-            return self.start(
-                id,
-                super::exec::Run::Agent(launcher.to_owned()),
-                Capability::Agent,
-                session,
-            );
+            return self.launch_agent(id, launcher, session);
         }
-        if command.is_empty() || command.len() > 64 * 1024 {
-            return session.channel_failure(id);
-        }
-        self.start(
-            id,
-            super::exec::Run::Command(command.to_owned()),
-            Capability::Shell,
-            session,
-        )
+        self.exec_command(id, command, session)
     }
     async fn x11_request(
         &mut self,
@@ -817,8 +780,15 @@ impl Access {
         channel
             .exec(true, command)
             .await
-            .map_err(|_| HostError::new("not_allowed"))?;
-        confirmed(&mut channel).await?;
+            .map_err(|_| HostError::lost(true))?;
+        loop {
+            match channel.wait().await {
+                Some(russh::ChannelMsg::Success) => break,
+                Some(russh::ChannelMsg::Failure) => return Err(HostError::new("not_allowed")),
+                Some(russh::ChannelMsg::Close) | None => return Err(HostError::lost(true)),
+                _ => {}
+            }
+        }
         Ok(channel)
     }
     pub async fn close(&self) {
