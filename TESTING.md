@@ -63,6 +63,12 @@ and receive no automatic updates. Authenticode mode additionally requires a trus
 a matching publisher and a successful update through the real Rust updater using the candidate feed.
 The two test-signed fixtures cannot qualify an unsigned public baseline.
 
+To time one release, pass only its frozen pushes, related Internal and promotion runs and one
+successful Stable run to `python3 -B tools/ci_health.py owner/repo --release-runs ID ID ...`.
+Elapsed time spans the first push through Stable, including retries and operator delay. The first
+failed job is measured at completion. Start latency includes dependencies and approvals. Compilation
+counts cover the per-platform app and SDK component steps, excluding tests and in-job signing builds.
+
 ## Test Layers
 
 Every Rust workspace test function must belong to **exactly one**
