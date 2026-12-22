@@ -1,6 +1,7 @@
 //! Port of `settings/main/*` and the `SettingsView.tsx` page switch.
 mod account_settings_view;
 mod appearance_settings_view;
+pub(super) use appearance_settings_view::AppearancePicker;
 mod choice_card;
 mod cloud_computer_settings_view;
 mod create_new_settings_view;

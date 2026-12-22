@@ -75,6 +75,9 @@ fn first_chat_setup_previews_a_suggestion_until_a_chat_is_started(cx: &mut TestA
 /// painted button below the scroll clip, so bring it into the middle of
 /// the page with real wheel events before sending the pointer click.
 fn sidebar_setting(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
+    if selector.starts_with("experimental-left-sidebar-") {
+        super::appearance_settings::click_appearance(cx, "appearance-sidebar");
+    }
     let size = cx.update(|w, _| w.viewport_size());
     let center = point(size.width / 2., size.height / 2.);
     let locate = |cx: &mut VisualTestContext| {
@@ -3336,6 +3339,7 @@ fn switching_between_files_and_agent_views_swaps_outer_shells_while_preserving_k
     view.update_in(cx, |s, w, cx| s.open_settings(Page::Appearance, w, cx));
     cx.run_until_parked();
     draw(cx);
+    super::appearance_settings::click_appearance(cx, "appearance-workspace");
     let switch_on = cx
         .debug_bounds("workspace-view-Agent")
         .expect("the ADE View heads Experimental Features");
@@ -3378,6 +3382,7 @@ fn switching_between_files_and_agent_views_swaps_outer_shells_while_preserving_k
     view.update_in(cx, |s, w, cx| s.open_settings(Page::Appearance, w, cx));
     cx.run_until_parked();
     draw(cx);
+    super::appearance_settings::click_appearance(cx, "appearance-workspace");
     let switch_off = cx
         .debug_bounds("workspace-view-Files")
         .expect("the IDE View stays reachable in Experimental Features");
@@ -3462,7 +3467,7 @@ fn agent_sidebar_settings_reaches_appearance_without_an_account(cx: &mut TestApp
     cx.simulate_click(appearance.center(), Modifiers::none());
     cx.run_until_parked();
     draw(cx);
-    assert!(cx.debug_bounds("style-new").is_some());
+    assert!(cx.debug_bounds("enter-creative-mode").is_some());
     assert_eq!(control.starts(), 0);
 }
 
@@ -5102,6 +5107,7 @@ fn left_sidebar_multi_session_card_marks_follow_experimental_feature_flag(
     let badge_seg = sidebar_setting(cx, "experimental-left-sidebar-card-mark-badge");
     cx.simulate_click(badge_seg.center(), Modifiers::none());
     cx.run_until_parked();
+    super::appearance_settings::click_appearance(cx, "appearance-done");
     command(&view, cx, Command::Escape);
     cx.run_until_parked();
     draw(cx);
@@ -5154,6 +5160,7 @@ fn left_sidebar_multi_session_card_marks_follow_experimental_feature_flag(
     let minimap_seg = sidebar_setting(cx, "experimental-left-sidebar-card-mark-minimap");
     cx.simulate_click(minimap_seg.center(), Modifiers::none());
     cx.run_until_parked();
+    super::appearance_settings::click_appearance(cx, "appearance-done");
     command(&view, cx, Command::Escape);
     cx.run_until_parked();
     draw(cx);
@@ -6428,6 +6435,7 @@ fn every_row_names_its_provider_and_no_computer_has_a_default(cx: &mut TestAppCo
             let seg = sidebar_setting(cx, selector);
             cx.simulate_click(seg.center(), Modifiers::none());
             cx.run_until_parked();
+            super::appearance_settings::click_appearance(cx, "appearance-done");
             command(view, cx, Command::Escape);
             cx.run_until_parked();
             draw(cx);
@@ -6534,6 +6542,7 @@ fn left_sidebar_layout_routes_between_grid_tree_rail_sections_and_two_line_via_e
         let seg = sidebar_setting(cx, selector);
         cx.simulate_click(seg.center(), Modifiers::none());
         cx.run_until_parked();
+        super::appearance_settings::click_appearance(cx, "appearance-done");
         command(view, cx, Command::Escape);
         cx.run_until_parked();
         draw(cx);
@@ -8265,6 +8274,7 @@ fn sidebar_template_reloads_a_whole_view_and_preserves_sessions(cx: &mut TestApp
     let rail = sidebar_setting(cx, "experimental-left-sidebar-layout-computer-rail");
     cx.simulate_click(rail.center(), Modifiers::none());
     cx.run_until_parked();
+    super::appearance_settings::click_appearance(cx, "appearance-done");
     command(&view, cx, Command::Escape);
     cx.run_until_parked();
     draw(cx);

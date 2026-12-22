@@ -44,7 +44,7 @@ impl Caption {
     }
 }
 
-/// A choice card: `picture` over its caption, lit when `active`. Pass
+/// A choice card: `picture` over its caption, with a ring when `active`. Pass
 /// `Some(width)` for a fixed width or `None` to fill a grid cell. The caller
 /// adds the click, or hands the card to a menu as its trigger.
 pub(super) fn choice_card(
@@ -55,20 +55,11 @@ pub(super) fn choice_card(
     picture: impl IntoElement,
     t: Theme,
 ) -> gpui_kit::base::Button {
-    let hover_border = theme::mix(t.accent, t.border, 0.42);
-    let hover_bg = theme::mix(t.selected, t.panel, 0.72);
-    // `.desktop-theme-choice.active`: `0 0 0 1px` accent ring at 26%, drawn
-    // as an outline because a GPUI shadow would also show through the
-    // card's translucent fill.
-    let ring = div()
-        .absolute()
-        .top(px(-2.))
-        .left(px(-2.))
-        .right(px(-2.))
-        .bottom(px(-2.))
-        .rounded(px(9.))
-        .border_1()
-        .border_color(theme::alpha(t.accent, 0.26));
+    let border = if active {
+        t.accent
+    } else {
+        theme::alpha(t.border, 0.)
+    };
     let id: SharedString = id.into();
     let selector = id.clone();
     let Caption { label, icon, tag } = caption;
@@ -81,31 +72,27 @@ pub(super) fn choice_card(
         .gap(px(5.))
         .when_some(width, |b, w| b.w(px(w)))
         .when(width.is_none(), |b| b.w_full().min_w_0())
-        .p(px(5.))
-        .border_1()
-        .rounded(px(8.))
         .cursor(theme::clickable_cursor())
-        .text_size(px(theme::ty().ui.hint))
-        .relative()
+        .text_size(px(theme::ty().ui.meta))
         .items_stretch()
-        .when(active, |b| {
-            b.border_color(hover_border)
-                .bg(hover_bg)
-                .child(ring)
-                .text_color(t.text)
-                .font_weight(FontWeight::MEDIUM)
-        })
-        .when(!active, |b| {
-            b.border_color(t.border_subtle)
-                .bg(theme::alpha(t.panel_raised, 0.82))
-                .text_color(t.muted)
-                .hover(move |s| s.border_color(hover_border).bg(hover_bg).text_color(t.text))
-        })
-        .child(picture)
+        .text_color(if active { t.text } else { t.muted })
+        .when(active, |b| b.font_weight(FontWeight::MEDIUM))
+        .hover(move |s| s.text_color(t.text))
+        .child(
+            div()
+                .w_full()
+                .rounded(px(9.))
+                .border_2()
+                .border_color(border)
+                .when(!active, |d| d.hover(move |h| h.border_color(t.border)))
+                .p(px(2.))
+                .child(picture),
+        )
         .child(
             // `.desktop-theme-choice-label`: 13px icon, 17px line.
             h_flex()
-                .gap(px(5.))
+                .justify_center()
+                .gap(px(4.))
                 .px(px(2.))
                 .h(px(17.))
                 .line_height(px(17.))
@@ -122,9 +109,11 @@ pub(super) fn choice_card(
                         .min_w_0()
                         .truncate()
                         .when(tag.is_some(), |d| d.flex_shrink_0().max_w(relative(0.7)))
-                        .when(tag.is_none(), |d| d.flex_1())
                         .child(label),
                 )
+                .when(active, |d| {
+                    d.child(Icon::new("check").with_size(px(13.)).color(t.accent))
+                })
                 .children(tag.map(|tag| {
                     div()
                         .flex_1()

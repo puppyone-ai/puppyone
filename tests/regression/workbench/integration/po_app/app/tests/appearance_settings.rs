@@ -7,6 +7,30 @@ use super::*;
 use crate::features::settings::{Page, PreferencesStore};
 use core::prelude::v1::test;
 
+/// Click the actual setting, scrolling the parent list when needed.
+pub(super) fn click_appearance(cx: &mut VisualTestContext, id: &'static str) {
+    let viewport = cx.update(|w, _| w.viewport_size());
+    for _ in 0..8 {
+        let bounds = cx.update(|w, _| {
+            gpui_kit::base::test_support::snapshots(w)
+                .into_iter()
+                .find(|s| s.path().contains(&ElementId::from(id)))
+                .unwrap_or_else(|| panic!("missing {id}"))
+                .bounds()
+        });
+        if bounds.bottom() <= viewport.height - px(32.) {
+            cx.simulate_click(bounds.center(), Modifiers::none());
+            cx.run_until_parked();
+            draw(cx);
+            return;
+        }
+        wheel_down(cx, point(viewport.width / 2., viewport.height / 2.));
+        cx.run_until_parked();
+        draw(cx);
+    }
+    panic!("could not reach {id}")
+}
+
 fn isolate_preferences(shell: &Entity<Shell>, cx: &mut VisualTestContext, root: &std::path::Path) {
     shell.update(cx, |s, cx| {
         s.prefs.store.update(cx, |p, cx| {
@@ -203,24 +227,20 @@ fn the_appearance_page_offers_icon_and_theme_choices_like_the_product(cx: &mut T
     });
     view.update_in(cx, |s, w, cx| s.open_settings(Page::Appearance, w, cx));
     draw(cx);
-    // Default view is ADE; Workspace sits above Style.
+    // Common controls lead, with one creative entry above the curated styles.
     assert_eq!(
         view.read_with(cx, |s, cx| s.prefs.store.read(cx).state.workspace_view),
         crate::features::settings::WorkspaceView::Agent
     );
-    let ade_card = cx
-        .debug_bounds("workspace-view-Agent")
-        .expect("ADE View card");
-    let official_card = cx.debug_bounds("style-official").expect("Official card");
-    assert!(
-        ade_card.origin.y < official_card.origin.y,
-        "Workspace view sits above Style"
-    );
-    // ADE sidebar is rendered; IDE window switch is absent.
+    let creative = cx
+        .debug_bounds("enter-creative-mode")
+        .expect("Creative Mode");
+    let official = cx.debug_bounds("style-official").expect("Default");
+    let advanced = cx.debug_bounds("advanced-style-tools").expect("Advanced");
+    assert!(creative.bottom() <= official.top() && official.bottom() <= advanced.top());
     assert!(
         cx.debug_bounds("experimental-left-sidebar-card-mark-minimap")
-            .is_some(),
-        "ADE sidebar controls must render in ADE mode"
+            .is_none()
     );
     assert!(
         cx.debug_bounds("experimental-switch-showHeader").is_none(),
@@ -234,25 +254,14 @@ fn the_appearance_page_offers_icon_and_theme_choices_like_the_product(cx: &mut T
                 .any(|s| s.path().contains(&ElementId::from(id)))
         };
         assert!(
-            has("workspace-view-Files") && has("workspace-view-Agent"),
+            has("appearance-workspace") && !has("workspace-view-Agent"),
             "the workspace view is on Appearance"
         );
         assert!(has("text-scale"), "Text size lives on Appearance");
         assert!(!has("show-file-icons"), "file icons are on Files");
-        // ADE mode: Style, Official variants, and live preview show.
-        assert!(has("style-official") && has("style-new"));
-        assert!(has("style-colors-default.neutral"));
-        for slug in [
-            "computer-grid",
-            "tree",
-            "computer-rail",
-            "machine-sections",
-            "two-line",
-        ] {
-            let id: &'static str =
-                Box::leak(format!("experimental-left-sidebar-layout-{slug}").into_boxed_str());
-            assert!(has(id), "{id}");
-        }
+        assert!(has("style-official") && !has("style-new"));
+        assert!(has("style-colors-default.neutral") && has("appearance-sidebar"));
+        assert!(!has("experimental-left-sidebar-layout-computer-grid"));
         // IDE window settings stay hidden in ADE mode.
         for id in ["showHeader", "header-changes", "header-terminal"] {
             assert!(!has(id), "IDE setting `{id}` must be hidden in ADE mode");
@@ -276,16 +285,48 @@ fn the_appearance_page_offers_icon_and_theme_choices_like_the_product(cx: &mut T
         ] {
             assert!(!has(id), "{id}");
         }
-        let new_style = snapshots
+        let entry = snapshots
             .iter()
-            .find(|s| s.path().contains(&ElementId::from("style-new")))
-            .expect("style-new");
-        assert_eq!(new_style.role(), Some(Role::Button));
-        assert_eq!(
-            new_style.label(),
-            Some(crate::localization::t("settings.appearance.style.new"))
+            .find(|s| s.path().contains(&ElementId::from("enter-creative-mode")))
+            .unwrap();
+        assert_eq!(entry.role(), Some(Role::Button));
+        assert!(
+            entry
+                .label()
+                .unwrap()
+                .contains(crate::localization::t("creative.title"))
         );
     });
+    // Each chooser is on the dialog stack, independent of the underlying Settings task.
+    click_appearance(cx, "appearance-sidebar");
+    for slug in [
+        "computer-grid",
+        "arc",
+        "tree",
+        "computer-rail",
+        "machine-sections",
+        "two-line",
+    ] {
+        let selector =
+            Box::leak(format!("experimental-left-sidebar-layout-{slug}").into_boxed_str());
+        assert!(cx.debug_bounds(selector).is_some(), "{slug}");
+    }
+    assert!(
+        cx.debug_bounds("experimental-left-sidebar-card-mark-minimap")
+            .is_some()
+    );
+    command(&view, cx, Command::Escape);
+    cx.run_until_parked();
+    draw(cx);
+    assert!(
+        cx.debug_bounds("experimental-left-sidebar-card-mark-minimap")
+            .is_none()
+    );
+    assert!(cx.debug_bounds("enter-creative-mode").is_some());
+    click_appearance(cx, "appearance-workspace");
+    assert!(cx.debug_bounds("workspace-view-Files").is_some());
+    assert!(cx.debug_bounds("workspace-view-Agent").is_some());
+    click_appearance(cx, "workspace-view-Agent");
 
     // The shared Creative Mode entry stays when switching from ADE to IDE.
     view.update(cx, |s, cx| {
@@ -313,7 +354,7 @@ fn the_appearance_page_offers_icon_and_theme_choices_like_the_product(cx: &mut T
                 .iter()
                 .any(|s| s.path().contains(&ElementId::from(id)))
         };
-        assert!(has("workspace-view-Files") && has("workspace-view-Agent"));
+        assert!(has("appearance-workspace") && !has("workspace-view-Agent"));
         assert!(has("enter-creative-mode"));
         assert!(
             has("style-colors-default.neutral"),
@@ -335,6 +376,40 @@ fn the_appearance_page_offers_icon_and_theme_choices_like_the_product(cx: &mut T
     // Bundled Official previews decode cleanly for both colour modes.
     assert!(crate::features::ui_templates::official_preview(true).is_some());
     assert!(crate::features::ui_templates::official_preview(false).is_some());
+}
+
+#[gpui::test]
+fn creative_entry_uses_the_existing_new_style_action_once(cx: &mut TestAppContext) {
+    use crate::features::sub_theme_catalog::{NewCreative, OpenCreative};
+    let (view, cx) = setup(cx);
+    let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+    let record = calls.clone();
+    let edits = std::rc::Rc::new(std::cell::Cell::new(0));
+    let resume = edits.clone();
+    cx.update(|_, cx| {
+        cx.on_action(move |_: &NewCreative, _| record.set(record.get() + 1));
+        cx.on_action(move |_: &OpenCreative, _| resume.set(resume.get() + 1));
+    });
+    view.update_in(cx, |s, w, cx| s.open_settings(Page::Appearance, w, cx));
+    cx.run_until_parked();
+    draw(cx);
+    let picker = |s: &Shell, cx: &App| {
+        s.dialogs
+            .read(cx)
+            .contains(crate::app::dialogs::DialogKey::AppearancePicker)
+    };
+    click_appearance(cx, "appearance-preview");
+    assert!(view.read_with(cx, picker));
+    command(&view, cx, Command::Escape);
+    cx.run_until_parked();
+    draw(cx);
+    assert!(!view.read_with(cx, picker));
+    click_appearance(cx, "enter-creative-mode");
+    assert_eq!((calls.get(), edits.get()), (1, 0));
+    assert!(!view.read_with(cx, picker));
+    click_appearance(cx, "advanced-style-tools");
+    click_appearance(cx, "resume-creative-mode");
+    assert_eq!((calls.get(), edits.get()), (1, 1));
 }
 
 /// `appearanceArchitecture`: the window resolves its Color Mode first and
