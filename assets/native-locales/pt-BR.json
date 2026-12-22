@@ -1334,6 +1334,7 @@
   "settings.appearance.style.sidebar": "Barra lateral",
   "settings.appearance.style.sidebarOnly": "Só barra lateral",
   "settings.appearance.style.title": "Estilo",
+  "settings.experimental.alwaysOnboarding.title": "Sempre mostrar a introdução",
   "settings.experimental.groups.leftSidebar": "Recursos da barra lateral esquerda",
   "settings.experimental.groups.view": "Visualização",
   "settings.experimental.hiddenHeader.detail": "As janelas de projeto deixam de ter a barra superior. O local e o projeto vão para a base da barra lateral; Alterações e o Agent ficam acima do documento.",

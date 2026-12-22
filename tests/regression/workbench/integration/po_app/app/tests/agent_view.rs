@@ -1473,6 +1473,61 @@ fn ade_wired_board_belongs_to_the_first_local_launcher(cx: &mut TestAppContext) 
     assert!(cx.debug_bounds("launcher-composer-input").is_some());
 }
 
+#[gpui::test]
+fn always_onboarding_is_a_hidden_ade_preference_independent_of_history(cx: &mut TestAppContext) {
+    use crate::features::settings::{Page, Preferences};
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_resize(size(px(1440.), px(960.)));
+    view.update(cx, |s, cx| {
+        s.agent.sessions.update(cx, |sessions, cx| {
+            sessions.add_saved_session_for_test("Existing chat", None);
+            cx.notify();
+        });
+        s.agent.launcher.update(cx, |_, cx| cx.notify());
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let selector = "experimental-switch-alwaysOnboarding";
+    assert!(cx.debug_bounds("ade-onboarding-board").is_none());
+    for enabled in [true, false] {
+        view.update_in(cx, |s, w, cx| s.open_settings(Page::Appearance, w, cx));
+        cx.run_until_parked();
+        draw(cx);
+        if enabled {
+            assert!(cx.debug_bounds(selector).is_none());
+        }
+        if cx.debug_bounds(selector).is_none() {
+            let more = cx.update(|w, _| {
+                gpui_kit::base::test_support::snapshots(w)
+                    .into_iter()
+                    .find(|s| s.path().contains(&ElementId::from("advanced-style-tools")))
+                    .expect("Creative Mode disclosure")
+                    .bounds()
+            });
+            cx.simulate_click(more.center(), Modifiers::none());
+            cx.run_until_parked();
+            draw(cx);
+        }
+        let toggle = sidebar_setting(cx, selector);
+        cx.simulate_click(toggle.center(), Modifiers::none());
+        cx.run_until_parked();
+        command(&view, cx, Command::Escape);
+        cx.run_until_parked();
+        draw(cx);
+        view.read_with(cx, |s, cx| {
+            let prefs = &s.prefs.store.read(cx).state;
+            assert_eq!(prefs.experimental.always_onboarding, enabled);
+            assert!(!prefs.experimental.always_show_onboarding_coachmarks);
+            let saved = serde_json::to_value(prefs).unwrap();
+            let restored: Preferences = serde_json::from_value(saved).unwrap();
+            assert_eq!(restored.experimental.always_onboarding, enabled);
+        });
+        assert_eq!(cx.debug_bounds("ade-onboarding-board").is_some(), enabled);
+        assert!(cx.debug_bounds("launcher-composer-input").is_some());
+    }
+}
+
 /// Resizing the Shell window must update the main-canvas launcher composer
 /// width and centering on the exact same draw frame (zero lag / zero drift).
 #[gpui::test]

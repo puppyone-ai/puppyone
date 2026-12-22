@@ -1334,6 +1334,7 @@
   "settings.appearance.style.sidebar": "Barre latérale",
   "settings.appearance.style.sidebarOnly": "Barre latérale seule",
   "settings.appearance.style.title": "Style",
+  "settings.experimental.alwaysOnboarding.title": "Toujours afficher la présentation",
   "settings.experimental.groups.leftSidebar": "Fonctions de la barre latérale gauche",
   "settings.experimental.groups.view": "Affichage",
   "settings.experimental.hiddenHeader.detail": "Les fenêtres de projet perdent la barre du haut. L’emplacement et le projet passent en bas de la barre latérale ; Modifications et l’Agent se placent au-dessus du document.",

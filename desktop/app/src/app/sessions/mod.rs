@@ -949,12 +949,14 @@ impl Sessions {
             .is_some_and(|c| self.started(c))
     }
 
-    /// A pending library restore is not a new installation. A live turn
-    /// counts as history even before its thread id has been persisted.
-    pub(in crate::app) fn first_local_chat(&self) -> bool {
-        self.loaded
-            && self.active_machine().is_local()
-            && !self
+    /// Previewing bypasses the history check only. A pending restore or a
+    /// different machine must never be treated as an empty local library.
+    pub(in crate::app) fn show_local_onboarding(&self, always: bool) -> bool {
+        if !self.loaded || !self.active_machine().is_local() {
+            return false;
+        }
+        always
+            || !self
                 .library
                 .cards
                 .iter()

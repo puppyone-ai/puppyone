@@ -237,6 +237,8 @@ pub enum HomeSpaceLayout {
 pub struct Experimental {
     /// `enableHostDevices`: the owner's other computers (`VITE_HOST_DEVICES_ENABLED`).
     pub host_devices: bool,
+    /// Show the first ADE scene on every local launcher, including returning users.
+    pub always_onboarding: bool,
     pub always_show_onboarding_coachmarks: bool,
     pub editor_tabs_in_header: bool,
     /// Native only: no Header bar in a project window. The place and the
@@ -294,6 +296,7 @@ impl Default for Experimental {
     fn default() -> Self {
         Self {
             host_devices: HOST_DEVICES_BUILD,
+            always_onboarding: false,
             always_show_onboarding_coachmarks: false,
             editor_tabs_in_header: false,
             hidden_header: true,
