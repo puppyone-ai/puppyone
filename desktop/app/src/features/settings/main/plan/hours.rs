@@ -60,16 +60,14 @@ impl HoursLeft {
             .text_color(t.muted)
             .child(
                 h_flex()
-                    .gap(px(spacing.compact))
+                    .w_full()
+                    .min_w_0()
+                    .gap(px(spacing.normal))
                     .flex_wrap()
                     .child(
                         div()
                             .text_color(t.text)
-                            .text_size(px(if compact {
-                                ty.left.content
-                            } else {
-                                ty.ui.label
-                            }))
+                            .text_size(px(if compact { ty.ui.hint } else { ty.ui.label }))
                             .child(tr("native.plan.computerHours")),
                     )
                     .child(tf(
@@ -80,15 +78,17 @@ impl HoursLeft {
             .child(
                 h_flex()
                     .w_full()
-                    .justify_between()
+                    .min_w_0()
                     .gap(px(spacing.compact))
-                    .flex_wrap()
-                    .child(div().children(
-                        reset.map(|date| tf("settings.plan.resetsOn", &[("date", date.into())])),
+                    .when(compact, |d| d.mt(px(spacing.micro)))
+                    .child(div().flex_1().min_w_0().truncate().children(
+                        reset.map(|date| tf("native.plan.hoursReset", &[("date", date.into())])),
                     ))
                     .child(
                         div()
-                            .ml_auto()
+                            .debug_selector(move || format!("{id}-left"))
+                            .flex_shrink_0()
+                            .whitespace_nowrap()
                             .font_family(theme::mono())
                             .text_color(color)
                             .child(tf(
@@ -121,12 +121,13 @@ pub(super) fn cells(id: &'static str, percent: Option<f64>, compact: bool, t: Th
         })
         .flex()
         .w_full()
+        .min_w_0()
         .h(px(if compact {
             spacing.normal
         } else {
             spacing.block
         }))
-        .gap(px(spacing.thin))
+        .gap(px(if compact { spacing.micro } else { spacing.thin }))
         .children((0..f::CELLS).map(|i| {
             div()
                 .debug_selector(move || format!("{id}-cell-{i}"))
@@ -134,6 +135,7 @@ pub(super) fn cells(id: &'static str, percent: Option<f64>, compact: bool, t: Th
                     d.debug_selector(move || format!("{id}-remaining-{i}"))
                 })
                 .flex_1()
+                .min_w_0()
                 .h_full()
                 .rounded(px(spacing.stroke))
                 .bg(if i < lit { ink } else { t.divider })

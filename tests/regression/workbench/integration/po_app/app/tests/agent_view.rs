@@ -3523,6 +3523,13 @@ fn organization_footer_shows_owner_balance_and_opens_billing(cx: &mut TestAppCon
     let settings = cx.debug_bounds("ade-organization-settings").unwrap();
     let plan = cx.debug_bounds("ade-account-plan").unwrap();
     let meter = cx.debug_bounds("ade-hours-meter").unwrap();
+    let remaining = cx.debug_bounds("ade-hours-meter-left").unwrap();
+    let account = cx.debug_bounds("ade-personal-account").unwrap();
+    assert!(account.size.width <= px(320.) && meter.size.width <= px(292.));
+    assert!(remaining.size.width > px(0.) && remaining.bottom() <= meter.top());
+    assert!((remaining.right() - meter.right()).abs() <= px(1.));
+    assert!((settings.left() - meter.left()).abs() <= px(1.));
+    assert!((plan.right() - meter.right()).abs() <= px(1.));
     assert_eq!(settings.top(), plan.top(), "settings={settings:?}, plan={plan:?}, meter={meter:?}");
     assert!(settings.bottom() <= meter.top() && plan.bottom() <= meter.top());
     assert!(cx.debug_bounds("ade-hours-meter-remaining-7").is_some());
