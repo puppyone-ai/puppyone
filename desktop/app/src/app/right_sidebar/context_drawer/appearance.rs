@@ -93,66 +93,6 @@ impl ContextDrawer {
         let colors = t.drawer_colors();
         let tile_bg = colors.preview_tile;
 
-        // Top subview bar (`‹ Settings / Appearance`), matching `context-preview-bar`.
-        let back_fg = t.muted;
-        let tint = t.hover;
-        let sep_color = colors.preview_separator;
-        let back_bar = h_flex()
-            .debug_selector(|| "inspector-appearance-bar".into())
-            .w_full()
-            .h(px(drawer_metrics.settings.preview))
-            .flex_shrink_0()
-            .px(px(visuals::spacing().normal))
-            .gap(px(visuals::spacing().inline))
-            .items_center()
-            .bg(t.auxiliary())
-            .border_b_1()
-            .border_color(t.divider)
-            .child(
-                h_flex()
-                    .id("inspector-appearance-back")
-                    .debug_selector(|| "inspector-appearance-back".into())
-                    .flex_shrink_0()
-                    .h(px(drawer_metrics.controls.button))
-                    .pl(px(visuals::spacing().tight))
-                    .pr(px(visuals::spacing().normal))
-                    .gap(px(visuals::spacing().tight))
-                    .items_center()
-                    .rounded(px(visuals::corners().field))
-                    .text_size(px(ty.left.content))
-                    .line_height(px(ty.left.line_height))
-                    .text_color(back_fg)
-                    .cursor(theme::navigation_cursor())
-                    .hover(move |s| s.bg(tint).text_color(t.text))
-                    .on_click(cx.listener(|s, _, _, cx| s.set_appearance_open(false, cx)))
-                    .child(
-                        Icon::new("chevron-left")
-                            .with_size(px(drawer_metrics.controls.small_icon))
-                            .stroke(drawer_metrics.lines.settings)
-                            .color(back_fg),
-                    )
-                    .child(tr("puppytwo.inspector.settings")),
-            )
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .text_size(px(ty.left.content))
-                    .line_height(px(ty.left.line_height))
-                    .text_color(sep_color)
-                    .child("/"),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(ty.left.content))
-                    .line_height(px(ty.left.line_height))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(t.text)
-                    .child(tr("settings.appearance.title")),
-            );
-
         // Unified borderless live preview of icon + name + banner over composer card
         // (`36px` total strip with `7px` tucked behind composer -> `29px` visible band
         // across Livery, Color, and Neutral so toggling styles never shifts height).
@@ -648,7 +588,6 @@ impl ContextDrawer {
             .debug_selector(|| "inspector-computer-appearance".into())
             .size_full()
             .bg(t.auxiliary())
-            .child(back_bar)
             .child(
                 div()
                     .id("inspector-computer-appearance-scroll")

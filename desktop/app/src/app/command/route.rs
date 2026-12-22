@@ -920,6 +920,12 @@ impl Shell {
             {
                 self.context.cloud_history.update(cx, |h, cx| h.back(cx));
             }
+            Command::Escape
+                if self.right_shows(Surface::ComputerSettings, cx)
+                    && self.chrome.read(cx).popover.is_none() =>
+            {
+                self.sidebar.update(cx, |s, cx| s.back_from_settings(cx));
+            }
             Command::Escape if self.sidebar.read(cx).home_detail() => {
                 if !self.explorer.view.update(cx, |e, cx| e.dismiss_menu(cx)) {
                     self.unwind_overview(window, cx);

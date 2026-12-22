@@ -19,15 +19,9 @@ use gpui_kit::{
 };
 
 impl ContextDrawer {
-    /// the active computer with a single `Appearance ›` row that drills down into
-    /// the dedicated computer icon & banner subview.
-    pub(super) fn render_computer_settings(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_settings_overview(&self, cx: &mut Context<Self>) -> AnyElement {
         let drawer_metrics = visuals::drawer();
         let computer = self.resolve_computer(cx);
-        if self.settings_appearance_open {
-            return self.render_computer_appearance(&computer, cx);
-        }
-
         let t = cx.palette();
         let ty = theme::ty();
         let a = crate::features::chat_session::AgentTheme::new(&t);
@@ -340,9 +334,9 @@ impl ContextDrawer {
                     .when(next_idx % 2 == 1, |d| d.bg(zebra))
                     .cursor(theme::clickable_cursor())
                     .hover(move |s| s.bg(hover_bg))
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        s.set_appearance_open(true, cx);
-                    }))
+                    .on_click(
+                        cx.listener(|_, _, _, cx| cx.emit(ContextDrawerEvent::OpenAppearance)),
+                    )
                     .child(
                         div()
                             .flex_1()

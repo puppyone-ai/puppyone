@@ -1782,7 +1782,7 @@ impl Shell {
             self.frame.focus.focus(window, cx);
         }
         self.sidebar.update(cx, |s, cx| match surface {
-            agent_sidebar::InspectComputerSurface::Settings => s.open_computer_settings(cx),
+            agent_sidebar::InspectComputerSurface::Settings => s.open_switched_computer_settings(cx),
             agent_sidebar::InspectComputerSurface::Screen => s.open_screen(cx),
             _ if keep_screen => s.reveal_screen(cx),
             _ => s.open_files(cx),
@@ -1892,8 +1892,15 @@ impl Shell {
                     return;
                 }
                 self.set_popover(None, cx);
-                self.prepare_workspace_screen(machine, cx);
                 let sessions = self.agent.sessions.clone();
+                // Inspecting this computer does not select a new chat or workspace.
+                if matches!(surface, InspectComputerSurface::Settings)
+                    && sessions.read(cx).active_machine() == *machine
+                {
+                    self.sidebar.update(cx, |s, cx| s.open_computer_settings(cx));
+                    return;
+                }
+                self.prepare_workspace_screen(machine, cx);
                 if !machine.is_remote()
                     && (sessions.read(cx).active_machine() != *machine
                         || sessions.read(cx).shown().is_none())
@@ -1916,7 +1923,7 @@ impl Shell {
                         self.sidebar.update(cx, |s, cx| match surface {
                             InspectComputerSurface::Files => s.open_files(cx),
                             InspectComputerSurface::Screen => s.open_screen(cx),
-                            InspectComputerSurface::Settings => s.open_computer_settings(cx),
+                            InspectComputerSurface::Settings => s.open_switched_computer_settings(cx),
                         });
                     }
                     sessions::Machine::Remote(device_id) => {
@@ -1965,7 +1972,7 @@ impl Shell {
                             InspectComputerSurface::Files | InspectComputerSurface::Screen => {
                                 s.open_files(cx)
                             }
-                            InspectComputerSurface::Settings => s.open_computer_settings(cx),
+                            InspectComputerSurface::Settings => s.open_switched_computer_settings(cx),
                         });
                     }
                 }

@@ -912,6 +912,61 @@ pub(super) fn drawer_tab_fill(
     })
 }
 
+fn click_drawer_control(cx: &mut VisualTestContext, selector: &'static str) {
+    let button = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("missing {selector}"));
+    cx.simulate_click(button.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+}
+
+#[gpui::test]
+fn computer_settings_returns_to_chat_and_does_not_replace_the_saved_drawer(cx: &mut TestAppContext) {
+    use crate::features::settings::LeftSidebarLayout;
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(|p| p.experimental.left_sidebar_layout = LeftSidebarLayout::ComputerGrid, cx)
+        });
+        s.sidebar.update(cx, |sidebar, cx| sidebar.collapse(cx));
+    });
+    draw(cx);
+    let original_chat = view.read_with(cx, |s, cx| s.agent.sessions.read(cx).shown_for_test());
+    for _ in 0..2 {
+        click_drawer_control(cx, "agent-sidebar-rail-more-wrap-local");
+        click_drawer_control(cx, "agent-sidebar-inspect-settings");
+    }
+    click_drawer_control(cx, "inspector-settings-appearance");
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(cx.debug_bounds("inspector-settings-back").is_some());
+    click_drawer_control(cx, "inspector-settings-back");
+    view.read_with(cx, |s, cx| {
+        assert!(!s.sidebar.read(cx).open(cx));
+        assert_eq!(s.agent.sessions.read(cx).shown_for_test(), original_chat);
+    });
+
+    command(&view, cx, Command::ToggleFiles);
+    view.update(cx, |s, cx| {
+        s.sidebar.update(cx, |sidebar, cx| sidebar.open_computer_appearance(cx));
+    });
+    draw(cx);
+    click_drawer_control(cx, "inspector-appearance-back");
+    view.read_with(cx, |s, cx| assert!(s.right_shows(Surface::Files, cx)));
+
+    click_drawer_control(cx, "inspector-computer-more");
+    click_drawer_control(cx, "inspector-menu-settings");
+    click_drawer_control(cx, "inspector-computer-identity");
+    view.update(cx, |s, cx| {
+        assert!(!s.sidebar.read(cx).open(cx));
+        s.sidebar.update(cx, |sidebar, cx| sidebar.toggle_agent(cx));
+    });
+    draw(cx);
+    view.read_with(cx, |s, cx| assert!(s.right_shows(Surface::Files, cx)));
+}
+
 #[gpui::test]
 fn inspector_drawer_toggles_files_preview_changes_and_auto_opens_on_file_open(
     cx: &mut TestAppContext,
@@ -978,7 +1033,7 @@ fn inspector_drawer_toggles_files_preview_changes_and_auto_opens_on_file_open(
     );
 
     // Opening `...` reveals History/Changes and Settings; clicking Settings
-    // opens the inline Computer Settings view with zero second toolbar row.
+    // opens inline Computer Settings with its own return control.
     cx.simulate_click(more_bounds.center(), Modifiers::none());
     draw(cx);
     assert!(
@@ -1013,6 +1068,12 @@ fn inspector_drawer_toggles_files_preview_changes_and_auto_opens_on_file_open(
     view.read_with(cx, |s, cx| {
         assert!(s.right_shows(Surface::Git, cx));
     });
+
+    click_drawer_control(cx, "inspector-computer-more");
+    click_drawer_control(cx, "inspector-menu-settings");
+    command(&view, cx, Command::Escape);
+    draw(cx);
+    view.read_with(cx, |s, cx| assert!(s.right_shows(Surface::Git, cx)));
 
     // Changes has no file-layout actions or local screen activation.
     view.read_with(cx, |s, cx| {
@@ -1066,6 +1127,10 @@ fn inspector_drawer_toggles_files_preview_changes_and_auto_opens_on_file_open(
             "opening a file automatically slides out the right Preview inspector"
         );
     });
+    click_drawer_control(cx, "inspector-computer-more");
+    click_drawer_control(cx, "inspector-menu-settings");
+    click_drawer_control(cx, "inspector-settings-back");
+    view.read_with(cx, |s, cx| assert!(s.right_shows(Surface::Preview, cx)));
     let back = cx.debug_bounds("context-preview-back").unwrap().center();
     cx.simulate_click(back, Modifiers::none());
     draw(cx);
@@ -5680,6 +5745,12 @@ fn ade_sidebar_click_computer_restores_chat_and_opens_files_while_chevron_folds(
         assert_ne!(sessions.shown(), Some(active_card_id.as_str()));
         assert!(sessions.context().matches_cloud("project-a"));
         assert!(sessions.library().card(&active_card_id).is_some());
+    });
+
+    click_drawer_control(cx, "inspector-settings-back");
+    view.read_with(cx, |s, cx| {
+        assert!(s.right_shows(Surface::Files, cx));
+        assert_eq!(s.sidebar.read(cx).hosted_project(cx), Some("project-a"));
     });
 
     // 4. Clicking This Mac restores the exact chat and the local file drawer.
