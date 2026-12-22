@@ -81,6 +81,27 @@ struct MobileSessionContractTests {
         #expect(!store.inputEnabled("bondi"))
     }
 
+    @Test func remoteInputIsIsolatedAndRevocationReleasesDrag() {
+        let store = AppStore.sample()
+        let feed = store.ensureScreen("todo")
+        let chat = store.workspace("todo").chats.draft
+        chat.instruction = "Agent draft"
+        feed.perform(.beginDrag)
+        #expect(!feed.pointer.dragging)
+        store.toggleInput("todo")
+        feed.keyboardDraft = "你好 PuppyOne"
+        feed.submitText()
+        #expect(feed.keyboardDraft.isEmpty)
+        #expect(chat.instruction == "Agent draft")
+        feed.perform(.beginDrag)
+        #expect(feed.pointer.dragging)
+        feed.keyboardDraft = "未提交"
+        store.releaseInput()
+        #expect(!feed.pointer.dragging)
+        #expect(feed.keyboardDraft.isEmpty)
+        #expect(chat.instruction == "Agent draft")
+    }
+
     @Test func aLateCompletionCannotStealNavigationEvenAfterReturningToNew() {
         let nav = Navigator()
         nav.path = [.newComputer]

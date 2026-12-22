@@ -16,9 +16,13 @@ final class ScreenFeed {
     var size: CGSize = .zero
     var displays: [String] = []
     var canControl = false
+    private(set) var pointer = ScreenPointer()
+    var keyboardDraft = ""
 
     func selectDisplay(_ id: String) {
         releaseInput()
+        pointer = ScreenPointer()
+        size = .zero
         canControl = false
         image = nil
         live?.selectDisplay(id: id)
@@ -38,6 +42,8 @@ final class ScreenFeed {
 
     func releaseInput() {
         guard inputEnabled else { return }
+        perform(.release)
+        keyboardDraft = ""
         inputEnabled = false
         _ = control(false)
     }
@@ -107,18 +113,32 @@ final class ScreenFeed {
 
     func retry(wake: Bool) { live?.retry(wake: wake) }
 
-    /// `p` in the remote display's pixels.
-    func move(to p: CGPoint) { live?.pointer(x: Self.px(p.x), y: Self.px(p.y), buttons: 0) }
-    func click(at p: CGPoint) {
-        let x = Self.px(p.x), y = Self.px(p.y)
-        live?.pointer(x: x, y: y, buttons: 0)
-        live?.pointer(x: x, y: y, buttons: 1)
-        live?.pointer(x: x, y: y, buttons: 0)
+    func perform(_ action: ScreenPointer.Action) {
+        guard inputEnabled else { return }
+        let display: CGSize
+        if size.width > 0, size.height > 0 {
+            display = size
+        } else if case let .live(width, height) = state {
+            display = CGSize(width: Int(width), height: Int(height))
+        } else {
+            // The local preview has no video frames.
+            display = CGSize(width: 1920, height: 1200)
+        }
+        pointer.apply(action, display: display) { [live] x, y, mask in
+            live?.pointer(x: x, y: y, buttons: mask)
+        }
     }
-    func type(_ text: String) { live?.typeText(text: text) }
-    func press(_ key: String) { live?.press(name: key) }
 
-    private static func px(_ v: CGFloat) -> UInt16 { UInt16(max(0, min(v.rounded(), 65535))) }
+    func submitText() {
+        guard inputEnabled, !keyboardDraft.isEmpty else { return }
+        live?.typeText(text: keyboardDraft)
+        keyboardDraft = ""
+    }
+
+    func press(_ key: String) {
+        guard inputEnabled else { return }
+        live?.press(name: key)
+    }
 }
 
 /// The core's calls arrive on its threads; pictures are made there and handed to the main actor.
@@ -206,7 +226,6 @@ extension AppStore {
 struct LiveScreenView: View {
     @Environment(AppStore.self) private var store
     var cid: String
-    var interactive = false
     /// The island's thumbnail: the picture only, no words.
     var compact = false
 
@@ -227,22 +246,6 @@ struct LiveScreenView: View {
             }
         }
         .aspectRatio(ratio, contentMode: .fit)
-        .overlay {
-            GeometryReader { g in
-                Color.clear.contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 0)
-                        .onChanged { v in
-                            guard let feed = store.screenFeed(cid) else { return }
-                            feed.move(to: remote(v.location, in: g.size, feed))
-                        }
-                        .onEnded { v in
-                            guard let feed = store.screenFeed(cid) else { return }
-                            let p = remote(v.location, in: g.size, feed)
-                            if hypot(v.translation.width, v.translation.height) < 8 { feed.click(at: p) } else { feed.move(to: p) }
-                        })
-                    .allowsHitTesting(interactive && (feed.map { isLive($0.state) } ?? false))
-            }
-        }
         .onAppear {
             // A glance consumes a cached frame; it never owns a compute lease.
             if !compact { store.attachScreen(cid) }
@@ -251,12 +254,6 @@ struct LiveScreenView: View {
     }
 
     private func isLive(_ s: ScreenState) -> Bool { if case .live = s { true } else { false } }
-
-    private func remote(_ p: CGPoint, in view: CGSize, _ feed: ScreenFeed) -> CGPoint {
-        guard view.width > 0, view.height > 0 else { return .zero }
-        return CGPoint(x: min(max(p.x, 0), view.width) / view.width * feed.size.width,
-                       y: min(max(p.y, 0), view.height) / view.height * feed.size.height)
-    }
 }
 
 /// Why there's no live picture yet, and the way on.
@@ -297,38 +294,5 @@ private struct StateLine: View {
         .foregroundStyle(.white.opacity(0.85))
         .padding(16)
         .environment(\.colorScheme, .dark)
-    }
-}
-
-/// Typing on the computer while you're in control.
-struct ScreenKeyboard: View {
-    var feed: ScreenFeed
-    var name: String
-    @State private var text = ""
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        HStack(spacing: 8) {
-            ForEach(["escape", "tab", "backspace"], id: \.self) { key in
-                Button { feed.press(key) } label: {
-                    Image(systemName: key == "escape" ? "escape" : key == "tab" ? "arrow.right.to.line" : "delete.left").frame(width: 36, height: 36)
-                }
-                .buttonStyle(.glass).buttonBorderShape(.circle)
-            }
-            TextField("Type on \(name)", text: $text)
-                .focused($focused)
-                .submitLabel(.return)
-                .onSubmit {
-                    feed.type(text)
-                    feed.press("enter")
-                    text = ""
-                    focused = true
-                }
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .padding(.horizontal, 14).frame(height: 40)
-                .background(Capsule().fill(.white.opacity(0.14)))
-        }
-        .onAppear { focused = true }
     }
 }

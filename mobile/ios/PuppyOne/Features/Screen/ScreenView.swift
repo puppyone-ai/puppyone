@@ -145,35 +145,54 @@ struct ScreenWithControl: View {
     var cid: String
     /// The corners of whatever clips it, for the ring shown while you're in control.
     var radius: CGFloat = 18
-    @State private var pointer: CGPoint?
 
     var body: some View {
-        if !store.capabilities.liveScreen {
-            sample
-        } else {
-            LiveScreenView(cid: cid, interactive: store.inputEnabled(cid))
-                .overlay {
-                    if store.inputEnabled(cid) { RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(PO.amber, lineWidth: 3) }
-                }
+        let computer = store.directory.computer(cid)
+        let enabled = store.inputEnabled(cid)
+        Group {
+            if store.capabilities.liveScreen {
+                LiveScreenView(cid: cid)
+            } else {
+                RemoteScreen(cid: cid, off: !(computer?.status.isUp ?? false), showCursor: !enabled)
+            }
+        }
+        .overlay {
+            if enabled, let feed = store.screenFeed(cid) {
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(PO.amber, lineWidth: 1.5).allowsHitTesting(false)
+                ScreenCursor(feed: feed, embedded: store.capabilities.liveScreen && computer?.isPersonalHost == true)
+                    .allowsHitTesting(false)
+                ScreenTouchSurface(feed: feed)
+            }
         }
     }
+}
 
-    private var sample: some View {
-        let c = store.directory.computer(cid)
-        let mine = store.inputEnabled(cid)
-        return RemoteScreen(cid: cid, off: !(c?.status.isUp ?? false), pointer: mine ? pointer : nil)
-            .overlay {
-                if mine { RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(PO.amber, lineWidth: 3) }
+private struct ScreenCursor: View {
+    let feed: ScreenFeed
+    let embedded: Bool
+
+    var body: some View {
+        GeometryReader { g in
+            let p = feed.pointer.point(in: g.size)
+            if embedded {
+                // Personal video already carries the host cursor. Mark the click target without a second arrow.
+                Circle().strokeBorder(PO.amber, lineWidth: 2)
+                    .frame(width: 14, height: 14).position(p)
+            } else {
+                // Keep the tip on the actual pixel even at the right and bottom edges.
+                let flipX = p.x > g.size.width - 15
+                let flipY = p.y > g.size.height - 19
+                Image(systemName: "cursorarrow")
+                    .resizable()
+                    .frame(width: 13, height: 17)
+                    .foregroundStyle(.black)
+                    .shadow(color: .white, radius: 0.5)
+                    .scaleEffect(x: flipX ? -1 : 1, y: flipY ? -1 : 1)
+                    .offset(x: p.x - (flipX ? 13 : 0), y: p.y - (flipY ? 17 : 0))
             }
-            .overlay {
-                GeometryReader { g in
-                    Color.clear.contentShape(Rectangle())
-                        .gesture(DragGesture(minimumDistance: 0).onChanged { v in
-                            pointer = CGPoint(x: min(max(v.location.x, 0), g.size.width), y: min(max(v.location.y, 0), g.size.height))
-                        }, isEnabled: mine)
-                        .allowsHitTesting(mine)
-                }
-            }
+        }
+        .accessibilityHidden(true)
     }
 }
 
@@ -183,7 +202,7 @@ struct ScreenWithControl: View {
 struct RemoteScreen: View {
     var cid: String
     var off = false
-    var pointer: CGPoint? = nil
+    var showCursor = true
 
     var body: some View {
         GeometryReader { g in
@@ -194,8 +213,8 @@ struct RemoteScreen: View {
                     LinearGradient(colors: [Color(hex: "#DCE5F0"), Color(hex: "#EFE6DD")], startPoint: .topLeading, endPoint: .bottomTrailing)
                     Rectangle().fill(.white.opacity(0.6)).frame(height: w * 0.034)
                     windows(w: w, h: h, t: t)
-                    if !off {
-                        let p = pointer ?? Self.cursor(t: t, w: w, h: h)
+                    if !off && showCursor {
+                        let p = Self.cursor(t: t, w: w, h: h)
                         Image(systemName: "cursorarrow").font(.system(size: max(6, w * 0.03))).foregroundStyle(.black)
                             .shadow(color: .white, radius: 0.5)
                             .offset(x: p.x, y: p.y)
@@ -308,22 +327,11 @@ struct FullScreenView: View {
     var cid: String
     @State private var typing = false
 
-    init(cid: String, keyboard: Bool = false) {
-        self.cid = cid
-        _typing = State(initialValue: keyboard)
-    }
-
     var body: some View {
         let mine = store.inputEnabled(cid)
         ZStack(alignment: .top) {
             Color.black.ignoresSafeArea()
             ScreenWithControl(cid: cid).frame(maxWidth: .infinity, maxHeight: .infinity)
-            if mine && typing && store.capabilities.liveScreen, let feed = store.screenFeed(cid) {
-                VStack {
-                    Spacer()
-                    ScreenKeyboard(feed: feed, name: store.directory.computer(cid)?.name ?? "").padding(16)
-                }
-            }
             HStack(spacing: 12) {
                 Button { dismiss() } label: { Image(systemName: "xmark").frame(width: 40, height: 40) }
                     .buttonStyle(.glass).buttonBorderShape(.circle)
@@ -341,7 +349,17 @@ struct FullScreenView: View {
             }
             .padding(.horizontal, 16).padding(.top, 8)
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) { ComputerDock(fullScreen: cid) { dismiss() } }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                if mine && typing, let feed = store.screenFeed(cid) {
+                    ScreenKeyboard(feed: feed, name: store.directory.computer(cid)?.name ?? "") {
+                        typing = false
+                    }
+                    .padding(.horizontal, 16)
+                }
+                ComputerDock(fullScreen: cid) { dismiss() }
+            }
+        }
         .environment(\.colorScheme, .dark)
         .onChange(of: mine) { if !mine { typing = false } }
         .onAppear { Orientation.set(.landscapeRight) }
