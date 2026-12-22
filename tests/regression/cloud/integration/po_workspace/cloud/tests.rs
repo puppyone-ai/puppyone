@@ -234,6 +234,51 @@ fn an_opening_follows_the_server_phase_and_keeps_its_reason() {
 }
 
 #[test]
+fn explicit_opening_keeps_the_billing_reason_while_the_machine_is_protected() {
+    for (reason, code) in [
+        ("workbench_hours_exhausted", "workspace-hours-exhausted"),
+        ("workbench_plan_required", "workspace-plan-required"),
+    ] {
+        for state in ["allocating", "resuming", "retained", "cleanup_pending"] {
+            let f = Fixture::new();
+            let mut row = opening_row(state);
+            row["operation"] = json!({
+                "id":"op-billing-1", "phase":"failed", "pending":false,
+                "error":reason, "retryable":false
+            });
+            *f.state.runtime.lock().unwrap() = Some(row);
+            let error = explicit_open(&f, &Cancellation::default(), |_| {})
+                .err()
+                .unwrap();
+            assert_eq!(error.code, code);
+            assert_eq!(error.reason, Some(reason));
+            assert_eq!(error.status, Some(402));
+            assert_eq!(error.recovery, opening::Recovery::Account);
+            assert_eq!(
+                error.diagnostic().unwrap().1.as_deref(),
+                Some("op-billing-1")
+            );
+            assert_eq!(f.state.count("POST", "/workbench"), 0);
+        }
+    }
+}
+
+#[test]
+fn explicit_opening_rechecks_hours_after_reconciliation() {
+    for state in ["retired", "paused"] {
+        let f = Fixture::new();
+        let mut previous = opening_row(state);
+        previous["operation"] = json!({
+            "phase":"failed", "pending":false, "error":"workbench_hours_exhausted", "retryable":false
+        });
+        f.state.opening_status.lock().unwrap().push_back(previous);
+        *f.state.opening_reply.lock().unwrap() = Some(opening_row("running"));
+        explicit_open(&f, &Cancellation::default(), |_| {}).unwrap();
+        assert_eq!(f.state.count("POST", "/workbench"), 1);
+    }
+}
+
+#[test]
 fn explicit_opening_recovery_and_access_denial_never_wake() {
     for retained in ["retained", "cleanup_pending"] {
         let f = Fixture::new();
