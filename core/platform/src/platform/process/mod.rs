@@ -201,13 +201,14 @@ pub fn detach_daemon_std(command: &mut Command) {
 }
 
 /// Publish the current executable under a private, temporary CLI name.
-/// A Windows hard link does not require symlink privileges.
+/// A Windows hard link does not require symlink privileges, but cannot leave the
+/// drive: an app installed on another drive than the temporary folder is copied.
 pub fn link_current_executable(path: &Path) -> std::io::Result<()> {
     let exe = std::env::current_exe()?;
     #[cfg(unix)]
     return std::os::unix::fs::symlink(exe, path);
     #[cfg(not(unix))]
-    std::fs::hard_link(exe, path)
+    std::fs::hard_link(&exe, path).or_else(|_| std::fs::copy(&exe, path).map(drop))
 }
 
 /// Invoke a literal executable path in the native shell (PowerShell or sh).
