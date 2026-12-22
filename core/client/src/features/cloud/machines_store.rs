@@ -95,6 +95,7 @@ pub mod cache {
                         role: s["role"].as_str().map(str::to_owned),
                         can_manage_space: s["canManageSpace"] == true,
                         can_create_projects: s["canCreateProjects"].as_bool()?,
+                        offers_windows: s["offersWindows"] == true,
                         plan_id: s["planId"].as_str().map(str::to_owned),
                         livery_family: s["liveryFamily"]
                             .as_str()
@@ -120,6 +121,7 @@ pub mod cache {
                     "name": s.name,
                     "kind": "space",
                     "canCreateProjects": s.can_create_projects,
+                    "offersWindows": s.offers_windows,
                     "isDefault": s.is_default,
                     "role": s.role,
                     "canManageSpace": s.can_manage_space,

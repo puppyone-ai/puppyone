@@ -291,6 +291,10 @@ pub struct Organization {
     pub can_manage_space: Option<bool>,
     #[serde(default)]
     pub can_create_projects: Option<bool>,
+    /// Operating systems a new computer here can run; older deployments
+    /// send none and run Linux only.
+    #[serde(default)]
+    pub computer_platforms: Vec<String>,
     /// The plan billing published for this space.
     #[serde(default)]
     pub billing_plan_id: Option<String>,

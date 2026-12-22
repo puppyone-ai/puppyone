@@ -12,7 +12,8 @@ use crate::ui::{
     appearance::ActiveAppearance,
     components::{
         Button, ButtonVariant, COMPUTER_COLORS, ComputerMark, ComputerShape, Icon, IconButton,
-        PersonMark, Spinner, SurfaceFrame, computer_color_label_key, tooltip,
+        PersonMark, Segment, SegmentedControl, Spinner, SurfaceFrame, computer_color_label_key,
+        tooltip,
     },
 };
 use crate::workspace::cloud::machines::{OrganizationMembership, mark_initial, mark_tone};
@@ -320,6 +321,29 @@ impl NewCloudMachine {
                     .child(real_subtitle),
             );
 
+        // Linux unless chosen otherwise; hidden where only Linux is offered.
+        let system_picker = chosen.is_some_and(|org| org.offers_windows).then(|| {
+            let option = |label: &'static str, windows: bool| {
+                Segment::new(label)
+                    .selector(format!("ade-new-machine-system-{}", label.to_lowercase()))
+                    .selected(sheet.windows == windows)
+                    .on_select({
+                        let host = cx.weak_entity();
+                        move |_, cx| {
+                            let _ = host.update(cx, |s, cx| s.select_windows(windows, cx));
+                        }
+                    })
+            };
+            h_flex()
+                .w_full()
+                .justify_center()
+                .mb(px(visuals::components().launcher.new_machine_gap))
+                .child(
+                    SegmentedControl::new("ade-new-machine-system")
+                        .segments([option("Linux", false), option("Windows", true)]),
+                )
+        });
+
         // On-demand appearance customizer (compact 6×2 retro logos + 8 icon colors),
         // shown only after clicking the small pencil badge on the hero logo.
         let appearance_panel: Option<AnyElement> = sheet.customizing_appearance.then(|| {
@@ -491,6 +515,7 @@ impl NewCloudMachine {
         v_flex()
             .w_full()
             .child(name_block)
+            .children(system_picker)
             .children(appearance_panel)
             .child(divider)
             .child(owner_section)

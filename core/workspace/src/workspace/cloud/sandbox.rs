@@ -62,6 +62,8 @@ pub struct SandboxSettings {
     pub screen_stream: Option<bool>,
     pub isolated_agent_sandboxes: Option<bool>,
     pub apply_now: Option<bool>,
+    /// The operating system, fixed once the computer first starts.
+    pub platform: Option<&'static str>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -205,6 +207,7 @@ pub fn read_sandbox(value: &Value) -> CloudSandbox {
             screen_stream: s.get("screen_stream").and_then(Value::as_bool),
             isolated_agent_sandboxes: s.get("isolated_agent_sandboxes").and_then(Value::as_bool),
             apply_now: None,
+            platform: None,
         })
         .unwrap_or_default();
     let features = obj
@@ -303,6 +306,9 @@ pub fn settings_body(patch: &SandboxSettings) -> Option<Value> {
     }
     if let Some(isolated) = patch.isolated_agent_sandboxes {
         body.insert("isolated_agent_sandboxes".into(), Value::Bool(isolated));
+    }
+    if let Some(platform) = patch.platform {
+        body.insert("platform".into(), platform.into());
     }
     if patch.apply_now == Some(true) {
         body.insert("apply_now".into(), Value::Bool(true));
