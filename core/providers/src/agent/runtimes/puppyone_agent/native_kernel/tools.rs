@@ -16,6 +16,19 @@ use std::sync::{Arc, LazyLock, Mutex};
 const READ_TOOLS: [&str; 4] = ["read", "grep", "find", "ls"];
 const WRITE_TOOLS: [&str; 2] = ["edit", "write"];
 const PUBLISH_GIT_TOOL: &str = "publishtogit";
+const COMPUTER_TOOL: &str = "computer";
+/// Names the desktop driver (`cua-driver`) of a cloud computer. Its launcher
+/// sets it, so the tool exists only where the desktop is the Agent's to use.
+pub const COMPUTER_DRIVER_ENV: &str = "PUPPYONE_COMPUTER_DRIVER";
+const COMPUTER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+const COMPUTER_GUIDE: &str = "Operate this computer's own desktop, which the user can watch live. \
+Runs one desktop driver action and returns its result as text. Work in the background: \
+`launch_app` {name} or `list_windows` {} gives `pid` and `window_id`; `get_window_state` {pid, window_id, query?} \
+returns the accessibility tree, whose rows carry an `element_token`; act with `click` {pid, element_token}, \
+`type_text` {pid, element_token?, text}, `press_key` {pid, key}, `hotkey` {pid, keys} or `scroll`; \
+then read `get_window_state` again to confirm the result, and never reuse a token from an older read. \
+`run_steps` {steps: [{tool, args}]} batches actions. For a web page in Chrome or Edge read \
+`get_guide` {topic: \"browser\"} first. `list_apps` {} lists programs.";
 
 /// Optional host-installed publisher for `publish_to_git` (used on headless
 /// cloud computer Hosts so Git publication signs through the Cloud's
@@ -90,13 +103,38 @@ fn validate_publish_input(input: &Value) -> Result<(Option<String>, Option<Strin
     Ok((remote, branch))
 }
 
+/// This computer's desktop driver, if its desktop is the Agent's to use.
+fn computer_driver() -> Option<PathBuf> {
+    std::env::var_os(COMPUTER_DRIVER_ENV)
+        .map(PathBuf::from)
+        .filter(|driver| driver.is_file())
+}
+
 /// The tool definitions the model sees.
 pub fn schema() -> Value {
+    schema_with(computer_driver().is_some())
+}
+
+pub fn schema_with(computer: bool) -> Value {
+    let mut tools = project_tools();
+    if computer {
+        tools.as_array_mut().unwrap().push(json!({ "type": "function", "function": { "name": COMPUTER_TOOL, "description": COMPUTER_GUIDE,
+            "parameters": { "type": "object", "properties": { "action": { "type": "string", "description": "The driver action, such as get_window_state." }, "arguments": { "type": "object", "description": "The action's arguments." } }, "required": ["action"], "additionalProperties": false } } }));
+    }
+    tools
+}
+
+fn project_tools() -> Value {
+    let shell = if cfg!(windows) {
+        "Windows PowerShell"
+    } else {
+        "shell"
+    };
     let path = json!({ "type": "string", "description": "Path relative to the project, or absolute inside it." });
     json!([
         { "type": "function", "function": { "name": "read", "description": "Read a UTF-8 file inside the project. Use offset and limit (1-based lines) for large files.",
             "parameters": { "type": "object", "properties": { "path": path, "offset": { "type": "number" }, "limit": { "type": "number" } }, "required": ["path"], "additionalProperties": false } } },
-        { "type": "function", "function": { "name": "bash", "description": "Run a shell command with the project as its working directory. Requires the user's approval.",
+        { "type": "function", "function": { "name": "bash", "description": format!("Run a {shell} command with the project as its working directory. Requires the user's approval."),
             "parameters": { "type": "object", "properties": { "command": { "type": "string" }, "timeout": { "type": "number" } }, "required": ["command"], "additionalProperties": false } } },
         { "type": "function", "function": { "name": "edit", "description": "Replace exactly one occurrence of oldText with newText in a project file. Requires the user's approval.",
             "parameters": { "type": "object", "properties": { "path": path, "oldText": { "type": "string" }, "newText": { "type": "string" } }, "required": ["path", "oldText", "newText"], "additionalProperties": false } } },
@@ -259,6 +297,7 @@ fn approval_request(tool_call_id: &str, tool: &str, input: &Value) -> Value {
     } else {
         "tool"
     };
+    let computer = tool == COMPUTER_TOOL;
     let target = tool_path(&input);
     let subject = if tool == PUBLISH_GIT_TOOL {
         input["message"]
@@ -267,6 +306,14 @@ fn approval_request(tool_call_id: &str, tool: &str, input: &Value) -> Value {
             .filter(|s| !s.is_empty())
             .map(str::to_string)
             .or_else(|| Some("Publish workspace changes to Git".to_string()))
+    } else if computer {
+        let action = input["action"].as_str().unwrap_or_default();
+        let arguments = input.get("arguments").map(Value::to_string);
+        Some(
+            format!("{action} {}", arguments.unwrap_or_default())
+                .trim()
+                .to_string(),
+        )
     } else {
         command.clone().or(target.clone())
     };
@@ -274,10 +321,14 @@ fn approval_request(tool_call_id: &str, tool: &str, input: &Value) -> Value {
         "command" => "Run command".to_string(),
         "file-change" => "Change project files".to_string(),
         "git-publish" => "Publish changes to Git".to_string(),
+        _ if computer => "Operate this computer's desktop".to_string(),
         _ => format!("Use {tool}"),
     };
     let allow_session = tool != PUBLISH_GIT_TOOL;
-    let scope_subject = if command_tool {
+    // One "allow for this session" covers the desktop, not one click of it.
+    let scope_subject = if computer {
+        Some(Value::from(COMPUTER_TOOL))
+    } else if command_tool {
         input.get("command").cloned()
     } else {
         target.map(Value::from)
@@ -448,6 +499,10 @@ pub fn execute(
                 ))
             }
             PUBLISH_GIT_TOOL => publish_to_git(root, profile, input, cancel),
+            COMPUTER_TOOL => {
+                let driver = computer_driver().ok_or("This computer has no desktop to operate.")?;
+                Ok((operate(&driver, root, input, cancel)?, json!({})))
+            }
             _ => Err(format!("Unsupported tool: {name}")),
         }
     })();
@@ -463,6 +518,38 @@ pub fn execute(
             details: json!({}),
         },
     }
+}
+
+/// Runs one desktop driver action. No shell is involved: the arguments reach
+/// the driver exactly as the model wrote them on every operating system.
+pub fn operate(
+    driver: &Path,
+    root: &Path,
+    input: &Value,
+    cancel: &AtomicBool,
+) -> Result<String, String> {
+    let action = input["action"].as_str().unwrap_or_default();
+    if action.is_empty()
+        || !action
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+    {
+        return Err("A desktop action name is required, such as get_window_state.".into());
+    }
+    let arguments = match input.get("arguments") {
+        None | Some(Value::Null) => json!({}),
+        Some(arguments) if arguments.is_object() => arguments.clone(),
+        Some(_) => return Err("Desktop action arguments must be an object.".into()),
+    };
+    crate::platform::process::run(
+        driver,
+        &["call", action, &arguments.to_string()],
+        root,
+        None,
+        COMPUTER_TIMEOUT,
+        cancel,
+    )
+    .map(|output| String::from_utf8_lossy(&output).into_owned())
 }
 
 fn run_git_argv(root: &Path, args: &[&str]) -> Result<String, String> {

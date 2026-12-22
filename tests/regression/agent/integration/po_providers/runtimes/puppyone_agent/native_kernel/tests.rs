@@ -567,3 +567,70 @@ fn publish_to_git_commits_and_pushes_local_repo_after_approval_and_skips_when_de
     });
     super::super::tools::set_git_publisher(prev);
 }
+
+#[test]
+fn the_desktop_tool_exists_only_where_a_launcher_offers_a_driver() {
+    let named = |schema: Value| -> Vec<String> {
+        let tools = schema.as_array().unwrap().iter();
+        tools
+            .map(|tool| tool["function"]["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let without = named(super::super::tools::schema());
+    let mut with = named(super::super::tools::schema_with(true));
+    assert!(!without.contains(&"computer".to_string()));
+    assert_eq!(with.pop().unwrap(), "computer");
+    assert_eq!(with, without);
+}
+
+#[test]
+fn one_session_approval_covers_the_desktop_but_not_the_shell() {
+    let (workspace, _) = directories();
+    let project = root(&workspace);
+    let ask = |name: &str, input: Value| match super::super::tools::policy(
+        &project, "call-1", name, &input,
+    ) {
+        super::super::tools::Policy::Confirm(request) => request,
+        _ => panic!("{name} must ask first"),
+    };
+    let click = ask(
+        "computer",
+        json!({ "action": "click", "arguments": { "pid": 7 } }),
+    );
+    let typed = ask("computer", json!({ "action": "type_text" }));
+    let shell = ask("bash", json!({ "command": "computer" }));
+    assert_eq!(click["title"], "Operate this computer's desktop");
+    assert_eq!(click["description"], r#"click {"pid":7}"#);
+    assert_eq!(click["allowSession"], true);
+    assert_eq!(click["scopeKey"], typed["scopeKey"]);
+    assert_ne!(click["scopeKey"], shell["scopeKey"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn desktop_arguments_reach_the_driver_without_a_shell() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (workspace, _) = directories();
+    let project = root(&workspace);
+    let driver = project.join("driver");
+    std::fs::write(&driver, "#!/bin/sh\nprintf '%s|' \"$@\"\n").unwrap();
+    std::fs::set_permissions(&driver, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let run = |input: Value| super::super::tools::operate(&driver, &project, &input, &cancel);
+    assert_eq!(
+        run(json!({ "action": "type_text", "arguments": { "text": "say \"hi\"; $(id) 你好" } }))
+            .unwrap(),
+        r#"call|type_text|{"text":"say \"hi\"; $(id) 你好"}|"#
+    );
+    assert_eq!(
+        run(json!({ "action": "list_windows" })).unwrap(),
+        "call|list_windows|{}|"
+    );
+    for bad in [
+        json!({}),
+        json!({ "action": "--socket" }),
+        json!({ "action": "click", "arguments": "pid" }),
+    ] {
+        assert!(run(bad).is_err());
+    }
+}
