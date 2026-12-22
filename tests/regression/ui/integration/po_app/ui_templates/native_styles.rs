@@ -2,9 +2,13 @@ use super::*;
 use po_ui_templates::ui::{Input, Scene, Session, SessionId, State};
 
 #[test]
-fn twelve_native_styles_reuse_the_host_without_a_worker() {
+fn bundled_native_styles_reuse_the_host_without_a_worker() {
     let c = catalog().unwrap();
-    assert_eq!(c.bundles.len(), 12);
+    let mut ids: Vec<_> = super::super::TemplateStore::bundled_ids().collect();
+    ids.sort_unstable();
+    let mut installed = c.bundles.keys().map(String::as_str).collect::<Vec<_>>();
+    installed.sort_unstable();
+    assert_eq!(installed, ids);
     let default = default_bundle().unwrap();
     assert_eq!(default.sidebar.len(), 5);
     assert_eq!(default.templates.len(), 32);
@@ -46,6 +50,75 @@ fn twelve_native_styles_reuse_the_host_without_a_worker() {
         }
     }
 }
+#[test]
+fn matinee_keeps_default_mounts_and_offers_only_an_explicit_chat_action() {
+    use po_ui_templates::surface::Slot;
+    use po_ui_templates::ui::{Action, Kind, View};
+    fn actions(node: &View, out: &mut Vec<Action>) {
+        out.extend(node.action);
+        for child in &node.children {
+            actions(child, out);
+        }
+    }
+    let catalog = catalog().unwrap();
+    for dark in [false, true] {
+        let skin = catalog.bundles["matinee"].appearance(dark);
+        assert_eq!(skin.panels.len(), 2);
+        for (panel, url) in [
+            ("hongguo", "https://hongguoduanju.com/"),
+            ("douyin", "https://www.douyin.com/"),
+        ] {
+            let leaf = skin.panels[panel].root.find(Slot::WebView).unwrap();
+            assert_eq!(leaf.webview_url().unwrap().as_str(), url);
+        }
+        for (width, local, states, expected) in [
+            (330, 1, vec![State::Running], None),
+            (680, 0, vec![State::Running, State::Unread], Some(2)),
+            (
+                1280,
+                1,
+                vec![State::Unread, State::Waiting, State::Waiting],
+                Some(2),
+            ),
+        ] {
+            let input = Input {
+                dark,
+                width,
+                local,
+                drawer: width > 1000,
+                sessions: states
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, state)| Session::new(i as u64 + 1, "Test", "Demo", state))
+                    .collect(),
+                ..Default::default()
+            };
+            let view = Scene::render(&input, skin.native.unwrap().views);
+            view.validate(&input).unwrap();
+            let base = Scene::render(&input, Default::default());
+            assert_eq!(
+                view.root.find(&Kind::Workbench),
+                base.root.find(&Kind::Workbench)
+            );
+            assert_eq!(
+                view.root.find(&Kind::Sidebar),
+                base.root.find(&Kind::Sidebar)
+            );
+            assert_eq!(view.root.find(&Kind::Drawer), base.root.find(&Kind::Drawer));
+            assert_eq!(view.chat, base.chat);
+            assert_eq!(view.turn, base.turn);
+            let mut actual = Vec::new();
+            actions(&view.root, &mut actual);
+            let mut wanted: Vec<_> = expected
+                .into_iter()
+                .map(|id| Action::OpenChat(SessionId(id)))
+                .collect();
+            wanted.push(Action::Toggle(0));
+            assert_eq!(actual, wanted);
+        }
+    }
+}
+
 #[gpui::test]
 fn native_page_mounts_are_single_owner_and_keep_unused_controls(cx: &mut gpui::TestAppContext) {
     use gpui::{div, prelude::*};
@@ -258,6 +331,7 @@ fn reading_type_survives_a_renamed_copy_and_keeps_compact_controls(cx: &mut gpui
                 None,
                 Some("default"),
                 Some("official"),
+                Some("matinee"),
                 Some("my-copy"),
                 Some("sparse"),
             ] {
@@ -321,7 +395,7 @@ fn reading_type_survives_a_renamed_copy_and_keeps_compact_controls(cx: &mut gpui
                 }
             }
             for id in definitions().iter().map(|s| s.id) {
-                if id != "default" {
+                if !matches!(id, "default" | "matinee") {
                     prefs.experimental.workbench_template = Some(id.to_owned());
                     let v = ui_templates::selected_visuals(&prefs, dark, cx);
                     assert!(v.conversation.is_none(), "{id}");
