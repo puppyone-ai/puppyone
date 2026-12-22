@@ -1391,6 +1391,21 @@ fn check_agent_screen(cx: &mut TestAppContext, custom: bool) {
         assert!(!s.cloud.read(cx).screen_shown(cx));
     });
 
+    // A temporary settings visit restores the same Screen, without requesting
+    // activation. This return path must also work with a custom drawer header.
+    view.update(cx, |s, cx| {
+        s.sidebar.update(cx, |sidebar, cx| sidebar.open_computer_settings(cx));
+    });
+    draw(cx);
+    let back = cx.debug_bounds("inspector-settings-back").unwrap().center();
+    cx.simulate_click(back, Modifiers::none());
+    draw(cx);
+    assert!(cx.debug_bounds("inspector-screen-activate").is_some());
+    view.read_with(cx, |s, cx| {
+        assert!(s.right_shows(Surface::Screen, cx));
+        assert!(!s.cloud.read(cx).screen_shown(cx));
+    });
+
     // Turning off the Cloud Computer Screen experimental flag hides the Screen
     // tab and falls back cleanly to Files.
     view.update(cx, |s, cx| {
