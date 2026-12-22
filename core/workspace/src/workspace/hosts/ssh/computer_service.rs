@@ -23,7 +23,7 @@ impl Connection {
         id: ChannelId,
         session: &mut Session,
     ) -> Result<(), russh::Error> {
-        if !self.allows(Capability::Read) {
+        if self.authorize(Capability::Read).is_none() {
             return session.channel_failure(id);
         }
         let Some(channel) = self.channels.remove(&id) else {
@@ -31,16 +31,18 @@ impl Connection {
         };
         session.channel_success(id)?;
         let (host, folder) = (self.host.clone(), self.folder.clone());
-        let allow: lines::Allow = {
-            let (host, folder) = (host.clone(), folder.clone());
-            Arc::new(move |capability| host.allows(&folder, Some(capability)))
-        };
-        tokio::spawn(lines::serve(
+        let allow = self.permission_check();
+        let once = !self.desktop();
+        if once {
+            self.authority = None;
+        }
+        tokio::spawn(lines::serve_files(
             channel.into_stream(),
             host.files.clone(),
             host.git.clone(),
             folder,
             allow,
+            once,
         ));
         Ok(())
     }

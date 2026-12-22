@@ -16,6 +16,7 @@ pub(crate) struct Resolved {
     pub(crate) alias: String,
     label: String,
     folders: Vec<(String, Target)>,
+    reads: Vec<(String, Target)>,
 }
 
 impl DraftComputer {
@@ -54,6 +55,17 @@ impl DraftComputer {
             let hosts = hosts::current(cx)
                 .and_then(|catalog| catalog.hosts())
                 .ok_or_else(|| t("agent.computer.unavailable"))?;
+            let reads = peer
+                .folders
+                .iter()
+                .filter_map(|f| {
+                    let target = f.read.as_ref()?;
+                    choice
+                        .reads
+                        .contains(target)
+                        .then(|| (f.name.clone(), target.clone()))
+                })
+                .collect();
             let folders = peer
                 .folders
                 .into_iter()
@@ -65,6 +77,7 @@ impl DraftComputer {
             return Ok(Some(Resolved {
                 hosts,
                 alias: choice.alias.clone(),
+                reads,
                 label: peer.label,
                 folders,
             }));
@@ -126,6 +139,7 @@ impl Resolved {
         };
         ComputerSelection {
             hosts: self.hosts,
+            reads: self.reads,
             access,
             alias: self.alias,
         }

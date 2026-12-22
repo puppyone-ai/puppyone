@@ -243,7 +243,7 @@ async fn stdio_uses_only_the_approved_arguments_once_and_revokes_on_drop() {
     let lease = Lease::open(hosts, target, "CNM".into()).await.unwrap();
     let server = stdio::Session::new().unwrap();
     let approved = json!({"computer":"CNM","argv":["echo","ok"]});
-    let call = stdio::Call::parse(&approved).unwrap();
+    let call = stdio::Call::parse_tool(stdio::TOOL, &approved).unwrap();
     let run = |args: serde_json::Value| {
         let dir = server.directory().to_owned();
         tokio::task::spawn_blocking(move || {
@@ -284,4 +284,94 @@ async fn stdio_uses_only_the_approved_arguments_once_and_revokes_on_drop() {
     drop(lease);
     assert_eq!(run(approved).await.unwrap()["isError"], true);
     assert_eq!(cloud.tunnels.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn approved_file_requests_work_without_terminal_and_stay_in_the_selected_folder() {
+    use crate::workspace::hosts::{
+        files::{Folders, Grant},
+        protocol::Capability,
+        testing::{DEVICE, fake_computer},
+    };
+    use serde_json::json;
+    struct ReadOnly(std::path::PathBuf);
+    impl Folders for ReadOnly {
+        fn resolve(&self, folder: &str) -> Option<Grant> {
+            (folder == FOLDER).then(|| Grant {
+                root: self.0.clone(),
+                active: true,
+                capabilities: vec![Capability::Read],
+            })
+        }
+    }
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("sample.txt"), "fixture").unwrap();
+    let cloud = fake_computer(
+        DEVICE,
+        Arc::new(ReadOnly(
+            crate::platform::paths::canonical_user_path(root.path()).unwrap(),
+        )),
+        None,
+    );
+    let hosts = Hosts::new(cloud.clone());
+    let device = hosts.catalog().await.unwrap().remove(0);
+    let read = Target::readable(&device, FOLDER).unwrap();
+    let lease = Lease::open_with_files(
+        hosts,
+        CommandAccess::MentionOnly,
+        "CNM".into(),
+        vec![("Home".into(), read)],
+    )
+    .await
+    .unwrap();
+    let dir = Path::new(&lease.reference.executable).parent().unwrap();
+    for args in [
+        vec!["ls", "Other", "Home"],
+        vec!["ls", "CNM", "Other"],
+        vec!["read", "CNM", "Home", "../x"],
+        vec!["exec", "CNM", "--", "ls"],
+    ] {
+        let args: Vec<_> = args.into_iter().map(str::to_owned).collect();
+        assert_ne!(
+            invoke(dir, &args, &mut vec![], &mut vec![]).await.unwrap(),
+            0
+        );
+    }
+    let mut out = vec![];
+    assert_eq!(
+        invoke(
+            dir,
+            &["folders".into(), "CNM".into()],
+            &mut out,
+            &mut vec![]
+        )
+        .await
+        .unwrap(),
+        0
+    );
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&out).unwrap(),
+        json!({"folders":["Home"]})
+    );
+    assert!(cloud.tunnels.lock().unwrap().is_empty());
+    let server = stdio::Session::new().unwrap();
+    for (operation, path, expected) in [
+        ("list", "", "sample.txt"),
+        ("read", "sample.txt", "fixture"),
+    ] {
+        let args = json!({"computer":"CNM","operation":operation,"folder":"Home","path":path});
+        let call = stdio::Call::parse_tool(stdio::FILES, &args).unwrap();
+        assert!(stdio::Call::parse_tool(stdio::TOOL, &args).is_none());
+        let _approval = server.handoff(&call, &lease.reference).unwrap();
+        let directory = server.directory().to_owned();
+        tokio::task::spawn_blocking(move || {
+            let message=json!({"id":7,"method":"tools/call","params":{"name":stdio::FILES,"arguments":args}});
+            let reply=stdio::request(&directory,&message).unwrap();
+            assert_eq!(reply["result"]["isError"],false,"{reply}");
+            assert!(reply.to_string().contains(expected));
+            assert!(!reply.to_string().contains("display_path"));
+            assert_eq!(stdio::request(&directory,&message).unwrap()["result"]["isError"],true);
+        }).await.unwrap();
+    }
+    assert_eq!(cloud.tunnels.lock().unwrap().len(), 2);
 }

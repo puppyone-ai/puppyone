@@ -1,6 +1,7 @@
 //! A provider launches the installed desktop binary under a per-turn CLI
 //! name. The client owns the local endpoint, account and selected target.
 //! The CLI never loads the desktop account or an SSH private key.
+mod files;
 pub mod stdio;
 use super::{Hosts, Output, Target};
 use crate::agent::contract::session_port::ComputerReference;
@@ -53,7 +54,7 @@ impl CommandAccess {
         match self {
             Self::Folder(target) => Ok(target),
             Self::MentionOnly => Err(
-                "No shared project allows Terminal on this computer. Do not run this command elsewhere.",
+                "No shared project allows Terminal for this selection. No command was sent. Files access is separate. Do not run this command elsewhere.",
             ),
             Self::Ask { folders, request } => {
                 let (reply, answer) = oneshot::channel();
@@ -87,6 +88,16 @@ impl Lease {
         access: impl Into<CommandAccess>,
         alias: String,
     ) -> io::Result<Self> {
+        Self::open_with_files(hosts, access, alias, Vec::new()).await
+    }
+
+    pub async fn open_with_files(
+        hosts: Arc<Hosts>,
+        access: impl Into<CommandAccess>,
+        alias: String,
+        reads: Vec<(String, Target)>,
+    ) -> io::Result<Self> {
+        let reads = Arc::new(reads);
         let folder = access.into().resolve().boxed().shared();
         let directory = tempfile::Builder::new()
             .prefix("po-turn-")
@@ -122,10 +133,11 @@ impl Lease {
                         stream = listener.accept(), if requests.len() < 8 => {
                             let Ok(mut stream) = stream else { break };
                             let (hosts, folder, alias) = (hosts.clone(), folder.clone(), alias.clone());
+                            let reads = reads.clone();
                             requests.spawn(async move {
                                 let ready = timeout(Duration::from_secs(5), request(&mut stream, &token)).await;
                                 if let Ok(Ok(args)) = ready {
-                                    let _ = respond(&mut stream, &hosts, folder, &alias, &args).await;
+                                    let _ = respond(&mut stream, &hosts, folder, &reads, &alias, &args).await;
                                 }
                             });
                         }
@@ -172,6 +184,7 @@ async fn respond(
     stream: &mut local_ipc::Stream,
     hosts: &Hosts,
     folder: TurnFolder,
+    reads: &[(String, Target)],
     alias: &str,
     args: &[String],
 ) -> io::Result<()> {
@@ -179,6 +192,24 @@ async fn respond(
         [op] if op == "list" => {
             frame(stream, STDOUT, format!("{alias}\n").as_bytes()).await?;
             0
+        }
+        [op, name, rest @ ..]
+            if name == alias && matches!(op.as_str(), "folders" | "ls" | "read") =>
+        {
+            let result = tokio::select! {
+                _ = stream.read_u8() => return Ok(()),
+                result = files::request(hosts, reads, op, rest) => result,
+            };
+            match result {
+                Ok(data) => {
+                    frame(stream, STDOUT, &data).await?;
+                    0
+                }
+                Err(reason) => {
+                    frame(stream, STDERR, reason.as_bytes()).await?;
+                    125
+                }
+            }
         }
         [op, name, sep, argv @ ..]
             if op == "exec" && name == alias && sep == "--" && !argv.is_empty() =>
@@ -227,7 +258,7 @@ async fn respond(
             frame(
                 stream,
                 STDERR,
-                format!("Usage: computer list | computer exec {alias} -- PROGRAM [ARGS...]\n")
+                format!("Usage: computer list | computer folders {alias} | computer ls {alias} FOLDER [PATH] | computer read {alias} FOLDER PATH | computer exec {alias} -- PROGRAM [ARGS...]\n")
                     .as_bytes(),
             )
             .await?;
@@ -250,7 +281,9 @@ pub fn dispatch() -> Option<i32> {
         if args.next().as_deref() != Some(stdio::SWITCH.as_ref()) {
             return None;
         }
-        let Some(dir) = args.next() else { return Some(2) };
+        let Some(dir) = args.next() else {
+            return Some(2);
+        };
         return Some(if stdio::run(dir.into()).is_ok() { 0 } else { 1 });
     }
     let dir = path.parent()?;

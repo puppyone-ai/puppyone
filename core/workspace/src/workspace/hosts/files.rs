@@ -38,6 +38,11 @@ pub struct Grant {
     pub active: bool,
     pub capabilities: Vec<Capability>,
 }
+impl Grant {
+    pub(super) fn allows(&self, action: Capability) -> bool {
+        self.active && super::access::FolderAccess::from_grants(&self.capabilities).allows(action)
+    }
+}
 /// The host's registry: `None` for a folder it does not serve.
 pub trait Folders: Send + Sync {
     fn resolve(&self, folder: &str) -> Option<Grant>;
@@ -162,7 +167,7 @@ fn admit_root(
     capability: Capability,
 ) -> Result<(Dir, PathBuf), &'static str> {
     let grant = folders.resolve(folder).ok_or("folder_unavailable")?;
-    if !grant.active || !grant.capabilities.contains(&capability) {
+    if !grant.allows(capability) {
         return Err("folder_unavailable");
     }
     let meta = std::fs::symlink_metadata(&grant.root).map_err(|_| "root_changed")?;

@@ -11,25 +11,78 @@ use std::{
 };
 
 pub const TOOL: &str = "computer_exec";
+pub const FILES: &str = "computer_files";
 pub const SWITCH: &str = "--puppyone-computer-stdio";
 const PREFIX: &str = "po-calls-";
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct ExecArgs {
+    computer: String,
+    argv: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileArgs {
+    computer: String,
+    operation: String,
+    folder: Option<String>,
+    path: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
 pub struct Call {
     pub computer: String,
+    pub operation: &'static str,
     pub argv: Vec<String>,
 }
 
 impl Call {
-    pub fn parse(value: &Value) -> Option<Self> {
-        let call: Self = serde_json::from_value(value.clone()).ok()?;
-        if call.computer.is_empty()
-            || call.argv.first()?.is_empty()
-            || call.argv.len() > 128
-            || call.argv.iter().any(|s| s.contains('\0'))
-            || serde_json::to_vec(&call).ok()?.len() > 4096
-        {
+    pub fn parse_tool(tool: &str, value: &Value) -> Option<Self> {
+        if serde_json::to_vec(value).ok()?.len() > 4096 {
+            return None;
+        }
+        let call = match tool {
+            TOOL => {
+                let ExecArgs { computer, argv } = serde_json::from_value(value.clone()).ok()?;
+                if argv.first()?.is_empty() || argv.len() > 128 {
+                    return None;
+                }
+                Self {
+                    computer,
+                    operation: "exec",
+                    argv,
+                }
+            }
+            FILES => {
+                let FileArgs {
+                    computer,
+                    operation,
+                    folder,
+                    path,
+                } = serde_json::from_value(value.clone()).ok()?;
+                let (operation, argv) = match (operation.as_str(), folder, path) {
+                    ("folders", None, None) => ("folders", vec![]),
+                    ("list", Some(folder), path) if !folder.is_empty() => {
+                        ("ls", vec![folder, path.unwrap_or_default()])
+                    }
+                    ("read", Some(folder), Some(path))
+                        if !folder.is_empty() && !path.is_empty() =>
+                    {
+                        ("read", vec![folder, path])
+                    }
+                    _ => return None,
+                };
+                Self {
+                    computer,
+                    operation,
+                    argv,
+                }
+            }
+            _ => return None,
+        };
+        if call.computer.is_empty() || call.argv.iter().any(|s| s.contains('\0')) {
             return None;
         }
         Some(call)
@@ -125,8 +178,8 @@ fn reply(message: &str, error: bool) -> Value {
     json!({"content":[{"type":"text","text":message}],"isError":error})
 }
 
-fn execute(dir: &Path, args: &Value) -> Value {
-    let Some(call) = Call::parse(args) else {
+fn execute(dir: &Path, tool: &str, args: &Value) -> Value {
+    let Some(call) = Call::parse_tool(tool, args) else {
         return reply("Invalid computer command.", true);
     };
     let Ok(reference) = take(dir, &call) else {
@@ -138,7 +191,10 @@ fn execute(dir: &Path, args: &Value) -> Value {
     let Some(turn) = Path::new(&reference.executable).parent() else {
         return reply("This computer selection expired.", true);
     };
-    let mut args = vec!["exec".into(), reference.alias, "--".into()];
+    let mut args = vec![call.operation.into(), reference.alias];
+    if call.operation == "exec" {
+        args.push("--".into());
+    }
     args.extend(call.argv);
     let (mut stdout, mut stderr) = (Output::default(), Output::default());
     match runtime().block_on(invoke(turn, &args, &mut stdout, &mut stderr)) {
@@ -171,8 +227,17 @@ pub(super) fn request(dir: &Path, msg: &Value) -> Option<Value> {
                 "computer":{"type":"string","description":"Selected computer alias without @"},
                 "argv":{"type":"array","minItems":1,"maxItems":128,"items":{"type":"string"}}
             }}
+        },{
+            "name":FILES,
+            "description":"Read files on the computer selected with @ this turn. Use folders first to discover authorized labels, list with an exact folder label, or read with a label and a relative UTF-8 file path. No shell access.",
+            "inputSchema":{"type":"object","additionalProperties":false,"required":["computer","operation"],"properties":{
+                "computer":{"type":"string"},"operation":{"type":"string","enum":["folders","list","read"]},
+                "folder":{"type":"string"},"path":{"type":"string"}
+            }}
         }]}),
-        "tools/call" if params["name"] == TOOL => execute(dir, &params["arguments"]),
+        "tools/call" if params["name"] == TOOL || params["name"] == FILES => {
+            execute(dir, params["name"].as_str()?, &params["arguments"])
+        }
         _ => {
             return Some(
                 json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Unknown method or tool"}}),

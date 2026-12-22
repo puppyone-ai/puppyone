@@ -202,6 +202,14 @@ impl Cloud for Fake {
     ) -> Result<Value, HostError> {
         self.issue(device, public_key, format!("exec-v1:{ACCOUNT}:{folder}"))
     }
+    fn read_certificate(
+        &self,
+        device: &str,
+        folder: &str,
+        public_key: &str,
+    ) -> Result<Value, HostError> {
+        self.issue(device, public_key, format!("read-v1:{ACCOUNT}:{folder}"))
+    }
     fn origin(&self) -> url::Url {
         url::Url::parse("https://api.puppyone.ai").unwrap()
     }

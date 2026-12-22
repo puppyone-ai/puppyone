@@ -1832,7 +1832,8 @@ fn computer_approval_binds_one_native_call_to_the_selected_turn() {
             .next()
             .unwrap();
         assert_eq!(spec["tools"]["computer_exec"]["approval_mode"], "prompt");
-        assert_eq!(spec["enabled_tools"], json!(["computer_exec"]));
+        assert_eq!(spec["enabled_tools"], json!(["computer_exec", "computer_files"]));
+        assert_eq!(spec["tools"]["computer_files"]["approval_mode"], "prompt");
         let directory = std::path::Path::new(spec["args"][1].as_str().unwrap());
         let count = || std::fs::read_dir(directory).unwrap().count();
         let path = std::env::temp_dir()
@@ -1884,6 +1885,24 @@ fn computer_approval_binds_one_native_call_to_the_selected_turn() {
         assert!(resolve(3, "acceptForSession").is_err());
         assert_eq!(count(), 0);
         resolve(3, "decline").unwrap();
+        assert_eq!(response(), "decline");
+        assert_eq!(count(), 0);
+        let list = |id, alias| {
+            connection.emit(request(json!({
+                "method":"mcpServer/elicitation/request","id":id,"params":{
+                    "threadId":"thread-1","turnId":"turn-1","mode":"form","serverName":server,
+                    "_meta":{"codex_approval_kind":"mcp_tool_call","tool_name":"computer_files",
+                        "tool_params":{"computer":alias,"operation":"list","folder":"Home"}}
+                }
+            })))
+        };
+        list(6, "other");
+        assert_eq!(response(), "cancel");
+        list(7, "CNM");
+        let event = events.borrow().last().unwrap().clone();
+        assert_eq!(event["type"], "approval.requested");
+        assert!(event["payload"]["command"].as_str().unwrap().contains("Home"));
+        resolve(7, "decline").unwrap();
         assert_eq!(response(), "decline");
         assert_eq!(count(), 0);
         ask(4, "turn-1", "CNM");

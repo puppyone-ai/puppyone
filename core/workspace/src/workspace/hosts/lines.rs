@@ -96,6 +96,20 @@ pub async fn serve<S>(
 ) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
+    serve_files(stream, files, git, folder, allow, false).await
+}
+
+/// A delegated channel serves exactly one list or read, never a watch, Git or a mutation.
+pub(super) async fn serve_files<S>(
+    stream: S,
+    files: Arc<FileService>,
+    git: Option<Arc<super::git::GitService>>,
+    folder: String,
+    allow: Allow,
+    read_once: bool,
+) where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
     let (read, write) = tokio::io::split(stream);
     let mut reader = BufReader::new(read);
     let send = writer(write);
@@ -108,6 +122,9 @@ pub async fn serve<S>(
         let Some(id) = message["id"].as_u64() else {
             break;
         };
+        if read_once && message["op"] != "request" {
+            break;
+        }
         match message["op"].as_str() {
             Some("unwatch") => {
                 watches.remove(&id);
@@ -141,6 +158,10 @@ pub async fn serve<S>(
                     let _ = send.send(json!({"id": id, "error": "unsupported"}));
                     continue;
                 };
+                if read_once && !matches!(request, Request::List { .. } | Request::Read { .. }) {
+                    let _ = send.send(json!({"id": id, "error": "folder_unavailable"}));
+                    break;
+                }
                 inflight.fetch_add(1, Ordering::SeqCst);
                 let (files, git, folder, allow, send, inflight) = (
                     files.clone(),
@@ -187,6 +208,9 @@ pub async fn serve<S>(
                     let _ = send.send(reply);
                     inflight.fetch_sub(1, Ordering::SeqCst);
                 });
+                if read_once {
+                    break;
+                }
             }
             _ => {
                 let _ = send.send(json!({"id": id, "error": "unsupported"}));

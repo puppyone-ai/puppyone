@@ -22,6 +22,7 @@ pub(crate) struct Choice {
     device: String,
     registration: String,
     targets: Vec<Target>,
+    reads: Vec<Target>,
 }
 
 #[derive(Clone, Default)]
@@ -94,6 +95,7 @@ struct Folder {
     id: String,
     name: String,
     command: Option<Target>,
+    read: Option<Target>,
 }
 
 struct Peer {
@@ -118,7 +120,14 @@ impl Peer {
                 .filter_map(|f| f.command.clone())
                 .collect(),
         };
+        let reads = self
+            .folders
+            .iter()
+            .filter(|f| folder.is_none() || f.command.as_ref() == folder)
+            .filter_map(|f| f.read.clone())
+            .collect();
         Choice {
+            reads,
             device: self.id.clone(),
             registration: self.registration.clone(),
             alias: self.alias.clone(),
@@ -132,6 +141,10 @@ impl Peer {
             && self.id == choice.device
             && self.registration == choice.registration
             && self.alias == choice.alias
+            && choice
+                .reads
+                .iter()
+                .all(|t| self.folders.iter().any(|f| f.read.as_ref() == Some(t)))
             && choice
                 .targets
                 .iter()
@@ -169,6 +182,7 @@ fn rows(cx: &App) -> Vec<Peer> {
                     let name = device.path_label(path);
                     let command = Target::resolve(device, &path.id);
                     Folder {
+                        read: Target::readable(device, &path.id),
                         id: path.id.clone(),
                         name,
                         command,

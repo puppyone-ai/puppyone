@@ -5,7 +5,7 @@
 //! The host: its identity is this device's registered Ed25519 key; a
 //! client logs in only with an Ed25519 user certificate from the Cloud's SSH
 //! authority, for this device (principal), for this computer's account (key
-//! id `user:<account>` or `exec-v1:<account>:<folder>`), valid now, with no critical options. The SSH user
+//! id `user:<account>` or a folder-bound `read-v1` / `exec-v1` scope), valid now, with no critical options. The SSH user
 //! is the folder, which must be the folder the tunnel was admitted for and
 //! still shared here. It serves the `puppyone-files` subsystem, and shell,
 //! pty and exec when an execution service is present; no forwarding of any
@@ -38,6 +38,8 @@ use std::{
 use tokio::io::{AsyncRead, AsyncWrite};
 
 mod agent_service;
+mod authorization;
+use authorization::Authority;
 mod computer_service;
 
 /// The scope comes exclusively from the CA-signed key ID. Unknown or consumed
@@ -46,6 +48,7 @@ mod computer_service;
 enum Scope {
     Desktop,
     Exec { expires: u64 },
+    Read { expires: u64 },
 }
 
 /// At most this many SSH connections at once on a host.
@@ -120,6 +123,11 @@ fn certificate_scope(
             expires: certificate.valid_before(),
         });
     }
+    if folder.is_some_and(|id| certificate.key_id() == format!("read-v1:{account}:{id}")) {
+        return Ok(Scope::Read {
+            expires: certificate.valid_before(),
+        });
+    }
     Err("certificate is for another account or folder")
 }
 
@@ -142,9 +150,9 @@ type OpenChannel = (String, Capability, tokio::sync::watch::Sender<bool>);
 /// Only personal Hosts install this replay guard. Its lifetime is the Host
 /// listener's, shared by all its SSH connections. Never evict live keys.
 #[derive(Default)]
-struct ExecKeys(Mutex<HashMap<ssh_key::Fingerprint, u64>>);
+struct RestrictedKeys(Mutex<HashMap<ssh_key::Fingerprint, u64>>);
 
-impl ExecKeys {
+impl RestrictedKeys {
     fn claim(&self, certificate: &Certificate, now: u64) -> bool {
         let key = certificate
             .public_key()
@@ -176,7 +184,7 @@ pub struct HostSsh {
     /// Channel 1 structured Agent session daemon (`puppyone-agent-session`)
     /// used in tests and Phase 3.
     pub agent_sessions: Option<Arc<dyn Channel1Handler>>,
-    exec_keys: Option<Arc<ExecKeys>>,
+    restricted_keys: Option<Arc<RestrictedKeys>>,
     connections: Arc<Mutex<HashMap<u64, Open>>>,
     channel_stops: Arc<Mutex<HashMap<u64, OpenChannel>>>,
     /// Terminals and Agents other computers run here now (`running`).
@@ -211,7 +219,7 @@ impl HostSsh {
             git: None,
             agent_bridge_dir: None,
             agent_sessions: None,
-            exec_keys: None,
+            restricted_keys: None,
             connections: Arc::default(),
             channel_stops: Arc::default(),
             running: Arc::default(),
@@ -219,13 +227,13 @@ impl HostSsh {
         }
     }
     pub(super) fn enable_computer_cli(&mut self) {
-        self.exec_keys = Some(Arc::default());
+        self.restricted_keys = Some(Arc::default());
     }
 
-    fn allows(&self, folder: &str, capability: Option<Capability>) -> bool {
-        self.folders.resolve(folder).is_some_and(|grant| {
-            grant.active && capability.is_none_or(|c| grant.capabilities.contains(&c))
-        })
+    fn shared(&self, folder: &str) -> bool {
+        self.folders
+            .resolve(folder)
+            .is_some_and(|g| g.allows(Capability::Read))
     }
     /// The folders being reached now, one entry per connection.
     pub fn connections(&self) -> Vec<String> {
@@ -289,7 +297,7 @@ impl HostSsh {
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
         if uuid::Uuid::parse_str(&folder).is_err()
-            || !self.allows(&folder, None)
+            || !self.shared(&folder)
             || self.connections.lock().unwrap().len() >= MAX_CONNECTIONS
         {
             return false;
@@ -310,7 +318,7 @@ impl HostSsh {
             ..Default::default()
         });
         let handler = Connection {
-            scope: None,
+            authority: None,
             host: self.clone(),
             folder,
             channels: HashMap::new(),
@@ -341,7 +349,7 @@ impl HostSsh {
 
 /// One SSH connection to the host.
 struct Connection {
-    scope: Option<Scope>,
+    authority: Option<Authority>,
     host: HostSsh,
     folder: String,
     channels: HashMap<ChannelId, Channel<Msg>>,
@@ -352,11 +360,27 @@ struct Connection {
 }
 impl Connection {
     fn desktop(&self) -> bool {
-        self.scope == Some(Scope::Desktop)
+        self.authority.as_ref().is_some_and(Authority::desktop)
     }
 
-    fn allows(&self, capability: Capability) -> bool {
-        self.host.allows(&self.folder, Some(capability))
+    fn authorize(&self, action: Capability) -> Option<super::files::Grant> {
+        self.authority
+            .as_ref()?
+            .authorize(&self.host, &self.folder, action)
+    }
+
+    fn permission_check(&self) -> lines::Allow {
+        let (authority, host, folder) = (
+            self.authority.clone(),
+            self.host.clone(),
+            self.folder.clone(),
+        );
+        Arc::new(move |action| {
+            authority
+                .as_ref()
+                .and_then(|a| a.authorize(&host, &folder, action))
+                .is_some()
+        })
     }
     fn now() -> u64 {
         std::time::SystemTime::now()
@@ -374,17 +398,14 @@ impl Connection {
         let pty = self.ptys.get(&id).cloned();
         use super::exec::Run;
         let ordinary = matches!(run, Run::Command(_));
-        let permitted = match self.scope {
-            Some(Scope::Desktop) => ordinary || pty.is_some(),
-            Some(Scope::Exec { expires }) => ordinary && pty.is_none() && Self::now() < expires,
-            None => false,
+        // Interactive and provider sessions are Desktop-only. The authority
+        // below checks the actual action and expiry for ordinary commands.
+        let permitted = if self.desktop() {
+            ordinary || pty.is_some()
+        } else {
+            ordinary && pty.is_none()
         };
-        let allowed = permitted
-            && self
-                .host
-                .folders
-                .resolve(&self.folder)
-                .is_some_and(|grant| run.allowed(&grant));
+        let allowed = permitted && self.authorize(run.capability()).is_some();
         let Some(execution) = self.host.execution.clone().filter(|_| allowed) else {
             return session.channel_failure(id);
         };
@@ -394,7 +415,7 @@ impl Connection {
         let run = if self.desktop() {
             run
         } else {
-            self.scope = None; // Spend this connection before dispatch, including on spawn failure.
+            self.authority = None; // Spend this connection before dispatch, including on spawn failure.
             let Run::Command(command) = run else {
                 return session.channel_failure(id);
             };
@@ -478,7 +499,7 @@ impl server::Handler for Connection {
         user: &str,
         certificate: &Certificate,
     ) -> Result<Auth, Self::Error> {
-        if user != self.folder || !self.host.allows(&self.folder, None) {
+        if user != self.folder || !self.host.shared(&self.folder) {
             return Ok(Auth::reject());
         }
         let identity = &self.host.identity;
@@ -498,17 +519,17 @@ impl server::Handler for Connection {
             other => other,
         };
         Ok(match verdict {
-            Ok(Scope::Exec { .. })
+            Ok(Scope::Exec { .. } | Scope::Read { .. })
                 if !self
                     .host
-                    .exec_keys
+                    .restricted_keys
                     .as_ref()
                     .is_some_and(|keys| keys.claim(certificate, Self::now())) =>
             {
                 Auth::reject()
             }
             Ok(scope) => {
-                self.scope = Some(scope);
+                self.authority = Some(Authority::verified(identity, &self.folder, scope));
                 Auth::Accept
             }
             Err(_) => Auth::reject(),
@@ -530,11 +551,8 @@ impl server::Handler for Connection {
         name: &str,
         session: &mut Session,
     ) -> Result<(), Self::Error> {
-        if !self.desktop() {
-            return session.channel_failure(id);
-        }
         match name {
-            AGENT_SESSION_SUBSYSTEM => self.agent_session(id, session),
+            AGENT_SESSION_SUBSYSTEM if self.desktop() => self.agent_session(id, session),
             FILES_SUBSYSTEM => self.files(id, session),
             _ => session.channel_failure(id),
         }

@@ -8,6 +8,21 @@ use super::{
 use russh::ChannelMsg;
 pub mod cli;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Purpose {
+    Read,
+    Exec,
+}
+
+impl Purpose {
+    pub(super) fn prefix(self) -> &'static str {
+        match self {
+            Self::Read => "read-v1",
+            Self::Exec => "exec-v1",
+        }
+    }
+}
+
 /// A choice made by the user. Names are for presentation only.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Target {
@@ -15,15 +30,28 @@ pub struct Target {
     registration: String,
     folder: String,
     revision: i64,
+    pub(super) purpose: Purpose,
 }
 
 impl Target {
     pub fn resolve(device: &Device, folder: &str) -> Option<Self> {
+        Self::for_action(device, folder, Purpose::Exec)
+    }
+
+    pub fn readable(device: &Device, folder: &str) -> Option<Self> {
+        Self::for_action(device, folder, Purpose::Read)
+    }
+
+    fn for_action(device: &Device, folder: &str, purpose: Purpose) -> Option<Self> {
         if device.managed_by.is_some() || device.id.starts_with("vm:") {
             return None;
         }
-        let path = device.resolve_folder(Some(folder), Capability::Shell)?;
-        if path.is_home {
+        let action = match purpose {
+            Purpose::Read => Capability::Read,
+            Purpose::Exec => Capability::Shell,
+        };
+        let path = device.resolve_folder(Some(folder), action)?;
+        if path.is_home && purpose == Purpose::Exec {
             return None;
         }
         Some(Self {
@@ -31,11 +59,12 @@ impl Target {
             registration: device.registration().to_owned(),
             folder: path.id.clone(),
             revision: path.revision,
+            purpose,
         })
     }
 
     pub(super) fn matches(&self, device: &Device, folder: &str) -> bool {
-        Self::resolve(device, folder).as_ref() == Some(self)
+        Self::for_action(device, folder, self.purpose).as_ref() == Some(self)
     }
 }
 
@@ -76,12 +105,31 @@ pub enum Output {
 }
 
 impl Hosts {
+    /// A delegated reader gets exactly one Files request on its own connection.
+    async fn computer_read(
+        &self,
+        target: &Target,
+        request: super::protocol::Request,
+    ) -> Result<serde_json::Value, HostError> {
+        use super::protocol::Request;
+        if target.purpose != Purpose::Read
+            || !matches!(request, Request::List { .. } | Request::Read { .. })
+        {
+            return Err(HostError::new("not_allowed"));
+        }
+        let (access, _) = self.connect(&target.folder, Some(target)).await?;
+        access.files().await?.request(&request).await
+    }
+
     /// One connection per non-interactive command. No implicit retries.
     pub async fn computer_exec(
         &self,
         target: &Target,
         argv: &[String],
     ) -> Result<Command, HostError> {
+        if target.purpose != Purpose::Exec {
+            return Err(HostError::new("not_allowed"));
+        }
         let cmd = command(argv)?;
         let (access, _) = self.connect(&target.folder, Some(target)).await?;
         let channel = access.exec(&cmd).await?;

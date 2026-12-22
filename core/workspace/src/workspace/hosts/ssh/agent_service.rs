@@ -31,12 +31,7 @@ impl Connection {
         id: ChannelId,
         session: &mut Session,
     ) -> Result<(), russh::Error> {
-        let Some(grant) = self
-            .host
-            .folders
-            .resolve(&self.folder)
-            .filter(|g| g.active && g.capabilities.contains(&Capability::Agent))
-        else {
+        let Some(grant) = self.authorize(Capability::Agent) else {
             return session.channel_failure(id);
         };
         if agent_session::is_home_directory(&grant.root)
@@ -49,10 +44,7 @@ impl Connection {
             return session.channel_failure(id);
         }
         let (host, folder) = (self.host.clone(), self.folder.clone());
-        let allow: lines::Allow = {
-            let (host, folder) = (host.clone(), folder.clone());
-            Arc::new(move |capability| host.allows(&folder, Some(capability)))
-        };
+        let allow = self.permission_check();
         if let Some(bridge_dir) = self.host.agent_bridge_dir.clone() {
             let Some(channel) = self.channels.remove(&id) else {
                 return session.channel_failure(id);
@@ -94,7 +86,7 @@ impl Connection {
                     .resolve(fid)
                     .filter(|g| {
                         g.active
-                            && g.capabilities.contains(&Capability::Agent)
+                            && g.allows(Capability::Agent)
                             && (!agent_session::is_home_directory(&g.root)
                                 || folders.is_personal_home(fid, &g.root))
                     })

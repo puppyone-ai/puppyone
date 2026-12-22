@@ -163,8 +163,12 @@ pub fn codex_handle_server_request(adapter: &Inner, message: &Value) {
         let request_id = format!("codex:{}", js::to_js_string(Some(&id)));
         let item_id = format!("computer:{request_id}");
         let decisions = vec!["accept".to_owned(), "decline".to_owned(), "cancel".to_owned()];
-        let command = format!("@{}  {}", call.computer, json!(call.argv));
-        let title = format!("Run on @{}", call.computer);
+        let command = format!("@{}  {} {}", call.computer, call.operation, json!(call.argv));
+        let title = match call.operation {
+            "exec" => format!("Run on @{}", call.computer),
+            "read" => format!("Read file on @{}", call.computer),
+            _ => format!("List folders or files on @{}", call.computer),
+        };
         adapter.pending_approvals.borrow_mut().push(PendingApproval {
             rpc_id: id,
             request_id: request_id.clone(),
