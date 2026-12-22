@@ -626,6 +626,12 @@ fn desktop_arguments_reach_the_driver_without_a_shell() {
         run(json!({ "action": "list_windows" })).unwrap(),
         "call|list_windows|{}|"
     );
+    std::fs::write(&driver, "#!/bin/sh\necho '{ \"steps\": [{ \"tree\": \"[0] Save\", \"screenshot_png_b64\": \"iVBOR\" }] }'\n").unwrap();
+    assert_eq!(
+        run(json!({ "action": "get_window_state" })).unwrap(),
+        r#"{"steps":[{"tree":"[0] Save"}]}"#,
+        "image bytes never reach a text result"
+    );
     for bad in [
         json!({}),
         json!({ "action": "--socket" }),
