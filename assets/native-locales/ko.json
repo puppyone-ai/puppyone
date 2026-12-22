@@ -1280,6 +1280,7 @@
   "creative.suggested": "내 스타일",
   "creative.system": "시스템 글꼴",
   "creative.text": "텍스트",
+  "ade.onboarding.getStarted": "시작하기",
   "creative.title": "크리에이티브 모드",
   "creative.trust": "Rust 코드는 파일과 네트워크에 접근할 수 있습니다. 폴더와 에이전트를 신뢰할 때만 계속하세요. 이 세션에만 허용됩니다.",
   "creative.typography": "글꼴",

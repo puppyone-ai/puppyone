@@ -1280,6 +1280,7 @@
   "creative.suggested": "My style",
   "creative.system": "System font",
   "creative.text": "Text",
+  "ade.onboarding.getStarted": "Get Started",
   "creative.title": "Creative Mode",
   "creative.trust": "This draft contains native Rust. Running it can access your files and network. Only continue if you trust this folder and its Agent. Access lasts for this session.",
   "creative.typography": "Font",

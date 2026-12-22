@@ -51,3 +51,12 @@ fn board_fits_the_pane_without_stretching_or_clipping() {
         assert!(corner.x <= px(w + 0.001) && corner.y <= px(h + 0.001));
     }
 }
+
+#[test]
+fn get_started_waits_for_the_last_pulse() {
+    for t in [0., 1.6, 3.1, 4.4, 5.19, 5.2] {
+        assert_eq!(action_opacity(t), 0.);
+    }
+    assert!((0.0..1.0).contains(&action_opacity(5.4)));
+    assert_eq!(action_opacity(REST), 1.);
+}

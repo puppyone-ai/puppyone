@@ -1280,6 +1280,7 @@
   "creative.suggested": "Mein Stil",
   "creative.system": "Systemschrift",
   "creative.text": "Text",
+  "ade.onboarding.getStarted": "Loslegen",
   "creative.title": "Kreativmodus",
   "creative.trust": "Dieser Rust-Code kann auf Dateien und Netzwerk zugreifen. Vertraue dem Ordner und dem Agenten nur für diese Sitzung.",
   "creative.typography": "Schrift",

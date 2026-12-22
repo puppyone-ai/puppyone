@@ -949,21 +949,6 @@ impl Sessions {
             .is_some_and(|c| self.started(c))
     }
 
-    /// Previewing bypasses the history check only. A pending restore or a
-    /// different machine must never be treated as an empty local library.
-    pub(in crate::app) fn show_local_onboarding(&self, always: bool) -> bool {
-        if !self.loaded || !self.active_machine().is_local() {
-            return false;
-        }
-        always
-            || !self
-                .library
-                .cards
-                .iter()
-                .flat_map(|card| &card.sessions)
-                .any(|session| self.started(session))
-    }
-
     /// Whether card `card` is listed: one of its sessions has started.
     pub fn listed(&self, card: &Card) -> bool {
         self.machine_visible(&card.machine)

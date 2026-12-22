@@ -1280,6 +1280,7 @@
   "creative.suggested": "我的风格",
   "creative.system": "系统字体",
   "creative.text": "文字",
+  "ade.onboarding.getStarted": "开始使用",
   "creative.title": "创意模式",
   "creative.trust": "这个草稿含有原生 Rust 代码，运行时可以访问本机文件和网络。仅在信任这个目录和编辑它的 Agent 时继续。仅本次会话允许运行。",
   "creative.typography": "字体",
