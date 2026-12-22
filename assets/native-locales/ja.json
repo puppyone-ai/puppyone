@@ -97,6 +97,7 @@
   "agent.approval.next": "次のリクエスト",
   "agent.approval.previous": "前のリクエスト",
   "agent.approval.runCommand": "このコマンドを実行しますか？",
+  "agent.approval.operateDesktop": "このコンピューターのデスクトップを操作しますか？",
   "agent.approval.runPython": "この Python スクリプトを実行しますか？",
   "agent.chip.openInBrowser": "クリックして右サイドバーのブラウザで開く",
   "agent.chip.openInPreview": "クリックして右サイドバーで表示",

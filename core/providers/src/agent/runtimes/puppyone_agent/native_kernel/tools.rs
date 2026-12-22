@@ -350,9 +350,11 @@ fn approval_request(tool_call_id: &str, tool: &str, input: &Value) -> Value {
         "kind": kind,
         "title": title,
         "description": subject
-            .map(|s| text::head16(&s, 2_000).to_string())
+            .as_deref()
+            .map(|s| text::head16(s, 2_000).to_string())
             .unwrap_or_else(|| format!("{BUILT_IN_AGENT_DISPLAY_NAME} requested a tool action.")),
-        "reason": format!("{BUILT_IN_AGENT_DISPLAY_NAME} requires approval before commands, file mutations, or non-read-only tools."),
+        // On the desktop what matters is the action itself.
+        "reason": subject.filter(|_| computer).unwrap_or_else(|| format!("{BUILT_IN_AGENT_DISPLAY_NAME} requires approval before commands, file mutations, or non-read-only tools.")),
         "command": command,
         "arguments": input,
         "scopeKey": format!("{tool}:{}", hex(&scope)),

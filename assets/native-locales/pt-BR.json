@@ -97,6 +97,7 @@
   "agent.approval.next": "Próxima solicitação",
   "agent.approval.previous": "Solicitação anterior",
   "agent.approval.runCommand": "Executar este comando?",
+  "agent.approval.operateDesktop": "Operar a área de trabalho deste computador?",
   "agent.approval.runPython": "Executar este script Python?",
   "agent.chip.openInBrowser": "Clique para abrir no navegador da barra lateral direita",
   "agent.chip.openInPreview": "Clique para ver na barra lateral direita",

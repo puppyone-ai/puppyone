@@ -601,6 +601,7 @@ fn one_session_approval_covers_the_desktop_but_not_the_shell() {
     let shell = ask("bash", json!({ "command": "computer" }));
     assert_eq!(click["title"], "Operate this computer's desktop");
     assert_eq!(click["description"], r#"click {"pid":7}"#);
+    assert_eq!(click["reason"], click["description"]);
     assert_eq!(click["allowSession"], true);
     assert_eq!(click["scopeKey"], typed["scopeKey"]);
     assert_ne!(click["scopeKey"], shell["scopeKey"]);
