@@ -17,33 +17,6 @@ use gpui::{prelude::*, *};
 use gpui_kit::{base::h_flex, component::Sizable as _};
 
 impl SettingsWorkspaceSurface {
-    pub(super) fn creative_settings(&self, cx: &mut Context<Self>) -> SettingsSubsection {
-        SettingsSubsection::new().title(tr("creative.title")).child(
-            SettingRow::new(tr("creative.description")).control(
-                h_flex()
-                    .gap(px(4.))
-                    .child(
-                        Button::new("enter-creative-mode")
-                            .variant(ButtonVariant::Outline)
-                            .label(tr("creative.enter"))
-                            .on_click(|_, window, cx| {
-                                window.dispatch_action(
-                                    Box::new(crate::features::sub_theme_catalog::OpenCreative),
-                                    cx,
-                                )
-                            }),
-                    )
-                    .child(
-                        Button::new("advanced-style-tools")
-                            .label("•••")
-                            .on_click(cx.listener(|s, _, _, cx| {
-                                s.style_tools_expanded = !s.style_tools_expanded;
-                                cx.notify()
-                            })),
-                    ),
-            ),
-        )
-    }
     pub(super) fn template_settings(&self, cx: &mut Context<Self>) -> SettingsSubsection {
         let templates = ui_templates::global(cx);
         let store = templates.read(cx);

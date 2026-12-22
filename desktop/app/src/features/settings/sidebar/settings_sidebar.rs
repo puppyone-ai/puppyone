@@ -128,11 +128,31 @@ impl SettingsWorkspaceSurface {
                     .px(px(
                         metric::SIDEBAR_ROW_LEFT_GAP + metric::SIDEBAR_ROW_CONTENT_LEFT
                     ))
-                    .text_size(px(left.content + 1.))
+                    .gap(px(7.))
+                    .child(
+                        img(SharedString::from(if t.dark {
+                            "brand/puppy-dark.svg"
+                        } else {
+                            "brand/puppy-lite.svg"
+                        }))
+                        .size(px(22.))
+                        .flex_shrink_0()
+                        .object_fit(ObjectFit::Contain),
+                    )
+                    .text_size(px(left.content + 2.))
                     .line_height(px(left.line_height))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.text)
-                    .child(tr("shell.navigation.settings")),
+                    .child(tr("puppytwo.brand.name"))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(left.meta))
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(t.subtle)
+                            .child(tr("shell.navigation.settings")),
+                    ),
             )
             .child(directory)
             .when(!foot_rows.is_empty(), |d| {

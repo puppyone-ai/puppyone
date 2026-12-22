@@ -1,5 +1,5 @@
 //! Appearance's view rows: the workspace view (ADE default, IDE optional) at
-//! the top, followed by mode-scoped options — ADE sidebar when in ADE View, or
+//! the bottom, with mode-scoped options — ADE sidebar when in ADE View, or
 //! IDE window when in IDE View. The sidebar layout itself is chosen with the
 //! Style (`style_settings_view`).
 use super::super::{
@@ -137,7 +137,12 @@ pub(super) fn view_picture(
 
 impl SettingsWorkspaceSurface {
     /// The workspace view, a picture choice like the colour modes under it.
-    pub(super) fn workspace_view(&self, state: &Preferences, t: Theme, cx: &App) -> SettingRow {
+    pub(super) fn workspace_choices(
+        &self,
+        state: &Preferences,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
         let dark = cx.is_dark();
         let pack = crate::features::sub_theme_catalog::worn(state, dark, cx);
         let cards = VIEWS.into_iter().map(|(view, label, icon)| {
@@ -153,14 +158,16 @@ impl SettingsWorkspaceSurface {
                 view_picture(view, &pack, dark, 68., t),
                 t,
             )
-            .on_click(move |_, _, cx| {
+            .on_click(cx.listener(move |s, _, _, cx| {
+                s.dismiss_appearance_picker(cx);
                 prefs.update(cx, |p, cx| p.change(|p| p.workspace_view = view, cx))
-            })
+            }))
         });
-        SettingRow::new(tr("puppytwo.experimental.view.title"))
-            .control(h_flex().gap(px(8.)).justify_end().children(cards))
-            .items_start()
-            .py(px(7.))
+        h_flex()
+            .w_full()
+            .justify_center()
+            .gap(px(12.))
+            .children(cards)
     }
 
     /// The ADE View's left sidebar: the options its current layout brings
