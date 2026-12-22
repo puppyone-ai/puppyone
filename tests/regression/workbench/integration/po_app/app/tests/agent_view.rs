@@ -485,6 +485,19 @@ fn overview_all_in_one_workbench_splits_chat_and_zooms_screens_independently(
         draw(cx);
     };
 
+    // Keep all fixture computers visible while testing navigation.
+    view.update(cx, |s, cx| {
+        s.panes.update(cx, |p, cx| {
+            p.begin_drag(
+                crate::app::panes::Side::Start,
+                point(px(p.explorer().width), px(100.)),
+                cx,
+            );
+            p.move_drag(point(px(380.), px(100.)), cx);
+            p.end_drag(true, cx);
+        })
+    });
+    draw(cx);
     // 1. Open Home: full-width grid, left overview button retains native grid tile geometry.
     click(cx, "agent-sidebar-overview");
     let overview_tile = cx.debug_bounds("agent-sidebar-overview").unwrap();
@@ -919,6 +932,34 @@ fn click_drawer_control(cx: &mut VisualTestContext, selector: &'static str) {
     cx.simulate_click(button.center(), Modifiers::none());
     cx.run_until_parked();
     draw(cx);
+}
+
+#[gpui::test]
+fn first_chat_group_can_be_created_from_the_chats_heading(cx: &mut TestAppContext) {
+    let (view, cx) = setup_agent_view(cx);
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| p.experimental.left_sidebar_layout = Default::default(),
+                cx,
+            );
+        })
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let count = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |s, cx| {
+            s.agent
+                .sessions
+                .read(cx)
+                .library()
+                .session_groups_of(&crate::app::sessions::Machine::Local)
+                .count()
+        })
+    };
+    assert_eq!(count(cx), 0);
+    click_drawer_control(cx, "agent-sidebar-new-group");
+    assert_eq!(count(cx), 1);
 }
 
 #[gpui::test]
@@ -5730,8 +5771,13 @@ fn ade_sidebar_click_computer_restores_chat_and_opens_files_while_chevron_folds(
     cx.simulate_mouse_up(click_pt, MouseButton::Right, Modifiers::none());
     cx.run_until_parked();
     draw(cx);
-    assert!(cx.debug_bounds("agent-sidebar-inspect-files").is_some());
-    assert!(cx.debug_bounds("agent-sidebar-inspect-screen").is_some());
+    assert!(cx.debug_bounds("agent-sidebar-inspect-files").is_none());
+    assert!(cx.debug_bounds("agent-sidebar-inspect-screen").is_none());
+    assert!(cx.debug_bounds("agent-sidebar-new-cloud-machine").is_none());
+    assert!(
+        cx.debug_bounds("agent-sidebar-customize-computer")
+            .is_some()
+    );
     let inspect_settings = cx
         .debug_bounds("agent-sidebar-inspect-settings")
         .expect("Computer settings item in right-click menu");
@@ -5778,9 +5824,103 @@ fn ade_sidebar_click_computer_restores_chat_and_opens_files_while_chevron_folds(
 }
 
 #[gpui::test]
-fn ade_delete_cloud_computer_from_sidebar_and_settings_falls_back_to_this_mac(
-    cx: &mut TestAppContext,
-) {
+fn computer_menu_scopes_access_to_the_target_and_confirms_member_changes(cx: &mut TestAppContext) {
+    use crate::cloud::auth::model::ApiRequest;
+    use crate::features::cloud::{CatalogState, account};
+    use std::sync::{Arc, Mutex};
+    let changes = Arc::new(Mutex::new(Vec::new()));
+    let log = changes.clone();
+    let base = cloud_project_responder();
+    let responder = Arc::new(move |request: &ApiRequest| {
+        let project = serde_json::json!({
+            "id": "project-a", "name": "Bondi", "org_id": "org-personal",
+            "capabilities": ["project.member.manage"], "visibility": "private"
+        });
+        let person = serde_json::json!({"user_id":"guest", "role":"editor", "display_name":"Ada"});
+        let data = match (request.method.as_str(), request.path.as_str()) {
+            ("GET", "/projects/") => serde_json::json!([project]),
+            ("GET", "/projects/project-a") => project,
+            ("GET", "/organizations/org-personal/members") => serde_json::json!([person]),
+            ("GET", "/projects/project-a/members") => {
+                let mut members = vec![serde_json::json!({"user_id":"owner","role":"admin"})];
+                if log.lock().unwrap().last() == Some(&"grant") {
+                    members.push(person);
+                }
+                serde_json::json!(members)
+            }
+            ("POST", "/projects/project-a/members") => {
+                assert_eq!(
+                    request.body,
+                    Some(serde_json::json!({"user_id":"guest","role":"editor"}))
+                );
+                log.lock().unwrap().push("grant");
+                serde_json::Value::Null
+            }
+            ("DELETE", "/projects/project-a/members/guest") => {
+                log.lock().unwrap().push("remove");
+                serde_json::Value::Null
+            }
+            _ => return base(request),
+        };
+        Ok(serde_json::json!({"code":0, "data":data}))
+    });
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| {
+                    p.experimental.cloud_workspace = true;
+                    p.experimental.left_sidebar_layout = Default::default();
+                },
+                cx,
+            );
+        });
+    });
+    cx.update(|_, cx| account::install_fixture(broker, browser, cx));
+    settle_cloud(&view, cx, "access catalog", &|s, cx| {
+        matches!(&s.cloud.read(cx).catalog.read(cx).state,
+            CatalogState::Ready(entries) if entries.iter().any(|e| e.can_manage_members))
+    });
+    draw(cx);
+    let tile = cx
+        .debug_bounds("agent-sidebar-grid-machine-project-a")
+        .unwrap()
+        .center();
+    cx.simulate_mouse_down(tile, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(tile, MouseButton::Right, Modifiers::none());
+    draw(cx);
+    click_drawer_control(cx, "agent-sidebar-manage-access");
+    for expected in [0, 1] {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while cx.debug_bounds("machine-access-guest").is_none() {
+            view.update_in(cx, |s, w, cx| s.receive(w, cx));
+            cx.run_until_parked();
+            draw(cx);
+            assert!(
+                std::time::Instant::now() < deadline,
+                "member list failed to load"
+            );
+        }
+        assert!(cx.debug_bounds("machine-access-owner").is_none());
+        let btn = cx.debug_bounds("machine-access-guest").unwrap();
+        cx.simulate_mouse_move(btn.center(), None, Modifiers::none());
+        click_drawer_control(cx, "machine-access-guest");
+        assert_eq!(changes.lock().unwrap().len(), expected);
+        click_drawer_control(cx, "access-confirm");
+    }
+    settle_cloud(&view, cx, "changes saved", &|_, _| {
+        changes.lock().unwrap().len() == 2
+    });
+    assert_eq!(*changes.lock().unwrap(), vec!["grant", "remove"]);
+    view.read_with(cx, |s, cx| {
+        assert!(s.active_context(cx).machine().is_local())
+    });
+}
+
+#[gpui::test]
+fn ade_delete_cloud_computer_only_from_settings_falls_back_to_this_mac(cx: &mut TestAppContext) {
     use crate::cloud::auth::model::ApiRequest;
     use crate::features::cloud::{CatalogState, account};
     use crate::ui::components::{ComputerIdentity, ComputerShape};
@@ -5872,6 +6012,7 @@ fn ade_delete_cloud_computer_from_sidebar_and_settings_falls_back_to_this_mac(
         cx.debug_bounds("agent-sidebar-delete-computer").is_none(),
         "computers without project.delete capability must not offer Delete"
     );
+    assert!(cx.debug_bounds("agent-sidebar-manage-access").is_none());
 
     // 2. Click `project-a` to activate it and open its Computer Settings in the right drawer.
     let cloud_row = cx
@@ -5917,7 +6058,7 @@ fn ade_delete_cloud_computer_from_sidebar_and_settings_falls_back_to_this_mac(
     draw(cx);
     assert!(deleted_ids.lock().unwrap().is_empty());
 
-    // 3. Right-click `project-a` in the left sidebar -> `Delete computer…` -> Confirm!
+    // Even for an owner, deletion is available only inside Settings.
     let cloud_row = cx
         .debug_bounds("agent-sidebar-cloud-project-project-a")
         .expect("project-a heading");
@@ -5925,11 +6066,9 @@ fn ade_delete_cloud_computer_from_sidebar_and_settings_falls_back_to_this_mac(
     cx.simulate_mouse_down(click_pt, MouseButton::Right, Modifiers::none());
     cx.simulate_mouse_up(click_pt, MouseButton::Right, Modifiers::none());
     draw(cx);
-    let menu_delete = cx
-        .debug_bounds("agent-sidebar-delete-computer")
-        .expect("Delete computer item in Cloud Computer right-click menu");
-    cx.simulate_click(menu_delete.center(), Modifiers::none());
-    draw(cx);
+    assert!(cx.debug_bounds("agent-sidebar-delete-computer").is_none());
+    click_drawer_control(cx, "agent-sidebar-inspect-settings");
+    click_drawer_control(cx, "inspector-settings-delete-computer");
     view.update_in(cx, |s, window, cx| {
         assert_eq!(s.top_dialog(cx).as_deref(), Some("ConfirmProject"));
         let actions = s.chrome.read(cx).project_actions.clone();
@@ -7014,6 +7153,28 @@ fn computer_picker_resizes_before_mouse_up_and_reveals_the_selected_machine(
     release(cx);
     let local = cx.debug_bounds("agent-sidebar-grid-machine-local").unwrap();
     assert!(cx.debug_bounds(last).is_some() && cx.debug_bounds(more).is_none());
+    // In the old 2–4px compression band, move a complete tile into the menu.
+    // Even while dragging, the distance between controls never changes.
+    let edge = f32::from(local.size.width);
+    let threshold =
+        f32::from(local.left()) + edge * 8. + 7. * 4. + crate::theme::metric::TITLEBAR_CONTENT_END;
+    for delta in [-1., 0., -6., 3., -2.] {
+        resize(threshold + delta, cx);
+        let add = cx.debug_bounds("agent-sidebar-grid-add").unwrap();
+        let prev = if delta < 0. {
+            assert!(cx.debug_bounds(last).is_none());
+            cx.debug_bounds(more).expect("whole-tile overflow")
+        } else {
+            assert!(cx.debug_bounds(more).is_none());
+            cx.debug_bounds(last).expect("exact fit")
+        };
+        assert_eq!(add.left() - prev.right(), px(4.));
+        assert_eq!(
+            local,
+            cx.debug_bounds("agent-sidebar-grid-machine-local").unwrap()
+        );
+        release(cx);
+    }
     resize(220., cx);
     assert!(cx.debug_bounds(last).is_none());
     assert_eq!(
@@ -7051,6 +7212,46 @@ fn computer_picker_resizes_before_mouse_up_and_reveals_the_selected_machine(
     resize(380., cx);
     assert!(cx.debug_bounds(last).is_some() && cx.debug_bounds(more).is_none());
     release(cx);
+
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| {
+                    p.experimental.left_sidebar_layout =
+                        crate::features::settings::LeftSidebarLayout::Arc
+                },
+                cx,
+            );
+        })
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let first = cx.debug_bounds("agent-sidebar-grid-machine-local").unwrap();
+    for width in [220., 236., 247., 380.] {
+        resize(width, cx);
+        assert_eq!(
+            cx.debug_bounds("agent-sidebar-grid-machine-local").unwrap(),
+            first
+        );
+        let next = cx
+            .debug_bounds("agent-sidebar-grid-machine-project-b")
+            .unwrap();
+        assert_eq!(next.left() - first.right(), px(4.));
+        assert_eq!(next.size, first.size);
+        let add = cx.debug_bounds("agent-sidebar-grid-add").unwrap();
+        let active = cx.debug_bounds(last).expect("active always visible");
+        assert!(
+            active.right() <= add.left() && add.right() <= px(width),
+            "width {width}, active {active:?}, add {add:?}"
+        );
+        if width == 220. {
+            assert!(cx.debug_bounds(more).is_some());
+        }
+        let preceding = cx.debug_bounds(more).unwrap_or(active);
+        assert_eq!(add.left() - preceding.right(), px(4.));
+        assert_eq!(add.size, first.size);
+        release(cx);
+    }
 }
 
 #[gpui::test]
@@ -7757,7 +7958,7 @@ fn sidebar_template_reloads_a_whole_view_and_preserves_sessions(cx: &mut TestApp
     cx.simulate_click(more.center(), Modifiers::none());
     cx.run_until_parked();
     draw(cx);
-    assert!(cx.debug_bounds("agent-sidebar-inspect-files").is_some());
+    assert!(cx.debug_bounds("agent-sidebar-inspect-settings").is_some());
     command(&view, cx, Command::Escape);
     cx.run_until_parked();
     draw(cx);
@@ -7886,7 +8087,7 @@ fn sidebar_template_reorders_native_styled_text_without_replacing_controls(
     cx.simulate_click(more.center(), Modifiers::none());
     cx.run_until_parked();
     draw(cx);
-    assert!(cx.debug_bounds("agent-sidebar-inspect-files").is_some());
+    assert!(cx.debug_bounds("agent-sidebar-inspect-settings").is_some());
 }
 
 #[gpui::test]

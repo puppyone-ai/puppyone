@@ -100,6 +100,7 @@ mod cache {
                         updated: p["updated"].as_i64(),
                         can_rename: p["can_rename"].as_bool().unwrap_or(false),
                         can_delete: p["can_delete"].as_bool().unwrap_or(false),
+                        can_manage_members: p["can_manage_members"].as_bool().unwrap_or(false),
                         appearance: p
                             .get("appearance")
                             .filter(|v| v.is_object())
@@ -125,6 +126,7 @@ mod cache {
             .map(|e| {
                 json!({"id": e.id, "name": e.name, "org_id": e.org, "updated": e.updated,
                     "can_rename": e.can_rename, "can_delete": e.can_delete,
+                    "can_manage_members": e.can_manage_members,
                     "appearance": e.appearance})
             })
             .collect();

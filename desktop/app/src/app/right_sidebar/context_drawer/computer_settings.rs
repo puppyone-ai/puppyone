@@ -50,7 +50,18 @@ impl ContextDrawer {
         } else {
             tr("puppytwo.inspector.screenUnavailable")
         };
-        let status_label = if computer.hosted {
+        let remote = self.remote_device(cx);
+        let remote_online = remote.as_ref().map(|id| {
+            crate::features::hosts::current(cx)
+                .is_some_and(|c| c.other_device(id).is_some_and(|host| c.reachable(host, cx)))
+        });
+        let status_label = if let Some(online) = remote_online {
+            tr(if online {
+                "hosts.catalog.online"
+            } else {
+                "hosts.catalog.offline"
+            })
+        } else if computer.hosted {
             tr("puppytwo.inspector.statusRunning")
         } else {
             tr("puppytwo.inspector.statusThisComputer")
@@ -88,7 +99,7 @@ impl ContextDrawer {
         let status_val = h_flex()
             .gap(px(visuals::spacing().inline))
             .items_center()
-            .when(computer.running, |d| {
+            .when(remote_online.unwrap_or(computer.running), |d| {
                 d.child(
                     div()
                         .size(px(drawer_metrics.controls.status))
@@ -99,11 +110,12 @@ impl ContextDrawer {
             .child(status_label.to_owned())
             .into_any_element();
 
-        let can_customize = self
-            .sessions
-            .as_ref()
-            .and_then(WeakEntity::upgrade)
-            .is_some();
+        let can_customize = remote.is_none()
+            && self
+                .sessions
+                .as_ref()
+                .and_then(WeakEntity::upgrade)
+                .is_some();
         let resolved_banner = computer
             .identity
             .resolved_banner(&computer.key, computer.hosted);
@@ -120,6 +132,26 @@ impl ContextDrawer {
                 }))
         });
 
+        let connect_chat = computer.hosted.then(|| {
+            let project = computer.key.clone();
+            h_flex()
+                .flex_shrink_0()
+                .debug_selector(|| "inspector-connect-chat".into())
+                .child(
+                    Button::new("inspector-connect-chat")
+                        .variant(ButtonVariant::Outline)
+                        .icon(
+                            Icon::new("message-circle")
+                                .with_size(px(drawer_metrics.controls.action_icon)),
+                        )
+                        .label(tr("native.chatApps.integrations"))
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(ContextDrawerEvent::ConnectChatApp {
+                                project: project.clone(),
+                            });
+                        })),
+                )
+        });
         let project_action = Button::new("inspector-settings-project")
             .variant(ButtonVariant::Outline)
             .icon(
@@ -278,6 +310,35 @@ impl ContextDrawer {
                 );
             }
         }
+        if let Some(device) = &remote
+            && let Some(host) =
+                crate::features::hosts::current(cx).and_then(|c| c.other_device(device))
+        {
+            let mut paths = host.readable_projects().peekable();
+            if paths.peek().is_none() {
+                rows = rows.child(kv_row(
+                    next_idx,
+                    tr("puppytwo.inspector.files"),
+                    div().child(tr("hosts.paths.none")).into_any_element(),
+                ));
+                next_idx += 1;
+            }
+            for folder in paths {
+                let permission = if folder.agent() {
+                    tr("hosts.agent.filesAndAgent")
+                } else if folder.writable() {
+                    tr("hosts.catalog.editable")
+                } else {
+                    tr("hosts.catalog.readOnly")
+                };
+                rows = rows.child(kv_row(
+                    next_idx,
+                    &host.path_label(folder),
+                    div().child(permission).into_any_element(),
+                ));
+                next_idx += 1;
+            }
+        }
         let mut sections = vec![(Slot::ComputerDetails, rows.into_any_element())];
         sections.push((
             Slot::FilePreferences,
@@ -375,18 +436,21 @@ impl ContextDrawer {
             ));
         }
 
-        sections.push((
-            Slot::ComputerActions,
-            h_flex()
-                .w_full()
-                .pt(px(visuals::spacing().panel))
-                .px(px(visuals::spacing().content))
-                .gap(px(visuals::spacing().normal))
-                .flex_wrap()
-                .children(cloud_action)
-                .child(project_action)
-                .into_any_element(),
-        ));
+        if remote.is_none() {
+            sections.push((
+                Slot::ComputerActions,
+                h_flex()
+                    .w_full()
+                    .pt(px(visuals::spacing().panel))
+                    .px(px(visuals::spacing().content))
+                    .gap(px(visuals::spacing().normal))
+                    .flex_wrap()
+                    .children(cloud_action)
+                    .children(connect_chat)
+                    .child(project_action)
+                    .into_any_element(),
+            ));
+        }
 
         if computer.hosted && computer.can_delete {
             let delete_id = computer.key.clone();

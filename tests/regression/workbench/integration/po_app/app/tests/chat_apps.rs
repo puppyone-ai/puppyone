@@ -486,13 +486,14 @@ fn a_chat_is_renamed_in_place(cx: &mut TestAppContext) {
 /// In ADE View, a Cloud Machine's menu offers "Add to chat", opens the
 /// existing flow for that exact Cloud Machine, and This Mac never shows it.
 #[gpui::test]
-fn ade_cloud_machine_menu_opens_add_to_chat_flow(cx: &mut TestAppContext) {
+fn ade_cloud_settings_opens_chat_application_chooser(cx: &mut TestAppContext) {
     let server: Shared = Arc::new(Mutex::new(ChatServer {
         manage: true,
         invites: true,
         ..Default::default()
     }));
     let (view, cx) = setup(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
     let base = cloud_project_responder();
     let responder = with_catalog(Arc::new(move |request| match answer(&server, request) {
         Some(data) => Ok(json!({"code": 0, "data": data})),
@@ -532,7 +533,7 @@ fn ade_cloud_machine_menu_opens_add_to_chat_flow(cx: &mut TestAppContext) {
         cx.run_until_parked();
         draw(cx);
         assert!(
-            cx.debug_bounds("agent-sidebar-inspect-files").is_some(),
+            cx.debug_bounds("agent-sidebar-inspect-settings").is_some(),
             "Local computer menu should open"
         );
         assert!(
@@ -543,7 +544,7 @@ fn ade_cloud_machine_menu_opens_add_to_chat_flow(cx: &mut TestAppContext) {
         cx.run_until_parked();
         draw(cx);
         assert!(
-            cx.debug_bounds("agent-sidebar-inspect-files").is_none(),
+            cx.debug_bounds("agent-sidebar-inspect-settings").is_none(),
             "Local computer menu should dismiss on Escape"
         );
     }
@@ -561,10 +562,19 @@ fn ade_cloud_machine_menu_opens_add_to_chat_flow(cx: &mut TestAppContext) {
     cx.simulate_click(cloud_more.center(), Modifiers::none());
     cx.run_until_parked();
     draw(cx);
-    let add_item = cx
-        .debug_bounds("agent-sidebar-add-to-chat")
-        .expect("Cloud Machine menu must offer Add to chat");
-    cx.simulate_click(add_item.center(), Modifiers::none());
+    assert!(cx.debug_bounds("agent-sidebar-add-to-chat").is_none());
+    let settings = cx.debug_bounds("agent-sidebar-inspect-settings").unwrap();
+    cx.simulate_click(settings.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    cx.run_until_parked();
+    draw(cx);
+    let connect = cx
+        .debug_bounds("inspector-connect-chat")
+        .expect("Connect apps in Computer settings");
+    cx.simulate_mouse_move(connect.center(), None, Modifiers::none());
+    cx.simulate_click(connect.center(), Modifiers::none());
+    cx.run_until_parked();
     settle_cloud(&view, cx, "ADE chat apps loaded", &|s, cx| {
         s.cloud.read(cx).chats.read(cx).available()
     });
@@ -576,34 +586,7 @@ fn ade_cloud_machine_menu_opens_add_to_chat_flow(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("agents-add:slack").is_none());
     assert!(cx.debug_bounds("agents-add:telegram").is_some());
 
-    // Slack lives in Settings, not the machine's menu.
-    view.update_in(cx, |s, window, cx| {
-        s.cloud
-            .update(cx, |c, cx| c.close_agents_dialog(window, cx))
-    });
-    draw(cx);
-    let cloud_row = cx
-        .debug_bounds("agent-sidebar-cloud-project-project-a")
-        .unwrap();
-    cx.simulate_mouse_move(cloud_row.center(), None, Modifiers::none());
-    draw(cx);
-    let cloud_more = cx
-        .debug_bounds("agent-sidebar-cloud-more-project-a")
-        .unwrap();
-    cx.simulate_mouse_move(cloud_more.center(), None, Modifiers::none());
-    cx.simulate_click(cloud_more.center(), Modifiers::none());
-    cx.run_until_parked();
-    draw(cx);
-    let add_item = cx.debug_bounds("agent-sidebar-add-to-chat").unwrap();
-    cx.simulate_mouse_move(add_item.center(), None, Modifiers::none());
-    cx.simulate_click(add_item.center(), Modifiers::none());
-    cx.run_until_parked();
-    draw(cx);
-    for app in ["telegram", "wecom"] {
-        let id = format!("agent-sidebar-add-to-chat:{app}");
-        assert!(cx.debug_bounds(Box::leak(id.into_boxed_str())).is_some());
-    }
-    assert!(cx.debug_bounds("agent-sidebar-add-to-chat:slack").is_none());
+    assert!(cx.debug_bounds("agents-add:wecom").is_some());
 }
 
 /// In ADE View, an "Open in PuppyOne" deep-link routes through `open_cloud_entry`

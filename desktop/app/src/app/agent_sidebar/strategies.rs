@@ -685,7 +685,7 @@ impl AgentSidebar {
             .collect();
         let chats_heading = match query {
             Some(_) => shown_spaces && !cards.is_empty(),
-            None => !spaces.is_empty(),
+            None => !machine.is_remote() || !spaces.is_empty(),
         };
         if chats_heading {
             builder.push_row(

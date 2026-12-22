@@ -281,6 +281,16 @@ impl AgentSidebar {
             bucket.cards = members.into_iter().map(|(_, c)| c).collect();
             buckets.push(bucket);
         }
+        if machine.is_local() && !buckets.iter().any(|b| matches!(b.key, Group::Chats)) {
+            buckets.insert(
+                0,
+                Bucket::new(
+                    Group::Chats,
+                    tr("puppytwo.sidebar.chats").into(),
+                    self.folded_groups.contains(&Group::Chats),
+                ),
+            );
+        }
         // Keep optimistic edits and panes not yet committed by the Host visible.
         let mut positions: HashMap<_, _> = buckets
             .iter()
@@ -692,6 +702,10 @@ impl AgentSidebar {
                     visuals::sidebar().detail_icon,
                 ))
             })
+            .when(
+                matches!(section.key, Group::Chats) && !self.search_open,
+                |d| d.child(self.new_group_button(Machine::Local, cx)),
+            )
             .when(search && !self.search_open, |d| {
                 d.child(
                     div()
@@ -728,7 +742,9 @@ impl AgentSidebar {
             // A folder label is not an executable grant. Never launch a child
             // project's new chat in the parent home by mistake.
             .when(
-                !search && (home || !matches!(&new, Group::Remote { .. })),
+                !search
+                    && !matches!(new, Group::Chats)
+                    && (home || !matches!(&new, Group::Remote { .. })),
                 |d| {
                     d.child(
                         div().debug_selector(move || new_id.clone()).child(
