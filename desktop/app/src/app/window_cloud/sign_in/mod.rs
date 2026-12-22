@@ -1,8 +1,15 @@
-//! `CloudSignInDialog` (`cloud-sign-in-dialog.css` / `v4.html`): explains what
-//! signing in unlocks before opening the browser OAuth flow, with the
-//! radial-spoke Cloud pile (`hub::spokes`) and Grok Bot link-handoff
-//! (`forward::scene`) moments ([`crate::ui::moments`]) at `228px` (`0.6` scale).
+//! Unified pre-sign-in dialog (`CloudSignInDialog`, Scheme A):
+//! explains what signing in unlocks before opening the browser OAuth flow
+//! through three animated monochrome line-art slides (`art.rs`):
+//! 1. Manage all your devices (`devices`)
+//! 2. Control any computer from your phone (`control`)
+//! 3. A cloud computer for your team (`team`)
+//!
+//! Every pre-sign-in entry point across ADE View and IDE View opens this
+//! single dialog while preserving post-sign-in continuations via [`Reason`].
 mod ade;
+mod art;
+
 use super::WindowCloud;
 use crate::app::dialogs::DialogKey;
 use crate::features::cloud::account::{self, Status};
@@ -10,55 +17,65 @@ use crate::localization::t as tr;
 use crate::theme;
 use crate::ui::{
     appearance::ActiveAppearance as _,
-    components::{Button, ButtonVariant, Icon, IconButton, ProductIcon, SurfaceFrame},
+    components::{Button, ButtonVariant, IconButton, SurfaceFrame},
     loading::{LoaderSize, LoadingMark, Tone},
+    moments::Carousel,
+    motion::frozen_time,
 };
 pub(in crate::app) use ade::Reason;
+use art::{ART_H, ART_W, REST_MOMENT, SignInPalette, Slide};
 use gpui::{prelude::*, *};
 use gpui_kit::{
-    base::{Dialog as BaseDialog, h_flex, v_flex},
+    base::{Button as BaseButton, Dialog as BaseDialog, h_flex, v_flex},
     component::Sizable as _,
 };
 use std::time::Instant;
 
-use crate::ui::moments::{self, Carousel, Cast, Picture, Scene, forward, hub};
-
-const PICTURE: Picture = Picture {
-    side: 228.,
-    scale: 0.6,
-};
-/// The pile is Cloud, and Grok Bot is handed the link.
-const CAST: Cast = Cast {
-    center: "cloud.productName",
-    agent: "grok-bot",
-};
-
 struct Moment {
     id: &'static str,
+    kicker: &'static str,
     label: &'static str,
     title: &'static str,
     body: &'static str,
-    scene: Scene,
+    slide: Slide,
 }
 
-const MOMENTS: [Moment; 2] = [
+const MOMENTS: [Moment; 3] = [
     Moment {
-        id: "cloud",
-        label: "cloud.auth.explainer.cloud.label",
-        title: "cloud.auth.explainer.cloud.title",
-        body: "cloud.auth.explainer.cloud.body",
-        scene: hub::spokes,
+        id: "devices",
+        kicker: "01 / 03",
+        label: "native.signIn.devices.label",
+        title: "native.signIn.devices.title",
+        body: "native.signIn.devices.body",
+        slide: Slide::Devices,
     },
     Moment {
-        id: "share",
-        label: "cloud.auth.explainer.share.label",
-        title: "cloud.auth.explainer.share.title",
-        body: "cloud.auth.explainer.share.body",
-        scene: forward::scene,
+        id: "control",
+        kicker: "02 / 03",
+        label: "native.signIn.control.label",
+        title: "native.signIn.control.title",
+        body: "native.signIn.control.body",
+        slide: Slide::Control,
+    },
+    Moment {
+        id: "team",
+        kicker: "03 / 03",
+        label: "native.signIn.team.label",
+        title: "native.signIn.team.title",
+        body: "native.signIn.team.body",
+        slide: Slide::Team,
     },
 ];
-/// How long each moment holds before the next opens.
-const HOLDS: &[f32] = &[4., 5.];
+
+/// How long each slide holds before advancing (`control` holds longer so the
+/// synchronized phone/laptop pointer animation plays multiple legs).
+const HOLDS: &[f32] = &[4.2, 6.0, 4.5];
+
+const DIALOG_WIDTH: f32 = 820.;
+const DIALOG_MIN_HEIGHT: f32 = 460.;
+const FRAME_CORNER_RADIUS: f32 = 16.;
+const RIGHT_COL_WIDTH: f32 = 330.;
+const NARROW_BREAKPOINT: f32 = 760.;
 
 fn at_rest(cx: &App) -> bool {
     #[cfg(feature = "dev-capture")]
@@ -75,7 +92,7 @@ pub(in crate::app) struct SignInDialog {
     instructions: bool,
     copied: bool,
     carousel: Carousel,
-    /// The pointer is over the carousel, which holds the open moment.
+    /// The pointer is over the carousel, which pauses auto-advance.
     hovered: bool,
     primary_focus: FocusHandle,
     focused_initial: bool,
@@ -98,6 +115,11 @@ impl SignInDialog {
             submitted: false,
             submitted_epoch: None,
         }
+    }
+
+    #[cfg(feature = "dev-capture")]
+    pub(in crate::app) fn set_slide(&mut self, index: usize) {
+        self.carousel.start_at(index);
     }
 
     #[cfg(test)]
@@ -129,8 +151,8 @@ impl SignInDialog {
 }
 
 impl WindowCloud {
-    /// Opens `CloudSignInDialog` before browser OAuth (`HeaderSignInButton`,
-    /// `Navigate::SignIn`). Already-authenticated windows ignore it.
+    /// Opens the unified pre-sign-in dialog before browser OAuth.
+    /// Already-authenticated windows ignore it.
     pub(in crate::app) fn open_sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if account::has_account(cx) {
             return;
@@ -153,7 +175,8 @@ impl WindowCloud {
         }
     }
 
-    /// Closes the explainer automatically as soon as an account session lands.
+    /// Closes the explainer automatically as soon as an account session lands
+    /// (and runs any post-sign-in continuation attached to `state.reason`).
     pub(super) fn sync_sign_in(&mut self, cx: &mut Context<Self>) {
         let Some(state) = &mut self.sign_in else {
             return;
@@ -221,7 +244,7 @@ impl WindowCloud {
         cx.notify();
     }
 
-    /// "Sign up": the same browser sign-in, opened on the web's sign-up page.
+    /// "Create account": the same browser sign-in, opened on the web's sign-up page.
     fn submit_sign_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(state) = self.sign_in.as_mut() {
             state.submitted = true;
@@ -241,20 +264,42 @@ impl WindowCloud {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if let Some(reason) = self.sign_in.as_ref().and_then(|state| state.reason) {
-            return self.ade_sign_in(reason, cx);
+        // Post-sign-in states (AddComputer pairing guide and already-signed-in
+        // VerifyAccess re-auth) stay on their dedicated sheets. Every signed-out
+        // pre-sign-in entry point renders the single unified Scheme A dialog.
+        if let Some(state) = self.sign_in.as_ref()
+            && (state.instructions || state.reason == Some(Reason::VerifyAccess))
+        {
+            return self.ade_post_sign_in(cx);
         }
-        if account::has_account(cx) {
+        #[cfg(feature = "dev-capture")]
+        let lab = self.sign_in.as_ref().is_some_and(|s| s.lab);
+        #[cfg(not(feature = "dev-capture"))]
+        let lab = false;
+        if account::has_account(cx) && !lab {
             return Empty.into_any_element();
         }
+
         let t = cx.palette();
-        let rest = at_rest(cx);
+        let p = SignInPalette::from_theme(&t);
+        let frozen = frozen_time();
+        let rest = at_rest(cx) || frozen.is_some();
         let now = Instant::now();
+
+        let viewport = window.viewport_size();
+        let viewport_w = f32::from(viewport.width);
+        let narrow = viewport_w <= NARROW_BREAKPOINT;
+        let stage_scale = if narrow {
+            (((viewport_w - 32.).clamp(0., 396.) - 48.) / ART_W).clamp(0.55, 0.86)
+        } else {
+            1.0
+        };
+
         let (
-            stage,
+            shown_slides,
             active_index,
-            fill,
             opacities,
+            motion,
             primary_focus,
             needs_focus,
             submitted,
@@ -269,49 +314,102 @@ impl WindowCloud {
             }
             let needs_focus = !state.focused_initial;
             state.focused_initial = true;
-            let scenes = MOMENTS.map(|moment| moment.scene);
             let carousel = &state.carousel;
+            let motion = match frozen {
+                Some(frac) => Some(frac * REST_MOMENT),
+                None => carousel.motion(now, rest),
+            };
+            let shown = if let Some(frac) = frozen {
+                vec![(carousel.index(), 1., Some(frac * REST_MOMENT))]
+            } else {
+                carousel.shown(now, rest)
+            };
             (
-                moments::stage(&t, PICTURE, CAST, &scenes, carousel, now, rest),
+                shown,
                 carousel.index(),
-                carousel.fill(rest),
                 (0..MOMENTS.len())
                     .map(|index| carousel.opacity(index, now, rest))
                     .collect::<Vec<_>>(),
+                motion,
                 state.primary_focus.clone(),
                 needs_focus,
                 state.submitted,
                 state.submitted_epoch,
             )
         };
+
         if needs_focus {
             let focus = primary_focus.clone();
             window.defer(cx, move |window, cx| focus.focus(window, cx));
         }
 
-        let entity = cx.entity().downgrade();
-        let on_select: moments::OnSelect = std::rc::Rc::new(move |index, _, cx| {
-            let _ = entity.update(cx, |s, cx| {
-                if let Some(state) = s.sign_in.as_mut() {
-                    state.carousel.open(index, Instant::now());
-                    cx.notify();
-                }
-            });
-        });
-        let dots = moments::dots(
-            &t,
-            "cloud-sign-in-dot",
-            MOMENTS.iter().map(|moment| (moment.id, tr(moment.label))),
-            active_index,
-            fill,
-            on_select,
+        let stage = shown_slides.into_iter().fold(
+            div()
+                .relative()
+                .w(px(ART_W * stage_scale))
+                .h(px(ART_H * stage_scale))
+                .flex_none(),
+            |container, (index, opacity, moment)| {
+                let slide = art::render_slide(&t, MOMENTS[index].slide, stage_scale, moment, motion);
+                container.child(div().absolute().inset_0().opacity(opacity).child(slide))
+            },
         );
+
+        let entity = cx.entity().downgrade();
+        let pips = h_flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .gap(px(2.))
+            .children(MOMENTS.iter().enumerate().map(|(index, moment)| {
+                let is_active = index == active_index;
+                let name = SharedString::from(format!("cloud-sign-in-dot-{}", moment.id));
+                let group = SharedString::from(format!("cloud-sign-in-dot-group-{}", moment.id));
+                let entity = entity.clone();
+                BaseButton::new(name.clone())
+                    .debug_selector(move || name.to_string())
+                    .accessibility_label(tr(moment.label))
+                    .group(group.clone())
+                    .w(px(22.))
+                    .h(px(22.))
+                    .rounded(px(6.))
+                    .cursor(theme::clickable_cursor())
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        div()
+                            .w(px(18.))
+                            .h(px(3.))
+                            .rounded(px(2.))
+                            .bg(if is_active { p.text } else { p.dlg_border })
+                            .when(!is_active, |bar| {
+                                bar.group_hover(group, |s| s.bg(theme::alpha(p.text, 0.45)))
+                            }),
+                    )
+                    .on_click(move |_, _, cx| {
+                        let _ = entity.update(cx, |s, cx| {
+                            if let Some(state) = s.sign_in.as_mut() {
+                                state.carousel.open(index, Instant::now());
+                                cx.notify();
+                            }
+                        });
+                    })
+            }));
+
         let carousel = v_flex()
             .id("cloud-sign-in-carousel")
             .debug_selector(|| "cloud-sign-in-carousel".into())
             .flex_none()
             .items_center()
-            .gap(px(10.))
+            .justify_between()
+            .map(|d| {
+                if narrow {
+                    d.gap(px(12.))
+                } else {
+                    d.w(px(ART_W)).min_h(px(DIALOG_MIN_HEIGHT - 40. - 32.))
+                }
+            })
             .on_hover(cx.listener(|s, hovered: &bool, _, cx| {
                 if let Some(state) = s.sign_in.as_mut()
                     && state.hovered != *hovered
@@ -321,23 +419,7 @@ impl WindowCloud {
                 }
             }))
             .child(stage)
-            .child(dots);
-
-        let eyebrow = h_flex()
-            .items_center()
-            .gap(px(6.))
-            .mb(px(10.))
-            .text_color(t.brand_blue)
-            .text_size(px(theme::font_size(12.5)))
-            .line_height(relative(1.3))
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(
-                Icon::product(ProductIcon::Cloud)
-                    .with_size(px(15.))
-                    .stroke(2.)
-                    .color(t.brand_blue),
-            )
-            .child(tr("cloud.productName"));
+            .child(div().mb(px(4.)).child(pips));
 
         let moments_copy = div().w_full().grid().grid_cols(1).grid_rows(1).children(
             MOMENTS.iter().enumerate().map(|(index, moment)| {
@@ -349,18 +431,28 @@ impl WindowCloud {
                     .opacity(opacity)
                     .child(
                         div()
-                            .text_color(t.text)
-                            .text_size(px(theme::font_size(22.)))
-                            .line_height(relative(1.3))
+                            .font_family(theme::mono())
+                            .text_color(p.muted)
+                            .text_size(px(11.))
+                            .line_height(px(14.))
+                            .child(moment.kicker),
+                    )
+                    .child(
+                        div()
+                            .mt(px(14.))
+                            .mb(px(12.))
+                            .text_color(p.text)
+                            .text_size(px(theme::font_size(27.)))
+                            .line_height(relative(1.2))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(tr(moment.title)),
                     )
                     .child(
                         div()
-                            .mt(px(10.))
-                            .text_color(t.muted)
-                            .text_size(px(theme::font_size(13.5)))
-                            .line_height(relative(1.6))
+                            .min_h(px(66.))
+                            .text_color(p.muted)
+                            .text_size(px(theme::font_size(14.5)))
+                            .line_height(relative(1.55))
                             .child(tr(moment.body)),
                     )
             }),
@@ -368,21 +460,19 @@ impl WindowCloud {
 
         let actions = v_flex()
             .w_full()
-            .mt(px(24.))
-            .gap(px(4.))
+            .gap(px(8.))
             .child(
                 Button::new("cloud-sign-in-primary")
                     .debug_selector(|| "cloud-sign-in-primary".into())
-                    .variant(ButtonVariant::Brand)
+                    .variant(ButtonVariant::Solid)
                     .w_full()
+                    .h(px(42.))
+                    .rounded(px(10.))
+                    .text_size(px(theme::font_size(14.)))
+                    .line_height(px(theme::font_size(14.)))
+                    .font_weight(FontWeight::SEMIBOLD)
                     .track_focus(&primary_focus)
-                    .label(tr("cloud.auth.explainer.submit"))
-                    .trailing(
-                        Icon::new("external-link")
-                            .with_size(px(14.))
-                            .stroke(1.8)
-                            .color(theme::on_solid()),
-                    )
+                    .label(tr("native.signIn.submit"))
                     .on_click(cx.listener(|s, _, window, cx| s.submit_sign_in(window, cx))),
             )
             .child(
@@ -390,14 +480,14 @@ impl WindowCloud {
                     .debug_selector(|| "cloud-sign-in-sign-up".into())
                     .variant(ButtonVariant::Outline)
                     .w_full()
-                    .mt(px(4.))
-                    .label(tr("cloud.auth.signUp"))
-                    .trailing(
-                        Icon::new("external-link")
-                            .with_size(px(14.))
-                            .stroke(1.8)
-                            .color(t.muted),
-                    )
+                    .h(px(42.))
+                    .rounded(px(10.))
+                    .border_color(p.dlg_border)
+                    .text_color(p.text)
+                    .text_size(px(theme::font_size(14.)))
+                    .line_height(px(theme::font_size(14.)))
+                    .font_weight(FontWeight::MEDIUM)
+                    .label(tr("native.signIn.createAccount"))
                     .on_click(cx.listener(|s, _, window, cx| s.submit_sign_up(window, cx))),
             )
             .child(
@@ -406,20 +496,20 @@ impl WindowCloud {
                     .variant(ButtonVariant::Ghost)
                     .w_full()
                     .h(px(30.))
-                    .px(px(10.))
-                    .rounded(px(6.))
-                    .text_size(px(theme::font_size(13.)))
-                    .line_height(px(theme::font_size(13.)))
-                    .font_weight(FontWeight::NORMAL)
-                    .label(tr("cloud.auth.explainer.later"))
+                    .rounded(px(8.))
+                    .text_size(px(theme::font_size(14.)))
+                    .line_height(px(theme::font_size(14.)))
+                    .font_weight(FontWeight::MEDIUM)
+                    .label(tr("native.signIn.later"))
                     .on_click(cx.listener(|s, _, window, cx| s.close_sign_in(window, cx))),
             );
 
         let snapshot = account::snapshot(cx);
         let signing_in = snapshot
             .as_ref()
-            .is_some_and(|s| s.status == Status::SigningIn);
-        let auth_error = submitted
+            .is_some_and(|s| s.status == Status::SigningIn)
+            || (lab && submitted);
+        let auth_error = (!lab && submitted)
             .then(|| {
                 account::unavailable(cx).or_else(|| {
                     let s = snapshot.as_ref()?;
@@ -433,27 +523,20 @@ impl WindowCloud {
             .flatten()
             .map(|e| account::error_message(e, snapshot.as_ref().map(|s| s.status)));
 
-        let viewport = window.viewport_size();
-        let viewport_w = f32::from(viewport.width);
-        let narrow = viewport_w <= 660.;
-
-        let copy = v_flex()
-            .min_w_0()
-            .map(|d| if narrow { d.w_full() } else { d.w(px(268.)) })
-            .child(eyebrow)
-            .child(moments_copy)
-            .child(actions)
+        let status_rows = v_flex()
+            .w_full()
             .when(signing_in, |d| {
                 d.child(
                     h_flex()
                         .id("cloud-sign-in-status")
                         .debug_selector(|| "cloud-sign-in-status".into())
-                        .mt(px(10.))
+                        .mt(px(8.))
+                        .justify_center()
                         .items_center()
                         .gap(px(6.))
                         .text_size(px(theme::ty().ui.meta))
                         .line_height(relative(1.5))
-                        .text_color(t.muted)
+                        .text_color(p.muted)
                         .child(
                             LoadingMark::new("cloud-sign-in-loading")
                                 .size(LoaderSize::Xs)
@@ -468,7 +551,7 @@ impl WindowCloud {
                     div()
                         .id("cloud-sign-in-error")
                         .debug_selector(|| "cloud-sign-in-error".into())
-                        .mt(px(10.))
+                        .mt(px(8.))
                         .text_size(px(theme::ty().ui.meta))
                         .line_height(relative(1.5))
                         .text_color(t.danger)
@@ -476,21 +559,36 @@ impl WindowCloud {
                 )
             });
 
-        let close_button = div().absolute().top(px(12.)).right(px(12.)).child(
+        let copy = v_flex()
+            .min_w_0()
+            .justify_between()
+            .map(|d| {
+                if narrow {
+                    d.w_full().gap(px(24.))
+                } else {
+                    d.w(px(RIGHT_COL_WIDTH))
+                        .min_h(px(DIALOG_MIN_HEIGHT - 40. - 32.))
+                        .pt(px(32.))
+                }
+            })
+            .child(moments_copy)
+            .child(v_flex().w_full().child(actions).child(status_rows));
+
+        let close_button = div().absolute().top(px(14.)).right(px(16.)).child(
             IconButton::new("cloud-sign-in-close", "dialog-close")
                 .debug_selector(|| "cloud-sign-in-close".into())
                 .label(tr("cloud.common.close"))
                 .no_tooltip()
                 .with_size(px(24.))
-                .color(t.subtle)
+                .color(p.muted)
                 .on_click(cx.listener(|s, _, window, cx| s.close_sign_in(window, cx))),
         );
 
         let layout = if narrow {
             v_flex()
-                .w(px((viewport_w - 32.).clamp(0., 360.)))
+                .w(px((viewport_w - 32.).clamp(0., 396.)))
                 .items_center()
-                .gap(px(24.))
+                .gap(px(20.))
                 .pt(px(32.))
                 .px(px(24.))
                 .pb(px(24.))
@@ -498,19 +596,23 @@ impl WindowCloud {
                 .child(copy)
         } else {
             h_flex()
-                .items_center()
+                .w(px(DIALOG_WIDTH.min((viewport_w - 32.).max(0.))))
+                .min_h(px(DIALOG_MIN_HEIGHT))
+                .items_stretch()
                 .gap(px(40.))
-                .pt(px(36.))
-                .pb(px(30.))
-                .pl(px(34.))
+                .pt(px(40.))
+                .pb(px(32.))
+                .pl(px(30.))
                 .pr(px(40.))
                 .child(carousel)
                 .child(copy)
         };
 
         let surface = SurfaceFrame::dialog("cloud-sign-in-dialog")
-            .radius(theme::metric::TASK_DIALOG_RADIUS)
-            .clip(false)
+            .fill(p.dlg)
+            .stroke(p.dlg_border)
+            .radius(FRAME_CORNER_RADIUS)
+            .clip(true)
             .debug_selector(|| "cloud-sign-in-dialog".into())
             .max_w(viewport.width - px(32.))
             .max_h(viewport.height - px(32.))
