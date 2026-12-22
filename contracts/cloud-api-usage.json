@@ -18,7 +18,7 @@
       "method": "GET",
       "path": "/api/v1/ai/balance",
       "sources": [
-        "core/workspace/src/cloud/auth/service.rs:989",
+        "core/workspace/src/cloud/auth/service.rs:1012",
         "core/workspace/src/workspace/model_connections/configuration.rs:365",
         "core/workspace/src/workspace/model_connections/managed.rs:467",
         "desktop/app/src/features/model_connections/managed/mod.rs:385"
@@ -238,7 +238,7 @@
       "method": "GET",
       "path": "/api/v1/hosts",
       "sources": [
-        "core/workspace/src/cloud/auth/service.rs:846",
+        "core/workspace/src/cloud/auth/service.rs:869",
         "core/workspace/src/workspace/hosts/remote.rs:467",
         "desktop/app/src/features/hosts/link.rs:1200"
       ]
@@ -839,13 +839,13 @@
     {
       "path": "/api/v1/projects/{param}/workbench/screen/signal",
       "sources": [
-        "core/workspace/src/cloud/auth/service.rs:955"
+        "core/workspace/src/cloud/auth/service.rs:978"
       ]
     },
     {
       "path": "/api/v1/projects/{param}/workbench/screen/stream",
       "sources": [
-        "core/workspace/src/cloud/auth/service.rs:908"
+        "core/workspace/src/cloud/auth/service.rs:931"
       ]
     }
   ]
