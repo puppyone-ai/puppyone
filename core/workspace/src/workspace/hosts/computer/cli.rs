@@ -1,6 +1,7 @@
 //! A provider launches the installed desktop binary under a per-turn CLI
 //! name. The client owns the local endpoint, account and selected target.
 //! The CLI never loads the desktop account or an SSH private key.
+pub mod stdio;
 use super::{Hosts, Output, Target};
 use crate::agent::contract::session_port::ComputerReference;
 use crate::platform::{fs, local_ipc};
@@ -245,8 +246,15 @@ async fn exit_status(stream: &mut local_ipc::Stream, code: u32) -> io::Result<()
 pub fn dispatch() -> Option<i32> {
     let mut args = std::env::args_os();
     let path = std::path::PathBuf::from(args.next()?);
+    if path.file_stem()? != "computer" {
+        if args.next().as_deref() != Some(stdio::SWITCH.as_ref()) {
+            return None;
+        }
+        let Some(dir) = args.next() else { return Some(2) };
+        return Some(if stdio::run(dir.into()).is_ok() { 0 } else { 1 });
+    }
     let dir = path.parent()?;
-    if path.file_stem()? != "computer" || !dir.file_name()?.to_str()?.starts_with("po-turn-") {
+    if !dir.file_name()?.to_str()?.starts_with("po-turn-") {
         return None;
     }
     let Ok(argv) = args

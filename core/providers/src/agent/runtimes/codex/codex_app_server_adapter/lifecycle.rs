@@ -57,6 +57,7 @@ impl CodexAppServerAdapter {
                         Some(redact_secret_text(&error.message));
                 }
                 ConnectionEvent::Exit(info) => {
+                    inner.clear_computer();
                     codex_clear_pending_approvals(&inner, "cancel", false);
                     (inner.on_exit)(info);
                 }
@@ -310,12 +311,12 @@ impl CodexAppServerAdapter {
         .await
     }
 
-    pub(super) async fn create_session_inner(&self, selection: Value) -> AgentResult<Value> {
-        self.0.park_on_dispose.set(false);
-        self.connect_with(true).await?;
-        let model = selection.get("model").filter(|m| js::truthy(m)).cloned();
-        let effort = selection.get("effort").cloned().unwrap_or(Value::Null);
-        self.0.session_lifecycle_type.set(Some("session.started"));
+    fn thread_options(&self) -> Obj {
+        let base = Obj::new().set("cwd", self.0.workspace_root.as_str());
+        if self.0.spawner.is_none() {
+            // Keep the local provider's own sandbox and approval policy.
+            return base.opt("config", self.0.computer_config());
+        }
         let inner_sandbox = if self.0.outer_seatbelt() {
             // macOS Seatbelt forbids nested `sandbox-exec`; the entire codex
             // app-server tree is already confined by `exec::FolderSandbox` (S5d).
@@ -323,15 +324,21 @@ impl CodexAppServerAdapter {
         } else {
             "workspace-write"
         };
+        base.set("approvalPolicy", "on-request").set("sandbox", inner_sandbox)
+    }
+
+    pub(super) async fn create_session_inner(&self, selection: Value) -> AgentResult<Value> {
+        self.0.park_on_dispose.set(false);
+        self.connect_with(true).await?;
+        let model = selection.get("model").filter(|m| js::truthy(m)).cloned();
+        let effort = selection.get("effort").cloned().unwrap_or(Value::Null);
+        self.0.session_lifecycle_type.set(Some("session.started"));
         let result = self
             .0
             .require_connection()?
             .request(
                 "thread/start",
-                Obj::new()
-                    .set("cwd", self.0.workspace_root.as_str())
-                    .set("approvalPolicy", "on-request")
-                    .set("sandbox", inner_sandbox)
+                self.thread_options()
                     .set("ephemeral", false)
                     .set("threadSource", "puppyone-desktop")
                     .opt("model", model)
@@ -359,21 +366,13 @@ impl CodexAppServerAdapter {
         let model = request.get("model").filter(|m| js::truthy(m)).cloned();
         let effort = request.get("effort").cloned().unwrap_or(Value::Null);
         self.0.session_lifecycle_type.set(Some("session.resumed"));
-        let inner_sandbox = if self.0.outer_seatbelt() {
-            "danger-full-access"
-        } else {
-            "workspace-write"
-        };
         let result = async {
             let history = self.0.history_request()?;
             request_codex_metadata_only_thread(
                 &*history,
                 "thread/resume",
-                Obj::new()
+                self.thread_options()
                     .opt("threadId", request.get("threadId").cloned())
-                    .set("cwd", self.0.workspace_root.as_str())
-                    .set("approvalPolicy", "on-request")
-                    .set("sandbox", inner_sandbox)
                     .opt("model", model)
                     .build(),
             )
@@ -442,6 +441,7 @@ impl CodexAppServerAdapter {
             }
             return Ok(());
         }
+        inner.clear_computer();
         codex_clear_pending_approvals(inner, "cancel", true);
         codex_clear_pending_questions(inner, true);
         if inner.park_on_dispose.replace(false)

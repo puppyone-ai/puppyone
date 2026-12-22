@@ -53,6 +53,9 @@ impl AdapterCommand for SessionResume {}
 #[serde(rename_all = "camelCase")]
 pub struct TurnStart {
     pub prompt: String,
+    /// Private invocation hint for an adapter that owns a native computer tool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub computer: Option<crate::agent::contract::session_port::ComputerReference>,
     /// The user message this turn records; absent lets the runtime mint
     /// one.
     #[serde(default, skip_serializing_if = "Option::is_none")]

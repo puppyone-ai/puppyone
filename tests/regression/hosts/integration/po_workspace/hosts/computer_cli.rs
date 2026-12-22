@@ -230,3 +230,58 @@ async fn simultaneous_commands_use_one_explicit_project_choice() {
     .unwrap();
     assert_eq!(cloud.tunnels.lock().unwrap().len(), 2);
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn stdio_uses_only_the_approved_arguments_once_and_revokes_on_drop() {
+    use serde_json::json;
+    let root = tempfile::tempdir().unwrap();
+    let cloud = fake(root.path().to_owned());
+    let hosts = Hosts::new(cloud.clone());
+    let device = hosts.catalog().await.unwrap().remove(0);
+    let target = Target::resolve(&device, FOLDER).unwrap();
+    let lease = Lease::open(hosts, target, "CNM".into()).await.unwrap();
+    let server = stdio::Session::new().unwrap();
+    let approved = json!({"computer":"CNM","argv":["echo","ok"]});
+    let call = stdio::Call::parse(&approved).unwrap();
+    let run = |args: serde_json::Value| {
+        let dir = server.directory().to_owned();
+        tokio::task::spawn_blocking(move || {
+            let response = stdio::request(
+                &dir,
+                &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
+                    "name":"computer_exec","arguments":args
+                }}),
+            )
+            .unwrap();
+            response["result"].clone()
+        })
+    };
+    assert_eq!(run(approved.clone()).await.unwrap()["isError"], true);
+    let first = server.handoff(&call, &lease.reference).unwrap();
+    assert!(server.handoff(&call, &lease.reference).is_err());
+    for wrong in [
+        json!({"computer":"other","argv":["echo","ok"]}),
+        json!({"computer":"CNM","argv":["echo","different"]}),
+        json!({"computer":"CNM","argv":["echo","ok"],"executable":"/tmp/other"}),
+    ] {
+        assert_eq!(run(wrong).await.unwrap()["isError"], true);
+    }
+    assert!(cloud.tunnels.lock().unwrap().is_empty());
+    let (a, b) = tokio::join!(run(approved.clone()), run(approved.clone()));
+    let replies = [a.unwrap(), b.unwrap()];
+    assert_eq!(replies.iter().filter(|r| r["isError"] == false).count(), 1);
+    let reply = replies.iter().find(|r| r["isError"] == false).unwrap();
+    let result: serde_json::Value =
+        serde_json::from_str(reply["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(result["stdout"], "ok\n");
+    assert_eq!(cloud.tunnels.lock().unwrap().len(), 1);
+    drop(first);
+    let cancelled = server.handoff(&call, &lease.reference).unwrap();
+    drop(cancelled);
+    assert_eq!(run(approved.clone()).await.unwrap()["isError"], true);
+    let _stale = server.handoff(&call, &lease.reference).unwrap();
+    drop(lease);
+    assert_eq!(run(approved).await.unwrap()["isError"], true);
+    assert_eq!(cloud.tunnels.lock().unwrap().len(), 1);
+}

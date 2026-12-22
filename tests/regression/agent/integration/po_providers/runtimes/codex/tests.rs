@@ -735,6 +735,10 @@ fn resumes_metadata_only_and_restores_paginated_turns_and_items_in_transcript_or
         let events = adapter.read_history().await.unwrap();
         let resume = &connection.requests_of("thread/resume")[0];
         assert_eq!(resume["threadId"], "thread-history");
+        assert!(resume.get("approvalPolicy").is_none() && resume.get("sandbox").is_none());
+        let tools = resume["config"]["mcp_servers"].as_object().unwrap();
+        let spec = tools.values().next().unwrap();
+        assert_eq!(spec["tools"]["computer_exec"]["approval_mode"], "prompt");
         assert_eq!(resume["excludeTurns"], true);
         assert_eq!(connection.requests_of("thread/turns/list").len(), 2);
         assert_eq!(connection.requests_of("thread/items/list").len(), 2);
@@ -1805,5 +1809,100 @@ fn standby_handover_reuses_inspected_connection_exclusively_and_disposes_cleanly
         pool.dispose_all().await.unwrap();
         assert_eq!(pool.len(), 0);
         assert!(connections.borrow()[3].closed.get());
+    });
+}
+
+#[test]
+fn computer_approval_binds_one_native_call_to_the_selected_turn() {
+    run_local(async {
+        use crate::agent::runtime::adapter_commands::command;
+        let connection = FakeConnection::new();
+        connection.result("thread/start", json!({"thread":{"id":"thread-1"}}));
+        connection.result("turn/start", json!({"turn":{"id":"turn-1"}}));
+        let (events, sink) = recorder();
+        let adapter = adapter_with_events(&connection, sink);
+        adapter.create_session(command(json!({}))).await.unwrap();
+        assert!(adapter.implements("computerTool"));
+        let config = &connection.requests_of("thread/start")[0];
+        assert!(config.get("approvalPolicy").is_none() && config.get("sandbox").is_none());
+        let (server, spec) = config["config"]["mcp_servers"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .next()
+            .unwrap();
+        assert_eq!(spec["tools"]["computer_exec"]["approval_mode"], "prompt");
+        assert_eq!(spec["enabled_tools"], json!(["computer_exec"]));
+        let directory = std::path::Path::new(spec["args"][1].as_str().unwrap());
+        let count = || std::fs::read_dir(directory).unwrap().count();
+        let path = std::env::temp_dir()
+            .join("po-turn-fixture")
+            .join(crate::agent::contract::session_port::ComputerReference::binary_name());
+        adapter
+            .start_turn(command(json!({
+                "prompt":"Check @CNM", "computer":{"alias":"CNM","executable":path}
+            })))
+            .await
+            .unwrap();
+        let first = &connection.requests_of("turn/start")[0];
+        assert!(first.get("approvalPolicy").is_none());
+        assert!(first["input"].to_string().contains("computer_exec"));
+        assert!(!first.to_string().contains("po-turn-fixture"));
+        let ask = |id, turn, alias| {
+            connection.emit(request(json!({
+                "method":"mcpServer/elicitation/request","id":id,"params":{
+                    "threadId":"thread-1","turnId":turn,"mode":"form","serverName":server,
+                    "_meta":{"codex_approval_kind":"mcp_tool_call","tool_name":"computer_exec",
+                        "tool_params":{"computer":alias,"argv":["ls","-la"]}}
+                }
+            })))
+        };
+        let resolve = |id: i32, decision: &str| {
+            adapter.resolve_approval_now(&json!({
+                "requestId":format!("codex:{id}"), "decision":decision,
+                "threadId":"thread-1", "turnId":"turn-1"
+            }))
+        };
+        let response = || connection.responses.borrow().last().unwrap()["result"]["action"].clone();
+        ask(1, "other", "CNM");
+        assert_eq!(response(), "cancel");
+        ask(2, "turn-1", "other");
+        assert_eq!(response(), "cancel");
+        ask(3, "turn-1", "CNM");
+        let event = events.borrow().last().unwrap().clone();
+        assert_eq!(event["type"], "approval.requested");
+        assert!(
+            event["payload"]["command"]
+                .as_str()
+                .unwrap()
+                .contains("@CNM")
+        );
+        assert_eq!(
+            event["payload"]["availableDecisions"],
+            json!(["accept", "decline", "cancel"])
+        );
+        assert!(resolve(3, "acceptForSession").is_err());
+        assert_eq!(count(), 0);
+        resolve(3, "decline").unwrap();
+        assert_eq!(response(), "decline");
+        assert_eq!(count(), 0);
+        ask(4, "turn-1", "CNM");
+        resolve(4, "accept").unwrap();
+        assert_eq!(response(), "accept");
+        assert!(resolve(4, "accept").is_err());
+        assert_eq!(count(), 1);
+        connection.emit(notification(json!({"method":"turn/completed","params":{
+            "threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}
+        }})));
+        assert_eq!(count(), 0);
+        connection.result("turn/start", json!({"turn":{"id":"turn-2"}}));
+        adapter
+            .start_turn(command(json!({"prompt":"no mention"})))
+            .await
+            .unwrap();
+        ask(5, "turn-2", "CNM");
+        assert_eq!(response(), "cancel");
+        assert_eq!(count(), 0);
+        adapter.dispose().await.unwrap();
     });
 }
