@@ -113,10 +113,12 @@ final class ComputerPageNavigationUITests: XCTestCase {
         pad.swipeRight()
         attach("Pointer at upper right")
         app.buttons["screen-fullscreen"].tap()
+        // Rotation starts after presentation. The portrait view can still exist behind the cover.
+        let hidden = pad.wait(for: \.isHittable, toEqual: false, timeout: 5)
         settle()
         attach("Full screen with pointer at upper right")
         XCTAssertGreaterThan(app.frame.width, app.frame.height)
-        XCTAssertFalse(pad.exists)
+        XCTAssertTrue(hidden)
     }
 
     func testScreenTrackpadAndKeyboardStayInsideComputerPage() {

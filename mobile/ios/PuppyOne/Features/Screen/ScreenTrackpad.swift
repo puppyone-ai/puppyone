@@ -52,6 +52,12 @@ struct ScreenTouchSurface: UIViewRepresentable {
     func makeUIView(context: Context) -> TouchView {
         let view = TouchView()
         view.isMultipleTouchEnabled = true
+        // Claim pans that start on the remote surface. Raw touches still drive the cursor.
+        let pan = UIPanGestureRecognizer()
+        pan.cancelsTouchesInView = false
+        pan.delaysTouchesEnded = false
+        pan.delegate = view
+        view.addGestureRecognizer(pan)
         return view
     }
 
@@ -66,11 +72,24 @@ struct ScreenTouchSurface: UIViewRepresentable {
         view.cancel()
     }
 
-    final class TouchView: UIView {
+    final class TouchView: UIView, UIGestureRecognizerDelegate {
         weak var feed: ScreenFeed?
         private var fingers = Set<UITouch>()
         private var stroke: ScreenStroke?
         private var hold: Task<Void, Never>?
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            // Defer the iOS 26 content-wide back swipe, leaving the edge swipe alone.
+            var responder: UIResponder? = self
+            while let current = responder {
+                if let nav = current as? UINavigationController {
+                    return other === nav.interactiveContentPopGestureRecognizer
+                }
+                responder = current.next
+            }
+            return false
+        }
 
         private func apply(_ action: ScreenPointer.Action?) {
             if let action { feed?.perform(action) }

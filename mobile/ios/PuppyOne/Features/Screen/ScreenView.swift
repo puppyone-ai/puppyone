@@ -162,7 +162,7 @@ struct ScreenWithControl: View {
         }
         // Reserve the border outside the video, cursor, and touch coordinate space.
         .padding(enabled ? 1.5 : 0)
-        .background(enabled ? PO.amber : Color.clear)
+        .background(enabled ? PO.amber : Color.clear, ignoresSafeAreaEdges: [])
     }
 }
 
