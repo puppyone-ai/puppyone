@@ -2312,7 +2312,7 @@ fn dropping_external_finder_files_and_pasting_images_work_on_launcher(cx: &mut T
     )));
     assert!(submission.attachments.iter().any(|a| matches!(
         a,
-        SeededAttachment::PastedImage { name, .. } if name == "pasted-image-1.png"
+        SeededAttachment::InlineFile { name, .. } if name == "pasted-image-1.png"
     )));
 }
 
@@ -3140,7 +3140,21 @@ fn computer_picker_in_launcher_lists_peers_and_pins_only_the_clicked_folder(
     cx.simulate_click(attach.center(), gpui::Modifiers::default());
     draw(cx);
     assert!(cx.debug_bounds("computer-attach-files").is_some());
-    assert!(cx.debug_bounds("computer-disabled").is_some());
+    assert!(cx.debug_bounds("computer-disabled").is_none());
+    let panel = cx.debug_bounds("computer-picker").unwrap();
+    assert!(panel.size.width <= gpui::px(250.) && panel.size.height <= gpui::px(124.));
+    assert!(cx.debug_bounds("select-computer-0").is_none());
+    let home = cx.debug_bounds("computer-peer-1").unwrap();
+    cx.simulate_click(home.center(), gpui::Modifiers::default());
+    draw(cx);
+    assert!(cx.debug_bounds("browse-computer-0").is_some());
+    assert!(cx.debug_bounds("select-computer-0").is_none());
+    let back = cx.debug_bounds("computer-back").unwrap();
+    cx.simulate_click(back.center(), gpui::Modifiers::default());
+    draw(cx);
+    let pc = cx.debug_bounds("computer-peer-0").unwrap();
+    cx.simulate_click(pc.center(), gpui::Modifiers::default());
+    draw(cx);
     assert!(cx.debug_bounds("select-computer-1").is_none());
     let target = cx.debug_bounds("select-computer-0").unwrap();
     cx.simulate_click(target.center(), gpui::Modifiers::default());
@@ -3175,4 +3189,89 @@ fn computer_picker_in_launcher_lists_peers_and_pins_only_the_clicked_folder(
                 .is_err()
         );
     });
+}
+
+#[gpui::test]
+fn computer_picker_in_launcher_attaches_one_file_from_home_without_shell(cx: &mut TestAppContext) {
+    use crate::features::chat_session::SeededAttachment;
+    use crate::features::{cloud::account, flags, hosts};
+    use crate::workspace::hosts::{remote::Hosts, testing};
+    let (workbench, launcher, cx) = compose(cx);
+    let source = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(source.path().join("note.txt"), b"from home").unwrap();
+    let peer = testing::fake(crate::platform::paths::canonical_user_path(source.path()).unwrap());
+    launcher.update(cx, |l, cx| l.show_local(root.path().to_owned(), cx));
+    let tab = workbench
+        .update(cx, |w, cx| w.new_launcher_tab(0, cx))
+        .unwrap();
+    cx.update(|_, cx| {
+        let (broker, browser) = crate::cloud::auth::account_fixture();
+        crate::cloud::auth::sign_in_again(&broker, testing::ACCOUNT);
+        account::install_fixture(broker, browser, cx);
+        flags::open_host_devices_rollout(cx);
+        let data = serde_json::json!({"devices":[
+            {"id":testing::DEVICE,"name":"CNM","platform":"win32","online":true,"state":"active",
+            "folders":[{"id":testing::FOLDER,"name":"Home","state":"active","revision":3,
+                "is_home":true,"capabilities":["folder.read"]}]},
+            {"id":"cccccccc-cccc-4ccc-8ccc-cccccccccccc","name":"Unavailable","platform":"linux",
+            "online":false,"state":"active","folders":[]}
+        ]});
+        hosts::global(cx).update(cx, |h, cx| {
+            h.install_fixture(&data, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", cx);
+            h.install(Hosts::new(peer.clone()), h.devices().to_vec(), cx);
+        });
+    });
+    draw(cx);
+    for selector in [
+        "launcher-attach-trigger",
+        "computer-peer-0",
+        "browse-computer-0",
+        "computer-file-0",
+    ] {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            cx.run_until_parked();
+            draw(cx);
+            if let Some(bounds) = cx.debug_bounds(selector) {
+                if selector == "computer-peer-0" {
+                    assert!(cx.debug_bounds("computer-disabled").is_some());
+                }
+                cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+                break;
+            }
+            assert!(std::time::Instant::now() < end, "missing {selector}");
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+    }
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        cx.run_until_parked();
+        draw(cx);
+        let ready = launcher.read_with(cx, |l, cx| {
+            let slot = LauncherSlot::Tab(tab);
+            let sub = l.build_seeded_submission(slot, cx);
+            if sub.attachments.is_empty() {
+                return false;
+            }
+            assert!(
+                matches!(&sub.attachments[..],[SeededAttachment::InlineFile{name,bytes,..}]
+                if name=="note.txt" && bytes.as_slice()==b"from home")
+            );
+            assert!(sub.text.contains("@note.txt"));
+            assert!(
+                l.pages[&slot]
+                    .computer
+                    .resolve(&sub.text, &[], cx)
+                    .unwrap()
+                    .is_none()
+            );
+            true
+        });
+        if ready {
+            break;
+        }
+        assert!(std::time::Instant::now() < end, "file never staged");
+        std::thread::sleep(std::time::Duration::from_millis(8));
+    }
 }

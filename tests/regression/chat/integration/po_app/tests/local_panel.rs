@@ -1214,7 +1214,7 @@ fn seeded_launcher_submission_stages_references_and_preserves_mentions(cx: &mut 
                 display_name: "spec.txt".into(),
                 mime: "text/plain".into(),
             },
-            crate::features::chat_session::SeededAttachment::PastedImage {
+            crate::features::chat_session::SeededAttachment::InlineFile {
                 name: "pasted-image-1.png".into(),
                 mime: "image/png".into(),
                 bytes: std::sync::Arc::new(vec![1, 2, 3, 4]),

@@ -55,7 +55,7 @@ fn visual_image_source(
 ) -> Option<ImageSource> {
     let id = attachment.id.as_str();
     let picture = match &attachment.kind {
-        StagedAttachmentKind::PastedImage { mime, bytes, .. } => {
+        StagedAttachmentKind::InlineFile { mime, bytes, .. } => {
             let hint = if attachment
                 .display_name
                 .to_ascii_lowercase()
@@ -326,9 +326,9 @@ impl AgentBenchLauncher {
             id,
             display_name,
             is_image: true,
-            kind: StagedAttachmentKind::PastedImage {
+            kind: StagedAttachmentKind::InlineFile {
                 mime: mime.to_owned(),
-                format,
+                format: Some(format),
                 bytes: Arc::new(bytes),
             },
         });
@@ -367,7 +367,7 @@ impl AgentBenchLauncher {
                 continue;
             }
             let (mime_type, bytes) = match &att.kind {
-                StagedAttachmentKind::PastedImage { mime, bytes, .. } => {
+                StagedAttachmentKind::InlineFile { mime, bytes, .. } => {
                     (mime.clone(), (**bytes).clone())
                 }
                 StagedAttachmentKind::ExternalFile { path, mime } => {
@@ -547,7 +547,7 @@ impl AgentBenchLauncher {
             .map(|p| {
                 p.attachments
                     .iter()
-                    .filter(|a| matches!(a.kind, StagedAttachmentKind::PastedImage { .. }))
+                    .filter(|a| matches!(a.kind, StagedAttachmentKind::InlineFile { .. }))
                     .count()
             })
             .unwrap_or(0);
@@ -598,9 +598,9 @@ impl AgentBenchLauncher {
                 id,
                 display_name,
                 is_image: true,
-                kind: StagedAttachmentKind::PastedImage {
+                kind: StagedAttachmentKind::InlineFile {
                     mime: mime.to_owned(),
-                    format: image.format,
+                    format: Some(image.format),
                     bytes: Arc::new(image.bytes.clone()),
                 },
             });
@@ -614,6 +614,49 @@ impl AgentBenchLauncher {
         } else if !pasted.images.is_empty() {
             cx.notify();
         }
+    }
+
+    pub(super) fn attach_computer_file(
+        &mut self,
+        slot: LauncherSlot,
+        file: &crate::features::chat_session::computers::Attachment,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(page) = self.pages.get_mut(&slot) else {
+            return;
+        };
+        let Some(input) = page.input.clone() else {
+            return;
+        };
+        if !matches!(page.target, DraftTarget::Local) {
+            return;
+        }
+        let (mut text, mut files) =
+            crate::features::chat_session::prompt_document(input.read(cx), cx);
+        if page.computer.consume_file_query(&mut text, &mut files) {
+            let content = crate::features::chat_session::prompt_content(&text, &files);
+            input.update(cx, |field, cx| field.set_content(content, window, cx));
+        }
+        let id = page.alloc_attachment_id();
+        let mime = mime_for(&file.name);
+        let is_image = classify_agent_attachment(mime, &file.name) == "image";
+        page.attachments.push(StagedAttachment {
+            id: id.clone(),
+            display_name: file.name.clone(),
+            is_image,
+            kind: StagedAttachmentKind::InlineFile {
+                mime: mime.into(),
+                bytes: file.bytes.clone(),
+                format: None,
+            },
+        });
+        if !is_image {
+            input.update(cx, |field, cx| {
+                field.insert_tokens(&[(id, format!("@{}", file.name))], window, cx)
+            });
+        }
+        input.focus_handle(cx).focus(window, cx);
     }
 
     /// Opens the OS file picker for "Add from computer".
@@ -707,8 +750,8 @@ impl AgentBenchLauncher {
                         mime: mime.clone(),
                     }
                 }
-                StagedAttachmentKind::PastedImage { mime, bytes, .. } => {
-                    SeededAttachment::PastedImage {
+                StagedAttachmentKind::InlineFile { mime, bytes, .. } => {
+                    SeededAttachment::InlineFile {
                         name: att.display_name.clone(),
                         mime: mime.clone(),
                         bytes: bytes.clone(),

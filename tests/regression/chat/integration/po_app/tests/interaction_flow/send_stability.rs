@@ -307,7 +307,7 @@ fn computer_picker_in_reply_keeps_the_editor_in_place_and_offers_local_files(
     assert!(cx.debug_bounds("computer-picker").is_none());
     click(cx, "agent-template-attach");
     assert!(cx.debug_bounds("computer-attach-files").is_some());
-    assert!(cx.debug_bounds("computer-empty").is_some());
+    assert!(cx.debug_bounds("computer-empty").is_none());
     assert_eq!(chat.text(cx), "继续 @");
 }
 
@@ -336,6 +336,7 @@ fn computer_picker_in_first_turn_passes_a_reference_only_after_selection(cx: &mu
     cx.simulate_keystrokes("enter");
     draw(cx);
     assert!(chat.machine.turns.lock().unwrap().is_empty());
+    click(cx, "computer-peer-0");
     click(cx, "select-computer-0");
     let mut submission = LauncherSubmission::plain(&chat.text(cx));
     submission.computer = chat.panel.read_with(cx, |panel, _| panel.computer.clone());

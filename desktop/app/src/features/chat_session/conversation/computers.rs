@@ -6,8 +6,11 @@ use crate::agent::contract::session_port::MachineKind;
 use crate::features::chat_session::{AgentTheme, session::ComputerSelection};
 use crate::features::{flags, hosts};
 use crate::localization::{bidi_isolate, t};
+mod browser;
 mod picker;
 use crate::workspace::hosts::computer::Target;
+pub(crate) use browser::Attachment;
+use browser::Browser;
 use gpui::*;
 use std::ops::Range;
 
@@ -23,6 +26,8 @@ pub(crate) struct DraftComputer {
     selected: Option<Choice>,
     text_only: Option<String>,
     menu: bool,
+    peer: Option<String>,
+    browser: Option<Entity<Browser>>,
 }
 
 fn alias(name: &str) -> String {
@@ -80,64 +85,78 @@ fn replace(draft: &mut String, files: &mut [PromptMention], range: Range<usize>,
     draft.replace_range(range, &replacement);
 }
 
-struct Row {
+struct Folder {
+    id: String,
+    name: String,
+    command: Option<Choice>,
+}
+
+struct Peer {
+    id: String,
     alias: String,
     label: String,
-    target: Result<Target, &'static str>,
+    platform: String,
+    status: Option<&'static str>,
+    folders: Vec<Folder>,
 }
 
-impl Row {
-    fn choice(&self) -> Option<Choice> {
-        Some(Choice {
-            alias: self.alias.clone(),
-            label: self.label.clone(),
-            target: self.target.as_ref().ok()?.clone(),
-        })
+impl Peer {
+    fn contains(&self, choice: &Choice) -> bool {
+        self.folders
+            .iter()
+            .any(|f| f.command.as_ref() == Some(choice))
     }
 }
 
-/// Keep visible peers discoverable even when none of their grants allows a command.
-/// The sidebar is not an authority. Only use the current account's catalog.
-fn rows(cx: &App) -> Vec<Row> {
-    let mut rows = Vec::new();
+// Presence, read access and terminal access are three separate questions.
+fn rows(cx: &App) -> Vec<Peer> {
     if !flags::host_devices_available(cx) {
-        return rows;
+        return Vec::new();
     }
     let Some(catalog) = hosts::current(cx) else {
-        return rows;
+        return Vec::new();
     };
-    for device in catalog.others() {
-        let name = alias(&device.name);
-        let label = bidi_isolate(&catalog.device_label(device));
-        let reason = if device.paused() {
-            Some(t("native.chatApps.statusPaused"))
-        } else if !catalog.reachable(device, cx) {
-            Some(t("hosts.paths.offline"))
-        } else if name.is_empty() || name.len() > 256 || device.id.starts_with("vm:") {
-            Some(t("agent.computer.unavailable"))
-        } else if !device.readable_projects().any(|f| !f.is_home) {
-            Some(t("agent.computer.needsFolder"))
-        } else {
-            None
-        };
-        if let Some(reason) = reason {
-            rows.push(Row {
-                alias: name,
+    catalog
+        .others()
+        .map(|device| {
+            let alias = alias(&device.name);
+            let label = catalog.device_label(device);
+            let status = if device.paused() {
+                Some(t("native.chatApps.statusPaused"))
+            } else if !catalog.reachable(device, cx) {
+                Some(t("hosts.paths.offline"))
+            } else {
+                None
+            };
+            let folders = device
+                .readable_projects()
+                .filter(|_| status.is_none())
+                .map(|path| {
+                    let name = device.path_label(path);
+                    let command = Target::resolve(device, &path.id)
+                        .filter(|_| !alias.is_empty() && alias.len() <= 256)
+                        .map(|target| Choice {
+                            alias: alias.clone(),
+                            label: format!("{} / {}", bidi_isolate(&label), bidi_isolate(&name)),
+                            target,
+                        });
+                    Folder {
+                        id: path.id.clone(),
+                        name,
+                        command,
+                    }
+                })
+                .collect();
+            Peer {
+                id: device.id.clone(),
+                alias,
                 label,
-                target: Err(reason),
-            });
-            continue;
-        }
-        for folder in device.readable_projects().filter(|f| !f.is_home) {
-            rows.push(Row {
-                alias: name.clone(),
-                label: format!("{}  /  {}", label, bidi_isolate(&device.path_label(folder))),
-                target: Target::resolve(device, &folder.id)
-                    .ok_or_else(|| t("agent.computer.needsTerminal")),
-            });
-        }
-    }
-    rows
+                platform: device.platform.clone(),
+                status,
+                folders,
+            }
+        })
+        .collect()
 }
 
 /// Desktop-only, per-launch intent. Never serialized into a chat or its history.
@@ -162,6 +181,8 @@ pub(crate) enum Pick {
     Attach,
     Dismiss,
     Choose(Choice),
+    Peer(Option<String>),
+    Browse(hosts::AttachmentRoot),
 }
 
 fn local(state: &UnifiedSessionState) -> bool {
@@ -174,11 +195,39 @@ impl DraftComputer {
     }
 
     pub(crate) fn toggle_menu(&mut self) {
-        self.menu = !self.menu;
+        let open = !self.menu;
+        self.close_menu();
+        self.menu = open;
     }
 
     pub(crate) fn close_menu(&mut self) {
+        self.peer = None;
+        self.browser = None;
         self.menu = false;
+    }
+
+    pub(crate) fn show_peer(&mut self, peer: Option<String>) {
+        self.peer = peer;
+        self.browser = None;
+    }
+
+    pub(crate) fn consume_file_query(
+        &mut self,
+        text: &mut String,
+        files: &mut [PromptMention],
+    ) -> bool {
+        let query = mention(text, files).filter(|r| {
+            r.end == text.len()
+                && (!self.menu || r.len() == 1)
+                && self.selected.is_none()
+                && self.text_only.is_none()
+        });
+        self.close_menu();
+        if let Some(range) = query {
+            text.truncate(range.start);
+            return true;
+        }
+        false
     }
 
     pub(crate) fn dismiss(&mut self, text: &str, files: &[PromptMention]) {
@@ -211,10 +260,7 @@ impl DraftComputer {
         files: &mut [PromptMention],
         cx: &App,
     ) -> bool {
-        if !rows(cx)
-            .iter()
-            .any(|r| r.choice().as_ref() == Some(&choice))
-        {
+        if !rows(cx).iter().any(|r| r.contains(&choice)) {
             return false;
         }
         let range = mention(text, files).filter(|r| {
@@ -257,9 +303,7 @@ impl DraftComputer {
     ) -> Result<Option<ComputerSelection>, &'static str> {
         let typed = mention(text, files).map(|r| &text[r.start + 1..r.end]);
         if let Some(choice) = &self.selected {
-            if typed != Some(&choice.alias)
-                || !rows(cx).iter().any(|r| r.choice().as_ref() == Some(choice))
-            {
+            if typed != Some(&choice.alias) || !rows(cx).iter().any(|r| r.contains(choice)) {
                 return Err(t("agent.computer.unavailable"));
             }
             let hosts = hosts::current(cx)
@@ -302,6 +346,32 @@ impl UnifiedChatConversation {
                 let mut current = this.session.snapshot();
                 this.drop_notice = None;
                 match action {
+                    Pick::Peer(peer) => this.computer.show_peer(peer),
+                    Pick::Browse(root) => {
+                        let session_id = current.session_id.clone();
+                        this.computer.browse(
+                            root,
+                            window,
+                            cx,
+                            move |this, source, file, window, cx| {
+                                let mut snapshot = this.session.snapshot();
+                                if !this.computer.browsing(source)
+                                    || session_id != snapshot.session_id
+                                    || !local(&snapshot)
+                                    || snapshot.submitting
+                                {
+                                    return;
+                                }
+                                if this.computer.consume_file_query(
+                                    &mut snapshot.draft,
+                                    &mut snapshot.draft_mentions,
+                                ) {
+                                    this.set_draft(snapshot.draft, snapshot.draft_mentions);
+                                }
+                                this.add_computer_file(file, window, cx);
+                            },
+                        );
+                    }
                     Pick::Attach => {
                         this.computer.close_menu();
                         this.pick_files(window, cx);

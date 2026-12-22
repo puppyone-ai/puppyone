@@ -42,7 +42,7 @@ impl UnifiedChatConversation {
                     file.mime = mime.clone();
                     files.push(file);
                 }
-                SeededAttachment::PastedImage { name, mime, bytes } => {
+                SeededAttachment::InlineFile { name, mime, bytes } => {
                     files.push(file_bytes(name.clone(), mime, (**bytes).clone()))
                 }
             }
@@ -109,7 +109,7 @@ fn reconstruct_seeded_draft(
             SeededAttachment::ExternalFile { display_name, .. } => references
                 .iter()
                 .find(|r| !used_ids.contains(r.id.as_str()) && r.display_name == *display_name),
-            SeededAttachment::PastedImage { name, .. } => references
+            SeededAttachment::InlineFile { name, .. } => references
                 .iter()
                 .find(|r| !used_ids.contains(r.id.as_str()) && r.display_name == *name),
         };
@@ -151,7 +151,7 @@ fn reconstruct_seeded_draft(
                             SeededAttachment::ExternalFile { display_name, .. } => {
                                 format!("@{display_name}")
                             }
-                            SeededAttachment::PastedImage { .. } => String::new(),
+                            SeededAttachment::InlineFile { .. } => String::new(),
                         };
                         text.push_str(&fallback);
                     }

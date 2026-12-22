@@ -250,9 +250,9 @@ pub(super) enum StagedAttachmentKind {
         path: PathBuf,
         mime: String,
     },
-    PastedImage {
+    InlineFile {
         mime: String,
-        format: ImageFormat,
+        format: Option<ImageFormat>,
         bytes: Arc<Vec<u8>>,
     },
 }

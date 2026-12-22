@@ -6,7 +6,7 @@ use crate::features::chat_session::AgentTheme;
 use crate::features::{flags, hosts};
 use crate::localization::t;
 use crate::theme;
-use crate::ui::components::Icon;
+use crate::ui::components::{ComputerMark, Icon, peer_identity};
 use gpui::{prelude::*, *};
 use gpui_kit::base::{POPUP_PRIORITY, h_flex, v_flex};
 use gpui_kit::component::Sizable as _;
@@ -89,7 +89,7 @@ impl DraftComputer {
         let mut options = if local { rows(cx) } else { Vec::new() };
         let filtered = !options.is_empty();
         if selected {
-            options.retain(|r| r.choice() == self.selected);
+            options.retain(|r| self.selected.as_ref().is_some_and(|c| r.contains(c)));
         } else if !self.menu {
             let query = typed?.to_lowercase();
             let partial = range?.end == text.len();
@@ -102,140 +102,283 @@ impl DraftComputer {
             }
         }
         let hover = a.row_hover;
-        let menu = self.menu;
-        let dismiss = action.clone();
-        let title = if selected {
-            if options.is_empty() {
-                t("agent.computer.unavailable")
-            } else {
-                t("agent.computer.selected")
-            }
-        } else if options.is_empty() {
-            t("puppytwo.sidebar.computers")
-        } else {
-            t("agent.computer.select")
-        };
+        let close = action.clone();
+        let dismiss = div()
+            .id("close-computer-picker")
+            .debug_selector(|| "computer-as-text".into())
+            .cursor_pointer()
+            .rounded(px(4.))
+            .p(px(4.))
+            .hover(move |s| s.bg(hover))
+            .child(Icon::new("x").with_size(px(13.)).color(a.text_muted))
+            .on_click(cx.listener(move |this, _: &ClickEvent, w, cx| {
+                cx.stop_propagation();
+                close(this, Pick::Dismiss, w, cx)
+            }));
+        if let Some(choice) = self.selected.as_ref().filter(|_| selected) {
+            let peer = options.first();
+            return Some(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .gap(px(7.))
+                    .px(px(6.))
+                    .text_color(a.text_muted)
+                    .text_size(px(theme::ty().left.meta))
+                    .when_some(peer, |d, p| d.child(mark(p)))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .truncate()
+                            .child(if peer.is_some() {
+                                format!("{} · {}", choice.label, t("hosts.tools.terminal"))
+                            } else {
+                                t("agent.computer.unavailable").to_owned()
+                            }),
+                    )
+                    .child(dismiss)
+                    .into_any_element(),
+            );
+        }
         let mut panel = v_flex()
             .id("computer-picker")
             .debug_selector(|| "computer-picker".into())
             .occlude()
-            .when(selected, |p| p.w_full())
-            .when(!selected, |p| p.w(px(352.)).shadow_md())
-            .p(px(6.))
-            .gap(px(2.))
-            .rounded(px(8.))
+            .w(px(248.))
+            .p(px(5.))
+            .rounded(px(10.))
+            .shadow_md()
             .border_1()
             .border_color(a.border_subtle)
             .bg(a.composer_surface)
-            .text_size(px(theme::ty().left.meta))
-            .text_color(a.text_muted);
-        if menu {
-            let attach = action.clone();
-            panel = panel
-                .child(
-                    h_flex()
-                        .id("computer-attach-files")
-                        .debug_selector(|| "computer-attach-files".into())
-                        .gap(px(8.))
-                        .px(px(6.))
-                        .py(px(6.))
-                        .rounded(px(5.))
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover))
-                        .text_color(a.text)
-                        .child(
-                            Icon::new("paperclip")
-                                .with_size(px(15.))
-                                .color(a.text_muted),
-                        )
-                        .child(t("agent.reference.addFromComputer"))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            attach(this, Pick::Attach, window, cx)
-                        })),
-                )
-                .child(div().h(px(1.)).mx(px(6.)).bg(a.border_subtle));
-        }
-        panel = panel.child(
-            h_flex()
-                .justify_between()
-                .gap(px(6.))
-                .pl(px(6.))
-                .child(div().min_w_0().child(title))
-                .child(
-                    div()
-                        .id("computer-as-text")
-                        .debug_selector(|| "computer-as-text".into())
-                        .flex_shrink_0()
-                        .cursor_pointer()
-                        .rounded(px(4.))
-                        .px(px(6.))
-                        .py(px(4.))
-                        .hover(move |s| s.bg(hover))
-                        .child(if menu {
-                            t("native.window.close")
-                        } else {
-                            t("agent.computer.textOnly")
-                        })
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            dismiss(this, Pick::Dismiss, window, cx)
-                        })),
-                ),
-        );
-        if !selected && options.is_empty() {
-            panel = panel.child(
-                div()
-                    .px(px(6.))
-                    .py(px(4.))
-                    .whitespace_normal()
-                    .debug_selector(|| "computer-empty".into())
-                    .child(empty_message(local, filtered, cx)),
+            .text_size(px(theme::ty().left.content))
+            .text_color(a.text);
+        if let Some(browser) = &self.browser {
+            let back = action.clone();
+            let peer = self.peer.clone();
+            let browser = browser.clone();
+            let view = browser.read(cx);
+            let header = view.title();
+            return Some(
+                panel
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .child(
+                                item()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .id("file-back")
+                                    .debug_selector(|| "file-back".into())
+                                    .cursor_pointer()
+                                    .hover(move |d| d.bg(hover))
+                                    .child(icon("chevron-left", a))
+                                    .child(div().min_w_0().truncate().child(header))
+                                    .on_click(cx.listener(move |this, _, w, cx| {
+                                        if !browser.update(cx, |b, cx| b.up(cx)) {
+                                            back(this, Pick::Peer(peer.clone()), w, cx)
+                                        }
+                                    })),
+                            )
+                            .child(dismiss),
+                    )
+                    .child(divider(a))
+                    .child(self.browser.as_ref()?.clone())
+                    .into_any_element(),
             );
         }
         let mut list = v_flex()
+            .w_full()
             .id("computer-choices")
-            .max_h(px(164.))
+            .max_h(px(222.))
             .overflow_y_scroll();
-        for (index, row) in options.into_iter().enumerate() {
-            let choice = row.choice();
-            let label = h_flex()
-                .min_w_0()
-                .gap(px(8.))
-                .px(px(6.))
-                .py(px(5.))
-                .child(Icon::new("monitor").with_size(px(15.)).color(a.text_muted))
+        if let Some(peer) = self
+            .peer
+            .as_ref()
+            .and_then(|id| options.iter().find(|p| p.id == *id))
+        {
+            let back = action.clone();
+            panel = panel
                 .child(
-                    v_flex()
-                        .min_w_0()
-                        .flex_1()
-                        .child(div().truncate().text_color(a.text).child(row.label))
-                        .when_some(row.target.err(), |d, reason| {
-                            d.child(
-                                div()
-                                    .debug_selector(|| "computer-disabled".into())
-                                    .whitespace_normal()
-                                    .child(reason),
-                            )
-                        }),
-                );
-            list = if let Some(choice) = choice
-                && !selected
-            {
-                let choose = action.clone();
-                list.child(
-                    label
-                        .id(("select-computer", index))
-                        .debug_selector(move || format!("select-computer-{index}"))
-                        .rounded(px(5.))
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            choose(this, Pick::Choose(choice.clone()), window, cx)
-                        })),
+                    h_flex()
+                        .w_full()
+                        .child(
+                            item()
+                                .id("computer-back")
+                                .debug_selector(|| "computer-back".into())
+                                .cursor_pointer()
+                                .hover(move |d| d.bg(hover))
+                                .flex_1()
+                                .min_w_0()
+                                .child(icon("chevron-left", a))
+                                .child(mark(peer))
+                                .child(div().min_w_0().truncate().child(peer.label.clone()))
+                                .on_click(cx.listener(move |this, _, w, cx| {
+                                    back(this, Pick::Peer(None), w, cx)
+                                })),
+                        )
+                        .child(dismiss),
                 )
+                .child(divider(a));
+            if peer.folders.is_empty() {
+                list = list.child(hint(
+                    peer.status.unwrap_or_else(|| t("agent.computer.noFolders")),
+                    a,
+                ));
+            }
+            for (i, folder) in peer.folders.iter().enumerate() {
+                if let Some(choice) = folder.command.clone() {
+                    let choose = action.clone();
+                    list = list.child(
+                        item()
+                            .id(("select-computer", i))
+                            .debug_selector(move || format!("select-computer-{i}"))
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hover))
+                            .child(icon("terminal", a))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .truncate()
+                                    .child(folder.name.clone()),
+                            )
+                            .child(tag(t("hosts.tools.terminal"), a))
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                choose(this, Pick::Choose(choice.clone()), w, cx)
+                            })),
+                    );
+                }
+                if let Some(root) = hosts::AttachmentRoot::capture(&peer.id, &folder.id, cx) {
+                    let open = action.clone();
+                    list = list.child(
+                        item()
+                            .id(("browse-computer", i))
+                            .debug_selector(move || format!("browse-computer-{i}"))
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hover))
+                            .child(icon("folder-open", a))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .truncate()
+                                    .child(folder.name.clone()),
+                            )
+                            .child(tag(t("puppytwo.inspector.files"), a))
+                            .child(icon("chevron-right", a))
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                open(this, Pick::Browse(root.clone()), w, cx)
+                            })),
+                    );
+                }
+            }
+        } else {
+            if self.menu {
+                let attach = action.clone();
+                panel = panel.child(
+                    h_flex()
+                        .w_full()
+                        .child(
+                            item()
+                                .id("computer-attach-files")
+                                .debug_selector(|| "computer-attach-files".into())
+                                .flex_1()
+                                .min_w_0()
+                                .cursor_pointer()
+                                .hover(move |d| d.bg(hover))
+                                .child(icon("paperclip", a))
+                                .child(div().truncate().child(t("agent.computer.files")))
+                                .on_click(cx.listener(move |this, _, w, cx| {
+                                    attach(this, Pick::Attach, w, cx)
+                                })),
+                        )
+                        .child(dismiss),
+                );
+                if !options.is_empty() {
+                    panel = panel.child(divider(a));
+                }
             } else {
-                list.child(label)
-            };
+                panel = panel.child(
+                    h_flex()
+                        .h(px(25.))
+                        .pl(px(8.))
+                        .justify_between()
+                        .child(tag(t("puppytwo.sidebar.computers"), a))
+                        .child(dismiss),
+                );
+            }
+            if options.is_empty() && !self.menu {
+                list = list.child(hint(empty_message(local, filtered, cx), a));
+            }
+            for (i, peer) in options.into_iter().enumerate() {
+                let row = item()
+                    .id(("computer-peer", i))
+                    .debug_selector(move || format!("computer-peer-{i}"))
+                    .child(mark(&peer))
+                    .child(div().min_w_0().flex_1().truncate().child(peer.label));
+                list = if let Some(status) = peer.status {
+                    list.child(
+                        row.opacity(0.65)
+                            .child(tag(status, a).debug_selector(|| "computer-disabled".into())),
+                    )
+                } else {
+                    let open = action.clone();
+                    list.child(
+                        row.cursor_pointer()
+                            .hover(move |d| d.bg(hover))
+                            .child(icon("chevron-right", a))
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                open(this, Pick::Peer(Some(peer.id.clone())), w, cx)
+                            })),
+                    )
+                };
+            }
         }
         Some(panel.child(list).into_any_element())
     }
+}
+
+fn mark(peer: &super::Peer) -> ComputerMark {
+    ComputerMark::from_identity(&peer_identity(&peer.platform, &peer.label)).size(16.)
+}
+
+pub(super) fn item() -> Div {
+    h_flex()
+        .w_full()
+        .min_w_0()
+        .flex_shrink_0()
+        .h(px(32.))
+        .px(px(8.))
+        .gap(px(8.))
+        .rounded(px(6.))
+}
+pub(super) fn icon(name: &'static str, a: &AgentTheme) -> Icon {
+    Icon::new(name)
+        .with_size(px(if name.starts_with("chevron-") {
+            12.
+        } else {
+            16.
+        }))
+        .color(a.text_muted)
+}
+fn tag(text: &'static str, a: &AgentTheme) -> Div {
+    div()
+        .flex_shrink_0()
+        .text_size(px(theme::ty().left.meta))
+        .text_color(a.text_muted)
+        .child(text)
+}
+fn divider(a: &AgentTheme) -> Div {
+    div().h(px(1.)).my(px(4.)).mx(px(7.)).bg(a.border_subtle)
+}
+pub(super) fn hint(text: &'static str, a: &AgentTheme) -> Div {
+    div()
+        .debug_selector(|| "computer-empty".into())
+        .p(px(8.))
+        .text_size(px(theme::ty().left.meta))
+        .text_color(a.text_muted)
+        .whitespace_normal()
+        .child(text)
 }
