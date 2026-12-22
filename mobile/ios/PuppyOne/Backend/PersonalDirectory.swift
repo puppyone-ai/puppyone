@@ -23,6 +23,19 @@ final class PersonalDirectory {
         }
     }
 
+    func fileGrants() -> (read: Set<String>, write: Set<String>) {
+        var read = Set<String>()
+        var write = Set<String>()
+        for device in devices {
+            for folder in device.folders {
+                let key = FileIdentity.volume(device.id, registration: device.registration, folder: folder.id)
+                read.insert(key)
+                if folder.handle.fileWriteGranted() { write.insert(key) }
+            }
+        }
+        return (read, write)
+    }
+
     func reset() {
         devices = []
     }

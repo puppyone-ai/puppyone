@@ -147,6 +147,14 @@ impl CloudComputerSessionPort {
     }
 
     /// The computer's Host, reached on first use: this wakes the computer.
+    pub fn rename_session(
+        &self,
+        session_id: String,
+        title: String,
+    ) -> Result<String, SessionPortError> {
+        self.host()?.rename_session(session_id, title)
+    }
+
     fn host(&self) -> Result<Arc<LazyRemoteAgentSessionPort>, SessionPortError> {
         if let Some(host) = self.host.lock().unwrap().clone() {
             return Ok(host);
@@ -296,6 +304,7 @@ impl AgentSessionPort for CloudComputerSessionPort {
         status.runtime_id = Some(self.agent());
         if let Some(host) = self.host.lock().unwrap().as_ref() {
             let live = host.status(session_id);
+            status.record_title = live.record_title.or(status.record_title);
             status.binding_mode = live.binding_mode;
             status.loading |= live.loading;
             status.diagnostic = live.diagnostic;
@@ -371,6 +380,8 @@ impl AgentSessionPort for CloudComputerSessionPort {
                     "Unexpected chat or Agent in cloud history.",
                 ));
             }
+            self.sessions
+                .install_title(sid, session_record_to_summary(&page.session).title);
             let runs = {
                 let mut folds = history.folds.lock().unwrap();
                 let fold = folds.entry(sid.to_owned()).or_default();

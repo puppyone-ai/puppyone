@@ -224,6 +224,63 @@ fn a_kept_list_stands_in_only_for_its_own_account_online(cx: &mut TestAppContext
         .read_with(cx, |c, _| assert_eq!(c.state, State::Failed));
 }
 
+#[gpui::test]
+fn cloud_catalog_keeps_both_computers_and_retries_a_transient_failure(cx: &mut TestAppContext) {
+    let f = fixture(cx);
+    let scope = cx.update(|cx| CloudCatalog::scope(cx)).unwrap();
+    let entries = parse_projects(&listing(&["one", "two"]));
+    cache::write_catalog(f.dir.path(), &scope, &entries);
+    ensure(&f, cx);
+    settle(cx, |cx| f.catalog.read(cx).refresh_failed);
+    assert_eq!(ids(&f, cx), Some(vec!["one".into(), "two".into()]));
+    f.catalog.read_with(cx, |c, _| assert!(!c.fresh));
+    assert_eq!(cache::catalog(f.dir.path(), &scope).unwrap(), entries);
+
+    f.script.answer(LISTING, Some(listing(&["two", "three"])));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(3));
+    settle(cx, |cx| f.catalog.read(cx).fresh);
+    assert_eq!(ids(&f, cx), Some(vec!["two".into(), "three".into()]));
+    f.catalog.read_with(cx, |c, _| assert!(!c.refresh_failed));
+}
+
+#[gpui::test]
+fn malformed_listing_keeps_rows_but_a_real_empty_list_removes_them(cx: &mut TestAppContext) {
+    let f = fixture(cx);
+    f.script.answer(LISTING, Some(listing(&["one", "two"])));
+    ensure(&f, cx);
+    settle(cx, |cx| f.catalog.read(cx).fresh);
+    f.script
+        .answer(LISTING, Some(json!({"code": 0, "data": null})));
+    f.catalog.update(cx, |c, cx| c.ensure(true, true, cx));
+    settle(cx, |cx| f.catalog.read(cx).refresh_failed);
+    assert_eq!(ids(&f, cx), Some(vec!["one".into(), "two".into()]));
+
+    f.script.answer(LISTING, Some(listing(&[])));
+    f.catalog.update(cx, |c, cx| c.ensure(true, true, cx));
+    settle(cx, |cx| f.catalog.read(cx).fresh);
+    f.script.answer(LISTING, Some(listing(&["late"])));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(5));
+    cx.run_until_parked();
+    assert_eq!(ids(&f, cx), Some(vec![]));
+    assert!(!retryable_listing(crate::cloud::auth::Error::Http(403)));
+}
+
+#[gpui::test]
+fn disabling_cloud_cancels_an_outstanding_catalog_retry(cx: &mut TestAppContext) {
+    let f = fixture(cx);
+    ensure(&f, cx);
+    settle(cx, |cx| f.catalog.read(cx).refresh_failed);
+    f.catalog.update(cx, |c, cx| c.ensure(false, false, cx));
+    f.script.answer(LISTING, Some(listing(&["late"])));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(5));
+    cx.run_until_parked();
+    f.catalog
+        .read_with(cx, |c, _| assert_eq!(c.state, State::Idle));
+}
+
 /// `keeps a project's last known date when its history read fails`,
 /// `keeps cached dates across a new session generation`, `keeps the
 /// list through a new session generation of one account`, `takes rows

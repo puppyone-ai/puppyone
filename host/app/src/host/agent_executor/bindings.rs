@@ -15,6 +15,7 @@ pub(super) fn recovered_run_id(folder: &str, session: &str, native: &str) -> Str
 #[derive(Clone, Debug)]
 pub(super) struct BoundSession {
     pub(super) runtime_id: String,
+    pub(super) instance_id: Option<String>,
     pub(super) root_path: String,
     pub(super) agent_session_id: String,
     pub(super) subscription_id: String,
@@ -39,7 +40,11 @@ impl SessionFrameDispatcher {
         let mut run_map = self.bindings.lock().unwrap();
         let turn_to_host: HashMap<String, String> = run_map
             .iter()
-            .filter(|(_, b)| b.subscription_id == bound.subscription_id)
+            // Subscriptions are replaceable. The native turn belongs to the
+            // original chat, even when the other owner channel reads history.
+            .filter(|(_, b)| {
+                b.root_path == bound.root_path && b.agent_session_id == bound.agent_session_id
+            })
             .map(|(host_id, b)| (b.turn_id.clone(), host_id.clone()))
             .collect();
         for run in runs {

@@ -28,13 +28,13 @@ fn project_names_follow_the_product_rules() {
 /// offered; a retry of the same project repeats its operation.
 #[test]
 fn the_audience_decides_where_a_new_project_is_kept() {
-    use crate::workspace::cloud::machines::CloudMachine;
+    use crate::workspace::cloud::machines::OrganizationMembership;
     assert_eq!(audiences(false, 0), vec![Audience::Local]);
     assert_eq!(
         audiences(true, 2),
         vec![Audience::Local, Audience::Devices, Audience::Team]
     );
-    let space = |id: &str, own, can| CloudMachine {
+    let space = |id: &str, own, can| OrganizationMembership {
         id: id.into(),
         name: id.into(),
         is_default: own,

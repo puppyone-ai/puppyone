@@ -102,7 +102,7 @@ final class ArchitectureTests: XCTestCase {
         let current = store.directory.chat("c3")?.approvalId
         XCTAssertNotNil(current)
         store.decide("c3", .once, requestId: "an-earlier-request")
-        await store.refreshChatAsync("c3")
+        await store.chats(for: "c3")?.refreshChatAsync("c3")
         XCTAssertEqual(store.directory.chat("c3")?.approvalId, current)
         XCTAssertEqual(store.directory.chat("c3")?.st, .approval)
     }
@@ -111,14 +111,14 @@ final class ArchitectureTests: XCTestCase {
         let storeAllow = AppStore.sample()
         XCTAssertNotNil(storeAllow.directory.chat("c3")?.approvalId)
         storeAllow.decide("c3", .once)
-        await storeAllow.refreshChatAsync("c3")
+        await storeAllow.chats(for: "c3")?.refreshChatAsync("c3")
         XCTAssertEqual(storeAllow.directory.chat("c3")?.st, .working)
         XCTAssertNil(storeAllow.directory.chat("c3")?.turns.last?.ask)
 
         let storeDeny = AppStore.sample()
         XCTAssertNotNil(storeDeny.directory.chat("c3")?.approvalId)
         storeDeny.decide("c3", .deny)
-        await storeDeny.refreshChatAsync("c3")
+        await storeDeny.chats(for: "c3")?.refreshChatAsync("c3")
         XCTAssertEqual(storeDeny.directory.chat("c3")?.st, .done)
         XCTAssertNil(storeDeny.directory.chat("c3")?.turns.last?.ask)
     }
@@ -321,10 +321,11 @@ final class ArchitectureTests: XCTestCase {
     }
 
     func testNavigatorTracksRoutesSheetsAndReset() {
-        let nav = Navigator()
+        let store = AppStore.sample()
+        let nav = store.navigator
         nav.openComputer("todo", tab: .screen)
         nav.startNewChat("todo", folder: "docs", text: "Hello")
-        nav.toggleTakeOver("todo")
+        store.toggleInput("todo")
         nav.islandExpanded = true
 
         XCTAssertEqual(nav.computerTab["todo"], .screen)
@@ -332,7 +333,7 @@ final class ArchitectureTests: XCTestCase {
         XCTAssertTrue(nav.showNewChat)
         XCTAssertEqual(nav.newChatPlace, Place(cid: "todo", folder: "docs"))
         XCTAssertEqual(nav.newChatText, "Hello")
-        XCTAssertTrue(nav.tookOver.contains("todo"))
+        XCTAssertTrue(store.inputEnabled("todo"))
 
         nav.reset()
         XCTAssertTrue(nav.path.isEmpty)
@@ -340,6 +341,6 @@ final class ArchitectureTests: XCTestCase {
         XCTAssertNil(nav.newChatPlace)
         XCTAssertEqual(nav.newChatText, "")
         XCTAssertFalse(nav.islandExpanded)
-        XCTAssertTrue(nav.tookOver.isEmpty)
+        XCTAssertFalse(store.inputEnabled("todo"))
     }
 }

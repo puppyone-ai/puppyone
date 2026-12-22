@@ -6,28 +6,26 @@ struct EditWithAI: View {
     @Environment(AppStore.self) private var store
     let cid: String
     let path: [String]
+    var folder = false
 
     var body: some View {
-        if let computer = store.directory.computer(cid), computer.chatFile(path) != nil {
-            HStack {
-                Spacer(minLength: 0)
-                Button {
-                    store.editWithAI(on: computer, path: path)
-                } label: {
-                    Label("Edit with AI", systemImage: "sparkles")
-                        .font(PO.label)
-                        .padding(.horizontal, 16)
-                        .frame(minHeight: 44)
-                        .foregroundStyle(PO.canvas)
-                        .background(Capsule().fill(PO.ink))
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint("Adds this file to a draft in Chats")
-                .accessibilityIdentifier("file-edit-ai")
+        if let computer = store.directory.computer(cid), computer.chatFile(path, folder: folder) != nil {
+            Button {
+                store.editWithAI(on: computer, path: path, folder: folder)
+            } label: {
+                Label("Edit with AI", systemImage: "sparkles")
+                    .font(PO.note.weight(.semibold))
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 44)
+                    .foregroundStyle(PO.ink)
+                    .glassEffect(.regular.tint(PO.canvas.opacity(0.45)).interactive(), in: .capsule)
+                    .contentShape(Capsule())
             }
-            .padding(.horizontal, 18).padding(.bottom, 6)
-            .computerBarBackground()
+            .buttonStyle(.plain)
+            .accessibilityHint(folder ? "Use this folder in a Chats draft" : "Adds this file to a draft in Chats")
+            .accessibilityIdentifier(folder ? "folder-edit-ai" : "file-edit-ai")
+            .padding(.trailing, 16)
+            .padding(.bottom, 10)
         }
     }
 }
@@ -41,7 +39,8 @@ struct WorkspaceFileChips: View {
                 ForEach(draft.references, id: \.self) { path in
                     Button { draft.references.removeAll { $0 == path } } label: {
                         HStack(spacing: 7) {
-                            FileTile(kind: FileItem.kind(ext: (path as NSString).pathExtension.lowercased()), size: 20)
+                            let kind = FileItem.kind(ext: (path as NSString).pathExtension.lowercased())
+                            FileTile(kind: draft.folderReferences.contains(path) ? "folder" : kind, size: 20)
                             Text(path).lineLimit(1).truncationMode(.middle).frame(maxWidth: 200)
                             Image(systemName: "xmark.circle.fill").foregroundStyle(PO.muted)
                         }

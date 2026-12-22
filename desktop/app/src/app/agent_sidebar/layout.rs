@@ -17,6 +17,7 @@ pub(super) struct ListMode {
     pub source: Source,
     pub rail: bool,
     pub two_line: bool,
+    pub under_controls: bool,
     // Cache key and paint snapshot. Spacing-only changes must reflow the list.
     pub group_heading: Option<po_theme::visuals::PathHeading>,
 }
@@ -25,6 +26,7 @@ impl ListMode {
         source: Source::MachineTree,
         rail: false,
         two_line: false,
+        under_controls: false,
         group_heading: None,
     };
     pub fn aligns_with_machine(self) -> bool {
@@ -37,7 +39,7 @@ pub(super) const TOP_PAD: f32 = 8.;
 /// Tighter vertical breathing room below `New chat` in `MachineSections` and `TwoLine`.
 pub(super) const SECTION_TOP_PAD: f32 = 4.;
 /// Vertical breathing room below the last row.
-pub(super) const BOTTOM_PAD: f32 = 12.;
+const BOTTOM_PAD: f32 = 12.;
 /// Vertical breathing room between consecutive computer blocks.
 pub(super) const MACHINE_GAP: f32 = 14.;
 /// Compact vertical breathing room between computer sections in experimental
@@ -197,6 +199,7 @@ pub(super) enum SidebarRowKind {
     },
     PathHeading(super::path_groups::PathHeading),
     MachineStatus(String),
+    DirectoryIssue(String),
     ChatsHeading {
         machine: Machine,
         key: String,
@@ -247,17 +250,8 @@ pub(super) enum SidebarRowKind {
         start_index: usize,
     },
     NoMatches,
+    TopPad,
     BottomPad,
-}
-
-/// One account-menu destination per visible organization with computers.
-/// Destinations use the same navigation path as a tile, never a new workspace.
-#[derive(Clone)]
-pub(super) struct ComputerGroup {
-    pub name: String,
-    pub target: Machine,
-    pub active: bool,
-    pub attention: bool,
 }
 
 /// Complete cached flat snapshot of the sidebar list.
@@ -271,7 +265,6 @@ pub(super) struct SidebarLayout {
     /// Resolved computers in sidebar display order (used by `ComputerRail` and
     /// section status rendering without re-resolving on every paint).
     pub rail_machines: Vec<MachineDescriptor>,
-    pub computer_groups: Vec<ComputerGroup>,
     pub blocks: Vec<MachineBlockSpan>,
     // Reuse a measured row only when its logical height is unchanged.
     pub row_keys: Vec<(String, f32)>,
@@ -281,66 +274,6 @@ pub(super) struct SidebarLayout {
 }
 
 impl SidebarLayout {
-    /// Only the default grid splits Personal from team machines. Resolve once
-    /// per layout from the account catalog, keeping each group's tile order.
-    pub fn group_computers(
-        &mut self,
-        active: &Machine,
-        spaces: &[crate::workspace::cloud::machines::CloudMachine],
-    ) {
-        let teams: HashMap<_, _> = spaces
-            .iter()
-            .filter(|s| !s.is_default)
-            .map(|s| (s.id.as_str(), s.name.as_str()))
-            .collect();
-        if teams.is_empty() {
-            return;
-        }
-        let team = |m: &MachineDescriptor| {
-            m.entry
-                .as_ref()?
-                .org
-                .clone()
-                .filter(|id| teams.contains_key(id.as_str()))
-        };
-        let selected = self
-            .rail_machines
-            .iter()
-            .find(|m| &m.machine == active)
-            .and_then(team);
-        let mut groups = vec![ComputerGroup {
-            name: tr("settings.space.personal").to_owned(),
-            target: Machine::Local,
-            active: selected.is_none(),
-            attention: false,
-        }];
-        let mut indices = HashMap::<String, usize>::new();
-        self.rail_machines.retain(|m| {
-            if m.creating && m.entry.is_none() {
-                return selected.is_none() || &m.machine == active;
-            }
-            let id = team(m);
-            let index = if let Some(id) = &id {
-                *indices.entry(id.clone()).or_insert_with(|| {
-                    groups.push(ComputerGroup {
-                        name: teams[id.as_str()].to_owned(),
-                        target: m.machine.clone(),
-                        active: selected.as_ref() == Some(id),
-                        attention: false,
-                    });
-                    groups.len() - 1
-                })
-            } else {
-                0
-            };
-            groups[index].attention |= m.needs_attention();
-            groups[index].active
-        });
-        if groups.len() > 1 {
-            self.computer_groups = groups;
-        }
-    }
-
     /// Returns `(machine_idx, push_y)` for the open computer block whose
     /// heading has scrolled past the viewport top while its rows remain in
     /// view. Computed directly from GPUI's already-clamped `ListOffset` in the
@@ -404,7 +337,7 @@ pub(super) fn sync_list_state(
 /// Helper for assembling rows with monotonic `top` coordinates and post-pass
 /// continuous vertical guide caps.
 pub(super) struct LayoutBuilder {
-    mode: ListMode,
+    pub(super) mode: ListMode,
     rows: Vec<SidebarRow>,
     machines: Vec<MachineMeta>,
     rail_machines: Vec<MachineDescriptor>,
@@ -445,6 +378,20 @@ impl LayoutBuilder {
 
     pub(super) fn row_len(&self) -> usize {
         self.rows.len()
+    }
+
+    // Use a measured row so the scrollbar and the wheel have the same range.
+    pub(super) fn push_bottom_pad(&mut self) {
+        let extra = if self.mode.under_controls {
+            edges::BOTTOM
+        } else {
+            0.
+        };
+        self.push_row(
+            "list:bottom-pad".into(),
+            BOTTOM_PAD + extra,
+            SidebarRowKind::BottomPad,
+        );
     }
 
     pub(super) fn push_machine(&mut self, meta: MachineMeta) -> usize {
@@ -514,7 +461,6 @@ impl LayoutBuilder {
             rows: self.rows,
             machines: self.machines,
             rail_machines: self.rail_machines,
-            computer_groups: Vec::new(),
             blocks: self.blocks,
             row_keys,
             total_height: self.cursor_y,

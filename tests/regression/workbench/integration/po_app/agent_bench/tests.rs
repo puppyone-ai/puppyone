@@ -254,7 +254,7 @@ fn contributions_stop_at_their_maximum_items(cx: &mut TestAppContext) {
         );
         assert!(s.can_create(ItemKind::Chat));
         let p = s.project_mut().unwrap();
-        for n in 0..8 {
+        for _ in 0..8 {
             let id = p.layout.add(0);
             p.content.insert(
                 id,
@@ -265,7 +265,6 @@ fn contributions_stop_at_their_maximum_items(cx: &mut TestAppContext) {
                         )
                         .to_provider_id(),
                     thread: None,
-                    title: format!("c{n}"),
                     runtime_id: Some("codex".into()),
                 }),
             );

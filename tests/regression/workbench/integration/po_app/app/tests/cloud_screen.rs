@@ -260,7 +260,11 @@ fn open_cloud_project_window(
     screen: ScreenResponder,
 ) -> (Entity<Shell>, &mut VisualTestContext) {
     let (view, cx) = setup(cx);
-    let (broker, browser) = responding_screen_account_fixture(with_catalog(api), screen);
+    let directory = cloud_project_responder();
+    let api = with_catalog(Arc::new(move |request| {
+        if request.path == "/organizations/" { directory(request) } else { api(request) }
+    }));
+    let (broker, browser) = responding_screen_account_fixture(api, screen);
     view.update(cx, |s, cx| {
         s.prefs.store.update(cx, |p, _| {
             p.state.experimental.cloud_workspace = true;
@@ -1110,7 +1114,25 @@ fn check_agent_screen(cx: &mut TestAppContext, custom: bool) {
     let files = cx.debug_bounds("inspector-tab-files").unwrap();
     let screen = cx.debug_bounds("inspector-tab-screen").unwrap();
     let more = cx.debug_bounds("inspector-computer-more").unwrap();
-    assert!(more.right() < screen.left() && screen.right() <= files.left());
+    use super::agent_view::drawer_tab_fill;
+    let assert_selected = |cx: &mut VisualTestContext, selected, other| {
+        assert_eq!(cx.debug_bounds("inspector-tab-files"), Some(files));
+        assert_eq!(cx.debug_bounds("inspector-tab-screen"), Some(screen));
+        let fill = drawer_tab_fill(cx, selected).expect("active tab keeps its rounded fill");
+        assert_ne!(Some(fill), drawer_tab_fill(cx, other));
+    };
+    if !custom {
+        assert_selected(cx, files, screen);
+        let search = cx.debug_bounds("ade-files-search-toggle").unwrap();
+        let toggle = cx.debug_bounds("inspector-computer-identity").unwrap();
+        assert!(
+            files.right() <= screen.left()
+                && screen.right() < search.left()
+                && search.right() <= more.left()
+                && more.right() <= toggle.left()
+        );
+        assert!(cx.debug_bounds("inspector-expand-screen").is_none());
+    }
     assert!(cx.debug_bounds("inspector-tab-changes").is_none());
 
     let screen_tab = cx.debug_bounds("inspector-tab-screen").unwrap().center();
@@ -1120,6 +1142,23 @@ fn check_agent_screen(cx: &mut TestAppContext, custom: bool) {
             && s.cloud.read(cx).screen_shown(cx)
             && s.cloud.read(cx).screen.read(cx).has_live_frame()
     });
+
+    if !custom {
+        cx.simulate_mouse_move(files.center(), None, Modifiers::none());
+        draw(cx);
+        assert_selected(cx, screen, files);
+        assert!(cx.debug_bounds("ade-files-search-toggle").is_none());
+        assert!(cx.debug_bounds("inspector-expand-screen").is_some());
+        click_selector(cx, "inspector-computer-more");
+        assert!(cx.debug_bounds("inspector-menu-display-options").is_some());
+        assert!(cx.debug_bounds("inspector-menu-view-grid").is_none());
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        click_selector(cx, "inspector-expand-screen");
+        assert!(cx.debug_bounds("cloud-screen-modal-backdrop").is_some());
+        click_selector(cx, "cloud-screen-expand");
+        assert!(cx.debug_bounds("cloud-screen-modal-backdrop").is_none());
+    }
 
     // CloudScreen renders inside the right Context Drawer rather than covering
     // AgentBench on the main canvas.
@@ -1163,6 +1202,7 @@ fn check_agent_screen(cx: &mut TestAppContext, custom: bool) {
         draw(cx);
         assert_eq!(cx.debug_bounds("cloud-screen-live").unwrap(), live);
         assert_eq!(connections.load(Ordering::Acquire), count);
+        cx.update(|_, cx| crate::features::flags::enable_overview_fixture(cx));
         command(&view, cx, Command::ToggleOverview);
         draw(cx);
         assert!(cx.debug_bounds("cloud-screen-stage").is_none());
@@ -1322,6 +1362,10 @@ fn check_agent_screen(cx: &mut TestAppContext, custom: bool) {
         assert!(!s.cloud.read(cx).screen_shown(cx));
     });
 
+    if !custom {
+        assert_selected(cx, files, screen);
+    }
+
     // Reopen Screen, then simulate a Cloud Computer whose Screen is not yet
     // activated: the Screen tab stays beside Files and shows the Activate Screen
     // prompt instead of a live stream.
@@ -1439,8 +1483,8 @@ fn ade_drawer_one_click_install_screen_handles_paid_gate_and_live_upgrade(cx: &m
         .debug_bounds("inspector-tab-screen")
         .expect("Screen tab visible beside Files for Cloud Computer");
     assert!(
-        screen_tab.right() <= files_tab.left(),
-        "Screen is the first resource, followed by Files"
+        files_tab.right() <= screen_tab.left(),
+        "Files stays first even before Screen is activated"
     );
     cx.simulate_click(screen_tab.center(), Modifiers::none());
     draw(cx);

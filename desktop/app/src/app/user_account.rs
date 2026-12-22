@@ -73,6 +73,7 @@ pub(in crate::app) fn fill_account_menu(
     email: String,
     muted: Rgba,
     billing: Option<gpui::AnyElement>,
+    organizations: Vec<MenuItem>,
     on_account: impl Fn(&mut Window, &mut App) + 'static,
     on_settings: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Menu {
@@ -87,10 +88,59 @@ pub(in crate::app) fn fill_account_menu(
     } else {
         menu
     };
+    let menu = if organizations.is_empty() {
+        menu
+    } else {
+        menu.items(organizations).separator()
+    };
     menu.items([
         MenuItem::new(tr("settings.sidebar.account")).on_click(on_account),
         MenuItem::new(tr("shell.navigation.settings")).on_click(on_settings),
     ])
     .separator()
     .item(MenuItem::new(tr("settings.account.signOut")).on_click(|_, cx| sign_out(cx)))
+}
+
+/// List memberships, including organizations with no computers or no create
+/// permission. A computer's focus never determines the selected membership.
+pub(in crate::app) fn organization_items(
+    cx: &App,
+    on_create: impl Fn(&mut Window, &mut App) + 'static,
+) -> Vec<MenuItem> {
+    use crate::features::cloud;
+    use crate::workspace::cloud::machines::PlanKey;
+    let Some(store) = cloud::current_memberships(cx) else {
+        return Vec::new();
+    };
+    let Some(authority) = store.authority() else {
+        return Vec::new();
+    };
+    let active = store.active_organization();
+    let mut items = vec![MenuItem::new(tr("native.organization.list")).fact(true)];
+    for org in store.machines() {
+        let org_id = org.id.clone();
+        let key = authority.to_owned();
+        let selected = active.is_some_and(|m| m.id == org_id);
+        let mut row = MenuItem::new(cloud::machine_name(org))
+            .selector(format!("account-organization-{org_id}"))
+            .icon_element(cloud::machine_mark(org).into_any_element())
+            .selected(selected)
+            .on_click(move |_, cx| {
+                cloud::switch_organization(&key, &org_id, cx);
+            });
+        if let Some(plan) = &org.plan_id {
+            row =
+                row.detail(tr(&format!("native.plan.name.{}", PlanKey::of(plan).key())).to_owned());
+        }
+        if selected {
+            row = row.trailing(crate::ui::components::Icon::new("check"));
+        }
+        items.push(row);
+    }
+    items.push(
+        MenuItem::new(tr("native.organization.create"))
+            .icon("plus")
+            .on_click(on_create),
+    );
+    items
 }

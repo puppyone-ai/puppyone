@@ -31,7 +31,7 @@ fn click(cx: &mut VisualTestContext, selector: &str) {
 }
 
 #[gpui::test]
-fn three_sections_reserve_chats_and_keep_the_tail_searchable(cx: &mut TestAppContext) {
+fn every_group_and_all_its_rows_are_scrollable_without_opening_history(cx: &mut TestAppContext) {
     let (shell, cx) = grid(cx);
     let root = tempfile::tempdir().unwrap();
     let sessions = shell.read_with(cx, |s, _| s.agent.sessions.clone());
@@ -51,18 +51,27 @@ fn three_sections_reserve_chats_and_keep_the_tail_searchable(cx: &mut TestAppCon
     draw(cx);
     let mark =
         |cx: &mut VisualTestContext, id: &str| bounds(cx, format!("agent-sidebar-card-mark-{id}"));
-    assert!(
-        mark(cx, &older).is_none(),
-        "oldest project must not consume a fourth section"
-    );
+    let rows = |cx: &mut VisualTestContext| {
+        shell.read_with(cx, |s, cx| s.agent.sidebar.read(cx).grouped_rows_for_test())
+    };
+    let all = rows(cx);
+    assert_eq!(all.len(), 103);
+    assert!(all.contains(&older) && all.contains(&next) && all.contains(&many[0]));
     let first = mark(cx, &many[99]).unwrap();
     assert_eq!(first.left(), mark(cx, &home).unwrap().left());
-    assert_eq!(first.left(), mark(cx, &next).unwrap().left());
-    assert!(mark(cx, &many[97]).is_some());
-    assert!(mark(cx, &many[96]).is_none());
-    let before = mark(cx, &next).unwrap();
+    assert!(mark(cx, &many[96]).is_some());
+    assert!(
+        mark(cx, &many[0]).is_none(),
+        "offscreen rows stay virtualized"
+    );
+    let heading = format!("agent-sidebar-path-local-{}", many[99]);
+    click(cx, &heading);
+    assert_eq!(rows(cx).len(), 3);
+    assert!(mark(cx, &older).is_some());
+    click(cx, &heading);
+    assert_eq!(rows(cx), all);
     click(cx, &format!("agent-sidebar-group-count-local-{}", many[99]));
-    assert_eq!(mark(cx, &next), Some(before));
+    assert_eq!(rows(cx), all);
     assert!(cx.debug_bounds("agent-sidebar-history-search").is_some());
     cx.simulate_input("Note 0");
     cx.run_until_parked();
@@ -74,7 +83,7 @@ fn three_sections_reserve_chats_and_keep_the_tail_searchable(cx: &mut TestAppCon
     );
     assert!(cx.debug_bounds("agent-sidebar-history-search").is_none());
     assert_eq!(mark(cx, &many[99]), Some(first), "reading is not sending");
-    assert!(mark(cx, &older).is_none());
+    assert_eq!(rows(cx), all);
     command(&shell, cx, Command::SearchSessions);
     cx.simulate_input("aaa");
     cx.run_until_parked();
@@ -91,8 +100,7 @@ fn three_sections_reserve_chats_and_keep_the_tail_searchable(cx: &mut TestAppCon
         sessions.read_with(cx, |s, _| s.shown_for_test()),
         Some(older.clone())
     );
-    // A continuation in the third project replaces the oldest shortcut, not
-    // Chats. A second send to a previous tab still targets its actual source.
+    // Sending promotes a group without removing the other groups.
     let bench = shell.read_with(cx, |s, _| s.agent.bench.clone());
     let submitted = |cx: &mut VisualTestContext, card: &str| {
         let tab = sessions.read_with(cx, |s, _| s.tabs_for_test(card)[0]);
@@ -105,10 +113,9 @@ fn three_sections_reserve_chats_and_keep_the_tail_searchable(cx: &mut TestAppCon
     submitted(cx, &older);
     assert!(cx.debug_bounds("agent-sidebar-search").is_none());
     assert!(mark(cx, &older).unwrap().top() < mark(cx, &home).unwrap().top());
-    assert!(mark(cx, &many[99]).is_some());
-    assert!(mark(cx, &next).is_none());
+    assert!(rows(cx).contains(&next));
     submitted(cx, &many[0]);
-    assert!(mark(cx, &many[0]).unwrap().top() < mark(cx, &older).unwrap().top());
+    assert_eq!(rows(cx)[0], many[0]);
     assert!(mark(cx, &many[0]).unwrap().top() < mark(cx, &many[99]).unwrap().top());
     assert_eq!(
         sessions.read_with(cx, |s, _| s.shown_for_test()),
@@ -117,10 +124,10 @@ fn three_sections_reserve_chats_and_keep_the_tail_searchable(cx: &mut TestAppCon
     sessions.update_in(cx, |s, w, cx| s.show_for_test(&home, w, cx));
     cx.run_until_parked();
     draw(cx);
-    assert!(mark(cx, &many[0]).unwrap().top() < mark(cx, &home).unwrap().top());
+    assert_eq!(rows(cx)[0], many[0]);
     submitted(cx, &home);
     assert!(mark(cx, &home).unwrap().top() < mark(cx, &many[0]).unwrap().top());
-    assert!(mark(cx, &next).is_none());
+    assert!(rows(cx).contains(&next));
 }
 
 #[gpui::test]
@@ -157,7 +164,7 @@ fn project_plus_reuses_the_place_picker_without_creating_a_chat(cx: &mut TestApp
     assert!(cx.debug_bounds("launcher-folder").is_some());
     assert!(cx.debug_bounds("launcher-composer-input").is_some());
     cx.simulate_input("keep this draft");
-    click(cx, "agent-sidebar-group-new-home");
+    click(cx, "agent-sidebar-rail-new-wrap-local");
     let home = launcher(cx);
     assert_eq!(home.1, original.1);
     assert_eq!(home.2, crate::platform::paths::home_dir());
@@ -266,7 +273,9 @@ fn seeded_and_followup_prompts_reveal_their_own_group_not_the_last_updated_chat(
 }
 
 #[gpui::test]
-fn short_windows_share_rows_and_history_handles_escape_and_arrow_keys(cx: &mut TestAppContext) {
+fn short_windows_keep_the_full_list_and_optional_history_keyboard_controls(
+    cx: &mut TestAppContext,
+) {
     let (shell, cx) = grid(cx);
     let root = tempfile::tempdir().unwrap();
     let sessions = shell.read_with(cx, |s, _| s.agent.sessions.clone());
@@ -289,32 +298,14 @@ fn short_windows_share_rows_and_history_handles_escape_and_arrow_keys(cx: &mut T
         draw(cx);
         cx.run_until_parked();
         draw(cx);
-        let frame = cx.debug_bounds("agent-sidebar-scroll-frame").unwrap();
-        groups.each_ref().map(|ids| {
-            ids.iter()
-                .filter(|id| {
-                    let Some(mark) = bounds(cx, format!("agent-sidebar-card-mark-{id}")) else {
-                        return false;
-                    };
-                    assert!(
-                        mark.bottom() <= frame.bottom(),
-                        "row below the visible list: {mark:?} {frame:?}"
-                    );
-                    true
-                })
-                .count()
-        })
+        shell.read_with(cx, |s, cx| s.agent.sidebar.read(cx).grouped_rows_for_test())
     };
-    assert_eq!(rows(cx), [3, 3, 3]);
+    let all = rows(cx);
+    assert_eq!(all.len(), 18);
     cx.simulate_resize(size(px(990.), px(477.)));
-    let short = rows(cx);
-    assert!(
-        short.iter().all(|&n| n > 0) && short.iter().sum::<usize>() < 9,
-        "{short:?}"
-    );
-    assert!(short.iter().max().unwrap() - short.iter().min().unwrap() <= 1);
+    assert_eq!(rows(cx), all);
     cx.simulate_resize(size(px(1240.), px(800.)));
-    assert_eq!(rows(cx), [3, 3, 3]);
+    assert_eq!(rows(cx), all);
     click(cx, "agent-sidebar-group-count-home");
     cx.simulate_keystrokes("escape");
     draw(cx);

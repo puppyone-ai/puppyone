@@ -57,10 +57,17 @@ impl WindowCloud {
         }
         state.busy = true;
         state.failed = false;
+        let Some((_, binding)) = crate::features::cloud::account::broker_and_binding(cx) else {
+            return;
+        };
         let task = cx.background_spawn(async move { client.create_space(&name) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |s, cx| {
+                if !crate::features::cloud::account::binding_is_current(cx, &binding) {
+                    s.close_create_space(cx);
+                    return;
+                }
                 match result {
                     Ok(space) => {
                         s.create_space = None;
@@ -92,7 +99,7 @@ impl WindowCloud {
         let host = self.weak.clone();
         Dialog::new("create-space")
             .width(420.)
-            .title(tr("settings.plan.space.createTeamTitle"))
+            .title(tr("native.organization.create"))
             .on_close(move |_, cx| {
                 let _ = host.update(cx, |s, cx| s.close_create_space(cx));
             })
@@ -105,7 +112,7 @@ impl WindowCloud {
                         div()
                             .text_size(px(ui.meta))
                             .text_color(t.muted)
-                            .child(tr("settings.plan.space.teamName")),
+                            .child(tr("native.organization.name")),
                     )
                     .child(state.name.clone()),
             )
@@ -115,7 +122,7 @@ impl WindowCloud {
                     .text_size(px(ui.meta))
                     .line_height(relative(1.5))
                     .text_color(t.subtle)
-                    .child(tr("settings.plan.space.createTeamNote")),
+                    .child(tr("native.organization.note")),
             )
             .when(state.failed, |dialog| {
                 dialog.child(
@@ -123,7 +130,7 @@ impl WindowCloud {
                         .pt(px(8.))
                         .text_size(px(ui.meta))
                         .text_color(t.danger)
-                        .child(tr("settings.plan.space.createTeamFailed")),
+                        .child(tr("native.organization.failed")),
                 )
             })
             .footer(
@@ -136,7 +143,7 @@ impl WindowCloud {
             .footer(
                 Button::new("create-space-confirm")
                     .variant(ButtonVariant::Solid)
-                    .label(tr("settings.plan.space.createTeam"))
+                    .label(tr("native.organization.create"))
                     .disabled(busy || empty)
                     .on_click(cx.listener(|s, _, _, cx| s.confirm_create_space(cx))),
             )

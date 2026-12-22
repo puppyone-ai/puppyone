@@ -9,10 +9,10 @@ use std::time::Duration;
 mod integration_tests;
 
 const SILENT: Duration = Duration::from_secs(20);
-const MIN_RETRY: Duration = Duration::from_millis(250);
-const MAX_RETRY: Duration = Duration::from_secs(30);
+pub(super) const MIN_RETRY: Duration = Duration::from_millis(250);
+pub(super) const MAX_RETRY: Duration = Duration::from_secs(30);
 
-struct Follow {
+pub(super) struct Follow {
     owner: Weak<Shared>,
     session: String,
     run: String,
@@ -28,9 +28,9 @@ impl Follow {
     }
 
     // Never hold the owner across network waits. Its Drop cancels this task.
-    async fn connection(&self) -> Option<AgentSessionClient> {
+    pub(super) async fn connection(shared: &Weak<Shared>) -> Option<AgentSessionClient> {
         let connector = {
-            let owner = self.owner.upgrade()?;
+            let owner = shared.upgrade()?;
             if let Some(client) = owner
                 .client
                 .lock()
@@ -38,18 +38,18 @@ impl Follow {
                 .as_ref()
                 .filter(|c| c.is_open())
             {
-                return Some(client.clone());
+                return Some(owner.scoped_client(client.clone()));
             }
             owner.connector.clone()
         };
         let opened = connector.connect().await.ok()?;
-        let owner = self.owner.upgrade()?;
+        let owner = shared.upgrade()?;
         let mut slot = owner.client.lock().unwrap();
         if let Some(client) = slot.as_ref().filter(|c| c.is_open()) {
-            return Some(client.clone());
+            return Some(owner.scoped_client(client.clone()));
         }
         *slot = Some(opened.clone());
-        Some(opened)
+        Some(owner.scoped_client(opened))
     }
 
     fn apply(&self, event: &RunEvent) -> bool {
@@ -114,7 +114,7 @@ impl Follow {
             }
             let reconnect = reconnecting;
             reconnecting = true;
-            let Some(client) = self.connection().await else {
+            let Some(client) = Self::connection(&self.owner).await else {
                 continue;
             };
             if reconnect {

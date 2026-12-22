@@ -96,6 +96,12 @@ pub(in crate::app) enum HomeEvent {
         attempt: std::sync::Arc<std::sync::atomic::AtomicBool>,
     },
     OpenCloud(String),
+    // An acknowledged create may precede the next catalog response.
+    CloudCreated {
+        project: String,
+        organization: String,
+        authority: String,
+    },
     ProjectLimit(String),
     ShowCreatingMachineStatus,
     OpenDevice(String, String),

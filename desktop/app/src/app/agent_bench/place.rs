@@ -11,7 +11,6 @@ use crate::app::cloud_members_ui::{
     member_faces_bare, member_faces_bare_exiting, member_presence_popover,
 };
 use crate::app::user_account::{self, UserAccountState};
-use crate::features::cloud::CatalogState;
 use crate::localization::t as tr;
 use crate::theme;
 use crate::theme::visuals;
@@ -23,7 +22,7 @@ use crate::workspace::cloud::catalog::CloudEntry;
 use crate::workspace::cloud::livery::{
     LiverySpec, LiveryStarMember, livery_is_dark, resolve_machine_livery,
 };
-use crate::workspace::cloud::machines::CloudMachine;
+use crate::workspace::cloud::machines::OrganizationMembership;
 use gpui_kit::base::{POPUP_PRIORITY, Positioner, h_flex, v_flex};
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -434,44 +433,13 @@ impl AgentBenchLauncher {
             .as_ref()
             .is_some_and(|prefs| crate::features::flags::cloud_enabled(prefs, cx));
         let signed_in = matches!(user_account::state(cx), UserAccountState::SignedIn { .. });
-        let active_hosted = self.effective_cloud_project();
-        if !(cloud_on && signed_in) && active_hosted.is_none() {
+        if !(cloud_on && signed_in) {
             return Vec::new();
         }
-        let mut entries: Vec<CloudEntry> = self
-            .cloud_catalog
+        self.cloud_catalog
             .as_ref()
-            .map(|catalog| {
-                let catalog = catalog.read(cx);
-                let mut list = match &catalog.state {
-                    CatalogState::Ready(list) => list.clone(),
-                    _ => Vec::new(),
-                };
-                list.sort_by(|a, b| {
-                    let at = catalog.activity.get(&a.id).copied().or(a.updated);
-                    let bt = catalog.activity.get(&b.id).copied().or(b.updated);
-                    bt.cmp(&at).then_with(|| a.name.cmp(&b.name))
-                });
-                list
-            })
-            .unwrap_or_default();
-        if let Some(active_id) = active_hosted
-            && !entries.iter().any(|e| e.id == active_id)
-        {
-            entries.insert(
-                0,
-                CloudEntry {
-                    id: active_id,
-                    name: tr("cloud.home.location.cloud").to_owned(),
-                    org: None,
-                    updated: None,
-                    can_rename: false,
-                    can_delete: false,
-                    appearance: None,
-                },
-            );
-        }
-        entries
+            .map(|c| c.read(cx).visible_projects(cx))
+            .unwrap_or_default()
     }
 
     fn open_place_menu(&mut self, slot: LauncherSlot, window: &mut Window, cx: &mut Context<Self>) {
@@ -527,6 +495,10 @@ impl AgentBenchLauncher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.cloud_projects(cx).iter().any(|e| e.id == project_id) {
+            self.close_place_menu(slot, cx);
+            return;
+        }
         if self
             .cloud_catalog
             .as_ref()
@@ -562,14 +534,14 @@ impl AgentBenchLauncher {
         crate::app::sessions::Library::default().resolve_computer_identities(&cloud_ids)
     }
 
-    /// Resolve the owning CloudMachine & deterministic livery for a Cloud project
+    /// Resolve the owning OrganizationMembership & deterministic livery for a Cloud project
     /// (used only for collaborating member-pill accent color & org label).
     fn space_for_cloud_project(
         &self,
         project_id: &str,
         entries: &[CloudEntry],
         cx: &App,
-    ) -> (LiverySpec, String, Option<CloudMachine>) {
+    ) -> (LiverySpec, String, Option<OrganizationMembership>) {
         let org_id = entries
             .iter()
             .find(|e| e.id == project_id)
@@ -598,7 +570,7 @@ impl AgentBenchLauncher {
 
     /// The place trigger sitting directly above the ADE homepage composer
     /// (`💻 This Mac ⌄`, `💻 This Mac / 📁 puppyone-qubits / puppy-one-rust ⌄`,
-    /// or a painted CloudMachine Livery tray with frosted decals + collaborating
+    /// or a painted OrganizationMembership Livery tray with frosted decals + collaborating
     /// human member faces when on a Cloud Computer).
     ///
     /// Shown for every ADE View launcher tab (both local and hosted Cloud);
@@ -736,8 +708,8 @@ impl AgentBenchLauncher {
         });
 
         let mut icon = ComputerMark::from_identity(active_identity)
-        .size(f32::from(button.icon_px))
-        .still(true);
+            .size(f32::from(button.icon_px))
+            .still(true);
         if let Some((dark, fg)) = livery_tone {
             icon = icon.ink(fg.icon_ink, dark);
         }
@@ -1060,10 +1032,11 @@ impl AgentBenchLauncher {
             .as_ref()
             .is_some_and(|prefs| crate::features::flags::cloud_enabled(prefs, cx));
         let signed_in = matches!(user_account::state(cx), UserAccountState::SignedIn { .. });
-        let cloud_machines: Vec<CloudMachine> = if (cloud_on && signed_in) || hosted {
-            crate::features::cloud::global_machines_read(cx)
-                .map(|m| m.machines().to_vec())
-                .unwrap_or_default()
+        let cloud_machines: Vec<OrganizationMembership> = if (cloud_on && signed_in) || hosted {
+            crate::features::cloud::active_organization(cx)
+                .cloned()
+                .into_iter()
+                .collect::<Vec<_>>()
         } else {
             Vec::new()
         };
@@ -1495,7 +1468,7 @@ impl AgentBenchLauncher {
         let creating_machine = self
             .cloud_catalog
             .as_ref()
-            .and_then(|c| c.read(cx).creating.clone());
+            .and_then(|c| c.read(cx).visible_creation(cx).cloned());
         let mut creating_matched = false;
         let mut cloud_list = v_flex()
             .w_full()

@@ -1,10 +1,10 @@
-//! GPUI shell for Cloud Machines (`Personal Machine` and `Team Machine`),
+//! Organization memberships for GPUI,
 //! delegating all state transitions and `cloud-spaces.v1.json` caching to
 //! `po_client::features::cloud::machines_store::CloudMachinesCore`.
 use crate::localization::t;
 use crate::ui::components::MachineMark;
 use crate::workspace::cloud::livery::LiveryFamily;
-use crate::workspace::cloud::machines::{self, CloudMachine};
+use crate::workspace::cloud::machines::{self, OrganizationMembership};
 use gpui::*;
 pub use po_client::features::cloud::machines_store::{CloudMachinesCore, Status};
 use std::ops::{Deref, DerefMut};
@@ -12,20 +12,22 @@ use std::ops::{Deref, DerefMut};
 /// `MachineMark` for `machine`: a tinted rounded square with the Space's
 /// initial letter (per-computer livery lives strictly on each computer's
 /// composer banner and appearance settings, never on Space/Header marks).
-pub fn mark(machine: &CloudMachine) -> MachineMark {
+pub fn mark(machine: &OrganizationMembership) -> MachineMark {
     MachineMark::new(
         machines::mark_tone(&machine.id) as usize,
         machines::mark_initial(&machine.name),
     )
 }
 
-/// Display name: the account's own default Cloud Machine reads "Personal Machine".
-pub fn name(machine: &CloudMachine) -> String {
+/// Preserve the organization name, including the current default.
+pub fn name(machine: &OrganizationMembership) -> String {
     machines::display_name(machine, t("settings.space.personal")).to_owned()
 }
 
 pub struct CloudMachines {
     core: CloudMachinesCore,
+    // Creation can finish before the new membership is discoverable.
+    created: Option<(String, String)>,
 }
 
 impl Deref for CloudMachines {
@@ -49,6 +51,7 @@ pub fn global(cx: &mut App) -> Entity<CloudMachines> {
         return service.0.clone();
     }
     let machines = cx.new(|_| CloudMachines {
+        created: None,
         core: CloudMachinesCore::new(
             (!cfg!(test)).then(|| crate::platform::data_dir().join("cloud")),
         ),
@@ -62,7 +65,37 @@ pub fn read(cx: &App) -> Option<&CloudMachines> {
     cx.try_global::<Service>().map(|s| s.0.read(cx))
 }
 
+/// Resolve against this login before exposing a cached organization to a view.
+pub fn current(cx: &App) -> Option<&CloudMachines> {
+    let (_, binding) = super::account::broker_and_binding(cx)?;
+    let store = read(cx)?;
+    (store.authority()? == CloudMachinesCore::authority_key(&binding)).then_some(store)
+}
+
+pub fn active(cx: &App) -> Option<&OrganizationMembership> {
+    current(cx)?.active_organization()
+}
+
+pub fn switch(authority: &str, id: &str, cx: &mut App) -> bool {
+    if current(cx).and_then(|m| m.authority()) != Some(authority) {
+        return false;
+    }
+    global(cx).update(cx, |m, cx| {
+        if !m.core.select_organization(authority, id) {
+            return false;
+        }
+        m.created = None;
+        cx.notify();
+        true
+    })
+}
+
 impl CloudMachines {
+    pub fn after_creation(&mut self, id: String, cx: &mut Context<Self>) {
+        self.ensure(true, true, true, cx);
+        self.created = self.authority().map(|key| (key.to_owned(), id));
+    }
+
     /// Reads the spaces for the signed-in account once per authority while
     /// `enabled` and `visible`; `retry` reads again.
     pub fn ensure(&mut self, enabled: bool, visible: bool, retry: bool, cx: &mut Context<Self>) {
@@ -85,6 +118,9 @@ impl CloudMachines {
                         crate::features::cloud::account::binding_is_current(cx, binding)
                     }) && s.core.finish(done)
                     {
+                        if let Some((key, id)) = s.created.take() {
+                            s.core.select_organization(&key, &id);
+                        }
                         cx.notify();
                     }
                 });

@@ -3,7 +3,7 @@
 use super::*;
 use crate::features::chat_session::AgentTheme;
 use crate::features::chat_session::session_menu::{
-    COMPOSER_ACTION, composer_frame, composer_prompt, marked_session_trigger,
+    COMPOSER_ACTION, SessionTriggerStyle, composer_frame, composer_prompt, session_trigger,
 };
 use crate::features::chat_session::{PrimaryActionState, composer_primary_button};
 use crate::localization::t as tr;
@@ -109,14 +109,14 @@ impl AgentBenchLauncher {
             .and_then(|draft| draft.selected())
             .and_then(|p| p.icon_key.clone())
             .or_else(|| active.map(|inst| inst.runtime.icon_key()));
-        let trigger = marked_session_trigger(
+        let trigger = session_trigger(
             ("launcher-agent-picker", key_id),
             "launcher-agent-picker",
             icon_key.as_deref(),
             summary,
             picker_open,
             false,
-            attention,
+            SessionTriggerStyle::Toolbar { attention },
             cx,
         );
 
@@ -170,6 +170,7 @@ impl AgentBenchLauncher {
             stopping: false,
             submitting: false,
             submittable: can_send,
+            inline_reply: false,
         };
         let send_button = composer_primary_button(
             ("launcher-send", key_id),

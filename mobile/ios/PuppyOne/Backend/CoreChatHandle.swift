@@ -24,9 +24,16 @@ actor CoreChatReader {
         }
         // A message that could not go stays on the page with why; nothing works on it.
         let sending = info.pendingPrompt != nil && info.error == nil
-        let state: ChatState = info.approval != nil
-            ? .approval
-            : (info.running || info.submitting || sending) ? .working : .done
+        let state: ChatState
+        if info.approval != nil {
+            state = .approval
+        } else if info.running && !info.submitting && !sending
+                    && turns.contains(where: { $0.queued }) && !turns.contains(where: { $0.live != nil }) {
+            // The Host still owns waiting work between two native turns.
+            state = .queued
+        } else {
+            state = info.running || info.submitting || sending ? .working : .done
+        }
         return ChatSnapshot(
             turns: turns,
             state: state,

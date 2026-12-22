@@ -17,7 +17,7 @@ use std::time::Duration;
 pub const BUSY_TIMEOUT_MS: u64 = 5_000;
 
 /// Latest schema version supported by this build.
-pub const LATEST_SCHEMA_VERSION: u32 = 2;
+pub const LATEST_SCHEMA_VERSION: u32 = 3;
 
 /// One immutable forward migration step.
 #[derive(Clone, Copy)]
@@ -39,6 +39,11 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 2,
         name: "host_chat_directory",
         up: super::chat_directory::migrate,
+    },
+    Migration {
+        version: 3,
+        name: "host_chat_projects",
+        up: super::chat_projects::migrate,
     },
 ];
 

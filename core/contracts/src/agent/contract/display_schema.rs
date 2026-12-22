@@ -382,6 +382,7 @@ fn validate_turn(turn: &Map<String, Value>) -> Contract<()> {
         turn.get("status"),
         "turn.status",
         &[
+            "queued",
             "running",
             "outcome-unknown",
             "completed",

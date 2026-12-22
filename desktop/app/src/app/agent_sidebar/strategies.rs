@@ -1,7 +1,7 @@
 //! Three native list strategies shared by all sidebar templates.
 use super::layout::ListMode;
 use super::layout::{
-    BOTTOM_PAD, CardRowStyle, LayoutBuilder, MACHINE_GAP, MachineBlockSpan, MachineMeta,
+    CardRowStyle, LayoutBuilder, MACHINE_GAP, MachineBlockSpan, MachineMeta,
     SECTION_GAP, SECTION_PREVIEW_LIMIT, SECTION_TOP_PAD, SHOW_MORE_HEIGHT, SidebarLayout,
     SidebarRowKind, Summary, TOP_PAD,
 };
@@ -133,6 +133,21 @@ impl AgentSidebar {
         }
     }
 
+    fn append_directory_issue(
+        builder: &mut LayoutBuilder,
+        s: &Sessions,
+        desc: &MachineDescriptor,
+        cx: &App,
+    ) {
+        if let Some(message) = s.visible_directory_issue(&desc.machine, cx) {
+            builder.push_row(
+                format!("directory-issue:{}", desc.key),
+                64.,
+                SidebarRowKind::DirectoryIssue(message.to_owned()),
+            );
+        }
+    }
+
     // ------------------------------------------------------------ Default (Tree)
 
     #[allow(clippy::too_many_arguments)]
@@ -195,6 +210,9 @@ impl AgentSidebar {
                     first_cloud_section,
                 },
             );
+            if expanded {
+                Self::append_directory_issue(&mut builder, s, desc, cx);
+            }
             let open = if desc.creating {
                 false
             } else if desc.is_remote() {
@@ -249,7 +267,7 @@ impl AgentSidebar {
                 SidebarRowKind::NoMatches,
             );
         }
-        builder.push_row("list:bottom-pad".into(), BOTTOM_PAD, SidebarRowKind::BottomPad);
+        builder.push_bottom_pad();
         builder.finish()
     }
 
@@ -272,9 +290,17 @@ impl AgentSidebar {
             LayoutBuilder::new(mode, stride, heading_height).with_rail_machines(machines.to_vec());
         let mut display_index = 0usize;
 
+        // GPUI starts painting at the first visible item. A spacer (unlike
+        // top padding) keeps the previous row alive until it fully fades.
+        if mode.under_controls {
+            builder.push_row("list:top-pad".into(), edges::TOP, SidebarRowKind::TopPad);
+        }
         if let Some(desc) = machines.iter().find(|d| d.machine == target_machine) {
-            if desc.is_local() && mode.group_heading.is_some() {
-                return self.local_layout(builder, s, query, style, stride);
+            Self::append_directory_issue(&mut builder, s, desc, cx);
+            if mode.group_heading.is_some()
+                && (desc.is_local() || self.has_remote_projects(s, desc, cx))
+            {
+                return self.grouped_layout(builder, s, query, style, stride, desc, cx);
             }
             let paths = self.append_path_groups(
                 &mut builder,
@@ -311,7 +337,7 @@ impl AgentSidebar {
                     );
                 }
             } else if !desc.is_remote() {
-                let spaces: Vec<_> = s.library().spaces_of(&desc.machine).cloned().collect();
+                let spaces: Vec<_> = s.library().session_groups_of(&desc.machine).cloned().collect();
                 let saved = self.append_spaces(
                     &mut builder,
                     s,
@@ -345,7 +371,7 @@ impl AgentSidebar {
                 SidebarRowKind::NoMatches,
             );
         }
-        builder.push_row("list:bottom-pad".into(), BOTTOM_PAD, SidebarRowKind::BottomPad);
+        builder.push_bottom_pad();
         builder.finish()
     }
 
@@ -435,6 +461,9 @@ impl AgentSidebar {
                     connecting: desc.connecting,
                 },
             );
+            if expanded && !self.overview {
+                Self::append_directory_issue(&mut builder, s, desc, cx);
+            }
             let open = if let Some(cards) = overview_cards {
                 for card in cards {
                     builder.push_row(
@@ -524,11 +553,7 @@ impl AgentSidebar {
                 SidebarRowKind::NoMatches,
             );
         }
-        builder.push_row(
-            "list:bottom-pad".into(),
-            BOTTOM_PAD,
-            SidebarRowKind::BottomPad,
-        );
+        builder.push_bottom_pad();
         builder.finish()
     }
 
@@ -538,7 +563,7 @@ impl AgentSidebar {
         &self,
         builder: &mut LayoutBuilder,
         s: &Sessions,
-        spaces: &[Space],
+        spaces: &[SessionGroup],
         row_style: CardRowStyle,
         card_stride: f32,
         section_indent: f32,
@@ -634,7 +659,7 @@ impl AgentSidebar {
         query: Option<&str>,
         display_index: &mut usize,
     ) -> bool {
-        let spaces: Vec<Space> = s.library().spaces_of(machine).cloned().collect();
+        let spaces: Vec<SessionGroup> = s.library().session_groups_of(machine).cloned().collect();
         let section_indent = if align_to_machine {
             SECTION_ICON_ALIGN_INSET
         } else {

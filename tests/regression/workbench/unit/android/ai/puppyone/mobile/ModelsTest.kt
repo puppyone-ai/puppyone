@@ -6,6 +6,8 @@ import ai.puppyone.mobile.model.ChatState
 import ai.puppyone.mobile.model.Computer
 import ai.puppyone.mobile.model.DiffLine
 import ai.puppyone.mobile.model.FileNode
+import ai.puppyone.mobile.model.HostProject
+import ai.puppyone.mobile.model.hostGroups
 import ai.puppyone.mobile.model.SampleData
 import ai.puppyone.mobile.model.Status
 import ai.puppyone.mobile.model.Step
@@ -108,6 +110,18 @@ class ModelsTest {
 
         val multiFolder = FileNode("src", "Today", null, listOf(file, noExt))
         assertEquals("2 items", multiFolder.itemCount)
+    }
+
+    @Test
+    fun hostGroupsKeepGrantIdentityAndProjectOrderEvenWithDuplicateLabels() {
+        val a = Chat("1", "device:mac", "a", "codex", null, "One", "", ChatState.DONE, emptyList(),
+            sessionId = "one", hostProject = HostProject("docs", "Same", 1, 0))
+        val b = a.copy(id = "2", sessionId = "two", hostProject = HostProject("src", "Same", 0, 1))
+        val c = b.copy(id = "3", sessionId = "three", hostProject = HostProject("src", "Same", 0, 0))
+        val other = c.copy(id = "4", f = "b")
+        val groups = listOf(a, other, b, c).hostGroups()
+        assertEquals(listOf(listOf(c, b), listOf(a), listOf(other)), groups)
+        assertEquals("b", groups.last().single().f)
     }
 
     @Test

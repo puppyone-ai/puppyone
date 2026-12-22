@@ -18,6 +18,7 @@ pub struct ChatSessionShell {
     empty_state: Option<AnyElement>,
     dock_banners: Vec<AnyElement>,
     footer: Option<AnyElement>,
+    reply_footer: bool,
     show_dock: bool,
     announcer: Option<AnyElement>,
 }
@@ -46,6 +47,7 @@ impl ChatSessionShell {
             empty_state: None,
             dock_banners: Vec::new(),
             footer: None,
+            reply_footer: false,
             show_dock: true,
             announcer: None,
         }
@@ -80,6 +82,12 @@ impl ChatSessionShell {
     /// `ReadOnlyTaskDock` for teammate-owned tasks.
     pub fn footer(mut self, footer: Option<AnyElement>) -> Self {
         self.footer = footer;
+        self
+    }
+
+    /// The model selector below a reply already provides the bottom breathing room.
+    pub(super) fn reply_footer(mut self, reply: bool) -> Self {
+        self.reply_footer = reply;
         self
     }
 
@@ -125,6 +133,9 @@ impl ChatSessionShell {
             .relative()
             .flex_1()
             .min_h_0()
+            // Clip the entire transcript at the dock edge, including the
+            // gutters outside the editor and the space below it.
+            .overflow_hidden()
             .child(self.transcript)
             .children(self.empty_state);
 
@@ -149,6 +160,9 @@ impl ChatSessionShell {
                 .flex_shrink_0()
                 .px(px(self.skin.gutter()))
                 .when_some(layout.find(Slot::Dock), |d, n| n.paint.apply(d, false))
+                .when(self.reply_footer, |d| {
+                    d.pb(px(theme::visuals::spacing().normal))
+                })
                 // A full-height or explicitly positioned portable dock owns
                 // the bottom edge. Older SDKs also supplied an explicit margin.
                 .when(

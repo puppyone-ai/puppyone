@@ -13,7 +13,10 @@ use std::sync::{Arc, Mutex};
 use po_contracts::agent::contract::activity_semantics::is_tool_activity;
 use po_contracts::agent::contract::dto::{AgentProjection, Part, Turn as SourceTurn};
 use po_contracts::agent::contract::reference_identity::normalize_agent_workspace_relative_path;
-use po_contracts::agent::contract::session_port::{AgentSessionPort, InputPart, SubmitTurn};
+#[cfg(test)]
+use po_contracts::agent::contract::session_port::AgentSessionPort;
+use po_contracts::agent::contract::session_port::{InputPart, SubmitTurn};
+use po_client::features::session_ports::remote_host::{LazyRemoteAgentSessionPort, RemoteSelection};
 use po_contracts::wake::Wake;
 use po_client::features::chat_session::domain::activity_presentation::{
     agent_activity_summary, command_metadata, format_agent_activity_label, output_for_activity,
@@ -163,7 +166,7 @@ struct TurnCache {
 }
 
 enum Target {
-    Personal(Arc<crate::SharedFolder>),
+    Personal(Arc<crate::SharedFolder>, Arc<LazyRemoteAgentSessionPort>),
     Cloud(CloudTarget),
 }
 
@@ -252,11 +255,11 @@ pub(crate) fn open(
 
 pub(crate) fn open_personal(
     user: String, folder: Arc<crate::SharedFolder>,
-    port: Arc<dyn AgentSessionPort>, session_id: Option<String>, events: Arc<dyn ChatEvents>,
+    port: Arc<LazyRemoteAgentSessionPort>, session_id: Option<String>, events: Arc<dyn ChatEvents>,
 ) -> Result<Arc<LiveChat>, MobileError> {
     let (wake, changes) = Wake::channel();
-    let controller = UnifiedSessionController::new(port, session_id, Some(user), wake);
-    let target = Target::Personal(folder);
+    let controller = UnifiedSessionController::new(port.clone(), session_id, Some(user), wake);
+    let target = Target::Personal(folder, port);
     Ok(attach(controller, target, changes, events, Arc::default()))
 }
 
@@ -296,7 +299,7 @@ fn uuid_like() -> String {
 impl LiveChat {
     fn active(&self) -> bool {
         !self.closed.load(Ordering::SeqCst) && match &self.target {
-            Some(Target::Personal(folder)) => folder.current(po_workspace::workspace::hosts::protocol::Capability::Agent).is_ok(),
+            Some(Target::Personal(folder, _)) => folder.current(po_workspace::workspace::hosts::protocol::Capability::Agent).is_ok(),
             Some(Target::Cloud(target)) => target.shared.upgrade().and_then(|s| s.broker.signed_in_binding()).as_ref() == Some(&target.account),
             None => true,
         }
@@ -354,7 +357,7 @@ impl LiveChat {
             .flatten();
         let info = ChatInfo {
             session_id: state.session_id.clone(),
-            title: state.title_hint.clone().filter(|t| !t.trim().is_empty()),
+            title: state.record_title.clone().filter(|t| !t.trim().is_empty()),
             turns,
             pending_prompt: state.pending_prompt.clone().filter(|p| !p.trim().is_empty()).or(sent),
             reach: if state.submitting { *self.reach.lock().unwrap() } else { None },
@@ -384,6 +387,14 @@ impl LiveChat {
     /// A provider is pinned by the first turn. Changing the computer's picker
     /// defaults must not silently redirect an existing conversation.
     pub fn choose(&self, cli_id: Option<String>, model: Option<String>, effort: Option<String>) -> bool {
+        if let Some(Target::Personal(_, port)) = &self.target {
+            let Some(provider) = cli_id else { return false };
+            let state = self.controller.snapshot();
+            if self.closed.load(Ordering::SeqCst) || !self.active() || state.session_id.is_none()
+                || state.submitting || state.running() || state.is_teammate_readonly()
+            { return false; }
+            return port.choose_reply(RemoteSelection { provider, model, effort, mode: None });
+        }
         let Some(Target::Cloud(target)) = &self.target else { return false };
         let Some(shared) = target.shared.upgrade() else { return false };
         let mut port = target.port.lock().unwrap();

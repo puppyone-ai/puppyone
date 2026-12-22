@@ -51,6 +51,7 @@ pub trait AgentRequestService {
     fn detach_session(&self, sender: &Sender, request: Value, root: String) -> Pending<Value>;
     fn list_sessions(&self, sender: &Sender, request: Value, root: String) -> Pending<Value>;
     fn fork_session(&self, sender: &Sender, request: Value, root: String) -> Pending<Value>;
+    fn rename_session(&self, sender: &Sender, request: Value, root: String) -> Pending<Value>;
     fn archive_session(&self, sender: &Sender, request: Value, root: String) -> Pending<Value>;
     fn delete_session(&self, sender: &Sender, request: Value, root: String) -> Pending<Value>;
     fn close_session(&self, sender: &Sender, request: Value, root: String) -> Pending<Value>;
@@ -281,6 +282,7 @@ impl AgentRequests {
                     O::DetachFeed => service.detach_session(sender, request, root).await,
                     O::ListSessions => service.list_sessions(sender, request, root).await,
                     O::ForkSession => service.fork_session(sender, request, root).await,
+                    O::RenameSession => service.rename_session(sender, request, root).await,
                     O::ArchiveSession => service.archive_session(sender, request, root).await,
                     O::DeleteSession => service.delete_session(sender, request, root).await,
                     O::CloseSession => service.close_session(sender, request, root).await,
@@ -546,6 +548,10 @@ impl AgentRequestService for AgentService {
     fn fork_session(&self, sender: &Sender, request: Value, root: String) -> Pending<Value> {
         let (service, sender) = (self.clone(), sender.clone());
         Box::pin(async move { service.fork_session(&sender, &request, Some(&root)).await })
+    }
+    fn rename_session(&self, sender: &Sender, request: Value, root: String) -> Pending<Value> {
+        let (service, sender) = (self.clone(), sender.clone());
+        Box::pin(async move { service.rename_session(&sender, &request, &root).await })
     }
     fn archive_session(&self, sender: &Sender, request: Value, root: String) -> Pending<Value> {
         let (service, sender) = (self.clone(), sender.clone());

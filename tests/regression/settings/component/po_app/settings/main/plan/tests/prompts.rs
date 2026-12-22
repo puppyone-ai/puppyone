@@ -4,15 +4,6 @@ use crate::features::settings::BillingIntent;
 use crate::workspace::machine::ConnectionTarget;
 use std::{cell::Cell, rc::Rc};
 
-fn catalog() -> Value {
-    json!({"schema_version":"1.2","runtime":{"unit_seconds":60},
-    "add_ons":[],
-    "plans":[
-        {"id":"free","name":"Free","public":true,"purchasable":false,"price_per_seat_cents":0,"currency":"USD","seats":{"minimum":1,"maximum":1},"runtime":{"fixed_units":300}},
-        {"id":"team_v2","name":"Pro","public":true,"purchasable":true,"price_per_seat_cents":2000,"currency":"USD","seats":{"minimum":1,"maximum":1},"runtime":{"units_per_seat":2400}},
-        {"id":"enterprise_v2","name":"Team","public":true,"purchasable":true,"price_per_seat_cents":4000,"currency":"USD","seats":{"minimum":1,"maximum":null},"runtime":{"units_per_seat":6000}}
-    ]})
-}
 fn free() -> Value {
     json!({"org_id":"o1","status":"free","plan_id":"free","seat_quantity":1,"seat_changes_available":true})
 }
@@ -20,7 +11,7 @@ fn fixture() -> BillingFixture {
     let server = Arc::new(Mutex::new(Server::default()));
     server.lock().unwrap().replies.insert(
         "/billing/catalog".into(),
-        (0..12).map(|_| Ok(catalog())).collect(),
+        (0..12).map(|_| Ok(v4_catalog())).collect(),
     );
     let mut h = BillingFixture::with_server(server);
     h.wait(|s| s.plan_page.controller.operations_loaded == Some(true));
@@ -154,7 +145,7 @@ fn member_and_unknown_space_do_not_quote_or_sell() {
     h.wait(|s| s.plan_page.snapshot.can_manage_billing == Some(false));
     h.f.draw();
     h.f.contains("Copy request");
-    h.f.contains("Only the space owner can change the plan or seat count.");
+    h.f.contains("Only the organization owner can change the plan or seat count.");
     h.f.excludes("Only this space’s owner can change its plan and add-ons.");
     click(&mut h, "billing-cancel");
     h.f.surface.update(&mut h.f.cx, |s, cx| {
@@ -282,7 +273,7 @@ fn project_and_storage_limits_quote_only_for_the_matching_free_space() {
         h.f.contains(if storage {
             "Cloud storage is full"
         } else {
-            "Cloud project limit reached"
+            "Cloud computer limit reached"
         });
         h.f.contains("Continue to payment");
         h.f.excludes("Out of computer hours this month");
@@ -302,11 +293,19 @@ fn stale_capacity_and_wrong_space_never_offer_a_purchase() {
     ] {
         let mut h = fixture();
         h.enqueue("summary", Ok(free()));
+        let outside_membership = matches!(&intent, BillingIntent::Projects(_));
         h.f.surface
             .update(&mut h.f.cx, |s, cx| s.open_billing(intent, None, cx));
-        h.wait(|s| {
-            !s.plan_page.snapshot.loading && s.plan_page.controller.operations_loaded.is_some()
-        });
+        if outside_membership {
+            h.f.cx.run_until_parked();
+            assert!(h.requests("summary").is_empty());
+            assert!(h.requests("operations").is_empty());
+            assert!(h.requests("checkout").is_empty());
+        } else {
+            h.wait(|s| {
+                !s.plan_page.snapshot.loading && s.plan_page.controller.operations_loaded.is_some()
+            });
+        }
         h.f.draw();
         h.f.excludes("Continue to payment");
         assert!(h.requests("plan/quote").is_empty());
@@ -343,7 +342,7 @@ fn member_capacity_request_and_overdue_owner_are_not_a_checkout() {
 #[test]
 fn stale_catalog_cannot_offer_a_pack_or_plan() {
     let mut h = fixture();
-    let mut old = catalog();
+    let mut old = v4_catalog();
     old["schema_version"] = json!("1.1");
     h.f.surface.update(&mut h.f.cx, |s, _| {
         s.plan_page.snapshot.catalog = Some(serde_json::from_value(old).unwrap())

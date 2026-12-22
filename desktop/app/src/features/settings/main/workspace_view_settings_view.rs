@@ -265,7 +265,7 @@ impl SettingsWorkspaceSurface {
                         ),
                 );
             }
-            LeftSidebarLayout::ComputerGrid => {
+            LeftSidebarLayout::ComputerGrid | LeftSidebarLayout::Arc => {
                 let grid_two_line = state.experimental.left_sidebar_grid_two_line;
                 let grid_row_segments =
                     [(false, "single", "single"), (true, "twoLine", "two-line")]

@@ -1,8 +1,5 @@
 //! `application/turn/agent-turn-coordinator.mjs`: user-driven turn and
 //! blocking-interaction commands for live sessions.
-use crate::agent::runtime::adapter_commands::{
-    ApprovalResolution, QuestionResolution, TurnInterrupt, TurnSteer,
-};
 use super::super::agent_input_policy::{
     normalize_approval_decision, normalize_optional_string, normalize_question_answers,
     normalize_required_id, normalize_sequence, require_matching_workspace,
@@ -12,19 +9,26 @@ use super::super::agent_reference_policy::{
     begin_agent_steer_references, prepare_agent_steer_reference_input,
     prepare_agent_turn_reference_input, release_agent_reference_lease,
 };
-use super::super::session::agent_session_runtime::{AgentSessionRuntime, INTERRUPT_CONFIRMATION_TIMEOUT_MS};
-use super::agent_command_outcome_policy::{agent_delivery_outcome_unknown_error, is_agent_delivery_outcome_unknown};
+use super::super::session::agent_session_runtime::{
+    AgentSessionRuntime, INTERRUPT_CONFIRMATION_TIMEOUT_MS,
+};
+use super::agent_command_outcome_policy::{
+    agent_delivery_outcome_unknown_error, is_agent_delivery_outcome_unknown,
+};
 use super::agent_command_policy::{
     command_fingerprint, command_identity, command_receipt, operation_identity, repeated_command,
     require_command_preconditions, start_command_intent,
 };
 use super::agent_start_transaction::{StartContext, execute_agent_start_transaction};
 use super::agent_turn_queue::{AgentTurnQueue, MAX_QUEUED_TURNS};
+use crate::agent::contract::js::{self, Obj};
 use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::domain::agent_events::redact_secret_text;
-use crate::agent::contract::js::{self, Obj};
 use crate::agent::domain::agent_session_model::{
     SessionRef, require_connected_session, session_metadata,
+};
+use crate::agent::runtime::adapter_commands::{
+    ApprovalResolution, QuestionResolution, TurnInterrupt, TurnSteer,
 };
 use crate::agent::runtime::agent_runtime_port::AdapterCapability;
 use crate::agent::runtime::sender::Sender;
@@ -42,9 +46,10 @@ fn delivery_for(session: &SessionRef) -> impl Fn(&Value) -> Option<&'static str>
         .adapter()
         .filter(|a| a.supports(AdapterCapability::ReferenceMentionDelivery));
     move |reference: &Value| {
-        adapter
-            .as_ref()
-            .and_then(|a| a.reference_mention_delivery_kind(reference).map(|d| d.as_str()))
+        adapter.as_ref().and_then(|a| {
+            a.reference_mention_delivery_kind(reference)
+                .map(|d| d.as_str())
+        })
     }
 }
 
@@ -129,9 +134,18 @@ impl AgentTurnCoordinator {
             .require_available_model(&session, model.as_deref())?;
         self.runtime
             .require_available_effort(&session, model.as_deref(), effort.as_deref())?;
+        // The staging lease belongs to the authenticated sender. Carry it
+        // through queueing without trusting a client-supplied principal.
+        let mut dispatch = request.clone();
+        if let Some(lease) = dispatch
+            .get_mut("privateReferenceLease")
+            .and_then(Value::as_object_mut)
+        {
+            lease.insert("ownerId".into(), Value::from(sender.id()));
+        }
         let context = StartContext {
             session: session.clone(),
-            request: request.clone(),
+            request: dispatch,
             prepared,
             model,
             effort,
@@ -139,20 +153,27 @@ impl AgentTurnCoordinator {
             command_id: command_id.clone(),
             operation_id: operation_id.clone(),
         };
-        if session.active_turn_id().is_some()
+        // A new arrival must not jump ahead of a scheduled queue drain.
+        let queued = session.typed_control().queue.len();
+        if queued != 0
+            || session.active_turn_id().is_some()
             || session.turn_starting()
             || session.interrupting_turn_id().is_some()
         {
-            if !session.capability("queue") {
+            // Channel 1 can wait in Core even when a CLI has no native
+            // queue: the adapter only sees a start after confirmed idle.
+            let host_queue = sender.is_owner_channel()
+                && self
+                    .runtime
+                    .store()
+                    .require_resume_owner(sender, &session)
+                    .is_ok();
+            if !host_queue && !session.capability("queue") {
                 return Err(AgentError::new(
                     "An Agent turn is already running or stopping.",
                 ));
             }
-            if session.actor.control()["queue"]
-                .as_array()
-                .map_or(0, Vec::len)
-                >= MAX_QUEUED_TURNS
-            {
+            if queued >= MAX_QUEUED_TURNS {
                 return Err(AgentError::new(format!(
                     "Agent prompt queue is full ({MAX_QUEUED_TURNS})."
                 )));
@@ -305,6 +326,23 @@ impl AgentTurnCoordinator {
         require_matching_workspace(&session.workspace_root(), workspace_root)?;
         require_command_preconditions(&session, request)?;
         let command_id = command_identity(request.get("commandId"));
+        if let Some(queued) = request.get("queuedCommandId").and_then(Value::as_str) {
+            self.runtime
+                .store()
+                .require_resume_owner(sender, &session)?;
+            if !sender.is_owner_channel()
+                || request.get("turnId").is_some()
+                || request["instanceId"] != session.instance_id.as_str()
+                || !session.typed_control().queue.iter().any(|id| id == queued)
+            {
+                return Err(AgentError::new("This message is no longer queued."));
+            }
+            session.actor.dispatch(json!({
+                "type": "command.cancelled", "commandId": queued, "error": "cancelled-before-dispatch",
+            }))?;
+            return Ok(json!({"sessionId": session.id(), "commandId": command_id,
+                "interruptRequested": true, "queuedCommandId": queued}));
+        }
         let turn_id = normalize_required_id(request.get("turnId"), "Turn id")?;
         let fingerprint = command_fingerprint("interrupt", &json!({ "turnId": turn_id }));
         if let Some(repeated) = repeated_command(
@@ -352,10 +390,16 @@ impl AgentTurnCoordinator {
         self.runtime.schedule_interrupt_fallback(&session, &turn_id);
         let response = tokio::time::timeout(
             std::time::Duration::from_millis(INTERRUPT_CONFIRMATION_TIMEOUT_MS),
-            adapter.interrupt_turn(TurnInterrupt { turn_id: turn_id.clone() }),
-        ).await.unwrap_or_else(|_| Err(agent_delivery_outcome_unknown_error(
-            "The Agent has not acknowledged the interrupt.",
-        )));
+            adapter.interrupt_turn(TurnInterrupt {
+                turn_id: turn_id.clone(),
+            }),
+        )
+        .await
+        .unwrap_or_else(|_| {
+            Err(agent_delivery_outcome_unknown_error(
+                "The Agent has not acknowledged the interrupt.",
+            ))
+        });
         if let Err(error) = response {
             let message = redact_secret_text(&error.message);
             if is_agent_delivery_outcome_unknown(&error) {

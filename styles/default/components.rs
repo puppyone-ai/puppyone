@@ -4,11 +4,11 @@ use po_ui_templates::visuals::*;
 pub fn components(v: &Visuals, _dark: bool) -> ComponentStyles {
     ComponentStyles {
         pane_header: PaneHeader {
-            height: 40.,
-            leading: v.spacing.panel,
+            height: v.drawer.controls.header,
+            leading: v.spacing.group,
             trailing: v.spacing.group,
-            mark: 16.,
-            title_gap: v.spacing.control,
+            mark: 17.,
+            title_gap: v.spacing.tight,
             secondary: true,
             location: Location::Pane,
         },
@@ -47,11 +47,11 @@ pub fn components(v: &Visuals, _dark: bool) -> ComponentStyles {
             height: 32.,
             margin_top: v.spacing.normal,
             inset: v.spacing.normal,
-            padding: v.spacing.normal,
+            padding: v.sidebar.row_inset,
         },
         drawer: DrawerStyle {
             divider: DrawerDivider::Inset(v.spacing.group),
-            header_secondary: true,
+            header_secondary: false,
             reading: Some(DrawerReading::balanced()),
         },
     }

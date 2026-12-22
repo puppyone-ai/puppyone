@@ -3,6 +3,12 @@ name: Rust cross-platform CI
 on:
   workflow_call:
     inputs:
+      snapshot:
+        type: string
+        default: ''
+      quick_scope:
+        type: string
+        default: NONE
       pr_packages:
         type: string
         default: '[]'
@@ -21,11 +27,17 @@ on:
       packages:
         type: boolean
         required: true
+      installer:
+        type: string
+        default: full
   # Pushes and PRs enter through rust-tests.yml. Keep manual diagnostics.
   workflow_dispatch:
 
 permissions:
   contents: read
+
+env:
+  NIGHTLY_SHA: ${{ inputs.snapshot }}
 
 jobs:
   check:
@@ -44,6 +56,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.snapshot || github.sha }}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22.22.3
@@ -101,6 +115,7 @@ jobs:
         if: inputs.quick
         env:
           PR_PACKAGES: ${{ inputs.pr_packages }}
+          QUICK_SCOPE: ${{ inputs.quick_scope }}
         run: python3 -B tools/ci_quick.py
       - name: Run workspace tests (L1 unit + L2 component + L3 integration)
         if: "!inputs.quick"
@@ -131,6 +146,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.snapshot || github.sha }}
       - uses: ./.github/actions/rust-cache
         with:
           profile: probes
@@ -165,7 +182,7 @@ jobs:
 
   windows-nsis-fixtures:
     name: Build the signed Windows upgrade fixtures
-    if: inputs.packages || github.workflow == 'Rust cross-platform CI'
+    if: (inputs.packages && inputs.installer != 'light') || github.workflow == 'Rust cross-platform CI'
     runs-on: windows-2025
     outputs:
       digest: ${{ steps.pair.outputs.digest }}
@@ -178,6 +195,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.snapshot || github.sha }}
       - uses: ./.github/actions/rust-cache
         with:
           profile: nsis
@@ -193,29 +212,7 @@ jobs:
           cargo fetch --locked
       - name: Locate makensis and signtool
         shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
-            if (-not (Test-Path 'C:\Program Files (x86)\NSIS\makensis.exe')) {
-              for ($attempt = 1; $attempt -le 3; $attempt++) {
-                choco install nsis -y --no-progress
-                if (Test-Path 'C:\Program Files (x86)\NSIS\makensis.exe') { break }
-                Start-Sleep -Seconds (5 * $attempt)
-              }
-            }
-            if (-not (Test-Path 'C:\Program Files (x86)\NSIS\makensis.exe')) {
-              winget install --id NSIS.NSIS --exact --silent --accept-package-agreements --accept-source-agreements
-            }
-            if (-not (Test-Path 'C:\Program Files (x86)\NSIS\makensis.exe')) {
-              throw 'makensis.exe not found after installing NSIS'
-            }
-            'C:\Program Files (x86)\NSIS' | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-          }
-          $signtool = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe' -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
-          if (-not $signtool) {
-            throw 'signtool.exe not found under Windows Kits'
-          }
-          $signtool.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+        run: ./tools/ci_nsis_tools.ps1
       - name: Fetch pinned Windows PDFium
         run: |
           python3 -B tools/fetch-pdfium.py --target win-x64
@@ -231,14 +228,69 @@ jobs:
           overwrite: true
           if-no-files-found: error
 
+  windows-light-fixtures:
+    name: Prepare tiny signed payloads with the production NSIS template
+    if: inputs.packages || github.workflow == 'Rust cross-platform CI'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    outputs:
+      digest: ${{ steps.pair.outputs.digest }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.snapshot || github.sha }}
+          persist-credentials: false
+      - run: ./tools/ci_nsis_tools.ps1
+      - id: pair
+        # Match the full installer jobs. A pwsh parent exports its own
+        # PSModulePath to the Windows PowerShell 5.1 certificate scripts.
+        shell: bash
+        run: python3 -B tests/smoke/installation/windows/light_nsis.py prepare "$RUNNER_TEMP/mini"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: nsis-mini
+          path: ${{ runner.temp }}/mini
+          overwrite: true
+          retention-days: 1
+          if-no-files-found: error
+
+  windows-light-smoke:
+    name: Verify update mechanism without rebuilding PuppyOne
+    needs: [windows-webview-probes, windows-light-fixtures]
+    if: inputs.packages || github.workflow == 'Rust cross-platform CI'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.snapshot || github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: nsis-mini
+          path: ${{ runner.temp }}/mini
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: windows-update-probe
+          path: target/ci-binaries
+      - name: Time the signed mechanism, including negative trust checks
+        shell: bash
+        env:
+          PYTHONUTF8: '1'
+          PUPPYONE_CI_UPDATE_PROBE: '1'
+          NSIS_PAIR_DIGEST: ${{ needs.windows-light-fixtures.outputs.digest }}
+        run: python3 -B tests/smoke/installation/windows/light_nsis.py exercise "$RUNNER_TEMP/mini"
+
   windows-nsis-smoke:
     name: Windows NSIS install, update & uninstall smoke
     needs: [windows-webview-probes, windows-nsis-fixtures]
-    if: inputs.packages || github.workflow == 'Rust cross-platform CI'
+    if: (inputs.packages && inputs.installer != 'light') || github.workflow == 'Rust cross-platform CI'
     runs-on: windows-2025
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.snapshot || github.sha }}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: nsis-pair
@@ -254,6 +306,31 @@ jobs:
           PUPPYONE_CI_UPDATE_PROBE: '1'
           NSIS_PAIR_DIGEST: ${{ needs.windows-nsis-fixtures.outputs.digest }}
         run: python3 -B tests/smoke/installation/windows/smoke_windows_nsis.py --prepared "$RUNNER_TEMP/nsis-pair"
+
+  platform-gate:
+    if: always()
+    needs: [check, windows-webview-probes, windows-light-fixtures, windows-light-smoke, windows-nsis-fixtures, windows-nsis-smoke, linux-package-smoke]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Reject missing, skipped or failed platform checks
+        env:
+          JOBS: ${{ toJSON(needs) }}
+          PROBES: ${{ github.workflow == 'Rust cross-platform CI' || (inputs.windows && (!inputs.quick || inputs.packages)) }}
+          INSTALL: ${{ github.workflow == 'Rust cross-platform CI' || inputs.packages }}
+          FULL: ${{ github.workflow == 'Rust cross-platform CI' || (inputs.packages && inputs.installer != 'light') }}
+          LINUX: ${{ github.workflow == 'Rust cross-platform CI' || inputs.linux_packages }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          jobs = json.loads(os.environ['JOBS'])
+          flags = {'check': None, 'windows-webview-probes': 'PROBES', 'linux-package-smoke': 'LINUX',
+                   'windows-light-fixtures': 'INSTALL', 'windows-light-smoke': 'INSTALL',
+                   'windows-nsis-fixtures': 'FULL', 'windows-nsis-smoke': 'FULL'}
+          for name, flag in flags.items():
+              wanted = 'success' if not flag or os.environ[flag] == 'true' else 'skipped'
+              if jobs[name]['result'] != wanted:
+                  raise SystemExit(f'{name} must be {wanted}')
+          PY
 
   linux-package-smoke:
     name: Linux packages smoke (${{ matrix.os }})
@@ -271,6 +348,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.snapshot || github.sha }}
       - uses: ./.github/actions/rust-cache
         with:
           profile: package-${{ matrix.os }}

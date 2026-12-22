@@ -42,7 +42,49 @@ fn write_lock(path: PathBuf) -> Arc<Mutex<()>> {
 /// A dropped item as an uploading provider reads it.
 pub(crate) enum ImportSource {
     File(Vec<u8>),
+    Large(ImportFile),
     Folder(Vec<PathBuf>),
+}
+
+/// Only the local adapter can open or inspect the dropped file. A retry starts
+/// at byte zero and verifies the original snapshot before releasing the last chunk.
+pub(crate) struct ImportFile {
+    file: cap_std::fs::File,
+    opened: Metadata,
+}
+
+impl ImportFile {
+    pub(crate) fn size(&self) -> u64 {
+        self.opened.len()
+    }
+
+    pub(crate) fn stream(
+        &mut self,
+        buffer: &mut [u8],
+        mut consume: impl FnMut(u64, &[u8]) -> Result<()>,
+    ) -> Result<()> {
+        assert!(!buffer.is_empty());
+        self.file.rewind().map_err(io)?;
+        let total = self.size();
+        let mut offset = 0;
+        while offset < total {
+            let count = (total - offset).min(buffer.len() as u64) as usize;
+            let chunk = &mut buffer[..count];
+            self.file.read_exact(chunk).map_err(io)?;
+            let next = offset + count as u64;
+            if next == total {
+                let after = self.file.metadata().map_err(io)?;
+                if after.len() != total || after.modified().ok() != self.opened.modified().ok() {
+                    return Err(
+                        crate::localization::t("native.workspace.changedWhileReading").into(),
+                    );
+                }
+            }
+            consume(offset, chunk)?;
+            offset = next;
+        }
+        Ok(())
+    }
 }
 
 pub struct Workspace {
@@ -181,7 +223,7 @@ fn dir_is_empty(parent: &Dir, name: &std::ffi::OsStr) -> Option<bool> {
     Some(true)
 }
 
-fn io(error: std::io::Error) -> Error {
+pub(super) fn io(error: std::io::Error) -> Error {
     use std::io::ErrorKind as Io;
     let kind = match error.kind() {
         Io::NotFound => ErrorKind::NotFound,
@@ -515,7 +557,15 @@ impl Workspace {
     }
 
     pub fn list(&self, relative: &Path) -> Result<Vec<Node>> {
+        self.list_with_home(relative, &crate::platform::paths::home_dir())
+    }
+
+    pub(super) fn list_with_home(&self, relative: &Path, home: &Path) -> Result<Vec<Node>> {
         let dir = self.directory(relative)?;
+        // Opening This Mac must not enter every child of the home directory.
+        // A protected or file-provider folder can block the whole switch just
+        // to decide whether its optional empty-folder badge should be shown.
+        let check_occupancy = self.path.join(relative) != home;
         let mut nodes = vec![];
         for entry in dir.entries().map_err(io)? {
             let entry = entry.map_err(io)?;
@@ -536,8 +586,7 @@ impl Workspace {
                 .and_then(|t| t.into_std().duration_since(std::time::UNIX_EPOCH).ok())
                 .map(|d| d.as_millis() as i64);
             let file_name = entry.file_name();
-            let empty = ty
-                .is_dir()
+            let empty = (ty.is_dir() && check_occupancy)
                 .then(|| dir_is_empty(&dir, &file_name))
                 .flatten();
             nodes.push(Node {
@@ -889,8 +938,8 @@ impl Workspace {
         Err(crate::localization::t("native.workspace.nameExhausted").into())
     }
 
-    /// What a dropped item is for a provider that uploads it: a file's bytes
-    /// (never over `max`) or a folder's entries. Symlinks are refused.
+    /// A folder, a small file or an open handle for a bounded upload.
+    /// Keep the editor buffer limit separate from the file transfer ceiling.
     pub(crate) fn read_import_source(source: &Path, max: usize) -> Result<ImportSource> {
         let meta = std::fs::symlink_metadata(source).map_err(io)?;
         if meta.is_symlink() {
@@ -906,14 +955,21 @@ impl Workspace {
         if !meta.is_file() {
             return Err(crate::localization::t("native.workspace.regularOnly").into());
         }
-        if meta.len() > max as u64 {
-            return Err(crate::localization::t("native.workspace.cloudFileTooLarge").into());
-        }
         let (parent, name) = (source.parent(), source.file_name());
         let (Some(parent), Some(name)) = (parent, name) else {
             return Err(crate::localization::t("native.workspace.chooseItem").into());
         };
         let dir = Dir::open_ambient_dir(parent, cap_std::ambient_authority()).map_err(io)?;
+        if meta.len() > max as u64 {
+            let (file, opened) = Self::open_regular(&dir, Path::new(name))?;
+            if opened.len() > 1_000_000_000 {
+                return Err(crate::localization::t("native.workspace.cloudFileTooLarge").into());
+            }
+            if opened.len() != meta.len() {
+                return Err(crate::localization::t("native.workspace.changedWhileReading").into());
+            }
+            return Ok(ImportSource::Large(ImportFile { file, opened }));
+        }
         let (bytes, _) = Self::read_bounded(&dir, Path::new(name), max as u64)?;
         Ok(ImportSource::File(bytes))
     }

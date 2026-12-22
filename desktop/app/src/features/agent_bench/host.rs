@@ -83,6 +83,10 @@ pub trait AgentBenchHost {
     /// A launcher tab's own title while it shows something other than the
     /// launcher (History), and its mark in `color`.
     fn launcher_title(&self, tab: Id, cx: &App) -> Option<String>;
+    /// The session library's display name, if this chat is already bound.
+    fn chat_title(&self, _tab: Id, _cx: &App) -> Option<String> {
+        None
+    }
     fn launcher_mark(&self, tab: Id, color: Rgba, cx: &App) -> Option<AnyElement>;
     /// Optional trailing action in an unstarted launcher pane's top bar
     /// (e.g. `Switch to terminal` in ADE View).

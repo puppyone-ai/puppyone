@@ -15,7 +15,7 @@ use crate::{
     features::{agent_bench::Axis, settings::LeftSidebarCardMark},
     theme::{self, Theme},
     ui::{
-        agent_brand_mark::{LauncherIdentity, monochrome_mark},
+        agent_brand_mark::{LauncherIdentity, navigation_mark},
         components::Icon,
     },
 };
@@ -242,9 +242,7 @@ fn row_glyph(key: Option<&str>, size: f32, t: &Theme) -> Div {
     let ink = t.ink_tertiary();
     let stroke = if size < 12. { 2. } else { 1.6 };
     let glyph = match key.map(LauncherIdentity::brand) {
-        Some(LauncherIdentity::Brand(mark)) => {
-            monochrome_mark(mark, t.dark, size, ink, t.sidebar).into_any_element()
-        }
+        Some(LauncherIdentity::Brand(mark)) => navigation_mark(mark, size, t).into_any_element(),
         Some(LauncherIdentity::Shell) => Icon::new("square-terminal")
             .with_size(px(size))
             .stroke(stroke)

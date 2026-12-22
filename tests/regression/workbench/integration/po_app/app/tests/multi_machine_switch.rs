@@ -619,6 +619,7 @@ fn read_only_cloud_chat_opens_instantly_without_waking_sandbox_until_compute_int
 
 #[gpui::test]
 fn home_hides_drawer_compute_demand_until_the_chat_opens_files(cx: &mut TestAppContext) {
+    cx.update(crate::features::flags::enable_overview_fixture);
     check_history_compute_demand(cx, true);
 }
 

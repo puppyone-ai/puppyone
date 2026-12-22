@@ -27,6 +27,24 @@ pub trait Channel1Handler: Send + Sync {
         None
     }
 
+    fn project_changes(&self, _grant: Option<&std::path::Path>) -> Option<watch::Receiver<i64>> {
+        None
+    }
+
+    fn uses_saved_workspaces(&self) -> bool {
+        false
+    }
+
+    /// Called on a worker, after resolving the live folder grant. The client
+    /// provides a saved session ID, never a path, project label or principal.
+    fn session_root(
+        &self,
+        grant: Option<PathBuf>,
+        _session: &str,
+    ) -> Result<Option<PathBuf>, SessionPortError> {
+        Ok(grant)
+    }
+
     /// Explicit withdrawal of consent, never an ordinary network disconnect.
     /// None covers the remote endpoint's entire device. A late submit can
     /// be interrupted by ID without interrupting a new grant for this folder.
@@ -39,12 +57,22 @@ pub trait Channel1Handler: Send + Sync {
         request: AgentSessionRequest,
     ) -> Result<AgentSessionResponse, SessionPortError>;
 
+    /// The Host, never the wire client, resolves aliases for event delivery.
+    fn event_scope(
+        &self,
+        folder: &str,
+        _resolve: &RootResolver,
+    ) -> Result<String, SessionPortError> {
+        Ok(folder.to_owned())
+    }
+
     fn subscribe_events(
         &self,
         _folder: &str,
         _run: Option<String>,
         _session: Option<String>,
         _after: u64,
+        _admissions_only: bool,
     ) -> Result<(String, Vec<RunEvent>, mpsc::UnboundedReceiver<RunEvent>), SessionPortError> {
         Err(SessionPortError::unsupported(
             "This endpoint does not support push events.",
@@ -151,6 +179,7 @@ pub(crate) async fn serve_until<S>(
     // Keep the bytes already consumed even when the read future is dropped.
     let mut pending = Vec::new();
     let mut catalog: Option<watch::Receiver<u64>> = None;
+    let mut projects: Option<watch::Receiver<i64>> = None;
 
     loop {
         let raw = tokio::select! {
@@ -162,6 +191,14 @@ pub(crate) async fn serve_until<S>(
                 } else if let Ok(text) = serde_json::to_string(
                     &WireResponse::push(WirePush::AgentCatalogChanged),
                 ) {
+                    let _ = send.send(text);
+                }
+                continue;
+            }
+            changed = async { projects.as_mut().unwrap().changed().await }, if projects.is_some() => {
+                if changed.is_err() || !allow(Capability::Agent) || resolve_root(&folder).is_none() {
+                    projects = None;
+                } else if let Ok(text) = serde_json::to_string(&WireResponse::push(WirePush::ProjectDirectoryChanged)) {
                     let _ = send.send(text);
                 }
                 continue;
@@ -187,15 +224,10 @@ pub(crate) async fn serve_until<S>(
             }
             continue;
         }
-        let request = match serde_json::from_value::<AgentSessionRequest>(raw_frame.request) {
+        let request = match AgentSessionRequest::decode(raw_frame.request) {
             Ok(req) => req,
             Err(err) => {
-                let reply = WireResponse::err(
-                    id,
-                    SessionPortError::unsupported(format!(
-                        "Unsupported or invalid Channel 1 request: {err}"
-                    )),
-                );
+                let reply = WireResponse::err(id, err);
                 if let Ok(text) = serde_json::to_string(&reply) {
                     let _ = send.send(text);
                 }
@@ -203,6 +235,54 @@ pub(crate) async fn serve_until<S>(
             }
         };
 
+        if projects.is_none() && matches!(request, AgentSessionRequest::ProjectDirectory { .. }) {
+            projects = service.project_changes(resolve_root(&folder).as_deref());
+        }
+        // History and management requests may come from an unbound browser.
+        // The operation's own ID takes precedence; a tab hint can only fill in
+        // requests such as receipts, controls and reference staging without one.
+        let resolve_root = if service.uses_saved_workspaces()
+            && let Some(session) = request.workspace_target(raw_frame.workspace_session.as_deref())
+        {
+            let session = match session {
+                Ok(session) => session.to_owned(),
+                Err(error) => {
+                    if let Ok(text) = serde_json::to_string(&WireResponse::err(id, error)) {
+                        let _ = send.send(text);
+                    }
+                    continue;
+                }
+            };
+            let resolver = resolve_root.clone();
+            let handler = service.clone();
+            let grant_id = folder.clone();
+            let root = tokio::task::spawn_blocking(move || {
+                let grant = resolver(&grant_id);
+                let root = handler.session_root(grant.clone(), &session)?;
+                Ok::<_, SessionPortError>((grant, root))
+            })
+            .await
+            .unwrap_or_else(|_| {
+                Err(SessionPortError::unavailable(
+                    "Cannot resolve chat workspace.",
+                ))
+            });
+            let (grant, root) = match root {
+                Ok(pair) => pair,
+                Err(error) => {
+                    if let Ok(text) = serde_json::to_string(&WireResponse::err(id, error)) {
+                        let _ = send.send(text);
+                    }
+                    continue;
+                }
+            };
+            let resolver = resolve_root.clone();
+            Arc::new(move |folder: &str| {
+                (resolver(folder) == grant).then(|| root.clone()).flatten()
+            }) as RootResolver
+        } else {
+            resolve_root.clone()
+        };
         if catalog.is_none()
             && matches!(
                 request,
@@ -219,8 +299,20 @@ pub(crate) async fn serve_until<S>(
                 run_id,
                 session_id,
                 after_seq,
+                admissions_only,
             } => {
-                match service.subscribe_events(&folder, run_id, session_id, after_seq) {
+                let subscription = service
+                    .event_scope(&folder, &resolve_root)
+                    .and_then(|scope| {
+                        service.subscribe_events(
+                            &scope,
+                            run_id,
+                            session_id,
+                            after_seq,
+                            admissions_only,
+                        )
+                    });
+                match subscription {
                     Ok((sub_id, catch_up, mut rx)) => {
                         let ack = WireResponse::ok(
                             id,
@@ -244,6 +336,18 @@ pub(crate) async fn serve_until<S>(
                         let pump_cancelled = cancelled.clone();
                         tokio::spawn(async move {
                             let mut last_seq_by_run: HashMap<String, u64> = HashMap::new();
+                            if !pump_allow(Capability::Agent) {
+                                let closed = WireResponse::push(WirePush::SubscriptionClosed {
+                                    subscription_id: sub_id.clone(),
+                                    reason: Some("capability_revoked".into()),
+                                });
+                                if let Ok(text) = serde_json::to_string(&closed) {
+                                    let _ = pump_send.send(text);
+                                }
+                                pump_service.unsubscribe_events(&sub_id);
+                                pump_subs.lock().unwrap().remove(&sub_id);
+                                return;
+                            }
                             if !catch_up.is_empty() {
                                 let mut initial = Vec::with_capacity(catch_up.len());
                                 for ev in catch_up {
@@ -296,6 +400,12 @@ pub(crate) async fn serve_until<S>(
                                         let push_dedup = |ev: RunEvent,
                                                           last_seq_by_run: &mut HashMap<String, u64>,
                                                           batch: &mut Vec<RunEvent>| {
+                                            if admissions_only {
+                                                // One admission per run; no per-token cursor or
+                                                // ever-growing run map for a long-lived chat.
+                                                batch.push(ev);
+                                                return;
+                                            }
                                             let entry = last_seq_by_run
                                                 .entry(ev.run_id.clone())
                                                 .or_insert(0);
@@ -356,10 +466,12 @@ pub(crate) async fn serve_until<S>(
                 continue;
             }
             AgentSessionRequest::UnsubscribeEvents { subscription_id } => {
-                let mut removed = service.unsubscribe_events(&subscription_id);
-                if let Some(stop_tx) = active_subs.lock().unwrap().remove(&subscription_id) {
+                // An ID learned on another connection confers no cancellation rights.
+                let stop = active_subs.lock().unwrap().remove(&subscription_id);
+                let removed = stop.is_some();
+                if let Some(stop_tx) = stop {
+                    service.unsubscribe_events(&subscription_id);
                     let _ = stop_tx.send(true);
-                    removed = true;
                 }
                 let reply = WireResponse::ok(
                     id,
@@ -405,7 +517,7 @@ pub(crate) async fn serve_until<S>(
                         match other {
                             AgentSessionRequest::PollEvents { run_id, after_seq } => service
                                 .poll_events_wait(
-                                    &folder,
+                                    &service.event_scope(&folder, &resolve_root)?,
                                     &run_id,
                                     after_seq,
                                     &allow,

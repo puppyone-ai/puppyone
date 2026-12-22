@@ -7,8 +7,8 @@ use super::agent_input_policy::{
     normalize_reference_displays, require_supported_agent_references,
 };
 use super::ports::AttachmentStore;
-use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::contract::js::Obj;
+use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::domain::agent_session_model::{AgentSession, ReferenceClaim};
 use crate::clock;
 use futures_util::future::LocalBoxFuture;
@@ -133,7 +133,10 @@ pub fn begin_agent_turn_references(
         session,
         &claim_key("start", identity),
         ReferenceClaim {
-            tokens: private_reference_lease_tokens(request),
+            tokens: private_reference_lease_tokens(request)
+                .into_iter()
+                .map(|token| (lease_owner(session, request), token))
+                .collect(),
             paths: input.private_reference_paths.clone(),
         },
     );
@@ -286,21 +289,33 @@ pub fn private_reference_lease_tokens(request: &Value) -> Vec<String> {
     tokens
 }
 
+fn lease_owner(session: &AgentSession, request: &Value) -> u64 {
+    request["privateReferenceLease"]["ownerId"]
+        .as_u64()
+        .unwrap_or(session.owner_id)
+}
+
 fn revoke_tokens(
     session: &AgentSession,
-    tokens: Vec<String>,
+    tokens: Vec<(u64, String)>,
     store: Option<&Rc<dyn AttachmentStore>>,
 ) -> LocalBoxFuture<'static, ()> {
     let store = store
         .filter(|s| !tokens.is_empty() && (s.supports("revokeLeased") || s.supports("revoke")))
         .cloned();
-    let request = Obj::new()
-        .set("ownerId", session.owner_id)
-        .set("workspaceRoot", session.workspace_root())
-        .set("tokens", tokens)
-        .build();
+    let root = session.workspace_root();
     Box::pin(async move {
-        if let Some(store) = store {
+        let Some(store) = store else { return };
+        let mut by_owner = std::collections::BTreeMap::<u64, Vec<String>>::new();
+        for (owner, token) in tokens {
+            by_owner.entry(owner).or_default().push(token);
+        }
+        for (owner, tokens) in by_owner {
+            let request = Obj::new()
+                .set("ownerId", owner)
+                .set("workspaceRoot", root.as_str())
+                .set("tokens", tokens)
+                .build();
             let _ = store.revoke(request).await;
         }
     })
@@ -352,7 +367,10 @@ pub fn begin_agent_steer_references(
         session,
         &claim_key("steer", identity),
         ReferenceClaim {
-            tokens: private_reference_lease_tokens(request),
+            tokens: private_reference_lease_tokens(request)
+                .into_iter()
+                .map(|token| (session.owner_id, token))
+                .collect(),
             paths: input.private_reference_paths.clone(),
         },
     );
@@ -395,7 +413,7 @@ pub async fn release_agent_reference_lease(
     let _ = store
         .release_lease(
             Obj::new()
-                .set("ownerId", session.owner_id)
+                .set("ownerId", lease_owner(session, request))
                 .set("workspaceRoot", session.workspace_root())
                 .set("tokens", tokens)
                 .set("leaseId", lease_id)
@@ -412,7 +430,7 @@ fn claim_key(kind: &str, identity: &OperationIdentity) -> String {
 }
 
 fn set_reference_claim(session: &AgentSession, key: &str, claim: ReferenceClaim) {
-    let mut tokens: Vec<String> = Vec::new();
+    let mut tokens = Vec::new();
     for token in claim.tokens {
         if !tokens.contains(&token) {
             tokens.push(token);
@@ -478,7 +496,7 @@ fn delete_reference_claim(session: &AgentSession, key: &str) -> bool {
 
 fn sync_reference_claims(session: &AgentSession) {
     let mut state = session.state_mut();
-    let mut tokens: Vec<String> = Vec::new();
+    let mut tokens = Vec::new();
     let mut paths: Vec<(String, String)> = Vec::new();
     for (_, claim) in &state.reference_claims {
         for token in &claim.tokens {

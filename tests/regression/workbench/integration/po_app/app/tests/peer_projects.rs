@@ -43,6 +43,10 @@ struct Computer {
     turns: std::sync::Mutex<Vec<SubmitTurn>>,
     history: std::sync::Mutex<Vec<SessionSummary>>,
     no_agents: std::sync::atomic::AtomicBool,
+    unsupported: std::sync::atomic::AtomicBool,
+    denied: std::sync::atomic::AtomicBool,
+    project_changes: tokio::sync::watch::Sender<i64>,
+    flat_reads: std::sync::atomic::AtomicUsize,
     changes: tokio::sync::watch::Sender<u64>,
     catalog_reads: std::sync::atomic::AtomicUsize,
 }
@@ -65,6 +69,10 @@ impl Folders for Computer {
 }
 
 impl Channel1Handler for Computer {
+    fn project_changes(&self, _: Option<&std::path::Path>) -> Option<tokio::sync::watch::Receiver<i64>> {
+        Some(self.project_changes.subscribe())
+    }
+
     fn catalog_changes(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
         Some(self.changes.subscribe())
     }
@@ -105,15 +113,63 @@ impl Channel1Handler for Computer {
                     ),
                 ]),
             },
-            Request::ListSessions { .. } => {
-                assert_eq!(
-                    folder, PROJECTS[self.index],
-                    "never list a files-only folder"
-                );
-                Response::Sessions {
-                    directory: None,
-                    sessions: self.history.lock().unwrap().clone(),
+            Request::ProjectDirectory { .. } if self.denied.load(std::sync::atomic::Ordering::SeqCst) => {
+                return Err(SessionPortError::permission_denied("revoked"));
+            }
+            Request::ProjectDirectory { .. } if self.unsupported.load(std::sync::atomic::Ordering::SeqCst) => {
+                return Err(SessionPortError::unsupported("unknown operation"));
+            }
+            Request::ProjectDirectory { offset: 0, .. }
+                if self.index == 0 && !self.history.lock().unwrap().is_empty() =>
+            {
+                use po_contracts::agent::contract::chat_directory::{
+                    ChatProject, ProjectDirectory, ProjectKind,
+                };
+                assert_eq!(folder, PROJECTS[0]);
+                Response::Projects {
+                    directory: ProjectDirectory {
+                        revision: "one".into(),
+                        projects: vec![
+                            ChatProject {
+                                id: "code".into(),
+                                name: "Studio".into(),
+                                kind: ProjectKind::Workspace,
+                            },
+                            ChatProject {
+                                id: "desk".into(),
+                                name: "Studio".into(),
+                                kind: ProjectKind::Custom,
+                            },
+                            ChatProject {
+                                id: "home".into(),
+                                name: String::new(),
+                                kind: ProjectKind::Chats,
+                            },
+                        ],
+                        sessions: self.history.lock().unwrap().clone(),
+                    },
+                    next: 0,
                 }
+            }
+            Request::ProjectDirectory { offset: 0, .. } => {
+                use po_contracts::agent::contract::chat_directory::{ChatProject, ProjectDirectory, ProjectKind};
+                assert_eq!(folder, PROJECTS[self.index], "never list a files-only folder");
+                let mut sessions = self.history.lock().unwrap().clone();
+                let mut directory = if self.index == 2 && !sessions.is_empty() {
+                    for s in &mut sessions { s.project_id = Some("home".into()); }
+                    ProjectDirectory {
+                        projects: vec![ChatProject { id: "home".into(), name: String::new(), kind: ProjectKind::Chats }],
+                        sessions, ..Default::default()
+                    }
+                } else {
+                    ProjectDirectory::single_folder(sessions)
+                };
+                directory.revision = "one".into();
+                Response::Projects { directory, next: 0 }
+            }
+            Request::ListSessions { .. } => {
+                self.flat_reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Response::Sessions { sessions: self.history.lock().unwrap().clone() }
             }
             Request::GetRuns { session_id } if session_id == "same-session" => {
                 let agent = format!("on-{}", self.index);
@@ -156,6 +212,7 @@ impl Channel1Handler for Computer {
 }
 
 struct Account {
+    tunnel_down: std::sync::atomic::AtomicBool,
     catalog: Value,
     computers: Vec<Arc<Fake>>,
     endpoints: Vec<Arc<Computer>>,
@@ -175,6 +232,9 @@ impl Cloud for Account {
         self.computers[0].origin()
     }
     fn tunnel(&self, url: &url::Url) -> Result<Box<dyn Socket>, HostError> {
+        if self.tunnel_down.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(HostError::new("tunnel_unavailable"));
+        }
         let folder = url.path_segments().unwrap().nth(4).unwrap();
         let i = if folder == NOTES {
             2
@@ -196,6 +256,10 @@ fn account(root: &std::path::Path) -> Arc<Account> {
             turns: Default::default(),
             history: Default::default(),
             no_agents: Default::default(),
+            unsupported: Default::default(),
+            denied: Default::default(),
+            project_changes: tokio::sync::watch::channel(0).0,
+            flat_reads: Default::default(),
             changes: tokio::sync::watch::channel(0).0,
             catalog_reads: Default::default(),
         });
@@ -229,6 +293,7 @@ fn account(root: &std::path::Path) -> Arc<Account> {
         ));
     }
     Arc::new(Account {
+        tunnel_down: Default::default(),
         catalog: json!({"devices":devices}),
         computers,
         endpoints,
@@ -255,7 +320,21 @@ fn discovery_precedes_path_grants_and_survives_offline_and_last_path_removal(
     check(0, true, cx);
 }
 
+#[gpui::test]
+fn windows_shows_mac_projects_from_one_home_grant_and_folds_them_locally(cx: &mut TestAppContext) {
+    check(1, true, cx);
+}
+
 fn check(here: usize, discovery: bool, cx: &mut TestAppContext) {
+    check_access(here, discovery, false, cx)
+}
+
+#[gpui::test]
+fn an_online_peer_with_a_broken_tunnel_has_one_retry_for_both_channels(cx: &mut TestAppContext) {
+    check_access(0, false, true, cx)
+}
+
+fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     let fleet = account(&root);
@@ -345,6 +424,48 @@ fn check(here: usize, discovery: bool, cx: &mut TestAppContext) {
     };
     const NOTES_ROW: &str = "agent-sidebar-path-aaaa0000-0000-4111-8111-000000000003-eeee0000-0000-4111-8111-000000000003";
     const PRODUCT_ROW: &str = "agent-sidebar-path-aaaa0000-0000-4111-8111-000000000003-bbbb0000-0000-4111-8111-000000000003";
+    if outage {
+        use crate::app::sessions::{RemoteAccess, SessionsEvent};
+        use std::sync::atomic::Ordering::SeqCst;
+        fleet.tunnel_down.store(true, SeqCst);
+        click(cx, TILE[1]);
+        settle_cloud(&view, cx, "shared remote outage", &|s, cx| {
+            s.agent.sessions.read(cx).remote_access(cx) == Some(RemoteAccess::Failed)
+        });
+        draw(cx);
+        assert!(cx.debug_bounds("ade-remote-retry").is_some());
+        assert!(cx.debug_bounds("ade-files-switching-error").is_none());
+        assert!(cx.debug_bounds("launcher-composer-input").is_none());
+        let generation = view.read_with(cx, |s, cx| s.active_context(cx).generation());
+        view.update_in(cx, |s, w, cx| {
+            s.sessions_event(
+                &SessionsEvent::RetryRemote {
+                    generation: generation.wrapping_sub(1),
+                },
+                w,
+                cx,
+            );
+            assert_eq!(
+                s.agent.sessions.read(cx).remote_access(cx),
+                Some(RemoteAccess::Failed)
+            );
+        });
+        fleet.tunnel_down.store(false, SeqCst);
+        click(cx, "ade-remote-retry");
+        verify(1, PROJECTS[1], cx);
+        settle_cloud(&view, cx, "directory recovered", &|s, cx| {
+            let sessions = s.agent.sessions.read(cx);
+            sessions.remote_access(cx) == Some(RemoteAccess::Ready)
+                && sessions
+                    .directory_issue(&sessions.active_machine())
+                    .is_none()
+        });
+        draw(cx);
+        assert!(cx.debug_bounds("ade-remote-retry").is_none());
+        assert!(cx.debug_bounds("launcher-composer-input").is_some());
+        assert!(fleet.endpoints[1].turns.lock().unwrap().is_empty());
+        return;
+    }
     if discovery {
         let update = |cx: &mut VisualTestContext, data: &Value| {
             cx.update(|_, cx| {
@@ -356,6 +477,97 @@ fn check(here: usize, discovery: bool, cx: &mut TestAppContext) {
             cx.run_until_parked();
             draw(cx);
         };
+        if here == 1 {
+            let mut ready = fleet.catalog.clone();
+            ready["devices"][0]["folders"][0]["is_home"] = json!(true);
+            fleet.endpoints[0]
+                .history
+                .lock()
+                .unwrap()
+                .extend((0..9).map(|i| {
+                    SessionSummary {
+                        id: format!("mac-chat-{i}"),
+                        provider_id: Some("claude".into()),
+                        title: Some(format!("Review {i}")),
+                        project_id: Some(
+                            match i {
+                                0..=4 => "code",
+                                5..=7 => "desk",
+                                _ => "home",
+                            }
+                            .into(),
+                        ),
+                        ..Default::default()
+                    }
+                }));
+            use std::sync::atomic::Ordering::SeqCst;
+            let peer = &fleet.endpoints[0];
+            peer.unsupported.store(true, SeqCst);
+            update(cx, &ready);
+            click(cx, TILE[0]);
+            verify(0, PROJECTS[0], cx);
+            settle_cloud(&view, cx, "explicit project directory error", &|s, cx| {
+                let sessions = s.agent.sessions.read(cx);
+                sessions.directory_issue(&sessions.active_machine()).is_some()
+            });
+            draw(cx);
+            assert!(cx.debug_bounds("agent-sidebar-directory-issue").is_some());
+            assert_eq!(peer.flat_reads.load(SeqCst), 0, "no silent fallback");
+            peer.unsupported.store(false, SeqCst);
+            cx.executor().advance_clock(std::time::Duration::from_secs(31));
+            settle_cloud(&view, cx, "Mac project directory", &|s, cx| {
+                s.agent.sessions.read(cx).library().cards.iter().any(|c| {
+                    c.sessions
+                        .iter()
+                        .any(|p| p.thread_id() == Some("mac-chat-8"))
+                })
+            });
+            draw(cx);
+            let rows = |cx: &mut VisualTestContext| {
+                view.read_with(cx, |s, cx| s.agent.sidebar.read(cx).grouped_rows_for_test())
+            };
+            let all = rows(cx);
+            assert!(cx.debug_bounds("agent-sidebar-directory-issue").is_none());
+            assert_eq!(peer.flat_reads.load(SeqCst), 0);
+            assert_eq!(all.len(), 9);
+            assert!(cx.debug_bounds("agent-sidebar-group-search").is_some());
+            const CODE: &str =
+                "agent-sidebar-path-remote-aaaa0000-0000-4111-8111-000000000001-code";
+            click(cx, CODE);
+            assert_eq!(rows(cx), all[5..]);
+            click(cx, CODE);
+            assert_eq!(rows(cx), all);
+            view.read_with(cx, |s, cx| {
+                let library = s.agent.sessions.read(cx).library();
+                for (i, id) in all.iter().enumerate() {
+                    let card = library.card(id).unwrap();
+                    assert_eq!(card.space.is_some(), (5..=7).contains(&i));
+                    let pane = &card.sessions[0];
+                    assert_eq!(pane.thread_id().unwrap(), format!("mac-chat-{i}"));
+                    assert_eq!(pane.remote_folder.as_deref(), Some(PROJECTS[0]));
+                    assert!(pane.folder.is_none());
+                }
+            });
+            // A notification after recovery must still reach the selected reader.
+            peer.denied.store(true, SeqCst);
+            peer.project_changes.send_replace(1);
+            settle_cloud(&view, cx, "scope denied", &|s, cx| {
+                let sessions = s.agent.sessions.read(cx);
+                sessions.directory_issue(&sessions.active_machine()).is_some()
+                    && all.iter().all(|id| !sessions.listed(sessions.library().card(id).unwrap()))
+            });
+            assert!(cx.debug_bounds(CODE).is_none());
+            peer.denied.store(false, SeqCst);
+            cx.executor().advance_clock(std::time::Duration::from_secs(31));
+            settle_cloud(&view, cx, "reauthorized directory", &|s, cx| {
+                let sessions = s.agent.sessions.read(cx);
+                sessions.directory_issue(&sessions.active_machine()).is_none()
+                    && s.agent.sidebar.read(cx).grouped_rows_for_test() == all
+            });
+            assert_eq!(peer.flat_reads.load(SeqCst), 0);
+            assert!(fleet.endpoints[0].turns.lock().unwrap().is_empty());
+            return;
+        }
         // Visibility belongs to this sidebar, independent of grants and platform.
         let mut linux = fleet.catalog.clone();
         linux["devices"][2]["platform"] = json!("linux");

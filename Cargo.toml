@@ -39,6 +39,8 @@ lto = "thin"
 codegen-units = 1
 
 [patch.crates-io]
+# TURN permission requests include a network round trip before the first STUN write.
+webrtc-ice = { path = "vendor/webrtc-ice" }
 # Timed test waits must not invert the locks used by real worker wakeups.
 # See vendor/gpui-pre-scheduler/PUPPYONE_PATCH.md.
 gpui-pre-scheduler = { path = "vendor/gpui-pre-scheduler" }

@@ -21,6 +21,7 @@ impl AgentSidebar {
                 source: Source::MachineSections,
                 rail,
                 two_line: false,
+                under_controls: false,
                 group_heading: None,
             };
         }
@@ -28,6 +29,10 @@ impl AgentSidebar {
             source: view.source,
             rail,
             two_line,
+            under_controls: self.titlebar.get().is_some()
+                && !self.search_open
+                && !self.has_custom_surface()
+                && self.card_skin.regions.sidebar.is_none(),
             group_heading: (view.source == Source::SelectedMachine && view.groups_by_path())
                 .then(|| self.card_skin.resolve_path_heading()),
         }
@@ -68,13 +73,30 @@ impl AgentSidebar {
                         .into_any_element(),
                 )
             }
+            // Arc renders this same picker below the account footer.
+            Kind::ComputerGrid if self.dock.is_some() => None,
             Kind::ComputerGrid => Some(self.render_computer_grid(t, gap, cx)),
             Kind::ComputerRail => Some(self.render_computer_rail(t, cx)),
             Kind::MachineHeader => self
                 .view
                 .machine_header
                 .as_ref()
-                .map(|h| self.render_rail_list_header(t, h, cx)),
+                .map(|h| {
+                    let heading = self.render_rail_list_header(t, h, cx);
+                    if self.layout.mode.under_controls {
+                        // Keep the header above the list in paint and hit-test
+                        // order, without taking either out of normal layout.
+                        v_flex()
+                            .flex_1()
+                            .min_h_0()
+                            .flex_col_reverse()
+                            .children(list.take())
+                            .child(heading)
+                            .into_any_element()
+                    } else {
+                        heading
+                    }
+                }),
             Kind::NewChatRow => Some(self.render_new_chat_row(t, cx)),
             Kind::SearchBox => self.search_open.then(|| self.render_search(t, cx)),
             Kind::ChatList => list.take(),

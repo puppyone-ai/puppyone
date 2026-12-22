@@ -22,7 +22,7 @@ use super::types::{DurableRun, DurableRunState, RunEvent, SessionPortError, Sess
 use super::wake::TeamSessionMeta;
 use crate::agent::contract::display_state::create_agent_display_patch;
 use crate::agent::contract::dto::{AgentProjection, DisplayPatch};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
 /// How many patches a feed keeps for readers that fell behind; a reader
@@ -183,6 +183,7 @@ pub struct RunSessions {
 
 #[derive(Default)]
 struct RunSession {
+    title: Option<String>,
     runs: Vec<DurableRun>,
     /// The machine's list of the session's runs was read.
     listed: bool,
@@ -242,10 +243,16 @@ impl RunSessions {
         }
         let mut sessions = self.sessions.lock().unwrap();
         let session = sessions.entry(session_id.to_owned()).or_default();
-        let mut index: HashMap<String, usize> = session.runs.iter().enumerate()
-            .map(|(i, run)| (run.id.clone(), i)).collect();
+        let mut index: HashMap<String, usize> = session
+            .runs
+            .iter()
+            .enumerate()
+            .map(|(i, run)| (run.id.clone(), i))
+            .collect();
         for run in runs {
-            if run.id.is_empty() || run.session_id != session_id { continue; }
+            if run.id.is_empty() || run.session_id != session_id {
+                continue;
+            }
             if let Some(&i) = index.get(&run.id) {
                 if takes_record(&session.runs[i], run, run.sequence) {
                     session.runs[i] = run.clone();
@@ -255,6 +262,72 @@ impl RunSessions {
                 session.runs.push(run.clone());
             }
         }
+        self.publish(session);
+    }
+
+    /// Capture only identities before a full Host read. In particular, don't
+    /// clone the entire transcript just to protect racing submit replies.
+    pub fn known_run_ids(&self, session_id: &str) -> HashSet<String> {
+        self.sessions
+            .lock()
+            .unwrap()
+            .get(session_id)
+            .into_iter()
+            .flat_map(|s| s.runs.iter().map(|r| r.id.clone()))
+            .collect()
+    }
+
+    /// A watch starts with a complete ordered snapshot, never a history page.
+    /// Host restarts may replace transient run IDs with recovered history IDs.
+    /// Keep newer events and replies received *during* the read, not duplicates
+    /// from the previous Host. Return the length of the confirmed prefix.
+    pub fn install_watch_snapshot(
+        &self,
+        session_id: &str,
+        before: &HashSet<String>,
+        runs: Vec<DurableRun>,
+    ) -> usize {
+        let mut sessions = self.sessions.lock().unwrap();
+        let session = sessions.entry(session_id.to_owned()).or_default();
+        let mut previous = std::mem::take(&mut session.runs);
+        let index: HashMap<_, _> = previous
+            .iter()
+            .enumerate()
+            .map(|(i, r)| (r.id.clone(), i))
+            .collect();
+        for run in runs {
+            if run.session_id != session_id || run.id.is_empty() {
+                continue;
+            }
+            let newer = index
+                .get(&run.id)
+                .map(|i| std::mem::take(&mut previous[*i]))
+                .filter(|old| !takes_record(old, &run, run.sequence));
+            session.runs.push(newer.unwrap_or(run));
+        }
+        let confirmed = session.runs.len();
+        session.runs.extend(
+            previous
+                .into_iter()
+                .filter(|r| !r.id.is_empty() && !before.contains(&r.id)),
+        );
+        session.listed = true;
+        self.publish(session);
+        confirmed
+    }
+
+    /// The ordered admission feed, not the timing of local Submit replies,
+    /// determines transcript order. Do not rewind a newer per-run cursor.
+    pub fn track_admission(&self, run: &DurableRun, confirmed: &mut usize) {
+        let mut sessions = self.sessions.lock().unwrap();
+        let session = sessions.entry(run.session_id.clone()).or_default();
+        let slot = (*confirmed).min(session.runs.len());
+        match session.runs.iter().position(|r| r.id == run.id) {
+            Some(i) if i < slot => return, // already included in the snapshot
+            Some(i) => session.runs[slot..=i].rotate_right(1),
+            None => session.runs.insert(slot, run.clone()),
+        }
+        *confirmed = slot + 1;
         self.publish(session);
     }
 
@@ -425,6 +498,17 @@ impl RunSessions {
     }
 
     /// The status of `session_id` as its runs tell it.
+    pub fn install_title(&self, session_id: &str, title: Option<String>) {
+        if let Some(title) = title.filter(|t| !t.trim().is_empty()) {
+            self.sessions
+                .lock()
+                .unwrap()
+                .entry(session_id.to_owned())
+                .or_default()
+                .title = Some(title);
+        }
+    }
+
     pub fn status(&self, session_id: Option<&str>) -> SessionStatus {
         let Some(session_id) = session_id.filter(|id| !id.is_empty()) else {
             return SessionStatus {
@@ -446,11 +530,7 @@ impl RunSessions {
                 state: run.state,
                 display_revision: session.feed.revision(),
             }),
-            // A session is named by its first prompt (with any chat-app
-            // `[Slack · #channel · Name]` attribution header stripped).
-            title_hint: first.and_then(|r| {
-                crate::agent::contract::display_state::session_title_from_prompt(&r.prompt)
-            }),
+            record_title: session.and_then(|s| s.title.clone()),
             runs_empty: runs.is_empty(),
             running: active,
             stopping: last.is_some_and(DurableRun::stop_pending),

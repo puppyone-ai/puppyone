@@ -285,7 +285,9 @@ impl TranscriptModel {
             );
         }
         if let Some((label, summary)) = tail.working {
-            let indicator = run_feedback(label.into(), Some("agent-live-tail".into()), &a);
+            let indicator = run_feedback(label.into(), Some("agent-live-tail".into()), &a)
+                .min_h(px(super::super::elements::turn_status_height()))
+                .items_center();
             match summary {
                 None => column = column.child(indicator),
                 Some((_, summary)) => {

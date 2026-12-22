@@ -8,7 +8,7 @@ struct ApprovalCard: View {
     var chat: ChatModel
 
     var body: some View {
-        let ask = chat.turns.last?.ask
+        let ask = chat.activityTurn?.ask
         let request = chat.approvalId
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 9) {

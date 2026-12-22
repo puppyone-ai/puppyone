@@ -60,8 +60,8 @@ pub(in crate::app) struct CreateProject {
     /// where it runs instead of who can open it; one made on this computer
     /// becomes one of its computers.
     pub(in crate::app) computer: bool,
-    /// Started from a CloudMachine's own New project tile: where it goes already
-    /// follows from that CloudMachine, so the dialog asks for nothing but the name
+    /// Started from a OrganizationMembership's own New project tile: where it goes already
+    /// follows from that OrganizationMembership, so the dialog asks for nothing but the name
     /// (and, on this computer, shows the folder picked first).
     pub(in crate::app) scoped: bool,
 }
@@ -103,7 +103,7 @@ pub(in crate::app) fn audiences(devices: bool, teams: usize) -> Vec<Audience> {
 }
 /// The team spaces a project can start in, `(id, name)`.
 pub(in crate::app) fn creatable_teams(
-    spaces: &[crate::workspace::cloud::machines::CloudMachine],
+    spaces: &[crate::workspace::cloud::machines::OrganizationMembership],
 ) -> Vec<(String, String)> {
     spaces
         .iter()
@@ -259,7 +259,7 @@ impl Homepage {
             cx,
             Self::submit_create_project,
         );
-        // Default to the active CloudMachine tab when it accepts new projects, else
+        // Default to the active OrganizationMembership tab when it accepts new projects, else
         // this computer (or Cloud in Computer Mode when available).
         let active_team = match &self.active_group {
             Some(groups::GroupId::Space(id))
@@ -298,8 +298,8 @@ impl Homepage {
         self.open_dialog(DialogKey::CreateProject, cx);
         cx.notify();
     }
-    /// New project from a CloudMachine's dashed tile.
-    /// - In a Cloud CloudMachine: asks only for the name, created directly in that CloudMachine.
+    /// New project from a OrganizationMembership's dashed tile.
+    /// - In a Cloud OrganizationMembership: asks only for the name, created directly in that OrganizationMembership.
     /// - On this computer: opens the create dialog immediately, prefilled with
     ///   the default `Documents/PuppyOne` folder (changeable inline), without
     ///   asking local vs Cloud, and with detected local Agents / Open folder /
@@ -429,7 +429,9 @@ impl Homepage {
         {
             return vec![];
         }
-        creatable_teams(self.spaces.read(cx).machines())
+        crate::features::cloud::active_organization(cx)
+            .map(|org| creatable_teams(std::slice::from_ref(org)))
+            .unwrap_or_default()
     }
     /// The audiences the dialog offers now.
     pub(in crate::app) fn create_audiences(&self, cx: &App) -> Vec<Audience> {
@@ -582,7 +584,16 @@ impl Homepage {
                             s.close_dialog(DialogKey::CreateProject, cx);
                             s.catalog.update(cx, |c, cx| c.ensure(true, true, cx));
                             s.window_focus.focus(w, cx);
-                            cx.emit(HomeEvent::OpenCloud(project.id));
+                            if let Some(authority) = crate::features::cloud::current_memberships(cx)
+                                .and_then(|m| m.authority())
+                                .map(str::to_owned)
+                            {
+                                cx.emit(HomeEvent::CloudCreated {
+                                    project: project.id,
+                                    organization: selected,
+                                    authority,
+                                });
+                            }
                         }
                         Err(CloudCreateError::Project(error)) => {
                             create.error = Some(create_error(&error));
@@ -1153,7 +1164,7 @@ impl Homepage {
             } else {
                 destination.location.is_some()
             };
-        // A CloudMachine's own tile already says where: a Cloud project needs no
+        // A OrganizationMembership's own tile already says where: a Cloud project needs no
         // place row, a local one defaults to `Documents/PuppyOne`.
         let location = if in_cloud {
             (!create.scoped).then(|| self.cloud_location(cx))
@@ -1170,7 +1181,7 @@ impl Homepage {
             ))
         };
         let scoped_local = create.scoped && !in_cloud;
-        // From a CloudMachine's own tile: just the name (and on this computer one
+        // From a OrganizationMembership's own tile: just the name (and on this computer one
         // quiet line for where it goes); the other ways in sit on the
         // footer row beside Cancel / Create.
         let fields = if create.scoped {

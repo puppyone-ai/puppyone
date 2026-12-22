@@ -472,6 +472,29 @@ fn lab_models(scenario: &str) -> Value {
 
 fn conversation() -> Vec<Value> {
     let turn = Some("turn-1");
+    let answer = "The editor uses a **shared document session**.\n\n- Input owns the selection.\n- The session owns persistence.\n- Views consume snapshots.\n\n```rust\nsession.apply(command);\n```";
+    #[cfg(feature = "dev-capture")]
+    let answer = if std::env::var("PUPPYONE_CAPTURE_SCENARIO")
+        .is_ok_and(|steps| steps.split(';').any(|step| step == "chat-fixture:long"))
+    {
+        // A long answer to check the transcript clip at the composer on both themes.
+        format!("{answer}\n\n## Editing a document\n\n{}", [
+            "Opening a file creates a document session. The editor and live preview both subscribe to it, so a change in either view appears in the other on the next frame.",
+            "### Selection and undo",
+            "Each pane tracks its own cursor and selection. Splitting an editor shares the text and undo history while keeping the two scroll positions independent.",
+            "When an edit lands above the cursor, the session moves the selection forward by the inserted length. A deletion spanning the cursor moves it to the start of the removed range.",
+            "### Saving changes",
+            "A save starts with an immutable snapshot. Once the write finishes, the session compares the saved revision with the current revision. Any edits made during the write stay marked as unsaved.",
+            "If another app changes the file, the editor can reload a clean document immediately. When local edits exist, it keeps the current buffer and offers a comparison.",
+            "### Closing a pane",
+            "Closing the preview releases one subscription. The session continues to hold the document while another pane is open. Only the final pane needs to ask about unsaved changes.",
+            "### Suggested checks",
+            "1. Open the same file in two panes and move the cursors to different paragraphs.\n2. Insert a paragraph in the first pane and undo it in the second.\n3. Save, type again before the write finishes, then close one pane.",
+            "The remaining pane should keep its cursor, show the latest text and still indicate that the document contains unsaved changes.",
+        ].join("\n\n"))
+    } else {
+        answer.to_owned()
+    };
     vec![
         event(
             1,
@@ -522,7 +545,7 @@ fn conversation() -> Vec<Value> {
         event(
             7,
             "assistant.completed",
-            json!({ "text": "The editor uses a **shared document session**.\n\n- Input owns the selection.\n- The session owns persistence.\n- Views consume snapshots.\n\n```rust\nsession.apply(command);\n```" }),
+            json!({ "text": answer }),
             turn,
             Some("answer-1"),
         ),

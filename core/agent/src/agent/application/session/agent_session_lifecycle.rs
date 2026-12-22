@@ -17,29 +17,48 @@ use crate::agent::domain::agent_session_model::{
     SessionRecordInput, SessionRef, apply_provider_session, create_agent_session_record,
     persisted_record_from_session, session_metadata, session_snapshot,
 };
-use crate::agent::storage::legacy_session_format::resolve_persisted_runtime_id;
 use crate::agent::runtime::agent_operation_error::sanitize_agent_operation_error;
 use crate::agent::runtime::agent_runtime_port::is_agent_provider_session_unavailable_error;
 use crate::agent::runtime::sender::Sender;
 use crate::agent::runtime::tasks::shared;
+use crate::agent::storage::legacy_session_format::resolve_persisted_runtime_id;
 use futures_util::future::join_all;
 use serde_json::{Value, json};
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::{Arc, Weak};
+use tokio::sync::{Mutex, OwnedMutexGuard};
 
 #[derive(Clone)]
 pub struct AgentSessionLifecycle {
     runtime: AgentSessionRuntime,
-    creations: Rc<RefCell<HashSet<String>>>,
+    openings: Rc<RefCell<HashMap<String, Weak<Mutex<()>>>>>,
 }
 
 impl AgentSessionLifecycle {
     pub fn new(runtime: AgentSessionRuntime) -> Self {
         Self {
             runtime,
-            creations: Rc::default(),
+            openings: Rc::default(),
         }
+    }
+
+    // A read can install a record-backed actor too. Serialize both paths by
+    // business ID, not by sender. Waiters re-check identity and permissions;
+    // cancellation releases the guard, and unrelated chats never wait.
+    async fn opening(&self, key: String) -> OwnedMutexGuard<()> {
+        let gate = {
+            let mut openings = self.openings.borrow_mut();
+            openings.retain(|_, gate| gate.strong_count() != 0);
+            let slot = openings.entry(key).or_default();
+            slot.upgrade().unwrap_or_else(|| {
+                let gate = Arc::new(Mutex::new(()));
+                *slot = Arc::downgrade(&gate);
+                gate
+            })
+        };
+        gate.lock_owned().await
     }
 
     /// `lifecycle.createSession(sender, request, workspaceRoot)`.
@@ -59,12 +78,17 @@ impl AgentSessionLifecycle {
         let lease_owner = normalize_optional_id(request.get("itemId"))
             .or_else(|| normalize_optional_id(request.get("controllerId")));
         let store = self.runtime.store();
-        store.discard_retired(
-            owner_id,
-            workspace_root,
-            (!selected_runtime_id.is_empty()).then_some(selected_runtime_id),
-            lease_owner.as_deref(),
-        );
+        // A paired channel serves many independent chats and has no implicit
+        // tab lease. Creating a sibling must not evict an idle actor while
+        // another viewer is reading it or resolving its native runtime.
+        if !sender.is_owner_channel() || lease_owner.is_some() {
+            store.discard_retired(
+                owner_id,
+                workspace_root,
+                (!selected_runtime_id.is_empty()).then_some(selected_runtime_id),
+                lease_owner.as_deref(),
+            );
+        }
         let session = create_agent_session_record(SessionRecordInput {
             id: uuid::Uuid::new_v4().to_string(),
             owner_id,
@@ -142,15 +166,17 @@ impl AgentSessionLifecycle {
         let requested_runtime = normalize_runtime_id(request.get("runtimeId"));
         let lease_owner = normalize_optional_id(request.get("itemId"))
             .or_else(|| normalize_optional_id(request.get("controllerId")));
-        let connected = store.find_owned(
-            owner_id,
-            workspace_root,
-            requested_runtime.as_deref(),
-            lease_owner.as_deref(),
-            true,
-        );
+        let key = match requested_session_id.as_deref() {
+            Some(id) => format!("id:{id}"),
+            None => format!(
+                "latest:{owner_id}\0{workspace_root}\0{}\0{}",
+                requested_runtime.as_deref().unwrap_or(""),
+                lease_owner.as_deref().unwrap_or("")
+            ),
+        };
+        let _opening = self.opening(key).await;
         let requested_live = requested_session_id.as_deref().and_then(|id| store.get(id));
-        if let Some(live) = requested_live.filter(|s| !s.provider_exited()) {
+        if let Some(live) = &requested_live {
             let owned = self
                 .runtime
                 .require_accessible_session(sender, Some(&Value::from(live.id())))?;
@@ -160,72 +186,52 @@ impl AgentSessionLifecycle {
             {
                 return Err(AgentError::new("Agent runtime does not match the session."));
             }
-            return Ok(session_snapshot(&owned));
+            if !owned.provider_exited() {
+                return Ok(session_snapshot(&owned));
+            }
+            store.require_resume_owner(sender, &owned)?;
+            if owned.provider_session_id().is_none() {
+                return Err(AgentError::new(
+                    "This chat has no native conversation to resume.",
+                ));
+            }
         }
-        if let Some(connected) = connected.filter(|_| requested_session_id.is_none()) {
-            return Ok(session_snapshot(&connected));
-        }
-        let creation_key = format!(
-            "{owner_id}\0{workspace_root}\0resume\0{}\0{}",
-            requested_session_id
-                .clone()
-                .or_else(|| requested_runtime.clone())
-                .unwrap_or_else(|| "latest".into()),
-            lease_owner.as_deref().unwrap_or("")
-        );
-        if !self.creations.borrow_mut().insert(creation_key.clone()) {
-            return Err(AgentError::new(
-                "An Agent session is already starting for this workspace.",
-            ));
-        }
-        let result = self
-            .resume_admitted(
-                sender,
+        if requested_session_id.is_none()
+            && let Some(connected) = store.find_owned(
                 owner_id,
                 workspace_root,
-                requested_session_id,
-                requested_runtime,
-                lease_owner,
+                requested_runtime.as_deref(),
+                lease_owner.as_deref(),
+                true,
             )
-            .await;
-        self.creations.borrow_mut().remove(&creation_key);
-        result
-    }
-
-    async fn resume_admitted(
-        &self,
-        sender: &Sender,
-        owner_id: u64,
-        workspace_root: &str,
-        requested_session_id: Option<String>,
-        requested_runtime: Option<String>,
-        lease_owner: Option<String>,
-    ) -> AgentResult<Value> {
-        let store = self.runtime.store();
+        {
+            return Ok(session_snapshot(&connected));
+        }
         let cache = self.runtime.cache().clone();
-        let retired = store.take_retired(
-            owner_id,
-            workspace_root,
-            requested_session_id.as_deref(),
-            requested_runtime.as_deref(),
-            lease_owner.as_deref(),
-        );
+        // Keep the retired actor registered until runtime resolution succeeds.
+        // Even a paired caller must retain its original sender and lease.
+        let retired = if requested_session_id.is_some() {
+            requested_live
+        } else {
+            store
+                .find_owned(
+                    owner_id,
+                    workspace_root,
+                    requested_runtime.as_deref(),
+                    lease_owner.as_deref(),
+                    false,
+                )
+                .filter(|s| s.provider_exited() && s.provider_session_id().is_some())
+        };
         let mut record_backed = false;
         let mut record_next_sequence = 1i64;
         let mut record_row_written = false;
         let mut record_written_meta = None;
         let mut record_pending_events = Vec::new();
-        let persisted = match retired {
+        let persisted = match &retired {
             Some(retired) => {
-                {
-                    let mut state = retired.state_mut();
-                    record_backed = state.record_backed;
-                    record_next_sequence = state.record_next_sequence;
-                    record_row_written = state.record_row_written;
-                    record_written_meta = state.record_written_meta.take();
-                    record_pending_events = std::mem::take(&mut state.record_pending_events);
-                }
-                Some(persisted_record_from_session(&retired))
+                record_backed = retired.state().record_backed;
+                Some(persisted_record_from_session(retired))
             }
             None => {
                 let from_catalog = match &requested_session_id {
@@ -274,6 +280,20 @@ impl AgentSessionLifecycle {
             return Ok(Value::Null);
         };
         let session_id = persisted["sessionId"].as_str().unwrap_or("").to_string();
+        let _resolved_id = if requested_session_id.is_none() {
+            Some(self.opening(format!("id:{session_id}")).await)
+        } else {
+            None
+        };
+        // A concurrent explicit open may have installed the catalog candidate
+        // while we looked up "latest". Never turn an implicit lookup into a
+        // cross-owner takeover, or install a second actor over a retired one.
+        if requested_session_id.is_none()
+            && let Some(current) = store.get(&session_id)
+            && (current.owner_id != owner_id || (current.provider_exited() && retired.is_none()))
+        {
+            return Ok(Value::Null);
+        }
         if let Some(existing) = store.get(&session_id).filter(|s| !s.provider_exited()) {
             let owned = self
                 .runtime
@@ -315,10 +335,16 @@ impl AgentSessionLifecycle {
             )
             .await?;
         let text = |key: &str| normalize_optional_string(persisted.get(key));
+        if sender.is_destroyed() || (record_backed && text("providerSessionId").is_none()) {
+            return Err(AgentError::new(
+                "This saved conversation cannot be resumed.",
+            ));
+        }
+        let owner = retired.as_ref().map_or(sender, |old| &old.sender);
         let session = create_agent_session_record(SessionRecordInput {
             id: session_id.clone(),
-            owner_id,
-            sender: sender.clone(),
+            owner_id: owner.id(),
+            sender: owner.clone(),
             workspace_root: workspace_root.to_string(),
             runtime_id: runtime_id.clone(),
             runtime: Some(selected.descriptor.clone()),
@@ -337,7 +363,24 @@ impl AgentSessionLifecycle {
                     .to_string(),
             ),
         })?;
-        session.set_lease_owner(lease_owner);
+        if let Some(old) = &retired {
+            // Join an in-flight final flush before inheriting its sequence.
+            self.runtime.journal().flush_records(old).await;
+            store.require_resume_owner(sender, old)?;
+            if !store.is_current(old) || !old.provider_exited() {
+                return Err(AgentError::new("The conversation changed while reopening."));
+            }
+            let previous = old.state();
+            record_next_sequence = previous.record_next_sequence;
+            record_row_written = previous.record_row_written;
+            record_written_meta = previous.record_written_meta.clone();
+            record_pending_events = previous.record_pending_events.clone();
+        }
+        session.set_lease_owner(match &retired {
+            Some(old) if old.owner_id != owner_id => old.lease_owner(),
+            Some(old) => lease_owner.or_else(|| old.lease_owner()),
+            None => lease_owner,
+        });
         {
             let display_name = session.runtime_display_name();
             let mut state = session.state_mut();
@@ -372,6 +415,18 @@ impl AgentSessionLifecycle {
             state.record_row_written = record_row_written;
             state.record_written_meta = record_written_meta;
             state.record_pending_events = record_pending_events;
+        }
+        if let Some(old) = &retired {
+            // No await between removing this exact actor and installing its replacement.
+            store
+                .take_retired(
+                    old.owner_id,
+                    workspace_root,
+                    Some(&session_id),
+                    Some(&runtime_id),
+                    None,
+                )
+                .ok_or_else(|| AgentError::new("The conversation changed while reopening."))?;
         }
         store.add(&session)?;
         let thread_id = session.provider_session_id();
@@ -423,6 +478,17 @@ impl AgentSessionLifecycle {
                     .runtime
                     .close_session_record(&session, false, false)
                     .await;
+                if let Some(old) = retired.filter(|old| {
+                    !old.sender.is_destroyed()
+                        && store.get(&session_id).is_none()
+                        && !old.closing()
+                        && (record_backed || !is_agent_provider_session_unavailable_error(&error))
+                }) {
+                    store.add(&old)?;
+                    if !old.state().record_pending_events.is_empty() {
+                        self.runtime.journal().persist_soon(&old);
+                    }
+                }
                 if is_agent_provider_session_unavailable_error(&error) && !record_backed {
                     if cache.supports("markUnavailable") {
                         cache.mark_unavailable(session_id.clone()).await?;
@@ -451,14 +517,14 @@ impl AgentSessionLifecycle {
     ) -> AgentResult<Value> {
         require_workspace_root(Some(workspace_root))?;
         let session_id = normalize_required_id(request.get("sessionId"), "Agent session id")?;
+        let _opening = self.opening(format!("id:{session_id}")).await;
         let runtime_id = normalize_runtime_id(request.get("runtimeId"));
         let lease_owner = normalize_optional_id(request.get("itemId"))
             .or_else(|| normalize_optional_id(request.get("controllerId")));
         let store = self.runtime.store();
-        if let Some(live) = store
-            .get(&session_id)
-            .filter(|s| !s.provider_exited() || s.state().record_backed)
-        {
+        // An idle actor still owns its transcript, even before its first
+        // record flush. Reading it must neither register a copy nor wake a CLI.
+        if let Some(live) = store.get(&session_id) {
             let opened = (|| {
                 let owned = self
                     .runtime
@@ -532,6 +598,7 @@ impl AgentSessionLifecycle {
             return Ok(unavailable());
         }
         let request = json!({ "sessionId": session_id, "runtimeId": runtime_id });
+        drop(_opening); // Legacy opening delegates to the same ID gate.
         match self.resume_session(sender, &request, workspace_root).await {
             Ok(snapshot) if !snapshot.is_null() => {
                 Ok(json!({ "status": "opened", "snapshot": snapshot }))

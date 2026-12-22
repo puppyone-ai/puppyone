@@ -41,7 +41,6 @@ pub enum RetainedItem {
         #[serde(alias = "provider_id", deserialize_with = "deserialize_provider_id")]
         runtime: ProviderId,
         thread: Option<String>,
-        title: String,
         /// The Agent runtime of a chat on the Agent service; `None` for a
         /// native-harness chat.
         #[serde(default)]
@@ -98,14 +97,11 @@ impl RetainedItem {
     pub fn title(&self) -> String {
         match self {
             Self::Launcher => crate::localization::t("workspace.workbench.newTab").into(),
-            Self::Chat { title, .. } if self.is_removed_provider() => {
-                if title.trim().is_empty() {
-                    crate::localization::t("native.agent.removed").into()
-                } else {
-                    title.clone()
-                }
+            Self::Chat { .. } if self.is_removed_provider() => {
+                crate::localization::t("native.agent.removed").into()
             }
-            Self::Chat { title, .. } | Self::Terminal { title, .. } => title.clone(),
+            Self::Chat { .. } => crate::localization::t("agent.header.newChat").into(),
+            Self::Terminal { title, .. } => title.clone(),
             Self::Panel { package, panel, .. } => format!("{package} / {panel}"),
         }
     }

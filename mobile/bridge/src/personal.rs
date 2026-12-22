@@ -27,8 +27,17 @@ pub struct PersonalComputerInfo {
     pub folders: Vec<SharedFolderInfo>,
 }
 
+/// Display metadata only. The original SharedFolder remains the transport and authority.
+#[derive(uniffi::Record)]
+pub struct PersonalChatProject {
+    pub id: String,
+    pub name: String,
+    pub sessions: Vec<String>,
+}
+
 #[derive(uniffi::Record)]
 pub struct PersonalHistoryPage {
+    pub projects: Vec<PersonalChatProject>,
     pub history_only: Vec<SessionInfo>,
     pub rows: Vec<SessionInfo>,
     pub complete: bool,
@@ -50,9 +59,11 @@ pub struct SharedFolder {
     device: String,
     registration: String,
     folder: String,
+    pub(crate) is_home: bool,
     name: String,
     host: String,
     agent: bool,
+    writable: bool,
 }
 
 fn unavailable() -> MobileError {
@@ -195,9 +206,11 @@ fn computer(
                 device: device.id.clone(),
                 registration: device.registration().to_owned(),
                 folder: f.id.clone(),
+                is_home: f.is_home,
                 name: f.name.clone(),
                 host: device.name.clone(),
                 agent: f.agent(),
+                writable: f.writable(),
             }),
         });
     }
@@ -232,6 +245,7 @@ impl SharedFolder {
             .peer(&self.device)
             .filter(|v| v.device.registration() == self.registration)
             .and_then(|v| v.path(&self.folder, need))
+            .filter(|f| f.is_home == self.is_home)
             .ok_or_else(unavailable)?;
         Ok(shared)
     }
@@ -264,7 +278,18 @@ impl SharedFolder {
         ))
     }
 
+    pub(crate) fn write_granted(&self) -> bool {
+        self.writable
+    }
+
     fn workspace(&self) -> Result<Arc<Workspace>, MobileError> {
+        self.file_workspace(false)
+    }
+
+    pub(crate) fn file_workspace(&self, writable: bool) -> Result<Arc<Workspace>, MobileError> {
+        if writable {
+            self.current(Capability::Write)?;
+        }
         self.current(Capability::Read)?;
         let opened = device::Opened {
             api: self.account.environment.api().to_owned(),
@@ -273,7 +298,7 @@ impl SharedFolder {
             folder: self.folder.clone(),
             name: self.name.clone(),
             host: self.host.clone(),
-            writable: false,
+            writable,
         };
         device::workspace(self.hosts.clone(), opened).map_err(|e| MobileError::Failed {
             reason: e.to_string(),
@@ -296,8 +321,11 @@ impl SharedFolder {
             });
         }
         if let Some(id) = &session_id {
-            port.restore_saved_session(id.clone(), Some(choice.provider))
+            port.restore_saved_session(id.clone(), Some(choice.provider.clone()))
                 .map_err(|e| MobileError::Failed { reason: e.message })?;
+            if choice.model.is_some() {
+                port = port.with_saved_model(choice.into());
+            }
         } else {
             port = port.with_selection(choice.into());
         }
@@ -312,13 +340,22 @@ impl SharedFolder {
 
     pub async fn sessions(self: Arc<Self>) -> Result<PersonalHistoryPage, MobileError> {
         blocking(move || {
-            let (rows, complete) = self
-                .host_client()?
-                .chat_directory()
-                .map_err(|e| MobileError::Failed { reason: e.message })?;
+            let client = self.host_client()?;
+            let result = client.projects_for_grant(self.is_home, Vec::new());
             self.current(Capability::Agent)?;
-            let cid = format!("device:{}", self.device);
-            Ok(directory_page(&cid, &rows, complete))
+            let (mut snapshot, _) = result.map_err(|e| {
+                use po_contracts::agent::contract::session_port::SessionPortErrorCode::*;
+                match e.code {
+                    Unauthorized | PermissionDenied => {
+                        MobileError::DirectoryDenied { reason: e.message }
+                    }
+                    _ => MobileError::Failed { reason: e.message },
+                }
+            })?;
+            if snapshot.is_single_folder() {
+                snapshot.projects[0].name = self.name.clone();
+            }
+            Ok(project_page(&format!("device:{}", self.device), snapshot))
         })
         .await
     }
@@ -342,15 +379,41 @@ impl SharedFolder {
     }
 }
 
+fn project_page(
+    cid: &str,
+    snapshot: po_contracts::agent::contract::chat_directory::ProjectDirectory,
+) -> PersonalHistoryPage {
+    let mut page = directory_page(cid, &snapshot.sessions);
+    let mut members = std::collections::HashMap::<String, Vec<String>>::new();
+    for session in snapshot.sessions {
+        if !session.archived
+            && !session.history_only
+            && let Some(id) = session.project_id
+        {
+            members.entry(id).or_default().push(session.id);
+        }
+    }
+    page.projects = snapshot
+        .projects
+        .into_iter()
+        .map(|p| PersonalChatProject {
+            sessions: members.remove(&p.id).unwrap_or_default(),
+            id: p.id,
+            name: p.name,
+        })
+        .collect();
+    page
+}
+
 fn directory_page(
     cid: &str,
     rows: &[po_contracts::agent::contract::session_port::SessionSummary],
-    complete: bool,
 ) -> PersonalHistoryPage {
     let mut page = PersonalHistoryPage {
+        projects: Vec::new(),
         rows: Vec::new(),
         history_only: Vec::new(),
-        complete,
+        complete: true,
     };
     for chat in rows.iter().filter(|s| !s.archived) {
         let Some(row) = chat

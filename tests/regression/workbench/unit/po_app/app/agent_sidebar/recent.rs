@@ -12,7 +12,6 @@ fn directory_counts_threads_in_their_own_project_and_excludes_terminals_and_draf
         pane.saved = Some(RetainedItem::Chat {
             runtime: Default::default(),
             thread: Some(id.into()),
-            title: id.into(),
             runtime_id: None,
         });
         pane
@@ -28,6 +27,15 @@ fn directory_counts_threads_in_their_own_project_and_excludes_terminals_and_draf
     let draft = Card::of(Machine::Local, None, Session::draft(None));
     let mut second = Card::of(Machine::Local, None, thread("home2", Some(home.clone())));
     second.put(thread("home3", None), None);
+    // A split may belong to multiple Host projects without duplicating its
+    // sibling conversation in each heading's count.
+    let mut view = crate::app::sessions::ProjectView::default();
+    view.rows.insert("vault".into(), ("notes".into(), 0));
+    view.rows.insert("home".into(), ("home".into(), 1));
+    let mut custom = Bucket::new(Group::Space("notes".into()), String::new(), false);
+    custom.project = Some(("notes", &view));
+    custom.cards = vec![&card, &card];
+    assert_eq!(custom.chat_count(&home), 1);
     for (group, count) in [
         (Group::Chats, 3),
         (Group::Folder(root), 1),

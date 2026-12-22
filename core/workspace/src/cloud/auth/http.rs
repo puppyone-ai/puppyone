@@ -1,5 +1,6 @@
 //! Bounded, redirect-free transport. All diagnostics are fixed codes; never log bodies/URLs.
 use super::{
+    Routes,
     model::*,
     transport::{StreamEvent, StreamSink, refresh_error, response_error},
 };
@@ -122,8 +123,7 @@ struct Config {
     key: String,
 }
 pub(super) struct Http {
-    client: reqwest::Client,
-    loopback: reqwest::Client,
+    routes: Routes,
     configs: Mutex<Vec<(Environment, Config)>>,
 }
 fn runtime() -> &'static tokio::runtime::Runtime {
@@ -140,31 +140,16 @@ fn runtime() -> &'static tokio::runtime::Runtime {
 /// push's receipt on the Git host): never cached, never redirected, bounded
 /// by `timeout`. Its status and body, or `None` when no response came.
 pub fn get_json(url: &url::Url, authorization: &str, timeout: Duration) -> Option<(u16, Value)> {
-    static CLIENTS: OnceLock<Option<(reqwest::Client, reqwest::Client)>> = OnceLock::new();
-    let (remote, loopback) = CLIENTS
-        .get_or_init(|| {
-            let remote = crate::platform::proxy::system(reqwest::Client::builder())
-                .redirect_policy(reqwest::redirect::Policy::none())
-                .build()
-                .ok()?;
-            // A configured proxy must never receive local-development credentials.
-            let loopback = reqwest::Client::builder()
-                .no_proxy()
-                .redirect_policy(reqwest::redirect::Policy::none())
-                .build()
-                .ok()?;
-            Some((remote, loopback))
-        })
-        .as_ref()?;
-    let client = if matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")) {
-        loopback
-    } else {
-        remote
-    };
+    static CLIENTS: OnceLock<Option<Routes>> = OnceLock::new();
+    let client = CLIENTS
+        .get_or_init(|| Routes::new().ok())
+        .as_ref()?
+        .client(url);
     runtime().block_on(async {
         let read = async {
             let response = client
                 .get(url.clone())
+                .timeout(timeout)
                 .header("Authorization", authorization)
                 .header("Cache-Control", "no-store")
                 .send()
@@ -185,27 +170,52 @@ pub fn get_json(url: &url::Url, authorization: &str, timeout: Duration) -> Optio
 impl Http {
     pub fn new() -> Result<Self> {
         Ok(Self {
-            client: crate::platform::proxy::system(reqwest::Client::builder())
-                .redirect_policy(reqwest::redirect::Policy::none())
-                .timeout(Duration::from_secs(15))
-                .build()
-                .map_err(|_| Error::Unavailable)?,
-            loopback: reqwest::Client::builder()
-                .no_proxy()
-                .redirect_policy(reqwest::redirect::Policy::none())
-                .timeout(Duration::from_secs(15))
-                .build()
-                .map_err(|_| Error::Unavailable)?,
+            routes: Routes::new()?,
             configs: Mutex::new(Vec::new()),
         })
     }
     fn client(&self, url: &url::Url) -> &reqwest::Client {
-        // A configured proxy must never receive local-development credentials.
-        if matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")) {
-            &self.loopback
-        } else {
-            &self.client
-        }
+        self.routes.client(url)
+    }
+    /// HTTP responses and WebSocket upgrades are both bound to the initiating
+    /// account, caller cancellation and deadline. An upgraded stream outlives
+    /// the handshake timeout; its owner controls its lifetime from then on.
+    fn fenced<T>(
+        fence: &Fence,
+        timeout: Duration,
+        operation: impl Future<Output = Result<T>>,
+    ) -> Result<T> {
+        runtime().block_on(async {
+            let mut changed = fence.control.changes.subscribe();
+            fence.check()?;
+            let remaining = fence.deadline.map_or(timeout, |d| {
+                d.saturating_duration_since(Instant::now()).min(timeout)
+            });
+            let result = tokio::select! {
+                _ = changed.changed() => Err(Error::SessionChanged),
+                _ = async {
+                    if let Some(cancel) = &fence.cancel { cancel.cancelled().await; }
+                    else { std::future::pending::<()>().await; }
+                } => Err(Error::Cancelled),
+                result = tokio::time::timeout(remaining, operation) => result.unwrap_or(Err(Error::Timeout)),
+            };
+            fence.check()?;
+            result
+        })
+    }
+    fn websocket(
+        &self,
+        url: &url::Url,
+        protocols: (&str, &str),
+        proof: &[(String, String)],
+        fence: &Fence,
+    ) -> Result<super::HostTunnel> {
+        let timeout = Duration::from_secs(20);
+        Self::fenced(
+            fence,
+            timeout,
+            self.routes.websocket(url, Some(protocols), proof, timeout),
+        )
     }
     fn send(&self, request: reqwest::RequestBuilder, limit: usize, fence: &Fence) -> Result<Value> {
         self.send_with_timeout(request, limit, fence, Duration::from_secs(15))
@@ -227,38 +237,62 @@ impl Http {
         timeout: Duration,
         refused: fn(u16, &Value) -> Error,
     ) -> Result<Value> {
-        runtime().block_on(async {
-            let mut cancelled = fence.control.changes.subscribe();
-            fence.check()?;
-            let remaining = fence.deadline.map(|d| d.saturating_duration_since(Instant::now())).unwrap_or(timeout).min(timeout);
-            let operation = async {
-                let response = request.header("Cache-Control", "no-store").send().await.map_err(|e| if e.is_timeout() { Error::Timeout } else { Error::Unavailable })?;
-                let status = response.status().as_u16();
-                let request_id = response.headers().get("x-request-id").and_then(|v| v.to_str().ok()).map(str::to_owned);
-                if response.content_length().is_some_and(|n| n > limit as u64) { return Err(Error::InvalidResponse); }
-                let mut body = zeroize::Zeroizing::new(Vec::new());
-                let mut stream = response.bytes_stream();
-                while let Some(chunk) = stream.next().await {
-                    let chunk = chunk.map_err(|e| if e.is_timeout() { Error::Timeout } else { Error::Unavailable })?;
-                    if body.len().saturating_add(chunk.len()) > limit { return Err(Error::InvalidResponse); }
-                    body.extend_from_slice(&chunk);
-                }
-                fence.check()?;
-                let value: Value = if status == 204 { Value::Null } else { serde_json::from_slice(&body).unwrap_or(Value::Null) };
-                if !(200..300).contains(&status) {
-                    return Err(match refused(status, &value) {
-                        Error::Response(status, reason, _) => Error::Response(status, reason, crate::cloud::auth::model::Diagnostic::read(&value, request_id.as_deref())),
-                        other => other,
-                    });
-                }
-                if status != 204 && value.is_null() { return Err(Error::InvalidResponse); }
-                Ok(value)
-            };
-            tokio::select! {
-                _ = cancelled.changed() => Err(Error::SessionChanged),
-                _ = async { if let Some(cancel) = &fence.cancel { cancel.cancelled().await; } else { std::future::pending::<()>().await; } } => Err(Error::Cancelled),
-                result = tokio::time::timeout(remaining, operation) => result.unwrap_or_else(|_| Err(fence.check().err().unwrap_or(Error::Timeout))),
+        Self::fenced(fence, timeout, async {
+            let response = request
+                .header("Cache-Control", "no-store")
+                .send()
+                .await
+                .map_err(|e| {
+                    if e.is_timeout() {
+                        Error::Timeout
+                    } else {
+                        Error::Unavailable
+                    }
+                })?;
+            let status = response.status().as_u16();
+            let request_id = response
+                .headers()
+                .get("x-request-id")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned);
+            if response.content_length().is_some_and(|n| n > limit as u64) {
+                return Err(Error::InvalidResponse);
             }
+            let mut body = zeroize::Zeroizing::new(Vec::new());
+            let mut stream = response.bytes_stream();
+            while let Some(chunk) = stream.next().await {
+                let chunk = chunk.map_err(|e| {
+                    if e.is_timeout() {
+                        Error::Timeout
+                    } else {
+                        Error::Unavailable
+                    }
+                })?;
+                if body.len().saturating_add(chunk.len()) > limit {
+                    return Err(Error::InvalidResponse);
+                }
+                body.extend_from_slice(&chunk);
+            }
+            fence.check()?;
+            let value: Value = if status == 204 {
+                Value::Null
+            } else {
+                serde_json::from_slice(&body).unwrap_or(Value::Null)
+            };
+            if !(200..300).contains(&status) {
+                return Err(match refused(status, &value) {
+                    Error::Response(status, reason, _) => Error::Response(
+                        status,
+                        reason,
+                        crate::cloud::auth::model::Diagnostic::read(&value, request_id.as_deref()),
+                    ),
+                    other => other,
+                });
+            }
+            if status != 204 && value.is_null() {
+                return Err(Error::InvalidResponse);
+            }
+            Ok(value)
         })
     }
     fn configuration(&self, env: &Environment, fence: &Fence) -> Result<Config> {
@@ -520,49 +554,8 @@ impl Remote for Http {
         extra_headers: &[(String, String)],
         fence: &Fence,
     ) -> Result<super::HostTunnel> {
-        use tokio_tungstenite::tungstenite::{
-            Error as Socket,
-            client::IntoClientRequest,
-            http::{HeaderName, HeaderValue},
-        };
-        let mut request = url
-            .as_str()
-            .into_client_request()
-            .map_err(|_| Error::Configuration)?;
-        let protocols =
-            HeaderValue::from_str(&format!("version.v1, version.bearer.{}", session.access.0))
-                .map_err(|_| Error::InvalidCredentials)?;
-        request
-            .headers_mut()
-            .insert("Sec-WebSocket-Protocol", protocols);
-        for (name, value) in extra_headers {
-            let header_name =
-                HeaderName::from_bytes(name.as_bytes()).map_err(|_| Error::Configuration)?;
-            let header_value = HeaderValue::from_str(value).map_err(|_| Error::Configuration)?;
-            request.headers_mut().insert(header_name, header_value);
-        }
-        runtime().block_on(async {
-            fence.check()?;
-            let connected = tokio::time::timeout(
-                Duration::from_secs(20),
-                tokio_tungstenite::connect_async(request),
-            )
-            .await
-            .map_err(|_| Error::Unavailable)?;
-            fence.check()?;
-            match connected {
-                Ok((socket, _)) => Ok(socket),
-                Err(Socket::Http(response)) => {
-                    let body = response
-                        .body()
-                        .as_deref()
-                        .and_then(|b| serde_json::from_slice(b).ok())
-                        .unwrap_or(Value::Null);
-                    Err(response_error(response.status().as_u16(), &body))
-                }
-                Err(_) => Err(Error::Unavailable),
-            }
-        })
+        let bearer = zeroize::Zeroizing::new(format!("version.bearer.{}", session.access.0));
+        self.websocket(url, ("version.v1", &bearer), extra_headers, fence)
     }
     fn screen_stream(
         &self,
@@ -571,40 +564,8 @@ impl Remote for Http {
         fence: &Fence,
     ) -> Result<super::ScreenSocket> {
         use futures_util::SinkExt;
-        use tokio_tungstenite::tungstenite::{
-            Error as Socket, Message, client::IntoClientRequest, http::HeaderValue,
-        };
-        let mut request = url
-            .as_str()
-            .into_client_request()
-            .map_err(|_| Error::Configuration)?;
-        let header = HeaderValue::from_str(&format!("{}, {}", protocols.0, protocols.1))
-            .map_err(|_| Error::Configuration)?;
-        request
-            .headers_mut()
-            .insert("Sec-WebSocket-Protocol", header);
-        let socket = runtime().block_on(async {
-            fence.check()?;
-            let connected = tokio::time::timeout(
-                Duration::from_secs(20),
-                tokio_tungstenite::connect_async(request),
-            )
-            .await
-            .map_err(|_| Error::Unavailable)?;
-            fence.check()?;
-            match connected {
-                Ok((socket, _)) => Ok(socket),
-                Err(Socket::Http(response)) => {
-                    let body = response
-                        .body()
-                        .as_deref()
-                        .and_then(|b| serde_json::from_slice(b).ok())
-                        .unwrap_or(Value::Null);
-                    Err(response_error(response.status().as_u16(), &body))
-                }
-                Err(_) => Err(Error::Unavailable),
-            }
-        })?;
+        use tokio_tungstenite::tungstenite::Message;
+        let socket = self.websocket(url, protocols, &[], fence)?;
         let text_mode = matches!(
             protocols.0,
             "puppyone.screen.signal.v1" | "puppyone.agent-exec.v1"

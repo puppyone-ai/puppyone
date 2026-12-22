@@ -240,7 +240,7 @@ mod live_chat_tests {
         fn new() -> Arc<Self> {
             let status = SessionStatus {
                 session_id: Some("sess-1".into()),
-                title_hint: Some("Bridge chat".into()),
+                record_title: Some("Bridge chat".into()),
                 team: TeamSessionMeta {
                     owner_user_id: Some("teammate-user".into()),
                     ..TeamSessionMeta::default()

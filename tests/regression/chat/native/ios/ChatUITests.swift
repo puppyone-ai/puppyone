@@ -27,8 +27,11 @@ final class ChatUITests: XCTestCase {
         attach("Start on computer")
         let menu = app.buttons["agent-menu"]
         menu.tap()
+        XCTAssertTrue(app.buttons["Codex"].waitForExistence(timeout: 5))
+        attach("Codex in picker")
         app.buttons["Codex"].tap()
         XCTAssertTrue(menu.wait(for: \.label, toEqual: "Codex", timeout: 5))
+        attach("Codex brand in composer")
         XCTAssertEqual(menu.frame.midX, starter.leading.midX, accuracy: 1)
         app.buttons["chat-c1"].tap()
         XCTAssertTrue(app.buttons["chat-title"].waitForExistence(timeout: 5))

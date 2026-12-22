@@ -9,14 +9,22 @@ use core::prelude::v1::test;
 struct ShellTranscriptHarness {
     transcript: Entity<TranscriptView>,
     dock_counter: usize,
+    dock_height: f32,
+    banner: bool,
 }
 
 impl Render for ShellTranscriptHarness {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         ChatSessionShell::new(self.transcript.clone())
+            .dock_banners(if self.banner {
+                vec![div().h(px(40.)).child("Confirm").into_any_element()]
+            } else {
+                Vec::new()
+            })
             .footer(Some(
                 div()
-                    .h(px(40.))
+                    .h(px(self.dock_height))
+                    .debug_selector(|| "test-composer".into())
                     .child(format!("Draft tick {}", self.dock_counter))
                     .into_any_element(),
             ))
@@ -70,6 +78,8 @@ fn overlay_and_shell_redraws_do_not_rerender_cached_transcript_list(cx: &mut Tes
         let harness = cx.new(|_| ShellTranscriptHarness {
             transcript,
             dock_counter: 0,
+            dock_height: 40.,
+            banner: false,
         });
         harness_slot = Some(harness.clone());
         gpui_kit::base::Root::new(harness, window, cx)
@@ -114,6 +124,90 @@ fn overlay_and_shell_redraws_do_not_rerender_cached_transcript_list(cx: &mut Tes
 }
 
 #[gpui::test]
+fn transcript_stops_at_the_composer_edge_as_the_draft_grows(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let mut slot = None;
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let transcript = cx.new(TranscriptView::new);
+        let harness = cx.new(|_| ShellTranscriptHarness {
+            transcript: transcript.clone(),
+            dock_counter: 0,
+            dock_height: 90.,
+            banner: false,
+        });
+        slot = Some((transcript, harness.clone()));
+        gpui_kit::base::Root::new(harness, window, cx)
+    });
+    let (transcript, harness) = slot.unwrap();
+    cx.simulate_resize(size(px(860.), px(620.)));
+    present(&transcript, &populate_long_session(40), cx);
+    let list = transcript.read_with(cx, |v, _| v.list.clone());
+    let mut last_top = px(0.);
+    for height in [90., 180., 90.] {
+        harness.update(cx, |h, cx| {
+            h.dock_height = height;
+            cx.notify();
+        });
+        draw(cx);
+        draw(cx);
+        let panel = cx.debug_bounds("agent-chat-panel").unwrap();
+        let dock = cx.debug_bounds("agent-dock").unwrap();
+        let editor = cx.debug_bounds("test-composer").unwrap();
+        let last = list.bounds_for_item(list.item_count() - 1).unwrap();
+        assert_eq!(list.viewport_bounds().bottom(), editor.top());
+        assert_eq!(dock.bottom(), panel.bottom());
+        assert!(list.is_following_tail());
+        assert!((last.bottom() - editor.top()).abs() < px(1.));
+        last_top = last.top();
+    }
+
+    let editor = cx.debug_bounds("test-composer").unwrap();
+    let scroll_at = |position| ScrollWheelEvent {
+        position,
+        delta: ScrollDelta::Pixels(point(px(0.), px(220.))),
+        touch_phase: TouchPhase::Moved,
+        ..Default::default()
+    };
+    cx.simulate_event(scroll_at(editor.center()));
+    draw(cx);
+    assert!(list.is_following_tail());
+    cx.simulate_event(scroll_at(point(editor.center().x, editor.top() - px(2.))));
+    draw(cx);
+    let jump = cx
+        .debug_bounds("agent-jump-latest")
+        .expect("scroll inside transcript");
+    assert!(jump.bottom() < editor.top());
+    assert_eq!(list.viewport_bounds().bottom(), editor.top());
+    assert!(!list.is_following_tail());
+    cx.simulate_click(jump.center(), Modifiers::none());
+    draw(cx);
+    assert!(list.is_following_tail());
+    assert_eq!(
+        list.bounds_for_item(list.item_count() - 1).unwrap().top(),
+        last_top
+    );
+
+    // A blocking prompt moves the lower clip edge up with it.
+    for banner in [true, false] {
+        harness.update(cx, |h, cx| {
+            h.banner = banner;
+            cx.notify();
+        });
+        draw(cx);
+        draw(cx);
+        let dock = cx.debug_bounds("agent-dock").unwrap();
+        let edge = dock.top();
+        assert_eq!(list.viewport_bounds().bottom(), edge);
+        assert!(list.is_following_tail());
+        let last = list.bounds_for_item(list.item_count() - 1).unwrap();
+        assert!((last.bottom() - edge).abs() < px(1.));
+        if !banner {
+            assert_eq!(last.top(), last_top);
+        }
+    }
+}
+
+#[gpui::test]
 fn rich_text_layout_cache_eliminates_repeat_shaping_during_scrolling(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
@@ -127,6 +221,8 @@ fn rich_text_layout_cache_eliminates_repeat_shaping_during_scrolling(cx: &mut Te
         let harness = cx.new(|_| ShellTranscriptHarness {
             transcript,
             dock_counter: 0,
+            dock_height: 40.,
+            banner: false,
         });
         gpui_kit::base::Root::new(harness, window, cx)
     });
@@ -201,6 +297,8 @@ fn selection_remains_accurate_after_scrolling(cx: &mut TestAppContext) {
         let harness = cx.new(|_| ShellTranscriptHarness {
             transcript,
             dock_counter: 0,
+            dock_height: 40.,
+            banner: false,
         });
         gpui_kit::base::Root::new(harness, window, cx)
     });

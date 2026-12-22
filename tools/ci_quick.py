@@ -11,16 +11,21 @@ from flaky_tests import skip_args
 from test_runner import CARGO, isolated_test_environment
 
 
-def command(packages):
+def command(scope, packages):
     if not isinstance(packages, list) or not all(re.fullmatch(r'[a-z][a-z0-9-]+', p) for p in packages):
         raise ValueError('Invalid package selection')
-    selected = [arg for package in packages for arg in ('-p', package)] or ['--workspace']
+    if scope == 'NAMED' and packages:
+        selected = [arg for package in packages for arg in ('-p', package)]
+    elif scope == 'FULL' and not packages:
+        selected = ['--workspace']
+    else:
+        raise ValueError('Missing or inconsistent regression scope')
     return [CARGO, 'test', '--locked', '--offline', '--tests', '--no-fail-fast',
             *selected, '--', *skip_args()]
 
 
 def main():
-    args = command(json.loads(os.environ['PR_PACKAGES']))
+    args = command(os.environ['QUICK_SCOPE'], json.loads(os.environ['PR_PACKAGES']))
     with isolated_test_environment() as env:
         env['RUST_TEST_THREADS'] = '4'
         # Long-lived GPUI threads can exhaust the runner in a single libtest process.

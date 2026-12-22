@@ -8,23 +8,23 @@ final class Navigator {
         didSet {
             if path != oldValue {
                 navigationRevision &+= 1
-                tookOver.removeAll()
                 if let previous = Self.computer(in: oldValue), previous != currentComputer {
-                    stopAgentPicker(on: previous)
+                    suspended.removeAll()
                 }
+                // An explicit push (including a link from another tab) supersedes the parked page.
+                if let tab = path.last?.detailTab { suspended[tab] = nil }
+                didNavigate?()
             }
         }
     }
     private(set) var navigationRevision: UInt64 = 0
-    @ObservationIgnored private var drafts: [String: ComputerDraft] = [:]
-    private var creation: String?
+    private(set) var tabRevision: UInt64 = 0
+    /// Visible routes plus each inactive tab's saved suffix, scoped to this visit.
+    @ObservationIgnored private var suspended: [ComputerTab: [Route]] = [:]
+    @ObservationIgnored var didNavigate: (() -> Void)?
+    var retainedRoutes: Set<Route> { Set(path + suspended.values.flatMap { $0 }) }
 
-    func draft(for cid: String) -> ComputerDraft {
-        if let draft = drafts[cid] { return draft }
-        let draft = ComputerDraft()
-        drafts[cid] = draft
-        return draft
-    }
+    private var creation: String?
 
     func beginCreation(_ operation: String) -> UInt64 {
         creation = operation
@@ -44,15 +44,11 @@ final class Navigator {
     var newChatText = ""
     /// The tab each computer's page shows. A computer opened without one shows its chats.
     var computerTab: [String: ComputerTab] = [:]
-    /// The folder new chats on each computer's Chats tab open in (first folder if unset).
-    var chatFolder: [String: String] = [:]
     /// The folder each computer's Files tab is in, so it is still there after a chat or another tab.
-    var filesPath: [String: [String]] = [:]
-    var islandExpanded = false
-    @ObservationIgnored var releaseInput: ((String) -> Void)?
-    var tookOver: Set<String> = [] {
-        didSet { for id in oldValue.subtracting(tookOver) { releaseInput?(id) } }
+    var filesPath: [String: [String]] = [:] {
+        didSet { if oldValue != filesPath { didNavigate?() } }
     }
+    var islandExpanded = false
     /// Whether this launch already went back to where the person left off (`AppStore.restorePlace`).
     @ObservationIgnored var restoredPlace = false
 
@@ -72,7 +68,8 @@ final class Navigator {
     func openComputer(_ cid: String, tab: ComputerTab = .chats) {
         computerTab[cid] = tab
         if let i = path.lastIndex(of: .computer(cid)) {
-            path.removeSubrange((i + 1)...)
+            if i + 1 == path.count { didNavigate?() }
+            else { path.removeSubrange((i + 1)...) }
         } else {
             path.append(.computer(cid))
         }
@@ -91,34 +88,44 @@ final class Navigator {
         }
     }
 
-    func stopAgentPicker(on cid: String, clear: Bool = false) {
-        drafts[cid]?.picker.stop(clear: clear)
-    }
-
-    func selectChatFolder(_ folder: String?, on computer: Computer) {
-        let cid = computer.id
-        draft(for: cid).switchFolder(from: computer.validFolder(chatFolder[cid]), to: folder)
-        chatFolder[cid] = folder
-    }
-
-    func selectTab(_ tab: ComputerTab, on cid: String) {
-        if tab != .screen { tookOver.remove(cid) }
+    func selectTab(_ tab: ComputerTab, on cid: String, atRoot: Bool = false,
+                   chatAvailable: (String) -> Bool = { _ in true }) {
         islandExpanded = false
-        if !path.contains(.computer(cid)) {
-            // A direct chat/file link can enter this computer without a parent page.
-            while let route = path.last {
-                if case .chat = route { path.removeLast() }
-                else if route.computerId == cid { path.removeLast() }
-                else { break }
+        var base = path
+        if let index = path.lastIndex(of: .computer(cid)) {
+            base.removeSubrange((index + 1)...)
+        } else {
+            // Search and notifications can open a detail without its parent computer.
+            while let route = base.last, route.detailTab == .chats || route.computerId == cid {
+                base.removeLast()
             }
         }
-        openComputer(cid, tab: tab)
+        // A link can cross tabs (chat → diff, history → chat). Keep each Back stack independent.
+        let details = path.dropFirst(base.count)
+        for owner in [ComputerTab.chats, .files] {
+            let stack = details.filter { $0.detailTab == owner }
+            if !stack.isEmpty { suspended[owner] = stack }
+        }
+        if base.last != .computer(cid) { base.append(.computer(cid)) }
+        let saved = suspended.removeValue(forKey: tab) ?? []
+        if !atRoot {
+            base.append(contentsOf: saved.filter { route in
+                if case .chat(let id) = route { return chatAvailable(id) }
+                return route.computerId == cid
+            })
+        }
+        computerTab[cid] = tab
+        if path != base {
+            tabRevision &+= 1
+            path = base
+        } else {
+            didNavigate?()
+        }
     }
 
     func showFolder(_ folder: [String], on cid: String) {
         guard filesPath[cid] != folder else { return }
         filesPath[cid] = folder
-        drafts[cid]?.files = ""
     }
 
     /// Ignore a late gesture after a breadcrumb tap, a tab change or a machine switch.
@@ -128,47 +135,35 @@ final class Navigator {
         showFolder(Array(folder.dropLast()), on: cid)
     }
 
-    func toggleTakeOver(_ cid: String) {
-        if tookOver.contains(cid) {
-            tookOver.remove(cid)
-        } else {
-            tookOver.insert(cid)
-        }
-    }
-
     func removeChatRoutes(_ chatId: String) {
-        path.removeAll { $0 == .chat(chatId) }
+        suspended[.chats]?.removeAll { $0 == .chat(chatId) }
+        if path.contains(.chat(chatId)) { path.removeAll { $0 == .chat(chatId) } }
+        else { didNavigate?() }
     }
 
     func revokeFolders(on computer: Computer, paths: Set<String>, agents: Set<String>) {
         let cid = computer.id
         if let folder = filesPath[cid]?.first, paths.contains(folder) { showFolder([], on: cid) }
-        let current = computer.validFolder(chatFolder[cid])
-        drafts[cid]?.revoke(agents.union(paths), current: current)
-        if let selected = current, agents.contains(selected) {
-            // Retain the invalid selection until the person explicitly picks a new grant.
-            chatFolder[cid] = selected
-        }
         if let place = newChatPlace, place.cid == cid, let folder = place.folder, agents.contains(folder) {
             showNewChat = false
             clearNewChatDraft()
         }
-        path.removeAll { route in
+        func revoked(_ route: Route) -> Bool {
             switch route {
             case .folder(let id, let parts), .file(let id, let parts):
                 return id == cid && parts.first.map(paths.contains) == true
             default: return false
             }
         }
+        suspended[.files]?.removeAll(where: revoked)
+        if path.contains(where: revoked) { path.removeAll(where: revoked) }
+        else { didNavigate?() }
     }
 
     func removeComputerRoutes(_ cid: String) {
         path.removeAll { $0.computerId == cid }
-        drafts[cid] = nil
         computerTab[cid] = nil
         filesPath[cid] = nil
-        chatFolder[cid] = nil
-        tookOver.remove(cid)
         if newChatPlace?.cid == cid {
             showNewChat = false
             clearNewChatDraft()
@@ -186,17 +181,15 @@ final class Navigator {
     }
 
     func reset() {
+        suspended = [:]
         path = []
-        drafts = [:]
         creation = nil
         restoredPlace = false
         showNewChat = false
         newChatPlace = nil
         newChatText = ""
         computerTab = [:]
-        chatFolder = [:]
         filesPath = [:]
         islandExpanded = false
-        tookOver = []
     }
 }

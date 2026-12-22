@@ -143,7 +143,7 @@ Four hard rules:
 - **CI** is the checks that run automatically on every change.
 - **CD** is building, signing and shipping to users automatically.
 
-The desktop app has no server to deploy. For it, "build → sign → users auto-update" is the CD.
+Desktop CD delivers verified installers. Windows unsigned builds require manual updates.
 
 ```
 ======================================================================================
@@ -160,7 +160,7 @@ The desktop app has no server to deploy. For it, "build → sign → users auto-
 ======================================================================================
 ③  qubits runs the affected products’ regression suites on the merged commit
 ======================================================================================
-      │ green: a maintainer runs "Desktop Internal Release"
+      │ freeze [full-ci]: a maintainer may start Desktop Internal Release in parallel
       ▼
 ======================================================================================
 ④  Internal test build: macOS + Windows, on GitHub Releases, connected to staging,
@@ -175,7 +175,7 @@ The desktop app has no server to deploy. For it, "build → sign → users auto-
       │ sign, notarize, upload to the update feed
       ▼
 ======================================================================================
-⑥  Users auto-update. The update feed is checked automatically every 6 hours
+⑥  Verify public download and update endpoints. Continue six-hour feed monitoring.
 ======================================================================================
 ```
 
@@ -188,26 +188,32 @@ Workflow files live in `.github/workflows/`.
 | `rust-tests.yml` | PRs, pushes to integration and release branches, nightly and manual runs | Always emit Build. Run affected PR tests, validate macOS regression sections on pushes, and assemble release evidence for desktop candidates. |
 | `rust-cross-platform.yml` | Selected by the planner or triggered manually | Windows and Linux checks. Windows installation runs for candidates and installer changes. Linux packaging runs nightly, on package changes, on request or with the `ci:packages` PR label. |
 | `mobile-tests.yml` | Selected PRs, integration pushes, nightly or manual runs | Route iOS, Android and shared mobile Rust checks. For a frozen candidate the required Build owns the affected mobile and Host jobs; ordinary integration pushes remain independent. |
-| `rust-editor-gates.yml` | Nightly on qubits or manual | Measure frame costs and run long Markdown fuzzing independently. |
-| `desktop-internal-build.yml` (Desktop Internal Release) | Manual dispatch after a successful push run for the same branch and commit | Validates the source receipt. Publishing requires the full plan and both platform builds. |
+| `rust-editor-gates.yml` | Frozen candidates, nightly, affected changes or manual | Measure frame costs and run long Markdown fuzzing. |
+| `desktop-internal-build.yml` (Desktop Internal Release) | Manual dispatch once the exact push is visible | Compile independently. Packaging needs the green push; publication also requires both installations and protected staging. |
 | `desktop-stable-release.yml` (Desktop Stable Release) | Run by hand by the owner | Promotes the given internal build to a stable release: macOS signing and notarization, Windows packaging, upload to the update feed. Signing runs in the `desktop-signing` environment and needs the owner's approval |
 | `desktop-update-feed-monitor.yml` | Every 6 hours | Checks that the update feed is correct, so users can get the latest stable release |
 
 ### Run a release candidate
 
-Include `[full-ci]` in the candidate commit message pushed to `qubits`. Pushes to `main` always run the full plan. Manual dispatch with `full=true` rehearses the checks. Internal publication still requires a successful push run for the exact commit.
+Include `[full-ci]` in the frozen commit pushed to `qubits`. Manual `full=true` rehearses the checks but cannot replace that push. The 01:30 China-time audit pins one `qubits` SHA, including on retries, and writes `qubits-audit-<attempt>` even on test failures. The audit is not release evidence. Protected staging uses its own authorization.
 
 Run full desktop acceptance once on GitHub for the frozen `qubits` push. Compare the entire candidate
 against `main`, not just the last push. In addition to macOS native, workspace and release sections,
-Windows probes, regression and the signed installer lifecycle, run the Linux, Host and mobile jobs that
-the release diff selects. Editor budgets and long fuzz runs are independent. Retry failed jobs in the
-same run while its artifacts remain available. A source fix creates a new candidate; never carry a
-partial result across changed inputs.
+Windows probes, regression and the signed installer lifecycle, require Linux packages, both Host targets,
+iOS, Android, bridge, editor budgets and long fuzz. Retry infrastructure failures in the same run while
+artifacts remain available. Preserve failed attempts. A source fix starts a new candidate.
+
+Once the push is visible, dispatch Internal on the same ref. The default is a non-publishing rehearsal.
+For an authorized Internal publication explicitly enable `publish_release`; staging credentials and the
+screen runner must be ready. Read-only workers compile the app and SDK separately on each OS. The
+packagers verify the shared identity and producer digests after acceptance. Stable compiles its own
+components from the approved main tag. Authenticode builds retain protected in-job compilation because
+the expected publisher is a build input. Signing and distribution remain protected operations.
 
 The same-repository `qubits` → `main` release PR and the merge push may reuse this result. Verify the
 actual Git parents, candidate ancestry, unchanged Git tree, exact base, source hashes, latest trusted
 push, complete check inventory and nonempty workspace shards. A fork, changed merge result, new base,
-missing or expired proof falls back to normal checks; `ci:packages` explicitly requests fresh PR checks.
+missing or expired proof forces full checks on the release PR and main; `ci:packages` requests fresh checks.
 The PR never issues release evidence. The main join records its own SHA and the original section commits
 and run IDs. Stable checks the exact main receipt, then verifies the approved Internal tag against the
 attested candidate commit. A fresh main acceptance without that mapping needs its own Internal build.

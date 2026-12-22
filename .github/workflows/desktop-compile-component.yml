@@ -1,0 +1,78 @@
+name: Isolated channel compilation
+on:
+  workflow_call:
+    inputs:
+      channel:
+        type: string
+        required: true
+      platform:
+        type: string
+        required: true
+      component:
+        type: string
+        required: true
+      built_at:
+        type: string
+        required: true
+    outputs:
+      digest:
+        value: ${{ jobs.compile.outputs.digest }}
+permissions:
+  contents: read
+jobs:
+  compile:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      ((inputs.channel == 'internal' && (github.ref == 'refs/heads/qubits' || github.ref == 'refs/heads/main')) ||
+       (inputs.channel == 'stable' && startsWith(github.ref, 'refs/tags/v')))
+    runs-on: ${{ inputs.platform == 'mac' && 'macos-15' || 'windows-2025' }}
+    timeout-minutes: 120
+    outputs:
+      digest: ${{ steps.component.outputs.digest }}
+    env:
+      COMPONENT_TIMESTAMP: ${{ inputs.built_at }}
+      VITE_DESKTOP_CLOUD_API_URL: ${{ inputs.channel == 'stable' && 'https://api.puppyone.ai/api/v1' || 'https://qubits-api.puppyone.ai/api/v1' }}
+      VITE_DESKTOP_CLOUD_WEB_URL: ${{ inputs.channel == 'stable' && 'https://try.puppyone.ai' || 'https://qubits-try.puppyone.ai' }}
+      CARGO_INCREMENTAL: '0'
+      PYTHONUTF8: '1'
+      COMPONENT: ${{ inputs.component }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.22.3
+          cache: npm
+      # Do not import compiled PR, branch or Internal caches into Stable.
+      - uses: ./.github/actions/rust-cache
+        if: inputs.channel == 'internal'
+        with:
+          profile: internal-v3-${{ inputs.component }}
+          directory: target/${{ inputs.platform == 'mac' && 'package' || 'package-win' }}/${{ inputs.component == 'app' && 'release' || 'native-sdk' }}
+      - name: Prepare locked inputs without any release credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci
+          rustup toolchain install 1.97.1 --profile minimal
+          rustup override set 1.97.1
+          cargo fetch --locked
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            python3 -B tools/fetch-pdfium.py --target win-x64
+          else
+            python3 -B tools/fetch-pdfium.py
+            python3 -B tools/release/package-excalidraw-pack.py
+          fi
+      - name: Compile one stamped component
+        id: component
+        shell: bash
+        run: python3 -B tools/ci_components.py "$COMPONENT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ inputs.channel }}-${{ inputs.platform }}-${{ inputs.component }}
+          path: ${{ runner.temp }}/${{ inputs.channel }}-${{ inputs.component }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+          overwrite: true

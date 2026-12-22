@@ -35,3 +35,19 @@ fn computer_work_is_independent_of_connection_attention_and_badges() {
     assert!(!m.working());
     assert_eq!(AgentSidebar::tile_led(&m), Some(TileLed::Creating));
 }
+
+#[test]
+fn machine_system_marks_cover_desktop_hosts_and_missing_platforms() {
+    for (platform, icon) in [
+        (Some("darwin"), "os-apple"),
+        (Some("macos"), "os-apple"),
+        (Some("win32"), "os-win"),
+        (Some("windows"), "os-win"),
+        (Some("linux"), "os-linux"),
+        (Some("unknown"), "monitor"),
+        (None, "monitor"),
+    ] {
+        assert_eq!(system_icon(platform), icon);
+        assert!(po_ui::assets::embedded(&format!("icons/{icon}.svg")).is_some());
+    }
+}

@@ -106,14 +106,9 @@ impl SettingsWorkspaceSurface {
             Page::Typography => Page::Appearance,
             other => other,
         };
-        // Account is Personal's: asked for from a team space, Settings
-        // turns to Personal.
-        if page == Page::Account
-            && let Some(personal) = self.personal_space(cx)
-            && self.settings_machine(cx).is_some_and(|s| s.id != personal)
-        {
-            self.requested_space = Some(personal);
-            self.follow_space(cx);
+        // Account is global. Opening it never changes the selected organization.
+        if page != Page::Space {
+            self.space_page.focus_invite = None;
         }
         self.page = page;
         if matches!(page, Page::Git | Page::Host) {
@@ -125,7 +120,8 @@ impl SettingsWorkspaceSurface {
         if page == Page::Plan {
             self.load_plan(false, cx);
         }
-        if matches!(page, Page::Space | Page::SpaceSettings) {
+        if matches!(page, Page::Space | Page::SpaceSettings) && self.settings_machine(cx).is_some()
+        {
             self.load_space(cx);
         }
         if page == Page::OtherComputers
@@ -172,6 +168,16 @@ impl SettingsWorkspaceSurface {
         space: String,
         cx: &mut Context<Self>,
     ) {
+        let Some(key) = crate::features::cloud::current_memberships(cx)
+            .and_then(|s| s.authority())
+            .map(str::to_owned)
+        else {
+            return;
+        };
+        if !crate::features::cloud::switch_organization(&key, &space, cx) {
+            return;
+        }
+        self.space_page.focus_invite = None;
         self.requested_space = Some(space);
         self.follow_space(cx);
         let visibility = self.visibility(cx);
@@ -182,13 +188,9 @@ impl SettingsWorkspaceSurface {
         };
         self.select_page(page, cx);
     }
-    /// The account's own space, once the spaces are known.
-    pub(super) fn personal_space(&self, cx: &App) -> Option<String> {
-        crate::features::cloud::global_machines_read(cx)?
-            .machines()
-            .iter()
-            .find(|s| s.is_default)
-            .map(|s| s.id.clone())
+    /// A purchase always targets the organization shown in the account menu.
+    pub(super) fn purchase_organization(&self, cx: &App) -> Option<String> {
+        crate::features::cloud::active_organization(cx).map(|s| s.id.clone())
     }
     /// What the window opening Settings shows and which space, if any, the
     /// control that opened it named; `invite` (a space just made) puts the
@@ -202,6 +204,9 @@ impl SettingsWorkspaceSurface {
     ) {
         let project_changed = self.cloud_project != cloud_project;
         self.cloud_project = cloud_project;
+        if self.requested_space != requested {
+            self.space_page.reset(cx);
+        }
         self.requested_space = requested;
         self.space_page.focus_invite = invite;
         if project_changed && self.page == Page::CloudComputer {
@@ -209,7 +214,7 @@ impl SettingsWorkspaceSurface {
         }
         self.follow_space(cx);
     }
-    /// Keeps `CloudMachine`, `Plan` and `Account` aligned with the active account,
+    /// Keeps `OrganizationMembership`, `Plan` and `Account` aligned with the active account,
     /// flags, and resolved `settings_machine`, clearing stale org data when
     /// signed out or when Cloud / Payments turns off.
     pub(super) fn follow_space(&mut self, cx: &mut Context<Self>) {
@@ -220,12 +225,14 @@ impl SettingsWorkspaceSurface {
                 space.id,
             ))
         });
-        // Members are read for the space's own pages, and for Personal to
-        // know whether anyone else is in it (`Scope::Personal`).
-        let personal = self.settings_machine(cx).is_some_and(|s| s.is_default);
+        // A newly created organization may arrive after the dialog first
+        // renders. Resume its invitation only once that exact membership loads.
+        if self.space_page.focus_invite.is_some() && expected_space.is_some() {
+            self.page = Page::Space;
+        }
         if expected_space.is_none() && self.space_page.org().is_some() {
             self.space_page.reset(cx);
-        } else if (personal || matches!(self.page, Page::Space | Page::SpaceSettings))
+        } else if matches!(self.page, Page::Space | Page::SpaceSettings)
             && self.space_page.context() != expected_space.as_ref()
         {
             self.load_space(cx);
@@ -234,10 +241,13 @@ impl SettingsWorkspaceSurface {
             self.dismiss_billing(cx);
         }
         let expected_plan = self.plan_scope_context(cx);
-        if expected_plan.is_none() && self.plan_context().is_some() {
+        if self.page == Page::Plan {
+            if expected_plan.is_none() || self.plan_context() != expected_plan.as_ref() {
+                self.load_plan(false, cx);
+            }
+        } else if self.plan_context() != expected_plan.as_ref() && self.plan_context().is_some() {
+            // Drop quotes and pending actions even when Plan is not on screen.
             self.reset_plan();
-        } else if self.page == Page::Plan && self.plan_context() != expected_plan.as_ref() {
-            self.load_plan(false, cx);
         }
         cx.notify();
     }
@@ -246,24 +256,18 @@ impl SettingsWorkspaceSurface {
     pub fn settings_machine(
         &self,
         cx: &App,
-    ) -> Option<crate::workspace::cloud::machines::CloudMachine> {
-        // The CloudMachine group follows Cloud (`requiresCloud`).
+    ) -> Option<crate::workspace::cloud::machines::OrganizationMembership> {
+        // The OrganizationMembership group follows Cloud (`requiresCloud`).
         if !crate::features::flags::cloud_enabled(&self.preferences, cx) {
             return None;
         }
-        let signed_in = crate::features::cloud::account::broker_and_binding(cx).is_some();
-        let spaces = crate::features::cloud::global_machines_read(cx)?.machines();
-        let owner = self
-            .cloud_project
-            .as_deref()
-            .and_then(|project| crate::features::cloud::owner_of(project, cx));
-        crate::workspace::cloud::machines::settings_machine(
-            signed_in,
-            spaces,
-            owner.as_deref(),
-            self.requested_space.as_deref(),
-        )
-        .cloned()
+        let org = crate::features::cloud::active_organization(cx)?;
+        if self.space_page.focus_invite.is_some()
+            && self.requested_space.as_deref() != Some(&org.id)
+        {
+            return None;
+        }
+        Some(org.clone())
     }
     /// `AccountAICredits`: read the wallet when Account shows, then every
     /// 30 s while it stays on screen.
@@ -348,6 +352,11 @@ impl SettingsWorkspaceSurface {
         let cloud = crate::features::cloud::account::account(cx);
         if let Some(cloud) = &cloud {
             cx.observe(cloud, |s, _, cx| {
+                // Settings can be the only open surface. A new login needs its
+                // own membership read before any billing requests are eligible.
+                let enabled = crate::features::flags::cloud_enabled(&s.preferences, cx);
+                crate::features::cloud::global_machines(cx)
+                    .update(cx, |m, cx| m.ensure(enabled, true, false, cx));
                 if s.page == Page::Account {
                     s.refresh_compute(cx);
                 }
@@ -440,18 +449,15 @@ impl SettingsWorkspaceSurface {
                 scope: Some(scope),
                 cloud_computer_available: true,
             };
-            if let Some(item) = [
-                all(Scope::Personal { members: true }),
-                all(Scope::Team { owner: true }),
-            ]
-            .into_iter()
-            .flat_map(|v| {
-                groups(v)
-                    .into_iter()
-                    .flat_map(|g| g.items)
-                    .chain(foot(v).items)
-            })
-            .find(|i| format!("{:?}", i.page).eq_ignore_ascii_case(&name))
+            if let Some(item) = [all(Scope { owner: true })]
+                .into_iter()
+                .flat_map(|v| {
+                    groups(v)
+                        .into_iter()
+                        .flat_map(|g| g.items)
+                        .chain(foot(v).items)
+                })
+                .find(|i| format!("{:?}", i.page).eq_ignore_ascii_case(&name))
             {
                 s.capture_page = Some(item.page);
             }
@@ -544,16 +550,8 @@ impl SettingsWorkspaceSurface {
             cloud_enabled: crate::features::flags::cloud_enabled(&self.preferences, cx),
             payments_enabled: crate::features::flags::payments_enabled(&self.preferences, cx),
             account_available: crate::features::flags::account_available(cx),
-            scope: self.settings_machine(cx).map(|space| {
-                if space.is_default {
-                    Scope::Personal {
-                        members: self.space_page.others_in(&space.id),
-                    }
-                } else {
-                    Scope::Team {
-                        owner: space.role.as_deref() == Some("owner") || space.can_manage_space,
-                    }
-                }
+            scope: self.settings_machine(cx).map(|space| Scope {
+                owner: space.role.as_deref() == Some("owner") || space.can_manage_space,
             }),
             cloud_computer_available: crate::features::flags::cloud_computer_settings_enabled(
                 &self.preferences,

@@ -1,17 +1,15 @@
-//! A projection of the local library, not a second collection of sessions.
-//! Only the selected-computer, grouped layout opts into the recent list.
-use super::layout::{BOTTOM_PAD, CardRowStyle, LayoutBuilder, SidebarLayout, SidebarRowKind};
+//! A projection of the library, not a second collection of sessions.
+//! The virtual list, not a per-project cap, limits the number of mounted rows.
+use super::layout::{CardRowStyle, LayoutBuilder, SidebarLayout, SidebarRowKind};
 use super::path_groups::PathHeading;
 use super::*;
 use std::path::PathBuf;
-
-const PROJECT_LIMIT: usize = 2;
-const PREVIEW_LIMIT: usize = 3;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Group {
     Chats,
     Folder(PathBuf),
+    Remote { device: String, project: String },
     Space(String),
 }
 
@@ -30,6 +28,7 @@ struct Bucket<'a> {
     key: Group,
     name: String,
     cards: Vec<&'a Card>,
+    project: Option<(&'a str, &'a crate::app::sessions::ProjectView)>,
     folded: bool,
 }
 
@@ -39,6 +38,7 @@ impl<'a> Bucket<'a> {
             key,
             name,
             cards: Vec::new(),
+            project: None,
             folded,
         }
     }
@@ -47,6 +47,12 @@ impl<'a> Bucket<'a> {
             .iter()
             .flat_map(|c| &c.sessions)
             .filter(|s| {
+                if let Some((id, view)) = self.project {
+                    return s.remote_folder == view.folder
+                        && s.thread_id()
+                            .and_then(|sid| view.rows.get(sid))
+                            .is_some_and(|(group, _)| group == id);
+                }
                 let folder = s
                     .folder
                     .as_deref()
@@ -54,7 +60,7 @@ impl<'a> Bucket<'a> {
                 match &self.key {
                     Group::Chats => folder.is_none(),
                     Group::Folder(root) => folder == Some(root.as_path()),
-                    Group::Space(_) => true,
+                    Group::Space(_) | Group::Remote { .. } => true,
                 }
             })
             .filter_map(|pane| pane.thread_id().filter(|id| !id.trim().is_empty()))
@@ -71,23 +77,19 @@ impl<'a> Bucket<'a> {
     }
 }
 
-/// Reserve one row per open group before allocating a second or third row.
-/// A very short window gets one scrolling list, never nested scroll regions.
-fn previews(sizes: &[usize], mut budget: usize) -> Vec<usize> {
-    let mut slots = vec![0; sizes.len()];
-    budget = budget.max(sizes.iter().filter(|&&n| n != 0).count());
-    for round in 0..PREVIEW_LIMIT {
-        for (size, slots) in sizes.iter().zip(&mut slots) {
-            if *size > round && budget != 0 {
-                *slots += 1;
-                budget -= 1;
-            }
-        }
-    }
-    slots
-}
-
 impl AgentSidebar {
+    #[cfg(test)]
+    pub(in crate::app) fn grouped_rows_for_test(&self) -> Vec<String> {
+        self.layout
+            .rows
+            .iter()
+            .filter_map(|row| match &row.kind {
+                SidebarRowKind::Card { card_id, .. } => Some(card_id.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
     pub(in crate::app) fn reveal_submission(&mut self, session: &str, cx: &mut Context<Self>) {
         let sessions = self.sessions.read(cx);
         if !self.view.groups_by_path() || self.overview || !sessions.active_machine().is_local() {
@@ -124,7 +126,7 @@ impl AgentSidebar {
         )];
         let mut saved: Vec<_> = s
             .library()
-            .spaces_of(&Machine::Local)
+            .session_groups_of(&Machine::Local)
             .map(|space| {
                 Bucket::new(
                     Group::Space(space.id.clone()),
@@ -135,16 +137,13 @@ impl AgentSidebar {
             .collect();
         let spaces: HashMap<_, _> = s
             .library()
-            .spaces_of(&Machine::Local)
+            .session_groups_of(&Machine::Local)
             .enumerate()
             .map(|(i, sp)| (sp.id.as_str(), i))
             .collect();
         let mut folders = HashMap::new();
         for card in &s.library().cards {
-            if !card.machine.is_local()
-                || !s.listed(card)
-                || (self.local_only_filter && s.is_card_remote_initiated(card))
-            {
+            if !card.machine.is_local() || !s.listed(card) {
                 continue;
             }
             if let Some(id) = card.space.as_deref().and_then(|id| spaces.get(id)) {
@@ -206,15 +205,157 @@ impl AgentSidebar {
         buckets
     }
 
-    pub(super) fn local_layout(
+    /// Only the Host assigns saved chats. Unsent panes, terminals and legacy
+    /// records keep the existing client-side projection until a binding arrives.
+    fn host_buckets<'a>(
+        &self,
+        s: &'a Sessions,
+        machine: &Machine,
+        query: Option<&str>,
+    ) -> Vec<Bucket<'a>> {
+        use po_contracts::agent::contract::chat_directory::ProjectKind;
+        let Some(view) = s.project_view(machine) else {
+            return self.local_buckets(s, query);
+        };
+        let mut rows = HashMap::<&str, Vec<(usize, &Card)>>::new();
+        let mut paths = HashMap::new();
+        let mut unbound = Vec::new();
+        for card in s
+            .library()
+            .cards
+            .iter()
+            .filter(|c| &c.machine == machine && s.listed(c))
+        {
+            let mut seen = HashSet::new();
+            for pane in card
+                .sessions
+                .iter()
+                .filter(|p| p.remote_folder == view.folder)
+            {
+                if let Some((id, pos)) = pane.thread_id().and_then(|sid| view.rows.get(sid))
+                    && seen.insert(id)
+                {
+                    rows.entry(id).or_default().push((*pos, card));
+                    if let Some(path) = &pane.folder {
+                        paths.insert(id.as_str(), path);
+                    }
+                }
+            }
+            if seen.is_empty() && (!machine.is_remote() || s.pending_remote_card(card)) {
+                unbound.push(card);
+            }
+        }
+        let mut buckets = Vec::new();
+        for project in &view.groups {
+            let name = if project.kind == ProjectKind::Chats {
+                tr("puppytwo.sidebar.chats").to_string()
+            } else {
+                project.name.clone()
+            };
+            let key = match (&project.kind, machine) {
+                (ProjectKind::Custom, Machine::Remote(device)) => {
+                    Group::Space(format!("host:{device}:{}", project.id))
+                }
+                (ProjectKind::Custom, _) => Group::Space(project.id.clone()),
+                (_, Machine::Remote(device)) => Group::Remote {
+                    device: device.clone(),
+                    project: project.id.clone(),
+                },
+                (ProjectKind::Chats, _) => Group::Chats,
+                (ProjectKind::Workspace, _) => {
+                    let Some(path) = paths.get(project.id.as_str()) else {
+                        continue;
+                    };
+                    Group::Folder((*path).clone())
+                }
+            };
+            let folded = if let Group::Space(space) = &key {
+                s.library().space(space).is_some_and(|g| g.folded)
+            } else {
+                self.folded_groups.contains(&key)
+            };
+            let mut bucket = Bucket::new(key, name, folded);
+            bucket.project = Some((&project.id, view));
+            let mut members = rows.remove(project.id.as_str()).unwrap_or_default();
+            members.sort_by_key(|(i, _)| *i);
+            bucket.cards = members.into_iter().map(|(_, c)| c).collect();
+            buckets.push(bucket);
+        }
+        // Keep optimistic edits and panes not yet committed by the Host visible.
+        let mut positions: HashMap<_, _> = buckets
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (b.key.clone(), i))
+            .collect();
+        for space in s.library().session_groups_of(machine) {
+            let key = Group::Space(space.id.clone());
+            if !positions.contains_key(&key) {
+                positions.insert(key.clone(), buckets.len());
+                buckets.push(Bucket::new(key, space.name.clone(), space.folded));
+            }
+        }
+        let home = crate::platform::paths::home_dir();
+        for card in unbound {
+            let Some(pane) = card
+                .sessions
+                .iter()
+                .find(|p| p.remote_folder == view.folder)
+            else {
+                continue;
+            };
+            let key = if let Some(id) = &card.space {
+                Group::Space(id.clone())
+            } else if let Machine::Remote(device) = machine {
+                Group::Remote {
+                    device: device.clone(),
+                    project: "home".into(),
+                }
+            } else if let Some(path) = pane.folder.as_ref().filter(|p| **p != home) {
+                Group::Folder(path.clone())
+            } else {
+                Group::Chats
+            };
+            if let Group::Folder(path) = &key
+                && !positions.contains_key(&key)
+            {
+                positions.insert(key.clone(), buckets.len());
+                buckets.push(Bucket::new(
+                    key.clone(),
+                    path.file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned(),
+                    self.folded_groups.contains(&key),
+                ));
+            }
+            if let Some(index) = positions.get(&key) {
+                buckets[*index].cards.push(card);
+            }
+        }
+        if let Some(q) = query {
+            for b in &mut buckets {
+                if !b.name.to_lowercase().contains(q) {
+                    b.cards.retain(|c| Self::card_matches(s, c, q));
+                }
+            }
+            buckets.retain(|b| !b.cards.is_empty());
+        }
+        buckets
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn grouped_layout(
         &self,
         mut builder: LayoutBuilder,
         s: &Sessions,
         query: Option<&str>,
         style: CardRowStyle,
         stride: f32,
+        desc: &super::model::MachineDescriptor,
+        cx: &App,
     ) -> SidebarLayout {
-        let mut buckets = self.local_buckets(s, query);
+        let machine = &desc.machine;
+        let buckets = self.host_buckets(s, machine, query);
         let mut leaves = HashMap::new();
         for b in &buckets {
             if matches!(b.key, Group::Folder(_)) {
@@ -222,63 +363,16 @@ impl AgentSidebar {
             }
         }
         let browsing = self.search_open;
-        if !browsing {
-            // Keep a newly created Space reachable while its inline editor is open.
-            let editing = self.renaming.as_ref().and_then(|(n, _)| match n {
-                Naming::Space(id) => Some(Group::Space(id.clone())),
-                Naming::Card(id) => buckets
-                    .iter()
-                    .find(|b| b.cards.iter().any(|c| c.id == *id))
-                    .map(|b| b.key.clone()),
-            });
-            let mut left =
-                PROJECT_LIMIT
-                    - usize::from(editing.as_ref().is_some_and(|g| {
-                        *g != Group::Chats && buckets.iter().any(|b| b.key == *g)
-                    }));
-            buckets.retain(|b| {
-                if b.key == Group::Chats || Some(&b.key) == editing.as_ref() {
-                    return true;
-                }
-                if left == 0 {
-                    return false;
-                }
-                left -= 1;
-                true
-            });
-        }
         let height = builder.group_heading_height();
-        let placeholders = buckets
-            .iter()
-            .filter(|b| !b.folded && b.cards.is_empty() && matches!(b.key, Group::Space(_)))
-            .count();
-        let available = self.group_viewport
-            - height * buckets.len() as f32
-            - BOTTOM_PAD
-            - placeholders as f32 * SPACE_EMPTY_HEIGHT;
-        let sizes: Vec<_> = buckets
-            .iter()
-            .map(|b| {
-                if b.folded && !browsing {
-                    0
-                } else {
-                    b.cards.len()
-                }
-            })
-            .collect();
-        let slots = if browsing {
-            sizes
-        } else {
-            previews(&sizes, (available / stride.max(1.)) as usize)
-        };
         let mut sections = HashMap::new();
         let mut display_index = 0;
         let home = crate::platform::paths::home_dir();
         let mut rendered = HashSet::new();
         let mut headings = HashSet::new();
-        for (b, limit) in buckets.into_iter().zip(slots) {
+        for b in buckets {
             let folded = b.folded && !browsing;
-            let mut place = Place::loose(Machine::Local);
+            let limit = if folded { 0 } else { b.cards.len() };
+            let mut place = Place::loose(machine.clone());
             let mut parent = None;
             let mut heading_id = String::new();
             let (row_key, kind) = match &b.key {
@@ -316,13 +410,24 @@ impl AgentSidebar {
                         }),
                     )
                 }
+                Group::Remote { device, project } => {
+                    let key = format!("remote-project:{device}:{project}");
+                    (
+                        key.clone(),
+                        SidebarRowKind::ChatsHeading {
+                            machine: machine.clone(),
+                            key,
+                            indent: 0.,
+                        },
+                    )
+                }
                 Group::Space(id) => {
                     place.space = Some(id.clone());
                     (
                         format!("space-heading:{id}"),
                         SidebarRowKind::SpaceHeading {
                             space_id: id.clone(),
-                            machine: Machine::Local,
+                            machine: machine.clone(),
                             name: b.name.clone(),
                             folded,
                             summary: Self::summary(s, b.cards.iter().copied()),
@@ -390,6 +495,18 @@ impl AgentSidebar {
                 },
             );
         }
+        if desc.is_remote() {
+            self.append_path_groups(
+                &mut builder,
+                s,
+                desc,
+                style,
+                stride,
+                query,
+                &mut display_index,
+                cx,
+            );
+        }
         if query.is_some() && display_index == 0 {
             builder.push_row(
                 "search:no-matches".into(),
@@ -397,11 +514,7 @@ impl AgentSidebar {
                 SidebarRowKind::NoMatches,
             );
         }
-        builder.push_row(
-            "list:bottom-pad".into(),
-            BOTTOM_PAD,
-            SidebarRowKind::BottomPad,
-        );
+        builder.push_bottom_pad();
         let mut layout = builder.finish();
         layout.sections = sections;
         layout
@@ -414,11 +527,7 @@ impl AgentSidebar {
         t: &Theme,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let metrics = self
-            .layout
-            .mode
-            .group_heading
-            .expect("local grouped layout");
+        let metrics = self.layout.mode.group_heading.expect("grouped layout");
         let (id, selector) = match &section.key {
             Group::Chats => (
                 "home".to_owned(),
@@ -429,12 +538,29 @@ impl AgentSidebar {
                 let selector = format!("agent-sidebar-path-{id}");
                 (id, selector)
             }
+            Group::Remote { device, project } => {
+                let id = format!("remote-{device}-{project}");
+                (id.clone(), format!("agent-sidebar-path-{id}"))
+            }
             Group::Space(space) => (space.clone(), format!("agent-sidebar-heading-{space}")),
         };
         let generation = s.context().generation();
         let fold = section.key.clone();
         let new = fold.clone();
         let history = fold.clone();
+        // The computer's pencil already starts a home chat. Other groups
+        // retain their own target-specific Add button, including remote roots.
+        let home = matches!(section.key, Group::Chats)
+            || matches!(&section.key, Group::Remote { project, .. } if project == "home");
+        let search = home
+            && self.view.machine_header.as_ref().is_some_and(|header| {
+                use po_ui_templates::sidebar::Button;
+                let buttons = header.after_title.iter().chain(&header.trailing);
+                buttons.clone().any(|b| *b == Button::NewChat)
+                    && !buttons.clone().any(|b| *b == Button::Search)
+            });
+        let arrow = format!("agent-sidebar-group-chevron-{id}");
+        let label = format!("agent-sidebar-group-label-{id}");
         let count = section.chat_count;
         let count_id = format!("agent-sidebar-group-count-{id}");
         let new_id = format!("agent-sidebar-group-new-{id}");
@@ -455,8 +581,6 @@ impl AgentSidebar {
             .pr(px(visuals::spacing().tight))
             .items_center()
             .gap(px(visuals::spacing().tight))
-            .text_size(px((theme::ty().left.content - 1.).max(11.)))
-            .text_color(theme::location_ink(t))
             .when_some(space.clone(), |d, space| {
                 d.on_mouse_down(
                     MouseButton::Right,
@@ -471,8 +595,8 @@ impl AgentSidebar {
                     .id(SharedString::from(format!("agent-sidebar-group-fold-{id}")))
                     .h_full()
                     .min_w_0()
-                    .flex_1()
                     .items_center()
+                    .flex_1()
                     .gap(px(visuals::spacing().tight))
                     .cursor(theme::clickable_cursor())
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -483,27 +607,81 @@ impl AgentSidebar {
                         }
                         if let Group::Space(id) = &fold {
                             this.sessions
-                                .update(cx, |s, cx| s.fold_space(id, !folded, cx));
+                                .update(cx, |s, cx| s.fold_session_group(id, !folded, cx));
                         } else if !this.folded_groups.remove(&fold) {
                             this.folded_groups.insert(fold.clone());
                         }
                         this.mark_dirty(cx);
                     }))
-                    .child(div().min_w_0().truncate().child(section.name.clone()))
+                    .child(
+                        div()
+                            .debug_selector(move || arrow.clone())
+                            .flex_none()
+                            .w(px(ROW_MARK))
+                            .h(px(visuals::sidebar().mark_size))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .when(!self.search_open, |d| {
+                                d.child(
+                                    Icon::new("chevron-right")
+                                        .rotate(if folded {
+                                            0.
+                                        } else {
+                                            std::f32::consts::FRAC_PI_2
+                                        })
+                                        .with_size(px(visuals::sidebar().mark_size))
+                                        .stroke(visuals::sidebar().disclosure_stroke)
+                                        .color(theme::location_ink(t)),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .pl(px((self.identity_gap() - visuals::spacing().tight).max(0.)))
+                            .child(
+                                self.group_label(section.name.clone(), t)
+                                    .debug_selector(move || label.clone()),
+                            ),
+                    )
                     .when_some(section.parent.clone(), |d, parent| {
-                        d.child(div().min_w_0().truncate().text_color(ink).child(parent))
-                    })
-                    .when(!self.search_open, |d| {
                         d.child(
-                            Icon::new("chevron-right")
-                                .rotate(if folded {
-                                    0.
-                                } else {
-                                    std::f32::consts::FRAC_PI_2
-                                })
-                                .with_size(px(visuals::sidebar().detail_icon))
-                                .stroke(visuals::sidebar().disclosure_stroke)
-                                .color(ink),
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(theme::ty().left.meta))
+                                .text_color(ink)
+                                .child(parent),
+                        )
+                    })
+                    .when(count > 0, |d| {
+                        d.child(
+                            h_flex()
+                                .id(SharedString::from(count_id.clone()))
+                                .debug_selector(move || count_id.clone())
+                                .h_full()
+                                .flex_shrink_0()
+                                .items_center()
+                                .px(px(visuals::spacing().tight))
+                                .rounded(px(visuals::corners().button))
+                                .hover(move |d| d.bg(hover))
+                                .text_color(ink)
+                                .text_size(px(theme::ty().left.meta))
+                                .cursor(theme::clickable_cursor())
+                                .child(count.to_string())
+                                .tooltip(tooltip(tr("native.launcher.allHistory")))
+                                .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
+                                    cx.stop_propagation();
+                                    if this.sessions.read(cx).context().is_current(generation) {
+                                        this.open_group_history(
+                                            history.clone(),
+                                            e.position(),
+                                            window,
+                                            cx,
+                                        );
+                                    }
+                                })),
                         )
                     }),
             )
@@ -514,27 +692,23 @@ impl AgentSidebar {
                     visuals::sidebar().detail_icon,
                 ))
             })
-            .when(count > 0, |d| {
+            .when(search && !self.search_open, |d| {
                 d.child(
-                    h_flex()
-                        .id(SharedString::from(count_id.clone()))
-                        .debug_selector(move || count_id.clone())
-                        .h_full()
-                        .flex_shrink_0()
-                        .items_center()
-                        .px(px(visuals::spacing().tight))
-                        .rounded(px(visuals::corners().button))
-                        .hover(move |d| d.bg(hover))
-                        .text_color(ink)
-                        .text_size(px(theme::ty().left.meta))
-                        .cursor(theme::clickable_cursor())
-                        .child(count.to_string())
-                        .tooltip(tooltip(tr("native.launcher.allHistory")))
-                        .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
-                            if this.sessions.read(cx).context().is_current(generation) {
-                                this.open_group_history(history.clone(), e.position(), window, cx);
-                            }
-                        })),
+                    div()
+                        .debug_selector(|| "agent-sidebar-group-search".into())
+                        .child(
+                            RowActionButton::new(
+                                "agent-sidebar-chats-search",
+                                Icon::new("search")
+                                    .small()
+                                    .stroke(visuals::sidebar().action_stroke),
+                            )
+                            .quiet()
+                            .label(tr("puppytwo.sidebar.search"))
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.focus_search(window, cx)),
+                            ),
+                        ),
                 )
             })
             .when_some(space, |d, space| {
@@ -551,29 +725,43 @@ impl AgentSidebar {
                     )),
                 )
             })
-            .child(
-                div().debug_selector(move || new_id.clone()).child(
-                    RowActionButton::new(
-                        SharedString::from(format!("agent-sidebar-group-add-{id}")),
-                        Icon::new("plus")
-                            .small()
-                            .stroke(visuals::sidebar().action_stroke),
+            // A folder label is not an executable grant. Never launch a child
+            // project's new chat in the parent home by mistake.
+            .when(
+                !search && (home || !matches!(&new, Group::Remote { .. })),
+                |d| {
+                    d.child(
+                        div().debug_selector(move || new_id.clone()).child(
+                            RowActionButton::new(
+                                SharedString::from(format!("agent-sidebar-group-add-{id}")),
+                                Icon::new("plus")
+                                    .small()
+                                    .stroke(visuals::sidebar().action_stroke),
+                            )
+                            .quiet()
+                            .label(tr("puppytwo.sidebar.newChatHere"))
+                            .on_click(cx.listener(
+                                move |this, _, window, cx| {
+                                    if !this.sessions.read(cx).context().is_current(generation) {
+                                        return;
+                                    }
+                                    match &new {
+                                        Group::Remote { device, .. } => {
+                                            this.new_remote_chat(device.clone(), window, cx)
+                                        }
+                                        Group::Chats => this.new_local_chat(window, cx),
+                                        Group::Folder(root) => this.sessions.update(cx, |s, cx| {
+                                            s.local_launcher_at(root.clone(), window, cx)
+                                        }),
+                                        Group::Space(id) => {
+                                            this.new_session(Some(id.clone()), window, cx)
+                                        }
+                                    }
+                                },
+                            )),
+                        ),
                     )
-                    .quiet()
-                    .label(tr("puppytwo.sidebar.newChatHere"))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        if !this.sessions.read(cx).context().is_current(generation) {
-                            return;
-                        }
-                        match &new {
-                            Group::Chats => this.new_local_chat(window, cx),
-                            Group::Folder(root) => this
-                                .sessions
-                                .update(cx, |s, cx| s.local_launcher_at(root.clone(), window, cx)),
-                            Group::Space(id) => this.new_session(Some(id.clone()), window, cx),
-                        }
-                    })),
-                ),
+                },
             )
             .into_any_element()
     }

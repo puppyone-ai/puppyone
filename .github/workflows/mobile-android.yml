@@ -7,6 +7,10 @@ name: Android app
 # It runs only when the Android app or something the bridge is built from changes.
 on:
   workflow_call:
+    inputs:
+      snapshot:
+        type: string
+        default: ''
   workflow_dispatch:
 
 permissions:
@@ -25,6 +29,8 @@ jobs:
       CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.snapshot || github.sha }}
       - name: Cache Cargo registry and Android bridge build
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:

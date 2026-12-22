@@ -32,7 +32,8 @@ def require(condition, message):
 
 def context():
     head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
-    require(head == os.environ['GITHUB_SHA'], 'checkout is not the requested commit')
+    requested = 'NIGHTLY_SHA' if os.getenv('GITHUB_EVENT_NAME') == 'schedule' else 'GITHUB_SHA'
+    require(head == os.environ[requested], 'checkout is not the requested commit')
     return {'baseCommit': head, 'runId': os.environ['GITHUB_RUN_ID'],
             'repository': os.environ['GITHUB_REPOSITORY']}
 
@@ -109,6 +110,26 @@ def combine(parts, expected, hashes, *, full, prior=None):
             'releaseBinarySha256': digest}
 
 
+MATRIX = ('mac', 'windows', 'linux', 'linux_packages', 'packages', 'host', 'mobile',
+          'ios', 'android', 'bridge', 'diagnostics', 'full', 'cross', 'receipt')
+
+
+def matrix_evidence(plan):
+    require(all(plan.get(key) is True for key in MATRIX) and not plan.get('reuse')
+            and plan.get('quick') is False and plan.get('sections') == list(SECTIONS)
+            and plan.get('installer') in ('light', 'full'), 'incomplete release matrix')
+    return {'schema': 1, 'required': list(MATRIX), 'installer': plan['installer']}
+
+
+def validate_matrix(proof):
+    require(isinstance(proof, dict) and proof.get('schema') == 1
+            and proof.get('required') == list(MATRIX) and proof.get('installer') in ('light', 'full'),
+            'missing full platform evidence')
+    if proof['installer'] == 'light':
+        require(os.getenv('NSIS_PARITY') == 'approved-v1', 'light installer policy revoked')
+    return proof
+
+
 def validate_candidate(receipt, run_id):
     """Publishing requires the complete gate from the selected push run."""
     require(receipt.get('runId') == str(run_id), 'wrong acceptance run')
@@ -136,6 +157,10 @@ def join(full, prior=None):
              for p in OUT.glob('*-section.json')}
     report = combine(parts, context(), source_hashes(), full=full, prior=prior)
     if full and os.environ.get('GITHUB_EVENT_NAME') == 'push':
+        if prior:
+            report['platformMatrix'] = validate_matrix(json.loads((OUT / 'prior-matrix.json').read_text()))
+        else:
+            report['platformMatrix'] = matrix_evidence(json.loads(os.environ['RELEASE_PLAN']))
         report['sourceTree'] = subprocess.check_output(
             ['git', 'rev-parse', 'HEAD^{tree}'], cwd=ROOT, text=True).strip()
         if os.environ.get('GITHUB_REF') == 'refs/heads/qubits':

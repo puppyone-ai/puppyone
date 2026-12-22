@@ -530,7 +530,10 @@ fn normalize_hook_run(method: &str, params: &Value, thread_id: &Value, turn_id: 
         "interrupt",
     ];
     let run = &params["run"];
-    let Some(id) = run["id"].as_str().filter(|id| !id.is_empty() && id.len() <= 128) else {
+    let Some(id) = run["id"]
+        .as_str()
+        .filter(|id| !id.is_empty() && id.len() <= 4096)
+    else {
         return Vec::new();
     };
     if run["scope"] != "turn"
@@ -539,7 +542,17 @@ fn normalize_hook_run(method: &str, params: &Value, thread_id: &Value, turn_id: 
     {
         return Vec::new();
     }
-    let label = match run["eventName"].as_str().filter(|name| EVENTS.contains(name)) {
+    // Native hook ids can contain the absolute hooks.json path, and one id
+    // repeats across turns. The two phases of a run must still share an id.
+    let mut key = blake3::Hasher::new();
+    key.update(js::str_or_empty(Some(turn_id)).as_bytes());
+    key.update(&[0]);
+    key.update(id.as_bytes());
+    let item_id = format!("hook:{}", key.finalize().to_hex());
+    let hook_event = run["eventName"]
+        .as_str()
+        .filter(|name| EVENTS.contains(name));
+    let label = match hook_event {
         Some(name) => format!("Hook · {name}"),
         None => "Hook".to_owned(),
     };
@@ -554,10 +567,11 @@ fn normalize_hook_run(method: &str, params: &Value, thread_id: &Value, turn_id: 
         kind,
         thread_id,
         turn_id,
-        &json!(format!("hook:{id}")),
+        &json!(item_id),
         json!({
             "kind": "hook",
             "tool": "hook",
+            "metadata": { "hookEvent": hook_event },
             "label": label,
             "status": status,
             "input": {},

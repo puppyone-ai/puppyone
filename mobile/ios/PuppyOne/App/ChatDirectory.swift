@@ -46,6 +46,8 @@ final class ChatDirectory {
     struct Group: Identifiable {
         let id: String
         let chats: [ChatModel]
+        var projectName: String?
+        var isChatsProject = false
     }
 
     /// Folder IDs, never display names or the composer's selection, define the scope.
@@ -56,10 +58,20 @@ final class ChatDirectory {
             $0.sessionId?.isEmpty == false && (history || !$0.historyOnly)
         }, by: \.f)
         var seen = Set<String>()
-        return computer.folders.compactMap { folder in
-            guard seen.insert(folder).inserted, let rows = grouped[folder] else { return nil }
+        return computer.folders.flatMap { folder -> [Group] in
+            guard seen.insert(folder).inserted, let rows = grouped[folder] else { return [] }
             var sessions = Set<String>()
-            return Group(id: folder, chats: rows.filter { sessions.insert($0.sessionId ?? "").inserted })
+            let unique = rows.filter { sessions.insert($0.sessionId ?? "").inserted }
+            let projects = Dictionary(grouping: unique, by: { $0.hostProject?.id })
+            return projects.values.sorted {
+                ($0.first?.hostProject?.rank ?? .max) < ($1.first?.hostProject?.rank ?? .max)
+            }.map { items in
+                guard let project = items.first?.hostProject else { return Group(id: folder, chats: items) }
+                let ordered = items.sorted { ($0.hostProject?.position ?? .max) < ($1.hostProject?.position ?? .max) }
+                return Group(id: "\(folder):\(project.id)", chats: ordered,
+                             projectName: project.name.isEmpty ? computer.label(for: folder) : project.name,
+                             isChatsProject: project.id == "home")
+            }
         }
     }
 

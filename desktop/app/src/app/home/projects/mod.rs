@@ -9,8 +9,8 @@ mod row;
 mod tile;
 mod toolbar;
 
+pub(in crate::app::home) use crate::app::space_swipe::SpaceSwipeGesture;
 pub(in crate::app::home) use groups_view::SpacesUnavailableNote;
-pub(in crate::app::home) use machine_views::SpaceSwipeGesture;
 
 use super::*;
 use crate::features::settings::{HomepageLayout, HomepageSort};

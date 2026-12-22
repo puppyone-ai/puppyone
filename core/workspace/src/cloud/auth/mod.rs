@@ -4,6 +4,8 @@ mod http;
 pub mod model;
 pub mod reservation;
 mod result_page;
+mod routes;
+pub(crate) use routes::Routes;
 mod service;
 mod store;
 mod transport;

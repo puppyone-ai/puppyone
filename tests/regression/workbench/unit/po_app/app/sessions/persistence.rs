@@ -8,7 +8,6 @@ fn session(title: &str) -> Session {
     c.saved = Some(RetainedItem::Chat {
         runtime: Runtime::from_static("codex").to_provider_id(),
         thread: Some(format!("thread-{title}")),
-        title: title.into(),
         runtime_id: Some("codex".into()),
     });
     c
@@ -25,6 +24,38 @@ fn titles(library: &Library, place: &Place) -> Vec<String> {
         .filter(|c| c.place() == *place)
         .filter_map(|c| c.title().map(str::to_owned))
         .collect()
+}
+
+#[test]
+fn chat_title_upgrades_an_old_manual_label_without_serializing_a_second_title() {
+    let mut original = Library::default();
+    let mut row = card("Host summary");
+    row.name = Some("My name".into());
+    original.insert_first(row);
+    let mut old = to_saved(&original).unwrap();
+    old["cards"][0]["chats"][0]["saved"]["Chat"]["title"] = "Stale prompt".into();
+    let mut library = read_library(old).unwrap();
+    let chat = library.cards[0].sessions[0].clone();
+    assert_eq!(chat.title, "My name");
+    assert!(chat.import_name);
+    assert!(library.cards[0].name.is_none());
+    assert!(!library.cards[0].sessions[0].set_record_title("Old summary"));
+    // Offline before the acknowledgement. Retry the same write on restart.
+    let pending = to_saved(&library).unwrap();
+    assert!(
+        pending["cards"][0]["chats"][0]["saved"]["Chat"]
+            .get("title")
+            .is_none()
+    );
+    let mut restored = read_library(pending).unwrap();
+    assert!(restored.accept_chat_title(&chat, "My name".into()));
+    let saved = to_saved(&restored).unwrap();
+    assert_eq!(saved.to_string().matches("My name").count(), 1);
+    assert!(!saved.to_string().contains("import_name"));
+    assert_eq!(
+        read_library(saved).unwrap().cards[0].title(),
+        Some("My name")
+    );
 }
 
 #[test]
@@ -58,6 +89,58 @@ fn a_card_keeps_saving_its_sessions_as_chats() {
 }
 
 #[test]
+fn legacy_client_origin_is_ignored_without_changing_a_split_card_or_its_agent() {
+    let mut library = Library::default();
+    let a = card("a");
+    let id = a.id.clone();
+    library.insert_first(a);
+    assert!(library.add_session(&id, session("b"), None));
+    let expected = to_saved(&library).unwrap();
+    let mut legacy = expected.clone();
+    legacy["cards"][0]["chats"][1]["remote_initiated"] = true.into();
+    let restored = read_library(legacy).unwrap();
+    assert_eq!(restored.card(&id), library.card(&id));
+    assert_eq!(to_saved(&restored).unwrap(), expected);
+}
+
+#[test]
+fn peer_updates_reuse_local_chats_and_never_mark_their_origin() {
+    use crate::features::hosts::LocalRemoteSessionInfo;
+    use crate::workspace::hosts::status_client::RemoteSessionState;
+
+    let mut library = Library::default();
+    let mut existing = card("existing");
+    existing.sessions[0].folder = Some(PathBuf::from("/work"));
+    library.insert_first(existing);
+    let before = to_saved(&library).unwrap();
+    let update = |id: &str| LocalRemoteSessionInfo {
+        session_id: id.into(),
+        workspace_root: PathBuf::from("/work"),
+        state: RemoteSessionState::Running,
+        occurred_at: String::new(),
+    };
+    assert!(!library.reconcile_local_host_sessions(&[update("thread-existing")]));
+    assert_eq!(to_saved(&library).unwrap(), before);
+
+    let observations = [update("thread-existing"), update("thread-new")];
+    assert!(library.reconcile_local_host_sessions(&observations));
+    assert!(!library.reconcile_local_host_sessions(&observations));
+    let saved = to_saved(&library).unwrap();
+    let restored = read_library(saved.clone()).unwrap();
+    assert_eq!(restored.cards.len(), 2);
+    assert_eq!(restored.cards[0], library.cards[0]);
+    let new = &restored.cards[1].sessions[0];
+    assert_eq!(new.machine(), Machine::Local);
+    assert_eq!(new.folder.as_deref(), Some(Path::new("/work")));
+    assert_eq!(new.thread_id(), Some("thread-new"));
+    assert!(
+        saved["cards"][1]["chats"][0]
+            .get("remote_initiated")
+            .is_none()
+    );
+}
+
+#[test]
 fn recent_sends_survive_restore_without_rewriting_legacy_order_or_spaces() {
     let mut library = Library::default();
     library.insert_last(card("first"));
@@ -88,11 +171,11 @@ fn recent_sends_survive_restore_without_rewriting_legacy_order_or_spaces() {
 #[test]
 fn a_folded_space_is_saved_folded() {
     let mut l = Library::default();
-    let work = l.add_space(Machine::Local, "Work".into());
-    let home = l.add_space(Machine::Local, "Home".into());
+    let work = l.add_session_group(Machine::Local, "Work".into());
+    let home = l.add_session_group(Machine::Local, "Home".into());
     l.insert_first(card("a"));
-    assert!(l.fold_space(&work, true));
-    assert!(!l.fold_space(&work, true), "already folded");
+    assert!(l.fold_session_group(&work, true));
+    assert!(!l.fold_session_group(&work, true), "already folded");
     let saved = to_saved(&l).unwrap();
     let back = read_library(saved.clone()).unwrap();
     assert!(back.space(&work).unwrap().folded);
@@ -217,13 +300,13 @@ fn v2_local_libraries_migrate_and_v3_roundtrips_cloud_machines() {
         "archived": []
     });
     let restored_v2 = read_library(v2).unwrap();
-    assert_eq!(restored_v2.spaces_of(&Machine::Local).count(), 1);
+    assert_eq!(restored_v2.session_groups_of(&Machine::Local).count(), 1);
     assert_eq!(restored_v2.card("c1").unwrap().machine, Machine::Local);
 
     // v3 saves and restores Cloud Machines (`Personal Machine` / `Team Machine`) with `cloud_project`.
     let mut l = Library::default();
     let team = Machine::cloud("org-team-42");
-    let space = l.add_space(team.clone(), "Release".into());
+    let space = l.add_session_group(team.clone(), "Release".into());
     let mut s = Session::cloud_draft("proj-cloud-7");
     s.title = "Deploy check".into();
     s.saved = session("Deploy check").saved;
@@ -241,7 +324,7 @@ fn v2_local_libraries_migrate_and_v3_roundtrips_cloud_machines() {
     );
 
     let back = read_library(saved).unwrap();
-    assert_eq!(back.spaces_of(&team).count(), 1);
+    assert_eq!(back.session_groups_of(&team).count(), 1);
     let restored = back.card(&card_id).unwrap();
     assert_eq!(restored.machine, team);
     assert_eq!(restored.space.as_deref(), Some(space.as_str()));

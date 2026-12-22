@@ -2,7 +2,7 @@ import SwiftUI
 
 // The parts of a computer's page (v6): the title (the computer and its name with ⌄, tap to see the others), the
 // other computers that show above the page, the icon tabs at the bottom, the count of what waits elsewhere, its
-// chats (two lines each), and what an empty computer says.
+// chats, and what an empty computer says.
 
 extension ComputerTab {
     var glyph: TabGlyphKind {
@@ -138,36 +138,6 @@ struct ComputerSwitcher: View {
     }
 }
 
-/// The computer's views as tabs at the bottom (v7): PuppyOne's minimal custom glyphs, outline at rest and
-/// filled in a small pill when chosen; no bar around them.
-struct ComputerTabBar: View {
-    var tabs: [ComputerTab]
-    var selection: ComputerTab
-    var select: (ComputerTab) -> Void
-
-    var body: some View {
-        HStack(spacing: 24) {
-            ForEach(tabs, id: \.self) { t in
-                let on = t == selection
-                Button { select(t) } label: {
-                    TabGlyph(kind: t.glyph, selected: on, size: 22)
-                        .frame(width: 64, height: 32)
-                        .background(Capsule().fill(on ? PO.selected : .clear))
-                        .frame(height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(t.title)
-                .accessibilityIdentifier("tab-\(t.rawValue)")
-                .accessibilityAddTraits(on ? .isSelected : [])
-                .accessibilityShowsLargeContentViewer { Label(t.title, systemImage: t.symbol) }
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 4)
-    }
-}
-
 /// Beside Back: how many chats wait for you on the other computers (Back to Home shows them all).
 struct AsksBadge: View {
     var count: Int
@@ -179,8 +149,7 @@ struct AsksBadge: View {
     }
 }
 
-/// A computer's chats, opening with the thin strip (how many chats, and which folder a new chat lands in),
-/// then rows grouped by the authorized workspace on personal Hosts.
+/// The top strip doubles as the first chat heading. Later projects share its typography and insets.
 struct ComputerChatList: View {
     @Environment(AppStore.self) private var store
     var c: Computer
@@ -189,26 +158,20 @@ struct ComputerChatList: View {
     var pickFolder: (String) -> Void
     var suggest: (String) -> Void
 
-    @State private var history = false
-
     var body: some View {
-        let groups = store.directory.groups(on: c, history: history)
-        let chats = groups.flatMap(\.chats)
-        ChatsStrip(c: c, chats: chats, folder: folder, pickFolder: pickFolder)
-            .task(id: c.id) { store.loadMissingCloudHistory(on: c) }
-        if c.isPersonalHost && (history || store.directory.chats(on: c.id).contains(where: { $0.historyOnly })) {
-            Picker("Chat list", selection: $history) {
-                Text("Chats").tag(false)
-                Text("History").tag(true)
+        let groups = store.directory.groups(on: c, history: false)
+        let empty = groups.allSatisfy { $0.chats.isEmpty }
+        let layout = ChatListLayout(c, groups: groups, folder: folder)
+        TabStrip(tab: .chats, section: layout.heading(for: layout.groups.first, on: c)) {
+            if layout.showFolderPicker {
+                ChatFolderPicker(c: c, folder: folder, pickFolder: pickFolder)
             }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, 22)
-            .accessibilityIdentifier("personal-chat-list")
         }
+        .task(id: c.id) { store.loadMissingCloudHistory(on: c) }
         if c.isPersonalHost && c.canStartChat {
-            PersonalChatHistory(computer: c, refreshID: refreshID, empty: chats.isEmpty,
+            PersonalChatHistory(computer: c, refreshID: refreshID, empty: empty,
                                 canStart: c.canSend(in: folder), suggest: suggest)
-        } else if chats.isEmpty {
+        } else if empty {
             if c.isPersonalHost {
                 Notice(title: c.paused ? "Access paused" : c.status == .offline ? "Computer offline" : "No Agent access",
                        text: c.status.isUp ? "Allow Agents in a shared folder on \(c.name). Screen sharing is separate." : nil)
@@ -216,12 +179,12 @@ struct ComputerChatList: View {
                 Ring().frame(maxWidth: .infinity, minHeight: 44).accessibilityLabel("Loading chats")
             } else if c.canSend(in: folder) { ComputerGreeting(c: c, suggest: suggest) }
         }
-        if !chats.isEmpty {
+        if !empty {
             VStack(alignment: .leading, spacing: 0) {
                 LazyVStack(spacing: 0) {
-                    ForEach(groups) { group in
-                        if c.isPersonalHost {
-                            PersonalChatGroupHeader(computer: c, group: group)
+                    ForEach(layout.groups) { group in
+                        if group.id != layout.groups.first?.id, let heading = layout.heading(for: group, on: c) {
+                            TabStrip(tab: .chats, section: heading) { EmptyView() }
                         }
                         ForEach(group.chats, id: \.id) { ch in
                             NavigationLink(value: Route.chat(ch.id)) {
@@ -242,63 +205,38 @@ struct ComputerChatList: View {
     }
 }
 
-/// The top strip on Chats: how many chats and what is active on the left; the folder new chats run in on the right.
-private struct ChatsStrip: View {
+/// Selecting a destination for the draft does not filter the visible conversations.
+private struct ChatFolderPicker: View {
     var c: Computer
-    var chats: [ChatModel]
     var folder: String?
     var pickFolder: (String) -> Void
 
     var body: some View {
-        let working = chats.filter { $0.st == .working }.count
-        let waiting = chats.filter { $0.st == .approval }.count
-        TabStrip {
-            HStack(spacing: 6) {
-                Text(chats.count == 1 ? String(localized: "1 chat") : String(localized: "\(chats.count) chats"))
-                    .fontWeight(.semibold).foregroundStyle(PO.ink)
-                if working > 0 {
-                    Text("·").foregroundStyle(PO.subtle.opacity(0.6))
-                    Text(String(localized: "\(working) working")).foregroundStyle(PO.subtle)
-                }
-                if waiting > 0 {
-                    Text("·").foregroundStyle(PO.subtle.opacity(0.6))
-                    Text(String(localized: "\(waiting) needs you")).foregroundStyle(PO.amber)
+        let name = folder.map(c.label(for:))
+        Menu {
+            ForEach(c.folders, id: \.self) { id in
+                Button { pickFolder(id) } label: {
+                    if id == folder { Label(c.label(for: id), systemImage: "checkmark") }
+                    else { Text(c.label(for: id)) }
                 }
             }
-            .lineLimit(1)
-        } trailing: {
-            if !c.folders.isEmpty {
-                if c.folders.count > 1 || folder == nil {
-                    Menu {
-                        ForEach(c.folders, id: \.self) { name in
-                            Button { pickFolder(name) } label: {
-                                if name == folder { Label(c.label(for: name), systemImage: "checkmark") } else { Text(c.label(for: name)) }
-                            }
-                        }
-                    } label: {
-                        HStack(spacing: 5) {
-                            FileTile(kind: "folder", size: 17)
-                            Text(folder.map(c.label(for:)) ?? String(localized: "Choose folder")).foregroundStyle(PO.ink).lineLimit(1).frame(maxWidth: 140)
-                            Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(PO.subtle)
-                        }
-                        .frame(minHeight: 22).padding(.vertical, 11).contentShape(Rectangle())
-                    }
-                    .padding(.vertical, -11)
-                    .accessibilityLabel(folder.map(c.label(for:)) ?? String(localized: "Choose folder"))
-                    .accessibilityIdentifier("chats-folder")
-                } else if let folder {
-                    HStack(spacing: 5) {
-                        FileTile(kind: "folder", size: 17)
-                        Text(c.label(for: folder)).foregroundStyle(PO.ink).lineLimit(1).frame(maxWidth: 140)
-                    }
-                }
+        } label: {
+            HStack(spacing: 5) {
+                Text(name.map { String(localized: "New in \($0)") } ?? String(localized: "Choose folder"))
+                    .lineLimit(1).truncationMode(.middle)
+                Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
             }
+            .foregroundStyle(PO.muted)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
+        .accessibilityLabel(name ?? String(localized: "Choose folder"))
+        .accessibilityHint("Choose where a new chat starts")
+        .accessibilityIdentifier("chats-folder")
     }
 }
 
-/// A chat on a computer's page: who works on it; its title (bold while it waits for you); under it, the Agent and
-/// desktop's status language ("is working" with rising dots, amber "needs you", or when it last moved).
+/// Keep the title and right-aligned time on one baseline. VoiceOver also names the Agent.
 private struct ComputerChatRow: View {
     var chat: ChatModel
     var dim = false
@@ -307,32 +245,28 @@ private struct ComputerChatRow: View {
         #if DEBUG
         let _ = RenderCount.tick("ComputerChatRow#\(chat.id)")
         #endif
-        HStack(spacing: 14) {
-            AgentMark(kind: chat.agent, size: 22).opacity(dim ? 0.5 : 1)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(chat.t).font(PO.text).fontWeight(chat.st == .approval ? .semibold : .regular)
-                    .foregroundStyle(dim ? PO.muted : PO.ink).lineLimit(1)
-                HStack(spacing: 6) {
-                    if chat.st == .approval { WaitingDot(size: 6) }
-                    Text(second).lineLimit(1)
-                    if chat.st == .working { RisingDots().padding(.leading, -2) }
-                }
-                .font(PO.note)
-                .foregroundStyle(chat.st == .approval ? PO.amber : PO.subtle)
-            }
-            Spacer(minLength: 8)
-            switch chat.st {
-            case .working: Ring().frame(width: 16)
-            case .approval:
-                Text("Review").font(PO.note.weight(.semibold)).foregroundStyle(PO.ink)
-                    .padding(.horizontal, 12).frame(height: 32)
-                    .background(Capsule().fill(PO.surface2))
-            default: EmptyView()
-            }
+        ComputerListRow(title: Text(chat.t).fontWeight(chat.st == .approval ? .semibold : .regular)) {
+            ChatAgentMark(kind: chat.agent, size: 20).opacity(dim ? 0.5 : 1)
+        } trailing: {
+            trailing
         }
-        .padding(.horizontal, 12)
-        .frame(minHeight: 62)
-        .contentShape(Rectangle())
+        .foregroundStyle(dim ? PO.muted : PO.ink)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(chat.t)
+        .accessibilityValue(second)
+    }
+
+    @ViewBuilder private var trailing: some View {
+        switch chat.st {
+        case .working: Ring().frame(width: 16)
+        case .approval:
+            Text("Review").font(PO.note.weight(.semibold)).foregroundStyle(PO.ink)
+                .padding(.horizontal, 12).frame(height: 32)
+                .background(Capsule().fill(PO.surface2))
+        case .queued: Text("Waiting")
+        default:
+            Text(ChatListLayout.timestamp(chat.updated, fallback: chat.tm))
+        }
     }
 
     private var second: String {

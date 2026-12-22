@@ -561,6 +561,193 @@ fn resumes_immediately_from_the_retired_in_memory_snapshot_after_provider_exit()
 }
 
 #[test]
+fn a_new_chat_on_the_same_channel_does_not_discard_another_views_idle_session() {
+    use crate::agent::runtime::sender::Sender;
+    run(async {
+        let h = create_service_harness(HarnessOptions::default());
+        let a = Sender::channel(11, Rc::new(|_| {}), Some(12));
+        let b = Sender::channel(12, Rc::new(|_| {}), Some(11));
+        let root = "/workspace";
+        let create = json!({"runtimeId":"codex"});
+        let first = h.service.create_session(&a, &create, root).await.unwrap();
+        let open = json!({"sessionId": first["session"]["id"], "runtimeId":"codex"});
+        h.adapter(0)
+            .exit(json!({"expected":false,"diagnostics":"idle transport closed"}));
+        settle().await;
+        let previous = h.service.open_session(&b, &open, root).await.unwrap();
+        let sibling = h.service.create_session(&a, &create, root).await.unwrap();
+        assert_ne!(sibling["session"]["id"], first["session"]["id"]);
+        let next = h.service.open_session(&b, &open, root).await.unwrap();
+        assert_eq!(
+            next["snapshot"]["session"]["instanceId"],
+            first["session"]["instanceId"]
+        );
+        assert_eq!(
+            previous["snapshot"]["session"]["instanceId"],
+            first["session"]["instanceId"]
+        );
+        assert_eq!(h.adapters.borrow().len(), 2);
+    });
+}
+
+#[test]
+fn concurrent_owner_resumes_wait_for_native_readiness_and_recheck_the_original_identity() {
+    use crate::agent::runtime::sender::Sender;
+    run(async {
+        let h = create_service_harness(HarnessOptions {
+            on_adapter: Some(Rc::new(|adapter| {
+                adapter.once("resumeSession", |request| {
+                    Box::pin(async move {
+                        tokio::task::yield_now().await;
+                        assert_eq!(request["threadId"], "thread-1");
+                        assert_eq!(request["model"], "gpt-5");
+                        Ok(json!({"providerSessionId":"thread-1", "model":"gpt-5"}))
+                    })
+                });
+            })),
+            ..Default::default()
+        });
+        let a = Sender::channel(11, Rc::new(|_| {}), Some(12));
+        let b = Sender::channel(12, Rc::new(|_| {}), Some(11));
+        let (other, _) = create_sender(13);
+        let root = "/workspace";
+        let original = h
+            .service
+            .create_session(&a, &json!({"runtimeId":"codex", "itemId":"original"}), root)
+            .await
+            .unwrap();
+        let id = &original["session"]["id"];
+        let request = json!({"sessionId": id, "runtimeId":"codex"});
+        h.adapter(0)
+            .exit(json!({"expected":false, "diagnostics":"idle transport closed"}));
+        settle().await;
+        assert_eq!(h.service.get_session_count(), 0);
+        let opened = h.service.open_session(&b, &request, root).await.unwrap();
+        assert_eq!(opened["status"], "opened");
+        assert_eq!(
+            opened["snapshot"]["session"]["instanceId"],
+            original["session"]["instanceId"]
+        );
+        assert_eq!(
+            h.adapters.borrow().len(),
+            1,
+            "reading an idle session must not boot a CLI"
+        );
+        assert!(
+            h.service
+                .resume_session(&other, &request, root)
+                .await
+                .is_err()
+        );
+        assert!(
+            h.service
+                .resume_session(&b, &request, "/other")
+                .await
+                .is_err()
+        );
+        assert!(
+            h.service
+                .resume_session(&b, &json!({"sessionId":id,"runtimeId":"claude"}), root)
+                .await
+                .is_err()
+        );
+        let (peer, local) = tokio::join!(
+            h.service.resume_session(&b, &request, root),
+            h.service.resume_session(&a, &request, root),
+        );
+        let peer = peer.unwrap();
+        let local = local.unwrap();
+        assert_eq!(peer["session"]["id"], *id);
+        assert_ne!(
+            original["session"]["instanceId"],
+            peer["session"]["instanceId"]
+        );
+        assert_eq!(
+            local["session"]["instanceId"],
+            peer["session"]["instanceId"]
+        );
+        assert_eq!(local["control"]["connection"]["status"], "connected");
+        assert_eq!(
+            h.adapters.borrow().len(),
+            2,
+            "one original and one resumed adapter"
+        );
+        assert_eq!(h.adapter(1).calls("resumeSession").len(), 1);
+        let stale = json!({"sessionId":id,"instanceId":original["session"]["instanceId"]});
+        assert!(h.service.attach_session(&a, &stale, root).is_err());
+        assert!(
+            h.service
+                .close_session(&b, &stale, Some(root))
+                .await
+                .is_err()
+        );
+        let peer_close = h
+            .service
+            .close_session(&b, &request, Some(root))
+            .await
+            .unwrap();
+        assert_eq!(peer_close["detached"], true);
+        assert_eq!(peer_close["closed"], false);
+        assert_eq!(h.service.get_session_count(), 1);
+        assert_eq!(
+            h.service
+                .close_session(&a, &request, Some(root))
+                .await
+                .unwrap()["closed"],
+            true
+        );
+    });
+}
+
+#[test]
+fn a_failed_peer_resume_is_retryable_without_transferring_ownership() {
+    use crate::agent::runtime::sender::Sender;
+    run(async {
+        let fail = Rc::new(std::cell::Cell::new(true));
+        let h = create_service_harness(HarnessOptions {
+            on_adapter: Some(Rc::new(move |adapter| {
+                let fail = fail.clone();
+                adapter.once("resumeSession", move |request| {
+                    let first = fail.replace(false);
+                    Box::pin(async move {
+                        if first {
+                            return Err(AgentError::new("temporarily offline"));
+                        }
+                        Ok(json!({"providerSessionId": request["threadId"], "model":"gpt-5"}))
+                    })
+                });
+            })),
+            ..Default::default()
+        });
+        let a = Sender::channel(21, Rc::new(|_| {}), Some(22));
+        let b = Sender::channel(22, Rc::new(|_| {}), Some(21));
+        let root = "/workspace";
+        let created = h
+            .service
+            .create_session(&a, &json!({"runtimeId":"codex"}), root)
+            .await
+            .unwrap();
+        let request = json!({"sessionId":created["session"]["id"],"runtimeId":"codex"});
+        h.adapter(0)
+            .exit(json!({"expected":false, "diagnostics":"idle transport closed"}));
+        settle().await;
+        assert_eq!(h.service.get_session_count(), 0);
+        assert!(h.service.resume_session(&b, &request, root).await.is_err());
+        assert_eq!(h.service.get_retained_session_count(), 1);
+        let retry = h.service.resume_session(&b, &request, root).await.unwrap();
+        assert_eq!(retry["session"]["id"], request["sessionId"]);
+        let detached = h
+            .service
+            .close_session(&b, &request, Some(root))
+            .await
+            .unwrap();
+        assert_eq!(detached["detached"], true);
+        assert_eq!(h.service.get_session_count(), 1);
+        assert!(h.last_adapter().calls("createSession").is_empty());
+    });
+}
+
+#[test]
 fn keeps_a_completed_turn_ready_when_its_idle_provider_process_exits() {
     run(async {
         let harness = create_service_harness(HarnessOptions::default());

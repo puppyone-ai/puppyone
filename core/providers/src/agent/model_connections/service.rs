@@ -485,7 +485,7 @@ impl ModelConnectionService {
             if !state.payments_enabled {
                 return;
             }
-            if state.managed.pending {
+            if state.managed.pending.is_some() {
                 continue;
             }
             let plan = state.managed.begin_refresh(force);
@@ -541,7 +541,7 @@ impl ModelConnectionService {
             let mut state = self.state.lock().unwrap();
             // The wallet is shared across all windows. Check under the same
             // lock as begin_top_up, before a second click can mint a new key.
-            if state.managed.pending
+            if state.managed.pending.is_some()
                 || matches!(state.managed.top_up, TopUp::Waiting | TopUp::NotYet)
             {
                 return;
@@ -577,7 +577,7 @@ impl ModelConnectionService {
                 let mut state = service.state.lock().unwrap();
                 let current = seq == state.managed.top_up_seq;
                 if current {
-                    state.managed.pending = false;
+                    state.managed.pending = None;
                     match &opened {
                         None => state.managed.checkout_failed = true,
                         Some(checkout) if checkout.purchase_id.is_some() => {
@@ -590,7 +590,8 @@ impl ModelConnectionService {
                 }
                 current
             };
-            service.refresh_managed(true);
+            // A refused checkout must remain retryable as soon as the error
+            // is published. A competing refresh could silently drop the retry.
             let Some(checkout) = opened.filter(|_| current) else {
                 return;
             };
@@ -598,6 +599,10 @@ impl ModelConnectionService {
                 service
                     .watch_purchase(gateway, binding, purchase_id, seq)
                     .await;
+            } else {
+                // Legacy handoffs have no purchase to watch. For tracked
+                // purchases the receipt triggers the authoritative refresh.
+                service.refresh_managed(true);
             }
         });
     }

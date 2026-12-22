@@ -10,6 +10,10 @@ name: iOS app
 # It runs only when the app or something the bridge is built from changes.
 on:
   workflow_call:
+    inputs:
+      snapshot:
+        type: string
+        default: ''
   workflow_dispatch:
 
 permissions:
@@ -32,6 +36,8 @@ jobs:
       XCODEGEN_SHA256: ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.snapshot || github.sha }}
       - name: Cache Cargo registry and the simulator bridge build
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:

@@ -1,10 +1,9 @@
 //! `application/turn/agent-turn-queue.mjs`: owns private queued payloads
 //! and keeps their public SessionActor records settled.
-use super::super::agent_reference_policy::private_reference_lease_tokens;
+use super::super::agent_reference_policy::release_agent_reference_lease;
 use super::super::ports::AttachmentStore;
 use super::agent_start_transaction::StartContext;
 use crate::agent::domain::agent_error::AgentResult;
-use crate::agent::contract::js::Obj;
 use crate::agent::domain::agent_session_model::SessionRef;
 use futures_util::future::LocalBoxFuture;
 use serde_json::{Value, json};
@@ -250,30 +249,6 @@ impl AgentTurnQueue {
     }
 
     async fn release_lease(&self, session: &SessionRef, request: &Value) {
-        let lease_id = request["privateReferenceLease"]["leaseId"]
-            .as_str()
-            .filter(|id| !id.is_empty());
-        let tokens = private_reference_lease_tokens(request);
-        let (Some(lease_id), Some(store)) = (
-            lease_id,
-            self.attachments
-                .as_ref()
-                .filter(|s| s.supports("releaseLease")),
-        ) else {
-            return;
-        };
-        if tokens.is_empty() {
-            return;
-        }
-        let _ = store
-            .release_lease(
-                Obj::new()
-                    .set("ownerId", session.owner_id)
-                    .set("workspaceRoot", session.workspace_root())
-                    .set("tokens", tokens)
-                    .set("leaseId", lease_id)
-                    .build(),
-            )
-            .await;
+        release_agent_reference_lease(session, request, self.attachments.as_ref()).await;
     }
 }

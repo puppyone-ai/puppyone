@@ -50,6 +50,7 @@ fn experimental_groups_list_only_supported_native_settings() {
             "default",
             crate::features::settings::LeftSidebarLayout::ComputerGrid,
         ),
+        ("arc", crate::features::settings::LeftSidebarLayout::Arc),
         ("tree", crate::features::settings::LeftSidebarLayout::Tree),
         (
             "computer_rail",

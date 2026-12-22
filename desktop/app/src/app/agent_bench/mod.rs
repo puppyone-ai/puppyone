@@ -2491,7 +2491,7 @@ impl AgentBenchLauncher {
     }
 
     /// Resolves whether `project_id` lives on a shared Team Cloud Computer
-    /// (`CloudMachine::is_default == false`) rather than the user's Personal
+    /// (`OrganizationMembership::is_default == false`) rather than the user's Personal
     /// Cloud Computer (`is_default == true`).
     pub(crate) fn is_team_cloud_project(&self, project_id: &str, cx: &App) -> bool {
         let org_id = self
@@ -3243,6 +3243,10 @@ impl AgentBenchHost for Entity<AgentBenchLauncher> {
     fn focus_launcher(&self, group: Id, tab: Option<Id>, window: &mut Window, cx: &mut App) {
         let slot = LauncherSlot::of(group, tab);
         self.update(cx, |l, cx| l.focus_page(slot, group, tab, window, cx));
+    }
+    fn chat_title(&self, tab: Id, cx: &App) -> Option<String> {
+        let sessions = self.read(cx).sessions.as_ref()?.upgrade()?;
+        sessions.read(cx).chat_title_for_tab(tab).map(str::to_owned)
     }
     fn launcher_title(&self, tab: Id, cx: &App) -> Option<String> {
         self.read(cx)

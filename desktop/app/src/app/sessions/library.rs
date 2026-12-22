@@ -1,5 +1,5 @@
 //! How the user arranged their sessions, as the session store saves it:
-//! each machine's Spaces and loose cards, in the order the user left them.
+//! each computer's session groups and loose cards, in the order the user left them.
 //! A card is a workspace: the sessions (Agent
 //! conversations and terminals) it shows side by side, left to right. A session's folder is one of its own
 //! facts; it never decides where the session sits.
@@ -8,7 +8,7 @@
 //! (`ConnectionTarget::{from_session_target, classify, classify_session}`) and
 //! computer-identity / appearance resolution (`workspace::computer_identity`)
 //! live in `po-workspace`. The remainder of this file stays in `desktop/app`
-//! because `Card`, `Space`, `Place`, `CardPlacement`, multi-pane `Arrangement`
+//! because `Card`, `SessionGroup`, `Place`, `CardPlacement`, multi-pane `Arrangement`
 //! splits (`Edge`), `RetainedItem`, and sidebar drag/drop reconciliation are
 //! desktop ADE workbench layout persistence concepts not used by mobile.
 use super::arrangement::Arrangement;
@@ -36,9 +36,9 @@ pub const CARD_SESSIONS: usize = MAX_PANES;
 /// `<Team> Machine`, or `Other Machine`), shared directly with IDE View.
 pub type Machine = crate::workspace::machine::ConnectionTarget;
 
-/// A group of cards the user made and named inside a [`Machine`].
+/// A group of cards on one computer. Keep the saved `spaces` and `space` keys.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Space {
+pub struct SessionGroup {
     pub id: String,
     pub name: String,
     #[serde(default)]
@@ -65,9 +65,6 @@ pub struct Session {
     /// Shared folder ID on `remote_device` for this remote session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_folder: Option<String>,
-    /// Whether this local session on `This Mac` was initiated by another computer over Channel 1.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub remote_initiated: bool,
     /// Whether this hosted Cloud task is visible to the team (`visibility == "project"`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub shared: bool,
@@ -79,6 +76,9 @@ pub struct Session {
     pub owner_name: Option<String>,
     #[serde(default)]
     pub title: String,
+    /// A legacy sidebar rename waiting for its first successful Host write.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) import_name: bool,
     /// Last activity timestamp (Unix epoch milliseconds), populated from Cloud
     /// session metadata, imported history, and live local turns.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -100,11 +100,11 @@ impl Session {
             cloud_project: None,
             remote_device: None,
             remote_folder: None,
-            remote_initiated: false,
             shared: false,
             owner_user_id: None,
             owner_name: None,
             title: String::new(),
+            import_name: false,
             updated_at_ms: None,
             saved: None,
         }
@@ -117,11 +117,11 @@ impl Session {
             cloud_project: Some(project_id.into()),
             remote_device: None,
             remote_folder: None,
-            remote_initiated: false,
             shared: false,
             owner_user_id: None,
             owner_name: None,
             title: String::new(),
+            import_name: false,
             updated_at_ms: None,
             saved: None,
         }
@@ -134,11 +134,11 @@ impl Session {
             sent_order: None,
             remote_device: Some(device_id.into()),
             remote_folder: Some(folder_id.into()),
-            remote_initiated: false,
             shared: false,
             owner_user_id: None,
             owner_name: None,
             title: String::new(),
+            import_name: false,
             updated_at_ms: None,
             saved: None,
         }
@@ -152,11 +152,35 @@ impl Session {
             _ => None,
         }
     }
+    pub(super) fn chat_title(&self) -> Option<&str> {
+        if !matches!(self.saved, Some(RetainedItem::Chat { .. })) {
+            return None;
+        }
+        crate::agent::contract::display_state::sanitize_session_title(&self.title)
+    }
+
+    /// Layout cache of the Host record. Never save a second copy on the tab.
+    pub(super) fn set_record_title(&mut self, title: &str) -> bool {
+        if self.title == title || self.import_name {
+            return false;
+        }
+        title.clone_into(&mut self.title);
+        true
+    }
+
     fn status_only(&self) -> bool {
         matches!(
             &self.saved,
             Some(RetainedItem::Chat { runtime_id: Some(id), .. }) if id == STATUS_ONLY_RUNTIME
         )
+    }
+    /// A restoring tab can already report a thread ID but no provider.
+    /// Preserve both a known provider and the status-only marker that lets
+    /// the directory fill this same row when its reply arrives first.
+    pub(super) fn awaiting_remote_identity(&self, item: &RetainedItem) -> bool {
+        self.remote_device.is_some()
+            && matches!(item, RetainedItem::Chat { thread: Some(id), runtime, runtime_id, .. }
+                if self.thread_id() == Some(id.as_str()) && runtime.is_empty() && runtime_id.is_none())
     }
     pub fn is_draft(&self) -> bool {
         self.saved.is_none()
@@ -175,8 +199,8 @@ pub struct Card {
     pub machine: Machine,
     #[serde(default)]
     pub space: Option<String>,
-    /// The name the user gave it; otherwise it goes by its first session's.
-    #[serde(default)]
+    /// Only split workspaces and non-chat cards have layout names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// In reading order (left to right, top to bottom) as `layout` places
     /// them. Changed only through the card, which keeps both in step. Saved
@@ -268,6 +292,9 @@ impl Card {
     pub fn take(&mut self, id: &str) -> Option<Session> {
         let at = self.sessions.iter().position(|c| c.id == id)?;
         let session = self.sessions.remove(at);
+        if self.single_chat().is_some() {
+            self.name = None;
+        }
         self.layout = self.layout.take().and_then(|l| l.without(id));
         self.mend();
         Some(session)
@@ -284,14 +311,34 @@ impl Card {
             self.take(&id);
         }
     }
+    pub(super) fn single_chat(&self) -> Option<&Session> {
+        match self.sessions.as_slice() {
+            [s] if matches!(s.saved, Some(RetainedItem::Chat { .. })) => Some(s),
+            _ => None,
+        }
+    }
+
     /// Its name, or its first named session's; `None` for new conversations only.
     pub fn title(&self) -> Option<&str> {
+        if let Some(chat) = self.single_chat() {
+            return chat.chat_title();
+        }
         self.name.as_deref().or_else(|| {
             self.sessions
                 .iter()
                 .map(|c| c.title.trim())
                 .find(|t| !t.is_empty())
         })
+    }
+    /// Only a bare status row is a placeholder. Never mask a named card,
+    /// a split workspace, or a Host-confirmed chat with no display metadata.
+    pub(super) fn is_remote_placeholder(&self) -> bool {
+        self.machine.is_remote()
+            && matches!(self.sessions.as_slice(), [session] if session.status_only())
+            && self
+                .title()
+                .and_then(crate::agent::contract::display_state::sanitize_session_title)
+                .is_none()
     }
     pub fn is_draft(&self) -> bool {
         self.sessions.iter().all(Session::is_draft)
@@ -352,7 +399,7 @@ pub struct Library {
     #[serde(default)]
     pub(super) version: u8,
     #[serde(default)]
-    pub spaces: Vec<Space>,
+    pub spaces: Vec<SessionGroup>,
     /// Every place's cards, each place in its own order.
     #[serde(default)]
     pub cards: Vec<Card>,
@@ -411,7 +458,7 @@ impl Library {
             session.sent_order = Some(last.saturating_add(1));
         }
         if let Some(space) = &card.space {
-            self.fold_space(space, false);
+            self.fold_session_group(space, false);
         }
         self.insert_first(card);
         true
@@ -518,7 +565,7 @@ impl Library {
             .chain(self.default_identities.0.values())
     }
 
-    /// Cards whose Space is gone fall back to their machine's loose cards.
+    /// Cards whose SessionGroup is gone fall back to their machine's loose cards.
     pub(super) fn normalized(mut self) -> Self {
         let spaces: Vec<String> = self.spaces.iter().map(|s| s.id.clone()).collect();
         for card in &mut self.cards {
@@ -555,15 +602,18 @@ impl Library {
             .flat_map(|c| &mut c.sessions)
             .find(|c| c.id == id)
     }
-    pub fn space(&self, id: &str) -> Option<&Space> {
+    pub fn space(&self, id: &str) -> Option<&SessionGroup> {
         self.spaces.iter().find(|s| s.id == id)
     }
     /// A place's cards, in order.
     pub fn rows<'a>(&'a self, place: &'a Place) -> impl Iterator<Item = &'a Card> + 'a {
         self.cards.iter().filter(move |c| c.place() == *place)
     }
-    /// A machine's Spaces, in order.
-    pub fn spaces_of<'a>(&'a self, machine: &'a Machine) -> impl Iterator<Item = &'a Space> + 'a {
+    /// A computer's session groups, in order.
+    pub fn session_groups_of<'a>(
+        &'a self,
+        machine: &'a Machine,
+    ) -> impl Iterator<Item = &'a SessionGroup> + 'a {
         self.spaces.iter().filter(move |s| &s.machine == machine)
     }
 
@@ -632,7 +682,7 @@ impl Library {
 
     /// Moves card `id` into `place` (on its own machine) at `placement`
     /// (`First`, `Last`, `Before(anchor)`, or `After(anchor)`). Returns `false`
-    /// when rejected (cross-machine / invalid Space) or when order and place
+    /// when rejected (cross-machine / invalid SessionGroup) or when order and place
     /// did not change.
     pub fn move_to_placement(&mut self, id: &str, place: Place, placement: CardPlacement) -> bool {
         if matches!(
@@ -681,7 +731,7 @@ impl Library {
     /// Reconciles server-side Cloud Machine conversations (Team Channels and
     /// private chats) into `Library` under `Machine::Cloud(project_id)`.
     ///
-    /// - Sessions already tracked in any active Card (loose, inside a Space, or
+    /// - Sessions already tracked in any active Card (loose, inside a SessionGroup, or
     ///   inside a multi-pane split Card) keep their user-chosen position and
     ///   only refresh their `shared` flag and title.
     /// - Sessions the user removed stay dismissed.
@@ -705,7 +755,7 @@ impl Library {
             let remote_updated = (!remote.updated_at.is_empty())
                 .then(|| crate::clock::date_parse(&remote.updated_at))
                 .flatten();
-            // 1. Update any existing active session in place without disturbing its Card/Space.
+            // 1. Update any existing active session in place without disturbing its Card/SessionGroup.
             if let Some(existing) = self
                 .cards
                 .iter_mut()
@@ -732,17 +782,8 @@ impl Library {
                     existing.updated_at_ms = remote_updated;
                     changed = true;
                 }
-                if let Some(title) = remote_title
-                    && existing.title != title
-                {
-                    existing.title = title.clone();
-                    if let Some(RetainedItem::Chat {
-                        title: saved_title, ..
-                    }) = &mut existing.saved
-                    {
-                        *saved_title = title;
-                    }
-                    changed = true;
+                if let Some(title) = remote_title {
+                    changed |= existing.set_record_title(&title);
                 }
                 continue;
             }
@@ -760,12 +801,11 @@ impl Library {
             session.shared = is_shared;
             session.owner_user_id = remote.owner_user_id.clone();
             session.owner_name = remote.owner_name.clone();
-            session.title = title.clone();
+            session.title = title;
             session.updated_at_ms = remote_updated;
             session.saved = Some(RetainedItem::Chat {
                 runtime: Runtime::PUPPYONE.to_provider_id(),
                 thread: Some(remote.id.clone()),
-                title,
                 runtime_id: Some("cloud-pi".into()),
             });
             self.cards.push(Card::of(machine.clone(), None, session));
@@ -835,7 +875,8 @@ impl Library {
             let updated = (!item.updated_at.is_empty())
                 .then(|| crate::clock::date_parse(&item.updated_at))
                 .flatten();
-            if (session.title.is_empty() || updated >= session.updated_at_ms)
+            if !session.import_name
+                && (session.title.is_empty() || updated >= session.updated_at_ms)
                 && let Some(title) = item
                     .title
                     .as_deref()
@@ -851,7 +892,6 @@ impl Library {
             session.saved = Some(RetainedItem::Chat {
                 runtime: provider.map(Into::into).unwrap_or_default(),
                 thread: Some(item.id.clone()),
-                title: session.title.clone(),
                 runtime_id: provider.map(str::to_owned),
             });
             if let Some(session) = new_session {
@@ -920,29 +960,19 @@ impl Library {
                     existing.updated_at_ms = updated_ms;
                     changed = true;
                 }
-                if let Some(title) = remote_title
-                    && existing.title != title
-                {
-                    existing.title = title.clone();
-                    if let Some(RetainedItem::Chat {
-                        title: saved_title, ..
-                    }) = &mut existing.saved
-                    {
-                        *saved_title = title;
-                    }
-                    changed = true;
+                if let Some(title) = remote_title {
+                    changed |= existing.set_record_title(&title);
                 }
                 continue;
             }
 
             let title = remote_title.unwrap_or_default();
             let mut session = Session::remote_draft(dev_lower.clone(), remote.folder_id.clone());
-            session.title = title.clone();
+            session.title = title;
             session.updated_at_ms = updated_ms;
             session.saved = Some(RetainedItem::Chat {
                 runtime: Default::default(),
                 thread: Some(remote.session_id.clone()),
-                title,
                 runtime_id: Some(STATUS_ONLY_RUNTIME.into()),
             });
             self.cards.push(Card::of(machine.clone(), None, session));
@@ -980,9 +1010,9 @@ impl Library {
         removed_ids
     }
 
-    /// Reconciles local sessions on `This Mac` that were initiated by another
-    /// computer over Channel 1 (`HOST_VIRTUAL_WINDOW_ID`), without stealing focus.
-    pub fn reconcile_local_remote_initiated_sessions(
+    /// A peer can reveal a chat before the directory refresh. Its transport
+    /// doesn't change which computer runs the chat or which card owns it.
+    pub fn reconcile_local_host_sessions(
         &mut self,
         sessions: &[crate::features::hosts::LocalRemoteSessionInfo],
     ) -> bool {
@@ -1001,10 +1031,6 @@ impl Library {
                 .flat_map(|c| &mut c.sessions)
                 .find(|s| s.thread_id() == Some(info.session_id.as_str()))
             {
-                if !existing.remote_initiated {
-                    existing.remote_initiated = true;
-                    changed = true;
-                }
                 if updated_ms.is_some() && existing.updated_at_ms != updated_ms {
                     existing.updated_at_ms = updated_ms;
                     changed = true;
@@ -1012,14 +1038,12 @@ impl Library {
                 continue;
             }
             let mut session = Session::draft(Some(info.workspace_root.clone()));
-            session.remote_initiated = true;
             session.updated_at_ms = updated_ms;
             session.saved = Some(RetainedItem::Chat {
                 // Status only tells us the workspace and ID. The local Host
                 // will identify the Agent when the card is opened.
                 runtime: Default::default(),
                 thread: Some(info.session_id.clone()),
-                title: String::new(),
                 runtime_id: None,
             });
             self.cards.push(Card::of(Machine::Local, None, session));
@@ -1051,7 +1075,6 @@ impl Library {
         session.saved = Some(RetainedItem::Chat {
             runtime: Runtime::PUPPYONE.to_provider_id(),
             thread: Some(session_id.to_owned()),
-            title: String::new(),
             runtime_id: Some("cloud-pi".into()),
         });
         let local_id = session.id.clone();
@@ -1100,7 +1123,7 @@ impl Library {
             let updated_ms = (!chat.updated_at.is_empty())
                 .then(|| crate::clock::date_parse(&chat.updated_at))
                 .flatten();
-            // 1. Update an existing session in place without disturbing Card/Space order.
+            // 1. Update an existing session in place without disturbing Card/SessionGroup order.
             if let Some(existing) = self
                 .cards
                 .iter_mut()
@@ -1116,16 +1139,13 @@ impl Library {
                     existing.updated_at_ms = Some(ms);
                     changed = true;
                 }
-                if !title.is_empty() && existing.title != title {
-                    existing.title = title.to_owned();
+                if !title.is_empty() && existing.set_record_title(title) {
                     if let Some(RetainedItem::Chat {
-                        title: saved_title,
                         runtime: saved_runtime,
                         runtime_id: saved_runtime_id,
                         ..
                     }) = &mut existing.saved
                     {
-                        *saved_title = title.to_owned();
                         *saved_runtime = runtime.clone();
                         *saved_runtime_id = Some(agent.clone());
                     }
@@ -1148,7 +1168,6 @@ impl Library {
             session.saved = Some(RetainedItem::Chat {
                 runtime,
                 thread: Some(chat.id.clone()),
-                title: title.to_owned(),
                 runtime_id: Some(agent),
             });
             self.cards.push(Card::of(machine.clone(), None, session));
@@ -1260,6 +1279,9 @@ impl Library {
         let Some(card) = self.card_mut(id) else {
             return false;
         };
+        if card.single_chat().is_some() {
+            return false;
+        }
         let name = (!name.is_empty()).then(|| name.to_owned());
         if card.name == name {
             return false;
@@ -1407,8 +1429,8 @@ impl Library {
         true
     }
 
-    /// A new Space named `name`, first among the machine's Spaces.
-    pub fn add_space(&mut self, machine: Machine, name: String) -> String {
+    /// A new SessionGroup named `name`, first among the computer's session groups.
+    pub fn add_session_group(&mut self, machine: Machine, name: String) -> String {
         let id = new_id();
         let at = self
             .spaces
@@ -1417,7 +1439,7 @@ impl Library {
             .unwrap_or(self.spaces.len());
         self.spaces.insert(
             at,
-            Space {
+            SessionGroup {
                 id: id.clone(),
                 name,
                 machine,
@@ -1426,9 +1448,9 @@ impl Library {
         );
         id
     }
-    /// Space `id` folds to its heading, or opens again. Returns whether it
+    /// SessionGroup `id` folds to its heading, or opens again. Returns whether it
     /// changed.
-    pub fn fold_space(&mut self, id: &str, folded: bool) -> bool {
+    pub fn fold_session_group(&mut self, id: &str, folded: bool) -> bool {
         match self.spaces.iter_mut().find(|s| s.id == id) {
             Some(space) if space.folded != folded => {
                 space.folded = folded;
@@ -1437,7 +1459,7 @@ impl Library {
             _ => false,
         }
     }
-    pub fn rename_space(&mut self, id: &str, name: &str) -> bool {
+    pub fn rename_session_group(&mut self, id: &str, name: &str) -> bool {
         let name = name.trim();
         match self.spaces.iter_mut().find(|s| s.id == id) {
             Some(space) if !name.is_empty() && space.name != name => {
@@ -1474,8 +1496,8 @@ impl Library {
         removed
     }
 
-    /// Removes a Space and all of its cards from the sidebar.
-    pub fn remove_space(&mut self, id: &str) -> bool {
+    /// Removes a SessionGroup and all of its cards from the sidebar.
+    pub fn remove_session_group(&mut self, id: &str) -> bool {
         let Some(at) = self.spaces.iter().position(|s| s.id == id) else {
             return false;
         };
@@ -1546,11 +1568,11 @@ pub(super) mod legacy {
                     cloud_project: None,
                     remote_device: None,
                     remote_folder: None,
-                    remote_initiated: false,
                     shared: false,
                     owner_user_id: None,
                     owner_name: None,
                     title: self.title,
+                    import_name: false,
                     updated_at_ms: None,
                     sent_order: None,
                     saved: self.chat,
@@ -1563,7 +1585,7 @@ pub(super) mod legacy {
     #[derive(Deserialize)]
     pub(in crate::app::sessions) struct Library {
         #[serde(default)]
-        spaces: Vec<super::Space>,
+        spaces: Vec<super::SessionGroup>,
         #[serde(default)]
         elements: Vec<Element>,
     }

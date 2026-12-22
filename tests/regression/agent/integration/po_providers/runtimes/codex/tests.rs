@@ -21,7 +21,11 @@ fn a_hook_in_a_turn_is_a_visible_step_without_its_script_or_output() {
     assert_eq!(started.len(), 1);
     assert_eq!(started[0]["type"], "tool.started");
     assert_eq!(started[0]["turnId"], "turn");
-    assert_eq!(started[0]["itemId"], "hook:hook-1");
+    assert!(started[0]["itemId"].as_str().unwrap().starts_with("hook:"));
+    assert_eq!(
+        started[0]["payload"]["metadata"]["hookEvent"],
+        "userPromptSubmit"
+    );
     assert_eq!(started[0]["payload"]["status"], "running");
     assert_eq!(started[0]["payload"]["label"], "Hook · userPromptSubmit");
     assert!(!started[0].to_string().contains("private"));

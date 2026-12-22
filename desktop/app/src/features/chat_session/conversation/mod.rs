@@ -30,7 +30,8 @@ pub use task_bar::{TaskBar, TaskBarStatus, TaskOwner, TaskVisibility};
 
 use super::SubmitPrompt;
 use super::presentation::{
-    AgentChatTabPresentation, agent_state, build_task_bar, chat_view, tab_presentation,
+    AgentChatTabPresentation, agent_state, build_task_bar, chat_view, show_chat_dock,
+    tab_presentation,
 };
 use super::session::{UnifiedSessionController, UnifiedSessionState};
 use crate::agent::contract::provider_catalog::{ProviderId, resolve_provider_id_or_keep};
@@ -335,7 +336,7 @@ impl UnifiedChatConversation {
         self.last_presentation.as_ref()
     }
 
-    pub fn retained_info(&self) -> (Option<String>, ProviderId, Option<String>, String) {
+    pub fn retained_info(&self) -> (Option<String>, ProviderId, Option<String>) {
         let presentation = self.presentation().cloned();
         let snap = self.controller().snapshot();
         // Preserve even an uninstalled Agent. A status-only tab awaiting
@@ -350,7 +351,6 @@ impl UnifiedChatConversation {
             runtime,
             snap.session_id
                 .or_else(|| presentation.as_ref().and_then(|p| p.session_id.clone())),
-            presentation.map(|p| p.title).unwrap_or_default(),
         )
     }
 
@@ -540,8 +540,7 @@ impl Render for UnifiedChatConversation {
         } else {
             Vec::new()
         };
-        // A session still starting with nothing to type into shows no dock.
-        let show_dock = !(chat.view.startup_loading && chat.view.composer_disabled);
+        let show_dock = show_chat_dock(&chat.session, &chat.view);
         let teammate = chat.session.is_teammate_readonly();
         let dock_banners = if show_dock && !teammate {
             self.build_dock_banners(&chat, quiet.wait.as_ref(), cx)
@@ -586,6 +585,7 @@ impl Render for UnifiedChatConversation {
             .empty_state(empty)
             .dock_banners(dock_banners)
             .footer(Some(footer))
+            .reply_footer(!teammate && self.composer.read(cx).inline_reply())
             .show_dock(show_dock)
             .announcer(announcer)
             .build(cx)

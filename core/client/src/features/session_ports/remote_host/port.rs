@@ -17,6 +17,14 @@ pub struct RemoteAgentSessionPort {
 }
 
 impl RemoteAgentSessionPort {
+    pub fn rename_session(
+        &self,
+        session_id: String,
+        title: String,
+    ) -> Result<String, SessionPortError> {
+        self.inner.rename_session(session_id, title)
+    }
+
     pub fn new(client: RemoteAgentSessionClient) -> Self {
         Self {
             inner: HostClient::direct(client, MachineKind::RemoteHost, None),

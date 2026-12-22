@@ -226,27 +226,30 @@ async fn bridge_forwards_channel1_roundtrip_and_preserves_socket_permissions() {
             _folder_id: &str,
             _folder_root: Option<&std::path::Path>,
             session_id: &str,
-        ) -> Result<Option<Vec<DurableRun>>, SessionPortError> {
+        ) -> Result<Option<(Option<SessionSummary>, Vec<DurableRun>)>, SessionPortError> {
             if session_id == "11111111-1111-4111-8111-111111111111" {
-                return Ok(Some(vec![DurableRun {
-                    id: "turn-a-1".into(),
-                    session_id: session_id.to_owned(),
-                    prompt: "Deploy?".into(),
-                    state: DurableRunState::Running,
-                    questions: vec![Question {
-                        request_id: "q-1".into(),
-                        turn_id: "turn-a-1".into(),
-                        questions: vec![QuestionPrompt {
-                            header: "Target".into(),
-                            question: "Which env?".into(),
-                            multiple: false,
-                            custom: true,
-                            options: vec![],
+                return Ok(Some((
+                    None,
+                    vec![DurableRun {
+                        id: "turn-a-1".into(),
+                        session_id: session_id.to_owned(),
+                        prompt: "Deploy?".into(),
+                        state: DurableRunState::Running,
+                        questions: vec![Question {
+                            request_id: "q-1".into(),
+                            turn_id: "turn-a-1".into(),
+                            questions: vec![QuestionPrompt {
+                                header: "Target".into(),
+                                question: "Which env?".into(),
+                                multiple: false,
+                                custom: true,
+                                options: vec![],
+                            }],
+                            ..Default::default()
                         }],
                         ..Default::default()
                     }],
-                    ..Default::default()
-                }]));
+                )));
             }
             Ok(None)
         }
@@ -1266,7 +1269,7 @@ async fn channel1_v2_client_negotiates_and_gracefully_degrades_against_v1_host()
 mod lifecycle {
     use super::protocol::{AgentSessionRequest as Request, AgentSessionResponse as Response};
     use super::*;
-    use crate::agent::contract::session_port::DurableRun;
+    use crate::agent::contract::session_port::{DurableRun, SessionSummary};
     use std::sync::atomic::Ordering;
 
     #[derive(Default)]
@@ -1313,8 +1316,13 @@ mod lifecycle {
             _: &str,
             _: Option<&std::path::Path>,
             _: &str,
-        ) -> Result<Option<Vec<DurableRun>>, SessionPortError> {
-            Ok(self.history.lock().unwrap().clone())
+        ) -> Result<Option<(Option<SessionSummary>, Vec<DurableRun>)>, SessionPortError> {
+            Ok(self
+                .history
+                .lock()
+                .unwrap()
+                .clone()
+                .map(|runs| (None, runs)))
         }
     }
 
@@ -1475,9 +1483,222 @@ mod lifecycle {
 }
 
 #[test]
-fn chat_directory_paginates_after_filtering_and_rejects_mixed_snapshots() {
+fn personal_projects_page_legacy_catalog_chats_but_never_trust_a_layout_alone() {
+    use super::protocol::{AgentSessionRequest, AgentSessionResponse};
+    use crate::agent::contract::chat_directory::ProjectEdit;
+    use crate::agent::contract::session_port::SessionSummary;
+    use crate::agent::storage::chat_record_store::ChatRecordStore;
+    struct Legacy;
+    impl HostAgentExecutor for Legacy {
+        fn providers(&self) -> Vec<ProviderCapability> {
+            panic!("no Agent discovery")
+        }
+        fn execute(
+            &self,
+            _: HostExecutionContext,
+        ) -> Result<HostExecutionOutput, SessionPortError> {
+            panic!("no Agent startup")
+        }
+        fn list_sessions(
+            &self,
+            _: &str,
+            root: Option<&std::path::Path>,
+            limit: usize,
+        ) -> Result<Option<Vec<SessionSummary>>, SessionPortError> {
+            assert_eq!(root.unwrap().file_name().unwrap(), "source");
+            assert_eq!(limit, 0);
+            Ok(Some(
+                (0..103)
+                    .map(|n| SessionSummary {
+                        id: format!("old-{n}"),
+                        provider_id: Some("claude".into()),
+                        ..Default::default()
+                    })
+                    .collect(),
+            ))
+        }
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let home = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
+    let root = home.join("source");
+    std::fs::create_dir(&root).unwrap();
+    let store = ChatRecordStore::open(home.join("chats.sqlite"));
+    let edits = (0..104)
+        .map(|i| {
+            (
+                (root.to_string_lossy().to_string(), format!("old-{i}")),
+                true,
+            )
+        })
+        .collect();
+    crate::workspace::hosts::remote::runtime()
+        .block_on(store.sync_directory(edits, 0))
+        .unwrap();
+    let (_, remote) = HostAgentSessionService::paired_owners(Arc::new(Legacy), Arc::new(Legacy));
+    let remote = remote.with_fixture_directory(store, home.clone());
+    let page = |offset, revision, edits| {
+        remote.handle_with_root(
+            "grant",
+            Some(home.clone()),
+            AgentSessionRequest::ProjectDirectory {
+                offset,
+                revision,
+                edits,
+            },
+        )
+    };
+    let AgentSessionResponse::Projects { directory, next } =
+        page(0, String::new(), vec![]).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(next, 100);
+    assert_eq!(directory.projects[0].name, "source");
+    assert_eq!(directory.sessions.len(), 100);
+    let AgentSessionResponse::Projects {
+        directory: tail,
+        next: 0,
+    } = page(next, directory.revision.clone(), vec![]).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(tail.sessions.len(), 3);
+    assert_eq!(directory.revision, tail.revision);
+    let assign = |id: &str| ProjectEdit::Assign {
+        session: id.to_owned(),
+        project: None,
+    };
+    assert!(page(0, String::new(), vec![assign("old-103")]).is_err());
+    let id = uuid::Uuid::new_v4().to_string();
+    page(
+        0,
+        String::new(),
+        vec![
+            ProjectEdit::Create {
+                id: id.clone(),
+                name: "Review".into(),
+            },
+            ProjectEdit::Assign {
+                session: "old-10".into(),
+                project: Some(id),
+            },
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        page(next, directory.revision, vec![]).unwrap_err().code,
+        SessionPortErrorCode::Conflict
+    );
+}
+
+#[test]
+fn guest_project_directory_preserves_exact_history_without_owner_access() {
+    use super::protocol::{AgentSessionRequest as Request, AgentSessionResponse as Response};
+    use crate::agent::contract::chat_directory::ProjectEdit;
+    use crate::agent::contract::session_port::SessionSummary;
+    struct Guest(PathBuf);
+    impl HostAgentExecutor for Guest {
+        fn providers(&self) -> Vec<ProviderCapability> {
+            vec![]
+        }
+        fn execute(
+            &self,
+            _: HostExecutionContext,
+        ) -> Result<HostExecutionOutput, SessionPortError> {
+            panic!("reading a folder cannot start an Agent")
+        }
+        fn list_sessions(
+            &self,
+            id: &str,
+            root: Option<&std::path::Path>,
+            limit: usize,
+        ) -> Result<Option<Vec<SessionSummary>>, SessionPortError> {
+            assert_eq!(id, "grant");
+            assert_eq!(root, Some(self.0.as_path()));
+            assert_eq!(limit, 0);
+            Ok(Some(vec![SessionSummary {
+                id: "saved".into(),
+                owner_user_id: Some("private-owner-id".into()),
+                owner_name: Some("private-owner-name".into()),
+                provider_id: Some("codex".into()),
+                ..Default::default()
+            }]))
+        }
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
+    let executor = Arc::new(Guest(root.clone()));
+    let guest = HostAgentSessionService::new_guest(executor.clone());
+    let read = |edits| Request::ProjectDirectory {
+        edits,
+        offset: 0,
+        revision: String::new(),
+    };
+    let folder = Some(root.clone());
+    let Response::Projects { directory, next: 0 } = guest
+        .handle_with_root("grant", folder.clone(), read(vec![]))
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert!(directory.is_single_folder() && directory.has_valid_membership());
+    assert_eq!(directory.sessions[0].id, "saved");
+    assert!(directory.sessions[0].owner_user_id.is_none());
+    assert!(directory.sessions[0].owner_name.is_none());
+    assert!(
+        !serde_json::to_string(&directory)
+            .unwrap()
+            .contains("private-owner-")
+    );
+    assert!(!guest.uses_saved_workspaces());
+    assert!(guest.project_changes(Some(&root)).is_none());
+    assert!(guest.handle_with_root("grant", None, read(vec![])).is_err());
+    assert!(
+        guest
+            .handle_with_root(
+                "grant",
+                Some(crate::platform::paths::home_dir()),
+                read(vec![])
+            )
+            .is_err()
+    );
+    assert!(
+        guest
+            .handle_with_root(
+                "grant",
+                folder.clone(),
+                read(vec![ProjectEdit::Remove { id: "group".into() }])
+            )
+            .is_err()
+    );
+    assert!(
+        guest
+            .handle_with_root(
+                "grant",
+                folder.clone(),
+                Request::LocalDirectory {
+                    edits: vec![],
+                    after: 0
+                }
+            )
+            .is_err()
+    );
+    // An unconfigured or cloud endpoint does not gain a directory by default.
+    let disabled = HostAgentSessionService::new(executor);
+    assert_eq!(
+        disabled
+            .handle_with_root("grant", folder, read(vec![]))
+            .unwrap_err()
+            .code,
+        SessionPortErrorCode::Unsupported
+    );
+}
+
+#[test]
+fn folder_project_directory_paginates_after_filtering_and_rejects_mixed_snapshots() {
     use super::protocol::{AgentSessionRequest, AgentSessionResponse};
     use crate::agent::contract::session_port::SessionSummary;
+    use crate::agent::storage::chat_record_store::ChatRecordStore;
     use std::sync::atomic::{AtomicBool, Ordering};
     struct Directory(AtomicBool);
     impl HostAgentExecutor for Directory {
@@ -1496,7 +1717,7 @@ fn chat_directory_paginates_after_filtering_and_rejects_mixed_snapshots() {
             _: Option<&std::path::Path>,
             limit: usize,
         ) -> Result<Option<Vec<SessionSummary>>, SessionPortError> {
-            assert_eq!(folder, "home");
+            assert!(folder.starts_with("chat:"));
             assert_eq!(limit, 0);
             Ok(Some(
                 (0..103)
@@ -1511,39 +1732,43 @@ fn chat_directory_paginates_after_filtering_and_rejects_mixed_snapshots() {
         }
     }
     let source = Arc::new(Directory(AtomicBool::new(false)));
-    let service = HostAgentSessionService::new(source.clone());
-    let page = |cursor| {
-        service.handle(
-            "home",
-            AgentSessionRequest::ListSessions {
-                directory: Some(cursor),
-                limit: 100,
-                include_archived: false,
+    let temp = tempfile::tempdir().unwrap();
+    let home = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
+    let folder = home.join("only-this");
+    std::fs::create_dir(&folder).unwrap();
+    let (_, service) = HostAgentSessionService::paired_owners(source.clone(), source.clone());
+    let service =
+        service.with_fixture_directory(ChatRecordStore::open(home.join("chats.sqlite")), home);
+    let page = |offset, revision| {
+        service.handle_with_root(
+            "grant",
+            Some(folder.clone()),
+            AgentSessionRequest::ProjectDirectory {
+                edits: vec![],
+                offset,
+                revision,
             },
         )
     };
-    let AgentSessionResponse::Sessions {
-        sessions,
-        directory: Some(cursor),
-    } = page((0, String::new())).unwrap()
+    let AgentSessionResponse::Projects { directory, next } = page(0, String::new()).unwrap() else {
+        panic!()
+    };
+    assert!(directory.is_single_folder());
+    assert_eq!(directory.sessions.len(), 100);
+    assert_eq!(next, 100);
+    let AgentSessionResponse::Projects {
+        directory: tail,
+        next: 0,
+    } = page(next, directory.revision.clone()).unwrap()
     else {
         panic!()
     };
-    assert_eq!(sessions.len(), 100);
-    assert_eq!(cursor.0, 100);
-    let AgentSessionResponse::Sessions {
-        sessions,
-        directory: Some(end),
-    } = page(cursor.clone()).unwrap()
-    else {
-        panic!()
-    };
-    assert_eq!(end.0, 0);
-    assert_eq!(sessions.len(), 1);
-    assert!(sessions[0].history_only);
+    assert!(tail.projects.is_empty());
+    assert_eq!(tail.sessions.len(), 1);
+    assert!(tail.sessions[0].history_only && tail.sessions[0].project_id.is_none());
     source.0.store(true, Ordering::Relaxed);
     assert_eq!(
-        page(cursor).unwrap_err().code,
+        page(next, directory.revision).unwrap_err().code,
         SessionPortErrorCode::Conflict
     );
 }

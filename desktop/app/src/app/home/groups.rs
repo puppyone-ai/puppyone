@@ -10,7 +10,7 @@
 //! spaces lead, then the computers on this computer, then the other
 //! computers, and the plain folders last, quietly.
 use crate::localization::t as tr;
-use crate::workspace::cloud::{catalog::Item, machines::CloudMachine};
+use crate::workspace::cloud::{catalog::Item, machines::OrganizationMembership};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(in crate::app) enum GroupId {
@@ -64,7 +64,7 @@ pub(in crate::app) struct DropTarget {
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::app) enum Mark {
     Computer,
-    Space(CloudMachine),
+    Space(OrganizationMembership),
     /// The computers on this computer (`Cpu`).
     Computers,
 }
@@ -114,7 +114,7 @@ impl Group {
 
 /// What the groups are made from.
 pub(in crate::app) struct Inputs<'a> {
-    pub spaces: &'a [CloudMachine],
+    pub spaces: &'a [OrganizationMembership],
     /// The visible projects, in the order the page shows them.
     pub items: Vec<Item>,
     /// The local folder being dragged in the page, by its absolute path.
@@ -181,7 +181,7 @@ pub(in crate::app) fn groups(inputs: Inputs) -> Vec<Group> {
         group.items = items;
         group.keep_empty = true;
         group.plan = space.plan_id.clone();
-        group.owner = !space.is_default && space.role.as_deref() == Some("owner");
+        group.owner = space.role.as_deref() == Some("owner");
         group.manage = inputs.can_manage.then(|| space.id.clone());
         groups.push(group);
     }

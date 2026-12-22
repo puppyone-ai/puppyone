@@ -484,6 +484,8 @@ pub enum RecordsLocation {
     /// This computer's `agent-runtime/chats.sqlite`.
     #[default]
     Local,
+    /// A personal Host shares its local writer with its authorized directory reader.
+    SharedLocal(ChatRecordStore),
     /// The Cloud's records, for a cloud computer.
     Cloud(crate::agent::storage::remote_chat_records::RemoteRecordsEndpoint),
 }
@@ -515,6 +517,7 @@ pub fn engine_services(
     })?;
     let chat_records: Rc<dyn crate::agent::application::ports::ChatRecords> = match options.records {
         RecordsLocation::Local => Rc::new(ChatRecordStore::open(runtime_data.join("chats.sqlite"))),
+        RecordsLocation::SharedLocal(store) => Rc::new(store),
         RecordsLocation::Cloud(endpoint) => Rc::new(
             crate::agent::storage::remote_chat_records::RemoteChatRecords::new(endpoint),
         ),

@@ -43,7 +43,7 @@
 //! `agent-install:<setup id>` (its Install pressed),
 //! `agent-prompt:<text>` (the chat sends it), `agent-idle` (no turn
 //! running), `agent-history` (History with discovery allowed) and
-//! `agent-history-open` (its first chat opens), `chat-fixture` (the new chat
+//! `agent-history-open` (its first chat opens), `chat-fixture[:long]` (the new chat
 //! becomes a recorded conversation), `sidebar-fixture` (the ADE sidebar's
 //! Spaces and cards), `cloud-fixture` (its Cloud Machines),
 //! `cloud-computer:<menu|ready|needs|signing|preparing|nohost|failed>` (a
@@ -284,7 +284,7 @@ fn parse(text: &str) -> VecDeque<Step> {
                     let (package, view) = arg.trim().split_once('/')?;
                     Step::SidebarTemplate(package.to_owned(), view.to_owned())
                 }
-                // `sidebar-layout:<default|computer_rail|computer_grid|machine_sections|two_line>`.
+                // `sidebar-layout:<default|arc|computer_rail|computer_grid|machine_sections|two_line>`.
                 "sidebar-layout" => Step::SidebarLayout(
                     serde_json::from_value(serde_json::Value::String(arg.trim().to_owned()))
                         .ok()?,

@@ -135,6 +135,7 @@ fn agent_state_from_status(
                 streaming_text: true,
                 manual_approvals: snapshot.capabilities.supports_approvals,
                 steer: snapshot.capabilities.supports_steer,
+                queue: snapshot.capabilities.supports_queue,
                 structured_questions: snapshot.capabilities.supports_questions,
                 model_selection,
                 mode_selection,
@@ -197,10 +198,14 @@ pub(crate) fn chat_view(
     if matches!(snapshot.binding_mode, SessionBindingMode::Restoring { .. }) {
         view.submission_pending = true;
         view.configuration_disabled = true;
+        // A failed restore stays bound to this saved chat. A retry notice
+        // must not share the canvas with the welcome prompt for a new chat.
+        view.show_ready_empty_state = false;
     }
     // The controller has already reconciled the machine and its display.
     // Provider inspection affects configuration, not the lifetime of this turn.
     view.running = snapshot.running();
+    view.queue_available = snapshot.capabilities.supports_queue;
     view.working = view.running || snapshot.submitting;
     view.presentation.running = view.running;
     if !snapshot.waiting_approval() {
@@ -216,6 +221,13 @@ pub(crate) fn chat_view(
         view.question = None;
     }
     view
+}
+
+/// Retrying a saved chat is the only action until its binding is resolved.
+/// A failed restore has stopped loading but still cannot accept a reply.
+pub(super) fn show_chat_dock(snapshot: &UnifiedSessionState, view: &AgentChatViewModel) -> bool {
+    !(matches!(snapshot.binding_mode, SessionBindingMode::Restoring { .. })
+        || (view.startup_loading && view.composer_disabled))
 }
 
 /// Loading, the running turn and the composer of a machine that does not
@@ -245,11 +257,17 @@ fn status_decides(
     // A single runtime can still offer multiple models and reasoning levels.
     view.configuration_disabled =
         view.composer_disabled || view.read_only || view.session_controls.is_empty();
-    view.show_ready_empty_state = !snapshot.loading && empty_runs && !snapshot.submitting;
+    view.show_ready_empty_state = empty_runs
+        && !snapshot.loading
+        && !snapshot.submitting
+        && !running
+        && !view.show_status
+        && !snapshot.waiting_approval()
+        && !snapshot.waiting_question();
     view.composer_placeholder = if running
         && snapshot.capabilities.machine_kind
             == crate::agent::contract::session_port::MachineKind::RemoteHost
-        && !snapshot.capabilities.supports_steer
+        && !snapshot.capabilities.supports_queue
     {
         t("hosts.agent.remoteRunningHint").into()
     } else {
@@ -339,7 +357,7 @@ fn status_presentation(snapshot: &UnifiedSessionState) -> AgentChatTabPresentati
         .or_else(|| provider.and_then(|p| p.icon_key.clone()))
         .or_else(|| snapshot.selected_provider_id.clone());
     let title = snapshot
-        .title_hint
+        .record_title
         .as_deref()
         .and_then(crate::agent::contract::display_state::sanitize_session_title)
         .map(str::to_owned)

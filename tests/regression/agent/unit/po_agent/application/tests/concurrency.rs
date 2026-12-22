@@ -320,6 +320,60 @@ fn rejected_queued_start_releases_exactly_its_own_attachment_lease() {
 }
 
 #[test]
+fn peer_attachment_cleanup_uses_the_staging_principal_not_the_chat_owner() {
+    run(async {
+        let leases = Rc::new(Leases::default());
+        let h = create_service_harness(HarnessOptions {
+            attachment_store: Some(leases.clone()),
+            ..Default::default()
+        });
+        let owner = Sender::channel(901, Rc::new(|_| {}), Some(902));
+        let peer = Sender::channel(902, Rc::new(|_| {}), Some(901));
+        let root = "/workspace";
+        let created = h
+            .service
+            .create_session(&owner, &json!({"runtimeId":"codex"}), root)
+            .await
+            .unwrap();
+        let id = &created["session"]["id"];
+        let mut first = lease_request(id, "first", &"a".repeat(43));
+        first["privateReferenceLease"]["ownerId"] = json!(999);
+        h.service
+            .start_turn(&peer, &first, Some(root))
+            .await
+            .unwrap();
+        let queued = lease_request(id, "next", &"b".repeat(43));
+        h.service
+            .start_turn(&peer, &queued, Some(root))
+            .await
+            .unwrap();
+        let cancel = json!({"sessionId":id, "instanceId":created["session"]["instanceId"], "queuedCommandId":"next"});
+        h.service
+            .interrupt_turn(&owner, &cancel, Some(root))
+            .await
+            .unwrap();
+        settle().await;
+        assert_eq!(leases.released.borrow()[0]["ownerId"], 902);
+        assert!(leases.revoked.borrow().is_empty());
+        h.adapter(0)
+            .emit(native("turn.completed", "turn-1", json!({})));
+        settle().await;
+        assert_eq!(leases.revoked.borrow()[0]["ownerId"], 902);
+        assert_eq!(
+            leases.revoked.borrow()[0]["tokens"],
+            first["privateReferenceLease"]["tokens"]
+        );
+        assert!(
+            h.service
+                .interrupt_turn(&owner, &cancel, Some(root))
+                .await
+                .is_err()
+        );
+        h.service.close_all().await.unwrap();
+    });
+}
+
+#[test]
 fn accepted_queued_lease_is_owned_until_its_turn_finishes() {
     run(async {
         let leases = Rc::new(Leases::default());

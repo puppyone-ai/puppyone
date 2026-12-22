@@ -77,7 +77,8 @@ class Promotion(unittest.TestCase):
             for name, part in parts.items():
                 sections.write(evidence / f'{name}-section.json', part)
             proof = sections.combine(parts, ctx, hashes, full=True)
-            proof.update(promotionBase='b'*40, sourceTree='f'*40)
+            proof.update(promotionBase='b'*40, sourceTree='f'*40, platformMatrix=sections.matrix_evidence(
+                ci_plan.plan('push', 'qubits', ['README.md'], full=True)))
             workspace = dict(proof, checks=[dict(name=name, passed=True, passedTests=1, exit=0)
                              for name in sections.workspace_tests.expected_check_names()])
             sections.write(root / 'workspace-tests/result.json', workspace)
@@ -85,6 +86,7 @@ class Promotion(unittest.TestCase):
                 return ci_reuse.prepare(root, ctx, hashes, root / 'out', promotion=('b'*40, 'f'*40))
             with patch('source_identity.source_hashes', return_value=hashes):
                 for change in (dict(promotionBase='e'*40), dict(sourceTree='b'*40), dict(skipped=['release']),
+                               dict(platformMatrix=None), dict(platformMatrix={'schema': 1}),
                                dict(sectionRuns={}), dict(sectionCommits={}), dict(sourceUnchangedDuringVerification=False)):
                     sections.write(evidence / 'result.json', dict(proof, **change))
                     with self.subTest(change=change), self.assertRaises(ValueError):
@@ -104,12 +106,13 @@ class WindowsSmoke(unittest.TestCase):
         spec.loader.exec_module(smoke)
         env = dict(GITHUB_REPOSITORY='org/repo', GITHUB_RUN_ID='12', GITHUB_SHA='a'*40,
                    PUPPYONE_CI_UPDATE_PROBE='1')
-        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, env):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, env, GITHUB_EVENT_NAME='push'):
             pair = Path(tmp)
             for name in ('ci-signing.cer', 'stable.yml', 'puppyone-0.4.90-x64-setup.exe',
                          'puppyone-0.4.91-x64-setup.exe'):
                 (pair / name).write_bytes(name.encode())
             os.environ['NSIS_PAIR_DIGEST'] = smoke.pair_digest(pair)
+            self.assertNotEqual(smoke.pair_digest(pair, 'light'), smoke.pair_digest(pair))
             with patch.object(sys, 'argv', ['test', '--prepared', tmp]), patch.object(sys, 'platform', 'win32'), \
                     patch.object(smoke, 'build_pair') as build, patch.object(smoke, 'exercise') as install:
                 smoke.main()

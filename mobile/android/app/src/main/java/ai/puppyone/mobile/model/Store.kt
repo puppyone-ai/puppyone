@@ -298,15 +298,35 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
             return signedIn && !signingOut && current.personal && current.registration == c.registration && current.canSend(folder)
         }
         if (!valid()) return
-        val page = personal.grant(c.id, folder, true).sessions()
+        val page = try {
+            personal.grant(c.id, folder, true).sessions()
+        } catch (denied: uniffi.po_mobile.MobileException.DirectoryDenied) {
+            currentCoroutineContext().ensureActive()
+            if (valid()) {
+                val revoked = chats.filter { it.c == c.id && it.f == folder && it.sessionId != null }.map { it.id }.toSet()
+                revoked.forEach { open.remove(it)?.leave() }
+                chats.removeAll { it.id in revoked }
+                stack.removeAll { it is Route.ChatR && it.id in revoked }
+            }
+            throw denied
+        }
         currentCoroutineContext().ensureActive()
         if (!valid()) return
         val rows = page.rows
+        val projects = buildMap {
+            page.projects.forEachIndexed { rank, project ->
+                project.sessions.forEachIndexed { position, id ->
+                    put(id, HostProject(project.id, project.name, rank, position))
+                }
+            }
+        }
         val old = chats.filter { it.c == c.id && it.f == folder && it.sessionId != null }.associateBy { it.sessionId }
         val next = rows.filter { it.computerId == c.id }.distinctBy { it.id }.map { row ->
             val prior = old[row.id]
-            if (prior != null && prior.id in open) prior else Chat.of(row).copy(
+            if (prior != null && prior.id in open) prior.copy(hostProject = projects[row.id])
+            else Chat.of(row).copy(
                 id = prior?.id ?: "${c.id}:$folder:${row.id}", f = folder, a = row.agentId, sessionId = row.id,
+                hostProject = projects[row.id],
             )
         }
         val seen = next.mapNotNull { it.sessionId }.toSet()
@@ -784,10 +804,10 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
         sync()
     }
 
-    suspend fun provision(name: String, shape: String, color: String, size: String, region: String, operation: String): String =
+    suspend fun provision(name: String, shape: String, color: String, size: String, region: String, operation: String, organizationId: String? = null): String =
         when (val service = backend) {
             Backend.Sample -> createComputer(name, shape, color, size, region)
-            is Backend.CoreBackend -> service.provision(name, shape, color, operation).also { apply(Change.Computers) }
+            is Backend.CoreBackend -> service.provision(name, shape, color, operation, requireNotNull(organizationId)).also { apply(Change.Computers) }
         }
 
     internal fun createComputer(name: String, shape: String, color: String, size: String, region: String): String {

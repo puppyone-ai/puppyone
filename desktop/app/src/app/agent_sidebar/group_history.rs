@@ -1,5 +1,4 @@
-//! Full, searchable history without expanding the sidebar preview. Only the
-//! visible results mount rows, even for a large project.
+//! Optional search within a group, independent of its disclosure state.
 use super::recent::Group;
 use super::*;
 use gpui_kit::base::input::{Escape, MoveDown, MoveUp};
@@ -204,12 +203,12 @@ impl AgentSidebar {
                                 .cursor(theme::clickable_cursor())
                                 .text_size(px(theme::ty().left.content))
                                 .text_color(t.sidebar_text)
-                                .child(card_mark::inline_agent_glyph(
+                                .child(info.provider_glyph(
                                     info.agent_icon_key.as_deref(),
                                     ROW_MARK,
                                     &t,
                                 ))
-                                .child(div().min_w_0().flex_1().truncate().child(info.title))
+                                .child(info.title_element(i, &t))
                                 .when_some(info.mark, |d, m| {
                                     d.child(Self::status_mark(
                                         m,

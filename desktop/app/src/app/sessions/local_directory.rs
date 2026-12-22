@@ -1,13 +1,12 @@
 //! The layout owns panes, not membership. Publish membership changes only;
 //! never replace the Host snapshot with the cards in one window.
 use super::*;
-use po_agent::agent::storage::{
-    chat_directory::{ChatKey, DirectoryChanges},
-    chat_record_store::ChatRecordStore,
-};
+use crate::features::session_ports::HostClient;
+use po_contracts::agent::contract::chat_directory::{ChatKey, DirectoryChanges};
 
 #[derive(Default)]
 pub(super) struct LocalDirectory {
+    pub(super) issue: Option<String>,
     baseline: HashSet<ChatKey>,
     pending: HashMap<ChatKey, bool>,
     hidden: HashSet<ChatKey>,
@@ -65,56 +64,105 @@ impl Sessions {
         }
         self.directory.baseline = members(&self.library);
         let (wake, rx) = async_channel::bounded(1);
-        self.directory.wake = Some(wake);
-        let opening = cx.background_executor().spawn(async move {
-            ChatRecordStore::open(crate::platform::data_dir().join("agent-runtime/chats.sqlite"))
-        });
+        self.directory.wake = Some(wake.clone());
+        self.projects.entry(Machine::Local).or_default().wake = Some(wake);
         cx.spawn(async move |this, cx| {
-            let store = opening.await;
+            let port = HostClient::local_socket(
+                crate::platform::paths::host_data_dir(),
+                crate::platform::paths::home_dir()
+                    .to_string_lossy()
+                    .into_owned(),
+                None,
+            );
             let mut revision = 0;
             loop {
-                let Ok(edits) = this.update(cx, |s, _| std::mem::take(&mut s.directory.pending))
-                else {
+                let Ok((edits, projects)) = this.update(cx, |s, _| {
+                    let view = s.projects.get_mut(&Machine::Local).unwrap();
+                    (
+                        std::mem::take(&mut s.directory.pending),
+                        std::mem::take(&mut view.pending),
+                    )
+                }) else {
                     break;
                 };
-                let batch = edits.iter().map(|(k, v)| (k.clone(), *v)).collect();
-                let result = store.sync_directory(batch, revision).await;
-                if this
-                    .update(cx, |s, cx| match result {
-                        Ok(changes) => {
-                            revision = changes.revision;
-                            if !changes.entries.is_empty() {
-                                s.apply_directory(changes, cx);
-                            }
-                        }
-                        Err(error) => {
-                            for (key, listed) in edits {
-                                s.directory.pending.entry(key).or_insert(listed);
-                            }
-                            po_platform::diagnosticln!(
-                                "Chat directory refresh failed: {}",
-                                error.message
-                            );
-                        }
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-                let timer = cx
+                let batch: Vec<_> = edits.iter().map(|(k, v)| (k.clone(), *v)).collect();
+                let client = port.clone();
+                let result = cx
                     .background_executor()
-                    .timer(std::time::Duration::from_secs(5));
-                if let futures_util::future::Either::Left((Err(_), _)) =
-                    futures_util::future::select(Box::pin(rx.recv()), Box::pin(timer)).await
-                {
+                    .spawn(async move {
+                        // Commit explicit membership first, then subscribe before
+                        // the baseline read. A concurrent insert must not fall in a gap.
+                        if !batch.is_empty() {
+                            client.sync_local_directory(batch, revision)?;
+                        }
+                        let (index, watch) = client.projects_for_grant(true, projects)?;
+                        let changes = client.sync_local_directory(vec![], revision)?;
+                        Ok::<_, crate::agent::contract::session_port::SessionPortError>((
+                            changes, index, watch,
+                        ))
+                    })
+                    .await;
+                let Ok(watch) = this.update(cx, |s, cx| match result {
+                    Ok((changes, index, watch)) => {
+                        s.directory.issue = None;
+                        revision = changes.revision;
+                        if !changes.entries.is_empty() {
+                            s.apply_directory(changes, cx);
+                        }
+                        s.projects.get_mut(&Machine::Local).unwrap().install(
+                            &Machine::Local,
+                            &mut s.library,
+                            index,
+                        );
+                        s.persist();
+                        cx.notify();
+                        Some(watch)
+                    }
+                    Err(error) => {
+                        if s.directory.issue.as_ref() != Some(&error.message) {
+                            s.directory.issue = Some(error.message);
+                            cx.notify();
+                        }
+                        for (key, listed) in edits {
+                            s.directory.pending.entry(key).or_insert(listed);
+                        }
+                        po_platform::diagnosticln!(
+                            "Host chat directory unavailable: {:?}",
+                            error.code
+                        );
+                        None
+                    }
+                }) else {
                     break;
+                };
+                if let Some(mut changes) = watch {
+                    if let futures_util::future::Either::Left((Err(_), _)) =
+                        futures_util::future::select(
+                            Box::pin(rx.recv()),
+                            Box::pin(changes.changed()),
+                        )
+                        .await
+                    {
+                        break;
+                    }
+                } else {
+                    if rx.is_closed() {
+                        break;
+                    }
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_secs(5))
+                        .await;
                 }
             }
         })
         .detach();
     }
 
-    fn apply_directory(&mut self, changes: DirectoryChanges, cx: &mut Context<Self>) {
+    pub(in crate::app) fn apply_directory(
+        &mut self,
+        changes: DirectoryChanges,
+        cx: &mut Context<Self>,
+    ) {
         let home = crate::platform::paths::home_dir();
         let mut changed = false;
         let mut existing: HashMap<_, _> = self
@@ -126,8 +174,11 @@ impl Sessions {
             .filter_map(|s| Some((key(s, &home)?, s.id.clone())))
             .collect();
         for entry in changes.entries {
-            // A user action while this read was in flight wins the next write.
-            if self.directory.pending.contains_key(&entry.key) {
+            // Pending edits govern membership, not metadata. The cursor
+            // advances past this batch even when a local edit is pending.
+            if let Some(listed) = self.directory.pending.get(&entry.key)
+                && (!listed || !entry.listed)
+            {
                 continue;
             }
             if !entry.listed {
@@ -143,29 +194,26 @@ impl Sessions {
             let Some((provider, title, updated)) = entry.record else {
                 continue;
             };
+            // The Host already chose the title. A saved name that resembles
+            // a provider default is still the name of this record.
+            let title = crate::agent::contract::display_state::sanitize_session_title(&title);
             if let Some(id) = existing.get(&entry.key) {
-                if !self.live.contains_key(id)
-                    && let Some(session) = self.library.session_mut(id)
-                    && !title.is_empty()
-                    && session.title != title
+                if let Some(session) = self.library.session_mut(id)
+                    && let Some(title) = title
                 {
-                    session.title = title.clone();
-                    if let Some(RetainedItem::Chat { title: saved, .. }) = &mut session.saved {
-                        *saved = title;
-                    }
-                    changed = true;
+                    changed |= session.set_record_title(title);
                 }
                 continue;
             }
+            let title = title.unwrap_or_default().to_owned();
             let (root, thread) = entry.key;
             let root = PathBuf::from(root);
             let mut session = Session::draft((root != home).then_some(root));
             session.updated_at_ms = crate::clock::date_parse(&updated);
-            session.title = title.clone();
+            session.title = title;
             session.saved = Some(RetainedItem::Chat {
                 runtime: Default::default(),
                 thread: Some(thread),
-                title,
                 runtime_id: Some(provider),
             });
             self.library

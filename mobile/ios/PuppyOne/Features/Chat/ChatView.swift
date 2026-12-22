@@ -15,6 +15,8 @@ struct ChatView: View {
     /// Opens on the end through `defaultScrollAnchor` (a starting edge here would keep an offset from the middle of
     /// the zoom-in, when the bars aren't there yet, and push a short chat down the page).
     @State private var position = ScrollPosition()
+    @State private var layout = ChatTurnLayout()
+    @State private var restoreY: CGFloat?
     /// The height between the bars. Only this is kept from the scroll geometry, so scrolling doesn't redraw the page.
     @State private var visible: CGFloat = 0
     @State private var unseen = false
@@ -37,12 +39,12 @@ struct ChatView: View {
         if let ch = store.directory.chat(id), let c = store.directory.computer(ch.c) {
             @Bindable var ch = ch
             let expanded = store.navigator.islandExpanded && c.isCloud
-            let asks = ch.st == .approval && ch.turns.last?.ask != nil && store.canDecide(ch.id)
+            let asks = ch.st == .approval && ch.activityTurn?.ask != nil && store.canDecide(ch.id)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if ch.turns.isEmpty, let error = ch.error {
                         // Nothing to hang the error on: it stands where the chat would be.
-                        StoppedLine(text: error, action: "Try Again") { store.reopenChat(ch.id) }
+                        StoppedLine(text: error, action: "Try Again") { store.chats(for: ch.id)?.reopenChat(ch.id) }
                             .padding(.horizontal, 20).padding(.top, 150)
                     } else if ch.turns.isEmpty && store.syncsRemoteHistory && !ch.id.hasPrefix("new-")
                                 && !ch.historyLoaded {
@@ -63,17 +65,45 @@ struct ChatView: View {
                         // Its own height first, so nothing in it stretches into the space below.
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(minHeight: turn.id == filling ? max(0, visible - 16) : nil, alignment: .top)
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("chat-turns")) } action: { frame in
+                            let previous = layout.frames.updateValue(frame, forKey: turn.id)
+                            if let target = layout.target, target.id == turn.id, previous?.minY != frame.minY {
+                                restoreY = frame.minY + target.distance
+                            }
+                        }
+                        .onDisappear { layout.frames[turn.id] = nil }
                     }
                 }
                 .scrollTargetLayout()
+                .coordinateSpace(name: "chat-turns")
                 .padding(.bottom, 16)
             }
             .scrollPosition($position)
-            .defaultScrollAnchor(.bottom, for: .initialOffset)
+            .task(id: restoreY) {
+                // A lazy row is measured during the scroll to its ID. Finish that
+                // layout pass before applying the offset within the measured row.
+                guard let y = restoreY else { return }
+                await Task.yield()
+                guard !Task.isCancelled, layout.target != nil else { return }
+                position.scrollTo(y: y)
+            }
+            .onScrollPhaseChange { previous, phase, context in
+                if phase == .tracking || phase == .interacting { layout.target = nil }
+                guard previous != .idle, phase == .idle, store.navigator.path.last == .chat(id) else { return }
+                let geometry = context.geometry
+                ch.readingOffset = PageMetrics(geometry).atBottom ? nil : geometry.readingPoint
+                let y = geometry.readingPoint.y
+                let row = layout.frames.first { $0.value.minY <= y && y < $0.value.maxY }
+                ch.readingTurn = row.map { ($0.key, y - $0.value.minY) }
+            }
+            .defaultScrollAnchor(ch.readingOffset == nil ? .bottom : .top, for: .initialOffset)
             // Typing keeps the end above the keyboard; otherwise a growing answer never moves the page.
             .defaultScrollAnchor(typing ? .bottom : .top, for: .sizeChanges)
             .scrollDismissesKeyboard(.interactively)
             .onScrollGeometryChange(for: PageMetrics.self, of: PageMetrics.init) { old, new in
+                if visible == 0, new.visible > 0, let point = ch.readingOffset {
+                    restore(ch, fallback: point)
+                }
                 if visible != new.visible { visible = new.visible }
                 if new.atBottom {
                     if unseen { unseen = false }
@@ -85,9 +115,14 @@ struct ChatView: View {
             .onChange(of: ch.turns.count) { old, new in
                 guard new > old else { return }
                 if old == 0 {
+                    if let point = ch.readingOffset {
+                        restore(ch, fallback: point)
+                        return
+                    }
                     filling = ch.turns.last?.id
                     position.scrollTo(edge: .bottom)
                 } else if let turn = ch.turns.last?.id {
+                    layout.target = nil
                     // What you sent starts rising at once, while the keyboard slides down.
                     filling = turn
                     withAnimation(.smooth(duration: 0.4)) { position.scrollTo(id: turn, anchor: .top) }
@@ -125,7 +160,7 @@ struct ChatView: View {
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     } else {
                         Composer(chat: ch, computer: c, draft: $ch.replyDraft, attachments: $ch.replyAttachments, typing: $typing,
-                                 attach: { sheet = .attach })
+                                 attach: { sheet = .attach }, pickModel: { sheet = .agent })
                     }
                 }
                 .computerBarBackground()
@@ -138,7 +173,12 @@ struct ChatView: View {
             .toolbar { toolbar(ch, c) }
             .sheet(item: $sheet) { s in
                 switch s {
-                case .agent: AgentPicker(chatId: id).presentationDetents([.medium, .large])
+                case .agent:
+                    if c.isPersonalHost {
+                        HostReplyPicker(chat: ch, registration: c.registration)
+                    } else {
+                        AgentPicker(chatId: id).presentationDetents([.medium, .large])
+                    }
                 case .attach: AttachSheet(computer: c) { ch.replyAttachments.append($0) }.presentationDetents([.height(360)])
                 }
             }
@@ -151,25 +191,36 @@ struct ChatView: View {
                 Button("Delete Chat", role: .destructive) { store.deleteChat(id) }
             } message: { Text("The chat goes away on every device. Files the Agent changed stay as they are.") }
             .onAppear {
-                if ch.st == .working || ch.st == .approval { filling = ch.turns.last?.id }
-                store.openChat(id)
+                if ch.st == .working || ch.st == .approval { filling = ch.activityTurn?.id }
                 if store.shouldAutoFocusEmptyChat(ch) { typing = true }
             }
             .onDisappear {
-                store.closeChat(id)
                 if store.islandChat == nil { store.navigator.islandExpanded = false }
             }
         }
     }
 
+    private func restore(_ chat: ChatModel, fallback: CGPoint) {
+        guard let target = chat.readingTurn, chat.turns.contains(where: { $0.id == target.id }) else {
+            position.scrollTo(y: fallback.y)
+            return
+        }
+        layout.target = target
+        if let frame = layout.frames[target.id] {
+            restoreY = frame.minY + target.distance
+        } else {
+            position.scrollTo(id: target.id, anchor: .top)
+        }
+    }
+
     private func turnView(_ ch: ChatModel, _ c: Computer, _ ti: Int, _ turn: Turn, last: Bool) -> some View {
-        let live = last && ch.st == .working
+        let live = ch.st == .working && !turn.queued && (turn.live != nil || last && ch.activityTurn?.id == turn.id)
         return TurnView(
             turn: turn,
             index: ti,
             live: live,
             last: last,
-            waiting: last && ch.st == .approval && turn.ask != nil,
+            waiting: ch.st == .approval && turn.ask != nil,
             reaching: live ? ch.reaching ?? ((c.status == .asleep || c.status == .waking) ? .waking : nil) : nil,
             agent: ch.agent,
             computerId: c.id,
@@ -220,7 +271,7 @@ struct ChatView: View {
                 if let folder = ch.f {
                     store.navigator.path.append(.folder(c.id, folder.split(separator: "/").map(String.init)))
                 } else {
-                    store.navigator.openComputer(c.id, tab: .files)
+                    store.navigator.selectTab(.files, on: c.id)
                 }
             } label: { Label("Show in Files", systemImage: "folder") }
             if c.isCloud {
@@ -236,6 +287,12 @@ struct ChatView: View {
         } label: { Image(systemName: "ellipsis").foregroundStyle(PO.ink) }
         .accessibilityIdentifier("chat-more")
     }
+}
+
+/// Only mounted turns report frames, in content coordinates. Scrolling does not invalidate ChatView.
+private final class ChatTurnLayout {
+    var frames: [String: CGRect] = [:]
+    var target: (id: String, distance: CGFloat)?
 }
 
 /// Where the page is: how tall the part between the bars is, how tall the content is, and whether its end shows.

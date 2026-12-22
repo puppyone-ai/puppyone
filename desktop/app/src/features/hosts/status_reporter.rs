@@ -26,7 +26,7 @@ use crate::workspace::hosts::{
 };
 use gpui::{App, AppContext, Context, Entity, Global};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     path::PathBuf,
     sync::{Arc, Mutex, RwLock},
     time::Duration,
@@ -52,9 +52,8 @@ enum ReporterTrigger {
     ForceSnapshot,
 }
 
-/// Summary of a local session initiated by another computer via Channel 1
-/// (`owner_window_id == HOST_VIRTUAL_WINDOW_ID`), surfaced in Machine A's
-/// sidebar without stealing focus.
+/// A local Host session observed through the peer channel. The channel
+/// identifies a source of updates, not the device that created the chat.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LocalRemoteSessionInfo {
     pub session_id: String,
@@ -63,10 +62,9 @@ pub struct LocalRemoteSessionInfo {
     pub occurred_at: String,
 }
 
-/// Thread-safe record of local sessions initiated by another computer via the
-/// Window Channel 1 bridge (`owner_window_id == HOST_VIRTUAL_WINDOW_ID`).
+/// Merge the peer channel's snapshots and incremental observations.
 #[derive(Clone, Default)]
-pub struct RemoteSessionTracker {
+struct RemoteSessionTracker {
     sessions: Arc<RwLock<HashMap<String, LocalRemoteSessionInfo>>>,
 }
 
@@ -83,20 +81,6 @@ impl RemoteSessionTracker {
                 },
             );
         }
-    }
-
-    pub fn contains(&self, session_id: &str) -> bool {
-        self.sessions
-            .read()
-            .map(|map| map.contains_key(session_id))
-            .unwrap_or(false)
-    }
-
-    pub fn snapshot(&self) -> HashSet<String> {
-        self.sessions
-            .read()
-            .map(|map| map.keys().cloned().collect())
-            .unwrap_or_default()
     }
 
     pub fn list(&self) -> Vec<LocalRemoteSessionInfo> {
@@ -193,7 +177,6 @@ struct ReporterGlobal {
     last_authority: Mutex<Option<Binding>>,
     triggers: mpsc::UnboundedSender<ReporterTrigger>,
     _shutdown: watch::Sender<bool>,
-    remote_sessions: RemoteSessionTracker,
     _account_sub: Option<gpui::Subscription>,
 }
 
@@ -233,7 +216,6 @@ pub fn start_status_reporter(cx: &mut App, source: Arc<dyn StatusSource>, scope:
     let initial_authority = initial_account.as_ref().map(|(_, binding)| binding.clone());
     let account: SharedAccount = Arc::new(Mutex::new(initial_account));
     let cancel = Cancellation::default();
-    let remote_sessions = RemoteSessionTracker::default();
     let (trigger_tx, mut trigger_rx) = mpsc::unbounded_channel::<ReporterTrigger>();
     let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
     let (remote_ui_tx, remote_ui_rx) = async_channel::unbounded::<Vec<LocalRemoteSessionInfo>>();
@@ -250,7 +232,7 @@ pub fn start_status_reporter(cx: &mut App, source: Arc<dyn StatusSource>, scope:
 
     let worker_account = account.clone();
     let worker_cancel = cancel.clone();
-    let worker_remote = remote_sessions.clone();
+    let worker_remote = RemoteSessionTracker::default();
     let worker_handle = source.clone();
     let worker_scope = scope.clone();
 
@@ -491,7 +473,6 @@ pub fn start_status_reporter(cx: &mut App, source: Arc<dyn StatusSource>, scope:
         last_authority: Mutex::new(initial_authority),
         triggers: trigger_tx,
         _shutdown: shutdown_tx,
-        remote_sessions,
         _account_sub: account_sub,
     });
 }
@@ -520,20 +501,4 @@ pub fn request_status_snapshot(cx: &App) {
     if let Some(reporter) = cx.try_global::<ReporterGlobal>() {
         let _ = reporter.triggers.send(ReporterTrigger::ForceSnapshot);
     }
-}
-
-/// Returns `true` if `session_id` on this computer was initiated by another
-/// computer via the Window Channel 1 bridge.
-#[allow(dead_code)]
-pub fn is_remote_initiated_session(session_id: &str, cx: &App) -> bool {
-    cx.try_global::<ReporterGlobal>()
-        .is_some_and(|reporter| reporter.remote_sessions.contains(session_id))
-}
-
-/// Snapshot of all session IDs on this computer initiated by another computer.
-#[allow(dead_code)]
-pub fn remote_initiated_sessions(cx: &App) -> HashSet<String> {
-    cx.try_global::<ReporterGlobal>()
-        .map(|reporter| reporter.remote_sessions.snapshot())
-        .unwrap_or_default()
 }

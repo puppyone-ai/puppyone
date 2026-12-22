@@ -1,7 +1,6 @@
 //! Centered fallback loading surface rendered on the ADE main canvas only when
 //! no authenticated Cloud Control Plane is available yet (or recovery is needed),
-//! matching PuppyOne's canonical page loading mark (`ProjectPreparation`,
-//! `EditorArea`, `FileMode`). Signed-in Cloud cards open via the chat control
+//! matching the chat and Files panes. Signed-in Cloud cards open via the chat control
 //! plane without waiting for sandbox boot.
 use super::{AgentBenchLauncher, machine_pool::ConnectionState};
 use crate::theme::visuals;
@@ -12,7 +11,7 @@ use crate::{
     ui::{
         appearance::ActiveAppearance as _,
         components::{Button, ButtonVariant},
-        loading::{LoaderSize, LoadingMark, Tone},
+        loading::LoadingMark,
     },
     workspace::machine::ConnectionTarget,
 };
@@ -84,13 +83,7 @@ impl AgentBenchLauncher {
                 );
                 div()
                     .debug_selector(|| "ade-pending-card-loading".into())
-                    .child(
-                        LoadingMark::new("ade-pending-card-loading")
-                            .area()
-                            .size(LoaderSize::Md)
-                            .tone(Tone::Neutral)
-                            .label(status),
-                    )
+                    .child(LoadingMark::pane("ade-pending-card-loading").label(status))
                     .into_any_element()
             }
         };
@@ -129,8 +122,7 @@ impl AgentBenchLauncher {
             org_id
                 .as_deref()
                 .and_then(|id| machines.machines().iter().find(|m| m.id == id))
-                .or_else(|| machines.machines().iter().find(|m| m.is_default))
-                .or_else(|| machines.machines().first())
+
         });
         if let Some(machine) = matched {
             return crate::features::cloud::machine_name(machine);

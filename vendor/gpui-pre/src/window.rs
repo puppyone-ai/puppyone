@@ -3053,8 +3053,7 @@ impl Window {
         self.a11y.set_window_title(title.to_string());
     }
 
-    /// Sets the position of the macOS traffic light buttons.
-    #[cfg(target_os = "macos")]
+    /// Repositions macOS traffic lights. Other platforms ignore the request.
     pub fn set_traffic_light_position(&self, position: Point<Pixels>) {
         self.platform_window.set_traffic_light_position(position);
     }

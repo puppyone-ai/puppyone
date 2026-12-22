@@ -160,9 +160,19 @@ protocol ChatService: AnyObject {
     func availableAgents(on computerId: String?, cached: ComputerAgentsInfo?) -> [AgentKind]
 }
 
+protocol FileWatch: Sendable {
+    func nextChange(visibleBytes: UInt64) async throws -> Bool
+    func stop()
+}
+
 /// Remote workspace files and saved version history (implemented by `CoreBackend`).
 @MainActor
 protocol FileBrowser: AnyObject {
+    var fileAccount: String? { get }
+    func fileGrants() -> (read: Set<String>, write: Set<String>)
+    func preview(computerId: String, path: [String]) async throws -> MobileFilePreview
+    func watchFile(computerId: String, path: [String]) async throws -> any FileWatch
+    func edit(computerId: String, path: [String]) async throws -> FileWriter
     func openFiles(computerId: String, again: Bool) -> FilesState
     func listFiles(computerId: String, path: String) async throws -> [FileEntry]
     func readFile(computerId: String, path: String) async throws -> FileContent
@@ -208,6 +218,7 @@ protocol ComputerProvisioning: AnyObject {
     /// Makes the computer and returns its id. `operation` is one id per intent: a retried tap reuses it,
     /// so it never makes two.
     func createComputer(name: String, shape: String, color: String, size: String, region: String,
+                        organizationId: String?,
                         operation: String) async throws -> String
     func createProgress(computerId: String) -> Double?
 }

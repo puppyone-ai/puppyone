@@ -524,6 +524,50 @@ fn a_prompt_shows_its_media_above_and_its_mentions_inline(cx: &mut TestAppContex
     assert!(media.origin.y < mention.origin.y, "media above the prompt");
 }
 
+fn append_scroll_test_answer(actor: &SessionActor, index: usize) {
+    actor
+        .append_event(po_agent::agent::domain::agent_session_actor::EventInput {
+            session_id: "session".into(),
+            runtime_id: "agent".into(),
+            provider_session_id: None,
+            event: json!({"type": "assistant.completed", "turnId": format!("turn-{index}"), "itemId": format!("answer-{index}"),
+                "payload": {"text": format!("Answer {index}\n\nwith a second paragraph")}}),
+        })
+        .unwrap();
+}
+
+#[gpui::test]
+fn reduced_motion_places_a_submission_at_its_final_position_immediately(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (view, cx) = cx.add_window_view(|_, cx| TranscriptView::new(cx));
+    let actor = SessionActor::new(ActorOptions::default()).unwrap();
+    for index in 0..40 {
+        append_scroll_test_answer(&actor, index);
+    }
+    present(&view, &actor, cx);
+    draw(cx);
+    view.update(cx, |v, _| {
+        v.model.borrow_mut().reduce_motion = true;
+        v.follow_submission();
+    });
+    append_scroll_test_answer(&actor, 40);
+    present(&view, &actor, cx);
+    draw(cx);
+    let last = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| {
+            let bounds = v.list.bounds_for_item(v.list.item_count() - 1).unwrap();
+            (bounds.bottom(), v.list.viewport_bounds().bottom())
+        })
+    };
+    let (bottom, edge) = last(cx);
+    assert_eq!(bottom, edge);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(100));
+    cx.update(|window, cx| window.simulate_next_frame(cx));
+    draw(cx);
+    assert_eq!(last(cx), (bottom, edge));
+}
+
 /// `Transcript scrolling intent`: a scroll toward the start releases
 /// following (past the list's 1px bottom tolerance: 2, 10 or 79 px), so new
 /// rows no longer pull the view down; it follows again only at the bottom
@@ -537,19 +581,8 @@ fn a_small_upward_scroll_releases_following_until_the_bottom_or_jump_to_latest(
     for up in [2., 10., 79.] {
         let (view, cx) = cx.add_window_view(|_, cx| TranscriptView::new(cx));
         let actor = SessionActor::new(ActorOptions::default()).unwrap();
-        let answer = |index: usize| {
-            actor
-                .append_event(po_agent::agent::domain::agent_session_actor::EventInput {
-                    session_id: "session".into(),
-                    runtime_id: "agent".into(),
-                    provider_session_id: None,
-                    event: json!({"type": "assistant.completed", "turnId": format!("turn-{index}"), "itemId": format!("answer-{index}"),
-                        "payload": {"text": format!("Answer {index}\n\nwith a second paragraph")}}),
-                })
-                .unwrap();
-        };
         for index in 0..40 {
-            answer(index);
+            append_scroll_test_answer(&actor, index);
         }
         present(&view, &actor, cx);
         draw(cx);
@@ -568,7 +601,7 @@ fn a_small_upward_scroll_releases_following_until_the_bottom_or_jump_to_latest(
             (top.item_ix, top.offset_in_item)
         };
         let before = top(cx);
-        answer(40);
+        append_scroll_test_answer(&actor, 40);
         present(&view, &actor, cx);
         draw(cx);
         assert!(!following(cx));

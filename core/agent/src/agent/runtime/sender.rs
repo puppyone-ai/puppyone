@@ -70,6 +70,11 @@ impl Sender {
             && !other.is_destroyed()
     }
 
+    /// A Host-owned Channel 1 endpoint, not an ordinary UI window or guest.
+    pub(crate) fn is_owner_channel(&self) -> bool {
+        self.0.owner_peer.is_some() && !self.is_destroyed()
+    }
+
     /// `sender.id`.
     pub fn id(&self) -> u64 {
         self.0.id

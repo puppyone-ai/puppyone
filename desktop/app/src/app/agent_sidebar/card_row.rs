@@ -17,6 +17,39 @@ use super::model::{CardPresentation, format_compact_time};
 use super::*;
 use crate::theme::visuals;
 
+impl CardPresentation {
+    // Replace only the unknown fields, keeping row height, actions and status intact.
+    pub(super) fn title_element(&self, index: usize, t: &Theme) -> Div {
+        let title = div().flex_1().min_w_0();
+        if !self.loading {
+            return title.truncate().child(self.title.clone());
+        }
+        const WIDTHS: [f32; 5] = [128., 92., 148., 110., 80.];
+        let width = WIDTHS[index % WIDTHS.len()];
+        title
+            .flex()
+            .items_center()
+            .h(px(theme::ty().left.line_height))
+            .overflow_hidden()
+            .child(
+                div()
+                    .debug_selector(|| "remote-chat-title".into())
+                    .w(px(width))
+                    .h(px(10.))
+                    .rounded(px(visuals::corners().chip))
+                    .bg(t.skeleton),
+            )
+    }
+
+    pub(super) fn provider_glyph(&self, key: Option<&str>, edge: f32, t: &Theme) -> AnyElement {
+        if self.remote && key.is_none() {
+            div().size(px(edge)).flex_shrink_0().into_any_element()
+        } else {
+            card_mark::inline_agent_glyph(key, edge, t).into_any_element()
+        }
+    }
+}
+
 impl AgentSidebar {
     pub(super) fn card_template(&self) -> Option<&po_ui_templates::surface::Node> {
         use po_ui_templates::surface::{Region, Slot};
@@ -126,16 +159,21 @@ impl AgentSidebar {
             .state
             .experimental
             .left_sidebar_card_mark;
-        let leading_mark = card_mark::render_card_mark(
-            s,
-            card,
-            card_mark_style,
-            info.shown,
-            row_group,
-            ghost,
-            t,
-            cx,
-        );
+        let leading_mark =
+            if info.remote && info.agent_icon_key.is_none() && card.sessions.len() == 1 {
+                info.provider_glyph(None, ROW_MARK, t)
+            } else {
+                card_mark::render_card_mark(
+                    s,
+                    card,
+                    card_mark_style,
+                    info.shown,
+                    row_group,
+                    ghost,
+                    t,
+                    cx,
+                )
+            };
         let align_to_machine = self.layout.mode.aligns_with_machine();
         let leading_selector = format!("agent-sidebar-card-mark-{id}");
         use po_ui_templates::surface::Region;
@@ -215,6 +253,7 @@ impl AgentSidebar {
                     t,
                 ))
             }
+            None if info.loading => row.child(info.title_element(index, t)),
             None => row.label(info.title.clone()),
         };
 
@@ -325,12 +364,7 @@ impl AgentSidebar {
                 Self::locked_title_element(info.title.clone(), lock_selector, ghost, t)
                     .into_any_element()
             }
-            None => div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .child(info.title.clone())
-                .into_any_element(),
+            None => info.title_element(index, t).into_any_element(),
         };
 
         let mut row = if let Some(render) = self.card_skin.regions.chat_card {
@@ -352,10 +386,7 @@ impl AgentSidebar {
                 running: matches!(info.mark, Some(Mark::Running)),
                 waiting: matches!(info.mark, Some(Mark::Waiting)),
                 title: Some(title.into_any_element()),
-                mark: Some(
-                    card_mark::inline_agent_glyph(info.agent_icon_key.as_deref(), 16., t)
-                        .into_any_element(),
-                ),
+                mark: Some(info.provider_glyph(info.agent_icon_key.as_deref(), ROW_MARK, t)),
                 status: info.mark.map(|m| {
                     Self::styled_status_mark(m, &format!("{id}-{ghost}"), STATUS_MARK, None)
                 }),
@@ -388,8 +419,7 @@ impl AgentSidebar {
                 let el = match node.slot {
                     Slot::AgentIcon => parts::decorate(
                         node,
-                        card_mark::inline_agent_glyph(info.agent_icon_key.as_deref(), edge, t)
-                            .into_any_element(),
+                        info.provider_glyph(info.agent_icon_key.as_deref(), edge, t),
                     ),
                     Slot::CardTitle => {
                         let main = h_flex()
@@ -717,7 +747,7 @@ impl AgentSidebar {
                 .gap(px(visuals::spacing().mark))
                 .when(!ghost, |d| d.debug_selector(move || logo_selector.clone()));
             for key in &info.agent_icon_keys {
-                logos = logos.child(card_mark::inline_agent_glyph(key.as_deref(), 12., t));
+                logos = logos.child(info.provider_glyph(key.as_deref(), 12., t));
             }
             line = line.child(logos);
             has_prev = true;

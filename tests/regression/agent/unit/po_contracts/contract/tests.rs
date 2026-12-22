@@ -62,13 +62,20 @@ fn public_constants_and_typed_operations_match_the_executed_typescript_contract(
     assert_eq!(Value::Object(statuses), contract["readinessCodeStatus"]);
     // Rust dispatches typed commands directly; the compatibility parser retains
     // TS's generic dispatch envelope in addition to these concrete operations.
-    let concrete: Vec<Value> = contract["ipcChannels"]
+    let mut concrete: Vec<Value> = contract["ipcChannels"]
         .as_array()
         .unwrap()
         .iter()
         .filter(|channel| *channel != "agent:command-dispatch")
         .cloned()
         .collect();
+    // Rename was added after the frozen TypeScript snapshot. Check its wire
+    // name and ordering alongside every channel from the original contract.
+    let fork = concrete
+        .iter()
+        .position(|channel| channel == "agent:session-fork")
+        .expect("session-fork in TypeScript contract");
+    concrete.insert(fork + 1, json!("agent:session-rename"));
     assert_eq!(
         json!(
             AgentOperation::MAIN

@@ -33,9 +33,9 @@ struct SettingsView: View {
                 }
             }
             if !store.directory.spaces.isEmpty {
-                Section("Spaces") {
+                Section("Organizations") {
                     ForEach(store.directory.spaces, id: \.id) { sp in
-                        LabeledContent(sp.name, value: "\(store.directory.computers.filter { $0.space == sp.name }.count)")
+                        LabeledContent(sp.name, value: "\(store.directory.computers.filter { $0.isCloud && $0.organizationId == sp.id }.count)")
                     }
                 }
             }

@@ -6,9 +6,35 @@
 use super::super::tool_group_presentation::AgentTranscriptRow;
 use super::transcript_rows::TimelineRow;
 use crate::agent::contract::dto::AgentProjection;
+use crate::features::chat_session::domain::turn_feedback::{TurnFeedback, turn_feedback};
 use std::collections::HashSet;
 
 pub(super) const TURN_LIVE_KIND: &str = "turn-live";
+
+impl super::view::TranscriptModel {
+    /// A durable feed has no settled timeline row. Hand its temporary
+    /// indicator to the reply footer at the first *displayed* paragraph.
+    /// Native timelines and an explicitly expanded inspector stay mounted.
+    pub(super) fn reply_owns_progress(&self) -> bool {
+        let display = &self.input.projection;
+        let Some(turn) = display.running_turn() else {
+            return false;
+        };
+        if !display.parts.is_empty()
+            || (!self.open_turn_timelines.is_empty()
+                && self
+                    .open_turn_timelines
+                    .contains(&format!("row:turn-live:{turn}")))
+        {
+            return false;
+        }
+        match turn_feedback(display) {
+            TurnFeedback::Streaming(id) => self.stream_text.get(id).is_some_and(|s| !s.is_empty()),
+            TurnFeedback::Answered => true,
+            _ => false,
+        }
+    }
+}
 
 /// Reorders grouped transcript rows so every turn's summary header sits at the
 /// very start of the agent's work for that turn, and inserts a live `turn-live`
@@ -17,6 +43,7 @@ pub(super) fn hoist_turn_headers(
     rows: Vec<AgentTranscriptRow>,
     projection: &AgentProjection,
     compact_row_height: f64,
+    show_live: bool,
 ) -> Vec<AgentTranscriptRow> {
     let mut summaries: Vec<(usize, AgentTranscriptRow)> = Vec::new();
     let mut body: Vec<AgentTranscriptRow> = Vec::with_capacity(rows.len());
@@ -59,7 +86,8 @@ pub(super) fn hoist_turn_headers(
     // For an actively running turn that has started producing steps or text,
     // place a live status header in the exact same top-of-turn slot — unless
     // a connection warning (`Reconnecting…`) is currently replacing status.
-    if projection.connection_status.is_none()
+    if show_live
+        && projection.connection_status.is_none()
         && let Some(running_tid) = projection.running_turn()
         && !summary_turns.contains(running_tid)
         && let Some(first_work) = body

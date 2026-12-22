@@ -46,9 +46,24 @@ impl TranscriptModel {
         // `…`, no top padding, no reserved 26px footer) so no phantom gap opens
         // underneath the live status header.
         let body: &str = shown.as_ref();
-        if body.is_empty() && streaming && part.terminal_state.is_none() {
+        if body.is_empty() && part.terminal_state.is_none() {
             return div()
                 .debug_selector(move || format!("agent-assistant-body:{id}"))
+                .into_any_element();
+        }
+        // A stop before the first token replaces the waiting line. It has
+        // neither an answer body nor a message footer.
+        if body.is_empty() && part.terminal_state.as_deref() == Some("interrupted") {
+            let label = t("agent.turn.status.interrupted").to_string();
+            return div()
+                .debug_selector(move || format!("agent-reply-state:{label}"))
+                .h(px(super::super::elements::turn_status_height()))
+                .px(px(visuals::chat().content_inset))
+                .flex()
+                .items_center()
+                .text_size(px(m.left.meta))
+                .text_color(a.text_muted)
+                .child(t("agent.turn.status.interrupted"))
                 .into_any_element();
         }
         let language = self.resolved_language(&id, &part.text);

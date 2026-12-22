@@ -7,7 +7,7 @@ use core::prelude::v1::test;
 #[test]
 fn the_place_names_a_space_or_this_computer_and_states_a_link() {
     crate::localization::set_current("en");
-    let space = crate::workspace::cloud::machines::CloudMachine {
+    let space = crate::workspace::cloud::machines::OrganizationMembership {
         id: "s".into(),
         name: "Design".into(),
         role: Some("owner".into()),
@@ -49,10 +49,10 @@ fn the_place_names_a_space_or_this_computer_and_states_a_link() {
 /// `ProjectPlaceMenu`: the place button says this computer, the
 /// folder's path and its Cloud link or what is wrong with it; a Cloud
 /// folder by its organization until its space is known, then by the
-/// space (the account's own one is Personal) and the account's role.
+/// organization and the account's role.
 #[test]
 fn the_place_button_says_the_place_its_path_or_role_and_its_link() {
-    use crate::workspace::cloud::machines::CloudMachine;
+    use crate::workspace::cloud::machines::OrganizationMembership;
     crate::localization::set_current("en");
     let device = if cfg!(target_os = "macos") {
         "This Mac"
@@ -93,7 +93,7 @@ fn the_place_button_says_the_place_its_path_or_role_and_its_link() {
         cloud(cloud_address(Some("Acme")), None),
         "Cloud project, Acme, Places and account"
     );
-    let acme = CloudMachine {
+    let acme = OrganizationMembership {
         id: "acme".into(),
         name: "Acme".into(),
         role: Some("owner".into()),
@@ -104,15 +104,15 @@ fn the_place_button_says_the_place_its_path_or_role_and_its_link() {
         cloud(cloud_address(Some("Acme org")), Some(acme)),
         "Acme, Owner, Places and account"
     );
-    let own = CloudMachine {
+    let own = OrganizationMembership {
         id: "mine".into(),
-        name: "guanqun's Workspace".into(),
+        name: "Shared Research".into(),
         is_default: true,
         can_create_projects: true,
         ..Default::default()
     };
     let menu = resolve(Place::Cloud, None, Some(own), true, None, false);
-    assert_eq!(place_name(&menu).0, "Personal");
+    assert_eq!(place_name(&menu).0, "Shared Research");
 }
 
 #[test]

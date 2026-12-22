@@ -6,24 +6,100 @@ on:
       publish_release:
         description: Publish the verified bundle to GitHub Releases and Cloudflare R2
         type: boolean
-        default: true
+        default: false
 
 permissions:
   contents: read
 
+env:
+  NSIS_PARITY: ${{ vars.DESKTOP_NSIS_PARITY }}
+
 jobs:
-  resolve:
-    name: Resolve shared Internal release identity
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+  freeze:
+    name: Pin the exact push before speculative compilation
+    runs-on: ubuntu-24.04
     permissions:
       actions: read
       contents: read
     outputs:
       built_at: ${{ steps.identity.outputs.built_at }}
-      ci_run_id: ${{ steps.source_ci.outputs.ci_run_id }}
-
+      run: ${{ steps.pin.outputs.run }}
     steps:
+      - name: Reject other branches and tags before checkout
+        run: '[[ "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" == refs/heads/qubits ]]'
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - id: pin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B tools/ci_components.py pin
+      - id: identity
+        run: echo "built_at=$(date -u +'%Y-%m-%dT%H:%M:%S.000Z')" >> "$GITHUB_OUTPUT"
+
+  mac-app:
+    needs: freeze
+    uses: ./.github/workflows/desktop-compile-component.yml
+    with:
+      channel: internal
+      platform: mac
+      component: app
+      built_at: ${{ needs.freeze.outputs.built_at }}
+  mac-sdk:
+    needs: freeze
+    uses: ./.github/workflows/desktop-compile-component.yml
+    with:
+      channel: internal
+      platform: mac
+      component: sdk
+      built_at: ${{ needs.freeze.outputs.built_at }}
+  win-app:
+    needs: freeze
+    uses: ./.github/workflows/desktop-compile-component.yml
+    with:
+      channel: internal
+      platform: win
+      component: app
+      built_at: ${{ needs.freeze.outputs.built_at }}
+  win-sdk:
+    needs: freeze
+    uses: ./.github/workflows/desktop-compile-component.yml
+    with:
+      channel: internal
+      platform: win
+      component: sdk
+      built_at: ${{ needs.freeze.outputs.built_at }}
+
+  live:
+    needs: freeze
+    if: inputs.publish_release
+    uses: ./.github/workflows/desktop-live-staging.yml
+    # Bind the protected staging names without inheriting R2 publishing keys.
+    secrets:
+      STAGING_ACCOUNT_EMAIL: ${{ secrets.STAGING_ACCOUNT_EMAIL }}
+      STAGING_ACCOUNT_PASSWORD: ${{ secrets.STAGING_ACCOUNT_PASSWORD }}
+      STAGING_SUPABASE_URL: ${{ secrets.STAGING_SUPABASE_URL }}
+      STAGING_SUPABASE_ANON_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
+
+  resolve:
+    name: Resolve shared Internal release identity
+    needs: freeze
+    runs-on: ubuntu-latest
+    timeout-minutes: 175
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      built_at: ${{ needs.freeze.outputs.built_at }}
+      ci_run_id: ${{ steps.source_ci.outputs.ci_run_id }}
+    env:
+      PINNED_PUSH: ${{ needs.freeze.outputs.run }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Wait for the pinned validation, never substitute an earlier green run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B tools/ci_components.py wait
       - name: Verify green source branch
         id: source_ci
         env:
@@ -57,6 +133,7 @@ jobs:
             exit 1
           fi
           CI_RUN_ID="$(printf '%s' "${MATCHING_RUNS}" | jq -r 'last | .id')"
+          test "$CI_RUN_ID" = "$PINNED_PUSH"
           # A quick qubits push is green but deliberately produces no release receipt.
           gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${CI_RUN_ID}/artifacts?per_page=100" \
             --jq '.artifacts[] | select(.name == "rust-macos-acceptance" and .expired == false) | .id' \
@@ -66,14 +143,9 @@ jobs:
             }
           echo "ci_run_id=${CI_RUN_ID}" >> "${GITHUB_OUTPUT}"
 
-      - name: Resolve one cross-platform build timestamp
-        id: identity
-        shell: bash
-        run: echo "built_at=$(date -u +'%Y-%m-%dT%H:%M:%S.000Z')" >> "${GITHUB_OUTPUT}"
-
   build:
     name: Build ad-hoc macOS release once
-    needs: resolve
+    needs: [resolve, mac-app, mac-sdk]
     runs-on: macos-15
     # Verify the full candidate receipt and exercise the packaged artifacts.
     timeout-minutes: 240
@@ -134,18 +206,14 @@ jobs:
           npm run test:release-infra
           python3 -B tools/run_python_tests.py release
 
-      - name: Cache Cargo release package build
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target/package
-          key: macos-arm64-release-pkg-v2-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
-          restore-keys: |
-            macos-arm64-release-pkg-v2-${{ hashFiles('Cargo.lock') }}-
-            macos-arm64-release-pkg-v2-
+          name: internal-mac-app
+          path: ${{ runner.temp }}/internal-app
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: internal-mac-sdk
+          path: ${{ runner.temp }}/internal-sdk
 
       - name: Setup Rust toolchain and native dependencies
         shell: bash
@@ -161,7 +229,6 @@ jobs:
         env:
           CI_RUN_ID: ${{ needs.resolve.outputs.ci_run_id }}
           GH_TOKEN: ${{ github.token }}
-          REQUIRE_FULL: ${{ inputs.publish_release }}
         shell: bash
         run: |
           set -euo pipefail
@@ -187,9 +254,11 @@ jobs:
                   f"Verification receipt commit {receipt.get('baseCommit')} != {os.environ['GITHUB_SHA']}"
               )
           verify_source_receipt(receipt, root)
-          if os.environ['REQUIRE_FULL'] == 'true':
-              from ci_sections import validate_candidate
-              validate_candidate(receipt, os.environ['CI_RUN_ID'])
+          from ci_sections import validate_candidate, validate_matrix
+          validate_candidate(receipt, os.environ['CI_RUN_ID'])
+          validate_matrix(receipt.get('platformMatrix'))
+          if receipt.get('repository') != os.environ['GITHUB_REPOSITORY']:
+              raise SystemExit('Wrong acceptance repository')
           print(f"Verified Rust desktop acceptance receipt for {os.environ['GITHUB_SHA']} (run {os.environ['CI_RUN_ID']}).")
           PY
           python3 tools/release/verify-electron-to-gpui-ota.py
@@ -202,6 +271,13 @@ jobs:
           path: artifacts/gpui-verification/
           retention-days: 14
 
+      - name: Verify both macOS components from this run
+        env:
+          APP_DIGEST: ${{ needs.mac-app.outputs.digest }}
+          SDK_DIGEST: ${{ needs.mac-sdk.outputs.digest }}
+          COMPONENT_TIMESTAMP: ${{ needs.resolve.outputs.built_at }}
+        run: python3 -B tools/ci_components.py restore
+
       - name: Build ad-hoc macOS package
         env:
           PUPPYONE_BUILD_TIMESTAMP: ${{ steps.release.outputs.published_at }}
@@ -209,6 +285,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 tools/release/package-macos.py \
+            --skip-build \
             --channel internal \
             --build-number "${GITHUB_RUN_NUMBER}" \
             --out release \
@@ -351,7 +428,7 @@ jobs:
 
   build-windows:
     name: Build unsigned Windows x64 Rust release once
-    needs: resolve
+    needs: [resolve, win-app, win-sdk]
     runs-on: windows-2025
     timeout-minutes: 120
     permissions:
@@ -403,18 +480,14 @@ jobs:
       - name: Test Windows Internal release contracts
         run: npm run test:release-infra
 
-      - name: Cache Cargo Windows Internal release build
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target/package-win
-          key: windows-x64-internal-pkg-v1-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
-          restore-keys: |
-            windows-x64-internal-pkg-v1-${{ hashFiles('Cargo.lock') }}-
-            windows-x64-internal-pkg-v1-
+          name: internal-win-app
+          path: ${{ runner.temp }}/internal-app
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: internal-win-sdk
+          path: ${{ runner.temp }}/internal-sdk
 
       - name: Locate makensis
         shell: pwsh
@@ -447,6 +520,13 @@ jobs:
           python3 tools/fetch-pdfium.py --target win-x64
           python3 -B tools/run_python_tests.py release
 
+      - name: Verify both Windows components from this run
+        env:
+          APP_DIGEST: ${{ needs.win-app.outputs.digest }}
+          SDK_DIGEST: ${{ needs.win-sdk.outputs.digest }}
+          COMPONENT_TIMESTAMP: ${{ needs.resolve.outputs.built_at }}
+        run: python -B tools/ci_components.py restore
+
       - name: Build unsigned Windows Rust Internal package
         env:
           PUPPYONE_BUILD_TIMESTAMP: ${{ steps.release.outputs.published_at }}
@@ -454,6 +534,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 tools/release/package.py \
+            --skip-build \
             --target windows \
             --channel internal \
             --build-number "${GITHUB_RUN_NUMBER}" \
@@ -502,6 +583,12 @@ jobs:
           if ($identity.version -ne $env:EXPECTED_VERSION) {
             throw "Expected version $($env:EXPECTED_VERSION), received $($identity.version)."
           }
+
+      - name: Verify Internal registration, CLI and uninstall using the installed product
+        env:
+          EXPECTED_VERSION: ${{ steps.release.outputs.version }}
+          HOSTED_RUNNER: ${{ runner.environment }}
+        run: python -B tests/smoke/installation/windows/product_upgrade.py internal "$env:RUNNER_TEMP/PuppyOneInternalInstall"
 
       - name: Write Windows Internal release notes
         shell: pwsh
@@ -576,8 +663,8 @@ jobs:
 
   publish:
     name: Publish GitHub and R2 release
-    needs: [build, build-windows]
-    if: ${{ inputs.publish_release }}
+    needs: [build, build-windows, live]
+    if: inputs.publish_release && needs.live.result == 'success'
     permissions:
       contents: write
     uses: ./.github/workflows/desktop-release-publish.yml

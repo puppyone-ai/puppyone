@@ -10,17 +10,7 @@ extension AppStore {
     func reload() {
         guard signedIn else { return }
         backend.directory.refresh()
-        // Invalidate saved histories (including a paused approval reader).
-        // Only a settled live feed may be replaced; never replay a send.
-        if syncsRemoteHistory {
-            for id in Array(open.keys) {
-                guard let chat = directory.chat(id), chat.st == .done || chat.st == .working || chat.st == .approval,
-                      chat.sessionId != nil || !id.hasPrefix("new-") else { continue }
-                if (open[id] as? any ChatSelection)?.refreshHistory() != true, chat.st == .done, chat.error == nil {
-                    reopenChat(id)
-                }
-            }
-        }
+        for space in Array(workspaces.values) { space.chats.refreshHistory() }
         for c in directory.computers {
             backend.directory.loadSessions(computerId: c.id)
         }
@@ -29,12 +19,6 @@ extension AppStore {
     func cancelSignIn() {
         signInURL = nil
         backend.account.cancelSignIn()
-    }
-
-    func openFiles(_ cid: String, again: Bool = false) {
-        if let files = backend.files {
-            filesState[cid] = files.openFiles(computerId: cid, again: again)
-        }
     }
 
     func agents(on cid: String?) -> [AgentKind] {
@@ -142,12 +126,15 @@ extension AppStore {
 
     // MARK: New computers (`capabilities.createComputer`)
 
+    var requiresCreationOrganization: Bool { !(backend is SampleBackend) }
+
     /// Makes a new cloud computer and returns its id. `operation` stays the same across retries of one tap.
     func createComputer(name: String, shape: String, color: String, size: String, region: String,
+                        organizationId: String?,
                         operation: String) async throws -> String {
         guard let provisioning = backend.provisioning else { throw MobileError.Configuration }
         return try await provisioning.createComputer(name: name, shape: shape, color: color, size: size,
-                                                     region: region, operation: operation)
+                                                     region: region, organizationId: organizationId, operation: operation)
     }
 
     /// Whether a new computer's size and region can be chosen.

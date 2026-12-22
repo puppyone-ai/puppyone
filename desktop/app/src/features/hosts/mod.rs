@@ -24,8 +24,7 @@ pub use status_feed::{
 };
 #[allow(unused_imports)]
 pub use status_reporter::{
-    LocalRemoteSessionInfo, LocalRemoteSessions, is_remote_initiated_session,
-    local_remote_sessions, remote_initiated_sessions, request_status_snapshot,
+    LocalRemoteSessionInfo, LocalRemoteSessions, local_remote_sessions, request_status_snapshot,
     sync_status_reporter_account,
 };
 #[cfg(test)]

@@ -84,7 +84,7 @@ pub(in crate::features::settings) struct PlanPage {
     /// Captures: `#cloud-plans-visual-smoke`'s space, signed in, with its
     /// fixed readings; nothing is read.
     #[cfg(feature = "dev-capture")]
-    lab: Option<crate::workspace::cloud::machines::CloudMachine>,
+    lab: Option<crate::workspace::cloud::machines::OrganizationMembership>,
 }
 
 impl SettingsWorkspaceSurface {
@@ -120,7 +120,9 @@ impl SettingsWorkspaceSurface {
     /// binding prevents stale async replies from taking effect if they wake
     /// before `CloudAccount`'s async observer has processed an account swap.
     fn plan_scope_current(&self, scope_epoch: u64, namespace: &str, cx: &App) -> bool {
-        if self.plan_page.scope_epoch != scope_epoch {
+        if self.plan_page.scope_epoch != scope_epoch
+            || self.plan_scope_context(cx).as_ref() != self.plan_context()
+        {
             return false;
         }
         let Some((broker, _)) = crate::features::cloud::account::broker_and_binding(cx) else {
@@ -149,7 +151,7 @@ impl SettingsWorkspaceSurface {
         cx: &App,
     ) -> (
         bool,
-        Option<crate::workspace::cloud::machines::CloudMachine>,
+        Option<crate::workspace::cloud::machines::OrganizationMembership>,
     ) {
         #[cfg(feature = "dev-capture")]
         if let Some(space) = &self.plan_page.lab {
@@ -187,8 +189,8 @@ impl SettingsWorkspaceSurface {
                 "seats": {"minimum": 1, "maximum": (cents == 2000).then_some(1)},
                 "features": {"team.member_roles": true, "billing.consolidated": true},
                 "runtime": {"fixed_units": 0, "units_per_seat": if cents == 2000 {2400} else {6000}},
-                "fixed_limits": {"history.retention_days": history},
-                "per_seat_limits": {"projects.max": 20, "storage.max_bytes": gb * GB}})
+                "fixed_limits": {"history.retention_days": history, "upload.max_single_file_bytes": GB},
+                "per_seat_limits": {"projects.max": if cents == 2000 {5} else {20}, "storage.max_bytes": gb * GB}})
         };
         let catalog = json!({"schema_version": "1.2", "runtime": {"unit_seconds": 60},
             "plans": [
@@ -196,7 +198,7 @@ impl SettingsWorkspaceSurface {
                     "currency": "USD", "price_per_seat_cents": 0,
                     "seats": {"minimum": 1, "maximum": 1},
                     "runtime": {"fixed_units": 300, "units_per_seat": 0}, "per_seat_limits": {},
-                    "fixed_limits": {"projects.max": 1, "storage.max_bytes": GB,
+                    "fixed_limits": {"projects.max": 1, "storage.max_bytes": GB, "upload.max_single_file_bytes": 100_000_000,
                         "history.retention_days": 30}},
                 plan("team_v2", "Pro", 2000, 30, 10),
                 plan("enterprise_v2", "Team", 4000, 365, 20)],
@@ -233,7 +235,7 @@ impl SettingsWorkspaceSurface {
                 can_manage_billing: Some(true),
                 ..Default::default()
             },
-            lab: Some(crate::workspace::cloud::machines::CloudMachine {
+            lab: Some(crate::workspace::cloud::machines::OrganizationMembership {
                 id: "o1".into(),
                 name: "Acme Research".into(),
                 role: Some("owner".into()),
@@ -285,6 +287,8 @@ impl SettingsWorkspaceSurface {
         }
         let Some((client, namespace, org)) = self.plan_scope(cx) else {
             self.reset_plan();
+            self.plan_page.snapshot.loading = crate::features::cloud::current_memberships(cx)
+                .is_some_and(|m| m.status() == crate::features::cloud::MachinesStatus::Loading);
             return;
         };
         let context = (namespace.clone(), org.clone());

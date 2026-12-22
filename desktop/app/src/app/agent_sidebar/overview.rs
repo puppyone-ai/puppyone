@@ -34,23 +34,7 @@ impl AgentSidebar {
         entries: &[CloudEntry],
         cx: &App,
     ) -> Vec<model::MachineDescriptor> {
-        let mut scope = layout::SidebarLayout {
-            rail_machines: self.resolve_machines(sessions, entries, cx),
-            ..Default::default()
-        };
-        if self.view.groups_by_path()
-            && self
-                .preferences
-                .read(cx)
-                .state
-                .experimental
-                .left_sidebar_template
-                .is_none()
-            && let Some(spaces) = crate::features::cloud::global_machines_read(cx)
-        {
-            scope.group_computers(&sessions.active_machine(), spaces.machines());
-        }
-        scope.rail_machines
+        self.resolve_machines(sessions, entries, cx)
     }
 
     // The compact list omits path headings, never the access checks those
@@ -67,11 +51,7 @@ impl AgentSidebar {
             .iter()
             .filter(|c| c.machine == *machine && s.listed(c));
         let Machine::Remote(device) = machine else {
-            return cards
-                .filter(|c| {
-                    !machine.is_local() || !self.local_only_filter || !s.is_card_remote_initiated(c)
-                })
-                .collect();
+            return cards.collect();
         };
         let Some(host) = crate::features::hosts::current(cx).and_then(|c| c.other_device(device))
         else {

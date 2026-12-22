@@ -5,6 +5,7 @@
 //! caller's platform [`H264Sink`] (VideoToolbox on macOS/iOS, MediaCodec on Android).
 pub mod h264_depacketizer;
 mod signaling;
+mod turn_tls;
 
 use super::{H264Decoder, H264Sink, ScreenCommand, TransportError};
 use crate::{cloud::auth::ScreenSocket, workspace::cloud::sandbox::IceServerSpec};
@@ -115,10 +116,17 @@ where
         .with_setting_engine(setting)
         .build();
 
-    // Keep STUN and UDP TURN URLs supported by webrtc-ice 0.17 (e.g. Cloudflare
-    // `turn:turn.cloudflare.com:3478?transport=udp` and `:443?transport=udp`) so ICE
-    // gathering skips unsupported TCP/TLS entries cleanly.
-    let rtc_servers = ice_servers
+    let tls_offered = ice_servers
+        .iter()
+        .flat_map(|s| &s.urls)
+        .any(|url| url.starts_with("turns:"));
+    let fallback = if personal && tls_offered {
+        turn_tls::Relay::prepare(&ice_servers).await
+    } else {
+        None
+    };
+    // Only hand native STUN / UDP TURN URLs to webrtc-ice 0.17.
+    let mut rtc_servers: Vec<_> = ice_servers
         .into_iter()
         .filter_map(|s| {
             let urls: Vec<String> = s
@@ -140,6 +148,10 @@ where
             }
         })
         .collect();
+    let relay = fallback.map(|(relay, server)| {
+        rtc_servers.push(server);
+        relay
+    });
     let pc = Arc::new(
         api.new_peer_connection(RTCConfiguration {
             ice_servers: rtc_servers,
@@ -384,6 +396,11 @@ where
     }));
 
     // Create and send SDP Offer to sandbox.
+    // Dropping the set closes the relay even on negotiation failure or cancellation.
+    let mut relay_tasks = tokio::task::JoinSet::new();
+    if let Some(relay) = relay {
+        relay.start(Arc::downgrade(&pc), &mut relay_tasks);
+    }
     let offer = pc
         .create_offer(None)
         .await
@@ -492,10 +509,21 @@ where
     // explicit `streamer_unavailable` errors still fail fast in <100ms via sig_task.
     let watchdog_flag = Arc::clone(&connected_once);
     let watchdog_end_tx = end_tx.clone();
+    let watchdog_pc = Arc::clone(&pc);
     let watchdog_task = tokio::spawn(async move {
         // A portal may be waiting on the target user to choose a monitor.
         let seconds = if personal { 60 } else { 12 };
-        tokio::time::sleep(Duration::from_secs(seconds)).await;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(seconds);
+        // ICE discards all candidate stats when it fails. Sample once while stalled.
+        tokio::time::sleep(Duration::from_secs(6)).await;
+        if !watchdog_flag.load(Ordering::Acquire) {
+            let _ = tokio::time::timeout(
+                Duration::from_secs(1),
+                note_ice_progress(&watchdog_pc, tls_offered),
+            )
+            .await;
+        }
+        tokio::time::sleep_until(deadline).await;
         if !watchdog_flag.load(Ordering::Acquire) {
             crate::platform::diagnostics::note(
                 "[cloud-screen][webrtc] first-frame watchdog expired",
@@ -514,6 +542,50 @@ where
     sig_tx.close();
     let _ = pc.close().await;
     outcome
+}
+
+async fn note_ice_progress(pc: &webrtc::peer_connection::RTCPeerConnection, tls_offered: bool) {
+    use webrtc::{ice::candidate::CandidateType, stats::StatsReportType};
+    let mut local = [0u32; 3];
+    let mut remote = [0u32; 3];
+    let mut pairs = 0u32;
+    let mut succeeded = 0u32;
+    let mut nominated = 0u32;
+    let mut failed = 0u32;
+    for report in pc.get_stats().await.reports.values() {
+        let (counts, candidate) = match report {
+            StatsReportType::LocalCandidate(c) => (&mut local, c),
+            StatsReportType::RemoteCandidate(c) => (&mut remote, c),
+            StatsReportType::CandidatePair(pair) => {
+                use webrtc::ice::candidate::CandidatePairState;
+                succeeded += u32::from(pair.state == CandidatePairState::Succeeded);
+                nominated += u32::from(pair.nominated);
+                failed += u32::from(pair.state == CandidatePairState::Failed);
+                pairs += 1;
+                continue;
+            }
+            _ => continue,
+        };
+        match candidate.candidate_type {
+            CandidateType::Host => counts[0] += 1,
+            CandidateType::ServerReflexive | CandidateType::PeerReflexive => counts[1] += 1,
+            CandidateType::Relay => counts[2] += 1,
+            _ => {}
+        }
+    }
+    crate::platform::diagnostics::note(
+        "[cloud-screen][webrtc] waiting for video",
+        &[
+            ("ice", &pc.ice_connection_state().to_string()),
+            ("tls_offered", &tls_offered.to_string()),
+            ("local_host_reflexive_relay", &format!("{local:?}")),
+            ("remote_host_reflexive_relay", &format!("{remote:?}")),
+            ("pairs", &pairs.to_string()),
+            ("succeeded", &succeeded.to_string()),
+            ("nominated", &nominated.to_string()),
+            ("failed", &failed.to_string()),
+        ],
+    );
 }
 
 #[cfg(test)]

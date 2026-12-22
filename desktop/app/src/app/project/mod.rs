@@ -301,8 +301,10 @@ impl ProjectLifecycle {
         if pending_device
             && self.files(cx).preparing_device().is_none()
             && let Some(target @ WorkspaceTarget::Remote { .. }) = self.record.silent_switch.clone()
-            && let Some(message) = self.files(cx).error.clone()
             && self.files(cx).tree_update.is_none()
+            // The Files pane owns a silent switch failure. Do not also
+            // cover the chat's Retry action with the global file dialog.
+            && let Some(message) = self.docs.update(cx, |d, _| d.error.take())
         {
             self.record.silent_switch = None;
             self.record.pending_create = None;

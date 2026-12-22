@@ -86,7 +86,7 @@ pub(super) struct AdeShellHandles<'a> {
     pub chrome: &'a Entity<chrome::WindowChrome>,
     pub panes: &'a Entity<panes::PaneLayout>,
     pub project: &'a Entity<project::ProjectLifecycle>,
-    pub chat_notice: Option<super::sessions::ChatNotice>,
+    pub sessions: &'a Entity<super::sessions::Sessions>,
     pub agent_sidebar: &'a Entity<AgentSidebar>,
     pub agent_bench: &'a Entity<AgentBench>,
     pub explorer_session: &'a Entity<explorer::ExplorerSession>,
@@ -428,7 +428,8 @@ fn render_agent_body(
         .then(|| chrome::seam::PaneChrome::new(handles.chrome, handles.panes, frame.panes, 0.));
     // Resolve the native slot once, before either layout places it. Hidden
     // editors retain their entity and draft, but have no input or paint path.
-    let notice = handles.chat_notice.as_ref().map(|message| {
+    let chat_notice = handles.sessions.read(cx).chat_notice(cx);
+    let notice = chat_notice.as_ref().map(|message| {
         use super::sessions::ChatNotice;
         use crate::ui::appearance::ActiveAppearance;
         let t = cx.palette();
@@ -442,6 +443,54 @@ fn render_agent_body(
             .p_6();
         match message {
             ChatNotice::Status(text) => base.text_color(t.ink_secondary()).text_sm().child(*text),
+            ChatNotice::Connection {
+                platform,
+                name,
+                reason,
+                generation,
+            } => {
+                use crate::ui::components::{Button, ButtonVariant, ComputerMark};
+                let identity = super::agent_sidebar::peer_identity(platform, name);
+                let sessions = handles.sessions.downgrade();
+                let generation = *generation;
+                base.flex_col()
+                    .gap(px(12.))
+                    .text_size(px(crate::theme::ty().left.content + 1.))
+                    .text_color(t.text)
+                    .child(
+                        ComputerMark::from_identity(&identity)
+                            .size(44.)
+                            .ink(t.ink_faint(), t.dark),
+                    )
+                    .child(
+                        div()
+                            .max_w_full()
+                            .truncate()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(name.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_center()
+                            .text_color(t.muted)
+                            .max_w(px(340.))
+                            .child(reason.clone()),
+                    )
+                    .child(
+                        div().debug_selector(|| "ade-remote-retry".into()).child(
+                            Button::new("ade-retry-access")
+                                .variant(ButtonVariant::Secondary)
+                                .label(crate::localization::t("common.action.retry"))
+                                .on_click(move |_, _, cx| {
+                                    let _ = sessions.update(cx, |_, cx| {
+                                        cx.emit(super::sessions::SessionsEvent::RetryRemote {
+                                            generation,
+                                        });
+                                    });
+                                }),
+                        ),
+                    )
+            }
             ChatNotice::Offline { platform, name } => {
                 let identity = super::agent_sidebar::peer_identity(platform, name);
                 base.flex_col()
@@ -573,7 +622,7 @@ fn render_agent_body(
         return (
             root.into_any_element(),
             !overview_main
-                && handles.chat_notice.is_none()
+                && chat_notice.is_none()
                 && handles.agent_bench.read(cx).has_top_header(),
         );
     }
@@ -581,7 +630,7 @@ fn render_agent_body(
     if let Some(plane) = frame.plane {
         let visible = frame.panes.start.unwrap_or(plane);
         let column = AgentSidebarColumn::new(handles.agent_sidebar.clone())
-            .header(bar.map(|b| b.agent_sidebar_bar(plane, cx)));
+            .header(bar.map(|b| b.agent_sidebar_bar(plane, cx)), visible.w);
         stack = stack.start(plane, visible, column);
     }
     if let Some(visible) = frame.panes.end {

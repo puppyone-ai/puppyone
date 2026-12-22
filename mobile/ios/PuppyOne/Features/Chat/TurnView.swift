@@ -48,9 +48,11 @@ struct TurnView: View, Equatable {
                 Text(stamp).font(PO.stamp).foregroundStyle(PO.subtle)
                     .frame(maxWidth: .infinity).padding(.top, 18).padding(.bottom, 4)
             }
-            YourWords(turn: turn).padding(.top, 10).padding(.bottom, 14)
+            YourWords(turn: turn)
+                .padding(.top, index > 0 && stamp == nil ? 28 : 10)
+                .padding(.bottom, compactWork ? 5 : 14)
             if turn.queued {
-                LiveNote(text: "Sends when \(computerName) is back") {
+                LiveNote(text: turn.status == "queued" ? "Waiting" : "Sends when \(computerName) is back") {
                     Image(systemName: "clock").font(.system(size: 14)).foregroundStyle(PO.subtle)
                 }
             } else {
@@ -65,6 +67,10 @@ struct TurnView: View, Equatable {
                 }
             }
         }
+    }
+
+    private var compactWork: Bool {
+        !live && !turn.queued && turn.hasAnswer && (turn.worked != nil || !turn.steps.isEmpty)
     }
 
     @ViewBuilder
@@ -104,7 +110,8 @@ struct TurnView: View, Equatable {
                 BlocksView(blocks: turn.a, selectable: false)
             }
         }
-        .padding(.top, 6)
+        .environment(\.chatAnswer, true)
+        .padding(.top, compactWork && !expandedSteps.contains(Self.stepsKey(index)) ? 2 : 6)
         .padding(.bottom, 4)
         .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 16, style: .continuous).inset(by: -10))
         .contextMenu { if turn.hasAnswer && !live { AnswerMenu(text: turn.copyText, retry: onRetry) } }

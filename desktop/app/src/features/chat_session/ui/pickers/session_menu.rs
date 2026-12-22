@@ -30,8 +30,16 @@ use gpui_kit::component::Sizable as _;
 use std::rc::Rc;
 
 use po_ui_templates::surface::{Layout, Slot};
-/// Every control in a composer's bottom row is this tall.
+/// Controls inside the composer card.
 pub const COMPOSER_ACTION: f32 = 28.;
+/// Model control below the reply field.
+pub const REPLY_PICKER_HEIGHT: f32 = 24.;
+
+#[derive(Clone, Copy)]
+pub enum SessionTriggerStyle {
+    Toolbar { attention: bool },
+    Reply,
+}
 
 /// A choice the menu reports: which control, and its new value.
 pub type ChooseControl = Rc<dyn Fn(AgentSessionControlId, String, &mut Window, &mut App)>;
@@ -271,35 +279,20 @@ fn trigger_button(
     (button, ink)
 }
 
-/// The composer's session trigger: `[mark] Model  Effort ⌄` in the prompt's
-/// type size with its 14px brand mark; lifts to the text colour on
-/// hover or while its menu is open.
-pub fn session_trigger(
-    id: impl Into<ElementId>,
-    selector: impl Into<SharedString>,
-    icon_key: Option<&str>,
-    summary: (String, Option<String>),
-    open: bool,
-    disabled: bool,
-    cx: &App,
-) -> gpui_kit::base::Button {
-    marked_session_trigger(id, selector, icon_key, summary, open, disabled, false, cx)
-}
-
-/// [`session_trigger`] whose mark carries the "!" of an Agent that needs the
-/// person (to sign in) when `attention` is set. It never spins: what the
-/// Agent offers is read only once the menu opens.
+/// Keep the Agent mark beside the model at both toolbar and footer sizes.
 #[allow(clippy::too_many_arguments)]
-pub fn marked_session_trigger(
+pub fn session_trigger(
     id: impl Into<ElementId>,
     selector: impl Into<SharedString>,
     icon_key: Option<&str>,
     (label, effort): (String, Option<String>),
     open: bool,
     disabled: bool,
-    attention: bool,
+    style: SessionTriggerStyle,
     cx: &App,
 ) -> gpui_kit::base::Button {
+    let reply = matches!(style, SessionTriggerStyle::Reply);
+    let attention = matches!(style, SessionTriggerStyle::Toolbar { attention: true });
     let t = cx.palette();
     let selector: SharedString = selector.into();
     let mut a11y = format!("{} {}", label, effort.clone().unwrap_or_default());
@@ -309,14 +302,26 @@ pub fn marked_session_trigger(
     let badge_selector = format!("{selector}-attention");
     let (button, ink) = trigger_button(id, selector, a11y, open, disabled, cx);
     button
+        .when(reply, |b| {
+            b.h(px(REPLY_PICKER_HEIGHT))
+                .gap(px(visuals::spacing().tight))
+                .text_size(px(theme::ty().left.meta))
+        })
         .when_some(icon_key, |b, key| {
+            let mark_size = if reply { theme::ty().left.meta } else { 14. };
             b.child(
                 div()
                     .relative()
                     .flex_shrink_0()
                     .child(
-                        launcher_icon(LauncherIdentity::brand(key), true, t.dark, ink)
-                            .when(open || attention, |d| d.opacity(1.)),
+                        launcher_icon_at(
+                            LauncherIdentity::brand(key),
+                            mark_size,
+                            t.dark,
+                            ink,
+                            false,
+                        )
+                        .when(open || attention, |d| d.opacity(1.)),
                     )
                     .when(attention, |d| {
                         d.child(
@@ -374,21 +379,24 @@ pub fn attention_badge(ring: Rgba, cx: &App) -> Div {
         .child("!")
 }
 
-/// The prompt's rows in every composer: two at rest, growing to seven
-/// before it scrolls.
+/// Initial rows for a new chat and the shared limit before scrolling.
 pub const PROMPT_ROWS: (usize, usize) = (2, 7);
 
-/// Every composer's prompt field: conversation type size, [`PROMPT_ROWS`],
-/// Enter sends (Shift+Enter breaks the line), pasted files become references.
+/// The new-chat prompt starts with room for two lines.
 pub fn configure_prompt(input: &mut TextInput, cx: &mut App) {
+    configure_prompt_rows(input, PROMPT_ROWS.0, cx);
+}
+
+/// Enter sends, Shift+Enter breaks the line, pasted files become references.
+pub(crate) fn configure_prompt_rows(input: &mut TextInput, min_rows: usize, cx: &mut App) {
     let size = theme::ty().left.content;
     input.prompt_text = Some((size, size * 1.5));
     input.placeholder_color = Some(|t| AgentTheme::new(t).composer_placeholder);
-    input.min_height = size * 1.5 * PROMPT_ROWS.0 as f32;
+    input.min_height = size * 1.5 * min_rows as f32;
     input.appearance = false;
     input.submit_on_enter = true;
     input.paste_files = true;
-    input.set_rows(PROMPT_ROWS.0, PROMPT_ROWS.1, cx);
+    input.set_rows(min_rows, PROMPT_ROWS.1, cx);
 }
 
 /// The prompt's block inside the card, with the same insets in every

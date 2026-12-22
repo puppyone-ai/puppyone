@@ -25,6 +25,24 @@ name: Desktop live staging E2E
 # CLOUD_SCREEN_DOCKER_CONTAINER in staging-live-tests. ICE JSON is optional.
 
 on:
+  # Use the existing protected staging environment. A release caller cannot opt
+  # into billable inference or destructive space flows via workflow_call.
+  workflow_call:
+    # The cloud job resolves these from staging-live-tests. Callers without
+    # account access can still request the standalone screen or agent suites.
+    secrets:
+      STAGING_ACCOUNT_EMAIL:
+        required: false
+      STAGING_ACCOUNT_PASSWORD:
+        required: false
+      STAGING_SUPABASE_URL:
+        required: false
+      STAGING_SUPABASE_ANON_KEY:
+        required: false
+    inputs:
+      suite:
+        type: string
+        default: all
   schedule:
     # Nightly at 20:00 UTC (04:00 Asia/Shanghai)
     - cron: '0 20 * * *'
@@ -56,6 +74,22 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  release-gate:
+    name: Require all protected staging checks for Internal publication
+    if: always() && github.workflow == 'Desktop Internal Release'
+    needs: [cloud-staging, agent-runtimes, cloud-screen-webrtc]
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          for key, job in json.loads(os.environ['RESULTS']).items():
+              if job['result'] != 'success':
+                  raise SystemExit(f'{key}: live evidence missing or unsuccessful')
+          PY
+
   cloud-staging:
     name: Cloud & Host live staging (macOS)
     if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/qubits') && (inputs.suite == '' || inputs.suite == 'all' || inputs.suite == 'cloud') }}

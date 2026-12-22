@@ -7,7 +7,8 @@
 //! `homepageCloudCatalogCache` / `homepageCloudActivity`: the list (and the
 //! dates) an account last saw stand in until its fresh catalog answers, so a
 //! Homepage can appear whole at once. They prove nothing (every Cloud open is
-//! still authorized), are never used offline, and signing out removes them.
+//! still authorized). Never read them on an offline launch. A transient
+//! refresh failure keeps the visible rows until a definitive answer arrives.
 use crate::{
     cloud::auth::model::ApiRequest,
     ui::components::ComputerShape,
@@ -48,9 +49,12 @@ pub struct CloudCatalog {
     /// Cloud Computer currently being created & provisioned (shared across
     /// Sidebar Grid/Rail/Tree views, Composer Place menu, and Homepage Grid).
     pub creating: Option<CreatingCloudMachine>,
+    creating_org: Option<String>,
     /// This session's own listing and history have arrived, so the order is
     /// the real one (`fresh`).
     pub fresh: bool,
+    /// A refresh failed, possibly with a previous, display-only list still visible.
+    pub refresh_failed: bool,
     epoch: u64,
     loaded_for: Option<crate::cloud::auth::model::Binding>,
     /// Where the account's last list is kept; none in tests unless given.
@@ -139,6 +143,14 @@ mod cache {
         }
     }
 }
+pub(crate) fn projects_in(entries: &[CloudEntry], org: &str) -> Vec<CloudEntry> {
+    entries
+        .iter()
+        .filter(|e| !org.is_empty() && e.org.as_deref() == Some(org))
+        .cloned()
+        .collect()
+}
+
 struct Service(Entity<CloudCatalog>);
 impl Global for Service {}
 
@@ -150,7 +162,9 @@ pub fn global(cx: &mut App) -> Entity<CloudCatalog> {
         state: State::Idle,
         activity: HashMap::new(),
         creating: None,
+        creating_org: None,
         fresh: false,
+        refresh_failed: false,
         epoch: 0,
         loaded_for: None,
         cache_dir: (!cfg!(test)).then(|| crate::platform::data_dir().join("cloud")),
@@ -186,8 +200,8 @@ pub fn name_of(project: &str, cx: &App) -> Option<String> {
 }
 
 // The listing's request and parsing live in core, shared with the phone app.
-use crate::workspace::cloud::catalog::{parse_time, projects_request};
 pub use crate::workspace::cloud::catalog::parse_projects;
+use crate::workspace::cloud::catalog::{parse_time, projects_request};
 
 /// `main.log`: a Cloud Machine's look reached the cloud after `attempts` tries.
 pub fn log_appearance_saved(project_id: &str, attempts: u32) {
@@ -219,6 +233,34 @@ pub fn log_appearance_save_failed(
 
 impl CloudCatalog {
     /// Loaded project entries (`State::Ready`), or an empty slice otherwise.
+    pub fn visible_projects(&self, cx: &App) -> Vec<CloudEntry> {
+        let Some(org) = super::active_organization(cx) else {
+            return Vec::new();
+        };
+        if self
+            .loaded_for
+            .as_ref()
+            .is_some_and(|b| !super::account::binding_is_current(cx, b))
+        {
+            return Vec::new();
+        }
+        let mut entries = projects_in(self.projects(), &org.id);
+        entries.sort_by(|a, b| {
+            let at = self.activity.get(&a.id).copied().or(a.updated);
+            let bt = self.activity.get(&b.id).copied().or(b.updated);
+            bt.cmp(&at).then_with(|| a.name.cmp(&b.name))
+        });
+        entries
+    }
+
+    pub fn visible_creation(&self, cx: &App) -> Option<&CreatingCloudMachine> {
+        let org = super::active_organization(cx).map(|m| m.id.as_str());
+        self.creating
+            .as_ref()
+            .filter(|_| self.creating_org.as_deref() == org)
+    }
+
+    /// Account-wide source for reconciliation and background connections only.
     pub fn projects(&self) -> &[CloudEntry] {
         match &self.state {
             State::Ready(entries) => entries,
@@ -229,15 +271,13 @@ impl CloudCatalog {
     /// Whether `project_id` is currently being created & provisioned (should
     /// render in loading/"Creating…" state and not be entered yet).
     pub fn is_creating(&self, project_id: &str) -> bool {
-        self.creating
-            .as_ref()
-            .and_then(|c| c.project_id.as_deref())
-            == Some(project_id)
+        self.creating.as_ref().and_then(|c| c.project_id.as_deref()) == Some(project_id)
     }
 
     /// Marks a new Cloud Computer as creating/provisioning across all views.
     pub fn set_creating(&mut self, machine: CreatingCloudMachine, cx: &mut Context<Self>) {
         if self.creating.as_ref() != Some(&machine) {
+            self.creating_org = super::active_organization(cx).map(|org| org.id.clone());
             self.creating = Some(machine);
             cx.notify();
         }
@@ -262,11 +302,7 @@ impl CloudCatalog {
     /// Clears the in-flight creating marker for `attempt` (on `Live`, failure,
     /// or cancellation).
     pub fn clear_creating(&mut self, attempt: u64, cx: &mut Context<Self>) {
-        if self
-            .creating
-            .as_ref()
-            .is_some_and(|c| c.attempt == attempt)
-        {
+        if self.creating.as_ref().is_some_and(|c| c.attempt == attempt) {
             self.creating = None;
             cx.notify();
         }
@@ -280,6 +316,7 @@ impl CloudCatalog {
         self.creating = None;
         self.loaded_for = None;
         self.fresh = false;
+        self.refresh_failed = false;
     }
     /// The account scope of the cache (`[api, user]`, across sessions).
     fn scope(cx: &App) -> Option<String> {
@@ -347,6 +384,10 @@ impl CloudCatalog {
     }
     /// Loads for the current account once; `retry` forces a reload.
     pub fn ensure(&mut self, enabled: bool, retry: bool, cx: &mut Context<Self>) {
+        self.load(enabled, retry, 0, cx);
+    }
+
+    fn load(&mut self, enabled: bool, retry: bool, attempt: usize, cx: &mut Context<Self>) {
         if enabled && crate::features::cloud::account::signing_in(cx) {
             // Do not mark the pending generation as loaded. Keep the previous
             // snapshot for display only until sign-in completes or is cancelled.
@@ -365,10 +406,13 @@ impl CloudCatalog {
                 super::home_details_cache::clear_disk_cache(dir);
             }
             if self.state != State::Idle || self.creating.is_some() {
+                self.epoch += 1;
                 self.state = State::Idle;
+                self.activity.clear();
                 self.creating = None;
                 self.loaded_for = None;
                 self.fresh = false;
+                self.refresh_failed = false;
                 cx.notify();
             }
             return;
@@ -387,6 +431,7 @@ impl CloudCatalog {
         self.epoch += 1;
         let epoch = self.epoch;
         self.fresh = false;
+        self.refresh_failed = false;
         // `beginLoading`: revalidating never empties the list, and an
         // account's cached list stands in for its first answer (never
         // offline, where the listing cannot answer).
@@ -414,9 +459,14 @@ impl CloudCatalog {
         cx.notify();
         let request = projects_request();
         let (b, bind) = (broker.clone(), binding.clone());
-        let task = cx
-            .background_executor()
-            .spawn(async move { b.request(&bind, &request).map(|v| parse_projects(&v)) });
+        let task = cx.background_executor().spawn(async move {
+            let value = b.request(&bind, &request)?;
+            // A missing list is a broken response, not an authoritative empty list.
+            if !value["data"].is_array() {
+                return Err(crate::cloud::auth::Error::InvalidResponse);
+            }
+            Ok(parse_projects(&value))
+        });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |c, cx| {
@@ -437,10 +487,24 @@ impl CloudCatalog {
                         c.enrich(&projects, broker, binding, epoch, cx);
                         c.state = State::Ready(projects);
                     }
-                    // A failed revalidation never presents a stale list.
-                    Err(_) => {
-                        c.state = State::Failed;
-                        c.fresh = true;
+                    Err(error) => {
+                        let transient = retryable_listing(error);
+                        c.refresh_failed = true;
+                        if !transient || c.projects().is_empty() {
+                            c.state = State::Failed;
+                            c.fresh = true;
+                        }
+                        crate::platform::diagnostics::warn(
+                            "[cloud-catalog] list failed",
+                            serde_json::json!({
+                                "error": format!("{error:?}"),
+                                "attempt": attempt + 1,
+                                "retained": c.projects().len(),
+                            }),
+                        );
+                        if transient {
+                            c.retry_later(attempt, binding, cx);
+                        }
                     }
                 }
                 cx.notify();
@@ -448,6 +512,35 @@ impl CloudCatalog {
         })
         .detach();
     }
+    /// Retry the read only. A manual refresh, sign-out, account change or
+    /// disabled Cloud invalidates any pending timer, including a late wakeup.
+    fn retry_later(
+        &self,
+        attempt: usize,
+        binding: crate::cloud::auth::model::Binding,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(&seconds) = [3, 10, 30, 60].get(attempt) else {
+            return;
+        };
+        let epoch = self.epoch;
+        let timer = cx
+            .background_executor()
+            .timer(std::time::Duration::from_secs(seconds));
+        cx.spawn(async move |this, cx| {
+            timer.await;
+            let _ = this.update(cx, |c, cx| {
+                if c.epoch == epoch
+                    && c.refresh_failed
+                    && crate::features::cloud::account::binding_is_current(cx, &binding)
+                {
+                    c.load(true, true, attempt + 1, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
     /// `loadCloudProjectActivity`: newest commit time, bounded concurrency;
     /// failures keep the Project metadata time.
     fn enrich(
@@ -518,6 +611,16 @@ impl CloudCatalog {
             })
             .detach();
         }
+    }
+}
+
+fn retryable_listing(error: crate::cloud::auth::Error) -> bool {
+    use crate::cloud::auth::Error;
+    match error {
+        Error::Timeout | Error::Unavailable | Error::InvalidResponse => true,
+        Error::Http(408 | 429 | 500..=599) | Error::Service(408 | 429 | 500..=599, _) => true,
+        Error::Response(408 | 429 | 500..=599, _, detail) => detail.retryable != Some(false),
+        _ => false,
     }
 }
 

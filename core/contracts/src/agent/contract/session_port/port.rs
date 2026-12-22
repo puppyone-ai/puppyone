@@ -2,9 +2,9 @@
 //! application and `DurableRun -> AgentProjection` projection helpers.
 use super::capabilities::MachineCapabilities;
 use super::controls::{SessionBindingMode, SessionControlSpec, SlashCommandSpec};
+use super::display_feed::DisplayRead;
 use super::interaction::SessionDiagnostic;
 use super::session_state::AgentControllerState;
-use super::display_feed::DisplayRead;
 use super::types::{
     ArtifactKind, ArtifactSource, DurableRun, DurableRunState, DurableToolCall, RunArtifact,
     RunEvent, RunEventKind, SessionCommand, SessionCommandOutcome, SessionControlAction,
@@ -36,7 +36,7 @@ pub struct ObservedRun {
 pub struct SessionStatus {
     pub session_id: Option<String>,
     pub observed_run: Option<ObservedRun>,
-    pub title_hint: Option<String>,
+    pub record_title: Option<String>,
     pub runtime_id: Option<String>,
     pub runtime_label: Option<String>,
     pub runtime_icon_key: Option<String>,
@@ -80,8 +80,7 @@ pub struct SessionStatus {
 }
 
 /// Receives a [`SessionCommand`]'s outcome.
-pub type CommandReply =
-    Box<dyn FnOnce(Result<SessionCommandOutcome, SessionPortError>) + Send>;
+pub type CommandReply = Box<dyn FnOnce(Result<SessionCommandOutcome, SessionPortError>) + Send>;
 
 /// A draft written by the machine rather than the person (see
 /// [`SessionStatus::draft_override`]).
@@ -134,7 +133,10 @@ pub trait AgentSessionPort: Send + Sync {
     /// Calls `wake` whenever the session's status or display changes, for a
     /// port that knows when they do; returns the unsubscribe. `None`: the
     /// client follows the display by reading it.
-    fn subscribe_wake(&self, _wake: Arc<dyn Fn() + Send + Sync>) -> Option<Box<dyn FnOnce() + Send>> {
+    fn subscribe_wake(
+        &self,
+        _wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> Option<Box<dyn FnOnce() + Send>> {
         None
     }
 
@@ -270,31 +272,61 @@ struct TextLayout {
     tail: usize,
 }
 
+/// The old Host flattened every activity into a tool, even its own
+/// recoverable display notice. Do this before splitting the reply: a
+/// non-step must not break a paragraph or change its stable message id.
+fn transcript_step(tool: &DurableToolCall) -> bool {
+    if tool.call_id.starts_with("provider-notice:")
+        && tool.is_error
+        && tool.name == "An Agent content item could not be displayed."
+        && tool.input.get("recoverable").and_then(Value::as_bool) == Some(true)
+        && tool.input.get("message").and_then(Value::as_str) == Some(tool.name.as_str())
+    {
+        return false;
+    }
+    // Automatic submission and shutdown hooks are covered by the turn's
+    // progress. Keep actual tool results, blocked hooks and failures.
+    !(tool.call_id.starts_with("hook:")
+        && !tool.is_error
+        && matches!(tool.state.as_str(), "executing" | "completed" | "rejected")
+        && tool.input.get("kind").and_then(Value::as_str) == Some("hook")
+        && matches!(
+            tool.input
+                .pointer("/metadata/hookEvent")
+                .and_then(Value::as_str),
+            Some("userPromptSubmit" | "stop" | "interrupt")
+        ))
+}
+
 /// Cuts a run's text where its steps began ([`DurableToolCall::text_offset`]).
 /// A record without offsets (an older machine, the Cloud) keeps its old
 /// shape: every step, then the whole text. A step without an offset in a
 /// record that has them stands at the end of the text so far.
 fn text_layout(run: &DurableRun) -> TextLayout {
     let text = run.assistant_text.as_str();
-    if !run.tools.iter().any(|tool| tool.text_offset.is_some()) {
+    let visible = run
+        .tools
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| transcript_step(t));
+    if !visible.clone().any(|(_, tool)| tool.text_offset.is_some()) {
         return TextLayout {
-            pieces: (0..run.tools.len()).map(Piece::Tool).collect(),
+            pieces: visible.map(|(index, _)| Piece::Tool(index)).collect(),
             tail: 0,
         };
     }
     let at = |offset: Option<u64>| {
         let mut at = offset.map_or(text.len(), |offset| {
-            usize::try_from(offset).unwrap_or(usize::MAX).min(text.len())
+            usize::try_from(offset)
+                .unwrap_or(usize::MAX)
+                .min(text.len())
         });
         while !text.is_char_boundary(at) {
             at -= 1;
         }
         at
     };
-    let mut steps: Vec<(usize, usize)> = run
-        .tools
-        .iter()
-        .enumerate()
+    let mut steps: Vec<(usize, usize)> = visible
         .map(|(index, tool)| (at(tool.text_offset), index))
         .collect();
     steps.sort_unstable();
@@ -414,6 +446,7 @@ fn run_phase(run: Option<&DurableRun>) -> &'static str {
         {
             "waiting"
         }
+        Some(run) if run.state == DurableRunState::Queued => "waiting",
         Some(run) if run.state.is_active() => "running",
         _ => "ready",
     }
@@ -425,6 +458,9 @@ fn presentation_state(run: Option<&DurableRun>) -> &'static str {
     };
     if run.state == DurableRunState::OutcomeUnknown {
         return "outcome-unknown";
+    }
+    if run.state == DurableRunState::Queued {
+        return "idle";
     }
     if run.state.is_active() {
         return "running";
@@ -463,12 +499,10 @@ fn map_tool_status(tool: &DurableToolCall, run: DurableRunState) -> &'static str
 
 /// Projects a slice of unified [`DurableRun`]s into the transcript-ready
 /// [`AgentProjection`] consumed by `TranscriptView` and `ChatSessionShell`.
-pub fn project_durable_runs(
-    runs: &[DurableRun],
-    current_user_id: Option<&str>,
-) -> AgentProjection {
+pub fn project_durable_runs(runs: &[DurableRun], current_user_id: Option<&str>) -> AgentProjection {
     let current = current_run(runs);
-    let active = current.is_some_and(|run| run.state.is_active());
+    let active =
+        current.is_some_and(|run| run.state.is_active() && run.state != DurableRunState::Queued);
     let is_shared_session = runs.iter().any(|r| {
         r.visibility == SessionVisibility::Project
             || r.sender_id
@@ -498,12 +532,13 @@ pub fn project_durable_runs(
             "turnId": run.id,
             "itemId": null,
             "role": "user",
-            // Host history projects the original command as request_id, not
-            // turnId. Keep both identities through the display projection.
-            "submissionId": run.request_id.starts_with("host-run-").then_some(&run.request_id),
+            // A push can arrive before submit returns. Preserve the caller's
+            // opaque request id so the preview and this row have one identity.
+            // Older history can omit the id; never match turns by their text.
+            "submissionId": (!run.request_id.trim().is_empty()).then_some(&run.request_id),
             "text": run.prompt,
             "streaming": false,
-            "deliveryStatus": "accepted",
+            "deliveryStatus": if run.state == DurableRunState::Queued { "queued" } else { "accepted" },
             "sequence": base_seq,
             "updatedSequence": base_seq,
         });
@@ -684,7 +719,14 @@ pub fn project_durable_runs(
             rest if layout.tail > 0 => rest.trim_start_matches('\n'),
             rest => rest,
         };
-        if !reply.is_empty() || run.state.is_active() {
+        // Keep the same status slot when a run is stopped before any
+        // visible output. No empty reply is added after real steps.
+        let stopped_before_output =
+            run.state == DurableRunState::Stopped && text.is_empty() && layout.pieces.is_empty();
+        if !reply.is_empty()
+            || stopped_before_output
+            || (run.state.is_active() && run.state != DurableRunState::Queued)
+        {
             let asst_id = assistant_part_id(&run.id, layout.tail);
             part_ids.push(asst_id.clone());
             messages.push(json!({
@@ -700,7 +742,9 @@ pub fn project_durable_runs(
             }));
         }
 
-        let turn_status = if run.state == DurableRunState::OutcomeUnknown {
+        let turn_status = if run.state == DurableRunState::Queued {
+            "queued"
+        } else if run.state == DurableRunState::OutcomeUnknown {
             "outcome-unknown"
         } else if run.state.is_active() {
             "running"

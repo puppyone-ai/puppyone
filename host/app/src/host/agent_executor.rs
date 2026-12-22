@@ -33,8 +33,10 @@ use crate::agent::contract::session_port::{
     SubmitTurn, turn_failure_reason,
 };
 use crate::agent::model_connections::ModelConnectionService;
+use crate::host::channel1::server::SessionRunHistory;
 use crate::host::channel1::{
-    HostAgentExecutor, HostExecutionContext, HostExecutionMode, HostExecutionOutput, HostRunSink,
+    HostAgentExecutor, HostAgentSessionService, HostExecutionContext, HostExecutionMode,
+    HostExecutionOutput, HostRunSink,
 };
 use crate::platform::host_budget::{Budget, Cleanup, Row};
 use crate::workspace::hosts::agent_session::is_home_directory;
@@ -78,6 +80,9 @@ pub const LOCAL_HOST_PRINCIPAL_WINDOW: u64 = 0x504f_4c48_0001;
 /// deterministic tests over real `russh` without spawning external CLIs).
 pub trait HostRuntimeDriver: Send + Sync {
     fn release_guest_root(&self, _root: &Path) {}
+    fn authorize_control(&self, _root: &Path) -> Result<(), SessionPortError> {
+        Ok(())
+    }
 
     fn discover_providers(&self) -> Result<Vec<ProviderCapability>, SessionPortError>;
 
@@ -208,7 +213,7 @@ pub trait HostRuntimeDriver: Send + Sync {
         _root_path: &Path,
         _folder_id: &str,
         _session_id: &str,
-    ) -> Result<Option<Vec<DurableRun>>, SessionPortError> {
+    ) -> Result<Option<SessionRunHistory>, SessionPortError> {
         Ok(None)
     }
 
@@ -263,6 +268,17 @@ pub trait HostRuntimeDriver: Send + Sync {
         _message_id: Option<&str>,
     ) -> Result<Option<SessionSummary>, SessionPortError> {
         Ok(None)
+    }
+
+    fn rename_session(
+        &self,
+        _root_path: &Path,
+        _session_id: &str,
+        _title: &str,
+    ) -> Result<String, SessionPortError> {
+        Err(SessionPortError::unsupported(
+            "This Host cannot rename chats.",
+        ))
     }
 
     fn archive_session(
@@ -426,6 +442,13 @@ impl RuntimeHostAgentExecutor {
 }
 
 impl HostAgentExecutor for RuntimeHostAgentExecutor {
+    fn bind_control_root(&self, root: &Path, run: &str) -> Result<(), SessionPortError> {
+        let root = self.validate_root(Some(root))?;
+        self.driver.authorize_control(&root)?;
+        self.run_roots.lock().unwrap().insert(run.to_owned(), root);
+        Ok(())
+    }
+
     fn release_guest_root(&self, root: &Path) {
         self.run_roots
             .lock()
@@ -581,10 +604,10 @@ impl HostAgentExecutor for RuntimeHostAgentExecutor {
         folder_id: &str,
         folder_root: Option<&Path>,
         session_id: &str,
-    ) -> Result<Option<Vec<DurableRun>>, SessionPortError> {
+    ) -> Result<Option<SessionRunHistory>, SessionPortError> {
         let canonical = self.validate_root(folder_root)?;
         let runs = self.driver.get_runs(&canonical, folder_id, session_id)?;
-        if let Some(runs) = &runs {
+        if let Some((_, runs)) = &runs {
             let mut roots = self.run_roots.lock().unwrap();
             for run in runs {
                 roots.insert(run.id.clone(), canonical.clone());
@@ -661,6 +684,16 @@ impl HostAgentExecutor for RuntimeHostAgentExecutor {
         let canonical = self.validate_root(folder_root)?;
         self.driver
             .fork_session(&canonical, folder_id, session_id, message_id)
+    }
+
+    fn rename_session(
+        &self,
+        folder_root: Option<&Path>,
+        session_id: &str,
+        title: &str,
+    ) -> Result<String, SessionPortError> {
+        let root = self.validate_root(folder_root)?;
+        self.driver.rename_session(&root, session_id, title)
     }
 
     fn archive_session(
@@ -879,12 +912,22 @@ impl AgentHostRuntimeDriver {
         model_connections: Option<Arc<ModelConnectionService>>,
         principal: ChannelPrincipal,
     ) -> Self {
+        Self::with_dispatcher(handle, model_connections, principal, Arc::default())
+    }
+
+    fn with_dispatcher(
+        handle: AgentHostHandle,
+        model_connections: Option<Arc<ModelConnectionService>>,
+        principal: ChannelPrincipal,
+        dispatcher: Arc<SessionFrameDispatcher>,
+    ) -> Self {
         let (window_id, owner_peer) = match principal {
             ChannelPrincipal::Local => (LOCAL_HOST_PRINCIPAL_WINDOW, Some(HOST_VIRTUAL_WINDOW_ID)),
-            ChannelPrincipal::RemoteOwner => (HOST_VIRTUAL_WINDOW_ID, Some(LOCAL_HOST_PRINCIPAL_WINDOW)),
+            ChannelPrincipal::RemoteOwner => {
+                (HOST_VIRTUAL_WINDOW_ID, Some(LOCAL_HOST_PRINCIPAL_WINDOW))
+            }
             ChannelPrincipal::RemoteGuest => (HOST_VIRTUAL_WINDOW_ID, None),
         };
-        let dispatcher = Arc::new(SessionFrameDispatcher::new());
         Self::attach_virtual_window(&handle, window_id, owner_peer, &dispatcher);
         let cell = OnceLock::new();
         let _ = cell.set(Ok(handle));
@@ -1052,6 +1095,7 @@ impl AgentHostRuntimeDriver {
         };
         let baseline = receipt.snapshot.unwrap_or(snapshot);
         if baseline.session.id != agent_session_id
+            || baseline.session.instance_id != instance_id
             || Self::snapshot_runtime(&baseline)? != runtime_id
         {
             return Err(SessionPortError::conflict(
@@ -1072,22 +1116,32 @@ impl AgentHostRuntimeDriver {
         // Send the mandatory initial `AcknowledgeFeed` at the attached
         // snapshot's revision so `AgentSessionFeed` flips `subscription.ready`
         // to `true` and delivers live `SessionFrame::Delta` frames immediately.
-        let _ = self.request(AgentRequest::AcknowledgeFeed(FeedAck {
+        if let Err(error) = self.request(AgentRequest::AcknowledgeFeed(FeedAck {
             root_path: root_str.to_owned(),
             session_id: agent_session_id.clone(),
-            instance_id: baseline_instance,
+            instance_id: baseline_instance.clone(),
             subscription_id: subscription_id.clone(),
             stream_id: baseline_stream_id,
             revision: baseline_revision,
-        }));
+        })) {
+            self.dispatcher.forget_subscription(&subscription_id);
+            return Err(error);
+        }
         let bound = BoundSession {
             runtime_id,
+            instance_id: baseline_instance,
             root_path: root_str.to_owned(),
             agent_session_id: agent_session_id.clone(),
             subscription_id,
         };
-        let mut sessions = self.sessions.lock().unwrap();
-        sessions.insert((folder_id.to_owned(), agent_session_id), bound.clone());
+        let old = self
+            .sessions
+            .lock()
+            .unwrap()
+            .insert((folder_id.to_owned(), agent_session_id), bound.clone());
+        if let Some(old) = old {
+            self.dispatcher.forget_subscription(&old.subscription_id);
+        }
         Ok(bound)
     }
 
@@ -1182,9 +1236,6 @@ impl AgentHostRuntimeDriver {
                 "The resumed chat changed identity.",
             ));
         }
-        if let Some(bound) = existing {
-            self.dispatcher.forget_subscription(&bound.subscription_id);
-        }
         self.bind_snapshot(folder_id, host_session_id, root_str, resumed)
     }
 
@@ -1274,6 +1325,10 @@ impl AgentHostRuntimeDriver {
 }
 
 impl HostRuntimeDriver for AgentHostRuntimeDriver {
+    fn authorize_control(&self, root: &Path) -> Result<(), SessionPortError> {
+        self.ensure_root_authorized(root).map(|_| ())
+    }
+
     fn release_guest_root(&self, root: &Path) {
         // Revocation applies to a remote owner as well as to a sandboxed guest.
         if let Some(Ok(handle)) = self.handle.get() {
@@ -1352,6 +1407,10 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
             root_path: bound.root_path.clone(),
             session_id: bound.agent_session_id.clone(),
             command_id: Some(command_id),
+            preconditions: CommandPreconditions {
+                instance_id: bound.instance_id.clone(),
+                ..Default::default()
+            },
             prompt,
             model: ctx.turn.model_id.clone(),
             effort: ctx.turn.effort.clone(),
@@ -1446,11 +1505,26 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
         run_id: &str,
         sink: HostRunSink,
     ) -> Result<(), SessionPortError> {
+        if let Some(queued) = self.dispatcher.queued_target(root_path, run_id) {
+            let reply = self.request(AgentRequest::InterruptTurn(queued))?;
+            return match reply {
+                AgentResponse::Receipt(r)
+                    if r.rest.text("queuedCommandId") == Some(run_id)
+                        && r.rest.is_true("interruptRequested") =>
+                {
+                    Ok(())
+                }
+                _ => Err(SessionPortError::outcome_unknown(
+                    "Cancellation not confirmed.",
+                )),
+            };
+        }
         let (bound, preconditions) = self.dispatcher.control_target(root_path, run_id)?;
         self.dispatcher
             .resume_after_approval(&bound.subscription_id, run_id, &bound.turn_id, sink);
         let command_id = format!("stop-{run_id}");
         let response = self.request(AgentRequest::InterruptTurn(InterruptTurn {
+            queued_command_id: None,
             root_path: bound.root_path,
             session_id: bound.agent_session_id,
             turn_id: bound.turn_id.clone(),
@@ -1622,7 +1696,7 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
         root_path: &Path,
         folder_id: &str,
         session_id: &str,
-    ) -> Result<Option<Vec<DurableRun>>, SessionPortError> {
+    ) -> Result<Option<SessionRunHistory>, SessionPortError> {
         let root_str = self.ensure_root_authorized(root_path)?;
         let runtime_id = self.saved_runtime(&root_str, folder_id, session_id)?;
         let opened = self.request(AgentRequest::OpenSession(OpenSession {
@@ -1652,6 +1726,14 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
                 "Host Agent session snapshot failed projection: {err}"
             ))
         })?;
+        let header = SessionSummary {
+            id: session_id.to_owned(),
+            provider_id: Some(runtime_id.clone()),
+            title: (!snapshot.session.title.trim().is_empty())
+                .then(|| snapshot.session.title.clone()),
+            updated_at: snapshot.session.updated_at.clone(),
+            ..Default::default()
+        };
         let real_session_id = snapshot.session.id.clone();
         let control = snapshot.control.clone();
         let mut runs = project_projection_to_durable_runs(
@@ -1668,12 +1750,12 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
         // Release the lock before binding: `bind_snapshot` takes it again.
         let existing = self.sessions.lock().unwrap().get(&key).cloned();
         let bound = match existing {
-            Some(existing) => existing,
-            None => self.bind_snapshot(folder_id, &real_session_id, &root_str, snapshot)?,
+            Some(existing) if existing.instance_id == snapshot.session.instance_id => existing,
+            _ => self.bind_snapshot(folder_id, &real_session_id, &root_str, snapshot)?,
         };
         self.dispatcher
             .restore_bindings(folder_id, &bound, &control, &mut runs);
-        Ok(Some(runs))
+        Ok(Some((Some(header), runs)))
     }
 
     fn start_resolve_question(
@@ -1762,6 +1844,23 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
         };
         let _ = self.bind_snapshot(folder_id, &summary.id, &root_str, snapshot);
         Ok(Some(summary))
+    }
+
+    fn rename_session(
+        &self,
+        root_path: &Path,
+        session_id: &str,
+        title: &str,
+    ) -> Result<String, SessionPortError> {
+        let root = self.ensure_root_authorized(root_path)?;
+        let reply = self.request_transport(
+            AgentOperation::RenameSession,
+            serde_json::json!({"rootPath":root, "sessionId":session_id, "title":title}),
+        )?;
+        reply["title"]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| SessionPortError::unavailable("Missing chat title."))
     }
 
     fn archive_session(
@@ -2278,6 +2377,47 @@ pub enum RemoteTurns {
     /// A verified cloud owner runs turns as the
     /// owner's, Built-in Agent included.
     Owner,
+}
+
+/// Only the two verified owner channels of one personal computer share
+/// turn identities and receipts. Each driver still dispatches operations as
+/// its own window and authorizes its own roots, attachments and controls.
+pub(super) fn channel_services(
+    handle: AgentHostHandle,
+    models: Option<Arc<ModelConnectionService>>,
+    turns: RemoteTurns,
+    revision: CatalogRevision,
+) -> (HostAgentSessionService, HostAgentSessionService) {
+    if turns != RemoteTurns::PersonalOwner {
+        let remote = remote_executor(handle.clone(), models.clone(), turns, revision.clone());
+        return (
+            HostAgentSessionService::new_local(local_executor(handle, models, revision)),
+            if turns == RemoteTurns::Guest {
+                HostAgentSessionService::new_guest(remote)
+            } else {
+                HostAgentSessionService::new(remote)
+            },
+        );
+    }
+    let dispatcher = Arc::new(SessionFrameDispatcher::new());
+    let driver = |principal| {
+        let mut driver = AgentHostRuntimeDriver::with_dispatcher(
+            handle.clone(),
+            models.clone(),
+            principal,
+            dispatcher.clone(),
+        );
+        driver.catalog_revision = revision.clone();
+        Arc::new(driver)
+    };
+    HostAgentSessionService::paired_owners(
+        Arc::new(RuntimeHostAgentExecutor::new_local(driver(
+            ChannelPrincipal::Local,
+        ))),
+        Arc::new(RuntimeHostAgentExecutor::new_local(driver(
+            ChannelPrincipal::RemoteOwner,
+        ))),
+    )
 }
 
 /// Channel 1 executor backed by the shared [`AgentHostHandle`] and

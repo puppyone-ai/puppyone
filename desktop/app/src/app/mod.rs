@@ -44,6 +44,7 @@ pub(crate) mod right_sidebar;
 mod session;
 mod sessions;
 mod sidebar;
+mod space_swipe;
 mod template_view;
 mod user_account;
 mod views;
@@ -99,6 +100,8 @@ pub struct Shell {
 /// The window as a frame: its own focus, where everything sits this frame
 /// (pane motion included), and the capture taken of it.
 struct WindowFrame {
+    /// Only reposition native window buttons when the active title row changes.
+    title_row_height: f32,
     focus: FocusHandle,
     layout: Layout,
     captured: bool,
@@ -232,6 +235,9 @@ impl Shell {
             )
         });
         let sidebar_catalog = cloud.read(cx).catalog.clone();
+        agent
+            .sessions
+            .update(cx, |s, cx| s.observe_remote_open(&explorer_session, cx));
         sidebar.update(cx, |sb, cx| {
             sb.set_sessions(agent.sessions.clone(), sidebar_catalog, cx)
         });
@@ -284,19 +290,7 @@ impl Shell {
             dialogs,
             file: None,
             applied_view: initial_view,
-            frame: WindowFrame {
-                focus,
-                captured: false,
-                layout: Layout::new(1280., 800., theme::pane::DEFAULT_EXPLORER_WIDTH, 0., 0.),
-                #[cfg(feature = "dev-capture")]
-                capture_scenario: if cfg!(test) {
-                    None
-                } else {
-                    dev::capture_scenario::CaptureScenario::from_env()
-                },
-                #[cfg(test)]
-                frames: 0,
-            },
+            frame: WindowFrame::new(focus),
         };
         s.wire(&s.session.docs.clone(), Self::woke, window, cx);
         s.wire(&s.session.project.clone(), Self::project_event, window, cx);
@@ -353,7 +347,7 @@ impl Shell {
         cx.observe_window_appearance(window, |s, w, cx| s.apply_appearance(w, cx))
             .detach();
         cx.observe(&s.agent.sessions, |s, _, cx| {
-            if s.agent.live_enabled() {
+            if s.agent.live_enabled() || s.agent.sessions.read(cx).context().machine().is_remote() {
                 cx.notify();
             }
         })
@@ -626,6 +620,8 @@ impl Render for Shell {
         let rail = self.active_rail_width(cx);
         let headerless =
             !home && !file && self.prefs.store.read(cx).state.experimental.hidden_header;
+        self.frame
+            .align_window_buttons(window, is_agent && headerless);
         let header_h = if headerless { 0. } else { theme::HEADER };
         let settle = cx.reduce_motion() || self.agent.overview.flying_in();
         let mut panes = self
@@ -746,7 +742,7 @@ impl Render for Shell {
                     panes: &self.panes,
                     project: &self.session.project,
                     agent_sidebar: &self.agent.sidebar,
-                    chat_notice: self.agent.sessions.read(cx).chat_notice(cx),
+                    sessions: &self.agent.sessions,
                     agent_bench: &self.agent.bench,
                     explorer_session: &self.explorer.session,
                     editor: &self.editor,

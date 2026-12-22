@@ -1,0 +1,274 @@
+//! Measure the actual mounted chat, including the interval before submit returns.
+use super::*;
+
+const CARD: &str = "agent-composer-card";
+const CONFIRMED: &str = "agent-user-message:sent-1:user";
+
+fn history(cx: &mut TestAppContext) -> (Chat, &mut VisualTestContext) {
+    history_with_motion_preference(cx, false)
+}
+
+fn history_with_motion_preference(
+    cx: &mut TestAppContext,
+    reduce_motion: bool,
+) -> (Chat, &mut VisualTestContext) {
+    cx.update(|cx| cx.set_reduce_motion(reduce_motion));
+    let mut previous = running();
+    previous.provider_id = Some("codex".into());
+    previous.prompt = "继续".into();
+    previous.state = DurableRunState::Succeeded;
+    previous.assistant_text = "A paragraph of history.\n\n".repeat(22);
+    let (chat, cx) = setup_on(cx, super::combined::models(), Some(previous));
+    cx.simulate_resize(size(px(538.), px(625.)));
+    cx.simulate_input("继续");
+    draw(cx);
+    (chat, cx)
+}
+
+fn advance(cx: &mut VisualTestContext, ms: u64) {
+    cx.executor().advance_clock(Duration::from_millis(ms));
+    // Deliver exactly one frame on the test clock. Platform requests can
+    // be throttled by the inactive window's wall clock.
+    cx.update(|window, cx| window.simulate_next_frame(cx));
+    draw(cx);
+}
+
+fn submit(cx: &mut TestAppContext, push_first: bool) {
+    let (chat, cx) = history(cx);
+    let card = cx.debug_bounds(CARD).unwrap();
+    let release = chat.machine.delay(cx);
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    advance(cx, 240);
+    let state = chat.ctrl.snapshot();
+    assert!(state.submitting);
+    let id = state.pending_request_id.unwrap();
+    let preview = Box::leak(format!("agent-user-message:pending:{id}").into_boxed_str());
+    let row = Box::leak(format!("agent-row:row:submission:{id}").into_boxed_str());
+    let first = cx.debug_bounds(preview).unwrap();
+    let first_row = cx.debug_bounds(row).unwrap();
+    assert_eq!(cx.debug_bounds(CARD), Some(card));
+    if push_first {
+        chat.machine.push(|r| {
+            *r = running();
+            r.id = "sent-1".into();
+            r.request_id = id;
+            r.provider_id = Some("codex".into());
+            r.prompt = "继续".into();
+        });
+        draw(cx);
+        assert!(
+            cx.debug_bounds(preview).is_none(),
+            "duplicate pending bubble"
+        );
+        assert_eq!(cx.debug_bounds(CONFIRMED), Some(first));
+        assert_eq!(cx.debug_bounds(row), Some(first_row));
+    }
+    chat.release_and_follow(cx, release);
+    chat.until(cx, |cx| {
+        !chat.ctrl.snapshot().submitting && cx.debug_bounds(CONFIRMED).is_some()
+    });
+    assert!(cx.debug_bounds(preview).is_none());
+    assert_eq!(cx.debug_bounds(CONFIRMED), Some(first));
+    assert_eq!(cx.debug_bounds(row), Some(first_row));
+    assert_eq!(cx.debug_bounds(CARD), Some(card));
+    let turns = shown_turns(&chat.ctrl);
+    assert_eq!(
+        turns.len(),
+        2,
+        "identical text in distinct turns must survive"
+    );
+    assert_eq!(chat.machine.turns.lock().unwrap().len(), 1);
+}
+
+#[gpui::test]
+fn early_push_replaces_only_its_own_preview(cx: &mut TestAppContext) {
+    submit(cx, true);
+}
+
+#[gpui::test]
+fn normal_receipt_keeps_the_submitted_bubble_in_place(cx: &mut TestAppContext) {
+    submit(cx, false);
+}
+
+#[gpui::test]
+fn visible_answer_grows_without_rebounding_on_completion(cx: &mut TestAppContext) {
+    let (chat, cx) = history(cx);
+    let card = cx.debug_bounds(CARD).unwrap();
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    advance(cx, 240);
+    let mut y = cx.debug_bounds(CONFIRMED).unwrap().top();
+    chat.machine.push(|r| r.append_reply("A short answer.\n\n"));
+    for _ in 0..32 {
+        cx.executor().advance_clock(Duration::from_millis(20));
+        draw(cx);
+        let next = cx.debug_bounds(CONFIRMED).unwrap().top();
+        assert!(
+            next <= y,
+            "answer shrank while appearing: {y:?} -> {next:?}"
+        );
+        y = next;
+    }
+    assert!(cx.debug_bounds("agent-reply-dots").is_some());
+    chat.machine.push(|r| r.state = DurableRunState::Succeeded);
+    draw(cx);
+    assert_eq!(cx.debug_bounds(CONFIRMED).unwrap().top(), y);
+    assert_eq!(cx.debug_bounds(CARD), Some(card));
+    assert!(cx.debug_bounds("agent-reply-dots").is_none());
+}
+
+#[gpui::test]
+fn tool_activity_and_reply_do_not_reclaim_a_scrolled_view(cx: &mut TestAppContext) {
+    use gpui::{ScrollDelta, ScrollWheelEvent, point};
+    let (chat, cx) = history(cx);
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    advance(cx, 64);
+    let sent = cx.debug_bounds(CONFIRMED).unwrap();
+    cx.simulate_event(ScrollWheelEvent {
+        position: point(px(260.), px(260.)),
+        delta: ScrollDelta::Pixels(point(px(0.), px(40.))),
+        ..Default::default()
+    });
+    draw(cx);
+    let anchor = cx.debug_bounds(CONFIRMED).unwrap();
+    assert!(anchor.top() > sent.top());
+    chat.machine.push(|r| {
+        r.tools.push(DurableToolCall {
+            call_id: "check".into(),
+            name: "bash".into(),
+            state: "executing".into(),
+            text_offset: Some(0),
+            ..Default::default()
+        })
+    });
+    draw(cx);
+    assert_eq!(cx.debug_bounds(CONFIRMED), Some(anchor));
+    chat.machine.push(|r| {
+        r.tools[0].state = "completed".into();
+        r.append_reply("Done.\n\n");
+    });
+    for _ in 0..20 {
+        cx.executor().advance_clock(Duration::from_millis(20));
+        draw(cx);
+        assert_eq!(cx.debug_bounds(CONFIRMED), Some(anchor));
+    }
+    chat.machine.push(|r| r.state = DurableRunState::Succeeded);
+    draw(cx);
+    assert_eq!(cx.debug_bounds(CONFIRMED), Some(anchor));
+    assert!(cx.debug_bounds("agent-jump-latest").is_some());
+}
+
+fn old_display_notice() -> DurableToolCall {
+    let message = "An Agent content item could not be displayed.";
+    DurableToolCall {
+        call_id: "provider-notice:turn-1:old".into(),
+        name: message.into(),
+        input: json!({"message":message,"recoverable":true}),
+        text_offset: Some(0),
+        state: "failed".into(),
+        is_error: true,
+        ..Default::default()
+    }
+}
+
+#[gpui::test]
+fn a_legacy_notice_and_a_fast_multiline_reply_never_reverse_the_send(cx: &mut TestAppContext) {
+    let (chat, cx) = history(cx);
+    let top = |cx: &mut VisualTestContext| cx.debug_bounds(CONFIRMED).unwrap().top();
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    let mut frames = vec![top(cx)];
+    chat.machine.push(|r| r.tools.push(old_display_notice()));
+    draw(cx);
+    assert_eq!(top(cx), frames[0]);
+    assert!(
+        cx.debug_bounds("agent-step:sent-1:tool:provider-notice:turn-1:old")
+            .is_none()
+    );
+    chat.machine
+        .push(|r| r.append_reply("我的意思是，**第一次改完是什么，第二次就接着改什么**。\n\n"));
+    for i in 0..36 {
+        if i == 6 {
+            chat.machine.push(|r| {
+                r.append_reply("先收到 3 元，手里就有 13 元。后来又收到 5 元，这 5 元自然加在现在的 13 元上。\n\n字母也一样。现在手里是 D，第二次改的就是 D。");
+                r.state = DurableRunState::Succeeded;
+            });
+            draw(cx);
+            assert_eq!(top(cx), *frames.last().unwrap());
+        }
+        advance(cx, 16);
+        frames.push(top(cx));
+    }
+    assert!(frames.windows(2).all(|p| p[1] <= p[0]), "{frames:?}");
+    assert_eq!(frames[32], frames[36]);
+}
+
+#[gpui::test]
+fn stopped_before_any_output(cx: &mut TestAppContext) {
+    let (chat, cx) = history(cx);
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    let check = |cx: &mut VisualTestContext| {
+        draw(cx);
+        cx.debug_bounds(CONFIRMED).unwrap().top()
+    };
+    advance(cx, 240);
+    let running = check(cx);
+    chat.machine.push(|r| r.stop_requested = true);
+    let stop = check(cx);
+    chat.machine.push(|r| r.state = DurableRunState::Stopped);
+    let done = check(cx);
+    assert_eq!(running, stop);
+    assert_eq!(stop, done);
+}
+
+#[gpui::test]
+fn reduced_motion_moves_history_immediately_and_never_restarts_on_receipt(cx: &mut TestAppContext) {
+    let (chat, cx) = history_with_motion_preference(cx, true);
+    let y = |cx: &mut VisualTestContext| {
+        cx.debug_bounds("agent-assistant-body:run-1:assistant")
+            .unwrap()
+            .top()
+    };
+    let start = y(cx);
+    let release = chat.machine.delay(cx);
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    let settled = y(cx);
+    assert!(settled < start, "expected a single immediate move");
+    advance(cx, 64);
+    assert_eq!(y(cx), settled);
+    chat.release_and_follow(cx, release);
+    assert_eq!(y(cx), settled);
+    advance(cx, 240);
+    assert_eq!(y(cx), settled);
+}
+
+#[gpui::test]
+fn sending_moves_history_gradually_and_the_receipt_does_not_restart_it(cx: &mut TestAppContext) {
+    let (chat, cx) = history(cx);
+    let previous = "agent-assistant-body:run-1:assistant";
+    let y = |cx: &mut VisualTestContext| cx.debug_bounds(previous).unwrap().top();
+    let start = y(cx);
+    let release = chat.machine.delay(cx);
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    let mut frames = vec![y(cx)];
+    for i in 0..16 {
+        advance(cx, 16);
+        frames.push(y(cx));
+        if i == 3 {
+            chat.release_and_follow(cx, release.clone());
+            assert_eq!(y(cx), *frames.last().unwrap());
+        }
+    }
+    assert_eq!(frames[0], start, "{frames:?}");
+    assert!(
+        frames[..8].windows(2).all(|p| p[0] > p[1]) && frames[7] > frames[14],
+        "{frames:?}"
+    );
+    assert!(frames.windows(2).all(|p| p[0] >= p[1]), "{frames:?}");
+    assert_eq!(frames[14], frames[16]);
+}

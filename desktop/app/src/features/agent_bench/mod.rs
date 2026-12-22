@@ -464,7 +464,15 @@ impl AgentBench {
         {
             return title;
         }
-        content.title(cx)
+        self.chat_title(tab, content, cx)
+            .unwrap_or_else(|| content.title(cx))
+    }
+
+    fn chat_title(&self, tab: Id, content: &Content, cx: &App) -> Option<String> {
+        if content.kind() != Some(ItemKind::Chat) {
+            return None;
+        }
+        self.host.as_ref()?.chat_title(tab, cx)
     }
     /// After every change: the saved state, then which items are shown.
     fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -290,3 +290,108 @@ fn a_reference_chip_never_breaks_between_its_icon_slot_and_label(cx: &mut TestAp
     let partial = &text[inside_slot..label_end];
     assert_eq!(super::strip_inline_spacers(partial), "client.ts");
 }
+
+#[test]
+fn cached_reflow_preserves_inline_fonts() {
+    use super::{
+        DocumentSelection, RichText, reset_text_layout_cache_stats, text_layout_cache_stats,
+    };
+    use gpui::{prelude::*, *};
+
+    struct Paragraph(DocumentSelection);
+    const INK: Hsla = hsla(0.1, 0.02, 0.16, 0.86);
+    const LEAD: &str = "“反乌托邦”的英文是 ";
+    const STRONG: &str = "dystopia";
+    const NEXT: &str = "，例如 ";
+    const EMPHASIS: &str = "dystopian novel";
+
+    impl Render for Paragraph {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let body = font("Arial");
+            let runs = [
+                (LEAD, body.clone()),
+                (STRONG, body.clone().bold()),
+                (NEXT, body.clone()),
+                (EMPHASIS, body.italic()),
+            ]
+            .map(|(s, font)| TextRun {
+                font,
+                color: INK,
+                ..TextStyle::default().to_run(s.len())
+            });
+            // The column width hint can stay the same while the available
+            // width inside the column changes (e.g. an inset or a resize).
+            let paragraph = RichText::with_shared_runs(
+                "reflow-paragraph",
+                [LEAD, STRONG, NEXT, EMPHASIS].concat().into(),
+                Vec::from(runs).into(),
+                1,
+                TextStyleRefinement::default(),
+            )
+            .cache_width(600.)
+            .with_host(self.0.clone(), 0);
+            let row = self.0.wrap_row(0, paragraph.into_any_element());
+            self.0.host(
+                "reflow-host",
+                || px(0.),
+                div().size_full().child(row).into_any_element(),
+            )
+        }
+    }
+
+    // The default test backend flattens all fonts into a single synthetic
+    // glyph run. Use Core Text on macOS to check the actual shaped faces.
+    #[cfg(target_os = "macos")]
+    let mut app = TestAppContext::build_with_text_system(
+        TestDispatcher::new(0),
+        None,
+        std::sync::Arc::new(gpui_apple::AppleTextSystem::new()),
+    );
+    #[cfg(not(target_os = "macos"))]
+    let mut app = TestAppContext::build(TestDispatcher::new(0), None);
+    app.update(gpui_kit::init);
+    let (view, cx) = app.add_window_view(|_, cx| {
+        Paragraph(DocumentSelection::new(
+            cx.weak_entity(),
+            cx.focus_handle(),
+            cx,
+        ))
+    });
+    let selection = view.read_with(cx, |v, _| v.0.clone());
+    reset_text_layout_cache_stats();
+    for width in [600., 180., 390., 160., 600.] {
+        cx.update(|window, cx| {
+            window.resize(size(px(width), px(400.)));
+            window.bounds_changed(cx);
+            window.draw(cx).clear(cx);
+            let frame = selection.frame.borrow();
+            let layout = &frame.runs[0].layout;
+            let decorations = layout.decoration_runs();
+            assert!(!decorations.is_empty());
+            assert!(
+                decorations.iter().all(|run| run.color == INK),
+                "lost prose ink at {width}px"
+            );
+            let line = &layout.line_layouts()[0];
+            #[cfg(target_os = "macos")]
+            for (offset, face) in [
+                (LEAD.len(), font("Arial").bold()),
+                (
+                    LEAD.len() + STRONG.len() + NEXT.len(),
+                    font("Arial").italic(),
+                ),
+            ] {
+                assert_eq!(
+                    line.unwrapped_layout.font_id_for_index(offset),
+                    Some(window.text_system().resolve_font(&face)),
+                    "lost inline style at {offset} after resizing to {width}px"
+                );
+            }
+            if width == 600. || width <= 180. {
+                assert_eq!(line.wrap_boundaries.is_empty(), width == 600.);
+            }
+        });
+    }
+    assert!(text_layout_cache_stats().0 >= 4);
+    app.quit();
+}

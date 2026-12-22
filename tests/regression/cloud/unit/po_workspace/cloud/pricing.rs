@@ -18,18 +18,18 @@ fn catalog() -> Catalog {
                     "currency": "USD", "price_per_seat_cents": 0, "seats": {"minimum": 1, "maximum": 1},
                     "features": required, "runtime": {"fixed_units": 300, "units_per_seat": 0},
                     "per_seat_limits": {}, "fixed_limits": {"projects.max": 1,
-                        "storage.max_bytes": GB, "history.retention_days": 30}},
+                        "storage.max_bytes": GB, "upload.max_single_file_bytes": 100_000_000, "history.retention_days": 30}},
                 {"id": "team_v2", "aliases": [], "name": "Pro", "public": true, "purchasable": true,
                     "currency": "USD", "price_per_seat_cents": 2000, "seats": {"minimum": 1, "maximum": 1},
                     "features": {"team.member_roles": true, "billing.consolidated": true},
                     "runtime": {"fixed_units": 0, "units_per_seat": 2400},
-                    "fixed_limits": {"history.retention_days": 30},
-                    "per_seat_limits": {"projects.max": 20, "storage.max_bytes": 10 * GB}},
+                    "fixed_limits": {"history.retention_days": 30, "upload.max_single_file_bytes": GB},
+                    "per_seat_limits": {"projects.max": 5, "storage.max_bytes": 10 * GB}},
                 {"id": "enterprise_v2", "aliases": [], "name": "Team", "public": true,
                     "purchasable": true, "currency": "USD", "price_per_seat_cents": 4000,
                     "seats": {"minimum": 1, "maximum": null}, "features": team,
                     "runtime": {"fixed_units": 0, "units_per_seat": 6000},
-                    "fixed_limits": {"history.retention_days": 365},
+                    "fixed_limits": {"history.retention_days": 365, "upload.max_single_file_bytes": GB},
                     "per_seat_limits": {"projects.max": 20, "storage.max_bytes": 20 * GB}},
             ],
             "add_ons": []
@@ -80,6 +80,8 @@ fn offers_three_plans_with_one_price_each_and_the_same_allowances() {
             .collect::<Vec<_>>(),
         [Some(GB), Some(10 * GB), Some(20 * GB)]
     );
+    assert_eq!(view.plan(PlanId::Pro).unwrap().projects, Some(5));
+    assert_eq!(view.plan(PlanId::Pro).unwrap().upload_bytes, GB);
     // Indicative offers carry no catalog plan, so nothing can be bought.
     assert!(view.plans.iter().all(|p| p.catalog_plan.is_none()));
 }
@@ -104,6 +106,16 @@ fn reads_v4_plans_from_the_catalog_in_hours_and_bytes() {
     assert!(view.add_ons.is_empty());
     assert_eq!(view.plan(PlanId::Team).unwrap().agent_hours, 100.);
     let mut stale = catalog.clone();
+    stale.plans[1]
+        .per_seat_limits
+        .insert("projects.max".into(), json!(20));
+    assert!(!resolve_catalog(Some(&stale)).authoritative);
+    stale = catalog.clone();
+    stale.plans[1]
+        .fixed_limits
+        .insert("upload.max_single_file_bytes".into(), json!(500_000_000));
+    assert!(!resolve_catalog(Some(&stale)).authoritative);
+    stale = catalog.clone();
     stale.schema_version = "1.1".into();
     assert!(!resolve_catalog(Some(&stale)).authoritative);
     let mut stale = catalog.clone();
@@ -260,6 +272,18 @@ fn reads_a_scheduled_seat_decrease_and_a_scheduled_downgrade_from_the_summary() 
 }
 
 /// Computer time adds up by kind; a running computer out of hours shows.
+#[test]
+fn short_computer_runs_are_rounded_once_per_kind() {
+    let mut sample = usage(6, 300, 0, Some(GB));
+    sample.computers = serde_json::from_value(json!([
+        {"computer_id":"a","kind":"computer.personal","units":2},
+        {"computer_id":"b","kind":"computer.personal","units":2},
+        {"computer_id":"c","kind":"computer.personal","units":2}
+    ]))
+    .unwrap();
+    assert_eq!(resolve_computer_hours(Some(&sample)).unwrap().personal, 0.1);
+}
+
 #[test]
 fn computer_hours_add_up_by_kind() {
     assert_eq!(resolve_computer_hours(Some(&usage(0, 600, 0, None))), None);

@@ -69,6 +69,7 @@ final class SignInTests: XCTestCase {
         private(set) var signOutCalls = 0
         private(set) var cancelSignInCalls = 0
         private(set) var refreshCalls = 0
+        private(set) var historyReads: [String] = []
         weak var sink: (any BackendSink)?
 
         init(signedIn: Bool = false, accountState: AccountState = .signedOut, email: String? = nil) {
@@ -101,7 +102,7 @@ final class SignInTests: XCTestCase {
         }
 
         func refresh() { refreshCalls += 1 }
-        func loadSessions(computerId: String) { _ = computerId }
+        func loadSessions(computerId: String) { historyReads.append(computerId) }
 
         func makeNewChatId() -> String { "new-test-chat" }
         func shouldAutoFocusEmptyChat(_ chat: ChatModel) -> Bool { false }
@@ -111,6 +112,35 @@ final class SignInTests: XCTestCase {
         }
         func existingChatHandle(_ chatId: String) -> (any ChatHandle)? { nil }
         func availableAgents(on computerId: String?, cached: ComputerAgentsInfo?) -> [AgentKind] { [.puppy] }
+    }
+
+    func testRefreshTargetsOnlyTheVisibleFeatureAndMachine() {
+        let backend = FakeAccountBackend(signedIn: true, accountState: .signedIn)
+        let store = AppStore(backend: backend, preferences: Preferences.ephemeral())
+        store.backendDidUpdateComputers([makeComputer("a"), makeComputer("b")], spaces: [], loadState: .ready)
+        store.navigator.openComputer("a", tab: .files)
+        let space = store.workspace("a")
+        XCTAssertNil(space.screen)
+        XCTAssertNil(store.workspaces["b"])
+        store.refresh(.files, on: "a")
+        store.refresh(.chats, on: "a") // stale gesture
+        store.refresh(.chats, on: "b")
+        XCTAssertEqual(space.files.refreshID, 1)
+        XCTAssertEqual(space.chats.refreshID, 0)
+        XCTAssertTrue(backend.historyReads.isEmpty)
+        store.navigator.selectTab(.screen, on: "a")
+        store.refresh(.screen, on: "a")
+        XCTAssertNil(space.screen)
+        XCTAssertTrue(backend.historyReads.isEmpty)
+        store.navigator.selectTab(.chats, on: "a")
+        store.refresh(.chats, on: "a")
+        XCTAssertEqual(backend.historyReads, ["a"])
+        XCTAssertEqual(space.chats.refreshID, 1)
+        XCTAssertEqual(space.files.refreshID, 1)
+        XCTAssertEqual(backend.refreshCalls, 0)
+        store.reload()
+        XCTAssertEqual(backend.refreshCalls, 1)
+        XCTAssertEqual(backend.historyReads, ["a", "a", "b"])
     }
 
     private func makeComputer(_ id: String = "comp-1", name: String = "Studio") -> Computer {
@@ -218,9 +248,10 @@ final class SignInTests: XCTestCase {
                 shared: false
             )
         ])
-        store.open["sess-1"] = handle
+        let space = store.workspace("comp-1")
+        space.chats.open["sess-1"] = handle
         store.navigator.path = [.computer("comp-1"), .chat("sess-1")]
-        store.filesState["comp-1"] = .ready
+        space.files.state = .ready
         store.computerAgents["comp-1"] = makeAgentsInfo("comp-1")
         store.copiedDeviceCode = "ABCD-1234"
 
@@ -231,12 +262,12 @@ final class SignInTests: XCTestCase {
 
         XCTAssertFalse(store.signedIn)
         XCTAssertEqual(handle.leaveCount, 1)
-        XCTAssertTrue(store.open.isEmpty)
-        XCTAssertTrue(store.screens.isEmpty)
+        XCTAssertTrue(space.chats.open.isEmpty)
+        XCTAssertTrue(space.screen == nil)
         XCTAssertTrue(store.navigator.path.isEmpty)
         XCTAssertTrue(store.directory.computers.isEmpty)
         XCTAssertTrue(store.directory.chatsById.isEmpty)
-        XCTAssertTrue(store.filesState.isEmpty)
+        XCTAssertTrue(store.workspaces.isEmpty)
         XCTAssertTrue(store.computerAgents.isEmpty)
         XCTAssertNil(store.copiedDeviceCode)
         XCTAssertFalse(store.askForNotifications)
@@ -261,11 +292,12 @@ final class SignInTests: XCTestCase {
                 shared: false
             )
         ])
-        store.open["sess-1"] = handle
+        let space = store.workspace("comp-1")
+        space.chats.open["sess-1"] = handle
         store.navigator.path = [.chat("sess-1")]
-        store.filesState["comp-1"] = .ready
+        space.files.state = .ready
 
-        let pendingRead = Task { await store.refreshChatAsync("sess-1") }
+        let pendingRead = Task { await store.chats(for: "sess-1")?.refreshChatAsync("sess-1") }
         await handle.waitUntilPending(1)
 
         let expiryMessage = "Sign-in credentials expired or were revoked. Sign in again."
@@ -278,11 +310,11 @@ final class SignInTests: XCTestCase {
         XCTAssertEqual(store.account?.state, .signedOut)
         XCTAssertEqual(store.account?.error, expiryMessage)
         XCTAssertEqual(handle.leaveCount, 1)
-        XCTAssertTrue(store.open.isEmpty)
+        XCTAssertTrue(space.chats.open.isEmpty)
         XCTAssertTrue(store.directory.computers.isEmpty)
         XCTAssertTrue(store.directory.chatsById.isEmpty)
         XCTAssertTrue(store.navigator.path.isEmpty)
-        XCTAssertTrue(store.filesState.isEmpty)
+        XCTAssertTrue(store.workspaces.isEmpty)
         XCTAssertFalse(store.askForNotifications)
 
         // Resolving the stale read after session expiry must not resurrect state.

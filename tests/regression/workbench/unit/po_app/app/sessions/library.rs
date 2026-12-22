@@ -8,7 +8,6 @@ fn session(title: &str) -> Session {
     c.saved = Some(RetainedItem::Chat {
         runtime: Runtime::from_static("codex").to_provider_id(),
         thread: Some(format!("thread-{title}")),
-        title: title.into(),
         runtime_id: Some("codex".into()),
     });
     c
@@ -33,6 +32,62 @@ fn sessions(library: &Library, card: &str) -> Vec<String> {
 }
 
 #[test]
+fn applying_host_groups_preserves_layout_and_fold_and_publishes_only_user_edits() {
+    use crate::app::sessions::projects::ProjectView;
+    use po_contracts::agent::contract::chat_directory::{
+        ChatProject, ProjectDirectory, ProjectEdit, ProjectKind,
+    };
+    use po_contracts::agent::contract::session_port::SessionSummary;
+    let mut library = Library::default();
+    let mut row = card("notes");
+    row.sessions[0].folder = Some("/work".into());
+    let id = row.id.clone();
+    let original = row.sessions.clone();
+    library.insert_first(row);
+    let mut view = ProjectView::default();
+    let (wake, _rx) = async_channel::bounded(1);
+    view.wake = Some(wake);
+    let index = ProjectDirectory {
+        projects: vec![ChatProject {
+            id: "project".into(),
+            name: "Review".into(),
+            kind: ProjectKind::Custom,
+        }],
+        sessions: vec![SessionSummary {
+            id: "thread-notes".into(),
+            project_id: Some("project".into()),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    view.install(&Machine::Local, &mut library, index.clone());
+    library.fold_session_group("project", true);
+    view.capture(&Machine::Local, &library);
+    assert!(view.pending.is_empty());
+    view.install(&Machine::Local, &mut library, index);
+    assert!(library.space("project").unwrap().folded);
+    assert_eq!(library.card(&id).unwrap().space.as_deref(), Some("project"));
+    library.rename_session_group("project", "New");
+    library.move_to(&id, Place::loose(Machine::Local), None);
+    view.capture(&Machine::Local, &library);
+    view.capture(&Machine::Local, &library);
+    assert_eq!(
+        view.pending,
+        vec![
+            ProjectEdit::Rename {
+                id: "project".into(),
+                name: "New".into()
+            },
+            ProjectEdit::Assign {
+                session: "thread-notes".into(),
+                project: None
+            }
+        ]
+    );
+    assert_eq!(library.card(&id).unwrap().sessions, original);
+}
+
+#[test]
 fn history_confirms_a_status_card_without_moving_it_or_overwriting_another_path() {
     use crate::agent::contract::session_port::SessionSummary;
     use crate::workspace::hosts::status_client::{RemoteSessionEntry, RemoteSessionState};
@@ -49,6 +104,7 @@ fn history_confirms_a_status_card_without_moving_it_or_overwriting_another_path(
     };
     library.reconcile_remote_host_sessions("studio", &[status], |_| false);
     let id = library.cards[0].id.clone();
+    assert!(library.cards[0].is_remote_placeholder());
     let history = [SessionSummary {
         id: "one".into(),
         title: Some("From Windows".into()),
@@ -56,7 +112,9 @@ fn history_confirms_a_status_card_without_moving_it_or_overwriting_another_path(
         ..Default::default()
     }];
     assert!(!library.merge_remote_history("studio", "other", &history));
+    assert!(library.cards[0].is_remote_placeholder());
     assert!(library.merge_remote_history("studio", "notes", &history));
+    assert!(!library.cards[0].is_remote_placeholder());
     assert!(!library.merge_remote_history("studio", "notes", &history));
     assert!(!library.merge_remote_history("studio", "notes", &[]));
     assert!(
@@ -108,6 +166,8 @@ fn history_ignores_invalid_and_archived_entries_and_leaves_drafts_alone() {
     assert_eq!(library.cards.len(), 2);
     assert_eq!(library.cards[0], draft);
     assert_eq!(library.cards[1].sessions[0].thread_id(), Some("new"));
+    assert!(!draft.is_remote_placeholder());
+    assert!(!library.cards[1].is_remote_placeholder());
     assert!(
         !library
             .reconcile_remote_host_sessions("pc", &[], |_| false)
@@ -134,6 +194,7 @@ fn status_updates_cannot_retarget_an_existing_conversation() {
             .reconcile_remote_host_sessions("studio", &[entry.clone()], |_| false)
             .0
     );
+    assert!(!library.cards[0].is_remote_placeholder());
     entry.folder_id = "other".into();
     entry.title = Some("Unrelated".into());
     assert!(
@@ -161,7 +222,7 @@ fn new_cards_come_first_in_their_place() {
     let mut l = Library::default();
     l.insert_first(card("a"));
     l.insert_first(card("b"));
-    let space = l.add_space(Machine::Local, "work".into());
+    let space = l.add_session_group(Machine::Local, "work".into());
     let mut c = card("c");
     c.space = Some(space.clone());
     l.insert_first(c);
@@ -175,7 +236,7 @@ fn new_cards_come_first_in_their_place() {
 }
 
 #[test]
-fn card_tracks_auto_summarized_session_title_until_manually_renamed() {
+fn chat_title_has_no_single_card_override() {
     let mut l = Library::default();
     let c = card("?");
     let card_id = c.id.clone();
@@ -189,18 +250,22 @@ fn card_tracks_auto_summarized_session_title_until_manually_renamed() {
         Some("排查 OAuth 刷新死锁")
     );
 
-    // Once the user renames the card manually, subsequent session title changes
-    // never override the manual card name.
-    assert!(l.rename_card(&card_id, "登录死锁专项"));
-    assert_eq!(l.card(&card_id).unwrap().title(), Some("登录死锁专项"));
-    l.card_mut(&card_id).unwrap().sessions[0].title = "Another auto title".into();
-    assert_eq!(l.card(&card_id).unwrap().title(), Some("登录死锁专项"));
+    assert!(!l.rename_card(&card_id, "Separate label"));
+    let chat = l.card(&card_id).unwrap().sessions[0].clone();
+    assert!(l.accept_chat_title(&chat, "登录死锁专项".into()));
+    let row = l.card(&card_id).unwrap();
+    assert_eq!(row.title(), Some("登录死锁专项"));
+    assert!(row.name.is_none());
+    assert_eq!(row.title(), row.sessions[0].chat_title());
+    let mut stale = chat;
+    stale.folder = Some("/another".into());
+    assert!(!l.accept_chat_title(&stale, "Stale".into()));
 }
 
 #[test]
 fn cards_move_between_places_and_before_others() {
     let mut l = Library::default();
-    let space = l.add_space(Machine::Local, "work".into());
+    let space = l.add_session_group(Machine::Local, "work".into());
     let (a, b, c) = (card("a"), card("b"), card("c"));
     let (ia, ib, ic) = (a.id.clone(), b.id.clone(), c.id.clone());
     l.insert_first(c);
@@ -273,8 +338,8 @@ fn sessions_team_up_rearrange_and_come_out() {
 #[test]
 fn removing_card_and_space_drops_them_directly() {
     let mut l = Library::default();
-    let space = l.add_space(Machine::Local, "work".into());
-    let other = l.add_space(Machine::Local, "home".into());
+    let space = l.add_session_group(Machine::Local, "work".into());
+    let other = l.add_session_group(Machine::Local, "home".into());
     let mut a = card("a");
     a.space = Some(space.clone());
     let ia = a.id.clone();
@@ -291,7 +356,7 @@ fn removing_card_and_space_drops_them_directly() {
     assert!(l.remove_card(&ia));
     assert!(l.card(&ia).is_none());
     assert!(!l.remove_card(&ia));
-    assert!(l.remove_space(&other));
+    assert!(l.remove_session_group(&other));
     assert_eq!(l.spaces.len(), 1);
     assert!(l.cards.is_empty(), "the Space's cards leave with it");
     assert!(l.dismissed_cloud.is_empty());
@@ -303,9 +368,9 @@ fn cloud_and_local_machines_keep_independent_spaces_and_cards() {
     let personal = Machine::cloud("org-personal");
     let team = Machine::cloud("org-team");
 
-    let local_space = l.add_space(Machine::Local, "Local work".into());
-    let cloud_space = l.add_space(personal.clone(), "Cloud sprint".into());
-    let team_space = l.add_space(team.clone(), "Team launch".into());
+    let local_space = l.add_session_group(Machine::Local, "Local work".into());
+    let cloud_space = l.add_session_group(personal.clone(), "Cloud sprint".into());
+    let team_space = l.add_session_group(team.clone(), "Team launch".into());
 
     let local_card = Card::of(Machine::Local, Some(local_space.clone()), session("l1"));
     let cloud_session = {
@@ -320,11 +385,17 @@ fn cloud_and_local_machines_keep_independent_spaces_and_cards() {
     l.insert_first(local_card);
     l.insert_first(cloud_card);
 
-    assert_eq!(l.spaces_of(&Machine::Local).count(), 1);
-    assert_eq!(l.spaces_of(&personal).count(), 1);
-    assert_eq!(l.spaces_of(&team).count(), 1);
-    assert_eq!(l.spaces_of(&personal).next().unwrap().name, "Cloud sprint");
-    assert_eq!(l.spaces_of(&team).next().unwrap().name, "Team launch");
+    assert_eq!(l.session_groups_of(&Machine::Local).count(), 1);
+    assert_eq!(l.session_groups_of(&personal).count(), 1);
+    assert_eq!(l.session_groups_of(&team).count(), 1);
+    assert_eq!(
+        l.session_groups_of(&personal).next().unwrap().name,
+        "Cloud sprint"
+    );
+    assert_eq!(
+        l.session_groups_of(&team).next().unwrap().name,
+        "Team launch"
+    );
 
     // Cards cannot be moved or merged across different Machines.
     assert!(!l.move_to(
@@ -499,7 +570,7 @@ fn reconcile_cloud_sessions_preserves_spaces_splits_and_removals() {
     assert!(!l.card(&priv_card_id).unwrap().sessions[0].shared);
 
     // User creates a Cloud Space, files Team Channel into it, and merges Private Review as a split pane.
-    let space = l.add_space(machine.clone(), "Release Ops".into());
+    let space = l.add_session_group(machine.clone(), "Release Ops".into());
     assert!(l.move_to(
         &team_card_id,
         Place {
@@ -536,7 +607,7 @@ fn rehome_card_moves_unsent_draft_to_target_machine_and_space() {
     l.insert_first(draft);
 
     let cloud = Machine::cloud("project-a");
-    let cloud_space = l.add_space(cloud.clone(), "Sprint".into());
+    let cloud_space = l.add_session_group(cloud.clone(), "Sprint".into());
     assert!(l.rehome_card(&id, cloud.clone(), Some(cloud_space.clone())));
     let moved = l.card(&id).unwrap();
     assert_eq!(moved.machine, cloud);
@@ -649,7 +720,6 @@ fn reconcile_cloud_computer_chats_keeps_the_cli_survives_persistence_and_respect
         Some(RetainedItem::Chat {
             runtime: Runtime::from_static("codex").to_provider_id(),
             thread: Some("host-session-abc".into()),
-            title: "你能操纵电脑吗?".into(),
             runtime_id: Some("codex".into()),
         })
     );
@@ -691,7 +761,6 @@ fn reconcile_cloud_computer_chats_keeps_the_cli_survives_persistence_and_respect
         Some(RetainedItem::Chat {
             runtime: Runtime::from_static("codex").to_provider_id(),
             thread: Some("host-session-abc".into()),
-            title: "你能操纵电脑吗?".into(),
             runtime_id: Some("codex".into()),
         })
     );
@@ -721,7 +790,6 @@ fn deduplicate_threads_and_ownership_guard_enforce_one_card_per_local_thread() {
     s1.saved = Some(RetainedItem::Chat {
         runtime: Runtime::from_static("claude").to_provider_id(),
         thread: Some("48738ca3".into()),
-        title: "再换一个稍微大点的题".into(),
         runtime_id: Some("claude".into()),
     });
     let mut s2 = Session::draft(None);
@@ -729,7 +797,6 @@ fn deduplicate_threads_and_ownership_guard_enforce_one_card_per_local_thread() {
     s2.saved = Some(RetainedItem::Chat {
         runtime: Runtime::from_static("claude").to_provider_id(),
         thread: Some("48738ca3".into()),
-        title: "再换一个稍微大点的题".into(),
         runtime_id: Some("claude".into()),
     });
     let mut s3 = Session::draft(None);
@@ -737,7 +804,6 @@ fn deduplicate_threads_and_ownership_guard_enforce_one_card_per_local_thread() {
     s3.saved = Some(RetainedItem::Chat {
         runtime: Runtime::from_static("codex").to_provider_id(),
         thread: Some("dfe2f495".into()),
-        title: "质因数分解".into(),
         runtime_id: Some("codex".into()),
     });
     let id1 = s1.id.clone();
@@ -947,7 +1013,7 @@ fn presence_refresh_does_not_delete_a_chat_started_on_this_client() {
 fn upgrade_keeps_the_chat_and_path_and_never_redirects_another_device() {
     let mut library = Library::default();
     let machine = Machine::remote("old");
-    let space = library.add_space(machine.clone(), "notes".into());
+    let space = library.add_session_group(machine.clone(), "notes".into());
     let draft = Session::remote_draft("old", "folder");
     let original = draft.id.clone();
     library.cards.push(Card::of(machine, Some(space), draft));
@@ -987,4 +1053,25 @@ fn directory_dismissals_do_not_cross_folder_boundaries_or_resurrect_on_refresh()
     assert!(!library.merge_remote_history("studio", "one", &[row.clone()]));
     row.history_only = false;
     assert!(library.merge_remote_history("studio", "one", &[row]));
+}
+
+#[test]
+fn old_layout_keeps_its_computer_and_writes_legacy_keys_after_group_changes() {
+    let mut library: Library = serde_json::from_value(serde_json::json!({
+        "version": 3,
+        "spaces": [{"id":"original","name":"Tools","machine":"cloud:pc1","folded":true}]
+    }))
+    .unwrap();
+    assert_eq!(library.spaces[0].machine, Machine::Cloud("pc1".into()));
+    library.rename_session_group("original", "Build");
+    library.add_session_group(Machine::Cloud("pc2".into()), "Build".into());
+    let saved = serde_json::to_value(&library).unwrap();
+    assert_eq!(saved["version"], 3);
+    let rows = saved["spaces"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    let original = rows.iter().find(|row| row["id"] == "original").unwrap();
+    assert_eq!(original["machine"], "cloud:pc1");
+    assert_eq!(original["name"], "Build");
+    assert_eq!(original["folded"], true);
+    assert_eq!(serde_json::from_value::<Library>(saved).unwrap(), library);
 }

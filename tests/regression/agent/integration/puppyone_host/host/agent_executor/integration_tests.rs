@@ -11,6 +11,9 @@ use crate::workspace::hosts::testing::FOLDER;
 use serde_json::json;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+#[path = "shared_chat.rs"]
+mod shared_chat;
+
 struct MockDriver {
     seen_roots: Mutex<Vec<PathBuf>>,
     seen_images: Mutex<Vec<usize>>,
@@ -1678,7 +1681,14 @@ fn send_turn(
             ..SubmitTurn::default()
         })
         .expect("the turn is accepted");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while !run.state.is_terminal() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no terminal event: state={:?}, cursor={}",
+            run.state,
+            run.sequence
+        );
         for event in port.poll_events(&run.id, run.sequence).expect("events") {
             apply_run_event(&mut run, &event);
         }
@@ -1743,7 +1753,7 @@ fn personal_owner_and_local_channel_can_reopen_each_others_live_chats() {
 
         // The channel pair cannot substitute for a current root grant.
         executor.release_guest_root(&root);
-        let attach = |dir: &Path| {
+        let attach_error = |dir: &Path| {
             runtime().block_on(host.request(
                 HOST_VIRTUAL_WINDOW_ID,
                 AgentRequest::AttachSession(SessionTarget {
@@ -1751,13 +1761,13 @@ fn personal_owner_and_local_channel_can_reopen_each_others_live_chats() {
                     session_id: sid.clone(),
                     instance_id: None,
                 }),
-            ))
+            )).unwrap_err()
         };
-        let revoked = attach(&root).unwrap_err();
+        let revoked = attach_error(&root);
         assert!(revoked.message.contains("open project"), "{revoked:?}");
         let other = tempfile::tempdir().unwrap();
         host.authorize_roots(HOST_VIRTUAL_WINDOW_ID, [other.path().to_string_lossy().into_owned()]);
-        let wrong = attach(other.path()).unwrap_err();
+        let wrong = attach_error(other.path());
         assert!(wrong.message.contains("workspace"), "{wrong:?}");
         assert_eq!(local.get_runs(&sid).unwrap().len(), 2);
         runtime().block_on(host.shutdown());
@@ -1768,6 +1778,58 @@ fn personal_owner_and_local_channel_can_reopen_each_others_live_chats() {
 /// reads it from the records without starting its CLI, then sends a
 /// follow-up. The follow-up resumes the conversation and continues it,
 /// instead of reaching a session with no Agent process and failing at once.
+#[test]
+fn chat_title_rename_without_opening_survives_restart_and_next_turn() {
+    let (_temp, root, db_path) = restartable_host_dirs();
+    let host = start_recording_host(db_path.clone(), false);
+    let port = local_port(&host, &root);
+    let sid = send_turn(&port, "title-1", None, "First question").session_id;
+    runtime().block_on(host.shutdown());
+
+    let host = start_recording_host(db_path.clone(), false);
+    let port = local_port(&host, &root);
+    assert!(port.rename_session(sid.clone(), "   ".into()).is_err());
+    assert!(
+        port.rename_session(sid.clone(), "bad\nname".into())
+            .is_err()
+    );
+    assert_eq!(
+        port.rename_session(sid.clone(), "  My chat  ".into())
+            .unwrap(),
+        "My chat"
+    );
+    assert_eq!(port.get_runs(&sid).unwrap().len(), 1);
+    assert_eq!(
+        port.status(Some(&sid)).record_title.as_deref(),
+        Some("My chat")
+    );
+    assert_eq!(
+        port.rename_session(sid.clone(), "Final name".into())
+            .unwrap(),
+        "Final name"
+    );
+    assert_eq!(
+        port.status(Some(&sid)).record_title.as_deref(),
+        Some("Final name")
+    );
+    let reply = send_turn(&port, "title-2", Some(sid.clone()), "Second question");
+    assert_eq!(reply.state, DurableRunState::Succeeded);
+    runtime().block_on(host.shutdown());
+
+    let host = start_recording_host(db_path, false);
+    let port = local_port(&host, &root);
+    let row = port
+        .list_sessions(10)
+        .unwrap()
+        .into_iter()
+        .find(|s| s.id == sid)
+        .unwrap();
+    assert_eq!(row.title.as_deref(), Some("Final name"));
+    assert_eq!(port.get_runs(&sid).unwrap().len(), 2);
+    assert_eq!(port.status(Some(&sid)).record_title, row.title);
+    runtime().block_on(host.shutdown());
+}
+
 #[test]
 fn a_follow_up_in_a_conversation_read_after_a_restart_continues_it() {
     let (_temp, root, db_path) = restartable_host_dirs();

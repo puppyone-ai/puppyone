@@ -273,6 +273,34 @@ fn host_history_preserves_submission_for_chat_attribution() {
 }
 
 #[test]
+fn submission_identity_is_the_request_not_the_run_or_prompt() {
+    let ids = [
+        "550e8400-e29b-41d4-a716-446655440000",
+        "client-request",
+        "",
+        "  ",
+    ];
+    let runs = ids
+        .iter()
+        .enumerate()
+        .map(|(i, id)| DurableRun {
+            id: format!("host-run-{i}"),
+            request_id: (*id).into(),
+            prompt: "again".into(),
+            state: DurableRunState::Succeeded,
+            ..Default::default()
+        })
+        .collect::<Vec<_>>();
+    let display = project_durable_runs(&runs, None);
+    let actual = display
+        .messages
+        .iter()
+        .map(|m| m.submission_id.as_deref())
+        .collect::<Vec<_>>();
+    assert_eq!(actual, [Some(ids[0]), Some(ids[1]), None, None]);
+}
+
+#[test]
 fn session_port_types_roundtrip_json_cleanly() {
     let turn = SubmitTurn {
         request_id: "550e8400-e29b-41d4-a716-446655440000".into(),
@@ -1252,6 +1280,20 @@ fn lifecycle_queue_does_not_hide_the_turn_that_can_be_stopped() {
     assert!(sessions.status(Some("s")).stopping);
     let display = project_durable_runs(&sessions.runs("s"), None);
     assert_eq!(display.running_turn_id.as_deref(), Some("run"));
+    let mut reader = FollowedDisplay::default();
+    assert!(reader.apply(sessions.read_cached_display(Some("s"), 0)));
+    assert_eq!(reader.display.running_turn(), Some("run"));
+    assert_eq!(reader.display.turns[1].status, "queued");
+    let prompt = reader.display.messages.last().unwrap();
+    assert_eq!(prompt.role, "user");
+    assert_eq!(prompt.delivery_status.as_deref(), Some("queued"));
+
+    // There can be a gap between the previous terminal and the next start.
+    // Keep the queue cancellable, but do not invent a live assistant turn.
+    let waiting = project_durable_runs(&[queued], None);
+    assert_eq!(waiting.running_turn(), None);
+    assert_eq!(waiting.turns[0].status, "queued");
+    assert_eq!(waiting.messages.len(), 1);
 }
 
 #[test]
@@ -1822,4 +1864,55 @@ fn a_failed_runs_words_reach_the_chat_and_leave_with_the_next_good_run() {
     let status = sessions.status(Some("s"));
     assert_eq!(status.exceptional_state, None);
     assert_eq!(status.exceptional_message, None);
+}
+
+#[test]
+fn automatic_hooks_and_legacy_display_notices_do_not_split_an_answer() {
+    let message = "An Agent content item could not be displayed.";
+    let mut run = DurableRun {
+        id: "run".into(),
+        state: DurableRunState::Running,
+        assistant_text: "abcdef".into(),
+        tools: vec![
+            DurableToolCall {
+                call_id: "provider-notice:turn:old".into(),
+                name: message.into(),
+                input: json!({"message":message,"recoverable":true}),
+                is_error: true,
+                state: "failed".into(),
+                text_offset: Some(2),
+                ..Default::default()
+            },
+            DurableToolCall {
+                call_id: "hook:opaque".into(),
+                name: "Hook · userPromptSubmit".into(),
+                input: json!({"kind":"hook","metadata":{"hookEvent":"userPromptSubmit"}}),
+                state: "executing".into(),
+                text_offset: Some(3),
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+    let show = |run: &DurableRun| project_durable_runs(std::slice::from_ref(run), None);
+    for state in ["executing", "completed"] {
+        run.tools[1].state = state.into();
+        let display = show(&run);
+        assert!(display.activities.is_empty());
+        assert_eq!(display.messages.len(), 2);
+        assert_eq!(display.messages[1].text, "abcdef");
+        assert_eq!(display.messages[1].id, "run:assistant");
+    }
+    run.tools[1].state = "failed".into();
+    run.tools[1].is_error = true;
+    assert_eq!(show(&run).activities.len(), 1);
+    run.tools[0].call_id = "real-call".into();
+    assert_eq!(show(&run).activities.len(), 2);
+    for tool in &mut run.tools {
+        tool.text_offset = None;
+    }
+    run.tools[0].call_id = "provider-notice:turn:old".into();
+    assert_eq!(show(&run).activities.len(), 1);
+    run.tools[0].name = "The requested file cannot be read.".into();
+    assert_eq!(show(&run).activities.len(), 2);
 }

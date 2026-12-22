@@ -1,0 +1,144 @@
+use super::*;
+use crate::{Change, ComputerInfo, ComputerKind};
+use po_client::features::session_ports::cloud_computer::Pace;
+use po_workspace::cloud::auth::account_fixture;
+use std::fs;
+
+struct Events;
+impl crate::MobileEvents for Events {
+    fn changed(&self, _: Change) {}
+}
+
+fn fixture() -> (tempfile::TempDir, Arc<Shared>, Arc<Workspace>) {
+    let temp = tempfile::tempdir().unwrap();
+    let ws = Workspace::open(temp.path()).unwrap();
+    let mut places = crate::places::State::default();
+    places.computers.push(ComputerInfo {
+        compute: Default::default(),
+        id: "project".into(),
+        name: "Test".into(),
+        kind: ComputerKind::Cloud,
+        shape: String::new(),
+        color: String::new(),
+        space_id: None,
+        space_name: None,
+        updated_ms: None,
+        can_rename: false,
+        can_delete: false,
+    });
+    let shared = Arc::new(Shared {
+        broker: account_fixture().0,
+        events: Arc::new(Events),
+        places: Mutex::new(places),
+        files: Mutex::default(),
+        agents: crate::agents::AgentsCore::new(Pace::FAST),
+    });
+    files::install_fixture(&shared, ws.clone());
+    (temp, shared, ws)
+}
+
+fn begin(shared: &Arc<Shared>, path: &str) -> Result<OpenFileEdit, MobileError> {
+    let (origin, ws) = cloud(shared, "project".into())?;
+    open(origin, ws, path)
+}
+
+#[test]
+fn versioned_save_preserves_bom_and_crlf_then_conflicts_without_rebasing() {
+    let (root, shared, ws) = fixture();
+    let path = root.path().join("notes.md");
+    fs::write(&path, "\u{feff}# notes\r\n").unwrap();
+    assert!(
+        preview(&ws, "notes.md", false)
+            .unwrap()
+            .read_only_reason
+            .is_some()
+    );
+    let a = begin(&shared, "notes.md").unwrap();
+    let b = begin(&shared, "notes.md").unwrap();
+    assert_eq!(a.text, "# notes\n");
+    let new = "# 中文 🐕\n";
+    assert!(matches!(
+        a.handle.submit(&a.text, new.into()),
+        Ok(FileSaveResult::Saved { .. })
+    ));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "\u{feff}# 中文 🐕\r\n");
+    assert!(
+        matches!(b.handle.submit(&b.text,"overwrite".into()), Ok(FileSaveResult::Conflict{current}) if current == new)
+    );
+    assert!(b.handle.submit(new, "overwrite".into()).is_err());
+    assert!(a.handle.submit(&a.text, "obsolete".into()).is_err());
+    assert!(a.handle.submit(new, "next".into()).is_ok());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "\u{feff}next");
+}
+
+#[test]
+fn nonuniform_text_stale_binding_deleted_file_and_replaced_lease_fail_closed() {
+    let (root, shared, ws) = fixture();
+    let file = root.path().join("test.txt");
+    fs::write(&file, "a\nb\r\n").unwrap();
+    assert!(begin(&shared, "test.txt").is_err());
+    fs::write(&file, "abc").unwrap();
+    let a = begin(&shared, "test.txt").unwrap();
+    fs::remove_file(&file).unwrap();
+    assert!(a.handle.submit("abc", "new".into()).is_err());
+    assert!(!file.exists());
+    fs::write(&file, "abc").unwrap();
+    let b = begin(&shared, "test.txt").unwrap();
+    files::install_fixture(&shared, Workspace::open(root.path()).unwrap());
+    assert!(b.handle.submit("abc", "new".into()).is_err());
+    ws.revoke();
+    let c = begin(&shared, "test.txt").unwrap();
+    shared.broker.sign_out();
+    assert!(c.handle.submit("abc", "new".into()).is_err());
+    assert_eq!(fs::read_to_string(&file).unwrap(), "abc");
+}
+
+#[test]
+fn file_watch_filters_named_changes_but_honors_rescans() {
+    use po_workspace::workspace::{contracts::RelativePath, ports::WatchEvent, testing::Resources};
+    use std::{path::Path, time::Duration};
+    use tokio::time::timeout;
+
+    let (_root, shared, _ws) = fixture();
+    let provider = Arc::new(Resources::default());
+    files::install_fixture(&shared, Workspace::from_provider(provider.clone()).unwrap());
+    let mobile = Mobile { shared };
+    let changed = |path: &str| {
+        WatchEvent::Changed(vec![RelativePath::new(Path::new(path)).unwrap()])
+    };
+    crate::runtime::get().block_on(async {
+        let watch = mobile.watch_file("project".into(), "docs/note.md".into()).await.unwrap();
+        let next = || timeout(Duration::from_secs(1), watch.next_change(8));
+        assert!(next().await.unwrap().unwrap()); // registration
+        assert_eq!(provider.subscribers(), 1);
+        provider.publish(changed("docs/unrelated.md"));
+        assert!(timeout(Duration::from_millis(450), watch.next_change(8)).await.is_err());
+        for event in [changed("docs/note.md"), changed("docs"), WatchEvent::Invalidated] {
+            provider.publish(event);
+            assert!(next().await.unwrap().unwrap());
+        }
+        watch.stop();
+        assert!(!next().await.unwrap().unwrap());
+    });
+}
+
+#[test]
+fn file_watch_rejects_escape_and_wakes_an_idle_consumer_on_stop() {
+    use std::time::Duration;
+
+    let (root, shared, _ws) = fixture();
+    fs::write(root.path().join("test.txt"), "abc").unwrap();
+    let mobile = Mobile { shared };
+    crate::runtime::get().block_on(async {
+        assert!(mobile.watch_file("project".into(), "../test.txt".into()).await.is_err());
+        let reader = mobile.watch_file("project".into(), "test.txt".into()).await.unwrap();
+        let waiting = reader.clone();
+        let task = tokio::spawn(async move {
+            while waiting.next_change(3).await.unwrap() {}
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!task.is_finished());
+        reader.stop();
+        tokio::time::timeout(Duration::from_secs(1), task).await.unwrap().unwrap();
+    });
+}

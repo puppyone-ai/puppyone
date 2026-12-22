@@ -305,7 +305,7 @@ fn afterglow_permission_actions_fit_and_are_clickable_after_resize(cx: &mut Test
     geometry(cx, afterglow_skin(), false);
 }
 
-fn models() -> MachineCapabilities {
+pub(super) fn models() -> MachineCapabilities {
     let provider = ProviderCapability {
         id: "codex".into(),
         display_name: "Codex".into(),
@@ -333,6 +333,37 @@ fn models() -> MachineCapabilities {
         false,
         true,
     )
+}
+
+#[gpui::test]
+fn first_send_moves_the_live_picker_below_the_reply_field(cx: &mut TestAppContext) {
+    let (chat, cx) = setup_on(cx, models(), None);
+    let picker = "agent-unified-picker:Alpha";
+    let card = "agent-composer-card";
+    let before = cx.debug_bounds(card).unwrap();
+    assert!(cx.debug_bounds(picker).unwrap().bottom() <= before.bottom());
+    let dock = cx.debug_bounds("agent-dock").unwrap();
+    assert_eq!(dock.bottom() - before.bottom(), px(20.));
+    cx.simulate_input("Start");
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    let after = cx.debug_bounds(card).unwrap();
+    assert!(after.size.height < before.size.height);
+    let footer = cx.debug_bounds(picker).unwrap();
+    assert!(footer.top() > after.bottom());
+    let dock = cx.debug_bounds("agent-dock").unwrap();
+    assert_eq!(dock.bottom() - footer.bottom(), px(8.));
+    chat.machine
+        .push(|run| run.state = DurableRunState::Succeeded);
+    draw(cx);
+    cx.simulate_input("继续");
+    click(cx, picker);
+    click(cx, "agent-unified-model-1");
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(cx.debug_bounds("agent-unified-picker:Beta").unwrap().top() > after.bottom());
+    assert_eq!(chat.text(cx), "继续");
+    assert_eq!(chat.machine.turns.lock().unwrap().len(), 1);
 }
 
 #[gpui::test]

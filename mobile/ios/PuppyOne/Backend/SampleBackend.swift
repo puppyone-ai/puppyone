@@ -71,8 +71,9 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
             files["todo"]?[index].kids = (1...40).map { FileNode(n: "Folder \($0)", d: "Now", kids: []) }
         }
         if environment["PUPPYONE_SAMPLE_HOST_CHATS"] == "1" {
+            let grants = environment["PUPPYONE_SAMPLE_PROJECTS"] == "1" ? ["one"] : ["one", "two"]
             machines.insert(Computer(id: "device:pc", name: "Office PC", shape: "thinkpad", color: "#667780",
-                                     kind: "local", status: .online, folders: ["one", "two"],
+                                     kind: "local", status: .online, folders: grants,
                                      folderLabels: ["one": "One", "two": "Two", "read-only": "Files"],
                                      registration: "preview"), at: 0)
         }
@@ -106,6 +107,16 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
             pickerOrder: d.pickerOrder,
             quietColors: d.quietColors
         )
+        #if DEBUG
+        if environment["PUPPYONE_SAMPLE_LONG_READING"] == "1" {
+            let sections = (1...50).map { Block(t: "p", text: "Section \($0)") }
+            let previous = [2, 22, 1, 11, 3, 26, 1].enumerated().map { index, count in
+                Turn(u: "Earlier question \(index)", a: (1...count).map { Block(t: "p", text: "Earlier answer \($0)") })
+            }
+            models.first { $0.id == "c1" }?.turns = previous + [Turn(u: "Review the document", a: sections)]
+            bodiesByKey["todo:workspace/README.md"] = FileBody(kind: "md", blocks: sections)
+        }
+        #endif
         for ch in models {
             handles[ch.id] = SampleChatHandle(chat: ch, backend: self)
         }
@@ -145,14 +156,6 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
     // MARK: ComputerDirectory
 
     func refresh() {
-        #if DEBUG
-        // An external change lets UI tests distinguish a real re-list from a bouncing scroll view.
-        if ProcessInfo.processInfo.environment["PUPPYONE_SAMPLE_FILE_UPDATES"] == "1",
-           let root = fs["todo"]?.firstIndex(where: { $0.n == "workspace" }) {
-            let incoming = FileNode(n: nextId("Incoming-"), d: "Now", kids: [])
-            fs["todo"]?[root].kids?.insert(incoming, at: 0)
-        }
-        #endif
         publishComputers()
     }
     func loadSessions(computerId: String) { _ = computerId }
@@ -177,6 +180,10 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
 
     func rootFolders(computerId: String) -> [FileNode] { fs[computerId] ?? [] }
 
+    #if DEBUG
+    @ObservationIgnored private var workspaceReads = 0
+    #endif
+
     func fileNode(computerId: String, path: [String]) -> FileNode? {
         var kids = fs[computerId] ?? []
         var found: FileNode?
@@ -185,6 +192,15 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
             found = n
             kids = n.kids ?? []
         }
+        #if DEBUG
+        // Each re-list observes one new external item, independently of Home or Chat refreshes.
+        if computerId == "todo", path == ["workspace"],
+           ProcessInfo.processInfo.environment["PUPPYONE_SAMPLE_FILE_UPDATES"] == "1" {
+            let changes = (0..<workspaceReads).map { FileNode(n: "Incoming-\($0)", d: "Now", kids: []) }
+            found?.kids?.insert(contentsOf: changes, at: 0)
+            workspaceReads += 1
+        }
+        #endif
         return found
     }
 
@@ -308,6 +324,7 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
     var choosesSizeAndRegion: Bool { true }
 
     func createComputer(name: String, shape: String, color: String, size: String, region: String,
+                        organizationId: String?,
                         operation: String) async throws -> String {
         #if DEBUG
         // Environment `PuppyOneCreateFails=<reason>`: the cloud says no (UI tests of the new-computer page; an
@@ -367,13 +384,16 @@ extension SampleBackend: PersonalHistory {
         guard computer == "device:pc", self.computer(computer)?.canSend(in: folder) == true else {
             throw AppStore.ServiceUnavailable()
         }
+        if ProcessInfo.processInfo.environment["PUPPYONE_SAMPLE_PROJECTS"] == "1" { return sampleProjects(computer) }
         if folder == "two" && failHistoryOnce {
             failHistoryOnce = false
             throw MobileError.Failed(reason: "Couldn’t read chats.")
         }
         let row = SessionInfo(id: "same-id", computerId: computer, title: "From \(folder)", agentId: "antigravity",
                               ownerName: nil, updatedAt: "2026-12-14T00:00:00Z", shared: false, activity: nil)
-        return PersonalHistoryPage(historyOnly: [], rows: [row], complete: true)
+        let previous = SessionInfo(id: "history-only", computerId: computer, title: "Previous chat", agentId: "antigravity",
+                                   ownerName: nil, updatedAt: "2026-12-13T00:00:00Z", shared: false, activity: nil)
+        return PersonalHistoryPage(projects: [], historyOnly: [previous], rows: [row], complete: true)
     }
 }
 #endif

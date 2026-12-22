@@ -12,23 +12,30 @@ final class HostAgentPicker {
     private(set) var loading = false
     private(set) var needsSelection = false
     private(set) var choice: HostAgentChoice?
+    private var explicitChoice = false
     @ObservationIgnored private var watch: Task<Void, Never>?
 
     deinit { watch?.cancel() }
 
     var picked: HostAgent? { agents.ready.first { $0.id == choice?.provider } }
+    var modelLabel: String? { picked?.models.first { $0.id == choice?.model }?.label }
 
     func matches(_ place: Place?, registration: String?) -> Bool {
         self.place == place && self.registration == registration
     }
 
     func choose(_ agent: HostAgent, _ model: AgentModelInfo? = nil, _ effort: String? = nil) {
+        let model = model ?? agent.models.first(where: \.isDefault) ?? agent.models.first
         let mode = picked?.id == agent.id ? choice?.mode : nil
         choice = HostAgentChoice(provider: agent.id, model: model?.id, effort: effort ?? model?.defaultEffort, mode: mode)
+        explicitChoice = true
         needsSelection = false
     }
 
-    func setMode(_ mode: String?) { choice?.mode = mode }
+    func setMode(_ mode: String?) {
+        choice?.mode = mode
+        explicitChoice = true
+    }
 
     /// Stop remote work on leaving the computer. A previous result can still draw the
     /// menu on return, but a different account, registration or grant never inherits it.
@@ -41,6 +48,7 @@ final class HostAgentPicker {
             registration = nil
             agents = HostMenuRows()
             choice = nil
+            explicitChoice = false
             needsSelection = false
             error = nil
         }
@@ -76,16 +84,16 @@ final class HostAgentPicker {
 
     private func apply(_ catalog: HostAgentCatalog) {
         agents = HostMenuRows(catalog.rows())
-        let previous = choice
-        choice = catalog.selection(previous: previous, allowDefault: !needsSelection)
-        if previous != nil && choice == nil { needsSelection = true }
+        choice = catalog.selection(previous: choice, allowDefault: false)
+        if choice == nil && !explicitChoice { choice = catalog.draftDefault() }
+        needsSelection = explicitChoice && choice == nil
         loading = false
     }
 
     private func fail(_ reason: Error) {
         watch = nil
         loading = false
-        if choice != nil { needsSelection = true }
+        needsSelection = explicitChoice
         choice = nil
         agents = HostMenuRows()
         error = (reason as? MobileError)?.text ?? reason.localizedDescription
@@ -104,6 +112,22 @@ struct HostMenuRows {
 }
 
 extension AppStore {
+    func chooseHostModel(_ chat: ChatModel, from picker: HostAgentPicker, model: AgentModelInfo, effort: String?) -> Bool {
+        let place = Place(cid: chat.c, folder: chat.f)
+        guard signedIn, !signingOut, !chat.teammate, chat.st == .done,
+              let computer = directory.computer(chat.c), computer.isPersonalHost, computer.canSend(in: chat.f),
+              picker.matches(place, registration: computer.registration),
+              let agent = picker.agents.ready.first(where: { $0.id == chat.a }),
+              let current = agent.models.first(where: { $0.id == model.id }),
+              effort.map(current.efforts.contains) ?? true,
+              let selection = workspaces[chat.c]?.chats.open[chat.id] as? any ChatSelection,
+              selection.choose(cliId: chat.a, model: current.id, effort: effort) else { return false }
+        chat.model = current.id
+        chat.replyModelLabel = current.label
+        chat.effort = effort
+        return true
+    }
+
     func followAgents(_ picker: HostAgentPicker, at place: Place, refresh: Bool = false) {
         guard signedIn, !signingOut, let c = directory.computer(place.cid), c.isPersonalHost,
               c.canSend(in: place.folder) else {

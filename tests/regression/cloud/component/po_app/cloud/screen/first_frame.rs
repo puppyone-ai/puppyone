@@ -2,7 +2,32 @@ use super::{
     CloudScreen, PreferencesStore, StreamPhase,
     transport::{FramePayload, FrameSlot, ScreenFrame},
 };
+use crate::cloud::auth::{Broker, Status, model::Binding};
+use crate::features::cloud::account;
 use gpui::{AppContext, TestAppContext};
+use std::sync::Arc;
+
+async fn wait_for_account(cx: &mut TestAppContext, expected: Status) {
+    let account = cx.read(account::account).expect("screen account installed");
+    cx.condition(&account, |state, _| {
+        state
+            .snapshot
+            .as_ref()
+            .is_some_and(|s| s.status == expected)
+    })
+    .await;
+}
+
+async fn install_screen_account(cx: &mut TestAppContext) -> (Arc<Broker>, Binding) {
+    // Restore and sign-out publish from OS threads. Let GPUI process each
+    // transition on this test's executor before the window or test goes away.
+    cx.executor().allow_parking();
+    let (broker, browser) = crate::cloud::auth::account_fixture();
+    cx.update(|cx| account::install_fixture(broker, browser, cx));
+    wait_for_account(cx, Status::Authenticated).await;
+    cx.read(account::broker_and_binding)
+        .expect("signed-in screen account")
+}
 
 #[gpui::test]
 fn one_valid_frame_finishes_connecting_without_a_transport_callback(cx: &mut TestAppContext) {
@@ -37,12 +62,12 @@ fn one_valid_frame_finishes_connecting_without_a_transport_callback(cx: &mut Tes
 }
 
 #[gpui::test]
-fn takeover_requires_a_live_authorized_target_and_respects_reduced_motion(cx: &mut TestAppContext) {
+async fn takeover_requires_a_live_authorized_target_and_respects_reduced_motion(
+    cx: &mut TestAppContext,
+) {
     use super::ScreenCommand;
     use crate::workspace::screen::ScreenCapabilities;
-    let (broker, browser) = crate::cloud::auth::account_fixture();
-    let binding = broker.signed_in_binding().unwrap();
-    cx.update(|cx| crate::features::cloud::account::install_fixture(broker, browser, cx));
+    let (_, binding) = install_screen_account(cx).await;
     let (view, cx) = cx.add_window_view(|window, cx| {
         let preferences = cx.new(|cx| PreferencesStore::controlled(cx).0);
         CloudScreen::new(preferences, window, cx)
@@ -101,14 +126,12 @@ fn frame_id(s: &CloudScreen) -> *const gpui::RenderImage {
 }
 
 #[gpui::test]
-fn reconnect_holds_one_read_only_picture_until_a_valid_frame_and_never_transfers_control(
+async fn reconnect_holds_one_read_only_picture_until_a_valid_frame_and_never_transfers_control(
     cx: &mut TestAppContext,
 ) {
     use super::{Glance, ScreenCommand};
     use crate::workspace::screen::{DisplayInfo, ScreenCapabilities};
-    let (broker, browser) = crate::cloud::auth::account_fixture();
-    let binding = broker.signed_in_binding().unwrap();
-    cx.update(|cx| crate::features::cloud::account::install_fixture(broker.clone(), browser, cx));
+    let (broker, binding) = install_screen_account(cx).await;
     let (view, cx) = cx.add_window_view(|window, cx| {
         let preferences = cx.new(|cx| PreferencesStore::controlled(cx).0);
         CloudScreen::new(preferences, window, cx)
@@ -184,16 +207,15 @@ fn reconnect_holds_one_read_only_picture_until_a_valid_frame_and_never_transfers
         s.forget_home_account(cx);
         assert!(s.surface.is_none() && s.seen.is_empty());
     });
+    wait_for_account(cx, Status::SignedOut).await;
+    assert!(cx.read(account::broker_and_binding).is_none());
 }
 
 #[gpui::test]
 fn machine_screen_preserves_same_machine_and_drops_old_frame_on_machine_or_account_change(
     cx: &mut TestAppContext,
 ) {
-    use crate::cloud::auth::{
-        Cancellation,
-        model::{Binding, Environment},
-    };
+    use crate::cloud::auth::{Cancellation, model::Environment};
     let (view, cx) = cx.add_window_view(|window, cx| {
         let preferences = cx.new(|cx| PreferencesStore::controlled(cx).0);
         CloudScreen::new(preferences, window, cx)

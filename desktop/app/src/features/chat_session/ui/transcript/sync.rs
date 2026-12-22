@@ -26,7 +26,12 @@ impl TranscriptView {
             m.input.pending.as_ref(),
         );
         let grouped = group_agent_tool_rows(&timeline.rows, &timeline.parts, STANDARD_CONTROL_SIZE);
-        let rows = hoist_turn_headers(grouped, &m.input.projection, STANDARD_CONTROL_SIZE);
+        let rows = hoist_turn_headers(
+            grouped,
+            &m.input.projection,
+            STANDARD_CONTROL_SIZE,
+            !m.reply_owns_progress(),
+        );
         let layout_rows: Vec<_> = rows.iter().map(|row| row.row.clone()).collect();
         let layout =
             build_agent_timeline_layout(&layout_rows, &HashMap::new(), AGENT_TIMELINE_SPACING);
@@ -254,7 +259,7 @@ impl TranscriptModel {
         hasher.update(&self.row_gap(index).to_le_bytes());
         hasher.update(&[
             u8::from(self.reply_continues_after(index)),
-            u8::from(self.is_empty_streaming_assistant(index)),
+            u8::from(self.is_empty_assistant(index)),
         ]);
         for id in &row.part_ids {
             hasher.update(id.as_bytes());

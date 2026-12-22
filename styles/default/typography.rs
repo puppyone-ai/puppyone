@@ -210,8 +210,8 @@ pub const DRAWER_READING: DrawerReading = DrawerReading {
     small: DrawerType {
         title: SMALL_AGENT.ui.body,
         title_line_height: 18.,
-        title_weight: 430.,
-        tile_name: SMALL_AGENT.left.content,
+        title_weight: 600.,
+        tile_name: SMALL_AGENT.ui.body,
         tile_line_height: SMALL_AGENT.right.caption_line_height,
         list_name: SMALL_AGENT.ui.body,
         list_line_height: SMALL_AGENT.right.control_line_height,
@@ -247,8 +247,8 @@ pub const DRAWER_READING: DrawerReading = DrawerReading {
     medium: DrawerType {
         title: MEDIUM_AGENT.ui.body,
         title_line_height: 20.,
-        title_weight: 430.,
-        tile_name: MEDIUM_AGENT.left.content,
+        title_weight: 600.,
+        tile_name: MEDIUM_AGENT.ui.body,
         tile_line_height: MEDIUM_AGENT.right.caption_line_height,
         list_name: MEDIUM_AGENT.ui.body,
         list_line_height: MEDIUM_AGENT.right.control_line_height,
@@ -284,8 +284,8 @@ pub const DRAWER_READING: DrawerReading = DrawerReading {
     large: DrawerType {
         title: LARGE_AGENT.ui.body,
         title_line_height: 22.,
-        title_weight: 430.,
-        tile_name: LARGE_AGENT.left.content,
+        title_weight: 600.,
+        tile_name: LARGE_AGENT.ui.body,
         tile_line_height: LARGE_AGENT.right.caption_line_height,
         list_name: LARGE_AGENT.ui.body,
         list_line_height: LARGE_AGENT.right.control_line_height,

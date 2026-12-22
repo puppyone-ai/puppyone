@@ -2,7 +2,7 @@
 //! part-kind dispatch (user & assistant messages live in sibling modules).
 use super::super::elements::{
     DisclosureFrame, MeasuredHeight, TIMELINE_LIVE_LANE_KEY_PREFIX, TurnTimelineProps,
-    live_lane_key, turn_timeline_row,
+    live_lane_key, turn_status_height, turn_timeline_row,
 };
 use super::super::theme::AgentTheme;
 use super::super::tool_group_presentation::AgentTranscriptRow;
@@ -92,9 +92,8 @@ impl TranscriptModel {
         row.row.turn_id.is_some() || next.row.turn_id.is_some()
     }
 
-    /// Whether row `index` is a streaming assistant placeholder whose gated
-    /// text is still empty (no visible text or terminal state yet).
-    pub(super) fn is_empty_streaming_assistant(&self, index: usize) -> bool {
+    /// The empty slot stays collapsed while a stop is awaiting confirmation.
+    pub(super) fn is_empty_assistant(&self, index: usize) -> bool {
         let Some(row) = self.rows.get(index) else {
             return false;
         };
@@ -104,9 +103,9 @@ impl TranscriptModel {
         let Some(part) = row.part_ids.first().and_then(|id| self.parts.get(id)) else {
             return false;
         };
-        part.streaming
-            && part.terminal_state.is_none()
-            && self.presented_text(&part.id, &part.text, true).is_empty()
+        part.terminal_state.is_none()
+            && (part.text.is_empty()
+                || (part.streaming && self.stream_text.get(&part.id).is_some_and(String::is_empty)))
     }
 
     /// Space under row `index` (its bottom padding): the semantic timeline
@@ -116,8 +115,20 @@ impl TranscriptModel {
         let Some(row) = self.rows.get(index) else {
             return 0.;
         };
-        if self.is_empty_streaming_assistant(index) {
+        if self.is_empty_assistant(index) {
             return 0.;
+        }
+        if row.row.kind == "assistant"
+            && row
+                .part_ids
+                .first()
+                .and_then(|id| self.parts.get(id))
+                .is_some_and(|part| {
+                    part.text.is_empty() && part.terminal_state.as_deref() == Some("interrupted")
+                })
+            && !self.is_new_turn_after(index)
+        {
+            return super::transcript_layout::AGENT_TIMELINE_SPACING.work_handoff as f32;
         }
         let raw_gap = self.gaps.get(index).copied().unwrap_or(0.);
         if self.answer_follows_steps(index) {
@@ -307,8 +318,9 @@ impl TranscriptModel {
             }
             None => (self.render_live_tail(weak, cx), None, 0.),
         };
+        let handoff = super::transcript_layout::AGENT_TIMELINE_SPACING.work_handoff as f32;
         let tail_padding = if self.rows.get(index).is_none() {
-            8.
+            handoff
         } else {
             0.
         };
@@ -317,6 +329,14 @@ impl TranscriptModel {
             .flatten();
         let entering = format!("agent-row-entering:{row_id}");
         let gap = if composed { 0. } else { gap };
+        let reserve_status = last
+            && self.rows.get(index).is_some_and(|row| {
+                row.row.kind == "assistant"
+                    && row.row.turn_id.as_deref() == self.input.projection.running_turn()
+                    && row.part_ids.first().is_some_and(|id| {
+                        self.stream_text.get(id).is_some_and(|text| !text.is_empty())
+                    })
+            });
         let row_element = div()
             .debug_selector(move || format!("agent-row:{row_id}"))
             .w_full()
@@ -340,6 +360,11 @@ impl TranscriptModel {
                     .min_w_0()
                     .max_w(px(self.skin.width()))
                     .mx_auto()
+                    // The first paragraph unfolds from zero. Reserve the waiting
+                    // line until the reply fills it, including each row's own gap.
+                    .when(reserve_status, |d| {
+                        d.min_h(px((turn_status_height() + handoff - gap).max(0.)))
+                    })
                     .when_some(entrance, |d, opacity| {
                         d.opacity(opacity).debug_selector(move || entering)
                     })

@@ -4,6 +4,7 @@
 //! Enforces `Capability::Agent` on every request, isolates durable session/run
 //! state strictly per `folder_id`, deduplicates retries by `request_id`, and
 //! serves cursor-ordered (`after_seq`) events across reconnects.
+mod projects;
 use super::artifact_discovery::{
     PendingArtifactSnapshot, WorkspaceArtifactSnapshot, can_scan, diff_turn_artifacts,
 };
@@ -45,6 +46,9 @@ const MAX_CHANNEL1_REFERENCES: usize = 32;
 /// Maximum single & aggregate staged reference bytes (25 MiB).
 const MAX_CHANNEL1_REFERENCE_BYTES: usize = 25 * 1024 * 1024;
 
+/// Session metadata, when available, and the runs in that session.
+pub type SessionRunHistory = (Option<SessionSummary>, Vec<DurableRun>);
+
 /// Callback invoked when `StopBackgroundProcess` targets an in-memory managed
 /// background process registered on [`HostAgentSessionService`].
 pub type BackgroundStopCallback = Arc<dyn Fn(bool) -> Result<(), SessionPortError> + Send + Sync>;
@@ -54,6 +58,7 @@ struct EventSubscriber {
     folder_id: String,
     run_id: Option<String>,
     session_id: Option<String>,
+    admissions_only: bool,
     tx: mpsc::UnboundedSender<RunEvent>,
 }
 
@@ -70,7 +75,7 @@ fn publish_event_to_subscribers(
         if sub.tx.is_closed() {
             return false;
         }
-        if sub.folder_id != folder_id {
+        if sub.folder_id != folder_id || sub.admissions_only {
             return true;
         }
         let matches_run = sub.run_id.as_deref().is_none_or(|rid| rid == event.run_id);
@@ -482,6 +487,15 @@ impl HostRunSink {
         }
     }
 
+    pub(crate) fn is_queued(&self) -> bool {
+        self.folders
+            .lock()
+            .unwrap()
+            .get(&self.folder_id)
+            .and_then(|store| store.runs_by_id.get(&self.run_id))
+            .is_some_and(|run| run.state == DurableRunState::Queued)
+    }
+
     /// Returns `true` once the run has reached a terminal state (e.g. `Stopped`).
     pub fn is_terminal(&self) -> bool {
         let folders = self.folders.lock().unwrap();
@@ -501,6 +515,15 @@ impl HostRunSink {
 pub trait HostAgentExecutor: Send + Sync {
     /// Release this guest's root after dispatching interrupts for its turns.
     fn release_guest_root(&self, _root: &std::path::Path) {}
+
+    /// Only called for a run already verified in the serving owner's scope.
+    fn bind_control_root(
+        &self,
+        _root: &std::path::Path,
+        _run: &str,
+    ) -> Result<(), SessionPortError> {
+        Ok(())
+    }
 
     /// The executor's engine finds each turn's new artifacts itself (and
     /// reports them as artifact activities), so Channel 1 does not walk the
@@ -652,7 +675,7 @@ pub trait HostAgentExecutor: Send + Sync {
         _folder_id: &str,
         _folder_root: Option<&std::path::Path>,
         _session_id: &str,
-    ) -> Result<Option<Vec<DurableRun>>, SessionPortError> {
+    ) -> Result<Option<SessionRunHistory>, SessionPortError> {
         Ok(None)
     }
 
@@ -719,6 +742,17 @@ pub trait HostAgentExecutor: Send + Sync {
         _message_id: Option<&str>,
     ) -> Result<Option<SessionSummary>, SessionPortError> {
         Ok(None)
+    }
+
+    fn rename_session(
+        &self,
+        _folder_root: Option<&std::path::Path>,
+        _session_id: &str,
+        _title: &str,
+    ) -> Result<String, SessionPortError> {
+        Err(SessionPortError::unsupported(
+            "This Host cannot rename chats.",
+        ))
     }
 
     fn archive_session(
@@ -943,7 +977,10 @@ impl BackgroundProcessEntry {
 
 #[derive(Default)]
 struct FolderStore {
-    guest_root: Option<PathBuf>,
+    // Only a submission on the corresponding remote grant can be interrupted
+    // when that grant is withdrawn. Reads and replayed receipts never qualify.
+    remote_origins: HashMap<String, String>,
+    admissions: HashMap<String, std::sync::Weak<Mutex<()>>>,
     sessions: HashMap<String, SessionSummary>,
     runs_by_session: HashMap<String, Vec<String>>,
     runs_by_id: HashMap<String, DurableRun>,
@@ -971,6 +1008,7 @@ impl FolderStore {
         if matches!(kind, RunEventKind::Terminal { .. }) {
             self.approval_claims.retain(|(id, _)| id != run_id);
             self.retired_approvals.remove(run_id);
+            self.remote_origins.remove(run_id);
         }
         let (seq, session_id) = {
             let run = self
@@ -1176,7 +1214,10 @@ pub struct HostAgentSessionService {
     folders: Arc<Mutex<HashMap<String, FolderStore>>>,
     signal: Arc<(Mutex<u64>, Condvar)>,
     subscribers: SubscriberMap,
-    next_sub_id: AtomicU64,
+    next_sub_id: Arc<AtomicU64>,
+    paired: bool,
+    remote_roots: Mutex<HashMap<String, HashSet<PathBuf>>>,
+    directory: projects::DirectoryAccess,
 }
 
 impl HostAgentSessionService {
@@ -1201,8 +1242,67 @@ impl HostAgentSessionService {
             folders: Arc::new(Mutex::default()),
             signal: Arc::new((Mutex::new(0), Condvar::new())),
             subscribers: Arc::default(),
-            next_sub_id: AtomicU64::new(1),
+            next_sub_id: Arc::new(AtomicU64::new(1)),
+            paired: false,
+            remote_roots: Mutex::default(),
+            directory: projects::DirectoryAccess::Disabled,
         }
+    }
+
+    /// A headless guest retains its exact-grant history, never the owner's store.
+    pub(crate) fn new_guest(executor: Arc<dyn HostAgentExecutor>) -> Self {
+        Self {
+            directory: projects::DirectoryAccess::Folder,
+            ..Self::new(executor)
+        }
+    }
+
+    pub(crate) fn paired_owners(
+        local: Arc<dyn HostAgentExecutor>,
+        remote: Arc<dyn HostAgentExecutor>,
+    ) -> (Self, Self) {
+        let mut local = Self::new_local(local);
+        local.paired = true;
+        let remote = Self {
+            paired: true,
+            folders: local.folders.clone(),
+            subscribers: local.subscribers.clone(),
+            next_sub_id: local.next_sub_id.clone(),
+            signal: local.signal.clone(),
+            ..Self::new(remote)
+        };
+        (local, remote)
+    }
+
+    // Local path and a remote grant are different addresses of one workspace.
+    // Never derive the shared key from a client-supplied folder or session ID.
+    fn owner_scope(root: Option<&std::path::Path>) -> Result<String, SessionPortError> {
+        let root = root
+            .filter(|p| p.is_absolute())
+            .and_then(|p| crate::platform::paths::canonical_user_path(p).ok())
+            .filter(|p| p.is_dir())
+            .ok_or_else(|| {
+                SessionPortError::permission_denied("The chat folder is no longer available.")
+            })?;
+        let path = root
+            .to_str()
+            .ok_or_else(|| SessionPortError::invalid_input("Invalid workspace path."))?;
+        Ok(format!("chat:{path}"))
+    }
+
+    // Order initial attachment, receipt allocation and StartTurn for this chat.
+    // Drop at admission, not at terminal: controls never take this gate, and
+    // the engine's existing bounded queue owns the actual execution order.
+    fn admission(&self, scope: &str, sid: &str) -> Arc<Mutex<()>> {
+        let mut folders = self.folders.lock().unwrap();
+        let gates = &mut folders.entry(scope.to_owned()).or_default().admissions;
+        gates.retain(|_, gate| gate.strong_count() != 0);
+        let slot = gates.entry(sid.to_owned()).or_default();
+        slot.upgrade().unwrap_or_else(|| {
+            let gate = Arc::new(Mutex::new(()));
+            *slot = Arc::downgrade(&gate);
+            gate
+        })
     }
 
     pub fn with_default_executor() -> Self {
@@ -1229,11 +1329,18 @@ impl HostAgentSessionService {
                 caps
             }
         };
+        caps.supports_queue = self.paired;
         caps.protocol_version = AGENT_SESSION_PROTOCOL_VERSION;
         caps.supported_ops = AGENT_SESSION_V2_OPS
             .iter()
             .map(|op| (*op).to_owned())
             .collect();
+        if !matches!(self.directory, projects::DirectoryAccess::Disabled) {
+            caps.supported_ops.push("project_directory".into());
+            if self.machine_kind == MachineKind::Local {
+                caps.supported_ops.push("local_directory".into());
+            }
+        }
         caps
     }
 
@@ -1321,9 +1428,24 @@ impl HostAgentSessionService {
         session_id: Option<String>,
         after_seq: u64,
     ) -> Result<(String, Vec<RunEvent>, mpsc::UnboundedReceiver<RunEvent>), SessionPortError> {
+        self.subscribe(folder_id, run_id, session_id, after_seq, false)
+    }
+
+    fn subscribe(
+        &self,
+        folder_id: &str,
+        run_id: Option<String>,
+        session_id: Option<String>,
+        after_seq: u64,
+        admissions_only: bool,
+    ) -> Result<(String, Vec<RunEvent>, mpsc::UnboundedReceiver<RunEvent>), SessionPortError> {
+        if admissions_only && (run_id.is_some() || session_id.as_deref().is_none_or(str::is_empty))
+        {
+            return Err(SessionPortError::invalid_input("Choose a chat to follow."));
+        }
         let folders = self.folders.lock().unwrap();
         let mut catch_up = Vec::new();
-        if let Some(store) = folders.get(folder_id) {
+        if !admissions_only && let Some(store) = folders.get(folder_id) {
             if let Some(rid) = run_id.as_deref() {
                 if let Some(run) = store.runs_by_id.get(rid) {
                     let retained = store.events_by_run.get(rid);
@@ -1368,6 +1490,7 @@ impl HostAgentSessionService {
             folder_id: folder_id.to_owned(),
             run_id,
             session_id,
+            admissions_only,
             tx,
         });
         Ok((sub_id, catch_up, rx))
@@ -1484,7 +1607,39 @@ impl HostAgentSessionService {
         folder_root: Option<PathBuf>,
         request: AgentSessionRequest,
     ) -> Result<AgentSessionResponse, SessionPortError> {
+        let channel_folder = folder_id;
+        let scope;
+        let folder_id = if self.paired {
+            scope = match &request {
+                AgentSessionRequest::ListSessions { .. }
+                | AgentSessionRequest::GetRuns { .. }
+                | AgentSessionRequest::Receipt { .. }
+                | AgentSessionRequest::PollEvents { .. }
+                | AgentSessionRequest::Submit { .. }
+                | AgentSessionRequest::Control { .. }
+                | AgentSessionRequest::ForkSession { .. }
+                | AgentSessionRequest::RenameSession { .. }
+                | AgentSessionRequest::ArchiveSession { .. }
+                | AgentSessionRequest::DeleteSession { .. }
+                | AgentSessionRequest::CompactSession { .. } => {
+                    Self::owner_scope(folder_root.as_deref())?
+                }
+                // Never alias staged references, background processes or accounts.
+                _ => format!("endpoint:{:?}:{folder_id}", self.machine_kind),
+            };
+            scope.as_str()
+        } else {
+            folder_id
+        };
         match request {
+            AgentSessionRequest::ProjectDirectory {
+                edits,
+                offset,
+                revision,
+            } => self.project_page(channel_folder, folder_root.as_deref(), edits, offset, revision),
+            AgentSessionRequest::LocalDirectory { edits, after } => {
+                self.local_directory(edits, after)
+            }
             AgentSessionRequest::Capabilities {
                 runtime_id: None,
                 refresh,
@@ -1514,98 +1669,28 @@ impl HostAgentSessionService {
                 Ok(AgentSessionResponse::Capabilities { capabilities })
             }
             AgentSessionRequest::ListSessions {
-                directory,
                 limit,
                 include_archived,
-            } => {
-                let mut merged: HashMap<String, SessionSummary> = {
-                    let folders = self.folders.lock().unwrap();
-                    folders
-                        .get(folder_id)
-                        .map(|store| store.sessions.clone())
-                        .unwrap_or_default()
-                };
-                if let Some(live_sessions) = self.executor.list_sessions_with_options(
+            } => Ok(AgentSessionResponse::Sessions {
+                sessions: self.workspace_sessions(
                     folder_id,
                     folder_root.as_deref(),
-                    if directory.is_some() { 0 } else { limit },
+                    limit,
                     include_archived,
-                )? {
-                    for session in live_sessions {
-                        merged
-                            .entry(session.id.clone())
-                            .and_modify(|existing| {
-                                existing.history_only = session.history_only;
-                                // A newer receipt can supply the title/time, not the identity.
-                                if session.provider_id.is_some() {
-                                    existing.provider_id = session.provider_id.clone();
-                                }
-                                if session.updated_at >= existing.updated_at {
-                                    if session.title.as_deref().is_some_and(|t| !t.is_empty()) {
-                                        existing.title = session.title.clone();
-                                    }
-                                    existing.archived = session.archived;
-                                    existing.updated_at = session.updated_at.clone();
-                                } else if existing.title.as_deref().is_none_or(|t| t.is_empty())
-                                    && session.title.is_some()
-                                {
-                                    existing.title = session.title.clone();
-                                }
-                            })
-                            .or_insert(session);
-                    }
-                }
-                let mut sessions: Vec<SessionSummary> = merged
-                    .into_values()
-                    .filter(|s| include_archived || !s.archived)
-                    .collect();
-                sessions.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then(b.id.cmp(&a.id)));
-                let directory = if let Some((offset, expected)) = directory {
-                    let bytes = serde_json::to_vec(&sessions).map_err(|_| {
-                        SessionPortError::unavailable("Unable to read chat directory.")
-                    })?;
-                    let version = blake3::hash(&bytes).to_hex().to_string();
-                    if offset > sessions.len() || (offset != 0 && version != expected) {
-                        return Err(SessionPortError::conflict(
-                            "Chat directory changed. Refresh to try again.",
-                        ));
-                    }
-                    let end = (offset + limit.clamp(1, 100)).min(sessions.len());
-                    let more = end < sessions.len();
-                    sessions = sessions.drain(offset..end).collect();
-                    Some((if more { end } else { 0 }, version))
-                } else {
-                    if limit > 0 {
-                        sessions.truncate(limit);
-                    }
-                    None
-                };
-                Ok(AgentSessionResponse::Sessions {
-                    sessions,
-                    directory,
-                })
-            }
+                )?,
+            }),
             AgentSessionRequest::GetRuns { session_id } => {
-                if let Some(live_runs) =
+                let admission = self.admission(folder_id, &session_id);
+                let _guard = admission.lock().unwrap();
+                if let Some((header, live_runs)) =
                     self.executor
                         .get_runs(folder_id, folder_root.as_deref(), &session_id)?
                 {
-                    let runtime = self.executor.session_runtime(
-                        folder_id,
-                        folder_root.as_deref(),
-                        &session_id,
-                    )?;
                     let mut folders = self.folders.lock().unwrap();
                     let store = folders.entry(folder_id.to_owned()).or_default();
-                    let session = runtime
-                        .map(|provider| SessionSummary {
-                            id: session_id.clone(),
-                            provider_id: Some(provider),
-                            ..SessionSummary::default()
-                        })
-                        .or_else(|| store.sessions.get(&session_id).cloned());
+                    let session = header.or_else(|| store.sessions.get(&session_id).cloned());
                     let mut out = Vec::with_capacity(live_runs.len());
-                    let mut ids = Vec::with_capacity(live_runs.len());
+                    let mut positions = HashMap::with_capacity(live_runs.len());
                     // Channel 1 owns the cursor of submitted runs. Native
                     // history has a different sequence and may lag the feed.
                     for mut run in live_runs {
@@ -1631,25 +1716,30 @@ impl HostAgentSessionService {
                                 run.sequence = run.sequence.max(existing.sequence);
                             }
                         }
-                        ids.push(run.id.clone());
+                        positions.insert(run.id.clone(), out.len());
                         store.runs_by_id.insert(run.id.clone(), run.clone());
                         out.push(run);
                     }
-                    // Queued and unconfirmed requests may have no native turn yet.
+                    // Preserve native chronology (including external turns).
+                    // Requests without native turns, e.g. cancelled queue entries,
+                    // stay before their next known successor, not at the tail.
                     if let Some(previous) = store.runs_by_session.get(&session_id) {
-                        let seen: HashSet<_> = ids.iter().cloned().collect();
-                        for id in previous {
-                            if !seen.contains(id)
-                                && let Some(run) = store.runs_by_id.get(id)
-                                && store.intents.contains_key(&run.request_id)
+                        let mut slot = out.len();
+                        for id in previous.iter().rev() {
+                            if let Some(&index) = positions.get(id) {
+                                slot = index;
+                            } else if let Some(run) = store.runs_by_id.get(id)
+                                && store.runs_by_request.get(&run.request_id) == Some(id)
                             {
-                                ids.push(id.clone());
-                                out.push(run.clone());
+                                out.insert(slot, run.clone());
                             }
                         }
                     }
-                    if !ids.is_empty() {
-                        store.runs_by_session.insert(session_id.clone(), ids);
+                    if !out.is_empty() {
+                        store.runs_by_session.insert(
+                            session_id.clone(),
+                            out.iter().map(|r| r.id.clone()).collect(),
+                        );
                     }
                     return Ok(AgentSessionResponse::Runs { session, runs: out });
                 }
@@ -1689,10 +1779,24 @@ impl HostAgentSessionService {
                 Ok(AgentSessionResponse::Events { events })
             }
             AgentSessionRequest::Submit { turn } => {
-                let run = self.submit_turn(folder_id, folder_root, turn)?;
+                let run = self.submit_turn(folder_id, channel_folder, folder_root, turn)?;
                 Ok(AgentSessionResponse::Run { run })
             }
             AgentSessionRequest::Control { run_id, action } => {
+                if self.paired {
+                    // A peer's push can precede the first read on this channel.
+                    // Establish the requesting driver's verified root and current
+                    // instance; never execute a control as the other window.
+                    let known = self
+                        .folders
+                        .lock()
+                        .unwrap()
+                        .get(folder_id)
+                        .is_some_and(|store| store.runs_by_id.contains_key(&run_id));
+                    if known && let Some(root) = folder_root.as_deref() {
+                        self.executor.bind_control_root(root, &run_id)?;
+                    }
+                }
                 let run = self.control_run(folder_id, folder_root.as_deref(), &run_id, action)?;
                 Ok(AgentSessionResponse::Run { run })
             }
@@ -1766,6 +1870,29 @@ impl HostAgentSessionService {
                     .insert(fork_id.clone(), forked_run_ids);
                 store.sessions.insert(fork_id, forked.clone());
                 Ok(AgentSessionResponse::Session { session: forked })
+            }
+            AgentSessionRequest::RenameSession { session_id, title } => {
+                if session_id.trim().is_empty() || title.trim().is_empty() {
+                    return Err(SessionPortError::invalid_input(
+                        "A chat and title are required.",
+                    ));
+                }
+                let admission = self.admission(folder_id, &session_id);
+                let _guard = admission.lock().unwrap();
+                let title =
+                    self.executor
+                        .rename_session(folder_root.as_deref(), &session_id, &title)?;
+                let mut folders = self.folders.lock().unwrap();
+                let store = folders.entry(folder_id.to_owned()).or_default();
+                let session = SessionSummary {
+                    id: session_id.clone(),
+                    title: Some(title),
+                    ..Default::default()
+                };
+                if let Some(row) = store.sessions.get_mut(&session_id) {
+                    row.title = session.title.clone();
+                }
+                Ok(AgentSessionResponse::Session { session })
             }
             AgentSessionRequest::ArchiveSession {
                 session_id,
@@ -2262,6 +2389,7 @@ impl HostAgentSessionService {
     fn submit_turn(
         &self,
         folder_id: &str,
+        channel_folder: &str,
         folder_root: Option<PathBuf>,
         mut turn: SubmitTurn,
     ) -> Result<DurableRun, SessionPortError> {
@@ -2316,6 +2444,11 @@ impl HostAgentSessionService {
             }
         }
 
+        let admission = turn
+            .session_id
+            .as_deref()
+            .map(|sid| self.admission(folder_id, sid));
+        let _guard = admission.as_ref().map(|gate| gate.lock().unwrap());
         let prompt = turn.prompt_text();
         let attachments = turn.image_attachments().into_iter().cloned().collect();
         let now = now_rfc3339();
@@ -2378,6 +2511,24 @@ impl HostAgentSessionService {
                     "This chat is bound to another Agent.",
                 ));
             }
+            // Don't briefly steal an active turn's Stop/approval target while
+            // the start RPC is in flight. Core remains the final queue arbiter.
+            let mut waiting = false;
+            if self.paired
+                && let Some(previous) = store.runs_by_session.get(&session_id)
+            {
+                use crate::agent::application::turn::agent_turn_queue::MAX_QUEUED_TURNS;
+                let mut queued = 0;
+                for run in previous.iter().filter_map(|id| store.runs_by_id.get(id)) {
+                    waiting |= run.state.is_active();
+                    queued += usize::from(run.state == DurableRunState::Queued);
+                }
+                if queued >= MAX_QUEUED_TURNS {
+                    return Err(SessionPortError::conflict(
+                        "The chat queue is full. Wait for a message to finish or cancel one.",
+                    ));
+                }
+            }
             // Driver bindings span folders and clients can reconnect after restart.
             let run_id = format!("host-run-{}", uuid::Uuid::new_v4());
             store.intents.insert(turn.request_id.clone(), intent);
@@ -2387,7 +2538,7 @@ impl HostAgentSessionService {
                 .and_modify(|s| s.updated_at = now.clone())
                 .or_insert_with(|| SessionSummary {
                     id: session_id.clone(),
-                    title: Some(prompt.chars().take(80).collect()),
+                    title: crate::agent::contract::display_state::clean_provisional_title(&prompt),
                     provider_id: turn.provider_id.clone(),
                     updated_at: now.clone(),
                     ..SessionSummary::default()
@@ -2399,7 +2550,11 @@ impl HostAgentSessionService {
                 provider_id: turn.provider_id.clone(),
                 prompt: prompt.clone(),
                 attachments,
-                state: DurableRunState::Running,
+                state: if waiting {
+                    DurableRunState::Queued
+                } else {
+                    DurableRunState::Running
+                },
                 sequence: 0,
                 created_at: now.clone(),
                 updated_at: now,
@@ -2413,6 +2568,31 @@ impl HostAgentSessionService {
                 .entry(session_id.clone())
                 .or_default()
                 .push(run_id.clone());
+            if self.machine_kind == MachineKind::RemoteHost {
+                store
+                    .remote_origins
+                    .insert(run_id.clone(), channel_folder.to_owned());
+            }
+            // The snapshot and registration use the same lock order. A watcher
+            // can see this run twice across catch-up, never zero times.
+            self.subscribers.lock().unwrap().retain(|sub| {
+                if sub.admissions_only
+                    && sub.folder_id == folder_id
+                    && sub.session_id.as_ref() == Some(&session_id)
+                {
+                    return sub
+                        .tx
+                        .send(RunEvent {
+                            run_id: run_id.clone(),
+                            seq: 0,
+                            kind: RunEventKind::Reset {
+                                run: Box::new(initial.clone()),
+                            },
+                        })
+                        .is_ok();
+                }
+                !sub.tx.is_closed()
+            });
             store.runs_by_id.insert(run_id.clone(), initial);
             (run_id, session_id)
         };
@@ -2749,6 +2929,28 @@ impl crate::workspace::hosts::agent_session::Channel1Handler for HostAgentSessio
         self.executor.catalog_changes()
     }
 
+    fn project_changes(
+        &self,
+        grant: Option<&std::path::Path>,
+    ) -> Option<tokio::sync::watch::Receiver<i64>> {
+        self.project_store(grant)
+            .ok()
+            .map(|dir| dir.store.project_changes())
+    }
+
+    fn uses_saved_workspaces(&self) -> bool {
+        self.machine_kind == MachineKind::RemoteHost
+            && matches!(self.directory, projects::DirectoryAccess::Personal(_))
+    }
+
+    fn session_root(
+        &self,
+        grant: Option<PathBuf>,
+        session: &str,
+    ) -> Result<Option<PathBuf>, SessionPortError> {
+        self.resolve_saved_root(grant, session)
+    }
+
     fn revoke_remote(&self, folder: Option<&str>, late_run: Option<&str>) {
         if self.machine_kind != MachineKind::RemoteHost {
             return;
@@ -2758,32 +2960,40 @@ impl crate::workspace::hosts::agent_session::Channel1Handler for HostAgentSessio
         let mut affected = Vec::new();
         let mut roots = HashSet::new();
         {
-            let mut folders = self.folders.lock().unwrap();
-            for (id, store) in folders.iter_mut() {
-                if folder.is_some_and(|fid| fid != id) {
-                    continue;
+            if late_run.is_none() {
+                let mut granted = self.remote_roots.lock().unwrap();
+                granted.retain(|id, root| {
+                    if folder.is_none_or(|fid| fid == id) {
+                        roots.extend(root.iter().cloned());
+                        return false;
+                    }
+                    true
+                });
+                for other in granted.values().flatten() {
+                    roots.remove(other);
                 }
-                if late_run.is_none() {
-                    roots.extend(store.guest_root.take());
-                }
-                for run_id in store.runs_by_request.values() {
-                    if late_run.is_none_or(|late| late == run_id)
+            }
+            let folders = self.folders.lock().unwrap();
+            for (id, store) in folders.iter() {
+                for (run_id, origin) in &store.remote_origins {
+                    if folder.is_none_or(|fid| fid == origin)
+                        && late_run.is_none_or(|late| late == run_id)
                         && store
                             .runs_by_id
                             .get(run_id)
                             .is_some_and(|run| !run.state.is_terminal())
                     {
-                        affected.push((id.clone(), run_id.clone()));
+                        let queued = store.runs_by_id[run_id].state == DurableRunState::Queued;
+                        affected.push((!queued, id.clone(), run_id.clone()));
                     }
                 }
-            }
-            for other in folders.values().filter_map(|s| s.guest_root.as_ref()) {
-                roots.remove(other);
             }
         }
         // The executor can synchronously call the run sink. Never hold
         // the folder store lock across that callback.
-        for (id, run_id) in affected {
+        // Remove waiting work before stopping its predecessor can drain it.
+        affected.sort_by_key(|(running, _, _)| *running);
+        for (_, id, run_id) in affected {
             if self
                 .control_run(&id, None, &run_id, SessionControlAction::Stop)
                 .is_err()
@@ -2808,14 +3018,26 @@ impl crate::workspace::hosts::agent_session::Channel1Handler for HostAgentSessio
         if self.machine_kind == MachineKind::RemoteHost
             && let Some(path) = root.as_ref()
         {
-            self.folders
+            self.remote_roots
                 .lock()
                 .unwrap()
                 .entry(folder.to_owned())
                 .or_default()
-                .guest_root = Some(path.clone());
+                .insert(path.clone());
         }
         self.handle_with_root(folder, root, request)
+    }
+
+    fn event_scope(
+        &self,
+        folder: &str,
+        resolve: &crate::workspace::hosts::agent_session::server::RootResolver,
+    ) -> Result<String, SessionPortError> {
+        if self.paired {
+            Self::owner_scope(resolve(folder).as_deref())
+        } else {
+            Ok(folder.to_owned())
+        }
     }
 
     fn subscribe_events(
@@ -2824,8 +3046,9 @@ impl crate::workspace::hosts::agent_session::Channel1Handler for HostAgentSessio
         run: Option<String>,
         session: Option<String>,
         after: u64,
+        admissions_only: bool,
     ) -> Result<(String, Vec<RunEvent>, mpsc::UnboundedReceiver<RunEvent>), SessionPortError> {
-        self.subscribe_events(folder, run, session, after)
+        self.subscribe(folder, run, session, after, admissions_only)
     }
 
     fn unsubscribe_events(&self, id: &str) -> bool {

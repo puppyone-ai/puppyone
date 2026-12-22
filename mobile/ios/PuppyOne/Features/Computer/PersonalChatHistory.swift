@@ -63,20 +63,48 @@ struct PersonalChatHistory: View {
     }
 }
 
-struct PersonalChatGroupHeader: View {
-    let computer: Computer
-    let group: ChatDirectory.Group
+/// On a single grant the list itself is the only group. With multiple grants,
+/// distinguish where a new chat will go from where existing chats belong.
+@MainActor
+struct ChatListLayout {
+    let showFolderPicker: Bool
+    let showGroupNames: Bool
+    let groups: [ChatDirectory.Group]
 
-    var body: some View {
-        HStack {
-            Label(computer.label(for: group.id), systemImage: "folder")
-            Spacer()
-            Text(group.chats.count, format: .number).monospacedDigit()
+    init(_ computer: Computer, groups: [ChatDirectory.Group], folder: String?) {
+        showFolderPicker = computer.folders.count > 1 || (folder == nil && !computer.folders.isEmpty)
+        showGroupNames = computer.isPersonalHost && !groups.isEmpty &&
+            (groups.count > 1 || groups.first?.id != folder)
+        // The host may return its built-in Chats project anywhere in the list.
+        // Move only that bucket. Keep grant IDs, project order and session order intact.
+        var ordered = groups
+        if let index = ordered.firstIndex(where: \.isChatsProject), index != 0 {
+            ordered.insert(ordered.remove(at: index), at: 0)
         }
-        .font(PO.note).foregroundStyle(PO.muted)
-        .padding(.horizontal, 22).padding(.top, 14).padding(.bottom, 4)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
-        .accessibilityIdentifier("chat-folder-\(group.id)")
+        self.groups = ordered
+    }
+
+    /// The first nonempty group owns the tab strip, including its existing folder picker.
+    /// An empty default group must not leave an orphaned Chats label above a project.
+    func heading(for group: ChatDirectory.Group?, on computer: Computer) -> (title: String, id: String)? {
+        guard showGroupNames, let group else { return nil }
+        if group.isChatsProject && group.id == groups.first?.id { return nil }
+        return (group.projectName ?? computer.label(for: group.id), "chat-folder-\(group.id)")
+    }
+
+    private static let elapsed: DateComponentsFormatter = {
+        let formatter = DateComponentsFormatter()
+        formatter.allowedUnits = [.day, .hour, .minute]
+        formatter.maximumUnitCount = 1
+        formatter.unitsStyle = .abbreviated
+        return formatter
+    }()
+
+    static func timestamp(_ date: Date?, fallback: String, now: Date = .now) -> String {
+        guard let date else { return fallback }
+        let age = now.timeIntervalSince(date)
+        if age < 60 { return String(localized: "Now") }
+        if age < 604_800 { return elapsed.string(from: age) ?? fallback }
+        return date.formatted(.dateTime.month(.abbreviated).day())
     }
 }

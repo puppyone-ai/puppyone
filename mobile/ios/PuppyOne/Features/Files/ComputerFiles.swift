@@ -67,27 +67,30 @@ struct ComputerFiles: View {
     let region: FileSwipeRegion
     @State private var rootError: String?
 
+    private var files: WorkspaceFiles { store.workspace(c.id).files }
+
     var body: some View {
         let path = store.navigator.filesPath[c.id]
         VStack(alignment: .leading, spacing: 0) {
-            TabStrip {
-                if let path, store.filesReady(c.id) {
-                    PathRow(parts: [c.name] + c.displayPath(path), horizontalPadding: 0) { n in go(Array(path.prefix(n))) }
-                }
-            } trailing: {
-                if c.status != .creating && !c.isPersonalHost {
-                    NavigationLink(value: Route.history(c.id)) {
-                        HStack(spacing: 5) {
-                            Image(systemName: "clock.arrow.circlepath").font(.system(size: 14)).foregroundStyle(PO.muted)
-                            Text(c.isCloud ? "History" : "Changes").foregroundStyle(PO.ink)
-                        }
-                        .frame(minHeight: 22)
-                        .padding(.vertical, 11)
-                        .contentShape(Rectangle())
+            TabStrip(tab: .files) {
+                HStack(spacing: 12) {
+                    if let path, files.ready {
+                        FolderLocation(parts: c.displayPath(path)) { depth in go(Array(path.prefix(depth))) }
                     }
-                    .buttonStyle(.plain)
-                    .padding(.vertical, -11)
-                    .accessibilityIdentifier("computer-history")
+                    if c.status != .creating && !c.isPersonalHost {
+                        NavigationLink(value: Route.history(c.id)) {
+                            ViewThatFits(in: .horizontal) {
+                                Label(c.isCloud ? "History" : "Changes", systemImage: "clock.arrow.circlepath")
+                                    .fixedSize()
+                                Image(systemName: "clock.arrow.circlepath")
+                            }
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(c.isCloud ? "History" : "Changes")
+                        .accessibilityIdentifier("computer-history")
+                    }
                 }
             }
             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { region.top = $0 }
@@ -99,10 +102,11 @@ struct ComputerFiles: View {
                 Notice(title: "\(c.name) is offline", text: "Files show again when it’s back. Last seen \(c.seen ?? "a while ago").")
             } else if c.status == .creating {
                 Notice(title: "Setting up \(c.name)…", text: nil, busy: true)
-            } else if !store.filesReady(c.id) {
+            } else if !files.ready {
                 FilesWaiting(cid: c.id, name: c.name)
             } else if let path {
                 FolderContents(cid: c.id, path: path, query: query, refreshID: refreshID) { name in go(path + [name]) }
+                    .id(ObjectIdentifier(files.cache))
                     .id(c.isPersonalHost ? [c.id] + c.folderLabels.keys.sorted() + path : path)
                     .transition(.opacity)
             } else if let rootError {
@@ -111,10 +115,10 @@ struct ComputerFiles: View {
                 Ring().frame(maxWidth: .infinity).padding(.top, 120)
             }
         }
-        .task(id: OpenRequest(state: store.filesState[c.id], refreshID: refreshID, online: c.status.isUp)) {
-            if store.capabilities.remoteFiles && (store.filesState[c.id] ?? .closed) == .closed {
-                store.openFiles(c.id)
-            } else if store.filesReady(c.id) && store.navigator.filesPath[c.id] == nil {
+        .task(id: OpenRequest(state: files.state, refreshID: refreshID, online: c.status.isUp)) {
+            if store.capabilities.remoteFiles && (files.state ?? .closed) == .closed {
+                files.open()
+            } else if files.ready && store.navigator.filesPath[c.id] == nil {
                 await start()
             }
         }
@@ -138,7 +142,7 @@ struct ComputerFiles: View {
             return
         }
         do {
-            let root = try await store.folderItems(c.id, [])
+            let root = try await files.rows([])
             guard !Task.isCancelled, store.directory.computer(c.id) != nil, store.navigator.filesPath[c.id] == nil else { return }
             rootError = nil
             store.navigator.filesPath[c.id] = root.first(where: \.folder).map { [$0.name] } ?? []
@@ -154,22 +158,29 @@ struct FolderPage: View {
     var cid: String
     var path: [String]
 
+    private var files: WorkspaceFiles { store.workspace(cid).files }
+
     var body: some View {
         let name = store.directory.computer(cid)?.name ?? ""
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                if !store.filesReady(cid) {
+                if !files.ready {
                     FilesWaiting(cid: cid, name: name)
                 } else {
                     PathRow(parts: [name] + (store.directory.computer(cid)?.displayPath(path) ?? path), back: nil).padding(.bottom, 10)
                     FolderContents(cid: cid, path: path) { sub in store.navigator.path.append(.folder(cid, path + [sub])) }
+                        .id(ObjectIdentifier(files.cache))
                 }
             }
             .padding(.top, 6)
         }
+        .rememberingScroll(for: .folder(cid, path), in: files, navigator: store.navigator)
         .background(PO.canvas)
-        .task(id: store.filesState[cid]) {
-            if store.capabilities.remoteFiles && (store.filesState[cid] ?? .closed) == .closed { store.openFiles(cid) }
+        .overlay(alignment: .bottomTrailing) {
+            if files.ready { EditWithAI(cid: cid, path: path, folder: true) }
+        }
+        .task(id: files.state) {
+            if store.capabilities.remoteFiles && (files.state ?? .closed) == .closed { files.open() }
         }
         .navigationTitle(store.directory.computer(cid)?.displayPath(path).last ?? name)
         .navigationBarTitleDisplayMode(.inline)
@@ -198,12 +209,16 @@ private struct FolderContents: View {
     var query = ""
     var refreshID = 0
     var enter: (String) -> Void
-    @State private var items: [FileItem]?
+    @State private var uncachedRows: [FileItem]?
     @State private var error: String?
 
+    private var files: WorkspaceFiles { store.workspace(cid).files }
+
     var body: some View {
-        Group {
-            if let all = items {
+        // Keep one task owner when the spinner is replaced by the list or a warning.
+        VStack(alignment: .leading, spacing: 0) {
+            if let all = files.cache.rows(cid, path) ?? uncachedRows {
+                if let error { CachedReadWarning(error: error) { await load() } }
                 let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
                 let items = q.isEmpty ? all : all.filter { $0.name.localizedCaseInsensitiveContains(q) }
                 if !q.isEmpty {
@@ -240,31 +255,45 @@ private struct FolderContents: View {
     }
 
     private func load() async {
+        let cache = files.cache
         do {
-            let rows = try await store.folderItems(cid, path)
-            guard !Task.isCancelled else { return }
-            items = rows
+            let rows = try await files.rows(path)
+            guard !Task.isCancelled, cache === files.cache else { return }
+            uncachedRows = cache.rows(cid, path) == nil ? rows : nil
             error = nil
         } catch {
-            guard !Task.isCancelled else { return }
-            items = nil
+            guard !Task.isCancelled, cache === files.cache else { return }
             self.error = (error as? MobileError).map(\.text) ?? error.localizedDescription
         }
+    }
+}
+
+struct CachedReadWarning: View {
+    let error: String
+    let retry: () async -> Void
+
+    var body: some View {
+        HStack {
+            Label("Couldn’t refresh. Showing the last copy.", systemImage: "exclamationmark.circle")
+                .accessibilityHint(error)
+            Spacer()
+            Button("Retry") { Task { await retry() } }
+        }
+        .font(.footnote)
+        .padding(.horizontal, 20).padding(.vertical, 6)
+        .background(PO.canvas)
     }
 }
 
 struct FileItemRow: View {
     var item: FileItem
     var body: some View {
-        HStack(spacing: 14) {
+        ComputerListRow(title: Text(item.name), truncation: .middle) {
             FileTile(kind: item.kind, size: 30)
-            Text(item.name).font(PO.text).foregroundStyle(PO.ink).lineLimit(1).truncationMode(.middle)
-            Spacer(minLength: 8)
-            Text(item.when).font(PO.note).foregroundStyle(PO.subtle).monospacedDigit()
+        } trailing: {
+            Text(item.when).monospacedDigit()
         }
-        .padding(.horizontal, 16)
-        .frame(height: 52)
-        .contentShape(Rectangle())
+        .foregroundStyle(PO.ink)
     }
 }
 
@@ -312,10 +341,12 @@ struct FilesWaiting: View {
     var cid: String
     var name: String
 
+    private var files: WorkspaceFiles { store.workspace(cid).files }
+
     var body: some View {
-        switch store.filesState[cid] ?? .closed {
+        switch files.state ?? .closed {
         case .failed(let message):
-            Notice(title: "Couldn’t open files", text: message, retry: { store.openFiles(cid, again: true) })
+            Notice(title: "Couldn’t open files", text: message, retry: { files.open(again: true) })
         case .opening(let stage):
             Notice(title: nil, text: stage.isEmpty ? String(localized: "Opening \(name)…") : stage, busy: true)
         default:

@@ -48,7 +48,17 @@ CI-signed installers, feed and public certificate pass to the installer smoke jo
 run-bound digest before trusting the fixture, then runs the already compiled update probe. While the
 artifacts are retained, retrying a failed smoke job does not rebuild them. These fixtures test the
 signed updater, even if the previous production installer was unsigned; they are never shipped.
-Internal and Stable still verify their own real archives and installed packages.
+The lightweight pair uses the same NSIS template and the real probe. Invalid SHA-512, signer and
+signature must be rejected. The 120-second execution budget is telemetry, never a bypass. Keep the
+complete signed product pair as well until Windows parity is proven and explicitly approved via
+`DESKTOP_NSIS_PARITY=approved-v1`. Only narrowly allowlisted changes in a frozen `qubits` diff can
+then omit that pair. Unknown, installer-sensitive, forced and nightly plans still require it.
+
+Internal and Stable launch real products and verify CLI handshakes. In addition to fresh installation,
+Stable verifies an actual manual upgrade on a clean Windows runner using the previous public release,
+its GitHub SHA-256 and tag, and the exact candidate bundle. Missing history, a trapped Host, changed
+user data/preferences, installation or uninstall failures block publication. This does not grant
+unsigned builds automatic updates.
 
 ## Test Layers
 

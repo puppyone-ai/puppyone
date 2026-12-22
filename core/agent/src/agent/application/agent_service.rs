@@ -368,6 +368,14 @@ impl AgentService {
     ) -> AgentResult<Value> {
         self.commands.fork_session(sender, request, root).await
     }
+    pub async fn rename_session(
+        &self,
+        sender: &Sender,
+        request: &Value,
+        root: &str,
+    ) -> AgentResult<Value> {
+        self.commands.rename_session(sender, request, root).await
+    }
     pub async fn archive_session(
         &self,
         sender: &Sender,
@@ -415,6 +423,12 @@ impl AgentService {
                 return Err(AgentError::new(
                     "Agent session workspace does not match the authorized workspace.",
                 ));
+            }
+            if request["instanceId"]
+                .as_str()
+                .is_some_and(|id| !id.is_empty())
+            {
+                self.store.assert_instance(sender, request, root, false)?;
             }
             self.feed
                 .detach_sender_for_session(sender.id(), &session.id());

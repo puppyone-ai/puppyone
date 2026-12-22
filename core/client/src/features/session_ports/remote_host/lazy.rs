@@ -24,6 +24,7 @@ pub struct LazyRemoteAgentSessionPort {
     // cause a second discovery for every render or retained-tab snapshot.
     discovery: Arc<Mutex<Discovery>>,
     draft: Option<RemoteSelection>,
+    reply: Arc<Mutex<Option<RemoteSelection>>>,
 }
 
 /// IDs are opaque Host values. Never derive an execution target from a display label.
@@ -116,11 +117,20 @@ impl LazyRemoteAgentSessionPort {
         self.inner.restore_saved_session(session, expected)
     }
 
+    pub fn rename_session(
+        &self,
+        session_id: String,
+        title: String,
+    ) -> Result<String, SessionPortError> {
+        self.inner.rename_session(session_id, title)
+    }
+
     pub fn new(hosts: Arc<Hosts>, folder_id: String, device_name: String) -> Self {
         Self {
             inner: HostClient::remote_ssh(hosts, folder_id, device_name),
             discovery: Arc::default(),
             draft: None,
+            reply: Arc::default(),
         }
     }
 
@@ -128,6 +138,26 @@ impl LazyRemoteAgentSessionPort {
         self.inner.select_provider(choice.provider.clone());
         self.draft = Some(choice);
         self
+    }
+
+    pub fn with_saved_model(self, mut choice: RemoteSelection) -> Self {
+        choice.mode = None;
+        *self.reply.lock().unwrap() = Some(choice);
+        self
+    }
+
+    /// A saved chat pins its runtime. Only model and effort can change on a reply.
+    /// The exact choice is checked against the folder's catalog on the submit worker.
+    pub fn choose_reply(&self, choice: RemoteSelection) -> bool {
+        if choice.model.as_deref().is_none_or(|m| m.trim().is_empty())
+            || choice.mode.is_some()
+            || self.inner.bound_session_id().is_none()
+            || self.inner.chat_runtime().as_deref() != Some(&choice.provider)
+        {
+            return false;
+        }
+        *self.reply.lock().unwrap() = Some(choice);
+        true
     }
 
     pub fn catalog(
@@ -179,6 +209,18 @@ impl AgentSessionPort for LazyRemoteAgentSessionPort {
             if self.inner.bound_session_id().is_none() {
                 self.inner
                     .open_saved_session(sid, turn.provider_id.as_deref())?;
+            }
+            let reply = self.reply.lock().unwrap().clone();
+            if let Some(choice) = reply {
+                if self.inner.chat_runtime().as_deref() != Some(&choice.provider) {
+                    return Err(SessionPortError::conflict("This chat belongs to another Agent."));
+                }
+                choice.validate(&self.catalog(false)?.capabilities)?;
+                if let Some(model) = choice.model {
+                    self.inner.select_reply_model(model, choice.effort);
+                    turn.model_id = None;
+                    turn.effort = None;
+                }
             }
         } else if self.inner.bound_session_id().is_none() {
             // Summary carries listings, not runnable providers. Recheck the exact choice

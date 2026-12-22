@@ -312,12 +312,12 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
     /// The cloud picks a new computer's size and region.
     var choosesSizeAndRegion: Bool { false }
 
-    /// One Cloud Project in the account's own Space, wearing the chosen look, as desktop makes them. It shows
-    /// up in the computers at once; its compute starts the first time something opens it.
     func createComputer(name: String, shape: String, color: String, size: String, region: String,
-                        operation: String) async throws -> String {
+                        organizationId: String?, operation: String) async throws -> String {
         guard let core else { throw MobileError.Configuration }
-        let id = try await core.createComputer(name: name, shape: shape, color: color, operation: operation)
+        guard let organizationId else { throw MobileError.Failed(reason: "Select an organization.") }
+        let id = try await core.createComputerInOrganization(organizationId: organizationId, name: name,
+                                                            shape: shape, color: color, operation: operation)
         // The core already lists it; read that now so the page about to open finds it.
         handle(.computers)
         return id

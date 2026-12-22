@@ -620,7 +620,26 @@ fn run_channel1_scenarios(data_dir: &Path, workspace: &Path) -> ScenarioOutcome 
         "reopened client must see session {sid}; got {listed:?}"
     );
     port2.bind_saved_session(sid.clone(), Some("codex".into()));
-    let reopened_texts = read_all_assistant_texts(&port2, &sid);
+    let mut history = FollowedDisplay::default();
+    history.apply(port2.read_display(Some(&sid), 0).expect("reopen display"));
+    // Stopping before output preserves one interrupted status slot, not a seventh reply.
+    let mut reopened_texts = Vec::new();
+    let mut interrupted = Vec::new();
+    for message in history
+        .display
+        .messages
+        .iter()
+        .filter(|m| m.role == "assistant")
+    {
+        if message.text.is_empty() {
+            assert_eq!(message.terminal_state.as_deref(), Some("interrupted"));
+            assert!(!message.streaming);
+            interrupted.push(message.turn_id.as_deref());
+        } else {
+            reopened_texts.push(message.text.clone());
+        }
+    }
+    assert_eq!(interrupted, [Some(r_stop.id.as_str())]);
     assert!(reopened_texts.iter().any(|t| t == "Answer to hello parity"));
     assert!(reopened_texts.iter().any(|t| t == "Approved:acceptForSession"));
     assert!(reopened_texts.iter().any(|t| t == "Answered:Release"));
@@ -734,6 +753,10 @@ fn a_turn_walks_its_workspace_once_each_way_and_the_receipt_does_not_wait() {
     port.control(&running.id, SessionControlAction::Stop)
         .expect("stop");
     wait_until("the turn stops", Duration::from_secs(10), || !port.status(Some(&sid)).running);
+    // A receipt and even a stop can beat the background snapshot thread.
+    wait_until("the first walk starts", Duration::from_secs(5), || {
+        scan_observer::walks(&workspace) >= 1
+    });
     let walks_for_stopped_turn = scan_observer::walks(&workspace);
 
     // A finished turn: one walk before, one after, nothing by Channel 1.
@@ -745,6 +768,11 @@ fn a_turn_walks_its_workspace_once_each_way_and_the_receipt_does_not_wait() {
                 .iter()
                 .any(|t| t == "Answer to hello walks")
     });
+    wait_until(
+        "both finished-turn walks start",
+        Duration::from_secs(5),
+        || scan_observer::walks(&workspace) >= walks_for_stopped_turn + 2,
+    );
     let walks_for_finished_turn = scan_observer::walks(&workspace) - walks_for_stopped_turn;
     drop(port);
     runtime().block_on(server.stop());

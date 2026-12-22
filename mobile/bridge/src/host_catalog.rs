@@ -56,6 +56,32 @@ pub struct HostAgentCatalog {
 
 #[uniffi::export]
 impl HostAgentCatalog {
+    /// iOS starter preference, only before the person has chosen an Agent.
+    pub fn draft_default(&self) -> Option<HostAgentChoice> {
+        if self.checking_logins {
+            return None;
+        }
+        let mut fallback = None;
+        for provider in &self.capabilities.providers {
+            if provider.id.trim().is_empty() {
+                continue;
+            }
+            let models = provider.resolved_models();
+            let model = models.iter().find(|m| m.is_default).or_else(|| models.first());
+            let choice = HostAgentChoice {
+                provider: provider.id.clone(),
+                model: model.map(|m| m.id.clone()),
+                effort: model.and_then(|m| m.effective_default_effort().map(str::to_owned)),
+                mode: None,
+            };
+            if model.is_some() {
+                return Some(choice);
+            }
+            fallback.get_or_insert(choice);
+        }
+        fallback
+    }
+
     pub fn selection(
         &self,
         previous: Option<HostAgentChoice>,

@@ -17,6 +17,8 @@ mod account;
 mod agents;
 mod chat;
 mod files;
+mod file_edit;
+mod file_markup;
 mod markdown;
 mod clients;
 mod personal;
@@ -39,6 +41,8 @@ pub use agents::{
 pub use chat::{
     ApprovalDecision, ApprovalInfo, ChatEvents, ChatInfo, ChatUpdate, LiveChat, StepInfo, StepLane, TurnInfo,
 };
+pub use file_edit::{FileEditorKind, FileSaveResult, MobileFileEdit, MobileFilePreview, MobileFileWatch, OpenFileEdit};
+pub use file_markup::{FileMark, MarkKind, file_markup};
 pub use files::{ChangeKind, ChangedFile, FileContent, FileEntry, FilesState, VersionInfo, VersionList};
 pub use markdown::{
     MdAlign, MdBlockInfo, MdCellInfo, MdFileKind, MdSpanInfo, MdSpanKind, MdTableRowInfo,
@@ -47,7 +51,8 @@ pub use markdown::{
 pub use clients::AccessDevice;
 pub use host_catalog::{HostAgent, HostAgentCatalog, HostAgentChoice, HostAgentFeed, HostAgentState};
 pub use personal::{
-    MachineSnapshot, PersonalComputerInfo, PersonalHistoryPage, PersonalIssue, SharedFolder, SharedFolderInfo,
+    MachineSnapshot, PersonalChatProject, PersonalComputerInfo, PersonalHistoryPage, PersonalIssue,
+    SharedFolder, SharedFolderInfo,
 };
 pub use places::{ComputerKind, ComputerInfo, ComputeStatus, LoadState, SessionActivity, SessionInfo, SpaceInfo};
 pub use screen::{LiveScreen, ScreenEvents, ScreenImage, ScreenState, VideoOutput, VideoSize};
@@ -86,13 +91,15 @@ pub enum MobileError {
     SecureStorage,
     /// (`reason`, as Kotlin exceptions own `message`.)
     Failed { reason: String },
+    /// Do not keep cached project names visible for this grant.
+    DirectoryDenied { reason: String },
 }
 impl std::fmt::Display for MobileError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Configuration => f.write_str("cloud configuration is missing or invalid"),
             Self::SecureStorage => f.write_str("no secure storage for the sign-in"),
-            Self::Failed { reason } => f.write_str(reason),
+            Self::Failed { reason } | Self::DirectoryDenied { reason } => f.write_str(reason),
         }
     }
 }
@@ -205,8 +212,7 @@ impl Mobile {
     pub fn computers(&self) -> Vec<ComputerInfo> {
         self.shared.places.lock().unwrap().computers.clone()
     }
-    /// Makes a new Cloud Computer in the account's own Space and returns its
-    /// id. `operation` is one id per intent (a retry reuses it).
+    /// Older clients create in the default organization only.
     pub async fn create_computer(
         &self,
         name: String,
@@ -215,7 +221,21 @@ impl Mobile {
         operation: String,
     ) -> Result<String, MobileError> {
         let s = self.shared.clone();
-        blocking(move || places::create_computer(&s, &name, &shape, &color, &operation)).await
+        blocking(move || places::create_computer(&s, &name, &shape, &color, &operation, None)).await
+    }
+    /// Pin the user's selected organization to the retryable create intent.
+    pub async fn create_computer_in_organization(
+        &self,
+        organization_id: String,
+        name: String,
+        shape: String,
+        color: String,
+        operation: String,
+    ) -> Result<String, MobileError> {
+        let s = self.shared.clone();
+        blocking(move || places::create_computer(
+            &s, &name, &shape, &color, &operation, Some(&organization_id),
+        )).await
     }
     /// Loads (or reloads) the sessions on one computer.
     pub fn load_sessions(&self, computer_id: String) {

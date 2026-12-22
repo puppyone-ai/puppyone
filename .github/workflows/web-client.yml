@@ -1,0 +1,67 @@
+name: Web Client
+
+# Qubits deploys a reviewed commit through the Cloud image publisher. No staging
+# credentials or registry writes are needed to build this release candidate.
+on:
+  pull_request:
+    branches: [qubits, main]
+    paths: &web_paths
+      - 'web/**'
+      - 'contracts/host-agent-session-v2.json'
+      - '.github/workflows/web-client.yml'
+  push:
+    branches: [qubits, main]
+    paths: *web_paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-client-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: web
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - name: Check standalone dependencies, UI snapshot and HTTP contracts
+        run: |
+          npm run test:deployment-contract
+          npm run desktop-ui:check
+          npm run test:bff-contract
+          npm run test:hydration-contract
+      - run: npm run test:unit -- --maxWorkers=4
+      - name: Build and probe the standalone client
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: https://auth.example.invalid
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: build-test-only
+          NEXT_PUBLIC_API_URL: https://api.example.invalid
+          NEXT_PUBLIC_APP_URL: http://localhost:3000
+          NEXT_PUBLIC_DEV_MODE: 'false'
+        run: |
+          set -euo pipefail
+          export APP_VERSION="$(node -p 'require("./package.json").version')"
+          npm run build
+          cp -R public .next/standalone/
+          cp -R .next/static .next/standalone/.next/
+          HOSTNAME=127.0.0.1 PORT=3000 node .next/standalone/server.js &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          curl -fsS --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:3000/api/health
+          curl -fsS -o /dev/null http://127.0.0.1:3000/login

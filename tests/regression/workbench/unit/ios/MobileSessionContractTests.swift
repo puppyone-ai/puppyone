@@ -42,7 +42,7 @@ struct MobileSessionContractTests {
         let target = try #require(store.directory.chat("c2"))
         let other = try #require(store.directory.chat("c1"))
         let before = store.directory.chatOrder
-        let draft = store.navigator.draft(for: "todo")
+        let draft = store.workspace("todo").chats.draft
         draft.choose(target.id)
         draft.instruction = "Stay here"
         target.st = .done
@@ -52,13 +52,13 @@ struct MobileSessionContractTests {
         #expect(draft.queuedChat == nil)
         #expect(draft.feedback != nil)
         #expect(store.directory.chatOrder == before)
-        #expect(store.open.isEmpty)
+        #expect(store.workspace("todo").chats.open.isEmpty)
         draft.choose(other.id)
         store.queueInstruction(draft, on: "mac")
-        #expect(store.open.isEmpty)
+        #expect(store.workspace("todo").chats.open.isEmpty)
         store.queueInstruction(draft, on: "todo")
-        #expect(store.open[other.id] != nil)
-        #expect(store.open[target.id] == nil)
+        #expect(store.workspace("todo").chats.open[other.id] != nil)
+        #expect(store.workspace("todo").chats.open[target.id] == nil)
         #expect(draft.queuedChat == other.id)
     }
 
@@ -97,18 +97,18 @@ struct MobileSessionContractTests {
     @Test func draftsAreScopedToOneComputerAndClearedOnSignOut() {
         let store = AppStore.sample()
         let nav = store.navigator
-        nav.draft(for: "todo").chat = "private"
-        nav.draft(for: "todo").files = "README"
-        nav.draft(for: "todo").instruction = "instruction"
+        store.workspace("todo").chats.draft.chat = "private"
+        store.workspace("todo").files.query = "README"
+        store.workspace("todo").chats.draft.instruction = "instruction"
         nav.openComputer("todo", tab: .files)
         nav.switchComputer(from: "todo", to: "mac")
-        #expect(nav.draft(for: "mac").chat.isEmpty)
-        #expect(nav.draft(for: "todo").chat == "private")
+        #expect(store.workspace("mac").chats.draft.chat.isEmpty)
+        #expect(store.workspace("todo").chats.draft.chat == "private")
         #expect(store.directory.matchingComputers("to-do-list").map(\.id) == ["todo"])
         store.signOut()
-        #expect(nav.draft(for: "todo").chat.isEmpty)
-        #expect(nav.draft(for: "todo").instruction.isEmpty)
-        #expect(nav.draft(for: "todo").files.isEmpty)
+        #expect(store.workspace("todo").chats.draft.chat.isEmpty)
+        #expect(store.workspace("todo").chats.draft.instruction.isEmpty)
+        #expect(store.workspace("todo").files.query.isEmpty)
     }
 
     @Test func providerIdentityDoesNotDependOnTheBundledMarks() {
@@ -165,14 +165,14 @@ struct MobileSessionContractTests {
         c.folderLabels = ["first": "Notes"]
         store.directory.computers = [c]
         store.navigator.openComputer(c.id, tab: .screen)
-        store.navigator.draft(for: c.id).chat = "old draft"
+        store.workspace(c.id).chats.draft.chat = "old draft"
         c.folders = ["other"]
         c.folderLabels = ["other": "Notes"]
         store.reconcilePlaces([c])
         #expect(store.navigator.currentComputer == c.id)
         #expect(store.navigator.computerTab[c.id] == .screen)
-        #expect(store.navigator.draft(for: c.id).chat.isEmpty)
-        #expect(c.validFolder(store.navigator.chatFolder[c.id]) == nil)
+        #expect(store.workspace(c.id).chats.draft.chat.isEmpty)
+        #expect(c.validFolder(store.workspace(c.id).chats.draft.folder) == nil)
     }
 
     @Test func annexBSeparatesBothStartCodeSizes() {

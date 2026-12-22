@@ -181,12 +181,13 @@ impl TranscriptView {
     /// paragraph and repaints any row with active ink reveal spans, touching
     /// ONLY affected rows.
     fn advance_stream_frame(&mut self, cx: &mut Context<Self>) -> bool {
-        let (rows_to_splice, should_follow, keep_going) = {
+        let (rows_to_splice, should_follow, keep_going, handoff) = {
             let mut m = self.model.borrow_mut();
             let now_ms = m.sample_reveal_clock_ms(STREAM_FRAME_MS);
             let mut touched_parts: HashSet<String> = HashSet::new();
             let mut lagging = false;
             let mut text_grew = false;
+            let mut first_paragraph = false;
             let mut height_grew = false;
             let parts = Arc::clone(&m.parts);
             let model = &mut *m;
@@ -197,6 +198,8 @@ impl TranscriptView {
                 let shown = gate.advance(&part.text, now_ms);
                 lagging |= gate.is_pending(&part.text);
                 if model.stream_text.get(id).map(String::len) != Some(shown) {
+                    first_paragraph |=
+                        shown > 0 && model.stream_text.get(id).is_none_or(String::is_empty);
                     model
                         .stream_text
                         .insert(id.clone(), part.text[..shown].to_string());
@@ -268,13 +271,25 @@ impl TranscriptView {
                 rows,
                 text_grew || height_grew,
                 lagging || reveal_active || unfold_active,
+                first_paragraph && m.reply_owns_progress(),
             )
         };
-        let spliced = !rows_to_splice.is_empty();
-        for row in rows_to_splice {
-            self.splice_row(&row, cx);
+        // Reconcile the structural change once. Later frames only remeasure
+        // the affected message, as before.
+        let reconciled = handoff && self.refresh();
+        if reconciled {
+            self.sync_live_timeline_ticker(cx);
+            self.notify_list(cx);
         }
-        if should_follow && spliced && self.following() {
+        let spliced = !rows_to_splice.is_empty();
+        // Replacing the header already invalidates the reply and follows the
+        // tail. Other concurrent reveals may still need their own measurement.
+        if !reconciled || rows_to_splice.len() > 1 {
+            for row in rows_to_splice {
+                self.splice_row(&row, cx);
+            }
+        }
+        if !reconciled && should_follow && spliced && self.following() {
             self.list.scroll_to_end();
         }
         if !keep_going {

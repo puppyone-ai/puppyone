@@ -2,9 +2,6 @@
 //! from one controller snapshot.
 use super::history_presentation::agent_history_notice;
 use super::panel_presentation::{readiness_status_code, session_status_code};
-use crate::agent::contract::display_state::{
-    clean_provisional_title, is_placeholder_session_title,
-};
 use crate::agent::contract::dto::{
     Approval, Capability, DraftReference, Model, PromptMention, Question,
     ReferenceInputCapabilities, RuntimeCatalogEntry, RuntimeReadiness, SlashCommand,
@@ -466,35 +463,17 @@ fn derive_presentation(
     if degraded {
         status_code = "needs-attention".into();
     }
-    // A session still on its default title ("Codex session") is named by
-    // its first prompt, as the session record will be once it persists.
-    let session_title = state
+    let title = state
         .session
         .as_ref()
-        .and_then(|s| non_empty(Some(s.title.as_str())));
-    let prompt_title = || {
-        state
-            .projection
-            .messages
-            .iter()
-            .find(|m| m.role == "user")
-            .map(|m| m.text.as_str())
-            .or(state.pending_prompt.as_deref())
-            .and_then(clean_provisional_title)
-    };
-    let title = match session_title {
-        Some(title) if is_placeholder_session_title(&title, &runtime.runtime_label) => {
-            Some(prompt_title().unwrap_or(title))
-        }
-        title => title,
-    }
-    .unwrap_or_else(|| {
-        if runtime.agent_runtime_selected {
-            runtime.runtime_label.clone()
-        } else {
-            t("agent.header.newChat").to_string()
-        }
-    });
+        .and_then(|s| non_empty(Some(s.title.as_str())))
+        .unwrap_or_else(|| {
+            if runtime.agent_runtime_selected {
+                runtime.runtime_label.clone()
+            } else {
+                t("agent.header.newChat").to_string()
+            }
+        });
     AgentChatPresentation {
         title,
         runtime_label: runtime

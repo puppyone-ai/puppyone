@@ -60,6 +60,10 @@ pub struct MdSpanInfo {
     pub bold: bool,
     pub italic: bool,
     pub strike: bool,
+    /// Only for core math nodes: false for inline, true for display. Keep the
+    /// original delimited text for plain renderers and unsupported expressions.
+    #[uniffi(default = None)]
+    pub math_display: Option<bool>,
 }
 
 #[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
@@ -180,6 +184,10 @@ fn flatten_inlines_inner(inlines: &[Inline], style: Style, out: &mut Vec<MdSpanI
                         bold: style.bold,
                         italic: style.italic,
                         strike: style.strike,
+                        math_display: match inline {
+                            Inline::Math { display, .. } => Some(*display),
+                            _ => None,
+                        },
                     });
                 }
             }
@@ -197,6 +205,7 @@ fn flatten_inlines_inner(inlines: &[Inline], style: Style, out: &mut Vec<MdSpanI
                         bold: style.bold,
                         italic: style.italic,
                         strike: style.strike,
+                        math_display: None,
                     });
                 } else {
                     out.push(MdSpanInfo {
@@ -205,6 +214,7 @@ fn flatten_inlines_inner(inlines: &[Inline], style: Style, out: &mut Vec<MdSpanI
                         bold: style.bold,
                         italic: style.italic,
                         strike: style.strike,
+                        math_display: None,
                     });
                 }
             }
@@ -255,6 +265,7 @@ fn flatten_inlines_inner(inlines: &[Inline], style: Style, out: &mut Vec<MdSpanI
                         bold: style.bold,
                         italic: style.italic,
                         strike: style.strike,
+                        math_display: None,
                     });
                 } else {
                     // Unsafe schemes (e.g. javascript:) stay plain text.
@@ -274,6 +285,7 @@ fn flatten_inlines_inner(inlines: &[Inline], style: Style, out: &mut Vec<MdSpanI
                         bold: style.bold,
                         italic: true,
                         strike: style.strike,
+                        math_display: None,
                     });
                 }
             }
@@ -284,6 +296,7 @@ fn flatten_inlines_inner(inlines: &[Inline], style: Style, out: &mut Vec<MdSpanI
                     bold: style.bold,
                     italic: style.italic,
                     strike: style.strike,
+                    math_display: None,
                 });
             }
             Inline::SoftBreak => out.push(MdSpanInfo {
@@ -292,6 +305,7 @@ fn flatten_inlines_inner(inlines: &[Inline], style: Style, out: &mut Vec<MdSpanI
                 bold: style.bold,
                 italic: style.italic,
                 strike: style.strike,
+                math_display: None,
             }),
             Inline::HardBreak => out.push(MdSpanInfo {
                 text: "\n".into(),
@@ -299,6 +313,7 @@ fn flatten_inlines_inner(inlines: &[Inline], style: Style, out: &mut Vec<MdSpanI
                 bold: style.bold,
                 italic: style.italic,
                 strike: style.strike,
+                math_display: None,
             }),
         }
     }
@@ -421,6 +436,7 @@ fn emit_blocks(blocks: &[Block], indent_depth: u32, quote_depth: u32, out: &mut 
                                     bold: false,
                                     italic: false,
                                     strike: false,
+                                    math_display: None,
                                 });
                             }
                             spans.extend(flatten_inlines(inlines));

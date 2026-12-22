@@ -117,8 +117,6 @@ pub fn visuals(dark: bool) -> Visuals {
             tree_gradient_start: 0.96,
             tree_gradient_end: 0.62,
             sidebar_search: 0.7,
-            filter_active: 0.16,
-            filter_idle: 0.12,
             spinner_track: 0.35,
             remote_badge: 0.14,
             card_selected: 0.22,
@@ -217,7 +215,7 @@ pub fn visuals(dark: bool) -> Visuals {
             linux_rgb: 0x9c7c57,
         },
         sidebar: Sidebar {
-            row_inset: 14.,
+            row_inset: 10.,
             trailing_inset: 10.,
             mark_gap: 3.,
             unread_weight: 600.,

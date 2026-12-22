@@ -1,4 +1,4 @@
-//! Row 1 header bar and `...` computer actions menu for `ContextDrawer`.
+//! Resource tabs, contextual actions and computer toggle for the ADE drawer.
 use super::{ContextDrawer, ContextDrawerEvent, inspector_header_height};
 use crate::features::ui_templates as parts;
 use crate::theme::visuals;
@@ -9,7 +9,7 @@ use crate::{
     theme,
     ui::{
         appearance::ActiveAppearance,
-        components::{ComputerMark, Icon, MenuItem, MenuVariant, PopoverMenu},
+        components::{ComputerMark, Icon, IconButton, Menu, MenuItem, MenuVariant, PopoverMenu},
     },
 };
 use gpui::{prelude::*, *};
@@ -17,17 +17,22 @@ use gpui_kit::{base::h_flex, component::Sizable as _};
 use po_ui_templates::surface::{Node, Slot};
 
 impl ContextDrawer {
-    /// Identity and its menu stay together; resource switches hug the trailing edge.
+    /// Files and Screen lead. Reserve the far end for one stable computer toggle.
     pub(super) fn render_frame(
         &self,
         root: &Node,
         body: AnyElement,
+        showing_files: bool,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let drawer_metrics = visuals::drawer();
         let t = cx.palette();
         let ty = theme::ty().left;
-        let drawer = self.files_browser.read(cx).skin.resolve_drawer();
+        let browser = self.files_browser.read(cx);
+        let drawer = browser.skin.resolve_drawer();
+        let render = browser.skin.regions.drawer_header;
+        let standard = render.is_none() && root.find(Slot::DrawerHeader).is_some();
+        let show_screen_tab = self.screen_tab_available(cx);
         let drawer_ty = drawer.reading.map(|r| r.at(theme::scale().index()));
         let computer = self.resolve_computer(cx);
         let (location, hint) = self.computer_location(&computer, cx);
@@ -44,53 +49,51 @@ impl ContextDrawer {
         let selected_hover_bg = colors.selected_hover;
         let unselected_hover_bg = colors.hover;
 
-        let tab_pill = |id: &'static str, selector: &'static str, selected: bool, label: String| {
-            let fg = if selected { t.text } else { t.muted };
-            let bg = if selected {
-                selected_bg
-            } else {
-                theme::fade(t.hover, 0.)
+        let resource_tab =
+            |id: &'static str, selector: &'static str, selected: bool, label: String| {
+                let hover_bg = if selected {
+                    selected_hover_bg
+                } else {
+                    unselected_hover_bg
+                };
+                h_flex()
+                    .id(id)
+                    .debug_selector(move || selector.into())
+                    .h(px(theme::control_compact()))
+                    .px(px(visuals::spacing().normal))
+                    .items_center()
+                    .rounded(px(visuals::corners().button))
+                    .when(selected, |tab| tab.bg(selected_bg))
+                    .min_w_0()
+                    .text_size(px(ty.content))
+                    .line_height(px(ty.line_height))
+                    .font_weight(if show_screen_tab && (standard || selected) {
+                        FontWeight::MEDIUM
+                    } else {
+                        FontWeight::NORMAL
+                    })
+                    .text_color(if selected { t.text } else { t.muted })
+                    .cursor(theme::navigation_cursor())
+                    .hover(move |s| s.bg(hover_bg).text_color(t.text))
+                    .active(move |s| s.bg(selected_hover_bg).text_color(t.text))
+                    .child(
+                        div()
+                            .max_w(px(drawer_metrics.widths.tab))
+                            .truncate()
+                            .child(label),
+                    )
             };
-            let hover_bg = if selected {
-                selected_hover_bg
-            } else {
-                unselected_hover_bg
-            };
-            h_flex()
-                .id(id)
-                .debug_selector(move || selector.into())
-                .h(px(theme::control_compact()))
-                .px(px(visuals::spacing().normal))
-                .gap(px(visuals::spacing().tight))
-                .items_center()
-                .rounded(px(visuals::corners().button))
-                .bg(bg)
-                .flex_none()
-                .text_size(px(ty.content))
-                .line_height(px(ty.line_height))
-                .font_weight(FontWeight::NORMAL)
-                .text_color(fg)
-                .cursor(theme::navigation_cursor())
-                .hover(move |s| s.bg(hover_bg).text_color(t.text))
-                .child(
-                    div()
-                        .max_w(px(drawer_metrics.widths.tab))
-                        .truncate()
-                        .child(label),
-                )
-        };
 
         let files_selected = matches!(
             self.surface,
             Surface::Files | Surface::Preview | Surface::Browser
         );
-        let show_screen_tab = self.screen_tab_available(cx);
         let screen_selected = show_screen_tab && self.surface == Surface::Screen;
         let history_selected = matches!(self.surface, Surface::Git | Surface::CloudHistory);
         let settings_selected = self.surface == Surface::ComputerSettings;
         let secondary_selected = history_selected || settings_selected;
 
-        let files_tab = tab_pill(
+        let files_tab = resource_tab(
             "inspector-tab-files",
             "inspector-tab-files",
             files_selected,
@@ -99,7 +102,7 @@ impl ContextDrawer {
         .on_click(cx.listener(|_, _, _, cx| cx.emit(ContextDrawerEvent::OpenFiles)));
 
         let screen_tab = show_screen_tab.then(|| {
-            tab_pill(
+            resource_tab(
                 "inspector-tab-screen",
                 "inspector-tab-screen",
                 screen_selected,
@@ -121,7 +124,39 @@ impl ContextDrawer {
             tr("puppytwo.inspector.changes").to_owned()
         };
 
-        let current_view = self.files_browser.read(cx).view_mode(cx);
+        let current_view = browser.view_mode(cx);
+        let screen = self.context.cloud_screen.clone();
+        let show_display_actions = screen_selected && screen.read(cx).display_actions_available(cx);
+        let primary_action = if standard && showing_files && browser.search_in_header() {
+            Some(super::FilesBrowser::search_button(
+                self.files_browser.clone(),
+                cx,
+            ))
+        } else if standard && show_display_actions {
+            let screen = screen.clone();
+            Some(
+                IconButton::new(
+                    "inspector-expand-screen",
+                    Icon::new("maximize-2")
+                        .with_size(px(drawer_metrics.controls.icon))
+                        .stroke(drawer_metrics.lines.icon),
+                )
+                .debug_selector(|| "inspector-expand-screen".into())
+                .small()
+                .color(t.muted)
+                .label(tr("cloud.sandbox.screen.expand"))
+                .on_click(move |_, _, cx| {
+                    screen.update(cx, |s, cx| {
+                        if s.display_actions_available(cx) {
+                            s.set_expanded(true, cx);
+                        }
+                    });
+                })
+                .into_any_element(),
+            )
+        } else {
+            None
+        };
         let collapse_label = tr(if hosted {
             "puppytwo.inspector.collapseCloud"
         } else {
@@ -187,9 +222,16 @@ impl ContextDrawer {
             .debug_selector(|| "inspector-computer-identity".into())
             .group(CHIP_GROUP)
             .accessibility_label(collapse_label)
-            .tooltip(crate::ui::components::tooltip(hint))
-            .min_w(px(drawer_metrics.controls.mark))
-            .flex_shrink(1.)
+            .tooltip(crate::ui::components::tooltip(if hint == computer.label {
+                hint
+            } else {
+                format!("{} · {hint}", computer.label)
+            }))
+            .relative()
+            .when(standard, |d| d.w(px(theme::control_compact())).flex_none())
+            .when(!standard, |d| {
+                d.min_w(px(drawer_metrics.controls.mark)).flex_shrink(1.)
+            })
             .overflow_hidden()
             .h(px(theme::control_compact()))
             .px(px(visuals::spacing().tight))
@@ -197,6 +239,7 @@ impl ContextDrawer {
             .flex_row()
             .gap(px(visuals::spacing().inline))
             .items_center()
+            .justify_center()
             .rounded(px(visuals::corners().button))
             .cursor(theme::clickable_cursor())
             .when(locked_collapse, |d| d.bg(unselected_hover_bg))
@@ -207,26 +250,34 @@ impl ContextDrawer {
                 cx.emit(ContextDrawerEvent::Collapse);
             }))
             .child(leading_logo)
-            .child(
-                crate::features::ui_templates::pane_title(&t)
-                    .flex_shrink(1.)
-                    .max_w(px(drawer_metrics.widths.name))
-                    .text_color(if drawer.header_secondary {
-                        t.sidebar_text
-                    } else {
-                        t.text
-                    })
-                    .when_some(drawer_ty, |d, ty| {
-                        d.text_size(px(ty.title))
-                            .line_height(px(ty.title_line_height))
-                            .font_weight(FontWeight(ty.title_weight))
-                    })
-                    .child(computer.label.clone()),
-            )
-            .when(computer.running, |d| {
+            .when(!standard, |chip| {
+                chip.child(
+                    crate::features::ui_templates::pane_title(&t)
+                        .flex_shrink(1.)
+                        .max_w(px(drawer_metrics.widths.name))
+                        .text_color(if drawer.header_secondary {
+                            t.sidebar_text
+                        } else {
+                            t.text
+                        })
+                        .when_some(drawer_ty, |d, ty| {
+                            d.text_size(px(ty.title))
+                                .line_height(px(ty.title_line_height))
+                                .font_weight(FontWeight(ty.title_weight))
+                        })
+                        .child(computer.label.clone()),
+                )
+            })
+            .when(computer.running && !locked_collapse, |d| {
                 d.child(
                     div()
                         .id("inspector-computer-running-dot")
+                        .when(standard, |dot| {
+                            dot.absolute()
+                                .top(px(visuals::spacing().micro))
+                                .right(px(visuals::spacing().micro))
+                                .group_hover(CHIP_GROUP, |s| s.invisible())
+                        })
                         .size(px(drawer_metrics.controls.status))
                         .flex_none()
                         .rounded_full()
@@ -268,7 +319,11 @@ impl ContextDrawer {
         let host = cx.weak_entity();
         let history_title = history_label.clone();
         let actions_menu = PopoverMenu::new("inspector-computer-more-menu")
-            .anchor(Anchor::TopLeft)
+            .anchor(if standard {
+                Anchor::TopRight
+            } else {
+                Anchor::TopLeft
+            })
             .offset(px(visuals::spacing().tight))
             .open(self.actions_menu_open)
             .on_open_change({
@@ -288,6 +343,23 @@ impl ContextDrawer {
                     .variant(MenuVariant::SidebarAction)
                     .min_w(px(drawer_metrics.widths.menu))
                     .keyboard_navigation();
+                if show_display_actions {
+                    let screen = screen.clone();
+                    menu = menu
+                        .item(
+                            MenuItem::new(tr("cloud.sandbox.screen.displayOptions"))
+                                .selector("inspector-menu-display-options")
+                                .icon("monitor")
+                                .submenu(move |_, cx| {
+                                    screen.read(cx).display_options_menu(
+                                        &screen,
+                                        Menu::new("inspector-screen-options"),
+                                        cx,
+                                    )
+                                }),
+                        )
+                        .separator();
+                }
                 if files_selected {
                     for (mode, selector, icon_name, label_key) in [
                         (
@@ -451,7 +523,6 @@ impl ContextDrawer {
             });
 
         let mut body = Some(body);
-        let render = self.files_browser.read(cx).skin.regions.drawer_header;
         if render.is_none() && root.find(Slot::DrawerHeader).is_none() {
             let mut files = Some(files_tab.into_any_element());
             let mut screen = screen_tab.map(IntoElement::into_any_element);
@@ -486,7 +557,7 @@ impl ContextDrawer {
                     Slot::FilesButton => files.take()?,
                     Slot::ScreenButton => screen.take()?,
                     Slot::More => more.take()?,
-                    Slot::HistoryButton => tab_pill(
+                    Slot::HistoryButton => resource_tab(
                         "inspector-tab-history",
                         "inspector-tab-history",
                         history_selected,
@@ -495,7 +566,7 @@ impl ContextDrawer {
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ContextDrawerEvent::OpenHistory)))
                     .into_any_element(),
                     Slot::SettingsButton => {
-                        tab_pill(
+                        resource_tab(
                             "inspector-tab-settings",
                             "inspector-tab-settings",
                             settings_selected,
@@ -577,11 +648,12 @@ impl ContextDrawer {
             ];
         }
         let header = header
-            .child(computer_chip)
-            .child(actions_menu)
-            .child(spacer)
+            .child(files_tab)
             .children(screen_tab)
-            .child(files_tab);
+            .child(spacer)
+            .children(primary_action)
+            .child(actions_menu)
+            .child(computer_chip);
         let mut header = Some(header);
         parts::children(root, |n| match n.slot {
             Slot::DrawerHeader => {

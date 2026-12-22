@@ -26,19 +26,20 @@ struct HomeAndPlacesTests {
     }
 
     @Test func filesBackConsumesOneComponentAndRejectsStaleGestures() {
-        let nav = Navigator()
+        let store = AppStore.sample()
+        let nav = store.navigator
         let host = "device:windows"
         let nested = ["grant-id", "notes"]
         nav.openComputer(host, tab: .files)
         nav.showFolder(nested, on: host)
-        nav.draft(for: host).files = ".md"
-        nav.draft(for: host).chat = "draft"
+        store.workspace(host).files.query = ".md"
+        store.workspace(host).chats.draft.chat = "draft"
         nav.showFolder(["workspace"], on: "todo")
         nav.upOneFolder(on: host, from: nested)
         nav.upOneFolder(on: host, from: nested)
         #expect(nav.filesPath[host] == ["grant-id"])
-        #expect(nav.draft(for: host).files.isEmpty)
-        #expect(nav.draft(for: host).chat == "draft")
+        #expect(store.workspace(host).files.query.isEmpty)
+        #expect(store.workspace(host).chats.draft.chat == "draft")
         #expect(nav.filesPath["todo"] == ["workspace"])
         nav.computerTab[host] = .chats
         nav.upOneFolder(on: host, from: ["grant-id"])
@@ -141,11 +142,12 @@ struct HomeAndPlacesTests {
     }
 
     @Test func chatFolderRemembersChoiceAndFileTilesUseDesktopKinds() {
-        let nav = Navigator()
-        nav.chatFolder["todo"] = "notes"
-        #expect(nav.chatFolder["todo"] == "notes")
-        nav.reset()
-        #expect(nav.chatFolder.isEmpty)
+        let store = AppStore.sample()
+        let draft = store.workspace("todo").chats.draft
+        draft.folder = "notes"
+        #expect(store.workspace("todo").chats.draft.folder == "notes")
+        store.signOut()
+        #expect(store.workspace("todo").chats.draft.folder == nil)
         for kind in ["folder", "markdown", "context-map", "spreadsheet", "code", "pdf"] {
             #expect(FileTile.kinds.contains(kind))
         }

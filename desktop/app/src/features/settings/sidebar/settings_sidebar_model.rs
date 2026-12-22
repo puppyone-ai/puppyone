@@ -52,14 +52,10 @@ pub struct Foot {
     pub switcher: bool,
     pub items: Vec<Item>,
 }
-/// The space Settings manages, as its pages see it.
+/// Settings for the selected organization. A default may have any role.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Scope {
-    /// The account's own space. It lists Members only while someone else is
-    /// already in it, so nobody already invited is stranded.
-    Personal { members: bool },
-    /// A space people share; its settings are its owner's.
-    Team { owner: bool },
+pub struct Scope {
+    pub owner: bool,
 }
 #[derive(Clone, Copy, Default)]
 pub struct Visibility {
@@ -191,51 +187,31 @@ pub fn groups(visibility: Visibility) -> Vec<Group> {
     groups.retain(|g| !g.items.is_empty());
     groups
 }
-/// The foot: the space's pages behind its switcher. Personal is the person:
-/// their account and plan; a team space its members, its plan and, for its
-/// owner, its settings. Without a space, the account (and with Cloud +
-/// Payments the plans, which read as prices with a way to sign in).
+/// The account is always reachable, including from a team organization.
 pub fn foot(visibility: Visibility) -> Foot {
     use Page::*;
     let mut items = vec![];
-    let switcher = match visibility.scope.filter(|_| visibility.cloud_enabled) {
-        Some(Scope::Personal { members }) => {
-            if visibility.account_available {
-                items.push(item(Account, "settings.sidebar.account", "user-round"));
-            }
-            if members {
-                items.push(item(Space, "settings.space.membersAndSettings", "users"));
-            }
-            if visibility.payments_enabled {
-                items.push(item(Plan, "settings.sidebar.seats", "credit-card"));
-            }
-            true
-        }
-        Some(Scope::Team { owner }) => {
-            items.push(item(Space, "settings.space.membersAndSettings", "users"));
-            if visibility.payments_enabled {
-                items.push(item(Plan, "settings.sidebar.seats", "credit-card"));
-            }
-            if owner {
-                items.push(item(
-                    SpaceSettings,
-                    "settings.space.settings",
-                    "sliders-horizontal",
-                ));
-            }
-            true
-        }
-        None => {
-            if visibility.account_available {
-                items.push(item(Account, "settings.sidebar.account", "user-round"));
-            }
-            if visibility.cloud_enabled && visibility.payments_enabled {
-                items.push(item(Plan, "settings.sidebar.seats", "credit-card"));
-            }
-            false
-        }
-    };
-    Foot { switcher, items }
+    let scope = visibility.scope.filter(|_| visibility.cloud_enabled);
+    if visibility.account_available {
+        items.push(item(Account, "settings.sidebar.account", "user-round"));
+    }
+    if scope.is_some() {
+        items.push(item(Space, "settings.space.membersAndSettings", "users"));
+    }
+    if visibility.cloud_enabled && visibility.payments_enabled {
+        items.push(item(Plan, "settings.sidebar.seats", "credit-card"));
+    }
+    if scope.is_some_and(|s| s.owner) {
+        items.push(item(
+            SpaceSettings,
+            "settings.space.settings",
+            "sliders-horizontal",
+        ));
+    }
+    Foot {
+        switcher: scope.is_some(),
+        items,
+    }
 }
 /// `isSettingsSectionAvailable`.
 pub fn available(page: Page, visibility: Visibility) -> bool {

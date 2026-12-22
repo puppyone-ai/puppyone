@@ -74,7 +74,7 @@ final class RefreshPipelineTests: XCTestCase {
         let store = AppStore.sample()
         let handle = SlowChatHandle(readTime: .milliseconds(200))
         // "c1" is idle in the sample data, so the sample simulator never touches it.
-        store.open["c1"] = handle
+        store.workspace("todo").chats.open["c1"] = handle
 
         let clock = ContinuousClock()
         let started = clock.now
@@ -98,13 +98,13 @@ final class RefreshPipelineTests: XCTestCase {
     func testACallDuringAReadWaitsForTheFollowUpRead() async {
         let store = AppStore.sample()
         let handle = ControlledChatHandle()
-        store.open["c1"] = handle
+        store.workspace("todo").chats.open["c1"] = handle
 
-        let first = Task { await store.refreshChatAsync("c1") }
+        let first = Task { await store.chats(for: "c1")?.refreshChatAsync("c1") }
         await handle.waitUntilPending(1)
         var secondDone = false
         let second = Task {
-            await store.refreshChatAsync("c1")
+            await store.chats(for: "c1")?.refreshChatAsync("c1")
             secondDone = true
         }
         await Task.yield()
@@ -141,13 +141,13 @@ final class RefreshPipelineTests: XCTestCase {
     func testClosingAChatDiscardsTheReadStillInFlight() async {
         let store = AppStore.sample()
         let handle = ControlledChatHandle()
-        store.open["c1"] = handle
+        store.workspace("todo").chats.open["c1"] = handle
         let before = store.directory.chat("c1")?.t
 
-        let task = Task { await store.refreshChatAsync("c1") }
+        let task = Task { await store.chats(for: "c1")?.refreshChatAsync("c1") }
         await handle.waitUntilPending(1)
-        store.closeChat("c1")
-        XCTAssertNil(store.open["c1"])
+        store.workspace("todo").chats.closeChat("c1")
+        XCTAssertNil(store.workspace("todo").chats.open["c1"])
         XCTAssertTrue(handle.left)
 
         handle.resolve(at: 0, snapshot: .titled("Late"))
@@ -155,25 +155,63 @@ final class RefreshPipelineTests: XCTestCase {
         XCTAssertEqual(store.directory.chat("c1")?.t, before)
     }
 
+    func testSwitchingTabsKeepsOneRemoteReaderUntilLeavingTheComputer() throws {
+        let store = AppStore.sample()
+        let nav = store.navigator
+        let handle = ControlledChatHandle()
+        store.workspace("todo").chats.open["c1"] = handle
+        nav.openComputer("todo")
+        nav.path.append(.chat("c1"))
+        nav.selectTab(.files, on: "todo")
+        XCTAssertFalse(handle.left)
+        nav.path.append(.file("todo", ["workspace", "README.md"]))
+        nav.selectTab(.chats, on: "todo")
+        XCTAssertTrue(store.workspace("todo").chats.open["c1"] as? ControlledChatHandle === handle)
+        nav.selectTab(.screen, on: "todo")
+        nav.path.removeAll()
+        XCTAssertTrue(handle.left)
+        XCTAssertNil(store.workspace("todo").chats.open["c1"])
+    }
+
+    func testDiscardingAParkedReplyReleasesTheReader() {
+        for action in ["draft", "differentChat", "removed"] {
+            let store = AppStore.sample()
+            let nav = store.navigator
+            let handle = ControlledChatHandle()
+            store.workspace("todo").chats.open["c1"] = handle
+            nav.openComputer("todo")
+            nav.path.append(.chat("c1"))
+            nav.selectTab(.files, on: "todo")
+            XCTAssertFalse(handle.left)
+            switch action {
+            case "draft": nav.selectTab(.chats, on: "todo", atRoot: true)
+            case "differentChat": nav.path.append(.chat("c2"))
+            default: nav.removeChatRoutes("c1")
+            }
+            XCTAssertTrue(handle.left)
+            XCTAssertNil(store.workspace("todo").chats.open["c1"])
+        }
+    }
+
     func testClosingKeepsWorkingAndApprovalChatsOpen() throws {
         let store = AppStore.sample()
         let handle = ControlledChatHandle()
-        store.open["c1"] = handle
+        store.workspace("todo").chats.open["c1"] = handle
         let chat = try XCTUnwrap(store.directory.chat("c1"))
 
         chat.st = .working
-        store.closeChat("c1")
-        XCTAssertNotNil(store.open["c1"])
+        store.workspace("todo").chats.closeChat("c1")
+        XCTAssertNotNil(store.workspace("todo").chats.open["c1"])
         XCTAssertFalse(handle.left)
 
         chat.st = .approval
-        store.closeChat("c1")
-        XCTAssertNotNil(store.open["c1"])
+        store.workspace("todo").chats.closeChat("c1")
+        XCTAssertNotNil(store.workspace("todo").chats.open["c1"])
         XCTAssertFalse(handle.left)
 
         chat.st = .done
-        store.closeChat("c1")
-        XCTAssertNil(store.open["c1"])
+        store.workspace("todo").chats.closeChat("c1")
+        XCTAssertNil(store.workspace("todo").chats.open["c1"])
         XCTAssertTrue(handle.left)
     }
 
@@ -181,16 +219,16 @@ final class RefreshPipelineTests: XCTestCase {
         let store = AppStore.sample()
         XCTAssertTrue(store.signedIn)
         let handle = ControlledChatHandle()
-        store.open["c1"] = handle
+        store.workspace("todo").chats.open["c1"] = handle
         store.navigator.path = [.computer("todo")]
 
-        let task = Task { await store.refreshChatAsync("c1") }
+        let task = Task { await store.chats(for: "c1")?.refreshChatAsync("c1") }
         await handle.waitUntilPending(1)
         store.backendDidUpdateAccount(AccountInfo(state: .signedOut, email: nil, error: nil), signedIn: false)
 
         XCTAssertFalse(store.signedIn)
         XCTAssertTrue(handle.left)
-        XCTAssertTrue(store.open.isEmpty)
+        XCTAssertTrue(store.workspaces.isEmpty)
         XCTAssertTrue(store.navigator.path.isEmpty)
         XCTAssertTrue(store.directory.computers.isEmpty)
         XCTAssertTrue(store.directory.chatOrder.isEmpty)

@@ -119,6 +119,19 @@ pub struct Fake {
     pub tunnels: Mutex<Vec<String>>,
     pub revoked: Mutex<Vec<String>>,
 }
+#[cfg(test)]
+impl Fake {
+    /// Exercise the production SSH byte bridge on both ends of a routed socket.
+    pub(crate) fn ssh_stream(
+        &self,
+        client: Box<dyn Socket>,
+        server: Box<dyn Socket>,
+    ) -> tokio::io::DuplexStream {
+        let host = self.host.clone();
+        tokio::spawn(async move { host.serve(bytes(server), FOLDER.into()).await });
+        bytes(client)
+    }
+}
 impl Cloud for Fake {
     fn catalog(&self) -> Result<Value, HostError> {
         let mut capabilities = vec![
@@ -346,17 +359,23 @@ pub mod agent_peer {
                     session: None,
                     runs: runs.iter().filter(|r|r.session_id == session_id).cloned().collect(),
                 },
-                Request::ListSessions { .. } => Response::Sessions {
-                    directory: None,
-                    sessions: runs
-                        .iter()
+                Request::ListSessions { .. } | Request::ProjectDirectory { .. } => {
+                    let mut seen = std::collections::HashSet::new();
+                    let sessions = runs.iter().filter(|r| seen.insert(&r.session_id))
                         .map(|r| SessionSummary {
                             id: r.session_id.clone(),
                             title: Some(r.prompt.clone()),
                             provider_id: r.provider_id.clone(),
                             ..Default::default()
-                        })
-                        .collect(),
+                        }).collect();
+                    if matches!(request, Request::ListSessions { .. }) {
+                        Response::Sessions { sessions }
+                    } else {
+                        use crate::agent::contract::chat_directory::ProjectDirectory;
+                        let mut directory = ProjectDirectory::single_folder(sessions);
+                        directory.revision = "test".into();
+                        Response::Projects { directory, next: 0 }
+                    }
                 },
                 Request::Receipt { request_id } => Response::Receipt {
                     run: runs.iter().find(|r|r.request_id == request_id).cloned(),

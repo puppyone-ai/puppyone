@@ -95,9 +95,11 @@ impl WindowPreferences {
             .sidebar
             .width
             .unwrap_or_else(|| {
-                if p.experimental.left_sidebar_layout
-                    == crate::features::settings::LeftSidebarLayout::ComputerGrid
-                {
+                use crate::features::settings::LeftSidebarLayout;
+                if matches!(
+                    p.experimental.left_sidebar_layout,
+                    LeftSidebarLayout::ComputerGrid | LeftSidebarLayout::Arc
+                ) {
                     DEFAULT_AGENT_WIDTH
                 } else {
                     DEFAULT_EXPLORER_WIDTH

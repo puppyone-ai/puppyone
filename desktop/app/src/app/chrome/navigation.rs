@@ -68,9 +68,10 @@ pub(super) fn rows(
     };
     let cloud = crate::features::flags::cloud_enabled(preferences, cx);
     let spaces: Vec<_> = if cloud {
-        crate::features::cloud::global_machines_read(cx)
-            .map(|s| s.machines().to_vec())
-            .unwrap_or_default()
+        crate::features::cloud::active_organization(cx)
+            .cloned()
+            .into_iter()
+            .collect::<Vec<_>>()
     } else {
         vec![]
     };
@@ -114,7 +115,7 @@ pub(super) fn rows(
     // A space belongs to the account that starts it.
     if cloud && signed_in == Some(true) {
         places.push(
-            MenuItem::new(tr("settings.space.create"))
+            MenuItem::new(tr("native.organization.create"))
                 .icon_sized(Icon::new("plus").with_size(px(15.)).stroke(2.))
                 .on_click(action(Navigate::CreateSpace)),
         );

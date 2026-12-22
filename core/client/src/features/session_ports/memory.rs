@@ -372,15 +372,20 @@ impl AgentSessionPort for MemorySessionPort {
                 .clone()
                 .unwrap_or_else(|| Self::alloc_id(&mut store, "local-session"));
             let run_id = Self::alloc_id(&mut store, "local-run");
-            store
-                .sessions
-                .entry(session_id.clone())
-                .or_insert_with(|| SessionSummary {
-                    id: session_id.clone(),
-                    title: Some(payload.prompt.chars().take(80).collect()),
-                    provider_id: payload.provider_id.clone(),
-                    ..SessionSummary::default()
-                });
+            let record =
+                store
+                    .sessions
+                    .entry(session_id.clone())
+                    .or_insert_with(|| SessionSummary {
+                        id: session_id.clone(),
+                        title: crate::agent::contract::display_state::clean_provisional_title(
+                            &payload.prompt,
+                        ),
+                        provider_id: payload.provider_id.clone(),
+                        ..SessionSummary::default()
+                    });
+            self.sessions
+                .install_title(&session_id, record.title.clone());
             let initial = DurableRun {
                 id: run_id.clone(),
                 session_id: session_id.clone(),

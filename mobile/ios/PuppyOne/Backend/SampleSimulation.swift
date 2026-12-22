@@ -271,3 +271,27 @@ final class SampleChatHandle: ChatHandle {
     func approve(requestId: String, decision: Decision) { backend?.approveChat(handle: self, decision: decision) }
     func leave() {}
 }
+
+#if DEBUG
+extension SampleBackend {
+    /// Deliberately list a named project before the host's default bucket.
+    func sampleProjects(_ computer: String) -> PersonalHistoryPage {
+        let projects = [
+            PersonalChatProject(id: "ios", name: "PuppyOne iOS", sessions: ["preview", "tabs"]),
+            PersonalChatProject(id: "home", name: "", sessions: ["steam", "running"]),
+            PersonalChatProject(id: "web", name: "Website", sessions: ["pricing"])
+        ]
+        func row(_ id: String, _ title: String, _ agent: String) -> SessionInfo {
+            SessionInfo(id: id, computerId: computer, title: title, agentId: agent, ownerName: nil,
+                        updatedAt: "2026-12-17T00:00:00Z", shared: false, activity: nil)
+        }
+        return PersonalHistoryPage(projects: projects, historyOnly: [], rows: [
+            row("running", "查看正在运行的应用", "codex"),
+            row("steam", "Open Steam Store", "antigravity"),
+            row("tabs", "Keep chat drafts across tabs", "codex"),
+            row("preview", "优化 Markdown 文件预览", "codex"),
+            row("pricing", "Update the pricing page", "antigravity")
+        ], complete: true)
+    }
+}
+#endif

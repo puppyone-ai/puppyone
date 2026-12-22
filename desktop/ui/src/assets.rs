@@ -158,6 +158,7 @@ embedded! {
     "icons" / "mouse-pointer-2.svg",
     "icons" / "native-check.svg",
     "icons" / "os-apple.svg",
+    "icons" / "os-linux.svg",
     "icons" / "os-win.svg",
     "icons" / "overflow-dots.svg",
     "icons" / "panel-left.svg",

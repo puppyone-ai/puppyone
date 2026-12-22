@@ -14,11 +14,10 @@ use crate::{
     ui::{
         appearance::ActiveAppearance,
         components::{
-            Icon, MenuItem, PersonMark, PopoverMenu, RowVariant, SidebarRow, SurfaceCorners,
-            SurfaceStyledExt,
+            Icon, MenuItem, PopoverMenu, RowVariant, SidebarRow, SurfaceCorners, SurfaceStyledExt,
         },
     },
-    workspace::cloud::machines::{CloudMachine, PlanKey, mark_initial, mark_tone},
+    workspace::cloud::machines::{OrganizationMembership, PlanKey},
 };
 use gpui::{prelude::*, *};
 use gpui_kit::{
@@ -26,27 +25,14 @@ use gpui_kit::{
     component::Sizable as _,
 };
 
-/// The mark a space is shown with: Personal is the person, every other
-/// space its rounded square.
-pub(in crate::features::settings) fn scope_mark(
-    space: &CloudMachine,
-    email: Option<&str>,
-) -> AnyElement {
-    match email.filter(|_| space.is_default) {
-        Some(email) => {
-            PersonMark::new(mark_tone(email) as usize, mark_initial(email)).into_any_element()
-        }
-        None => crate::features::cloud::machine_mark(space).into_any_element(),
-    }
-}
 /// The reader's role and the space's plan, as the switcher's menu says them.
-fn role_and_plan(space: &CloudMachine) -> String {
+fn role_and_plan(space: &OrganizationMembership) -> String {
     let plan = tr(&format!(
         "native.plan.name.{}",
         PlanKey::of(space.plan_id.as_deref().unwrap_or("free")).key()
     ))
     .to_owned();
-    match space.role.as_deref().filter(|_| !space.is_default) {
+    match space.role.as_deref() {
         Some(role) => {
             let key = format!("native.space.role.{role}");
             match tr(&key) {
@@ -179,7 +165,7 @@ impl SettingsWorkspaceSurface {
     /// opens on the space's own `pages`.
     fn scope_switcher(
         &self,
-        current: &CloudMachine,
+        current: &OrganizationMembership,
         pages: Vec<Item>,
         menu_width: f32,
         cx: &mut Context<Self>,
@@ -188,11 +174,10 @@ impl SettingsWorkspaceSurface {
         let left = theme::scale().agent_metrics().left;
         let on_page = pages.iter().any(|item| item.page == self.page);
         let page = self.page;
-        let email = crate::features::cloud::account::snapshot(cx)
-            .and_then(|s| s.account)
-            .map(|a| a.email);
-        let spaces = crate::features::cloud::global_machines_read(cx)
-            .map(|s| s.machines().to_vec())
+        let memberships = crate::features::cloud::current_memberships(cx);
+        let authority = memberships.and_then(|m| m.authority()).map(str::to_owned);
+        let spaces = memberships
+            .map(|m| m.machines().to_vec())
             .unwrap_or_default();
         let entity = cx.entity();
         let current_id = current.id.clone();
@@ -200,7 +185,7 @@ impl SettingsWorkspaceSurface {
             .debug_selector(|| "settings-scope".into())
             .palette(t)
             .variant(RowVariant::Nav)
-            .leading(scope_mark(current, email.as_deref()))
+            .leading(crate::features::cloud::machine_mark(current).into_any_element())
             .label(crate::features::cloud::machine_name(current))
             .selected(on_page)
             .text_size(px(left.content))
@@ -227,16 +212,23 @@ impl SettingsWorkspaceSurface {
                         .text_color(t.subtle)
                         .child(label.to_owned())
                 };
-                let option = |space: &CloudMachine| {
+                let option = |space: &OrganizationMembership| {
                     let id = space.id.clone();
                     let entity = entity.clone();
                     let chosen = space.id == current_id;
+                    let authority = authority.clone();
                     let mut item = MenuItem::new(crate::features::cloud::machine_name(space))
-                        .icon_element(scope_mark(space, email.as_deref()))
+                        .icon_element(
+                            crate::features::cloud::machine_mark(space).into_any_element(),
+                        )
                         .detail_below(role_and_plan(space))
                         .on_click(move |_, cx| {
-                            let id = id.clone();
-                            entity.update(cx, |s, cx| s.switch_scope(id, cx));
+                            if crate::features::cloud::current_memberships(cx)
+                                .and_then(|m| m.authority())
+                                == authority.as_deref()
+                            {
+                                entity.update(cx, |s, cx| s.switch_scope(id.clone(), cx));
+                            }
                         });
                     if chosen {
                         item = item
@@ -283,7 +275,7 @@ impl SettingsWorkspaceSurface {
                 }
                 let entity = entity.clone();
                 menu.separator().item(
-                    MenuItem::new(tr("settings.space.create"))
+                    MenuItem::new(tr("native.organization.create"))
                         .icon_sized(Icon::new("plus").with_size(px(15.)).stroke(2.))
                         .on_click(move |_, cx| {
                             entity.update(cx, |_, cx| cx.emit(SettingsEvent::CreateSpace))

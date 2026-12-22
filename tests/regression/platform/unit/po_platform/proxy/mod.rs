@@ -3,18 +3,23 @@ use core::prelude::v1::test;
 
 #[test]
 fn loopback_urls_always_bypass_proxy() {
-    assert!(is_loopback(
-        &reqwest::Url::parse("http://localhost:3000").unwrap()
-    ));
-    assert!(is_loopback(
-        &reqwest::Url::parse("http://127.0.0.1:8080/a").unwrap()
-    ));
-    assert!(is_loopback(
-        &reqwest::Url::parse("http://[::1]:8080/a").unwrap()
-    ));
-    assert!(!is_loopback(
-        &reqwest::Url::parse("https://api.puppyone.ai/api/v1").unwrap()
-    ));
+    for target in [
+        "http://localhost:3000",
+        "http://127.0.0.1:8080/a",
+        "http://[::1]:8080/a",
+        "ws://localhost.:80",
+        "wss://127.0.0.2",
+        "ws://[::ffff:127.0.0.1]",
+    ] {
+        assert!(is_loopback(&url::Url::parse(target).unwrap()));
+    }
+    for target in [
+        "https://api.puppyone.ai/api/v1",
+        "wss://localhost.example",
+        "wss://10.0.0.1",
+    ] {
+        assert!(!is_loopback(&url::Url::parse(target).unwrap()));
+    }
 }
 
 #[test]

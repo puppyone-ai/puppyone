@@ -23,18 +23,11 @@ final class AppStore: BackendSink {
     @ObservationIgnored let preferences: Preferences
     @ObservationIgnored let directory: ChatDirectory
 
-    @ObservationIgnored var open: [String: any ChatHandle] = [:]
-    @ObservationIgnored var retiring = Set<String>()
+    @ObservationIgnored private(set) var workspaces: [String: ComputerWorkspace] = [:]
     @ObservationIgnored var pushToken: String?
     @ObservationIgnored var pushRevision = 0
     @ObservationIgnored var pushReady = false
     @ObservationIgnored var signingOut = false
-    @ObservationIgnored var snapshotGate = SnapshotGate()
-    @ObservationIgnored var reads = SingleFlight<String>()
-    @ObservationIgnored private var readWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
-    @ObservationIgnored lazy var chatCoalescer = Coalescer<String>(window: .milliseconds(50)) { [weak self] id in
-        self?.refreshChat(id)
-    }
 
     var capabilities: Capabilities { Capabilities(backend) }
     var account: AccountInfo?
@@ -50,8 +43,7 @@ final class AppStore: BackendSink {
     var pickerOrder: [String]
     var quietColors: [String]
 
-    var filesState: [String: FilesState] = [:]
-    var screens: [String: ScreenFeed] = [:]
+    @ObservationIgnored let fileRegistry = FileRegistry()
     var computerAgents: [String: ComputerAgentsInfo] = [:]
     var copiedDeviceCode: String?
 
@@ -76,7 +68,7 @@ final class AppStore: BackendSink {
         self.pickerOrder = initial.pickerOrder
         self.quietColors = initial.quietColors
         recomputePresence()
-        navigator.releaseInput = { [weak self] id in _ = self?.screenFeed(id)?.control(false) }
+        navigator.didNavigate = { [weak self] in self?.navigationChanged() }
         backend.attach(sink: self)
         #if DEBUG
         if StressFeed.targetChatId != nil {
@@ -120,105 +112,27 @@ final class AppStore: BackendSink {
         }
     }
 
-    // MARK: Chats
+    // MARK: Computer workspaces
 
-    func openChat(_ id: String) {
-        retiring.remove(id)
-        guard open[id] == nil, let ch = directory.chat(id) else { return }
-        do {
-            open[id] = try backend.chats.openChat(chat: ch) { [weak self] in
-                self?.chatCoalescer.schedule(id)
-            }
-            refreshChat(id)
-        } catch {
-            ch.error = error.localizedDescription
+    func workspace(_ cid: String) -> ComputerWorkspace {
+        if let existing = workspaces[cid] { return existing }
+        let chats = WorkspaceChats(cid: cid, backend: backend, directory: directory, preferences: preferences,
+                                   pushReady: { [weak self] in self?.pushReady == true }) { [weak self] in
+            guard let self else { return }
+            self.recomputePresence()
+            LiveActivities.sync(self)
         }
+        let next = ComputerWorkspace(chats: chats, files: WorkspaceFiles(cid: cid, backend: backend, directory: directory))
+        workspaces[cid] = next
+        return next
     }
 
-    /// Opens the chat afresh: its first read failed and the person asked again.
-    func reopenChat(_ id: String) {
-        if let live = open[id] {
-            chatCoalescer.cancel(id)
-            reads.dropPending(id)
-            snapshotGate.invalidate(for: id)
-            live.leave()
-            open[id] = nil
-        }
-        directory.chat(id)?.error = nil
-        openChat(id)
+    func removeWorkspace(_ cid: String) {
+        workspaces.removeValue(forKey: cid)?.shutdown()
     }
 
-    func closeChat(_ id: String) {
-        guard let live = open[id] else { return }
-        let st = directory.chat(id)?.st
-        guard st != .working && st != .approval else {
-            retiring.insert(id)
-            return
-        }
-        retiring.remove(id)
-        chatCoalescer.cancel(id)
-        reads.dropPending(id)
-        snapshotGate.invalidate(for: id)
-        live.leave()
-        open[id] = nil
-    }
-
-    func refreshChat(_ id: String) {
-        Task { [weak self] in
-            await self?.refreshChatAsync(id)
-        }
-    }
-
-    /// Reads the chat and applies it; returns once a read that started after this call is applied.
-    ///
-    /// At most one read per chat runs at a time. Calls that arrive meanwhile collapse into one
-    /// follow-up read and wait for it, so slow bridge reads never queue up behind each other.
-    func refreshChatAsync(_ id: String) async {
-        guard reads.start(id) else {
-            await withCheckedContinuation { readWaiters[id, default: []].append($0) }
-            return
-        }
-        repeat {
-            let covered = readWaiters.removeValue(forKey: id) ?? []
-            await readAndApply(id)
-            covered.forEach { $0.resume() }
-        } while reads.finish(id)
-        // The follow-up read was dropped (chat closed or signed out): release whoever waited for it.
-        readWaiters.removeValue(forKey: id)?.forEach { $0.resume() }
-    }
-
-    private func readAndApply(_ id: String) async {
-        guard let live = open[id] ?? backend.chats.existingChatHandle(id) else { return }
-        let gen = snapshotGate.begin(for: id)
-        let snap = await live.snapshot()
-        applySnapshot(snap, for: id, generation: gen)
-    }
-
-    func applySnapshot(_ snap: ChatSnapshot, for id: String, generation: UInt64) {
-        guard snapshotGate.isCurrent(generation, for: id), let ch = directory.chat(id) else {
-            ChatSignpost.snapshotDiscarded()
-            return
-        }
-        ChatSignpost.measureMainRefresh {
-            let before = ch.activityDigest
-            let was = ch.st
-            let compName = directory.computer(ch.c)?.name
-            ChatSignpost.measureChatApply {
-                ch.apply(snap, computerName: compName)
-            }
-            if was == .working && ch.st == .done && ch.error == nil {
-                Notifications.notifyDone(ch, enabled: preferences.notifyFinish && !pushReady)
-                if syncsRemoteHistory { backend.directory.loadSessions(computerId: ch.c) }
-            }
-            if ch.st == .approval && (was != .approval || before.requestId != ch.approvalId) {
-                Notifications.notifyNeedsYou(ch, enabled: preferences.notifyNeedsMe && !pushReady)
-            }
-            if ch.st == .done && retiring.contains(id) { closeChat(id) }
-            if before != ch.activityDigest {
-                recomputePresence()
-                LiveActivities.sync(self)
-            }
-        }
+    func chats(for id: String) -> WorkspaceChats? {
+        directory.chat(id).map { workspace($0.c).chats }
     }
 
     @discardableResult
@@ -258,40 +172,17 @@ final class AppStore: BackendSink {
     func send(_ chatId: String, text: String, attachments: [String] = []) -> Bool {
         guard signedIn, !signingOut, let ch = directory.chat(chatId), !ch.teammate,
               let computer = directory.computer(ch.c), computer.canSend(in: ch.f) else { return false }
-        openChat(chatId)
-        guard let live = open[chatId] ?? backend.chats.existingChatHandle(chatId) else { return false }
-        do {
-            try live.send(text: text, attachments: attachments)
-        } catch {
-            ch.error = (error as? MobileError)?.text ?? error.localizedDescription
-            return false
-        }
-        if ch.st == .draft || ch.t == "New chat" { ch.t = String(text.prefix(40)) }
-        ch.updated = .now
-        ch.tm = Chat.compactTime(.now)
-        refreshChat(chatId)
-        return true
-    }
-
-    func stop(_ chatId: String) {
-        (open[chatId] ?? backend.chats.existingChatHandle(chatId))?.stop()
-        refreshChat(chatId)
+        return workspace(ch.c).chats.send(ch, text: text, attachments: attachments)
     }
 
     func canDecide(_ chatId: String) -> Bool {
         directory.chat(chatId).map {
-            backend.chats.canDecideApproval(chat: $0, isOpen: open[chatId] != nil)
+            backend.chats.canDecideApproval(chat: $0, isOpen: workspaces[$0.c]?.chats.open[chatId] != nil)
         } ?? false
     }
 
     func decide(_ chatId: String, _ d: Decision, requestId: String? = nil) {
-        guard let live = open[chatId] ?? backend.chats.existingChatHandle(chatId),
-              let req = directory.chat(chatId)?.approvalId,
-              requestId == req || (requestId == nil && !syncsRemoteHistory) else {
-            return
-        }
-        live.approve(requestId: req, decision: d)
-        refreshChat(chatId)
+        chats(for: chatId)?.decide(chatId, d, requestId: requestId)
     }
 
     func renameChat(_ id: String, to name: String) {
@@ -303,29 +194,12 @@ final class AppStore: BackendSink {
 
     func deleteChat(_ id: String) {
         guard capabilities.chatEdits else { return }
+        chats(for: id)?.invalidate(id)
         backend.chatEditing?.deleteChat(id)
         directory.removeChats { $0.id == id }
         navigator.removeChatRoutes(id)
         recomputePresence()
         LiveActivities.sync(self)
-    }
-
-    func setAgent(_ id: String, _ agent: AgentKind, model: String?, effort: String? = nil) {
-        guard let ch = directory.chat(id) else { return }
-        if syncsRemoteHistory {
-            guard let selection = open[id] as? any ChatSelection,
-                  selection.choose(cliId: agent == .puppy ? nil : agent.rawValue, model: model, effort: effort) else { return }
-        }
-        ch.a = agent.rawValue
-        ch.model = model
-        ch.effort = effort
-        ch.recomputePreview(computerName: directory.computer(ch.c)?.name)
-        backend.agents?.selectPersonalAgent(
-            computerId: ch.c,
-            cliId: agent == .puppy ? nil : agent.rawValue,
-            model: model,
-            effort: effort
-        )
     }
 
     // MARK: BackendSink
@@ -340,21 +214,15 @@ final class AppStore: BackendSink {
         }
         if signedIn && !wasIn { Task { await registerPush() } }
         guard !signedIn && wasIn && a.state != .restoring else { return }
+        fileRegistry.clear()
         resetPush()
-        chatCoalescer.cancelAll()
-        reads.dropAllPending()
-        snapshotGate.invalidateAll()
-        open.values.forEach { $0.leave() }
-        open = [:]
-        retiring.removeAll()
-        screens.values.forEach { $0.close() }
-        screens = [:]
+        workspaces.values.forEach { $0.shutdown() }
+        workspaces.removeAll()
         navigator.reset()
         preferences.lastComputer = nil
         directory.reset()
         LiveActivities.sync(self)
         user = UserInfo(name: "", email: "")
-        filesState = [:]
         computerAgents = [:]
         copiedDeviceCode = nil
     }
@@ -365,6 +233,7 @@ final class AppStore: BackendSink {
 
     func backendDidUpdateComputers(_ next: [Computer], spaces: [SpaceInfo], loadState: LoadState) {
         self.loadState = loadState
+        reconcileFileAccess(next, loadState: loadState)
         reconcilePlaces(next)
         directory.updateComputers(next, spaces: spaces) { [weak self] id in
             self?.canDecide(id) ?? false
@@ -377,19 +246,19 @@ final class AppStore: BackendSink {
         directory.mergeSessions(
             computerId: cid,
             rows: rows,
-            openIds: Set(open.keys)
+            openIds: workspaces[cid]?.chats.openIDs ?? []
         ) { [weak self] id in
             self?.canDecide(id) ?? false
         }
     }
 
     func backendDidUpdateFilesState(computerId cid: String, state: FilesState) {
-        filesState[cid] = state
+        guard signedIn, directory.computer(cid) != nil else { return }
+        workspace(cid).files.state = state
     }
 
     func backendDidChangeChat(_ chatId: String, immediate: Bool) {
-        if immediate { refreshChat(chatId) }
-        else { chatCoalescer.schedule(chatId) }
+        chats(for: chatId)?.changed(chatId, immediate: immediate)
     }
 
     func backendDidUpdateAgents(computerId cid: String, info: ComputerAgentsInfo, copiedCode: String?) {

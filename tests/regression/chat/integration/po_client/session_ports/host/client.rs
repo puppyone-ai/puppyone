@@ -136,7 +136,6 @@ fn a_legacy_host_must_confirm_the_exact_entry_and_a_failed_restore_can_retry() {
     replies.send(legacy()).unwrap();
     replies
         .send(AgentSessionResponse::Sessions {
-            directory: None,
             sessions: vec![saved("other", "codex")],
         })
         .unwrap();
@@ -153,7 +152,6 @@ fn a_legacy_host_must_confirm_the_exact_entry_and_a_failed_restore_can_retry() {
     replies.send(legacy()).unwrap();
     replies
         .send(AgentSessionResponse::Sessions {
-            directory: None,
             sessions: vec![saved("other", "codex"), saved("s", "antigravity")],
         })
         .unwrap();
@@ -635,6 +633,7 @@ fn a_catalog_push_between_request_chunks_preserves_the_request() {
             let frame = |id, catalog| {
                 let mut bytes = serde_json::to_vec(&WireRequest {
                     id,
+                    workspace_session: None,
                     request: AgentSessionRequest::Capabilities {
                         runtime_id: None,
                         refresh: false,
@@ -783,35 +782,69 @@ fn legacy_capabilities_do_not_opt_in_to_new_push_frames() {
 }
 
 #[test]
-fn chat_directory_requires_a_consistent_snapshot_and_falls_back_for_legacy_hosts() {
+fn project_directory_requires_consistent_complete_groups_and_never_accepts_a_flat_list() {
     let (client, replies, host) = saved_chat();
-    let first = || AgentSessionResponse::Sessions {
-        sessions: (0..100).map(|i| saved(&format!("s{i}"), "codex")).collect(),
-        directory: Some((100, "a".into())),
+    let first = || {
+        let mut directory = ProjectDirectory::single_folder(
+            (0..100).map(|i| saved(&format!("s{i}"), "codex")).collect(),
+        );
+        directory.revision = "a".into();
+        AgentSessionResponse::Projects { directory, next: 100 }
     };
-    let last = |snapshot: &str| AgentSessionResponse::Sessions {
-        sessions: vec![SessionSummary {
-            history_only: true,
-            ..saved("hidden", "codex")
-        }],
-        directory: Some((0, snapshot.into())),
+    let last = |revision: &str| AgentSessionResponse::Projects {
+        directory: ProjectDirectory {
+            revision: revision.into(),
+            sessions: vec![SessionSummary { history_only: true, ..saved("hidden", "codex") }],
+            projects: vec![],
+        },
+        next: 0,
     };
     replies.send(first()).unwrap();
     replies.send(last("a")).unwrap();
-    let (rows, complete) = client.chat_directory().unwrap();
-    assert!(complete);
-    assert_eq!(rows.len(), 101);
-    assert!(rows[100].history_only);
+    let (index, _) = client.projects(vec![]).unwrap();
+    assert_eq!(index.sessions.len(), 101);
+    assert!(index.sessions[100].history_only);
     assert!(matches!(&host.requests.lock().unwrap()[1],
-        AgentSessionRequest::ListSessions {directory: Some((100,v)), ..} if v=="a"));
+        AgentSessionRequest::ProjectDirectory {offset: 100, revision, edits} if revision=="a" && edits.is_empty()));
     replies.send(first()).unwrap();
     replies.send(last("b")).unwrap();
-    assert!(client.chat_directory().is_err());
-    replies
-        .send(AgentSessionResponse::Sessions {
-            sessions: (0..100).map(|i| saved(&format!("s{i}"), "codex")).collect(),
-            directory: None,
-        })
-        .unwrap();
-    assert!(!client.chat_directory().unwrap().1);
+    assert_eq!(client.projects(vec![]).unwrap_err().code, SessionPortErrorCode::Conflict);
+    let mut malformed = ProjectDirectory::single_folder(vec![saved("unassigned", "codex")]);
+    malformed.revision = "c".into();
+    malformed.sessions[0].project_id = Some("missing".into());
+    replies.send(AgentSessionResponse::Projects {directory: malformed, next: 0}).unwrap();
+    assert_eq!(client.projects(vec![]).unwrap_err().code, SessionPortErrorCode::Conflict);
+    replies.send(AgentSessionResponse::Sessions { sessions: vec![] }).unwrap();
+    assert!(client.projects(vec![]).is_err());
+    assert!(host.requests.lock().unwrap().iter().all(|r| matches!(r, AgentSessionRequest::ProjectDirectory { .. })));
+}
+
+#[test]
+fn unsupported_personal_directory_is_visible_and_retried_without_downgrading() {
+    struct Peer(std::sync::atomic::AtomicUsize);
+    impl Channel1Handler for Peer {
+        fn handle_with_root(&self, _: &str, _: Option<PathBuf>, request: AgentSessionRequest)
+            -> Result<AgentSessionResponse, SessionPortError> {
+            assert!(matches!(request, AgentSessionRequest::ProjectDirectory { .. }));
+            match self.0.fetch_add(1, Ordering::SeqCst) {
+                0 => Err(SessionPortError::unsupported("raw remote error")),
+                1 => Err(SessionPortError::permission_denied("no access")),
+                _ => {
+                    let mut directory = ProjectDirectory::single_folder(vec![saved("s", "codex")]);
+                    directory.revision = "new".into();
+                    Ok(AgentSessionResponse::Projects { directory, next: 0 })
+                }
+            }
+        }
+    }
+    let host = Arc::new(Peer(0.into()));
+    let port = HostClient::duplex_service(host.clone(), "folder".into(), Arc::new(|_| Some("/workspace".into())), MachineKind::RemoteHost, None);
+    let err = port.projects(vec![]).unwrap_err();
+    assert_eq!(err.code, SessionPortErrorCode::Unsupported);
+    assert_eq!(err.message, crate::localization::t("hosts.groups.unsupported"));
+    assert_eq!(port.projects(vec![]).unwrap_err().code, SessionPortErrorCode::PermissionDenied);
+    // A workspace snapshot must not replace a computer's groups, either.
+    assert_eq!(port.projects_for_grant(true, vec![]).unwrap_err().code, SessionPortErrorCode::PermissionDenied);
+    assert_eq!(port.projects_for_grant(false, vec![]).unwrap().0.sessions[0].id, "s");
+    assert_eq!(host.0.load(Ordering::SeqCst), 4);
 }

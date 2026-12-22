@@ -18,7 +18,9 @@ mod toolbar;
 
 use super::elements::mention_chip;
 use super::pickers::SessionPickers;
-use super::pickers::session_menu::{composer_frame, composer_prompt, composer_toolbar};
+use super::pickers::session_menu::{
+    SessionTriggerStyle, composer_frame, composer_prompt, composer_toolbar,
+};
 use super::theme::AgentTheme;
 use crate::agent::contract::dto::{
     DraftReference, PromptMention, ReferenceKind, ReferenceStatus, SlashCommand,
@@ -45,6 +47,8 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 /// conversation allows.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ComposerInput {
+    /// A saved session or a conversation that already has history.
+    pub is_reply: bool,
     pub draft: String,
     pub draft_mentions: Vec<PromptMention>,
     pub references: Vec<DraftReference>,
@@ -91,6 +95,7 @@ impl ComposerInput {
         preview: impl Fn(&str) -> Option<String>,
     ) -> Self {
         Self {
+            is_reply: state.session_id().is_some() || view.has_committed_transcript,
             draft: state.draft.clone(),
             draft_mentions: state.draft_mentions.clone(),
             references: state.references.clone(),
@@ -154,7 +159,7 @@ pub enum ComposerEvent {
 impl EventEmitter<ComposerEvent> for ComposerView {}
 
 /// Optional custom trailing session picker renderer for the composer toolbar.
-pub type CustomSessionPicker = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+pub type CustomSessionPicker = Rc<dyn Fn(SessionTriggerStyle, &mut Window, &mut App) -> AnyElement>;
 
 pub struct ComposerView {
     skin: std::sync::Arc<crate::features::ui_templates::Skin>,
@@ -303,12 +308,12 @@ pub fn can_submit(state: &AgentControllerState, view: &AgentChatViewModel) -> bo
     let has_submission = !crate::text::trim(&state.draft).is_empty()
         || (!state.references.is_empty() && attachment_only);
     let references_ready = state.references.iter().all(DraftReference::is_ready);
-    let can_send_while_running = view.steer_available || view.queue_available;
     has_submission
         && references_ready
+        && !view.read_only
         && !view.composer_disabled
         && !view.submission_pending
-        && (!view.running || can_send_while_running)
+        && (!view.running || (view.queue_available && !state.stopping))
 }
 
 /// UTF-16 offset → byte offset in `text`.
@@ -319,39 +324,50 @@ fn byte_offset(text: &str, units: usize) -> usize {
 pub use crate::features::chat_session::domain::seeded::mime_for;
 
 impl ComposerView {
+    pub(in crate::features::chat_session) fn inline_reply(&self) -> bool {
+        self.data.is_reply && self.skin.default_composer()
+    }
+
     pub(crate) fn set_skin(
         &mut self,
         skin: std::sync::Arc<crate::features::ui_templates::Skin>,
         cx: &mut Context<Self>,
     ) {
         // Change only presentation. Never replace the editor, IME state or draft on a live reload.
-        if self.skin.composer_style() != skin.composer_style() {
-            self.input.update(cx, |input, cx| {
-                use super::pickers::session_menu::{PROMPT_ROWS, configure_prompt};
-                let style = skin.composer_style();
-                if let Some(font) = style.and_then(|s| s.font) {
-                    let size = font.clamp(10., 32.);
-                    let line = style
-                        .and_then(|s| s.line)
-                        .unwrap_or(size * 1.5)
-                        .clamp(size, size * 2.);
-                    let min_rows = if skin.compact_composer() {
-                        1
-                    } else {
-                        PROMPT_ROWS.0
-                    };
-                    input.prompt_text = Some((size, line));
-                    input.placeholder_color = Some(|t| t.ink_tertiary());
-                    input.min_height = line * min_rows as f32;
-                    input.set_rows(min_rows, PROMPT_ROWS.1, cx);
-                } else {
-                    configure_prompt(input, cx);
-                }
-                cx.notify();
-            });
-        }
+        let reconfigure = self.skin.composer_style() != skin.composer_style()
+            || self.skin.default_composer() != skin.default_composer();
         self.skin = skin;
+        if reconfigure {
+            self.configure_editor(cx);
+            self.sync_placeholder(cx);
+        }
         cx.notify();
+    }
+
+    fn configure_editor(&self, cx: &mut Context<Self>) {
+        use super::pickers::session_menu::{PROMPT_ROWS, configure_prompt_rows};
+        let style = self.skin.composer_style();
+        let min_rows = if self.inline_reply() || self.skin.compact_composer() {
+            1
+        } else {
+            PROMPT_ROWS.0
+        };
+        self.input.update(cx, |input, cx| {
+            if let Some(font) = style.and_then(|s| s.font) {
+                let size = font.clamp(10., 32.);
+                let line = style
+                    .and_then(|s| s.line)
+                    .unwrap_or(size * 1.5)
+                    .clamp(size, size * 2.);
+                input.prompt_text = Some((size, line));
+                input.min_height = line * min_rows as f32;
+                input.set_rows(min_rows, PROMPT_ROWS.1, cx);
+            } else {
+                configure_prompt_rows(input, min_rows, cx);
+            }
+            input.placeholder_color = Some(|t| t.ink_tertiary());
+            cx.notify();
+        });
     }
 
     pub fn new(
@@ -368,9 +384,9 @@ impl ComposerView {
                 cx,
             )
         });
-        // The same prompt field as the launcher's first screen.
         input.update(cx, |input, cx| {
-            super::pickers::session_menu::configure_prompt(input, cx)
+            super::pickers::session_menu::configure_prompt(input, cx);
+            input.placeholder_color = Some(|t| t.ink_tertiary());
         });
         let references = Rc::<RefCell<HashMap<String, DraftReference>>>::default();
         let renderer = token_renderer(references.clone(), cx.weak_entity());
@@ -427,9 +443,21 @@ impl ComposerView {
         {
             self.pickers.update(cx, |p, cx| p.close(cx));
         }
+        let changed_layout = self.data.is_reply != data.is_reply && self.skin.default_composer();
         self.data = data;
+        if changed_layout {
+            self.configure_editor(cx);
+        }
+        self.sync_placeholder(cx);
+        self.sync(window, cx);
+        cx.notify();
+    }
+
+    fn sync_placeholder(&self, cx: &mut Context<Self>) {
         let placeholder = if self.data.hide_placeholder {
             String::new()
+        } else if self.inline_reply() && !self.data.running {
+            crate::localization::t("agent.composer.placeholder.reply").to_string()
         } else if crate::text::trim(&self.data.placeholder).is_empty() {
             crate::localization::t("agent.composer.placeholder.default").to_string()
         } else {
@@ -437,8 +465,6 @@ impl ComposerView {
         };
         self.input
             .update(cx, |input, cx| input.set_placeholder(placeholder, cx));
-        self.sync(window, cx);
-        cx.notify();
     }
     /// Whether the editor is composing (IME) text.
     pub fn composing(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -580,8 +606,7 @@ impl ComposerView {
         });
     }
 
-    /// `AgentComposer`: the same card as the launcher's first screen, the
-    /// prompt over `[+] … [session trigger][↑]`.
+    /// Replies keep the editing actions on one line and the session picker below.
     fn render_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let view = self.data.clone();
         let t_ = cx.palette();
@@ -593,17 +618,16 @@ impl ComposerView {
         let visual = self.render_visual_attachments(window, cx);
         let has_visual = visual.is_some();
         let commands = self.render_commands(cx);
+        let inline_reply = self.inline_reply();
         let slots = ComposerSlots {
             inks: crate::features::ui_templates::inks(&t_),
             focused,
             launcher: false,
-            running: view.running,
-            can_send: view.submittable
-                && !view.composer_disabled
-                && !view.running
-                && !view.submitting,
+            running: view.running && !view.submittable,
+            can_send: view.submittable && !view.composer_disabled && !view.submitting,
             visual,
             editor: composer_prompt(has_visual, &self.skin)
+                .when(inline_reply, |d| d.p_0())
                 .when(self.skin.compact_composer(), |d| d.px_0())
                 .debug_selector(|| "agent-composer-input".into())
                 .child(self.input.clone())
@@ -613,6 +637,17 @@ impl ComposerView {
             primary,
         };
         let fill = self.skin.fill_composer();
+        let frame = composer_frame(&a, focused)
+            .debug_selector(|| "agent-composer-card".into())
+            .bg(Rgba {
+                a: 1.,
+                ..a.composer_surface
+            });
+        let (card, controls) = if inline_reply {
+            slots.mount_reply(frame, &self.skin)
+        } else {
+            (slots.mount(frame, &self.skin), None)
+        };
         let drop_border = a.accent;
         let drop_surface = theme::mix(a.accent, a.composer_surface, 0.06);
         div()
@@ -628,9 +663,7 @@ impl ComposerView {
                     .mx_auto()
                     .children(commands.map(|c| div().mb(px(visuals::spacing().inline)).child(c)))
                     .child(
-                        slots
-                            .mount(composer_frame(&a, focused), &self.skin)
-                            .when(fill, |d| d.flex_1().min_h_0())
+                        card.when(fill, |d| d.flex_1().min_h_0())
                             .when(view.composer_disabled, |d| d.opacity(0.72))
                             .when(
                                 !view.composer_disabled && view.accepts_resource_drop,
@@ -645,6 +678,9 @@ impl ComposerView {
                                     s.border_color(drop_border).bg(drop_surface)
                                 })
                             }),
+                    )
+                    .children(
+                        controls.map(|row| row.when(view.composer_disabled, |d| d.opacity(0.72))),
                     )
                     .when(
                         view.chat_sync

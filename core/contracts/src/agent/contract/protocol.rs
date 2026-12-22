@@ -32,6 +32,7 @@ pub enum AgentOperation {
     DetachFeed,
     ListSessions,
     ForkSession,
+    RenameSession,
     ArchiveSession,
     DeleteSession,
     CloseSession,
@@ -68,6 +69,7 @@ impl AgentOperation {
         Self::DetachFeed,
         Self::ListSessions,
         Self::ForkSession,
+        Self::RenameSession,
         Self::ArchiveSession,
         Self::DeleteSession,
         Self::CloseSession,
@@ -99,6 +101,7 @@ impl AgentOperation {
         Self::DetachFeed,
         Self::ListSessions,
         Self::ForkSession,
+        Self::RenameSession,
         Self::ArchiveSession,
         Self::DeleteSession,
         Self::CloseSession,
@@ -142,6 +145,7 @@ impl AgentOperation {
             Self::DetachFeed => "agent:session-detach",
             Self::ListSessions => "agent:sessions-list",
             Self::ForkSession => "agent:session-fork",
+            Self::RenameSession => "agent:session-rename",
             Self::ArchiveSession => "agent:session-archive",
             Self::DeleteSession => "agent:session-delete",
             Self::CloseSession => "agent:session-close",
@@ -178,6 +182,7 @@ impl AgentOperation {
             Self::DetachFeed => "detachAgentSession",
             Self::ListSessions => "listAgentSessions",
             Self::ForkSession => "forkAgentSession",
+            Self::RenameSession => "renameAgentSession",
             Self::ArchiveSession => "archiveAgentSession",
             Self::DeleteSession => "deleteAgentSession",
             Self::CloseSession => "closeAgentSession",
@@ -447,7 +452,11 @@ pub struct SteerTurn {
 pub struct InterruptTurn {
     pub root_path: String,
     pub session_id: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub turn_id: String,
+    /// A queued start has no native turn yet. Never redirect a late cancellation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub queued_command_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub command_id: Option<String>,
     #[serde(flatten)]

@@ -94,6 +94,12 @@ pub struct LoadingMark {
     silent: bool,
 }
 impl LoadingMark {
+    /// Quiet, centered activity for a pane waiting for its first content.
+    /// The caller supplies the accessible name, not a second visible label.
+    pub fn pane(id: impl Into<ElementId>) -> Self {
+        Self::new(id).size(LoaderSize::Xs).bounce()
+    }
+
     pub fn new(id: impl Into<ElementId>) -> Self {
         Self {
             id: id.into(),

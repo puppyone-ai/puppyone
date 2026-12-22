@@ -655,6 +655,47 @@ fn a_paid_top_up_is_watched_until_the_credit_lands() {
 }
 
 #[test]
+fn a_refused_checkout_allows_immediate_retry_and_switching_accounts_releases_the_handoff() {
+    let gw = ScriptedGateway::new(0, 0);
+    let (_dir, service) = top_up_service(gw.clone());
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        service.set_payments(true);
+        service.adopt_session(Some(ManagedSession::of(test_binding("first", 1))));
+        service.refresh_managed_now(true).await;
+        gw.calls.lock().unwrap().clear();
+        service.checkout("pack-5".into(), |_| panic!("refused checkout opened"));
+        top_up_reaches(&service, |m| m.checkout_failed && !m.pending).await;
+
+        *gw.checkout.lock().unwrap() = Ok(json!({
+            "purchase_id": PURCHASE,
+            "checkout_url": "https://sandbox.polar.sh/checkout/second"
+        }));
+        let next = ManagedSession::of(test_binding("second", 2));
+        let key = next.key.clone();
+        let switching = service.clone();
+        // Re-enter while the old checkout is being handed to the browser.
+        // Its completion cannot own the next account's pending flag or URL.
+        service.checkout("pack-5".into(), move |_| {
+            switching.adopt_session(Some(next))
+        });
+        let switched = top_up_reaches(&service, |m| {
+            m.session_key.as_ref() == Some(&key) && !m.pending && m.balance.is_some()
+        })
+        .await;
+        assert_eq!(switched.top_up, TopUp::Idle);
+        assert!(!switched.checkout_failed);
+        assert!(service.resume_top_up(&key).is_none());
+        let calls = gw.calls.lock().unwrap();
+        assert_eq!(&calls[..2], ["POST /ai/checkouts", "POST /ai/checkouts"]);
+        assert!(!calls.iter().any(|call| call.contains("/ai/purchases/")));
+    });
+}
+
+#[test]
 fn an_unpaid_top_up_says_not_yet_and_a_refused_checkout_says_failed() {
     let gw = ScriptedGateway::new(0, 0);
     *gw.checkout.lock().unwrap() = Ok(json!({

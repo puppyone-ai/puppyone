@@ -4,7 +4,7 @@
 //! `ListState::logical_scroll_top()` in the exact same frame (zero `canvas`
 //! probes, zero 1-frame lag, zero top flicker).
 use super::layout::{
-    BOTTOM_PAD, CardRowStyle, GuideCap, GuideLine, LayoutBuilder, MachineMeta, SHOW_MORE_HEIGHT,
+    CardRowStyle, GuideCap, GuideLine, LayoutBuilder, MachineMeta, SHOW_MORE_HEIGHT,
     SidebarRow, SidebarRowKind, Summary,
 };
 use super::*;
@@ -103,19 +103,20 @@ impl AgentSidebar {
             cx.listener(|_, _, _, cx| cx.emit(AgentSidebarEvent::NewThread)),
             t,
         );
-        // Layouts without a computer grid or rail still reach All computers.
-        let overview = (!self.layout.mode.rail && !self.view.layout.contains(Kind::ComputerGrid))
-            .then(|| {
-                self.nav_row(
-                    "agent-sidebar-overview",
-                    Icon::product(ProductIcon::Computers),
-                    tr("ade.overview.title"),
-                    format!("{}S", conventions.alt_modifier_symbol),
-                    self.overview,
-                    cx.listener(|_, _, _, cx| cx.emit(AgentSidebarEvent::ToggleOverview)),
-                    t,
-                )
-            });
+        let overview = (crate::features::flags::ade_overview_enabled(cx)
+            && !self.layout.mode.rail
+            && !self.view.layout.contains(Kind::ComputerGrid))
+        .then(|| {
+            self.nav_row(
+                "agent-sidebar-overview",
+                Icon::product(ProductIcon::Computers),
+                tr("ade.overview.title"),
+                format!("{}S", conventions.alt_modifier_symbol),
+                self.overview,
+                cx.listener(|_, _, _, cx| cx.emit(AgentSidebarEvent::ToggleOverview)),
+                t,
+            )
+        });
         v_flex()
             .flex_shrink_0()
             .w_full()
@@ -585,6 +586,20 @@ impl AgentSidebar {
         }
     }
 
+    /// Only the group name takes the chat title size. Counts, parent paths
+    /// and actions keep their own type, even when the name is truncated.
+    pub(super) fn group_label(&self, name: impl IntoElement, t: &Theme) -> Div {
+        div()
+            .min_w_0()
+            .truncate()
+            .when(self.layout.mode.group_heading.is_some(), |d| {
+                d.text_size(px(theme::conversation_size()))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme::location_ink(t))
+            })
+            .child(name)
+    }
+
     /// A quiet heading inside a computer — a Space's name, or "Chats".
     #[allow(clippy::too_many_arguments)]
     fn render_heading(
@@ -624,7 +639,7 @@ impl AgentSidebar {
                 .text_color(t.text)
                 .child(input)
                 .into_any_element(),
-            None => div().min_w_0().truncate().child(name).into_any_element(),
+            None => self.group_label(name, t).into_any_element(),
         };
         let folded = fold.is_some_and(|(folded, _, _)| folded);
         let inline_count = fold
@@ -667,7 +682,7 @@ impl AgentSidebar {
                 .children(trailing_marks)
         });
         let selector = format!("agent-sidebar-heading-{key}");
-        let fold_space = place.space.clone().filter(|_| !ghost && fold.is_some());
+        let fold_session_group = place.space.clone().filter(|_| !ghost && fold.is_some());
         let metrics = self
             .layout
             .mode
@@ -695,19 +710,19 @@ impl AgentSidebar {
             .rounded(px(metric::SIDEBAR_ROW_RADIUS))
             .text_size(px(theme::ty().left.meta))
             .text_color(t.ink_tertiary())
-            .when_some(metrics, |d, h| {
-                d.pl(px(h.padding))
-                    .text_size(px(theme::ty().left.content - 1.))
-                    .text_color(theme::location_ink(t))
-            });
+            .when_some(metrics, |d, h| d.pl(px(h.padding)));
         if !ghost {
-            row = row.when_some(fold_space.filter(|_| renaming.is_none()), |d, space| {
-                d.cursor(theme::clickable_cursor())
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.sessions
-                            .update(cx, |sessions, cx| sessions.fold_space(&space, !folded, cx));
-                    }))
-            });
+            row = row.when_some(
+                fold_session_group.filter(|_| renaming.is_none()),
+                |d, space| {
+                    d.cursor(theme::clickable_cursor())
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.sessions.update(cx, |sessions, cx| {
+                                sessions.fold_session_group(&space, !folded, cx)
+                            });
+                        }))
+                },
+            );
         }
         div()
             .w_full()
@@ -921,7 +936,7 @@ impl AgentSidebar {
     ) -> (Vec<AnyElement>, f32) {
         let mut body = Vec::new();
         let mut height = 0.;
-        let spaces: Vec<Space> = s.library().spaces_of(machine).cloned().collect();
+        let spaces: Vec<SessionGroup> = s.library().session_groups_of(machine).cloned().collect();
         for space in &spaces {
             let place = Place {
                 machine: space.machine.clone(),
@@ -1037,47 +1052,9 @@ impl AgentSidebar {
                 t,
             )
         });
-        let mut trailing: Vec<AnyElement> = folded
+        let trailing = folded
             .map(|sum| Self::folded_status_marks(sum, &format!("machine-{key}"), t))
             .unwrap_or_default();
-        let has_remote_initiated = s
-            .library()
-            .cards
-            .iter()
-            .any(|c| s.is_card_remote_initiated(c));
-        if self.local_only_filter || has_remote_initiated {
-            let active_filter = self.local_only_filter;
-            let label = tr("hosts.agent.onlyThisComputer");
-            trailing.push(
-                div()
-                    .id(SharedString::from(format!(
-                        "agent-sidebar-local-filter-{key}"
-                    )))
-                    .flex_shrink_0()
-                    .px(px(visuals::spacing().compact))
-                    .py(px(visuals::spacing().stroke))
-                    .rounded(px(visuals::corners().chip))
-                    .text_size(px(theme::ty().left.meta))
-                    .cursor(theme::clickable_cursor())
-                    .bg(if active_filter {
-                        theme::alpha(t.accent, visuals::tints().filter_active)
-                    } else {
-                        theme::alpha(t.muted, visuals::tints().filter_idle)
-                    })
-                    .text_color(if active_filter {
-                        t.accent
-                    } else {
-                        t.ink_tertiary()
-                    })
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        cx.stop_propagation();
-                        s.toggle_local_only_filter(cx);
-                    }))
-                    .child(label)
-                    .into_any_element(),
-            );
-        }
         let new_chat = div()
             .when(!pinned, |d| {
                 d.debug_selector(|| "agent-sidebar-new-chat-local".into())
@@ -1901,49 +1878,17 @@ impl AgentSidebar {
     }
 
     /// Visible Cloud Computer entries in sidebar display order.
-    pub(super) fn visible_cloud_entries(&self, s: &Sessions, cx: &App) -> Vec<CloudEntry> {
+    pub(super) fn visible_cloud_entries(&self, _s: &Sessions, cx: &App) -> Vec<CloudEntry> {
         #[cfg(feature = "dev-capture")]
         if let Some((entries, _)) = &self.lab_cloud {
             return entries.clone();
         }
         let cloud_on = crate::features::flags::cloud_enabled(&self.preferences, cx);
         let signed_in = matches!(user_account::state(cx), UserAccountState::SignedIn { .. });
-        let active_hosted = s.hosted_project(cx);
-        if !(cloud_on && signed_in) && active_hosted.is_none() {
+        if !(cloud_on && signed_in) {
             return Vec::new();
         }
-        let catalog = self.catalog.read(cx);
-        let mut entries: Vec<CloudEntry> = match &catalog.state {
-            CatalogState::Ready(list) => list.clone(),
-            _ => Vec::new(),
-        };
-        entries.sort_by(|a, b| {
-            let at = catalog.activity.get(&a.id).copied().or(a.updated);
-            let bt = catalog.activity.get(&b.id).copied().or(b.updated);
-            bt.cmp(&at).then_with(|| a.name.cmp(&b.name))
-        });
-        if let Some(active_id) = &active_hosted
-            && !entries.iter().any(|e| &e.id == active_id)
-        {
-            let name = self
-                .active_cloud_name
-                .clone()
-                .filter(|n| !n.trim().is_empty())
-                .unwrap_or_else(|| tr("cloud.home.location.cloud").to_owned());
-            entries.insert(
-                0,
-                CloudEntry {
-                    id: active_id.clone(),
-                    name,
-                    org: None,
-                    updated: None,
-                    can_rename: false,
-                    can_delete: false,
-                    appearance: None,
-                },
-            );
-        }
-        entries
+        self.catalog.read(cx).visible_projects(cx)
     }
 
     // ------------------------------------------------------------ layout sync
@@ -1998,7 +1943,7 @@ impl AgentSidebar {
             window.request_animation_frame();
         }
 
-        let mut next_layout = {
+        let next_layout = {
             let s = self.sessions.read(cx);
             let machines = if self.overview {
                 self.overview_scope(s, &cloud_entries, cx)
@@ -2016,12 +1961,6 @@ impl AgentSidebar {
                 cx,
             )
         };
-        if self.view.groups_by_path()
-            && self.preferences.read(cx).state.experimental.left_sidebar_template.is_none()
-            && let Some(spaces) = crate::features::cloud::global_machines_read(cx)
-        {
-            next_layout.group_computers(&self.sessions.read(cx).active_machine(), spaces.machines());
-        }
         let anchor = (self.layout.mode != mode).then(|| self.list_state.logical_scroll_top());
         layout::sync_list_state(
             &self.list_state,
@@ -2053,7 +1992,7 @@ impl AgentSidebar {
                 card.machine == *machine && s.listed(card) && Self::card_matches(s, card, q)
             });
         }
-        for space in s.library().spaces_of(machine) {
+        for space in s.library().session_groups_of(machine) {
             let place = Place {
                 machine: space.machine.clone(),
                 space: Some(space.id.clone()),
@@ -2080,7 +2019,7 @@ impl AgentSidebar {
     ) -> (f32, usize) {
         let mut h = 0.;
         let mut card_count = 0usize;
-        let spaces: Vec<Space> = s.library().spaces_of(machine).cloned().collect();
+        let spaces: Vec<SessionGroup> = s.library().session_groups_of(machine).cloned().collect();
         for space in &spaces {
             let place = Place {
                 machine: space.machine.clone(),
@@ -2165,7 +2104,7 @@ impl AgentSidebar {
         }
 
         let body_start = builder.row_len();
-        let spaces: Vec<Space> = s.library().spaces_of(machine).cloned().collect();
+        let spaces: Vec<SessionGroup> = s.library().session_groups_of(machine).cloned().collect();
         let mut shown_spaces = false;
 
         for space in &spaces {
@@ -2549,6 +2488,17 @@ impl AgentSidebar {
                     ))
                     .into_any_element()
             }
+            SidebarRowKind::DirectoryIssue(message) => div()
+                .debug_selector(|| "agent-sidebar-directory-issue".into())
+                .w_full()
+                .h(px(row.height))
+                .px(px(visuals::spacing().panel))
+                .flex()
+                .items_center()
+                .text_size(px(theme::ty().left.meta))
+                .text_color(t.muted)
+                .child(div().min_w_0().line_clamp(3).child(message.clone()))
+                .into_any_element(),
             SidebarRowKind::MachineStatus(status) => div()
                 .debug_selector(|| "agent-sidebar-offline".into())
                 .w_full()
@@ -2652,7 +2602,7 @@ impl AgentSidebar {
             } => h_pad(div())
                 .when(self.view.groups_by_path(), |d| {
                     d.pl(px(
-                        visuals::spacing().panel - metric::SIDEBAR_ROW_CONTENT_LEFT
+                        self.machine_name_left() - metric::SIDEBAR_ROW_CONTENT_LEFT
                     ))
                 })
                 .child(
@@ -2728,7 +2678,9 @@ impl AgentSidebar {
                         .child(tr("puppytwo.sidebar.noMatches")),
                 )
                 .into_any_element(),
-            SidebarRowKind::BottomPad => div().w_full().h(px(BOTTOM_PAD)).into_any_element(),
+            SidebarRowKind::TopPad | SidebarRowKind::BottomPad => {
+                div().w_full().h(px(row.height)).into_any_element()
+            }
         }
     }
 

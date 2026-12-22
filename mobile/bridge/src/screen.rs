@@ -240,7 +240,7 @@ async fn stream(inner: &Arc<Inner>, run: u64, target: SandboxTarget, cancel: Can
             Err(ScreenConnectError::Asleep) => return inner.set(ScreenState::Asleep),
             Err(ScreenConnectError::PlanRequired) => return inner.set(ScreenState::PlanRequired),
             Err(ScreenConnectError::HoursExhausted) => {
-                return inner.set(ScreenState::Failed { message: "This Space has no Cloud Computer hours left.".into() });
+                return inner.set(ScreenState::Failed { message: "No cloud computer hours left for this organization.".into() });
             }
             Err(ScreenConnectError::Failed) => {
                 return inner.set(ScreenState::Failed { message: "The screen couldn’t connect.".into() });

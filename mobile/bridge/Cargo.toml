@@ -20,6 +20,7 @@ po-client = { path = "../../core/client" }
 # the Agent engine (`po-agent`) or adapters (`po-providers`).
 po-provider-catalog = { path = "../../core/provider-catalog" }
 async-channel = "2"
+pulldown-cmark = "0.13"
 ed25519-dalek = "3"
 getrandom = "0.3"
 hex = "0.4"

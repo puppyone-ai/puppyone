@@ -861,9 +861,8 @@ fn the_plan_page_reads_billing_only_with_payments_on_and_keeps_readings_through_
     });
 }
 
-/// ST-1/ST-2, MB-1: Settings manages the account's own space as Personal:
-/// its Account and Plan, never Space settings, and its Members because
-/// someone else is already in it (read without opening Members).
+/// Owners can manage even their default organization. Member details
+/// are requested when the Members page opens.
 #[gpui::test]
 fn settings_manage_one_space_its_members_and_its_plan(cx: &mut TestAppContext) {
     use crate::features::settings::Page;
@@ -873,9 +872,10 @@ fn settings_manage_one_space_its_members_and_its_plan(cx: &mut TestAppContext) {
         assert_eq!(s.settings_machine(cx).map(|s| s.id), Some("org-1".to_owned()));
         assert!(s.page_available(Page::Account, cx));
         assert!(s.page_available(Page::Plan, cx));
-        assert!(!s.page_available(Page::SpaceSettings, cx));
+        assert!(s.page_available(Page::SpaceSettings, cx));
     });
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    settings.update(cx, |s, cx| s.select_page(Page::Space, cx));
     while settings.read_with(cx, |s, _| s.space_members()).is_none() {
         cx.run_until_parked();
         assert!(std::time::Instant::now() < deadline, "members did not load");
@@ -886,7 +886,6 @@ fn settings_manage_one_space_its_members_and_its_plan(cx: &mut TestAppContext) {
         Some((2, true))
     );
     settings.read_with(cx, |s, cx| assert!(s.page_available(Page::Space, cx)));
-    settings.update(cx, |s, cx| s.select_page(Page::Space, cx));
     cx.update(|w, cx| {
         w.draw(cx).clear(cx);
     });
@@ -1059,11 +1058,9 @@ fn two_spaces_responder(
     )
 }
 
-/// Settings by scope (Vercel's): Personal is the account and its plan; the
-/// switcher turns Settings to a team space its reader owns, which opens on
-/// its Members and lists its settings; asking for Account turns it back.
+/// The account remains reachable without changing the organization or plan.
 #[gpui::test]
-fn the_scope_switcher_turns_settings_between_personal_and_a_team(cx: &mut TestAppContext) {
+fn visiting_account_keeps_the_selected_organization(cx: &mut TestAppContext) {
     use crate::features::settings::Page;
     let (_view, cx, settings) = plan_window(cx, two_spaces_responder(Default::default()));
     settings.update(cx, |s, cx| s.select_page(Page::Account, cx));
@@ -1071,14 +1068,13 @@ fn the_scope_switcher_turns_settings_between_personal_and_a_team(cx: &mut TestAp
         assert_eq!(s.settings_machine(cx).map(|s| s.id), Some("org-1".to_owned()));
         assert!(s.page_shown(Page::Account));
         assert!(s.page_available(Page::Plan, cx));
-        assert!(!s.page_available(Page::SpaceSettings, cx));
+        assert!(s.page_available(Page::SpaceSettings, cx));
     });
     settings.update(cx, |s, cx| s.switch_scope_for_test("org-2", cx));
     settings.read_with(cx, |s, cx| {
         assert_eq!(s.settings_machine(cx).map(|s| s.id), Some("org-2".to_owned()));
-        // Account is Personal's, so the team opens on its first page.
-        assert!(s.page_shown(Page::Space));
-        assert!(!s.page_available(Page::Account, cx));
+        assert!(s.page_shown(Page::Account));
+        assert!(s.page_available(Page::Account, cx));
         assert!(s.page_available(Page::SpaceSettings, cx));
     });
     // Plan stays Plan across the switch: the same page of the other space.
@@ -1091,7 +1087,7 @@ fn the_scope_switcher_turns_settings_between_personal_and_a_team(cx: &mut TestAp
     settings.update(cx, |s, cx| s.switch_scope_for_test("org-2", cx));
     settings.update(cx, |s, cx| s.select_page(Page::Account, cx));
     settings.read_with(cx, |s, cx| {
-        assert_eq!(s.settings_machine(cx).map(|s| s.id), Some("org-1".to_owned()));
+        assert_eq!(s.settings_machine(cx).map(|s| s.id), Some("org-2".to_owned()));
         assert!(s.page_shown(Page::Account));
     });
 }
@@ -1137,6 +1133,8 @@ fn removing_a_member_waits_for_its_confirmation(cx: &mut TestAppContext) {
     use crate::features::settings::Page;
     let removed = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let (view, cx, settings) = plan_window(cx, two_spaces_responder(removed.clone()));
+    settings.update(cx, |s, cx| s.switch_scope_for_test("org-2", cx));
+    cx.update(|_, cx| assert_eq!(crate::features::cloud::active_organization(cx).unwrap().id, "org-2"));
     view.update_in(cx, |s, w, cx| {
         s.open_space_settings("org-2".into(), false, w, cx)
     });

@@ -538,10 +538,13 @@ fn meta_text(meta: &Value, key: &str) -> Option<String> {
 }
 
 fn record_row_patch(meta: &Value, updated_at: String) -> ChatSessionPatch {
+    // Only an explicit rename writes a custom title. A replayed snapshot
+    // of an older custom name must not undo a newer rename.
+    let automatic = meta["titleSource"] != "custom";
     ChatSessionPatch {
         provider_session_id: meta_text(meta, "providerSessionId").map(Some),
-        title: meta_text(meta, "title"),
-        title_source: meta_text(meta, "titleSource"),
+        title: automatic.then(|| meta_text(meta, "title")).flatten(),
+        title_source: automatic.then(|| meta_text(meta, "titleSource")).flatten(),
         model: Some(meta_text(meta, "model")),
         selection: Some(meta["selection"].clone()),
         sandboxed: Some(meta["sandboxed"] == Value::Bool(true)),

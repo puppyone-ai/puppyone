@@ -133,44 +133,16 @@ pub(super) struct PlaceMenu {
     pub address: Option<Address>,
     /// The space that holds a Cloud project, once the account's catalog
     /// names it; the Header then names the space.
-    pub space: Option<crate::workspace::cloud::machines::CloudMachine>,
+    pub space: Option<crate::workspace::cloud::machines::OrganizationMembership>,
     /// The open local folder's Cloud link: what it means, and whether this
     /// app can end it.
     pub link: Option<(Notice, bool)>,
-}
-impl PlaceMenu {
-    /// Unified cross-view [`ConnectionTarget`](crate::workspace::machine::ConnectionTarget)
-    /// for this workspace location (shared between IDE View and ADE View).
-    #[allow(dead_code)] // Not wired up yet (or only used by tests).
-    pub fn connection_target(&self) -> crate::workspace::machine::ConnectionTarget {
-        match self.place {
-            Place::Local => crate::workspace::machine::ConnectionTarget::Local,
-            Place::Cloud => {
-                if let Some(machine) = &self.space {
-                    machine.connection_target()
-                } else {
-                    crate::workspace::machine::ConnectionTarget::cloud(
-                        self.address
-                            .as_ref()
-                            .map(|a| a.full.clone())
-                            .unwrap_or_else(|| "cloud".to_owned()),
-                    )
-                }
-            }
-            Place::Computer => crate::workspace::machine::ConnectionTarget::remote(
-                self.label
-                    .clone()
-                    .or_else(|| self.address.as_ref().map(|a| a.full.clone()))
-                    .unwrap_or_else(|| "remote".to_owned()),
-            ),
-        }
-    }
 }
 /// `resolveProjectPlaceMenu`: without Cloud, a local folder's place alone.
 pub(super) fn resolve(
     place: Place,
     address: Option<Address>,
-    space: Option<crate::workspace::cloud::machines::CloudMachine>,
+    space: Option<crate::workspace::cloud::machines::OrganizationMembership>,
     cloud_enabled: bool,
     notice: Option<Notice>,
     disconnectable: bool,

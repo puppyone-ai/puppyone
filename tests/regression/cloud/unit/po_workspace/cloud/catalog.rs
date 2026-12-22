@@ -135,3 +135,32 @@ fn unknown_times_sort_last_and_ties_use_name_then_identity() {
     assert_eq!(latest([None, Some(3), Some(9)]), Some(9));
     assert_eq!(latest([None, None]), None);
 }
+
+#[test]
+fn computer_routes_keep_the_legacy_id_and_never_route_to_an_organization() {
+    use crate::workspace::machine::ConnectionTarget;
+    let rows = parse_projects(&serde_json::json!({"data":[
+        {"id":"one", "org_id":"org", "name":"same"},
+        {"id":"two", "org_id":"org", "name":"same",
+         "computer":{"kind":"cloud","id":"two","organization_id":"org"}},
+        {"id":"legacy"}
+    ]}));
+    assert_eq!(rows.len(), 3);
+    for (row, id) in rows.iter().zip(["one", "two", "legacy"]) {
+        assert_eq!(row.connection_target(), Some(ConnectionTarget::cloud(id)));
+    }
+    assert_eq!(rows[2].org, None);
+}
+
+#[test]
+fn computer_directory_rejects_conflicting_owners_routes_and_duplicates() {
+    let rows = parse_projects(&serde_json::json!({"data":[
+        {"id":"one","org_id":"A"},
+        {"id":"one","org_id":"B"},
+        {"id":"mismatch","org_id":"A","computer":{"kind":"cloud","id":"mismatch","organization_id":"B"}},
+        {"id":"wrong","org_id":"A","computer":{"kind":"cloud","id":"other","organization_id":"A"}},
+        {"id":"ok","org_id":"A"},{"id":"ok","org_id":"A"}
+    ]}));
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, "ok");
+}

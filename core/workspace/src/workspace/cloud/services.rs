@@ -470,7 +470,16 @@ impl Client {
             }
             other => other?,
         };
-        decode(response, "project")
+        let row = unwrap(response);
+        let identity =
+            super::catalog::CloudComputerRef::read(&row).ok_or(Error::Invalid("computer"))?;
+        if identity
+            .owner
+            .is_some_and(|actual| actual != super::catalog::OrganizationId(org_id))
+        {
+            return Err(Error::Invalid("computer owner"));
+        }
+        serde_json::from_value(row).map_err(|_| Error::Invalid("project"))
     }
     /// `PUT /projects/{id}/workbench/sandbox`: the signed-in person's
     /// choices for their Cloud Computer in this project. `desktop` picks the

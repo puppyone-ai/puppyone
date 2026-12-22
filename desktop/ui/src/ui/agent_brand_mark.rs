@@ -76,6 +76,108 @@ pub fn svg_path(runtime: AgentMark, dark: bool) -> Option<String> {
     })
 }
 
+/// Sidebar and pane marks use one theme ink, even when the catalogue only
+/// supplies colour artwork. Keep the original assets for launchers and menus.
+pub fn navigation_mark(runtime: AgentMark, size: f32, theme: &crate::theme::Theme) -> Div {
+    let slot = div()
+        .size(px(size))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center();
+    let Some(spec) = runtime.spec() else {
+        return slot;
+    };
+    let ink = theme.ink_tertiary();
+    let brand = &spec.brand;
+    let asset = asset_file(&spec, theme.dark);
+    let path = brand
+        .monochrome_svg
+        .as_deref()
+        .or_else(|| (asset.ends_with(".svg") && !brand.monochrome_on_canvas).then_some(asset));
+    if let Some(path) = path {
+        // GPUI paints the SVG alpha mask in the specified ink, ignoring gradients.
+        let glyph = if std::path::Path::new(path).is_absolute() {
+            svg().external_path(SharedString::from(path.to_owned()))
+        } else if path.starts_with("agents/") {
+            svg().path(SharedString::from(path.to_owned()))
+        } else {
+            svg().path(SharedString::from(format!("agents/{path}")))
+        };
+        return slot.child(glyph.size_full().text_color(ink));
+    }
+    let ImageSource::Resource(resource) = asset_source(&spec, theme.dark) else {
+        return slot;
+    };
+    let scale = if brand.tile_full_bleed {
+        brand.optical_scale
+    } else {
+        1.
+    };
+    let key = (resource, u32::from(ink));
+    slot.child(
+        img(move |window: &mut Window, cx: &mut App| window.use_asset::<NavigationImage>(&key, cx))
+            .size(px(size * scale))
+            .object_fit(ObjectFit::Contain)
+            .flex_none(),
+    )
+}
+
+/// Raster marks and logos on opaque tiles cannot use a plain alpha mask.
+/// Decode and tint once per asset and theme ink, outside the list's draw pass.
+enum NavigationImage {}
+
+impl Asset for NavigationImage {
+    type Source = (Resource, u32);
+    type Output = Result<std::sync::Arc<RenderImage>, ImageCacheError>;
+
+    fn load(
+        (resource, ink): Self::Source,
+        cx: &mut App,
+    ) -> impl Future<Output = Self::Output> + Send + 'static {
+        let original = ImageAssetLoader::load(resource, cx);
+        async move {
+            let image = original.await?;
+            let size = image.size(0);
+            let mut pixels = image.as_bytes(0).unwrap_or_default().to_vec();
+            tint_navigation_pixels(&mut pixels, ink);
+            crate::ui::media::render_image_from_bgra(
+                size.width.0 as u32,
+                size.height.0 as u32,
+                pixels,
+                0,
+            )
+            .ok_or_else(|| anyhow::anyhow!("Invalid provider mark").into())
+        }
+    }
+}
+
+fn tint_navigation_pixels(pixels: &mut [u8], ink: u32) {
+    let [r, g, b, a] = ink.to_be_bytes();
+    // With a transparent background, coverage already describes the shape.
+    // For opaque tiles, separate the artwork from the dominant background.
+    let mut dark = 0;
+    let mut light = 0;
+    for p in pixels.chunks_exact(4).filter(|p| p[3] > 127) {
+        if p[0].min(p[1]).min(p[2]) > 127 {
+            light += 1;
+        } else {
+            dark += 1;
+        }
+    }
+    // At least 80% of the bounding box is painted on full-bleed tiles.
+    let tile = (light + dark) * 5 > pixels.len();
+    for p in pixels.chunks_exact_mut(4) {
+        let mut alpha = u16::from(p[3]) * u16::from(a) / 255;
+        if tile {
+            let value = p[0].min(p[1]).min(p[2]);
+            let contrast = if dark >= light { value } else { 255 - value };
+            alpha = alpha * u16::from(contrast.saturating_sub(96).saturating_mul(3)) / 255;
+        }
+        p.copy_from_slice(&[b, g, r, alpha as u8]);
+    }
+}
+
 /// `AgentBrandMark appearance="monochrome"` inside `.desktop-agent-history-option`:
 /// a 14px slot (radius 3, `--desktop-agent-brand-mark-scale: 1`, overflow
 /// visible). Single-colour marks render as SVG in `color`; other brands keep
@@ -286,3 +388,7 @@ pub fn tile_glyph_at(
             .into_any_element(),
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/regression/ui/unit/po_ui/navigation_mark.rs"]
+mod unit_tests;

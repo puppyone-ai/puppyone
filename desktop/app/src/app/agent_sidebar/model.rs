@@ -55,6 +55,8 @@ impl MachineDescriptor {
 /// Resolved presentation data for one sidebar card row across all layouts.
 pub(super) struct CardPresentation {
     pub title: SharedString,
+    pub loading: bool,
+    pub remote: bool,
     pub draft: bool,
     pub shown: bool,
     pub mark: Option<Mark>,
@@ -70,7 +72,7 @@ pub(super) struct CardPresentation {
     pub is_shared_team: bool,
     pub chat_origin: Option<(crate::workspace::cloud::chat_apps::Platform, String)>,
     pub updated_at_ms: Option<i64>,
-    /// Optional compact cross-machine status/origin label (`"来自其他电脑"`, `"未知"`, `"等你批准"`, `"等你回答"`).
+    /// Current state reported by the executing computer, never the client's origin.
     pub remote_badge: Option<SharedString>,
 }
 
@@ -142,7 +144,7 @@ impl AgentSidebar {
         let feed = crate::features::hosts::read_status_feed(cx);
         let cloud_ids: Vec<&str> = cloud_entries.iter().map(|e| e.id.as_str()).collect();
         let identities = s.library().resolve_computer_identities(&cloud_ids);
-        let creating_machine = self.catalog.read(cx).creating.clone();
+        let creating_machine = self.catalog.read(cx).visible_creation(cx).cloned();
         let mut creating_matched = false;
         let fallback = ComputerIdentity::local_default();
         let mut out = Vec::with_capacity(1 + cloud_entries.len() + registry.devices().len());
@@ -287,12 +289,19 @@ impl AgentSidebar {
         } else {
             tr("puppytwo.sidebar.newChat")
         };
-        let title: SharedString = card
+        let title = card
             .title()
-            .and_then(crate::agent::contract::display_state::sanitize_session_title)
-            .map_or_else(|| fallback_title.to_owned(), str::to_owned)
-            .into();
-        let shown = (!self.overview || self.overview_chat_open) && s.shown() == Some(card.id.as_str());
+            .and_then(crate::agent::contract::display_state::sanitize_session_title);
+        let loading = title.is_none() && !draft && s.loading_remote_card(card);
+        let title = if loading {
+            ""
+        } else {
+            title.unwrap_or(fallback_title)
+        }
+        .to_owned()
+        .into();
+        let shown =
+            (!self.overview || self.overview_chat_open) && s.shown() == Some(card.id.as_str());
         let mark = s.card_mark(card);
         let unread = !draft && mark == Some(Mark::Unread);
         let front = s.focused(card).or(card.sessions.first());
@@ -370,29 +379,20 @@ impl AgentSidebar {
             (None, None)
         };
 
-        let remote_badge = if s.is_card_remote_initiated(card) {
-            Some(SharedString::from(tr("hosts.agent.fromOtherComputer")))
-        } else {
-            use crate::workspace::hosts::status_client::RemoteSessionState;
-            match s.remote_session_state(card) {
-                Some(RemoteSessionState::Unknown) => {
-                    Some(SharedString::from(tr("hosts.agent.state.unknown")))
-                }
-                Some(RemoteSessionState::AppNotRunning) => {
-                    Some(SharedString::from(tr("hosts.agent.state.appNotRunning")))
-                }
-                Some(RemoteSessionState::NeedsApproval) => {
-                    Some(SharedString::from(tr("hosts.agent.state.needsApproval")))
-                }
-                Some(RemoteSessionState::NeedsAnswer) => {
-                    Some(SharedString::from(tr("hosts.agent.state.needsAnswer")))
-                }
-                _ => None,
-            }
-        };
+        use crate::workspace::hosts::status_client::RemoteSessionState;
+        let remote_badge = match s.remote_session_state(card) {
+            Some(RemoteSessionState::Unknown) => Some("hosts.agent.state.unknown"),
+            Some(RemoteSessionState::AppNotRunning) => Some("hosts.agent.state.appNotRunning"),
+            Some(RemoteSessionState::NeedsApproval) => Some("hosts.agent.state.needsApproval"),
+            Some(RemoteSessionState::NeedsAnswer) => Some("hosts.agent.state.needsAnswer"),
+            _ => None,
+        }
+        .map(|key| SharedString::from(tr(key)));
 
         CardPresentation {
             title,
+            loading,
+            remote: card.machine.is_remote(),
             draft,
             shown,
             mark,

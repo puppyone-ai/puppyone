@@ -132,6 +132,11 @@ fn check_drawer_navigation(cx: &mut TestAppContext, custom: bool) {
         })
         .unwrap();
     let search_btn = cx.debug_bounds("ade-files-search-toggle").unwrap().center();
+    if !custom {
+        let header = cx.debug_bounds("inspector-drawer-header").unwrap();
+        assert!(header.contains(&search_btn));
+        assert!(search_btn.y < toolbar_bounds.top());
+    }
     cx.simulate_click(search_btn, Modifiers::none());
     draw(cx);
     let search_bar = cx

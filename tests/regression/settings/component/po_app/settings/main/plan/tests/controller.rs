@@ -22,6 +22,25 @@ struct Server {
     operations: Vec<Value>,
     before_reply: HashMap<String, Box<dyn FnOnce() + Send>>,
 }
+fn v4_catalog() -> Value {
+    json!({"schema_version": "1.2", "runtime": {"unit_seconds": 60},
+        "plans": [
+            {"id": "free", "name": "Free", "public": true, "purchasable": false, "currency": "USD",
+                "price_per_seat_cents": 0, "seats": {"minimum": 1, "maximum": 1},
+                "runtime": {"fixed_units": 300, "units_per_seat": 0},
+                "fixed_limits": {"projects.max": 1, "upload.max_single_file_bytes": 100_000_000, "storage.max_bytes": 1000000000u64}},
+            {"id": "team_v2", "name": "Pro", "public": true, "purchasable": true, "currency": "USD",
+                "price_per_seat_cents": 2000, "seats": {"minimum": 1, "maximum": 1},
+                "runtime": {"fixed_units": 0, "units_per_seat": 2400},
+                "fixed_limits": {"upload.max_single_file_bytes": 1_000_000_000},
+                "per_seat_limits": {"projects.max": 5, "storage.max_bytes": 10000000000u64}},
+            {"id": "enterprise_v2", "name": "Team", "public": true, "purchasable": true,
+                "currency": "USD", "price_per_seat_cents": 4000, "seats": {"minimum": 1, "maximum": null},
+                "runtime": {"fixed_units": 0, "units_per_seat": 6000},
+                "fixed_limits": {"history.retention_days": 365, "upload.max_single_file_bytes": 1_000_000_000},
+                "per_seat_limits": {"projects.max": 20, "storage.max_bytes": 20000000000u64}}]})
+}
+
 fn plan() -> Plan {
     serde_json::from_value(json!({"id":"team_v2","name":"Team","public":true,"purchasable":true,"currency":"USD","price_per_seat_cents":2000,"seats":{"minimum":1,"maximum":14}})).unwrap()
 }
@@ -631,21 +650,7 @@ fn a_new_native_page_resumes_the_persisted_operation_without_submitting_it_again
 /// confirmed once, as quoted, and its row closes when it ended.
 #[test]
 fn upgrading_a_grandfathered_pro_keeps_quantity_separate_and_confirms_once() {
-    let catalog = json!({"schema_version": "1.2", "runtime": {"unit_seconds": 60},
-        "plans": [
-            {"id": "free", "name": "Free", "public": true, "purchasable": false, "currency": "USD",
-                "price_per_seat_cents": 0, "seats": {"minimum": 1, "maximum": 1},
-                "runtime": {"fixed_units": 300, "units_per_seat": 0},
-                "fixed_limits": {"projects.max": 1, "storage.max_bytes": 1000000000u64}},
-            {"id": "team_v2", "name": "Pro", "public": true, "purchasable": true, "currency": "USD",
-                "price_per_seat_cents": 2000, "seats": {"minimum": 1, "maximum": 1},
-                "runtime": {"fixed_units": 0, "units_per_seat": 2400},
-                "per_seat_limits": {"projects.max": 20, "storage.max_bytes": 10000000000u64}},
-            {"id": "enterprise_v2", "name": "Team", "public": true, "purchasable": true,
-                "currency": "USD", "price_per_seat_cents": 4000, "seats": {"minimum": 1, "maximum": null},
-                "runtime": {"fixed_units": 0, "units_per_seat": 6000},
-                "fixed_limits": {"history.retention_days": 365},
-                "per_seat_limits": {"projects.max": 20, "storage.max_bytes": 20000000000u64}}]});
+    let catalog = v4_catalog();
     let server = Arc::new(Mutex::new(Server::default()));
     server.lock().unwrap().replies.insert(
         "/billing/catalog".into(),
@@ -722,21 +727,7 @@ fn cancelling_a_chosen_plan_closes_its_row_without_another_request() {
 #[test]
 fn owner_can_resume_a_scheduled_cancellation_in_app_while_past_due_fails_closed() {
     let server = Arc::new(Mutex::new(Server::default()));
-    let catalog = json!({"schema_version": "1.2", "runtime": {"unit_seconds": 60},
-        "plans": [
-            {"id": "free", "name": "Free", "public": true, "purchasable": false, "currency": "USD",
-                "price_per_seat_cents": 0, "seats": {"minimum": 1, "maximum": 1},
-                "runtime": {"fixed_units": 300, "units_per_seat": 0},
-                "fixed_limits": {"projects.max": 1, "storage.max_bytes": 1000000000u64}},
-            {"id": "team_v2", "name": "Pro", "public": true, "purchasable": true, "currency": "USD",
-                "price_per_seat_cents": 2000, "seats": {"minimum": 1, "maximum": 1},
-                "runtime": {"fixed_units": 0, "units_per_seat": 2400},
-                "per_seat_limits": {"projects.max": 20, "storage.max_bytes": 10000000000u64}},
-            {"id": "enterprise_v2", "name": "Team", "public": true, "purchasable": true,
-                "currency": "USD", "price_per_seat_cents": 4000, "seats": {"minimum": 1, "maximum": null},
-                "runtime": {"fixed_units": 0, "units_per_seat": 6000},
-                "fixed_limits": {"history.retention_days": 365},
-                "per_seat_limits": {"projects.max": 20, "storage.max_bytes": 20000000000u64}}]});
+    let catalog = v4_catalog();
     let ending = json!({
         "org_id": "o1", "plan_id": "team_v2", "status": "cancel_scheduled",
         "seat_quantity": 1, "source_revision": 2, "portal_available": true,
@@ -763,7 +754,10 @@ fn owner_can_resume_a_scheduled_cancellation_in_app_while_past_due_fails_closed(
     let mut h = BillingFixture::with_server(server);
     h.f.draw();
     let buttons = h.f.buttons();
-    assert!(buttons.contains(&"Resume renewal".to_owned()), "{buttons:?}");
+    assert!(
+        buttons.contains(&"Resume renewal".to_owned()),
+        "{buttons:?}"
+    );
     assert!(!buttons.contains(&"Stop renewal".to_owned()), "{buttons:?}");
 
     {
@@ -794,7 +788,10 @@ fn owner_can_resume_a_scheduled_cancellation_in_app_while_past_due_fails_closed(
     assert_eq!(calls[0].body, Some(json!({"cancel_at_period_end": false})));
     assert!(calls[0].key.as_deref().is_some_and(|k| !k.is_empty()));
     let buttons = h.f.buttons();
-    assert!(!buttons.contains(&"Resume renewal".to_owned()), "{buttons:?}");
+    assert!(
+        !buttons.contains(&"Resume renewal".to_owned()),
+        "{buttons:?}"
+    );
     assert!(buttons.contains(&"Stop renewal".to_owned()), "{buttons:?}");
 
     // Delinquent spaces must fix payment first, never expose one-click resume.
@@ -806,5 +803,8 @@ fn owner_can_resume_a_scheduled_cancellation_in_app_while_past_due_fails_closed(
     });
     h.f.draw();
     let buttons = h.f.buttons();
-    assert!(!buttons.contains(&"Resume renewal".to_owned()), "{buttons:?}");
+    assert!(
+        !buttons.contains(&"Resume renewal".to_owned()),
+        "{buttons:?}"
+    );
 }

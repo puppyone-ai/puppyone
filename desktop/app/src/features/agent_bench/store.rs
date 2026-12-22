@@ -613,8 +613,7 @@ impl AgentBench {
         self.project().map_or(0, |p| p.content.len())
     }
 
-    /// The shown project's active tab in its active group (tests and visual captures).
-    #[cfg(any(test, feature = "dev-capture"))]
+    /// The shown project's active tab in its active group.
     pub fn active_tab(&self) -> Option<Id> {
         let p = self.project()?;
         p.layout.groups.get(&p.layout.active_group)?.active
@@ -693,9 +692,8 @@ impl AgentBench {
 
     /// View of the active tab in the active group if it has `kind`.
     pub fn active_item_view(&self, kind: ItemKind) -> Option<AnyView> {
-        let p = self.project()?;
-        let tab = p.layout.groups.get(&p.layout.active_group)?.active?;
-        let item = p.content.get(&tab)?.item()?;
+        let tab = self.active_tab()?;
+        let item = self.project()?.content.get(&tab)?.item()?;
         (item.kind() == kind).then(|| item.view())
     }
 

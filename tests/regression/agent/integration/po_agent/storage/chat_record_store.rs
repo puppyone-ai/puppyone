@@ -179,7 +179,10 @@ fn routing_metadata_round_trips_and_the_sandbox_flag_is_never_lowered() {
             .unwrap()
             .unwrap();
         assert!(read.sandboxed, "the sandbox flag is sticky");
-        assert_eq!(read.title_source, "auto");
+        assert_eq!(
+            read.title_source, "custom",
+            "a partial patch cannot downgrade a manual name"
+        );
         assert_eq!(read.source_scope_id.as_deref(), Some("codex-home-b"));
         assert_eq!(read.selection, json!({ "selectedEffort": "low" }));
 

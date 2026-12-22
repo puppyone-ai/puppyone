@@ -15,8 +15,9 @@
 //!   macOS closing the last window leaves the app running; the Dock opens
 //!   the last active project (`readLastActiveWorkspaceComposition`), as
 //!   does a launch without arguments.
-use super::Shell;
+use super::{Shell, WindowFrame};
 use crate::features::settings::PreferencesStore;
+use crate::theme;
 use gpui::*;
 use std::path::PathBuf;
 
@@ -274,16 +275,50 @@ pub fn application_name() -> &'static str {
 }
 /// `createWindow`: a project window is 1180 × 760, centred.
 pub const WINDOW_SIZE: (f32, f32) = (1180., 760.);
-/// `DEFAULT_MACOS_WINDOW_BUTTON_POSITION`: the leading inset, and the
-/// buttons centred in the 40px Header lane (`(40 - 14) / 2`).
-pub const TRAFFIC_LIGHTS: (f32, f32) = (12., 13.);
+impl WindowFrame {
+    pub(super) fn new(focus: FocusHandle) -> Self {
+        Self {
+            title_row_height: theme::HEADER,
+            focus,
+            captured: false,
+            layout: super::Layout::new(1280., 800., theme::pane::DEFAULT_EXPLORER_WIDTH, 0., 0.),
+            #[cfg(feature = "dev-capture")]
+            capture_scenario: if cfg!(test) {
+                None
+            } else {
+                super::dev::capture_scenario::CaptureScenario::from_env()
+            },
+            #[cfg(test)]
+            frames: 0,
+        }
+    }
+
+    pub(super) fn align_window_buttons(&mut self, window: &Window, ade_title_row: bool) {
+        let title_row_height = if ade_title_row {
+            theme::visuals::components().pane_header.height
+        } else {
+            theme::HEADER
+        };
+        if self.title_row_height != title_row_height {
+            self.title_row_height = title_row_height;
+            if let Some(position) = traffic_light_position(title_row_height) {
+                window.set_traffic_light_position(position);
+            }
+        }
+    }
+}
+
+/// Keep the native 14-point buttons centred in the current window title row.
+fn traffic_light_position(height: f32) -> Option<Point<Pixels>> {
+    (crate::platform::conventions::Conventions::current().window_controls_side
+        == crate::platform::conventions::WindowControlsSide::Leading)
+        .then(|| point(px(12.), px((height - 14.) / 2.)))
+}
 
 /// The window options shared by launch and New Window.
 pub fn window_options(bounds: Bounds<Pixels>, focus: bool) -> WindowOptions {
     let conventions = crate::platform::conventions::Conventions::current();
-    let traffic_light_position = (conventions.window_controls_side
-        == crate::platform::conventions::WindowControlsSide::Leading)
-        .then_some(point(px(TRAFFIC_LIGHTS.0), px(TRAFFIC_LIGHTS.1)));
+    let traffic_light_position = traffic_light_position(theme::HEADER);
     let window_decorations = conventions
         .uses_client_window_decorations
         .then_some(WindowDecorations::Client);

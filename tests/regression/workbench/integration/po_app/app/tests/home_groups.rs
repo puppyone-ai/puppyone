@@ -22,6 +22,16 @@ fn with_spaces(fallback: crate::cloud::auth::Responder) -> crate::cloud::auth::R
     })
 }
 
+fn select_organization(cx: &mut VisualTestContext, id: &str) {
+    use crate::features::cloud;
+    cx.update(|_, cx| {
+        let key = cloud::current_memberships(cx).unwrap().authority().unwrap().to_owned();
+        assert!(cloud::switch_organization(&key, id, cx));
+    });
+    cx.run_until_parked();
+    draw(cx);
+}
+
 /// A signed-in account with Cloud on, `folder` remembered, the Homepage up.
 fn home_with_spaces<'a>(
     cx: &'a mut TestAppContext,
@@ -48,7 +58,7 @@ fn home_with_spaces<'a>(
         let home = s.home.read(cx);
         !home.list_held()
             && home.spaces.read(cx).status() == crate::features::cloud::MachinesStatus::Ready
-            && home.visible_projects(cx).len() == 3
+            && home.visible_projects(cx).len() == 2
     });
     draw(cx);
     (view, cx)
@@ -59,6 +69,9 @@ fn ide_arc_dock_cannot_cover_ade_even_when_home_arrives_after_the_switch(cx: &mu
     let folder = tempfile::tempdir().unwrap();
     let (view, cx) = home_with_spaces(cx, folder.path());
     assert!(cx.debug_bounds("home-arc-dock:space:me").is_some());
+    assert!(cx.debug_bounds("home-arc-dock:space:team-1").is_none());
+    select_organization(cx, "team-1");
+    assert!(cx.debug_bounds("home-arc-dock:space:me").is_none());
     assert!(cx.debug_bounds("home-arc-dock:space:team-1").is_some());
     cx.simulate_keystrokes("secondary-shift-a");
     cx.run_until_parked();
@@ -112,16 +125,15 @@ fn the_homepage_groups_projects_by_the_place_that_holds_them(cx: &mut TestAppCon
     let personal = cx
         .debug_bounds("home-group:space:me")
         .expect("the account's own space");
-    let team = cx
-        .debug_bounds("home-group:space:team-1")
-        .expect("the shared space");
-    // This computer, then the default space, then the others by name.
-    assert!(local.origin.y < personal.origin.y && personal.origin.y < team.origin.y);
-    // Each project sits in its place's group.
-    let issues = cx.debug_bounds("home-project:cloud:p-issues").unwrap();
+    assert!(local.origin.y < personal.origin.y);
+    assert!(cx.debug_bounds("home-project:cloud:p-issues").is_none());
     let todo = cx.debug_bounds("home-project:cloud:p-todo").unwrap();
-    assert!(team.contains(&issues.center()));
     assert!(personal.contains(&todo.center()));
+    select_organization(cx, "team-1");
+    assert!(cx.debug_bounds("home-project:cloud:p-todo").is_none());
+    let team = cx.debug_bounds("home-group:space:team-1").expect("selected team");
+    let issues = cx.debug_bounds("home-project:cloud:p-issues").unwrap();
+    assert!(team.contains(&issues.center()));
     let notes: &'static str =
         Box::leak(format!("home-project:local:{}", folder.display()).into_boxed_str());
     assert!(local.contains(&cx.debug_bounds(notes).unwrap().center()));
@@ -136,6 +148,7 @@ fn a_folder_dragged_over_a_team_is_not_taken(cx: &mut TestAppContext) {
     std::fs::create_dir(&folder).unwrap();
     std::fs::write(folder.join("a.md"), "# A\n").unwrap();
     let (view, cx) = home_with_spaces(cx, &folder);
+    select_organization(cx, "team-1");
     use_classic_home(&view, cx);
     let notes: &'static str =
         Box::leak(format!("home-project:local:{}", folder.display()).into_boxed_str());
@@ -234,16 +247,16 @@ fn a_team_project_is_made_once_in_its_space_and_opens(cx: &mut TestAppContext) {
     settle_cloud(&view, cx, "the spaces", &|s, cx| {
         s.home.read(cx).spaces.read(cx).status() == crate::features::cloud::MachinesStatus::Ready
     });
+    select_organization(cx, "team-1");
     view.update_in(cx, |s, w, cx| {
         s.home.update(cx, |h, cx| {
             h.begin_create_project(w, cx);
-            // Both spaces take projects: Only this computer and Team, the
-            // space named in Team's menu.
+            // The selected organization is the sole cloud destination.
             assert_eq!(
                 h.create_audiences(cx),
                 vec![Audience::Local, Audience::Team]
             );
-            assert_eq!(h.creatable_teams(cx).len(), 2);
+            assert_eq!(h.creatable_teams(cx), vec![("team-1".into(), "Design".into())]);
             h.create
                 .as_ref()
                 .unwrap()
@@ -369,6 +382,7 @@ fn a_cloud_project_has_no_desktop_choice_and_saves_only_itself(cx: &mut TestAppC
     settle_cloud(&view, cx, "the spaces", &|s, cx| {
         s.home.read(cx).spaces.read(cx).status() == crate::features::cloud::MachinesStatus::Ready
     });
+    select_organization(cx, "team-1");
     view.update_in(cx, |s, w, cx| {
         s.home.update(cx, |h, cx| {
             h.begin_create_project(w, cx);
@@ -416,6 +430,7 @@ fn members_and_plan_open_settings_on_that_space(cx: &mut TestAppContext) {
     let folder = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("Notes");
     std::fs::create_dir(&folder).unwrap();
     let (view, cx) = home_with_spaces(cx, &folder);
+    select_organization(cx, "team-1");
     view.update(cx, |s, cx| {
         s.home.update(cx, |_, cx| {
             cx.emit(home::HomeEvent::ManageSpace("team-1".into()))
@@ -430,8 +445,7 @@ fn members_and_plan_open_settings_on_that_space(cx: &mut TestAppContext) {
         );
         assert!(settings.page_shown(crate::features::settings::Page::Space));
     });
-    // Closing Settings and reopening with ⌘, clears the earlier space lock
-    // (`openSettingsDialog` resets `settingsSpaceRequest` to null).
+    // Reopening settings keeps the current organization.
     command(&view, cx, Command::Settings);
     view.read_with(cx, |s, cx| assert!(!s.has_dialog("Task(Settings)", cx)));
     command(&view, cx, Command::Settings);
@@ -440,7 +454,7 @@ fn members_and_plan_open_settings_on_that_space(cx: &mut TestAppContext) {
         let settings = s.dialogs.read(cx).settings.read(cx);
         assert_eq!(
             settings.settings_machine(cx).map(|s| s.id),
-            Some("me".to_owned())
+            Some("team-1".to_owned())
         );
     });
 }
@@ -472,9 +486,9 @@ fn the_personal_spaces_agents_stand_with_its_heading(cx: &mut TestAppContext) {
         .debug_bounds("home-cloud-agent:agent-cloud-1")
         .expect("the Agent's face");
     let personal = cx.debug_bounds("home-group:space:me").unwrap();
-    let team = cx.debug_bounds("home-group:space:team-1").unwrap();
     assert!(personal.contains(&face.center()));
-    assert!(!team.contains(&face.center()));
+    select_organization(cx, "team-1");
+    assert!(cx.debug_bounds("home-cloud-agent:agent-cloud-1").is_none());
 }
 
 /// Hiding the Header on Home takes the bar and brand away while keeping the
@@ -892,14 +906,15 @@ fn cloud_project_folders_show_connected_agents_on_homepage(cx: &mut TestAppConte
     });
     draw(cx);
 
-    // Grid view: both personal-space (`p-todo`) and team-space (`p-issues`)
-    // folders show their corner Agent stack inside the folder bounds.
+    // Check both organizations independently. The hidden computer stays cached.
     let todo_card = cx.debug_bounds("home-project:cloud:p-todo").unwrap();
     let todo_agents = cx
         .debug_bounds("home-folder-agents:p-todo")
         .expect("personal-space folder shows connected Agent corner badge");
     assert!(todo_card.contains(&todo_agents.center()));
 
+    assert!(cx.debug_bounds("home-project:cloud:p-issues").is_none());
+    select_organization(cx, "team-1");
     let issues_card = cx.debug_bounds("home-project:cloud:p-issues").unwrap();
     let issues_agents = cx
         .debug_bounds("home-folder-agents:p-issues")
@@ -913,10 +928,13 @@ fn cloud_project_folders_show_connected_agents_on_homepage(cx: &mut TestAppConte
         })
     });
     draw(cx);
+    assert!(cx.debug_bounds("home-row-agents:p-todo").is_none());
+    select_organization(cx, "me");
     assert!(
         cx.debug_bounds("home-row-agents:p-todo").is_some(),
         "personal-space list row shows connected Agent badge"
     );
+    select_organization(cx, "team-1");
     assert!(
         cx.debug_bounds("home-row-agents:p-issues").is_some(),
         "team-space list row shows connected Agent badges"
@@ -1009,7 +1027,7 @@ fn homepage_lazy_loads_cloud_details_per_space_and_respects_cache_cooldown(
         let home = s.home.read(cx);
         !home.list_held()
             && home.spaces.read(cx).status() == crate::features::cloud::MachinesStatus::Ready
-            && home.visible_projects(cx).len() == 3
+            && home.visible_projects(cx).len() == 2
     });
     draw(cx);
 
@@ -1074,6 +1092,7 @@ fn homepage_lazy_loads_cloud_details_per_space_and_respects_cache_cooldown(
 
     // 4. Switch to Design Space -> lazily fetches p-issues (and skips sessions
     //    when connections is empty!), zero extra calls for p-todo.
+    select_organization(cx, "team-1");
     let design_pill = cx
         .debug_bounds("home-arc-dock:space:team-1")
         .expect("Design Space pill");

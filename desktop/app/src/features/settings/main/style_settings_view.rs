@@ -28,19 +28,20 @@ use gpui_kit::{
 /// Four recommended styles and two actions share a 3 × 2 grid.
 const CARD_GAP: f32 = 8.;
 const PICTURE: f32 = 90.;
-/// Sidebar cards for custom packages; Official's five sidebars fill a 5-col grid.
+/// Sidebar cards for custom packages; Official uses an equal-width grid.
 const SIDEBAR_CARD: f32 = 118.;
 const SIDEBAR_PICTURE: f32 = 56.;
 /// Default curated presets shown alongside Official in the collapsed first row.
 const FEATURED_STYLES: [&str; 3] = ["board", "paper", "soda"];
 
 /// The official sidebars; their cards keep the old segment selectors.
-const LAYOUTS: [(LeftSidebarLayout, &str, &str); 5] = [
+const LAYOUTS: [(LeftSidebarLayout, &str, &str); 6] = [
     (
         LeftSidebarLayout::ComputerGrid,
         "computerGrid",
         "computer-grid",
     ),
+    (LeftSidebarLayout::Arc, "arc", "arc"),
     (LeftSidebarLayout::Tree, "tree", "tree"),
     (
         LeftSidebarLayout::ComputerRail,
@@ -157,6 +158,20 @@ fn layout_picture(layout: LeftSidebarLayout, pack: &str, dark: bool, t: Theme) -
             .child(row(0.75))
             .child(row(0.55))
             .child(row(0.65)),
+        LeftSidebarLayout::Arc => body()
+            .child(row(0.75))
+            .child(row(0.55))
+            .child(row(0.65))
+            .child(
+                h_flex()
+                    .w_full()
+                    .mt_auto()
+                    .justify_center()
+                    .gap(px(4.))
+                    .child(tile(7.))
+                    .child(tile(7.).bg(ink))
+                    .child(tile(7.)),
+            ),
         LeftSidebarLayout::Tree => body()
             .child(bar(0.55, ink))
             .child(div().w_full().pl(px(6.)).child(row(0.7)))
@@ -748,7 +763,7 @@ impl SettingsWorkspaceSurface {
             .children(font_override)
     }
 
-    /// Official's own variants: its colours and its five sidebars.
+    /// Official's own variants: its colours and sidebars.
     fn official_variants(
         &self,
         state: &Preferences,
@@ -762,7 +777,7 @@ impl SettingsWorkspaceSurface {
         let sidebars = div()
             .w_full()
             .grid()
-            .grid_cols(5)
+            .grid_cols(LAYOUTS.len() as u16)
             .gap(px(CARD_GAP))
             .children(LAYOUTS.into_iter().map(|(choice, key, slug)| {
                 let prefs = self.preferences.clone();

@@ -1,11 +1,11 @@
-use super::{CloudMachine, CloudMachines, CloudMachinesCore};
+use super::{CloudMachines, CloudMachinesCore, OrganizationMembership};
 use crate::workspace::cloud::livery::{LiveryFamily, LiverySpec};
 use gpui::{AppContext as _, TestAppContext};
 use po_client::features::cloud::machines_store::cache;
 
-fn fixture_machines() -> Vec<CloudMachine> {
+fn fixture_machines() -> Vec<OrganizationMembership> {
     vec![
-        CloudMachine {
+        OrganizationMembership {
             id: "org-personal".into(),
             name: "Personal".into(),
             is_default: true,
@@ -16,7 +16,7 @@ fn fixture_machines() -> Vec<CloudMachine> {
             livery_family: Some(LiveryFamily::Stars),
             livery_seed: Some(2048),
         },
-        CloudMachine {
+        OrganizationMembership {
             id: "org-team".into(),
             name: "Design Ops".into(),
             is_default: false,
@@ -38,6 +38,7 @@ fn set_space_livery_updates_optimistically_and_persists_to_cache(cx: &mut TestAp
     let initial = fixture_machines();
 
     let entity = cx.new(|_| CloudMachines {
+        created: None,
         core: CloudMachinesCore::with_seeded(
             Some(authority.into()),
             Some((authority.into(), initial.clone(), false)),

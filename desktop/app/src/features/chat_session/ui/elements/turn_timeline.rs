@@ -44,6 +44,13 @@ pub struct TurnTimelineProps<'a> {
     pub on_toggle_table: Handler,
 }
 
+/// The pending indicator and collapsed turn header occupy the same line.
+pub(crate) fn turn_status_height() -> f32 {
+    28_f32
+        .max(theme::ty().right.meta_line_height)
+        .max(visuals::lines().body)
+}
+
 /// Renders one turn's top summary line (`Thinking •••` / `Working · 6s •••`
 /// while live, settling to `Worked for 12s` on the exact same left edge) and,
 /// when expanded or smoothly retracting, its summary ribbon and dynamic
@@ -110,7 +117,7 @@ pub fn turn_timeline_row(props: TurnTimelineProps<'_>, a: &AgentTheme) -> AnyEle
         .group(group)
         .debug_selector(move || selector)
         .mx(px(visuals::tools().outer_margin))
-        .min_h(px(28.))
+        .min_h(px(turn_status_height()))
         .px(px(visuals::tools().row_padding))
         .gap(px(visuals::spacing().control))
         .items_center()

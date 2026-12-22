@@ -6,8 +6,8 @@ Mirrors `scripts/local-cloud-dev.mjs` + `scripts/dev-electron.mjs`:
 - Writes `target/debug/desktop-cloud.json` so direct binary / Finder "Open With"
   launches share the same local Cloud endpoints.
 - Probes `http://127.0.0.1:9090/health` and `http://127.0.0.1:3000/api/health`,
-  reusing already-running services or starting `uvicorn` + `next` from
-  `PUPPYONE_CLOUD_DEV_ROOT` (`preview` standalone if built, otherwise `dev`).
+  reusing running services or starting the Cloud API from `PUPPYONE_CLOUD_DEV_ROOT`
+  and Next.js from web/ (override with `PUPPYONE_WEB_DEV_ROOT`).
 - Validates `/login?client=desktop&desktop_state=...` before declaring ready.
 - Launches `target/debug/puppy-one-rust` (unless `--services-only` is passed)
   and stops any services it started on exit.
@@ -200,7 +200,7 @@ def main() -> int:
         cloud_root = qubits_candidate if qubits_candidate.is_dir() else (repo_root / "../puppyone-cloud").resolve()
 
     backend_root = cloud_root / "backend"
-    frontend_root = cloud_root / "frontend"
+    frontend_root = (repo_root / (env.get("PUPPYONE_WEB_DEV_ROOT") or "web")).resolve()
     python_bin = Path(env.get("PUPPYONE_CLOUD_BACKEND_PYTHON", str(backend_root / ".venv/bin/python")))
     standalone_js = frontend_root / ".next-desktop-login/standalone/server.js"
     next_cli = frontend_root / "node_modules/next/dist/bin/next"
@@ -288,6 +288,7 @@ def main() -> int:
             node_bin = find_node()
             web_env = dict(env)
             web_env["NEXT_PUBLIC_API_URL"] = api_origin
+            web_env["NEXT_PUBLIC_APP_URL"] = web_origin
             web_env["HOSTNAME"] = web_host
             web_env["PORT"] = str(web_port)
             if mode == "preview":
@@ -300,7 +301,7 @@ def main() -> int:
                 cmd = [node_bin, "--max-old-space-size=768", str(standalone_js)]
             else:
                 if not next_cli.is_file():
-                    raise RuntimeError(f"Next.js CLI missing: {next_cli}")
+                    raise RuntimeError(f"Next.js CLI missing: {next_cli}. Run npm ci in {frontend_root}.")
                 web_env["NODE_ENV"] = "development"
                 web_env["PUPPYONE_NEXT_DIST_DIR"] = ".next"
                 cmd = [
