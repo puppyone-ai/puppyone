@@ -428,9 +428,9 @@ impl NewCloudMachine {
             input.prompt_text = Some((12., 18.));
             input
         });
-        cx.subscribe_in(&invite_input, window, |s, _, event, _, cx| {
+        cx.subscribe_in(&invite_input, window, |s, _, event, w, cx| {
             if matches!(event, InputEvent::Submit) {
-                s.add_invite_email(cx);
+                s.add_invite_email(w, cx);
             } else if let Some(sheet) = &mut s.sheet
                 && let Phase::Access { invalid_email } = &mut sheet.phase
                 && *invalid_email
@@ -845,7 +845,7 @@ impl NewCloudMachine {
 
     // Only the access page can commit recipients. A hidden input must
     // never grant access when the user creates a computer.
-    pub(super) fn add_invite_email(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(super) fn add_invite_email(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(sheet) = self.sheet.as_mut() else {
             return false;
         };
@@ -869,6 +869,11 @@ impl NewCloudMachine {
         });
         cx.notify();
         if *invalid_email {
+            sheet
+                .invite_input
+                .read(cx)
+                .focus_handle(cx)
+                .focus(window, cx);
             return false;
         }
         for email in emails {

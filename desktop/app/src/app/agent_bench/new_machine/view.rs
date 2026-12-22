@@ -277,7 +277,7 @@ impl NewCloudMachine {
                 ButtonVariant::Solid,
             )
             .on_click(cx.listener(|s, _, w, cx| {
-                if s.add_invite_email(cx) {
+                if s.add_invite_email(w, cx) {
                     s.back_or_dismiss(w, cx);
                 }
             })),
@@ -812,8 +812,8 @@ impl NewCloudMachine {
                     .variant(ButtonVariant::Outline)
                     .label(tr("ade.newMachine.inviteAdd"))
                     .h(px(28.))
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        s.add_invite_email(cx);
+                    .on_click(cx.listener(|s, _, w, cx| {
+                        s.add_invite_email(w, cx);
                     })),
             );
 

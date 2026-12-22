@@ -724,6 +724,7 @@ fn default_cloud_access_goes_from_sign_in_to_the_personal_machine_sheet(cx: &mut
     assert!(cx.debug_bounds("ade-new-machine-invalid-email").is_some());
     cx.simulate_input("@example.com");
     draw(cx);
+    assert!(cx.debug_bounds("ade-new-machine-invalid-email").is_none());
     let done = cx.debug_bounds("ade-new-machine-access-done").unwrap();
     cx.simulate_click(done.center(), Modifiers::none());
     draw(cx);
