@@ -101,7 +101,24 @@ final class ComputerPageNavigationUITests: XCTestCase {
         XCTAssertFalse(app.buttons["tab-Screen"].exists, "Your own computer has a Screen tab")
     }
 
-    /// The stream does not establish ownership: even a sole running session must be addressed explicitly.
+    func testRemoteCornerInPortraitAndFullScreen() {
+        openComputer("todo", named: "To-Do-List")
+        app.buttons["tab-Screen"].tap()
+        let input = app.buttons["screen-input"]
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        input.tap()
+        let pad = app.descendants(matching: .any)["screen-trackpad"]
+        XCTAssertTrue(pad.waitForExistence(timeout: 3))
+        pad.swipeUp()
+        pad.swipeRight()
+        attach("Pointer at upper right")
+        app.buttons["screen-fullscreen"].tap()
+        settle()
+        attach("Full screen with pointer at upper right")
+        XCTAssertGreaterThan(app.frame.width, app.frame.height)
+        XCTAssertFalse(pad.exists)
+    }
+
     func testScreenTrackpadAndKeyboardStayInsideComputerPage() {
         openComputer("todo", named: "To-Do-List")
         app.buttons["tab-Screen"].tap()
@@ -117,6 +134,7 @@ final class ComputerPageNavigationUITests: XCTestCase {
         for tab in ["Chats", "Files", "Screen"] {
             XCTAssertTrue(app.buttons["tab-\(tab)"].isHittable)
         }
+        attach("Screen with outside border and arrow")
         pad.swipeUp()
         app.buttons["screen-keyboard"].tap()
         let field = app.textFields["screen-text"]
@@ -139,6 +157,7 @@ final class ComputerPageNavigationUITests: XCTestCase {
         XCTAssertFalse(pad.exists)
     }
 
+    /// The stream does not establish ownership: even a sole running session must be addressed explicitly.
     func testTheBoxOnScreenRequiresAChosenChat() {
         openComputer("todo", named: "To-Do-List")
         app.buttons["tab-Screen"].tap()

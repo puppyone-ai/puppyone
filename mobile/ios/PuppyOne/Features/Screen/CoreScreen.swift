@@ -113,18 +113,18 @@ final class ScreenFeed {
 
     func retry(wake: Bool) { live?.retry(wake: wake) }
 
+    var pointerDisplay: CGSize {
+        if size.width > 0, size.height > 0 { return size }
+        if case let .live(width, height) = state, width > 0, height > 0 {
+            return CGSize(width: Int(width), height: Int(height))
+        }
+        // The local preview has no video frames.
+        return CGSize(width: 1920, height: 1200)
+    }
+
     func perform(_ action: ScreenPointer.Action) {
         guard inputEnabled else { return }
-        let display: CGSize
-        if size.width > 0, size.height > 0 {
-            display = size
-        } else if case let .live(width, height) = state {
-            display = CGSize(width: Int(width), height: Int(height))
-        } else {
-            // The local preview has no video frames.
-            display = CGSize(width: 1920, height: 1200)
-        }
-        pointer.apply(action, display: display) { [live] x, y, mask in
+        pointer.apply(action, display: pointerDisplay) { [live] x, y, mask in
             live?.pointer(x: x, y: y, buttons: mask)
         }
     }
