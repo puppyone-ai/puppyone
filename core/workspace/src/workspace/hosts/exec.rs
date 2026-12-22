@@ -9,6 +9,8 @@
 //! child inherits the sandbox (Git hooks and package scripts included).
 //! macOS uses Seatbelt. Linux and a configured Windows WSL guest use bubblewrap. Without an
 //! available sandbox, guest execution is disabled.
+mod scoped;
+
 use super::files::Folders;
 use russh::{Channel, ChannelMsg, server::Msg};
 use std::{
@@ -27,6 +29,8 @@ pub enum Run {
     Agent(String),
     /// One command for `/bin/sh -c`, binary safe, without a pty.
     Command(String),
+    /// Only assigned by the Host for a single-use Computer credential.
+    Scoped(String),
     /// `puppyone-agent <launcher> --sign-in`, with a pty: the Agent's own
     /// sign-in for a person at another computer
     /// ([`provider_catalog::remote_sign_in_args`](crate::agent::contract::provider_catalog::remote_sign_in_args)).
@@ -371,6 +375,10 @@ impl FolderSandbox {
             .map(|p| self.home.join(p))
             .collect();
         let mut prepared = self.wrap(program, args, root, &state)?;
+        prepared.env.push((
+            crate::platform::process::MANAGED_AGENT_ENV.into(),
+            "1".into(),
+        ));
         if matches!(self.mechanism, Some(Mechanism::Seatbelt(_))) {
             const MACOS_CA_BUNDLE: &str = "/etc/ssl/cert.pem";
             if Path::new(MACOS_CA_BUNDLE).is_file() {
@@ -392,6 +400,7 @@ impl Execution for FolderSandbox {
     fn prepare(&self, root: &Path, run: &Run) -> Result<Prepared, &'static str> {
         if matches!(self.mechanism, Some(Mechanism::Wsl(_))) {
             return match run {
+                Run::Scoped(command) => self.prepare_scoped(root, command),
                 Run::Shell => self.prepare_wsl(root, "sh", &["-i".into()], &[]),
                 Run::Command(command) => {
                     self.prepare_wsl(root, "sh", &["-c".into(), command.clone()], &[])
@@ -414,6 +423,7 @@ impl Execution for FolderSandbox {
             };
         }
         match run {
+            Run::Scoped(command) => self.prepare_scoped(root, command),
             Run::Shell => {
                 let shell = std::env::var_os("SHELL")
                     .map(PathBuf::from)
@@ -427,7 +437,12 @@ impl Execution for FolderSandbox {
                     .iter()
                     .map(|p| self.home.join(p))
                     .collect();
-                self.wrap(&program, Vec::new(), root, &state)
+                let mut prepared = self.wrap(&program, Vec::new(), root, &state)?;
+                prepared.env.push((
+                    crate::platform::process::MANAGED_AGENT_ENV.into(),
+                    "1".into(),
+                ));
+                Ok(prepared)
             }
             Run::Command(command) => self.wrap(
                 Path::new("/bin/sh"),
@@ -454,7 +469,7 @@ impl Run {
     pub(super) fn capability(&self) -> super::protocol::Capability {
         use super::protocol::Capability;
         match self {
-            Self::Shell | Self::Command(_) => Capability::Shell,
+            Self::Shell | Self::Command(_) | Self::Scoped(_) => Capability::Shell,
             Self::Agent(_) | Self::SignIn(_) => Capability::Agent,
         }
     }

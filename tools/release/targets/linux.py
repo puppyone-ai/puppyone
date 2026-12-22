@@ -184,6 +184,7 @@ def stage_deb_root(deb_root, binary, release, cloud, policy, *, deb_arch='amd64'
         f'Architecture: {deb_arch}',
         'Maintainer: PuppyOne <release@puppyone.ai>',
         'Depends: libc6, libvulkan1, libxkbcommon0, libfontconfig1, libwayland-client0 | libx11-6',
+        'Recommends: zenity',
         f'Description: {policy["name"]} native desktop application',
         ' Cross-platform Rust/GPUI workspace and knowledge editor.',
         '',

@@ -1,18 +1,39 @@
 use super::*;
+use po_workspace::cloud::auth::account_fixture;
 
-#[tokio::test]
-async fn cli_restore_and_logout_keep_another_client_signed_in() {
-    use po_workspace::cloud::auth::account_fixture;
-    let (desktop, _) = account_fixture();
+async fn client(path: &Path) -> Session {
     let (broker, browser) = account_fixture();
-    let session = Session {
+    Session {
         broker,
         browser,
-        _lock: tempfile::tempfile().unwrap(),
-    };
-    assert!(session.authorize(Action::List).await.unwrap().is_some());
-    assert!(session.authorize(Action::Logout).await.unwrap().is_none());
-    assert!(session.authorize(Action::List).await.is_err());
+        lock: Some(acquire(path).await.unwrap()),
+        generation: Generation(path.join("login.id")),
+        id: None,
+    }
+}
+
+#[tokio::test]
+async fn login_lock_is_released_before_command_and_logout_revokes_all_generations() {
+    let dir = tempfile::tempdir().unwrap();
+    let (desktop, _) = account_fixture();
+    let mut first = client(dir.path()).await;
+    assert!(
+        tokio::time::timeout(Duration::from_millis(80), acquire(dir.path()))
+            .await
+            .is_err()
+    );
+    let _first_hosts = first.authorize(Action::List).await.unwrap().unwrap();
+    let mut second = client(dir.path()).await;
+    let _second_hosts = second.authorize(Action::List).await.unwrap().unwrap();
+    assert!(first.current() && second.current());
+    let mut logout = client(dir.path()).await;
+    assert!(logout.authorize(Action::Logout).await.unwrap().is_none());
+    assert!(!first.current() && !second.current());
+    assert!(logout.authorize(Action::List).await.is_err());
+    logout.generation.current().unwrap();
+    assert!(!first.current());
     assert!(desktop.signed_in_binding().is_some());
-    session.close().await.unwrap();
+    first.close().await.unwrap();
+    second.close().await.unwrap();
+    logout.close().await.unwrap();
 }

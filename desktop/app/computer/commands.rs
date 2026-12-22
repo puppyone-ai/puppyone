@@ -67,11 +67,17 @@ fn matches(value: &str, id: &str, name: &str) -> bool {
     }
 }
 
+pub(super) struct Selection {
+    target: Target,
+    computer: String,
+    folder: String,
+}
+
 pub(super) fn select(
     devices: &[Device],
     computer: &str,
     folder: Option<&str>,
-) -> Result<Target, &'static str> {
+) -> Result<Selection, &'static str> {
     let mut devices = devices
         .iter()
         .filter(|d| personal(d) && matches(computer, &d.id, &d.name));
@@ -94,7 +100,12 @@ pub(super) fn select(
     if folders.next().is_some() {
         return Err("Multiple folders match. Specify --folder with the folder ID.");
     }
-    Target::resolve(device, &first.id).ok_or("Shell access is unavailable for the selected folder.")
+    Ok(Selection {
+        target: Target::resolve(device, &first.id)
+            .ok_or("Shell access is unavailable for the selected folder.")?,
+        computer: format!("{:?} ({})", device.name, device.id),
+        folder: format!("{:?} ({})", first.name, first.id),
+    })
 }
 
 const UNKNOWN: &str = "Command outcome unknown. Do not retry automatically.";
@@ -112,6 +123,7 @@ pub(super) async fn execute(
     action: Action<'_>,
     out: &mut impl Write,
     err: &mut impl Write,
+    confirm: impl FnOnce(&str) -> bool,
 ) -> Result<u32, String> {
     let devices = hosts.catalog().await.map_err(failure)?;
     if action == Action::List {
@@ -128,7 +140,7 @@ pub(super) async fn execute(
                 .map_err(|e| e.to_string())?;
             for folder in device
                 .shared_paths()
-                .filter(|f| f.access().execution.terminal)
+                .filter(|f| !f.is_home && f.access().execution.terminal)
             {
                 writeln!(out, "  --folder {}  {:?}", folder.id, folder.name)
                     .map_err(|e| e.to_string())?;
@@ -145,8 +157,18 @@ pub(super) async fn execute(
         return Err("Expected list or exec.".into());
     };
     let selected = select(&devices, computer, folder)?;
+    let details = format!(
+        "Run this command once?\n\nComputer  {}\nFolder  {}\nArguments  {argv:?}",
+        selected.computer, selected.folder
+    );
+    if details.len() > 1024 {
+        return Err("Command is too long to review safely.".into());
+    }
+    if !confirm(&details) {
+        return Err("Command not approved or confirmation unavailable.".into());
+    }
     let mut command = hosts
-        .computer_exec(&selected, argv)
+        .computer_exec(&selected.target, argv)
         .await
         .map_err(failure)?;
     loop {

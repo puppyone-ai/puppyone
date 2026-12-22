@@ -391,9 +391,15 @@ impl Connection {
         let Some(channel) = self.channels.remove(&id) else {
             return session.channel_failure(id);
         };
-        if !self.desktop() {
+        let run = if self.desktop() {
+            run
+        } else {
             self.scope = None; // Spend this connection before dispatch, including on spawn failure.
-        }
+            let Run::Command(command) = run else {
+                return session.channel_failure(id);
+            };
+            Run::Scoped(command)
+        };
         session.channel_success(id)?;
         let env = self.env.remove(&id).unwrap_or_default();
         let (size, sizes) =
@@ -405,7 +411,7 @@ impl Connection {
             super::exec::Run::Agent(launcher) | super::exec::Run::SignIn(launcher) => {
                 Some(("agent", launcher.clone()))
             }
-            super::exec::Run::Command(_) => None,
+            Run::Command(_) | Run::Scoped(_) => None,
         };
         let key = self
             .host

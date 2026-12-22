@@ -23,6 +23,9 @@ impl Target {
             return None;
         }
         let path = device.resolve_folder(Some(folder), Capability::Shell)?;
+        if path.is_home {
+            return None;
+        }
         Some(Self {
             device: device.id.clone(),
             registration: device.registration().to_owned(),

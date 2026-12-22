@@ -70,7 +70,9 @@ impl super::exec::Execution for Plain {
             == crate::platform::conventions::HostShellKind::CmdExe
         {
             let args = match run {
-                super::exec::Run::Command(command) => vec!["/C".into(), command.clone()],
+                super::exec::Run::Command(command) | super::exec::Run::Scoped(command) => {
+                    vec!["/C".into(), command.clone()]
+                }
                 super::exec::Run::Shell => Vec::new(),
                 super::exec::Run::Agent(_) | super::exec::Run::SignIn(_) => {
                     return Err("launcher_unavailable");
@@ -86,7 +88,9 @@ impl super::exec::Execution for Plain {
             return Ok(super::exec::Prepared { program, args, env });
         }
         let args = match run {
-            super::exec::Run::Command(command) => vec!["-c".into(), command.clone()],
+            super::exec::Run::Command(command) | super::exec::Run::Scoped(command) => {
+                vec!["-c".into(), command.clone()]
+            }
             super::exec::Run::Shell => Vec::new(),
             super::exec::Run::Agent(_) | super::exec::Run::SignIn(_) => {
                 return Err("launcher_unavailable");

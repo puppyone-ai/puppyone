@@ -4,29 +4,83 @@ use po_workspace::{
     cloud::auth::{Broker, BrowserEvent, Environment, Snapshot, Status},
     workspace::hosts::remote::{BrokerCloud, Hosts},
 };
-use std::{fs::File, sync::Arc};
+use std::{
+    fs::{File, TryLockError},
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
+
+// Only the sign-in / refresh / sign-out transaction owns the process lock.
+async fn acquire(path: &Path) -> Result<File, String> {
+    let lock = fs::open_path_nofollow_private_write(&path.join("session.lock"))
+        .map_err(|e| e.to_string())?;
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            match lock.try_lock() {
+                Ok(()) => return Ok(lock),
+                Err(TryLockError::WouldBlock) => {
+                    tokio::time::sleep(Duration::from_millis(50)).await
+                }
+                Err(TryLockError::Error(e)) => return Err(e.to_string()),
+            }
+        }
+    })
+    .await
+    .map_err(|_| "Timed out waiting for Computer sign-in.")?
+}
+
+// A random, non-secret login generation. Logout invalidates existing
+// commands even if the same user signs in again before their next check.
+struct Generation(PathBuf);
+impl Generation {
+    fn read(&self) -> std::io::Result<[u8; 16]> {
+        let mut id = [0; 16];
+        fs::open_path_nofollow_read(&self.0)?.read_exact(&mut id)?;
+        Ok(id)
+    }
+    fn current(&self) -> std::io::Result<[u8; 16]> {
+        match self.read() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let id = *uuid::Uuid::new_v4().as_bytes();
+                fs::open_private_create_new(&self.0)?.write_all(&id)?;
+                Ok(id)
+            }
+            other => other,
+        }
+    }
+    fn revoke(&self) -> Result<(), String> {
+        match std::fs::remove_file(&self.0) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+}
 
 pub(super) struct Session {
     broker: Arc<Broker>,
     browser: async_channel::Receiver<BrowserEvent>,
     // Do not let concurrent processes race a rotating refresh credential.
-    _lock: File,
+    lock: Option<File>,
+    generation: Generation,
+    id: Option<[u8; 16]>,
 }
 
 impl Session {
-    pub(super) fn open() -> Result<Self, String> {
+    pub(super) async fn open() -> Result<Self, String> {
         let environment = Environment::configured().map_err(|e| e.to_string())?;
         let path = Broker::computer_directory(&environment);
         fs::create_private_dir_all(&path).map_err(|e| e.to_string())?;
-        let lock = fs::open_path_nofollow_private_write(&path.join("session.lock"))
-            .map_err(|e| e.to_string())?;
-        lock.try_lock()
-            .map_err(|_| "Another computer command is using this login.")?;
+        let lock = acquire(&path).await?;
         let (broker, browser) = Broker::native_computer(environment).map_err(|e| e.to_string())?;
         Ok(Self {
             broker,
             browser,
-            _lock: lock,
+            lock: Some(lock),
+            generation: Generation(path.join("login.id")),
+            id: None,
         })
     }
 
@@ -72,7 +126,16 @@ impl Session {
         self.settled().await
     }
 
-    pub(super) async fn authorize(&self, action: Action<'_>) -> Result<Option<Arc<Hosts>>, String> {
+    pub(super) async fn authorize(
+        &mut self,
+        action: Action<'_>,
+    ) -> Result<Option<Arc<Hosts>>, String> {
+        if self.lock.is_none() {
+            return Err("Computer login is already in use.".into());
+        }
+        if matches!(action, Action::Logout) {
+            self.generation.revoke()?;
+        }
         self.broker.restore();
         let mut state = self.settled().await?;
         if matches!(action, Action::Logout) {
@@ -85,6 +148,7 @@ impl Session {
             return Ok(None);
         }
         if matches!(action, Action::Login) && state.status == Status::SignedOut {
+            self.generation.revoke()?;
             state = self.login().await?;
         }
         if let Some(error) = state.error {
@@ -98,6 +162,11 @@ impl Session {
             eprintln!("Signed in as {:?}.", account.email);
             return Ok(None);
         }
+        self.id = Some(self.generation.current().map_err(|e| e.to_string())?);
+        self.broker
+            .pin_computer_access(&account.binding)
+            .map_err(|e| e.to_string())?;
+        self.lock.take();
         Ok(Some(Hosts::new(Arc::new(BrokerCloud {
             broker: self.broker.clone(),
             binding: account.binding,
@@ -105,7 +174,22 @@ impl Session {
         }))))
     }
 
+    pub(super) fn current(&self) -> bool {
+        self.id
+            .is_some_and(|id| self.generation.read().ok() == Some(id))
+    }
+
+    pub(super) async fn revoked(&self) {
+        while self.current() {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    }
+
     pub(super) async fn close(&self) -> Result<(), String> {
+        if self.lock.is_none() {
+            self.broker.shutdown();
+            return Ok(());
+        }
         self.broker
             .shutdown_and_drain()
             .recv()

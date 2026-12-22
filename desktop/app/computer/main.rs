@@ -1,4 +1,4 @@
-//! Terminal client shipped beside Desktop. No UI, Host bootstrap or incoming Host requests.
+//! Terminal client shipped beside Desktop. No Host bootstrap or incoming Host requests.
 mod account;
 mod commands;
 
@@ -15,7 +15,8 @@ const HELP: &str = "PuppyOne Computer CLI
 
 Use an exact name or ID from 'computer list'. If several folders allow
 commands, select one with --folder. Each command runs once on that Host.
-The CLI signs in separately from the desktop app.";
+The CLI signs in separately from the desktop app. Running a command
+requires confirmation on this computer (Zenity on Linux).";
 
 fn main() {
     let args = std::env::args_os()
@@ -50,14 +51,24 @@ fn main() {
 }
 
 fn run(action: Action<'_>) -> Result<u32, String> {
+    if std::env::var_os(po_platform::platform::process::MANAGED_AGENT_ENV).is_some() {
+        return Err("Managed agents must use the computer selected for this turn.".into());
+    }
     if !AVAILABLE && !matches!(action, Action::Logout) {
         return Err("Remote computers are unavailable in this build.".into());
     }
-    let session = account::Session::open()?;
     runtime().block_on(async {
+        let mut session = account::Session::open().await?;
         let result = match session.authorize(action).await {
             Ok(Some(hosts)) => {
-                commands::execute(&hosts, action, &mut io::stdout(), &mut io::stderr()).await
+                let (mut out, mut err) = (io::stdout(), io::stderr());
+                tokio::select! {
+                    biased;
+                    _ = session.revoked() => Err("Computer login ended. Any running command has an unknown outcome. Do not retry automatically.".into()),
+                    result = commands::execute(&hosts, action, &mut out, &mut err, |details| {
+                        session.current() && po_platform::platform::desktop::confirm_computer_command(details) && session.current()
+                    }) => result,
+                }
             }
             Ok(None) => Ok(0),
             Err(error) => Err(error),

@@ -51,3 +51,18 @@ pub(super) fn send_notification(title: &str, body: &str) {
         .stderr(Stdio::null())
         .spawn();
 }
+
+pub(super) fn confirm_computer_command(details: &str) -> bool {
+    // Fixed script. Treat names and command arguments strictly as data.
+    const PROMPT: &str = r#"on run argv
+        set response to display dialog (item 1 of argv) with title "PuppyOne Computer" buttons {"Cancel", "Run Once"} default button "Cancel" cancel button "Cancel" with icon caution giving up after 90
+        if (gave up of response) or (button returned of response is not "Run Once") then error number -128
+    end run"#;
+    crate::platform::process::command("/usr/bin/osascript")
+        .args(["-e", PROMPT, "--", details])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}

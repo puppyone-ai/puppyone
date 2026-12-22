@@ -49,7 +49,8 @@ impl WslSandbox {
             return None;
         }
         sandbox.home = home;
-        let mut args = sandbox.base_args();
+        let mut args = vec!["/usr/bin/bwrap".into()];
+        args.extend(Self::base_args());
         args.extend(["--".into(), "/usr/bin/true".into()]);
         let parameters: Vec<_> = args.iter().map(String::as_str).collect();
         sandbox.query(&parameters)?;
@@ -91,11 +92,10 @@ impl WslSandbox {
         (!value.chars().any(char::is_control)).then(|| value.to_owned())
     }
 
-    fn base_args(&self) -> Vec<String> {
+    fn base_args() -> Vec<String> {
         // Start with an empty filesystem, excluding the distro's
         // home, /mnt, desktop sockets or Windows interop environment.
         [
-            "/usr/bin/bwrap",
             "--unshare-user",
             "--disable-userns",
             "--unshare-pid",
@@ -166,6 +166,12 @@ impl WslSandbox {
         Some(path)
     }
 
+    fn valid_source(source: &str) -> bool {
+        source.starts_with("/mnt/")
+            && !source.contains(['\n', '\r', '\0'])
+            && !source[5..].split('/').any(|p| matches!(p, "" | "." | ".."))
+    }
+
     fn prepare_args(
         &self,
         source: &str,
@@ -173,15 +179,12 @@ impl WslSandbox {
         args: &[String],
         state: &[String],
     ) -> Option<Vec<String>> {
-        if !valid_name(tool)
-            || !source.starts_with("/mnt/")
-            || source.contains(['\n', '\r', '\0'])
-            || source[5..].split('/').any(|p| matches!(p, "" | "." | ".."))
-        {
+        if !valid_name(tool) || !Self::valid_source(source) {
             return None;
         }
         let mut invocation = self.prefix();
-        invocation.extend(self.base_args());
+        invocation.push("/usr/bin/bwrap".into());
+        invocation.extend(Self::base_args());
         invocation.extend([
             "--bind".into(),
             source.into(),
@@ -212,14 +215,52 @@ impl WslSandbox {
         args: &[String],
         state: &[String],
     ) -> Option<Vec<String>> {
+        let source = self.mapped_drive(root)?;
+        self.prepare_args(&source, tool, args, state)
+    }
+
+    fn mapped_drive(&self, root: &Path) -> Option<String> {
         let drive = Self::drive_path(root.to_str()?)?;
         let source = self.query(&["/usr/bin/wslpath", "-a", "-u", drive])?;
         let back = self.query(&["/usr/bin/wslpath", "-a", "-w", &source])?;
         if !back.eq_ignore_ascii_case(drive) {
             return None;
         }
-        self.prepare_args(&source, tool, args, state)
+        if !Self::valid_source(&source) {
+            return None;
+        }
+        Some(source)
     }
+
+    pub fn prepare_scoped(&self, root: &Path, command: &str) -> Option<Vec<String>> {
+        let source = self.mapped_drive(root)?;
+        let mut args = self.prefix();
+        args.push("/usr/bin/bwrap".into());
+        args.extend(scoped_shell_args(&source, command));
+        Some(args)
+    }
+}
+
+/// Same empty mount namespace for native Linux and WSL. No user home,
+/// provider state, network or shared temporary directory.
+pub fn scoped_shell_args(source: &str, command: &str) -> Vec<String> {
+    let mut args = WslSandbox::base_args();
+    args.extend(
+        [
+            "--unshare-net",
+            "--bind",
+            source,
+            "/workspace",
+            "--chdir",
+            "/workspace",
+            "--",
+            "/bin/sh",
+            "-c",
+            command,
+        ]
+        .map(String::from),
+    );
+    args
 }
 
 #[cfg(test)]

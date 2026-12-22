@@ -78,9 +78,11 @@ async fn cli_lists_without_connecting_then_executes_once_over_ssh() {
     let cloud = fake(dir.path().to_owned());
     let hosts = Hosts::new(cloud.clone());
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    commands::execute(&hosts, Action::List, &mut out, &mut err)
-        .await
-        .unwrap();
+    commands::execute(&hosts, Action::List, &mut out, &mut err, |_| {
+        panic!("list prompted")
+    })
+    .await
+    .unwrap();
     let text = String::from_utf8(out).unwrap();
     assert!(text.contains(DEVICE) && text.contains(FOLDER));
     assert!(cloud.tunnels.lock().unwrap().is_empty());
@@ -98,7 +100,21 @@ async fn cli_lists_without_connecting_then_executes_once_over_ssh() {
         "a b $(false)",
     ]
     .map(str::to_owned);
-    let code = commands::execute(&hosts, Action::parse(&args).unwrap(), &mut out, &mut err)
+    let action = Action::parse(&args).unwrap();
+    assert!(
+        commands::execute(&hosts, action, &mut out, &mut err, |prompt| {
+            assert!(
+                prompt.contains(DEVICE)
+                    && prompt.contains(FOLDER)
+                    && prompt.contains("a b $(false)")
+            );
+            false
+        })
+        .await
+        .is_err()
+    );
+    assert!(cloud.tunnels.lock().unwrap().is_empty());
+    let code = commands::execute(&hosts, action, &mut out, &mut err, |_| true)
         .await
         .unwrap();
     assert_eq!(code, 13);

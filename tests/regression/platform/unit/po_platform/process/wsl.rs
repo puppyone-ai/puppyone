@@ -48,3 +48,28 @@ fn windows_guest_mounts_only_the_selected_drive_folder_and_provider_state() {
             .any(|w| w == ["--bind-try", "/home/test/.tool", "/home/guest/.tool"])
     );
 }
+
+#[test]
+fn scoped_linux_and_wsl_shell_share_the_same_private_mounts() {
+    let args = scoped_shell_args("/mnt/c/Work/one folder", "echo yes");
+    for flag in [
+        "--unshare-net",
+        "--unshare-pid",
+        "--clearenv",
+        "--die-with-parent",
+        "--disable-userns",
+    ] {
+        assert!(args.iter().any(|a| a == flag));
+    }
+    assert_eq!(args.iter().filter(|a| *a == "--bind").count(), 1);
+    assert!(
+        args.windows(3)
+            .any(|w| w == ["--bind", "/mnt/c/Work/one folder", "/workspace"])
+    );
+    assert!(args.ends_with(&[
+        "--".into(),
+        "/bin/sh".into(),
+        "-c".into(),
+        "echo yes".into()
+    ]));
+}

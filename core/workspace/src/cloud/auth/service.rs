@@ -523,6 +523,26 @@ impl Broker {
         }
         Ok(fence)
     }
+    /// Call under the Computer login lock after restore. The command can use
+    /// this access token but must never rotate or clear another process's login.
+    pub fn pin_computer_access(&self, binding: &Binding) -> Result<()> {
+        let _serial = self.mutations.lock().unwrap();
+        let fence = self.authorized(binding)?;
+        let mut state = self.state.lock().unwrap();
+        fence.check()?;
+        if state.status != Status::Authenticated {
+            return Err(Error::SessionChanged);
+        }
+        let session = state.session.as_mut().ok_or(Error::SessionChanged)?;
+        session.credential.refresh = Secret(String::new());
+        state
+            .credential
+            .as_mut()
+            .ok_or(Error::SessionChanged)?
+            .refresh = Secret(String::new());
+        Ok(())
+    }
+
     fn session_for(&self, binding: &Binding, rejected: Option<&Secret>) -> Result<Session> {
         let fence = self.authorized(binding)?;
         let (flight, leader, credential) = {
@@ -535,6 +555,9 @@ impl Broker {
                 return Ok(session.clone());
             }
             let credential = state.credential.clone().ok_or(Error::InvalidCredentials)?;
+            if !credential.refresh.valid() {
+                return Err(Error::SessionChanged);
+            }
             if let Some(flight) = &state.flight {
                 (flight.clone(), false, credential)
             } else {

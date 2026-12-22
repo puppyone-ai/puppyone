@@ -1066,3 +1066,21 @@ fn terminal_profile_separates_cloud_environments_and_desktop() {
     assert_ne!(cli, crate::platform::paths::data_dir());
     assert_eq!(cli, Broker::computer_directory(&env()));
 }
+
+#[test]
+fn pinned_computer_command_does_not_rotate_or_clear_the_login_after_a_late_401() {
+    let (broker, remote, store) = setup();
+    login(&broker, "alice").unwrap();
+    let binding = binding(&broker);
+    broker.pin_computer_access(&binding).unwrap();
+    *remote.request_error.lock().unwrap() = Some(Error::InvalidCredentials);
+    assert_eq!(
+        broker
+            .request(&binding, &request(reqwest::Method::GET))
+            .err(),
+        Some(Error::SessionChanged)
+    );
+    assert_eq!(remote.requests.load(Ordering::SeqCst), 1);
+    assert_eq!(remote.refreshes.load(Ordering::SeqCst), 0);
+    assert!(store.load().unwrap().unwrap().refresh.valid());
+}

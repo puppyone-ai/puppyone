@@ -64,13 +64,23 @@ impl Lease {
         let endpoint = local_ipc::named_endpoint_path(dir, "exec.sock");
         let listener = local_ipc::Listener::bind(&endpoint).await?;
         let worker = runtime().spawn(async move {
-            // Serialize this turn's commands. A disconnected caller can't
-            // leave a detached task using its authority.
+            // Keep every task under this lease. Dropping JoinSet cancels
+            // pending reads, handshakes and active SSH channels together.
             let _ = timeout(LIFETIME, async {
-                while let Ok(mut stream) = listener.accept().await {
-                    let ready = timeout(Duration::from_secs(5), request(&mut stream, &token)).await;
-                    if let Ok(Ok(args)) = ready {
-                        let _ = respond(&mut stream, &hosts, &target, &alias, &args).await;
+                let mut requests = tokio::task::JoinSet::new();
+                loop {
+                    tokio::select! {
+                        _ = requests.join_next(), if !requests.is_empty() => {}
+                        stream = listener.accept(), if requests.len() < 8 => {
+                            let Ok(mut stream) = stream else { break };
+                            let (hosts, target, alias) = (hosts.clone(), target.clone(), alias.clone());
+                            requests.spawn(async move {
+                                let ready = timeout(Duration::from_secs(5), request(&mut stream, &token)).await;
+                                if let Ok(Ok(args)) = ready {
+                                    let _ = respond(&mut stream, &hosts, &target, &alias, &args).await;
+                                }
+                            });
+                        }
                     }
                 }
             })
@@ -194,8 +204,8 @@ pub fn dispatch() -> Option<i32> {
 async fn invoke(
     dir: &Path,
     args: &[String],
-    out: &mut impl Write,
-    err: &mut impl Write,
+    out: &mut (impl Write + Send),
+    err: &mut (impl Write + Send),
 ) -> io::Result<i32> {
     let token = std::fs::read(dir.join("token"))?;
     let data = serde_json::to_vec(args)?;
@@ -207,7 +217,7 @@ async fn invoke(
     stream.write_u32(data.len() as u32).await?;
     stream.write_all(&data).await?;
     loop {
-        let dest: &mut dyn Write = match stream.read_u8().await? {
+        let dest: &mut (dyn Write + Send) = match stream.read_u8().await? {
             EXIT => return Ok(stream.read_u32().await? as i32),
             STDOUT => out,
             STDERR => err,
