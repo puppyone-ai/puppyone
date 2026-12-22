@@ -378,6 +378,45 @@ fn a_project_that_keeps_losing_its_lease_reopens_once_then_offers_retry(cx: &mut
 }
 
 #[gpui::test]
+fn opening_a_retained_computer_refused_for_hours_shows_billing_instead_of_recovery(
+    cx: &mut TestAppContext,
+) {
+    use crate::features::cloud::{CatalogState, account};
+    let (view, cx) = setup(cx);
+    let base = cloud_project_responder();
+    let responder = with_catalog(std::sync::Arc::new(move |request| {
+        let opening = request.path.ends_with("/workbench");
+        let mut reply = base(request)?;
+        if opening {
+            reply["workspace"]["state"] = serde_json::json!("retained");
+            reply["workspace"]["operation"] = serde_json::json!({
+                "phase": "failed", "pending": false, "retryable": false,
+                "error": "workbench_hours_exhausted"
+            });
+        }
+        Ok(reply)
+    }));
+    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    view.update(cx, |s, cx| {
+        s.prefs
+            .store
+            .update(cx, |p, _| p.state.experimental.cloud_workspace = true)
+    });
+    cx.update(|_, cx| account::install_fixture(broker, browser, cx));
+    settle_cloud(&view, cx, "catalog", &|s, cx| {
+        matches!(&s.cloud.read(cx).catalog.read(cx).state, CatalogState::Ready(v) if !v.is_empty())
+    });
+    view.update(cx, |s, cx| s.open_cloud("project-a".into(), cx));
+    settle_cloud(&view, cx, "billing", &|s, cx| {
+        s.top_dialog(cx).as_deref() == Some("Billing")
+    });
+    view.read_with(cx, |s, cx| {
+        assert!(!s.has_dialog("CloudRecovery", cx));
+        assert!(s.hosted_project(cx).is_none());
+    });
+}
+
+#[gpui::test]
 fn a_quiet_reopen_refused_for_hours_offers_review_without_waking_again(cx: &mut TestAppContext) {
     use crate::features::cloud::{CatalogState, account};
     use std::sync::{
