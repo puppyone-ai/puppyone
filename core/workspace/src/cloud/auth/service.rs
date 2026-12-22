@@ -60,6 +60,8 @@ struct State {
     sign_ins: u64,
 }
 pub struct Broker {
+    /// An independently authenticated terminal client has its own revocable registration.
+    pub(crate) computer_profile: Option<std::path::PathBuf>,
     pub(super) control: Arc<Control>,
     instance: uuid::Uuid,
     state: Mutex<State>,
@@ -73,20 +75,50 @@ impl Broker {
     pub fn native(
         environment: Environment,
     ) -> Result<(Arc<Self>, async_channel::Receiver<BrowserEvent>)> {
-        let keychain = super::store::Keychain::new();
+        Self::native_profile(environment, None)
+    }
+    /// Keep the desktop's rotating refresh credential and caller key out of
+    /// the command-line client, even when both use the same Cloud account.
+    pub fn native_computer(
+        environment: Environment,
+    ) -> Result<(Arc<Self>, async_channel::Receiver<BrowserEvent>)> {
+        let profile = Self::computer_directory(&environment);
+        Self::native_profile(environment, Some(profile))
+    }
+    pub fn computer_directory(environment: &Environment) -> std::path::PathBuf {
+        let service = format!("{}\n{}", environment.api(), environment.web());
+        crate::platform::paths::data_dir()
+            .join("computer-cli")
+            .join(blake3::hash(service.as_bytes()).to_hex().as_str())
+    }
+    fn native_profile(
+        environment: Environment,
+        profile: Option<std::path::PathBuf>,
+    ) -> Result<(Arc<Self>, async_channel::Receiver<BrowserEvent>)> {
+        let keychain = super::store::Keychain::new(profile.as_deref());
         if !keychain.is_available() {
             return Err(Error::Unsupported);
         }
-        Ok(Self::new(
+        Ok(Self::build(
             environment,
             Arc::new(Http::new()?),
             Arc::new(keychain),
+            profile,
         ))
     }
+    #[cfg(any(test, feature = "test-support", feature = "dev-capture"))]
     pub(super) fn new(
         environment: Environment,
         remote: Arc<dyn Remote>,
         store: Arc<dyn Store>,
+    ) -> (Arc<Self>, async_channel::Receiver<BrowserEvent>) {
+        Self::build(environment, remote, store, None)
+    }
+    fn build(
+        environment: Environment,
+        remote: Arc<dyn Remote>,
+        store: Arc<dyn Store>,
+        computer_profile: Option<std::path::PathBuf>,
     ) -> (Arc<Self>, async_channel::Receiver<BrowserEvent>) {
         let (browser, receiver) = async_channel::bounded(4);
         let snapshot = Snapshot {
@@ -99,6 +131,7 @@ impl Broker {
         };
         (
             Arc::new(Self {
+                computer_profile,
                 control: Control::new(),
                 instance: uuid::Uuid::new_v4(),
                 state: Mutex::new(State {
@@ -287,19 +320,29 @@ impl Broker {
     }
     /// The same browser sign-in, opened on the web's sign-up page.
     pub fn sign_up(self: &Arc<Self>) {
-        self.start(Entry::SignUp, Instant::now() + Duration::from_secs(600));
+        drop(self.start(
+            Entry::SignUp,
+            Instant::now() + Duration::from_secs(600),
+        ));
     }
     pub(super) fn sign_in_until(self: &Arc<Self>, deadline: Instant) {
-        self.start(Entry::SignIn, deadline);
+        drop(self.start(Entry::SignIn, deadline));
     }
-    fn start(self: &Arc<Self>, entry: Entry, deadline: Instant) {
-        let Ok(fence) = self.begin(Status::SigningIn) else {
-            return;
-        };
+    /// A short-lived client must let the browser callback finish writing
+    /// its response before exiting, even after credentials have been saved.
+    pub fn sign_in_tracked(self: &Arc<Self>) -> Result<std::thread::JoinHandle<()>> {
+        self.start(Entry::SignIn, Instant::now() + Duration::from_secs(600))
+    }
+    fn start(
+        self: &Arc<Self>,
+        entry: Entry,
+        deadline: Instant,
+    ) -> Result<std::thread::JoinHandle<()>> {
+        let fence = self.begin(Status::SigningIn)?;
         let broker = self.clone();
         // The result page speaks the app's language.
         let locale = super::result_page::locale(&crate::localization::current_code(), None);
-        std::thread::spawn(move || {
+        Ok(std::thread::spawn(move || {
             let mut fence = fence;
             fence.deadline = Some(deadline);
             if !broker.store.is_available() {
@@ -314,7 +357,7 @@ impl Broker {
             if let Err(error) = result {
                 broker.fail(&fence, error);
             }
-        });
+        }))
     }
     pub fn reopen(&self) {
         let state = self.state.lock().unwrap();

@@ -404,7 +404,7 @@ impl BrokerCloud {
             &self.cancel,
         );
         if let Err(ref error) = result {
-            super::status_client::note_signed_refusal(&self.binding, &headers, error);
+            super::status_client::note_signed_refusal(&self.broker, &self.binding, &headers, error);
         }
         result.map_err(|e| auth_failure(&e))
     }
@@ -456,7 +456,7 @@ impl BrokerCloud {
             &self.cancel,
         );
         if let Err(ref err) = result {
-            super::status_client::note_signed_refusal(&self.binding, &headers, err);
+            super::status_client::note_signed_refusal(&self.broker, &self.binding, &headers, err);
         }
         result.map_err(|e| auth_failure(&e))
     }
@@ -524,7 +524,7 @@ impl Cloud for BrokerCloud {
             self.broker
                 .host_tunnel_with_headers(&self.binding, url, &headers, &self.cancel);
         if let Err(ref err) = result {
-            super::status_client::note_signed_refusal(&self.binding, &headers, err);
+            super::status_client::note_signed_refusal(&self.broker, &self.binding, &headers, err);
         }
         result
             .map(|socket| Box::new(socket) as Box<dyn Socket>)
