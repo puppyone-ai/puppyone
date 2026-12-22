@@ -182,7 +182,12 @@ impl Cloud for Fake {
             capabilities.push("folder.agent");
         }
         let address = self.address.lock().unwrap().clone();
-        Ok(json!({"devices": [{
+        // Another machine of the same project, which is not the one that runs its Agents.
+        let sibling = address.as_ref().map(|vm| json!({
+            "id": "5c1d2e3f-2222-4c2a-8b2e-7a6b5c4d3e2f", "device_id": vm, "name": "Files",
+            "platform": "linux", "state": "active", "online": true, "folders": []
+        }));
+        Ok(json!({"devices": [sibling, {
             "device_id": address.unwrap_or_else(|| self.device.clone()),
             "id": self.device, "name": "Studio Mac", "platform": "darwin", "state": "active",
             "revision": 1, "online": *self.online.lock().unwrap(), "last_seen_at": null,

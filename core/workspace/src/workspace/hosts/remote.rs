@@ -257,7 +257,12 @@ pub fn parse_catalog(value: &Value) -> Result<Vec<Device>, HostError> {
                     d.id = id.to_ascii_lowercase();
                 }
             }
-            seen.insert(d.id.clone()).then_some(d)
+            // A project's machines share its `vm:` address; each has its own registration.
+            let key = match d.id.starts_with("vm:") {
+                true => &d.registration_id,
+                false => &d.id,
+            };
+            seen.insert(key.clone()).then_some(d)
         })
         .map(|mut d| {
             if let Some(routes) = &mut d.routes {
