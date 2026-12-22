@@ -382,6 +382,16 @@ fn the_appearance_page_offers_icon_and_theme_choices_like_the_product(cx: &mut T
 fn creative_entry_uses_the_existing_new_style_action_once(cx: &mut TestAppContext) {
     use crate::features::sub_theme_catalog::{NewCreative, OpenCreative};
     let (view, cx) = setup(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_resize(size(px(1440.), px(960.)));
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| p.workspace_view = crate::features::settings::WorkspaceView::Agent,
+                cx,
+            )
+        });
+    });
     let calls = std::rc::Rc::new(std::cell::Cell::new(0));
     let record = calls.clone();
     let edits = std::rc::Rc::new(std::cell::Cell::new(0));
@@ -408,6 +418,12 @@ fn creative_entry_uses_the_existing_new_style_action_once(cx: &mut TestAppContex
     assert_eq!((calls.get(), edits.get()), (1, 0));
     assert!(!view.read_with(cx, picker));
     click_appearance(cx, "advanced-style-tools");
+    // The settings sheet is shorter than the window. Bring the newly
+    // expanded row into its scroll area before clicking it.
+    let viewport = cx.update(|w, _| w.viewport_size());
+    wheel_down(cx, point(viewport.width / 2., viewport.height / 2.));
+    cx.run_until_parked();
+    draw(cx);
     click_appearance(cx, "resume-creative-mode");
     assert_eq!((calls.get(), edits.get()), (1, 1));
 }
