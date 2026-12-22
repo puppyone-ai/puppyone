@@ -38,6 +38,24 @@ impl AgentBenchLauncher {
                 };
                 let (mut text, mut files) = prompt_document(input.read(cx), cx);
                 match action {
+                    Pick::Peer(peer) => page.computer.show_peer(peer),
+                    Pick::Browse(root) => {
+                        page.computer.browse(
+                            root,
+                            window,
+                            cx,
+                            move |this, source, file, window, cx| {
+                                if !this
+                                    .pages
+                                    .get(&slot)
+                                    .is_some_and(|page| page.computer.browsing(source))
+                                {
+                                    return;
+                                }
+                                this.attach_computer_file(slot, file, window, cx);
+                            },
+                        );
+                    }
                     Pick::Attach => {
                         page.computer.close_menu();
                         this.pick_external_files(slot, group, tab, window, cx);

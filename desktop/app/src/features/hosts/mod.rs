@@ -6,6 +6,8 @@
 //! works where this computer cannot share its own. The folders this
 //! computer opened recently are kept for restoring a window ([`recents`]).
 mod agent_scope;
+mod attachment;
+pub(crate) use attachment::AttachmentRoot;
 mod bootstrap;
 mod computer_access;
 mod host_engine;
