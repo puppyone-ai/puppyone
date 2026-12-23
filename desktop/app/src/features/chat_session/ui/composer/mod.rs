@@ -28,6 +28,7 @@ use crate::agent::contract::dto::{
     DraftReference, PromptMention, ReferenceKind, ReferenceStatus, SlashCommand,
 };
 use crate::agent::contract::session_port::AgentControllerState;
+use crate::features::chat_session::computers::{ComputerAction, ComputerBar};
 use crate::features::chat_session::domain::prompt_mentions::{
     agent_prompt_mention_text, is_agent_media_reference, normalize_agent_prompt_mentions,
 };
@@ -51,6 +52,7 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 pub struct ComposerInput {
     /// A saved session or a conversation that already has history.
     pub is_reply: bool,
+    pub(crate) computers: ComputerBar,
     pub draft: String,
     pub draft_mentions: Vec<PromptMention>,
     pub references: Vec<DraftReference>,
@@ -99,6 +101,7 @@ impl ComposerInput {
     ) -> Self {
         Self {
             is_reply: state.session_id().is_some() || view.has_committed_transcript,
+            computers: ComputerBar::default(),
             draft: state.draft.clone(),
             draft_mentions: state.draft_mentions.clone(),
             references: state.references.clone(),
@@ -153,6 +156,7 @@ pub enum ComposerEvent {
     Paste(PastedFiles),
     /// `+`: files from this computer.
     PickFiles,
+    Computer(ComputerAction),
     /// A slash command was chosen.
     Command(String),
     /// Toggled collaborative task visibility (`true` = Team visible, `false` = Only me).
@@ -654,6 +658,9 @@ impl ComposerView {
                 .into_any_element(),
             leading,
             permission: self.render_permission(&view, cx),
+            computers: view.computers.render(&a, cx, |_, action, _, cx| {
+                cx.emit(ComposerEvent::Computer(action));
+            }),
             picker: unified_control,
             primary,
         };

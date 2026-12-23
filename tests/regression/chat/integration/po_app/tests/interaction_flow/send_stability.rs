@@ -519,6 +519,8 @@ fn computer_picker_in_reply_never_submits_an_empty_result(cx: &mut TestAppContex
 fn computer_picker_updates_only_the_selected_lease_while_running(cx: &mut TestAppContext) {
     use crate::features::{cloud::account, flags, hosts};
     let mut caps = super::combined::models();
+    use crate::agent::contract::session_port::permission;
+    caps.providers[0].modes = vec![permission::DEFAULT.into(), permission::UNTRUSTED.into()];
     caps.supported_ops.push("chat_computers".into());
     let (chat, cx) = history_on(cx, false, caps);
     cx.update(|_, cx| {
@@ -548,6 +550,8 @@ fn computer_picker_updates_only_the_selected_lease_while_running(cx: &mut TestAp
         });
     });
     chat.until(cx, |_| !chat.ctrl.snapshot().computer_pending);
+    let original_card = cx.debug_bounds(CARD);
+    assert!(cx.debug_bounds("chat-computers").is_none());
     for (i, name) in ["CNM", "Ding"].iter().enumerate() {
         cx.simulate_input(&format!(" @{name}"));
         draw(cx);
@@ -560,7 +564,24 @@ fn computer_picker_updates_only_the_selected_lease_while_running(cx: &mut TestAp
     draw(cx);
     let card = cx.debug_bounds(CARD).unwrap();
     let chip = cx.debug_bounds("chat-computer-1").unwrap();
-    assert!(chip.bottom() < card.top());
+    assert_eq!(Some(card), original_card);
+    assert!(chip.top() >= card.bottom());
+    let first = cx.debug_bounds("chat-computer").unwrap();
+    let model = cx.debug_bounds("agent-unified-picker:Alpha").unwrap();
+    assert!(chip.left() >= first.right() && chip.right() <= model.left());
+    assert!((chip.center().y - model.center().y).abs() <= px(1.));
+    let permission = cx.debug_bounds("agent-permission").unwrap();
+    assert!(permission.right() <= first.left());
+    cx.simulate_resize(size(px(340.), px(625.)));
+    draw(cx);
+    let strip = cx.debug_bounds("chat-computers").unwrap();
+    let narrow_permission = cx.debug_bounds("agent-permission").unwrap();
+    let narrow_model = cx.debug_bounds("agent-unified-picker:Alpha").unwrap();
+    assert!(strip.size.width > px(0.));
+    assert!(narrow_permission.right() <= strip.left() && strip.right() <= narrow_model.left());
+    assert!(narrow_model.right() <= px(340.));
+    cx.simulate_resize(size(px(538.), px(625.)));
+    draw(cx);
     cx.simulate_keystrokes("enter");
     chat.until(cx, |_| {
         chat.ctrl.snapshot().active_computers.len() == 2 && !chat.ctrl.snapshot().submitting

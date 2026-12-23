@@ -857,32 +857,13 @@ impl AgentBenchLauncher {
         // styles never shifts layout height.
         const BANNER_HEIGHT: f32 = 48.;
         const BANNER_VISIBLE_ROW: f32 = 38.;
-        // The tray normally overlaps the editor. With computers between
-        // them, give the location its own row and keep both chip gaps clear.
-        let detached = !cloud
-            && !remote
-            && skin.regions.launcher.is_none()
-            && self
-                .pages
-                .get(&slot)
-                .is_some_and(|p| p.computer.has_selection());
         let place_bar = place_parts.map(|parts| {
-            let plain = detached
-                && matches!(
-                    &parts.banner,
-                    crate::ui::components::ComputerBanner::Neutral
-                );
             let neutral_bg = theme::mix(a.text, a.canvas, if t.dark { 0.09 } else { 0.075 });
             let mut strip = div()
                 .relative()
                 .w_full()
-                .h(px(if detached {
-                    BANNER_VISIBLE_ROW
-                } else {
-                    BANNER_HEIGHT
-                }))
-                .when(!detached, |d| d.rounded_t(px(10.)))
-                .when(detached && !plain, |d| d.rounded(px(10.)))
+                .h(px(BANNER_HEIGHT))
+                .rounded_t(px(10.))
                 .overflow_hidden();
             strip = match parts.banner {
                 crate::ui::components::ComputerBanner::Livery { family, seed } => {
@@ -927,24 +908,19 @@ impl AgentBenchLauncher {
                             .size(px(1.)),
                     )
                 }
-                crate::ui::components::ComputerBanner::Neutral if plain => {
-                    strip.border_b_1().border_color(a.border_subtle)
-                }
                 crate::ui::components::ComputerBanner::Neutral => strip.bg(neutral_bg),
             };
             div()
                 .debug_selector(|| "launcher-place".into())
                 .relative()
-                .when(!detached, |d| {
-                    d.mx(px(visuals::components().launcher.inset))
-                })
+                .mx(px(visuals::components().launcher.inset))
                 .child(
                     strip.child(
                         h_flex()
                             .relative()
                             .w_full()
                             .h(px(BANNER_VISIBLE_ROW))
-                            .px(px(if plain { 3. } else { visuals::spacing().inline }))
+                            .px(px(visuals::spacing().inline))
                             .items_center()
                             .justify_between()
                             .gap(px(visuals::spacing().normal))
@@ -956,7 +932,7 @@ impl AgentBenchLauncher {
                 .children(parts.members_popover)
                 .into_any_element()
         });
-        let hero_card = if place_mode && !detached && skin.regions.launcher.is_none() {
+        let hero_card = if place_mode && skin.regions.launcher.is_none() {
             div()
                 .relative()
                 .mt(px(-visuals::spacing().content))

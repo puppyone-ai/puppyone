@@ -4,6 +4,32 @@ use super::*;
 use crate::features::chat_session::{AgentTheme, computers::Pick, prompt_content, prompt_document};
 
 impl AgentBenchLauncher {
+    pub(super) fn computer_controls(
+        &self,
+        slot: LauncherSlot,
+        theme: &AgentTheme,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        use crate::features::chat_session::computers::ComputerAction;
+        let page = self.pages.get(&slot)?;
+        let field = page.input.clone()?;
+        page.computer
+            .bar(None)
+            .render(theme, cx, move |this, action, window, cx| {
+                let draft = &mut this.page_mut(slot, cx).computer;
+                match action {
+                    ComputerAction::Open(id) => {
+                        draft.change();
+                        draft.show_peer(Some(id));
+                    }
+                    ComputerAction::Remove(selected) => draft.remove(&selected.device),
+                    ComputerAction::Retry => return,
+                }
+                field.focus_handle(cx).focus(window, cx);
+                cx.notify();
+            })
+    }
+
     pub(super) fn with_computer_picker(
         &self,
         editor: AnyElement,
@@ -17,28 +43,6 @@ impl AgentBenchLauncher {
         };
         let Some(input) = page.input.clone() else {
             return editor;
-        };
-        let editor = if local {
-            let field = input.clone();
-            page.computer.chips(
-                editor,
-                None,
-                theme,
-                cx,
-                move |this, id, remove, window, cx| {
-                    let draft = &mut this.page_mut(slot, cx).computer;
-                    if remove {
-                        draft.remove(&id);
-                    } else {
-                        draft.change();
-                        draft.show_peer(Some(id));
-                    }
-                    field.focus_handle(cx).focus(window, cx);
-                    cx.notify();
-                },
-            )
-        } else {
-            editor
         };
         if !page.computer.menu_open() {
             return editor;

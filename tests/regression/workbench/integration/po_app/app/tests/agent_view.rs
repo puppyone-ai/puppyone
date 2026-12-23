@@ -9518,7 +9518,7 @@ fn ade_blank_computer_mention_on_the_first_keystroke(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn ade_blank_computer_mention_keeps_space_between_location_and_composer(cx: &mut TestAppContext) {
+fn ade_blank_computer_mention_keeps_location_and_editor_fixed(cx: &mut TestAppContext) {
     check_new_chat_computer(cx, None);
 }
 
@@ -9563,6 +9563,9 @@ fn check_new_chat_computer(cx: &mut TestAppContext, template: Option<&'static st
             .expect("This Mac");
         s.agent.launcher.read(cx).tab_input(tab).unwrap()
     });
+    let original_location = cx.debug_bounds("launcher-place");
+    let original_card = cx.debug_bounds("launcher-composer-card");
+    assert!(cx.debug_bounds("chat-computers").is_none());
     let editor = cx
         .debug_bounds("launcher-composer-input")
         .expect("empty editor");
@@ -9590,10 +9593,16 @@ fn check_new_chat_computer(cx: &mut TestAppContext, template: Option<&'static st
     draw(cx);
     let tag = cx.debug_bounds("chat-computer").expect("selected CNM");
     if template.is_none() {
-        let location = cx.debug_bounds("launcher-place").unwrap();
-        let card = cx.debug_bounds("launcher-composer-card").unwrap();
-        assert!(tag.top() >= location.bottom() + px(7.));
-        assert!(card.top() >= tag.bottom() + px(7.));
+        assert_eq!(cx.debug_bounds("launcher-place"), original_location);
+        assert_eq!(cx.debug_bounds("launcher-composer-card"), original_card);
+        assert_eq!(cx.debug_bounds("launcher-composer-input"), Some(editor));
+        let leading = cx
+            .debug_bounds("launcher-permission")
+            .or_else(|| cx.debug_bounds("launcher-attach-trigger"))
+            .unwrap();
+        assert!(tag.left() >= leading.right());
+        assert!((tag.center().y - leading.center().y).abs() <= px(1.));
+        assert!(tag.right() <= cx.debug_bounds("launcher-send").unwrap().left());
     }
     cx.simulate_input("你好");
     assert_eq!(

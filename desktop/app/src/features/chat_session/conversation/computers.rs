@@ -13,6 +13,7 @@ use crate::workspace::hosts::computer::Target;
 pub(crate) use browser::Attachment;
 use browser::Browser;
 use gpui::*;
+pub(crate) use picker::{ComputerAction, ComputerBar};
 use std::ops::Range;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -228,13 +229,9 @@ fn local(state: &UnifiedSessionState) -> bool {
 }
 
 impl DraftComputer {
-    pub(crate) fn has_selection(&self) -> bool {
-        !self.selected.is_empty()
-    }
-
     pub(crate) fn needs_document(&self, text: &str) -> bool {
         self.query.is_some()
-            || self.has_selection()
+            || !self.selected.is_empty()
             || self.text_only.is_some()
             || text.contains('@')
     }

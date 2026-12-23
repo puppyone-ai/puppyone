@@ -88,6 +88,35 @@ impl UnifiedChatConversation {
             ComposerEvent::Submit => self.submit(window, cx),
             ComposerEvent::Stop => self.session.stop(),
             ComposerEvent::Paste(pasted) => self.stage_pasted_files(pasted, window, cx),
+            ComposerEvent::Computer(action) => {
+                use super::computers::ComputerAction;
+                match action {
+                    ComputerAction::Open(id) => {
+                        self.computer.change();
+                        self.computer.show_peer(Some(id.clone()));
+                    }
+                    ComputerAction::Remove(selected) => {
+                        let state = self.session.snapshot();
+                        if state.chat_computers.contains(selected) {
+                            let mut next = state.chat_computers.clone();
+                            next.retain(|c| c != selected);
+                            if !self
+                                .session
+                                .edit_chat_computers(&state.chat_computers, next)
+                            {
+                                self.drop_notice = Some(
+                                    crate::localization::t("agent.computer.unavailable").into(),
+                                );
+                            }
+                        } else {
+                            self.computer.remove(&selected.device);
+                        }
+                        self.on_state_change(window, cx);
+                    }
+                    ComputerAction::Retry => self.session.reload_chat_computer(),
+                }
+                self.focus_composer(window, cx);
+            }
             ComposerEvent::PickFiles => {
                 self.computer.close_menu();
                 self.focus_composer(window, cx);

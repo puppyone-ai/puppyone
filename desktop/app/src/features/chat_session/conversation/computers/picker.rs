@@ -440,38 +440,90 @@ pub(super) fn highlight(a: &AgentTheme) -> Rgba {
     theme::alpha(a.accent, theme::visuals::tints().mention_selected)
 }
 
+/// Only explicit selections take up space beside the permission picker.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct ComputerBar {
+    selections: Vec<(ChatComputer, bool)>,
+    busy: bool,
+    failed: bool,
+}
+
+#[derive(Debug)]
+pub enum ComputerAction {
+    Open(String),
+    Remove(ChatComputer),
+    Retry,
+}
+
 impl DraftComputer {
-    /// Shared by the empty launcher and replies. Keep links outside the editable
-    /// text so selecting or deleting the prompt never changes permission.
-    pub(crate) fn chips<V: 'static>(
-        &self,
-        editor: AnyElement,
-        state: Option<&super::UnifiedSessionState>,
-        a: &AgentTheme,
-        cx: &mut Context<V>,
-        action: impl Fn(&mut V, String, bool, &mut Window, &mut Context<V>) + Clone + 'static,
-    ) -> AnyElement {
+    pub(crate) fn bar(&self, state: Option<&super::UnifiedSessionState>) -> ComputerBar {
+        if state.is_some_and(|s| !super::local(s)) {
+            return ComputerBar::default();
+        }
         let saved = state
             .map(|s| s.chat_computers.as_slice())
             .unwrap_or_default();
-        if self.selected.is_empty() && saved.is_empty() {
-            return editor;
-        }
-        let peers = rows(cx);
-        let account = hosts::saved_account_key(cx);
-        let mut bar = h_flex()
-            .w_full()
-            .min_w_0()
-            .flex_wrap()
-            .gap(px(6.))
-            .pt(px(7.));
-        let busy = state.is_some_and(|s| s.submitting || s.computer_pending);
-        for (index, c) in saved
+        let selections = saved
             .iter()
             .cloned()
             .chain(self.selected.iter().map(super::Choice::snapshot))
-            .enumerate()
-        {
+            .map(|c| {
+                let next =
+                    state.is_some_and(|s| s.running() && !s.active_computers.contains(&c.device));
+                (c, next)
+            })
+            .collect();
+        ComputerBar {
+            selections,
+            busy: state.is_some_and(|s| s.submitting || s.computer_pending),
+            failed: state.is_some_and(|s| s.computer_failed),
+        }
+    }
+}
+
+impl ComputerBar {
+    pub(crate) fn render<V: 'static>(
+        &self,
+        a: &AgentTheme,
+        cx: &mut Context<V>,
+        action: impl Fn(&mut V, ComputerAction, &mut Window, &mut Context<V>) + Clone + 'static,
+    ) -> Option<AnyElement> {
+        if self.failed {
+            return Some(
+                h_flex()
+                    .id("retry-computers")
+                    .cursor_pointer()
+                    .min_w_0()
+                    .gap(px(4.))
+                    .text_size(px(theme::ty().left.meta))
+                    .text_color(a.text_muted)
+                    .aria_label(t("agent.computer.unavailable"))
+                    .child(icon("monitor", a))
+                    .child(t("ade.newMachine.retry"))
+                    .on_click(
+                        cx.listener(move |this, _, w, cx| {
+                            action(this, ComputerAction::Retry, w, cx)
+                        }),
+                    )
+                    .into_any_element(),
+            );
+        }
+        if self.selections.is_empty() {
+            return None;
+        }
+        let peers = rows(cx);
+        let account = hosts::saved_account_key(cx);
+        // Keep the prompt, permission and model in place even with many computers.
+        let mut bar = h_flex()
+            .id("chat-computers")
+            .debug_selector(|| "chat-computers".into())
+            .min_w_0()
+            .max_w(px(300.))
+            .overflow_x_scroll()
+            .restrict_scroll_to_axis()
+            .gap(px(4.));
+        let busy = self.busy;
+        for (index, (c, next)) in self.selections.iter().enumerate() {
             let peer = peers.iter().find(|p| {
                 p.account == c.account && p.id == c.device && p.registration == c.registration
             });
@@ -486,12 +538,8 @@ impl DraftComputer {
                 Some(p) if p.folders.iter().all(|f| f.command.is_none()) => {
                     Some(t("agent.computer.denied"))
                 }
-                Some(p) if p.restore(&c).is_none() => Some(t("agent.computer.confirm")),
-                _ if state
-                    .is_some_and(|s| s.running() && !s.active_computers.contains(&c.device)) =>
-                {
-                    Some(t("agent.computer.next"))
-                }
+                Some(p) if p.restore(c).is_none() => Some(t("agent.computer.confirm")),
+                _ if *next => Some(t("agent.computer.next")),
                 _ => None,
             };
             let mut label = h_flex()
@@ -527,24 +575,28 @@ impl DraftComputer {
             if !busy && peer.is_some_and(|p| p.status.is_none()) {
                 let open = action.clone();
                 let id = c.device.clone();
-                label = label.cursor_pointer().on_click(
-                    cx.listener(move |this, _, w, cx| open(this, id.clone(), false, w, cx)),
-                );
+                label = label
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        open(this, ComputerAction::Open(id.clone()), w, cx)
+                    }));
             }
             let mut chip = h_flex()
-                .h(px(24.))
+                .flex_shrink_0()
+                .h(px(22.))
                 .gap(px(4.))
                 .px(px(6.))
                 .rounded(px(6.))
                 .bg(a.row_hover)
                 .text_color(a.text_muted)
-                .max_w_full()
+                .max_w(px(if status.is_some() { 194. } else { 144. }))
                 .text_size(px(theme::ty().left.meta))
                 .child(label);
             if busy {
                 chip = chip.child(div().size(px(18.)));
             } else {
                 let remove = action.clone();
+                let selected = c.clone();
                 chip = chip.child(
                     div()
                         .id(("remove-chat-computer", index))
@@ -566,73 +618,13 @@ impl DraftComputer {
                         .child(Icon::new("x").with_size(px(12.)).color(a.text_muted))
                         .on_click(cx.listener(move |this, _: &ClickEvent, w, cx| {
                             cx.stop_propagation();
-                            remove(this, c.device.clone(), true, w, cx)
+                            remove(this, ComputerAction::Remove(selected.clone()), w, cx)
                         })),
                 );
             }
             bar = bar.child(chip);
         }
-        v_flex()
-            .w_full()
-            .min_w_0()
-            .gap(px(7.))
-            .child(bar)
-            .child(editor)
-            .into_any_element()
-    }
-}
-
-impl super::UnifiedChatConversation {
-    pub(in crate::features::chat_session::conversation) fn computer_footer(
-        &self,
-        editor: AnyElement,
-        state: &super::UnifiedSessionState,
-        a: &AgentTheme,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        if !super::local(state) {
-            return editor;
-        }
-        if state.computer_failed {
-            return v_flex()
-                .w_full()
-                .gap(px(7.))
-                .child(
-                    h_flex()
-                        .id("retry-computers")
-                        .cursor_pointer()
-                        .gap(px(6.))
-                        .text_size(px(theme::ty().left.meta))
-                        .text_color(a.text_muted)
-                        .child(t("agent.computer.unavailable"))
-                        .child(t("ade.newMachine.retry"))
-                        .on_click(cx.listener(|this, _, _, _| this.session.reload_chat_computer())),
-                )
-                .child(editor)
-                .into_any_element();
-        }
-        let saved = state.chat_computers.clone();
-        self.computer.chips(
-            editor,
-            Some(state),
-            a,
-            cx,
-            move |this, id, remove, w, cx| {
-                if !remove {
-                    this.computer.change();
-                    this.computer.show_peer(Some(id));
-                } else if saved.iter().any(|p| p.device == id) {
-                    let next = saved.iter().filter(|p| p.device != id).cloned().collect();
-                    if !this.session.edit_chat_computers(&saved, next) {
-                        this.drop_notice = Some(t("agent.computer.unavailable").into());
-                    }
-                } else {
-                    this.computer.remove(&id);
-                }
-                this.focus_composer(w, cx);
-                cx.notify();
-            },
-        )
+        Some(bar.into_any_element())
     }
 }
 
