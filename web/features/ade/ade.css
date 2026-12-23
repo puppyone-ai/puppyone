@@ -1,7 +1,6 @@
 /*
- * PuppyOne Web ADE View ("Puppy Two") — 1:1 pixel & typography mirror of
- * `puppy-one-rust`. Consumes semantic `--po-*` / `--po-ade-*` tokens and
- * Geist font variables exclusively.
+ * PuppyOne Web ADE View. Use the platform faces from assets/typography/fonts.json
+ * for computer workspaces, with the shared locale and emoji fallbacks.
  */
 
 /* ── Root 3-pane Shell ──────────────────────────────────────────────────── */
@@ -16,6 +15,15 @@
   font-size: var(--po-ade-font-text);
   line-height: var(--po-ade-font-line);
   -webkit-font-smoothing: antialiased;
+}
+
+.ade-shell[data-ade-view='computer'] {
+  --po-font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
+    var(--po-font-locale-sans), var(--po-font-emoji), sans-serif;
+  --po-font-mono: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Monaco,
+    "Cascadia Mono", Consolas, "DejaVu Sans Mono", "Liberation Mono",
+    var(--po-font-locale-mono), monospace;
+  --po-ade-chrome-h: 48px;
 }
 
 .ade-space-label {
@@ -1214,6 +1222,11 @@
   white-space: nowrap;
 }
 
+.ade-account-footer-btn > svg {
+  flex-shrink: 0;
+  color: var(--po-ade-ink-tertiary);
+}
+
 .ade-account-popover {
   max-height: calc(100dvh - 80px);
   overflow-y: auto;
@@ -2158,7 +2171,8 @@
   color: var(--po-text);
   font-family: var(--po-font-sans);
   font-size: var(--po-ade-font-text);
-  line-height: 19.5px;
+  line-height: 1.5;
+  max-height: calc(7lh + 18px);
   box-sizing: border-box;
 }
 
@@ -2167,7 +2181,8 @@
 }
 
 .ade-composer-textarea::placeholder {
-  color: var(--po-ade-composer-placeholder);
+  color: var(--po-ade-ink-tertiary);
+  opacity: 1;
 }
 
 .ade-composer-toolbar {
@@ -2191,7 +2206,7 @@
   border: none;
   border-radius: 6px;
   background: transparent;
-  color: var(--po-text-muted);
+  color: var(--po-ade-sidebar-text);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2329,13 +2344,18 @@
   height: 28px;
   border: none;
   border-radius: 6px;
-  background: var(--po-ade-disabled-surface);
-  color: var(--po-ade-disabled-text);
+  background: transparent;
+  color: var(--po-ade-ink-tertiary);
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: default;
   transition: opacity 120ms ease, background-color 120ms ease;
+}
+
+.ade-composer-primary-btn[data-busy='true'] {
+  background: var(--po-ade-disabled-surface);
+  color: var(--po-ade-disabled-text);
 }
 
 .ade-composer-primary-btn[data-active='true'] {
@@ -2548,7 +2568,7 @@
 .ade-turn-pair {
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 16px;
 }
 
 .ade-user-turn {
@@ -2567,11 +2587,11 @@
   max-width: 82%;
   padding: 7px 13px;
   border-radius: 12px;
-  background: var(--po-ade-chat-tint);
-  color: var(--po-text);
+  background: var(--po-ade-user-bubble, var(--po-ade-chat-tint));
+  color: color-mix(in srgb, var(--po-text) 86%, transparent);
   font-size: var(--po-ade-chat-body, 14px);
   font-weight: 430;
-  line-height: var(--po-ade-chat-line, 22.4px);
+  line-height: var(--po-ade-user-line);
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -2602,7 +2622,7 @@
   padding: 2px 10px 0;
   font-size: var(--po-ade-chat-body, 14px);
   font-weight: 500;
-  line-height: var(--po-ade-chat-line, 22.4px);
+  line-height: var(--po-ade-chat-line);
   color: color-mix(in srgb, var(--po-text) 86%, transparent);
   word-break: break-word;
 }
@@ -2617,29 +2637,27 @@
 .ade-assistant-prose ::highlight(po-append-6) { color: color-mix(in srgb, currentColor 94%, transparent); }
 .ade-assistant-prose ::highlight(po-append-7) { color: color-mix(in srgb, currentColor 98%, transparent); }
 
-.ade-assistant-prose p {
-  margin: 0 0 10px;
+/* Mirror chat_session/ui/markdown/blocks.rs. Adjacent block margins collapse
+   naturally, except for headings and sentences introducing a list. */
+.ade-assistant-prose :is(p, ul, ol) {
+  margin: 14px 0;
 }
 
-.ade-assistant-prose p:last-child {
-  margin-bottom: 0;
-}
-
-.ade-assistant-prose h1,
-.ade-assistant-prose h2,
-.ade-assistant-prose h3,
-.ade-assistant-prose h4,
-.ade-assistant-prose h5,
-.ade-assistant-prose h6 {
-  font-size: var(--po-ade-font-text);
-  line-height: 18.85px;
+.ade-assistant-prose :is(h1, h2, h3, h4, h5, h6) {
+  font-size: 1em;
+  line-height: 1.45;
   font-weight: 600;
   color: inherit;
-  margin: 20px 0 4px;
+  margin: 24px 0 4px;
 }
 
-.ade-assistant-prose > :first-child {
-  margin-top: 0;
+.ade-assistant-prose :is(h1, h2, h3, h4, h5, h6) + :is(p, ul, ol),
+.ade-assistant-prose p + :is(ul, ol) {
+  margin-top: 4px;
+}
+
+.ade-assistant-prose p:has(+ :is(ul, ol)) {
+  margin-bottom: 4px;
 }
 
 .ade-assistant-prose strong {
@@ -2647,38 +2665,32 @@
   font-weight: 600;
 }
 
-.ade-assistant-prose ul,
-.ade-assistant-prose ol {
-  margin: 8px 0;
-  padding-left: 20px;
+.ade-assistant-prose :is(ul, ol) {
+  padding-inline-start: 2.05em;
 }
 
-.ade-assistant-prose h1 + ul,
-.ade-assistant-prose h2 + ul,
-.ade-assistant-prose h3 + ul,
-.ade-assistant-prose h1 + ol,
-.ade-assistant-prose h2 + ol,
-.ade-assistant-prose h3 + ol {
-  margin-top: 4px;
+.ade-assistant-prose ul { list-style: disc; }
+.ade-assistant-prose ol { list-style: decimal; }
+.ade-assistant-prose li :is(ul, ol) {
+  margin: 2px 0;
 }
 
-.ade-assistant-prose li ul,
-.ade-assistant-prose li ol {
-  margin: 3px 0;
+:is(.ade-assistant-prose, .ade-assistant-prose blockquote) > :first-child {
+  margin-top: 0;
 }
 
-.ade-assistant-prose li::marker {
-  color: var(--po-text-subtle);
+:is(.ade-assistant-prose, .ade-assistant-prose blockquote) > :last-child {
+  margin-bottom: 0;
 }
 
 .ade-assistant-prose hr {
   border: none;
   border-top: 1px solid var(--po-divider);
-  margin: 16px 0;
+  margin: 20px 0;
 }
 
 .ade-assistant-prose blockquote {
-  margin: 12px 0;
+  margin: 16px 0;
   padding-left: 12px;
   border-left: 2px solid var(--po-divider);
   color: var(--po-text-muted);
@@ -2686,7 +2698,7 @@
 
 /* Frameless Editorial GFM Tables (Rust agent_markdown/table.rs) */
 .ade-md-table-wrap {
-  margin: 12px 0;
+  margin: 16px 0;
   overflow-x: auto;
 }
 
@@ -2723,7 +2735,8 @@
   border-radius: 5px;
   background: var(--po-ade-inline-code-surface);
   font-family: var(--po-font-mono);
-  font-size: 13px;
+  font-size: inherit;
+  font-weight: 400;
 }
 
 .ade-inline-file-chip {
@@ -2750,7 +2763,7 @@
 
 .ade-code-block {
   position: relative;
-  margin: 12px 0;
+  margin: 16px 0;
   border-radius: 8px;
   background: var(--po-ade-chat-tint);
   overflow: hidden;
@@ -6126,6 +6139,25 @@ body.ade-pane-resizing {
 }
 
 /* ── ADE Sub-Themes (5 Rust Palettes, isolated to ADE) ──────────────────── */
+/* styles/default/palette.rs and chat/turn.rs. The editor and chrome are
+   distinct surfaces. An outgoing message has its own fill in both modes. */
+:root[data-ade-subtheme='neutral'] .ade-shell[data-ade-view='computer'] {
+  --po-canvas: var(--po-surface-editor);
+  --po-ade-sidebar: color-mix(in srgb, var(--po-text) 3%, var(--po-canvas));
+  --po-ade-sidebar-divider: color-mix(in srgb, var(--po-text) 7.5%, transparent);
+  --po-ade-sidebar-utility: color-mix(in srgb, var(--po-text-muted) 80%, var(--po-ade-sidebar));
+  --po-ade-composer-surface: var(--po-canvas);
+  --po-ade-chat-tint: var(--po-ade-sidebar);
+  --po-ade-inline-code-surface: var(--po-ade-chat-tint);
+  --po-ade-user-bubble: color-mix(in srgb, var(--po-text) 8.5%, var(--po-canvas));
+}
+.dark:root[data-ade-subtheme='neutral'] .ade-shell[data-ade-view='computer'] {
+  --po-canvas: var(--po-surface-canvas);
+  --po-ade-sidebar: var(--po-surface-chrome);
+  --po-ade-chat-tint: color-mix(in srgb, var(--po-ade-sidebar) 68%, var(--po-canvas));
+  --po-ade-user-bubble: color-mix(in srgb, var(--po-text) 10%, var(--po-canvas));
+}
+
 :root[data-ade-subtheme='warm'] .ade-shell {
   --po-canvas: #faf8f5;
   --po-ade-sidebar: #f3efe9;
@@ -6180,15 +6212,15 @@ body.ade-pane-resizing {
 
 /* ── ADE Typography Scales (Small / Medium / Large) ─────────────────────── */
 :root[data-ade-scale='small'] .ade-shell {
-  --po-ade-font-text: 12.5px;
-  --po-ade-font-line: 18px;
+  --po-ade-font-text: 12px;
+  --po-ade-font-line: 17px;
   --po-ade-font-meta: 11px;
 }
 
 :root[data-ade-scale='large'] .ade-shell {
-  --po-ade-font-text: 14.5px;
-  --po-ade-font-line: 21.5px;
-  --po-ade-font-meta: 12.5px;
+  --po-ade-font-text: 15px;
+  --po-ade-font-line: 20px;
+  --po-ade-font-meta: 13px;
 }
 
 /* ── Batch 1: Transcript Extras, Syntax, Mermaid, Diff, Timeline, Plan ──── */
@@ -9046,7 +9078,6 @@ body.ade-pane-resizing {
 
 [data-ade-scale='small'] .ade-shell {
   --po-ade-chat-body: 13px;
-  --po-ade-chat-line: 20px;
   --po-ade-drawer-title: 13px;
   --po-ade-drawer-title-line: 18px;
   --po-ade-drawer-body: 13px;
@@ -9054,8 +9085,7 @@ body.ade-pane-resizing {
 }
 
 [data-ade-scale='large'] .ade-shell {
-  --po-ade-chat-body: 15px;
-  --po-ade-chat-line: 24px;
+  --po-ade-chat-body: 16px;
   --po-ade-drawer-title: 15px;
   --po-ade-drawer-title-line: 22px;
   --po-ade-drawer-body: 15px;

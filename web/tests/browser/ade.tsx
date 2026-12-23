@@ -15,6 +15,8 @@ const options = new URLSearchParams(location.search);
 const dark = options.has('dark');
 document.documentElement.classList.toggle('dark', dark);
 document.documentElement.dataset.initialTheme = dark ? 'dark' : 'light';
+document.documentElement.dataset.adeSubtheme = 'neutral';
+document.documentElement.dataset.adeScale = options.get('scale') || 'medium';
 setAdeLanguage(options.has('zh') ? 'zh' : 'en');
 const library = new AdeLibraryStore(`layout-${options.get('scope') || crypto.randomUUID()}`);
 const pool = new AdeMachinePool(library);
@@ -34,7 +36,7 @@ function Fixture() {
   useSyncExternalStore(pool.subscribe, pool.getSnapshot);
   runtime.libraryState = state;
   runtime.activeCard = state.cards[0];
-  return <div className="ade-shell"><AgentBench /></div>;
+  return <div className="ade-shell" data-ade-view="computer"><AgentBench /></div>;
 }
 
 createRoot(document.getElementById('root')!).render(<Fixture />);

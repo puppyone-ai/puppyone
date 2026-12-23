@@ -186,14 +186,15 @@ const hostIcons: Record<string, string> = {
 };
 
 /** Desktop sidebar and title marks use one ink. Keep full colour for the picker. */
-export function HostAgentMark({ id, color = false }: { id?: string; color?: boolean }) {
+export function HostAgentMark({ id, picker = false }: { id?: string; picker?: boolean }) {
+  const size = picker ? 12 : 16;
   const key = id?.toLowerCase().replace(/^acp[:/.-]/, '') || '';
   const name = Object.hasOwn(hostIcons, key) ? hostIcons[key] : undefined;
   const src = DIR + name + '.svg';
-  return <Slot size={16}>
+  return <Slot size={size}>
     {!name && <span aria-hidden>{key.slice(0, 1).toUpperCase() || '·'}</span>}
-    {name && color && name === 'antigravity' && <BrandPicture src={src} size={16} opacity={1} />}
-    {name && (!color || name !== 'antigravity') &&
-      <MaskGlyph src={src} size={16} color={color ? 'currentColor' : 'var(--po-text-muted)'} />}
+    {name && picker && name === 'antigravity' && <BrandPicture src={src} size={size} opacity={1} />}
+    {name && (!picker || name !== 'antigravity') &&
+      <MaskGlyph src={src} size={size} color={picker ? 'currentColor' : 'var(--po-text-muted)'} />}
   </Slot>;
 }

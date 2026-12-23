@@ -1,17 +1,17 @@
-/* Desktop styles/default/typography.rs, SidebarType. Keep the chat scale independent. */
-.ade-shell :is(.ade-sidebar[data-personal], .po-host-drawer) {
+/* Desktop styles/default/typography.rs, Header and sidebar share a scale. */
+.ade-shell :is(.ade-sidebar[data-personal], .po-host-drawer, .po-host-bench .ade-pane-header) {
   --po-ade-font-text: 14px;
   --po-ade-font-line: 19px;
   --po-ade-font-meta: 12px;
   font-size: var(--po-ade-font-text);
   line-height: var(--po-ade-font-line);
 }
-:root[data-ade-scale='small'] :is(.ade-sidebar[data-personal], .po-host-drawer) {
+:root[data-ade-scale='small'] :is(.ade-sidebar[data-personal], .po-host-drawer, .po-host-bench .ade-pane-header) {
   --po-ade-font-text: 13px;
   --po-ade-font-line: 18px;
   --po-ade-font-meta: 11px;
 }
-:root[data-ade-scale='large'] :is(.ade-sidebar[data-personal], .po-host-drawer) {
+:root[data-ade-scale='large'] :is(.ade-sidebar[data-personal], .po-host-drawer, .po-host-bench .ade-pane-header) {
   --po-ade-font-text: 16px;
   --po-ade-font-line: 21px;
   --po-ade-font-meta: 14px;
@@ -62,7 +62,8 @@
   border-radius: 8px;
   cursor: pointer;
 }
-.po-host-list .ade-card-row .ade-agent-mask { opacity: .68; }
+.po-host-list .ade-card-row:hover { padding-right: 10px; }
+.po-host-list .ade-card-row .ade-agent-mask, .po-host-bench .ade-pane-identity .ade-agent-mask { opacity: .5; }
 .po-host-group, .po-host-group > button:first-child, .po-host-picker, .po-host-picker label {
   display: flex;
   align-items: center;
@@ -74,17 +75,19 @@
 .po-host-group > button:first-child { flex: 1; gap: 11px; font-size: var(--po-ade-font-text); }
 .po-host-group > button[aria-expanded='true'] > svg { transform: rotate(90deg); }
 .po-host-group > button:hover { color: var(--po-text); }
-.po-host-group small { opacity: .68; font-size: 12px; }
+.po-host-group small { color: var(--po-ade-ink-tertiary); font-size: var(--po-ade-font-meta); }
+.ade-sidebar[data-personal] .ade-sidebar-footer:not([data-compact]) { padding: 6px 8px; }
+.ade-sidebar[data-personal] .ade-sidebar-footer:not([data-compact]) .ade-account-footer-btn { padding-inline: 8px; }
+.ade-sidebar[data-personal] .ade-sidebar-footer .ade-chrome-toggle-btn { width: 32px; height: 32px; }
+.ade-sidebar[data-personal] .ade-sidebar-footer > button:not(:hover) { color: var(--po-ade-sidebar-text); }
 .po-host-bench, .personal-center, .personal-video {
   display: flex;
   min-height: 0;
   min-width: 0;
   flex: 1;
 }
-.po-host-bench { position: relative; }
-.po-host-bench .ade-transcript-column ol { list-style: decimal; }
-.po-host-bench .ade-transcript-column ul { list-style: disc; }
-.po-host-bench .ade-transcript-column :is(ol, ul) { padding-inline-start: 1.6em; }
+/* conversation/shell.rs overrides the page's 20px dock inset for inline replies. */
+.po-host-bench { position: relative; --po-ade-dock-bottom: 8px; }
 .po-host-bench .ade-tool-action {
   min-width: 0;
   flex-shrink: 1;
@@ -92,7 +95,8 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.po-host-bench .ade-pane-identity { gap: 7px; }
+.po-host-bench .ade-pane-identity { gap: 8px; padding-left: 6px; }
+.po-host-bench .ade-pane-title { padding-left: 0; }
 .po-host-bench .po-host-refresh { opacity: 0; }
 .po-host-bench .ade-pane-identity:hover .po-host-refresh, .po-host-bench .po-host-refresh:focus-visible { opacity: 1; }
 .po-host-bench [hidden] { display: none !important; }
@@ -106,13 +110,42 @@
 }
 .personal-center button { width: auto; padding-inline: 10px; }
 .po-host-compose .ade-composer-frame { position: relative; flex-direction: column; }
-.po-host-compose .ade-composer-textarea { padding: 12px 44px; min-height: 44px; }
+.po-host-compose .ade-composer-textarea {
+  /* 8px inset + 28px button + 4px gap on each side. */
+  padding: calc((44px - 1lh) / 2) 40px;
+  min-height: 44px;
+  max-height: calc(44px + 6lh);
+  field-sizing: content;
+}
 .po-host-compose .ade-composer-toolbar { position: absolute; inset: auto 0 0; padding: 8px; pointer-events: none; }
 .po-host-compose .ade-composer-toolbar :is(button, input) { pointer-events: auto; }
 .po-host-compose .ade-composer-shelf { padding-inline: 12px; }
-.po-host-picker { justify-content: space-between; font-size: 13px; min-height: 36px; padding: 4px 8px 0; }
-.po-host-model { margin-left: auto; display: flex; align-items: center; gap: 6px; min-width: 0; }
-.po-host-model label { gap: 3px; }
+.po-host-picker {
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+  min-height: 24px;
+  font-size: var(--po-ade-font-meta);
+  line-height: 1.5;
+  color: var(--po-ade-sidebar-text);
+}
+.po-host-picker > :is(label, .po-host-model, .po-host-policy) {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 24px;
+  gap: 4px;
+  padding-inline: 8px;
+  border-radius: 6px;
+  color: inherit;
+}
+.po-host-picker > :is(label, .po-host-model:has(select)):hover { background: var(--po-hover); }
+.po-host-model { margin-left: auto; }
+.po-host-model label { gap: 4px; color: inherit; }
+.po-host-model .po-host-effort { color: var(--po-ade-ink-tertiary); flex-shrink: 0; }
+.po-host-effort select { text-transform: capitalize; }
+.po-host-effort svg { color: var(--po-ade-sidebar-text); }
 .po-host-picker select, .po-host-drawer select { color: inherit; background: transparent; min-width: 0; cursor: pointer; }
 .po-host-picker select { appearance: none; field-sizing: content; max-width: 240px; }
 .po-host-picker label:hover { color: var(--po-text); }
@@ -120,7 +153,6 @@
 /* styles/default/drawer.rs. A 360px inspector fits exactly four 82px tiles.
    Paint the divider inside the pane so the grid keeps the full width. */
 .ade-drawer.po-host-drawer {
-  --po-ade-chrome-h: 48px;
   --po-ade-subbar-h: 44px;
   border-left: 0;
   box-shadow: inset 1px 0 var(--po-divider);
@@ -147,10 +179,7 @@
 .personal-scroll article ol { list-style: decimal; padding-left: 18px; }
 .personal-video video { min-height: 0; width: 100%; flex: 1; object-fit: contain; background: #000; }
 
-.po-host-policy { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
-.po-host-picker { flex-wrap: wrap; row-gap: 4px; }
-.po-host-model { max-width: 100%; }
-.po-host-model label:last-child:not(:first-of-type) { flex-shrink: 0; }
+.po-host-policy { white-space: nowrap; }
 .po-host-model span[role="status"] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .po-host-picker .ade-row-icon-btn { flex: none; }
 .po-host-skeleton {

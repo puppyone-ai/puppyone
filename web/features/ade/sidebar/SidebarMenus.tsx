@@ -8,6 +8,7 @@ import { createOrganization } from '@/lib/organizationsApi';
 import {
   ArrowLeft,
   Check,
+  ChevronDown,
   FolderInput,
   FolderOpen,
   Layers,
@@ -156,6 +157,7 @@ export function SidebarAccountFooter({
       >
         <AccountAvatar />
         {!compact && <span className="ade-account-label">{accountLabel}</span>}
+        {!compact && <ChevronDown size={15} aria-hidden="true" />}
       </button>
       {!compact && (
         <button

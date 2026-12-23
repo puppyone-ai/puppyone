@@ -190,10 +190,13 @@ async function checkHostModelSelection() {
   const model = await screen.findByRole('combobox', { name: 'Model' }) as HTMLSelectElement;
   expect(model.value).toBe('neon');
   expect(model.options).toHaveLength(2);
+  const picker = model.closest('.po-host-model')!;
+  expect(picker.querySelectorAll('svg')).toHaveLength(1);
   expect((screen.getByRole('combobox', { name: 'Reasoning effort' }) as HTMLSelectElement).value).toBe('high');
   expect((screen.getByRole('combobox', { name: 'Mode' }) as HTMLSelectElement).value).toBe('approval:default');
   fireEvent.change(model, { target: { value: 'quick' } });
   expect(screen.queryByRole('combobox', { name: 'Reasoning effort' })).toBeNull();
+  expect(picker.querySelectorAll('svg')).toHaveLength(1);
 }
 
 async function checkEarlyDraft() {
@@ -231,12 +234,21 @@ async function checkHostSubmission() {
   fireEvent.change(model, { target: { value: 'neon' } });
   fireEvent.change(screen.getByRole('combobox', { name: 'Reasoning effort' }), { target: { value: 'low' } });
   fireEvent.change(permission, { target: { value: 'approval:on-request' } });
+  const primary = () => container.querySelector<HTMLButtonElement>('.ade-composer-primary-btn')!;
+  expect(primary().disabled).toBe(true);
+  expect(primary().dataset.active).toBe('false');
   fireEvent.change(container.querySelector('textarea')!, { target: { value: 'Hello' } });
-  fireEvent.click(container.querySelector('.ade-composer-primary-btn')!);
+  expect(primary().disabled).toBe(false);
+  expect(primary().dataset.active).toBe('true');
+  fireEvent.click(primary());
+  expect(primary().disabled).toBe(true);
+  expect(primary().dataset.busy).toBe('true');
   await waitFor(() => expect(host.chat).toHaveBeenCalledWith({
     op: 'submit', turn: expect.objectContaining({ sessionId: 's', providerId: 'antigravity',
       modelId: 'neon', effort: 'low', modeId: 'approval:on-request' }),
   }, 's'));
+  await waitFor(() => expect(primary().dataset.active).toBe('false'));
+  expect(primary().disabled).toBe(true);
   expect((permission as HTMLSelectElement).value).toBe('approval:default');
 }
 

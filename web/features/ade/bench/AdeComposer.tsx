@@ -110,7 +110,7 @@ function ComposerPrimaryButton({
         disabled={isStopping || isBusy}
         onClick={onStop}
       >
-        {isStopping ? <AdeSpinner size={13} ariaLabel={t('composer.stopping')} /> : <span className="ade-stop-square" />}
+        {isStopping ? <AdeSpinner size={14} ariaLabel={t('composer.stopping')} /> : <span className="ade-stop-square" />}
       </button>
     );
   }
@@ -119,11 +119,11 @@ function ComposerPrimaryButton({
       <button
         type="button"
         className="ade-composer-primary-btn"
-        data-active="true"
+        data-busy="true"
         aria-label={t('composer.starting')}
         disabled
       >
-        <AdeSpinner size={13} ariaLabel={t('composer.starting')} />
+        <AdeSpinner size={14} ariaLabel={t('composer.starting')} />
       </button>
     );
   }
@@ -483,12 +483,15 @@ export function AdeComposer(props: AdeComposerProps) {
 
   const mentions = useMemo(() => extractFileMentions(draft), [draft]);
 
+  const inlineComposer = !!props.hostPicker;
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
+    if (inlineComposer && globalThis.CSS?.supports?.('field-sizing', 'content')) return;
     el.style.height = 'auto';
-    el.style.height = `${Math.min(Math.round(19.5 * 7), Math.max(39, el.scrollHeight))}px`;
-  }, [draft]);
+    // CSS clamps the height to seven lines at the current text scale.
+    el.style.height = `${el.scrollHeight}px`;
+  }, [draft, inlineComposer]);
 
   const ingestImageFiles = useCallback(
     async (fileList: FileList | File[]) => {
@@ -572,7 +575,7 @@ export function AdeComposer(props: AdeComposerProps) {
 
         <textarea
           ref={textareaRef}
-          rows={props.hostPicker ? 1 : 2}
+          rows={inlineComposer ? 1 : 2}
           className="ade-composer-textarea"
           data-has-attachments={hasShelfItems ? 'true' : 'false'}
           value={draft}
@@ -589,7 +592,7 @@ export function AdeComposer(props: AdeComposerProps) {
         />
 
         <ComposerToolbarRow
-          host={!!props.hostPicker}
+          host={inlineComposer}
           fileInputRef={fileInputRef}
           menuRef={menuRef}
           disabled={disabled}
