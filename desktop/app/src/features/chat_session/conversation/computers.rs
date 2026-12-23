@@ -39,12 +39,7 @@ pub(crate) struct DraftComputer {
     browser: Option<Entity<Browser>>,
 }
 
-fn alias(name: &str) -> String {
-    name.split(|c: char| !c.is_alphanumeric() && c != '_')
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join("-")
-}
+use crate::features::hosts::mention_alias as alias;
 
 /// Byte offsets in the document. File chips have UTF-16 offsets.
 fn mention(draft: &str, files: &[PromptMention]) -> Option<Range<usize>> {
@@ -157,10 +152,7 @@ fn rows(cx: &App) -> Vec<Peer> {
     catalog
         .others()
         .map(|device| {
-            let mut alias = alias(&device.name);
-            if alias.is_empty() || alias.len() > 256 {
-                alias = "Computer".into();
-            }
+            let alias = alias(&device.name);
             let label = catalog.device_label(device);
             let status = if device.paused() {
                 Some(t("native.chatApps.statusPaused"))

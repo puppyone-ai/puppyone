@@ -13,11 +13,14 @@ const OFFICE: &str = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
 
 struct Page(Entity<SettingsWorkspaceSurface>);
 impl Render for Page {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         use crate::ui::appearance::ActiveAppearance as _;
         div().size_full().child(self.0.update(cx, |s, cx| {
             let t = cx.palette();
-            s.other_computers(t, cx)
+            div()
+                .size_full()
+                .child(s.other_computers(t, cx))
+                .child(s.render_access_dialog(window, cx))
         }))
     }
 }
@@ -64,7 +67,7 @@ impl Fixture {
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(Bounds {
                         origin: Point::default(),
-                        size: size(px(900.), px(1200.)),
+                        size: size(px(620.), px(740.)),
                     })),
                     ..Default::default()
                 },
@@ -88,6 +91,16 @@ impl Fixture {
         self.cx.update(|w, cx| {
             w.draw(cx).clear(cx);
         });
+    }
+    fn click(&mut self, id: &'static str) {
+        let pos = self
+            .cx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"))
+            .center();
+        self.cx.simulate_click(pos, Modifiers::none());
+        self.cx.run_until_parked();
+        self.draw();
     }
     fn said(&self, expected: &str) -> bool {
         self.text
@@ -131,11 +144,11 @@ fn this_computer_and_the_others_read_as_the_host_and_the_catalog_say() {
         state: "off".into(),
         ..Default::default()
     }));
-    assert!(f.said("Computer access") && f.said("This computer"));
-    assert!(f.said("Access off") && f.said("Folders and agents"));
+    assert!(f.said("Computer access") && f.said("Only your other verified computers"));
+    assert!(f.said("Access off") && f.said("Shared folders"));
     assert!(f.said("No folders available"));
     assert!(!f.said("Sharing from") && !f.said("Homepage"));
-    assert!(f.said("Loading"));
+
     assert!(f.cx.debug_bounds("sharing-pause").is_none());
     assert!(!f.said("Allow access at login"));
     // Only this computer: no others yet.
@@ -143,7 +156,10 @@ fn this_computer_and_the_others_read_as_the_host_and_the_catalog_say() {
         serde_json::json!([device(THIS, "MacBook Pro", true, serde_json::json!([]))]),
         THIS,
     );
+    assert!(!f.said("No other computers."));
+    f.click("access-more");
     assert!(f.said("No other computers."));
+    f.click("access-back");
     // Sharing one folder, view only, with another computer offline.
     let notes = serde_json::json!([{"id": "notes", "name": "Notes", "state": "active",
             "revision": 1, "capabilities": ["folder.read"]}]);
@@ -164,6 +180,13 @@ fn this_computer_and_the_others_read_as_the_host_and_the_catalog_say() {
         }],
         ..Default::default()
     }));
+    assert!(f.said("without making changes"));
+    assert!(f.cx.debug_bounds("sharing-pause").is_some());
+    assert!(f.cx.debug_bounds("computer-this-computer").is_some());
+    f.click("access-folders");
+    assert!(f.cx.debug_bounds("sharing-add-folder").is_some());
+    f.click("access-back");
+    f.click("access-more");
     for said in [
         "MacBook Pro",
         "Online",
@@ -176,8 +199,6 @@ fn this_computer_and_the_others_read_as_the_host_and_the_catalog_say() {
     ] {
         assert!(f.said(said), "{said}");
     }
-    assert!(f.cx.debug_bounds("sharing-pause").is_some());
-    assert!(f.cx.debug_bounds("computer-this-computer").is_some());
     assert!(
         f.cx.debug_bounds("computer-dddddddd-dddd-4ddd-8ddd-dddddddddddd")
             .is_some()
@@ -186,6 +207,7 @@ fn this_computer_and_the_others_read_as_the_host_and_the_catalog_say() {
         f.cx.debug_bounds("computer-0d9b7f61-1111-4c2a-8b2e-7a6b5c4d3e2f")
             .is_none()
     );
+    f.click("access-back");
     // Paused: Resume where Pause was.
     f.sharing(Some(HostStatus {
         state: "online".into(),
@@ -216,7 +238,7 @@ fn this_computer_and_the_others_read_as_the_host_and_the_catalog_say() {
 fn signed_out_it_keeps_its_purpose_and_offers_sign_in() {
     let mut f = Fixture::mount(false);
     assert!(f.said("Sign in to let your other computers access this one."));
-    assert!(f.said("Sign in to see your other computers and their status."));
+    assert!(f.cx.debug_bounds("access-more").is_none());
     assert!(!f.said("revoked"));
     assert!(f.said("Sign in"));
     assert!(f.cx.debug_bounds("computer-this-computer").is_some());
@@ -241,15 +263,12 @@ fn expired_cloud_login_does_not_hide_local_stop_controls_or_expose_paths() {
         ..Default::default()
     }));
     assert!(f.cx.debug_bounds("sharing-pause").is_some());
-    assert!(f.said("Pause") && f.said("Other computers"));
+    assert!(f.said("Pause") && f.cx.debug_bounds("access-more").is_none());
     assert!(f.cx.debug_bounds("computer-access-account").is_some());
     assert!(f.cx.debug_bounds("sharing-add-folder").is_none());
     assert!(!f.said("Private path"));
     assert!(f.said("Your screen is being shared"));
-    assert!(
-        f.cx.debug_bounds("switch:Allow screen viewing:on")
-            .is_some()
-    );
+    assert!(f.cx.debug_bounds("access-stop-screen").is_some());
 }
 
 #[test]
@@ -264,14 +283,10 @@ fn removed_computer_explains_recovery_and_keeps_both_permissions_visible() {
     let local = f.cx.debug_bounds("computer-this-computer").unwrap();
     let sign_in = f.cx.debug_bounds("computer-access-account").unwrap();
     assert!(f.cx.debug_bounds("sharing-sign-in").is_none());
-    let view =
-        f.cx.debug_bounds("switch:Allow screen viewing:off")
-            .unwrap();
-    let control =
-        f.cx.debug_bounds("switch:Allow keyboard and mouse control:off")
-            .unwrap();
+    let view = f.cx.debug_bounds("host-screen-view").unwrap();
+    let control = f.cx.debug_bounds("host-screen-control").unwrap();
     assert!(local.contains(&sign_in.center()));
-    assert!(view.origin.y > local.origin.y && control.origin.y > view.origin.y);
+    assert!(view.origin.y > local.origin.y && control.origin.y == view.origin.y);
     assert!(f.said("Access to this computer was revoked"));
     assert!(f.said("Verify your account"));
     assert!(!f.said("Sign in with browser"));
@@ -290,6 +305,7 @@ fn remote_status_and_permissions_describe_the_machine_without_opening_it() {
     let mut remote = device(OFFICE, "CNM", true, folders);
     remote["platform"] = "win32".into();
     f.catalog(serde_json::json!([remote]), THIS);
+    f.click("access-more");
     assert!(f.said("Online") && f.said("CNM"));
     assert!(f.said("Hide from sidebar") && f.said("Manage devices"));
     assert!(!f.said("Revoke access"));
@@ -303,7 +319,7 @@ fn remote_status_and_permissions_describe_the_machine_without_opening_it() {
 }
 
 #[test]
-fn home_scope_stays_with_its_folder_and_switches_align_above_the_peer_list() {
+fn home_scope_stays_with_its_folder_and_screen_modes_are_grouped() {
     let mut f = Fixture::mount(true);
     let home_id = "aa000000-1111-4444-8888-000000000001";
     let work_id = "aa000000-1111-4444-8888-000000000002";
@@ -340,35 +356,61 @@ fn home_scope_stays_with_its_folder_and_switches_align_above_the_peer_list() {
         ],
         ..Default::default()
     }));
-    let local = f.cx.debug_bounds("computer-this-computer").unwrap();
+    let off = f.cx.debug_bounds("host-screen-off").unwrap();
+    let view = f.cx.debug_bounds("host-screen-view").unwrap();
+    let control = f.cx.debug_bounds("host-screen-control").unwrap();
+    assert!(off.right() <= view.left() && view.right() <= control.left());
+    assert_eq!(view.center().y, control.center().y);
+    assert!(f.said("2 shared folders") && !f.said("run agents as you"));
+    assert!(f.cx.debug_bounds("access-more").unwrap().bottom() < px(600.));
+    f.click("access-folders");
     let work =
         f.cx.debug_bounds("shared-folder-aa000000-1111-4444-8888-000000000002")
             .unwrap();
     let home =
         f.cx.debug_bounds("shared-folder-aa000000-1111-4444-8888-000000000001")
             .unwrap();
-    let view =
-        f.cx.debug_bounds("switch:Allow screen viewing:off")
-            .unwrap();
-    let control =
-        f.cx.debug_bounds("switch:Allow keyboard and mouse control:off")
-            .unwrap();
-    let peer =
-        f.cx.debug_bounds("computer-dddddddd-dddd-4ddd-8ddd-dddddddddddd")
-            .unwrap();
-    assert!(
-        f.said("run agents as you") && f.said("Can edit · Agent"),
-        "{:?}",
-        f.text.0.lock().unwrap()
+    assert!(f.said("run agents as you") && f.said("Can edit · Agent"));
+    assert!(home.size.height > work.size.height && work.bottom() <= home.top());
+}
+
+#[test]
+fn the_mention_and_control_buttons_explain_scope_before_granting() {
+    let mut f = Fixture::mount(true);
+    f.catalog(
+        serde_json::json!([device(THIS, "Studio Mac", true, serde_json::json!([]))]),
+        THIS,
     );
-    assert!(home.size.height > work.size.height);
-    assert!(local.bottom() <= work.top() && work.bottom() <= home.top());
+    let mut status = HostStatus {
+        state: "online".into(),
+        device_id: Some(THIS.into()),
+        screen_mode: Some("off".into()),
+        device_exec: Some(false),
+        ..Default::default()
+    };
+    f.sharing(Some(status.clone()));
+    assert!(f.said("@Studio-Mac"));
+    f.click("access-help");
+    assert!(f.said("Open a shared folder") && f.said("The agent stays on your other computer"));
+    assert!(f.cx.debug_bounds("access-confirm").is_none());
+    f.click("access-cancel");
+    f.click("switch:Agent and CLI commands:off");
+    assert!(f.said("How much disk space") && f.said("delete files"));
+    assert!(f.cx.debug_bounds("access-confirm").is_some());
+    f.click("access-cancel");
     assert!(
-        home.bottom() <= view.top()
-            && view.bottom() <= control.top()
-            && control.bottom() < peer.top()
+        f.cx.debug_bounds("switch:Agent and CLI commands:off")
+            .is_some()
     );
-    assert_eq!(view.center().x, control.center().x);
-    assert_eq!(local.left(), peer.left());
-    assert_eq!(local.right(), peer.right());
+    f.click("host-screen-control");
+    assert!(f.said("move the pointer"));
+    f.click("access-cancel");
+    assert!(f.cx.debug_bounds("access-confirm").is_none());
+    f.click("access-example");
+    status.paused = true;
+    f.sharing(Some(status));
+    assert!(f.said("Your session changed"));
+    f.click("access-cancel");
+    f.click("host-screen-control");
+    assert!(f.cx.debug_bounds("access-confirm").is_none());
 }

@@ -60,14 +60,7 @@ enum Guide {
 }
 
 /// The machine's name as the user's computer calls itself.
-pub(crate) fn this_machine_label() -> &'static str {
-    let os = crate::platform::conventions::Conventions::current().os;
-    tr(if os == crate::platform::os::Os::Macos {
-        "puppytwo.machine.thisMac"
-    } else {
-        "puppytwo.machine.thisComputer"
-    })
-}
+pub(crate) use crate::features::hosts::this_machine_label;
 
 fn cloud_computer_label() -> &'static str {
     tr("puppytwo.machine.cloudComputer")

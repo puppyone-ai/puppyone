@@ -79,6 +79,7 @@ pub(super) enum DialogKey {
     NewCloudMachine,
     Billing,
     AppearancePicker,
+    AccessDialog,
     /// `CloudSignInDialog`: explains what signing in unlocks before browser OAuth.
     SignIn,
     /// A project's folder that cannot be opened (`UnavailableProjectDialog`,
@@ -211,7 +212,10 @@ impl DialogLayer {
         .detach();
         let settings = cx.new(|cx| SettingsWorkspaceSurface::new(preferences, window, cx));
         cx.observe(&settings, |s, _, cx| {
-            if s.contains(DialogKey::Billing) || s.contains(DialogKey::AppearancePicker) {
+            if s.contains(DialogKey::Billing)
+                || s.contains(DialogKey::AppearancePicker)
+                || s.contains(DialogKey::AccessDialog)
+            {
                 cx.notify();
             }
         })
@@ -230,6 +234,18 @@ impl DialogLayer {
                 }
                 SettingsEvent::AppearancePicker(false) => {
                     s.close(DialogKey::AppearancePicker, cx);
+                }
+                SettingsEvent::AccessDialog(true) => {
+                    s.open_for(
+                        DialogKey::AccessDialog,
+                        settings.downgrade(),
+                        |s, _, w, cx| s.render_access_dialog(w, cx),
+                        |s, _, _, cx| s.dismiss_access_dialog(cx),
+                        cx,
+                    );
+                }
+                SettingsEvent::AccessDialog(false) => {
+                    s.close(DialogKey::AccessDialog, cx);
                 }
                 SettingsEvent::Billing(true) => {
                     s.open_for(
@@ -434,6 +450,10 @@ impl DialogLayer {
     }
     /// Closes Settings or Help; Help's draft goes with it.
     pub fn close_tasks(&mut self, cx: &mut Context<Self>) {
+        if self.close(DialogKey::AccessDialog, cx) {
+            self.settings
+                .update(cx, |s, cx| s.dismiss_access_dialog(cx));
+        }
         if self.close(DialogKey::AppearancePicker, cx) {
             self.settings
                 .update(cx, |s, cx| s.dismiss_appearance_picker(cx));
