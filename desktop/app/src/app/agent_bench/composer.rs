@@ -366,6 +366,7 @@ impl AgentBenchLauncher {
         };
         slots
             .mount(composer_frame(&a, focused), skin)
+            .debug_selector(|| "launcher-composer-card".into())
             .drag_over::<ResourceDrag>(move |s, _, _, _| {
                 s.border_color(drop_border).bg(drop_surface)
             })

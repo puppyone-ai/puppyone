@@ -9514,17 +9514,28 @@ fn path_and_saved_headings_remeasure_together_when_only_spacing_changes(cx: &mut
 
 #[gpui::test]
 fn ade_blank_computer_mention_on_the_first_keystroke(cx: &mut TestAppContext) {
+    check_new_chat_computer(cx, Some("poster"));
+}
+
+#[gpui::test]
+fn ade_blank_computer_mention_keeps_space_between_location_and_composer(cx: &mut TestAppContext) {
+    check_new_chat_computer(cx, None);
+}
+
+fn check_new_chat_computer(cx: &mut TestAppContext, template: Option<&'static str>) {
     use crate::features::{cloud::account, flags, hosts};
     let (view, cx) = setup_agent_view(cx);
     cx.simulate_resize(size(px(1000.), px(710.)));
-    view.update(cx, |s, cx| {
-        s.prefs.store.update(cx, |p, cx| {
-            p.change(
-                |p| p.experimental.workbench_template = Some("poster".into()),
-                cx,
-            )
+    if let Some(template) = template {
+        view.update(cx, |s, cx| {
+            s.prefs.store.update(cx, |p, cx| {
+                p.change(
+                    |p| p.experimental.workbench_template = Some(template.into()),
+                    cx,
+                )
+            });
         });
-    });
+    }
     cx.update(|w, cx| {
         w.activate_window();
         let (broker, browser) = crate::cloud::auth::account_fixture();
@@ -9577,7 +9588,13 @@ fn ade_blank_computer_mention_on_the_first_keystroke(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("computer-peer-0").is_some());
     cx.simulate_keystrokes("enter");
     draw(cx);
-    assert!(cx.debug_bounds("chat-computer").is_some());
+    let tag = cx.debug_bounds("chat-computer").expect("selected CNM");
+    if template.is_none() {
+        let location = cx.debug_bounds("launcher-place").unwrap();
+        let card = cx.debug_bounds("launcher-composer-card").unwrap();
+        assert!(tag.top() >= location.bottom() + px(7.));
+        assert!(card.top() >= tag.bottom() + px(7.));
+    }
     cx.simulate_input("你好");
     assert_eq!(
         input.read_with(cx, |i, cx| i.current_text(cx)).trim(),
