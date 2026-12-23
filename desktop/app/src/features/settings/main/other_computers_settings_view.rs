@@ -157,6 +157,12 @@ impl SettingsWorkspaceSurface {
         let status = state.sharing.as_ref();
         let online = status.is_some_and(|s| s.state == "online" && !s.paused);
         let paused = status.is_some_and(|s| s.paused);
+        // Connection status already shows the spinner text while the Host starts.
+        // Keep the same explanatory line and card height through sign-in.
+        let detail = match (state.access, status) {
+            (Access::Checking, None) => "hosts.settings.verified",
+            _ => state.reason.unwrap_or("hosts.settings.verified"),
+        };
         let mut device = computer_row(
             t,
             "this-computer",
@@ -168,7 +174,7 @@ impl SettingsWorkspaceSurface {
                 hosts::connection_status(status)
             },
             online,
-            Some(tr(state.reason.unwrap_or("hosts.settings.verified")).to_owned()),
+            Some(tr(detail).to_owned()),
         );
         if matches!(state.access, Access::SignedOut | Access::Revoked) {
             device = device.child(
@@ -807,7 +813,7 @@ fn access_link(
 
 fn folder_summary(rows: Option<&[hosts::SharedRow]>) -> String {
     match rows {
-        None => tr("common.status.loading").to_owned(),
+        None => tr("hosts.settings.foldersHint").to_owned(),
         Some([]) => tr("hosts.paths.none").to_owned(),
         Some([row]) => tf(
             if row.access.execution.agent && row.access.write {
