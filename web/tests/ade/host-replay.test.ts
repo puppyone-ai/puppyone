@@ -16,9 +16,8 @@ const final = contract.responses.receipt.result.run;
 const pools: AdeMachinePool[] = [];
 function client(scope: string) {
   const library = new AdeLibraryStore(scope);
-  const pool = new AdeMachinePool(library);
+  const pool = new AdeMachinePool(library, start.user_id);
   pools.push(pool);
-  pool.setCurrentUserId(start.user_id);
   library.mergeRemoteSessions(project, [{ ...session, id: sid }]);
   const id = library.getSnapshot().cards[0]!.focusedSessionId;
   return { pool, id, read: () => pool.getTranscript(id), load: () => pool.loadSession(id, project, sid) };

@@ -18,7 +18,7 @@ describe('AdeMachinePool (Dual-Plane Cloud Architecture)', () => {
     api.raw.mockReset();
     api.stream.mockReset();
     library = new AdeLibraryStore('pool-test');
-    pool = new AdeMachinePool(library);
+    pool = new AdeMachinePool(library, 'owner');
   });
 
   it('reads sessions and history on Plane 1 Control Plane with zero sandbox wake', async () => {
@@ -91,7 +91,6 @@ describe('AdeMachinePool (Dual-Plane Cloud Architecture)', () => {
   });
 
   it('sends a Slack follow-up only on a fresh personal session on the same computer', async () => {
-    pool.setCurrentUserId('owner');
     const pid = 'project-1';
     const source = { session_id: 'slack-source', chat_name: '#sales', platform: 'slack' };
     api.raw.mockResolvedValueOnce([])
@@ -125,7 +124,6 @@ describe('AdeMachinePool (Dual-Plane Cloud Architecture)', () => {
 
   it('recovers an older Slack source after an explicit pre-admission refusal, never resubmitting to Slack', async () => {
     const pid = 'project-1';
-    pool.setCurrentUserId('owner');
     const source = { session_id: session.id, chat_name: '#sales', platform: 'slack' };
     api.raw.mockResolvedValueOnce([]).mockResolvedValueOnce([{ ...session, owner_user_id: 'owner' }])
       .mockResolvedValueOnce({ sessions: [], runs: [] });

@@ -17,7 +17,7 @@ let library: AdeLibraryStore;
 let pool: AdeMachinePool;
 beforeEach(() => {
   vi.useFakeTimers(); localStorage.clear(); sessionStorage.clear(); api.raw.mockReset(); api.stream.mockReset();
-  library = new AdeLibraryStore('runtime'); pool = new AdeMachinePool(library); pool.setCurrentUserId('owner');
+  library = new AdeLibraryStore('runtime'); pool = new AdeMachinePool(library, 'owner');
 });
 afterEach(() => { pool.dispose(); byoStore.resetForTests(); vi.useRealTimers(); });
 function saved(provider: string) {

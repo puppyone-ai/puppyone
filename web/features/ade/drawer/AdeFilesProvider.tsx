@@ -4,8 +4,7 @@ import React, { createContext, useContext, useEffect, useMemo, useRef, useState,
 import { apiStreamRequest } from '@/lib/apiClient';
 import { publishedFiles, workspaceEndpoint, type FileClient } from '@/lib/workspaceFiles';
 import { createCloudFileClient } from '@/features/cloud-files/cloudFileClient';
-import { useCloudProjectFiles } from '@/features/cloud-files/useCloudProjectFiles';
-import type { CloudProjectFiles } from '@/features/cloud-files/cloudDataPort';
+import { createCloudProjectFiles, type CloudProjectFiles } from '@/features/cloud-files/cloudDataPort';
 import { WorkspaceFilesContext } from '@/lib/hooks/useWorkspaceFiles';
 import { useAdeRuntime } from '../store/adeRuntime';
 import { adeT } from '../i18n';
@@ -177,7 +176,7 @@ function useComputerFiles(projectId: string) {
   const workspace = poolState.workspaces[projectId] ?? null;
   const isRunning = Boolean(userId && workspace?.project_id === projectId && workspace.state === 'running');
   const generation = workspace?.generation ?? '';
-  const cloud = useCloudProjectFiles(userId, projectId, machine?.name ?? '', machine?.canWrite ?? false, generation || null);
+  const cloud = pool.projectFiles(projectId, createCloudProjectFiles, machine?.name ?? '', machine?.canWrite ?? false, generation || null);
 
   useEffect(() => {
     if (!cloud) return;

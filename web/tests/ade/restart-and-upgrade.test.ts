@@ -13,8 +13,7 @@ let pool: AdeMachinePool;
 function boot(account = 'a') {
   pool?.dispose();
   library = new AdeLibraryStore(account);
-  pool = new AdeMachinePool(library);
-  pool.setCurrentUserId(account);
+  pool = new AdeMachinePool(library, account);
 }
 function launcher() { return library.createBlankCard(project).sessions[0]!; }
 const posts = () => api.raw.mock.calls.filter(([url]) => url.endsWith('/turns'));

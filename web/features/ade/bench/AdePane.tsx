@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { CircleAlert, Columns2, GripVertical, Rows2, X } from 'lucide-react';
+import { chatCore } from '@/features/agent/runtime/core/chatCore';
 import { runActive, runStopping } from '@/features/agent/runtime/types';
 import { MAX_CARD_PANES, type DropEdge } from '../store/paneTree';
 import { extractFileMentions } from './fileMentions';
@@ -365,6 +366,7 @@ function useLoadRemoteSessionOnce(
   const loadedRemoteKeyRef = useRef<string | null>(null);
   const launcher = useRef<string | null>(null);
   useEffect(() => {
+    void chatCore.warm();
     if (!session.remoteSessionId) {
       launcher.current = session.id;
       loadedRemoteKeyRef.current = null;

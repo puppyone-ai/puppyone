@@ -181,6 +181,41 @@ export function savePersistedSwrCache(cache: ReadonlyMap<string, AgentRun[]>): v
   }
 }
 
+export class TranscriptCache {
+  private restored?: Map<string, AgentRun[]>;
+
+  private get entries() {
+    return this.restored ??= loadPersistedSwrCache();
+  }
+
+  constructor(private readonly currentUserId: string | null) {}
+
+  get(project: string, session: string) {
+    return this.entries.get(this.key(project, session));
+  }
+
+  drop(project: string, session: string) {
+    this.entries.delete(this.key(project, session));
+    savePersistedSwrCache(this.entries);
+  }
+
+  // sessionStorage survives sign-out. Session ids alone are not globally unique.
+  private key(projectId: string, remoteSessionId: string) {
+    return JSON.stringify([this.currentUserId, projectId, remoteSessionId]);
+  }
+
+  put(projectId: string, remoteSessionId: string, runs: AgentRun[]) {
+    const key = this.key(projectId, remoteSessionId);
+    this.entries.delete(key);
+    this.entries.set(key, runs);
+    if (this.entries.size > TRANSCRIPT_LRU_MAX) {
+      const oldest = this.entries.keys().next().value;
+      if (oldest) this.entries.delete(oldest);
+    }
+    savePersistedSwrCache(this.entries);
+  }
+}
+
 export function loadPersistedDrafts(): Record<string, string> {
   if (typeof window === 'undefined') return {};
   try {
