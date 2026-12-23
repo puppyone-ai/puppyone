@@ -17,8 +17,8 @@ mod context_drawer;
 mod files_browser;
 mod files_shell;
 
-pub(in crate::app) use files_browser::{FilesBrowser, file_control, grid_row};
 pub(in crate::app) use context_drawer::{ActiveComputerBadge, inspector_header_height};
+pub(in crate::app) use files_browser::{FilesBrowser, file_control, grid_row};
 
 use super::{context::ContextHandles, panes::PaneLayout};
 use crate::features::{
@@ -92,6 +92,13 @@ impl Surface {
 pub(super) enum SidebarEvent {
     /// Changes "Open file" (`onOpenFile`), a path in the project.
     OpenFile(PathBuf),
+    ChooseRemoteFolder {
+        device: String,
+        at: Point<Pixels>,
+    },
+    ConnectChatApp {
+        project: String,
+    },
     /// Open a Settings page (e.g. Cloud Computer from the Screen resource empty state).
     OpenSettings(Page),
     /// A Changes operation failed, or its failure was dismissed.
@@ -125,6 +132,32 @@ enum HomePane {
     Detail,
 }
 
+/// Settings borrows the drawer. Only explicit resource navigation replaces
+/// the workspace's saved surface, even when Settings is opened repeatedly.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SettingsPage {
+    Overview,
+    Appearance,
+    DirectAppearance,
+}
+
+struct SettingsVisit {
+    machine: Option<super::sessions::Machine>,
+    source: Surface,
+    was_open: bool,
+    page: SettingsPage,
+}
+
+impl SettingsVisit {
+    fn back_target(&self) -> Option<Surface> {
+        if self.page == SettingsPage::Appearance {
+            Some(Surface::ComputerSettings)
+        } else {
+            self.was_open.then_some(self.source)
+        }
+    }
+}
+
 pub(super) struct RightSidebar {
     /// Borrowed handles to the window's first-class Agent and Context cores.
     bench: Entity<AgentBench>,
@@ -145,6 +178,7 @@ pub(super) struct RightSidebar {
     files_surface: Surface,
     agent_right_open: bool,
     agent_surface: Surface,
+    settings: Option<SettingsVisit>,
     /// Whether the window is currently showing Homepage.
     home_visible: bool,
     /// None: normal workspace drawer. Home never writes its pane preference.
@@ -209,6 +243,17 @@ impl RightSidebar {
         });
         cx.subscribe(&context_drawer, |s, _, event, cx| match event {
             ContextDrawerEvent::OpenFiles => s.open_files(cx),
+            ContextDrawerEvent::ChooseRemoteFolder { device, at } => {
+                cx.emit(SidebarEvent::ChooseRemoteFolder {
+                    device: device.clone(),
+                    at: *at,
+                })
+            }
+            ContextDrawerEvent::ConnectChatApp { project } => {
+                cx.emit(SidebarEvent::ConnectChatApp {
+                    project: project.clone(),
+                })
+            }
             ContextDrawerEvent::OpenFile(path) => cx.emit(SidebarEvent::OpenFile(path.clone())),
             ContextDrawerEvent::OpenScreen | ContextDrawerEvent::ActivateScreen
                 if s.home_detail() =>
@@ -224,6 +269,8 @@ impl RightSidebar {
             }
             ContextDrawerEvent::OpenHistory => s.open_changes_or_history(cx),
             ContextDrawerEvent::OpenComputerSettings => s.open_computer_settings(cx),
+            ContextDrawerEvent::OpenAppearance => s.visit_settings(SettingsPage::Appearance, cx),
+            ContextDrawerEvent::BackFromSettings => s.back_from_settings(cx),
             ContextDrawerEvent::OpenCloudComputerSettings => {
                 cx.emit(SidebarEvent::OpenSettings(Page::CloudComputer))
             }
@@ -275,6 +322,9 @@ impl RightSidebar {
         cx.observe(&panes, |s, _, cx| {
             if s.panes.read(cx).right().open {
                 s.context_drawer.update(cx, |d, cx| d.clear_collapsing(cx));
+            } else if !s.home_detail() && s.surface == Surface::ComputerSettings {
+                // Dragging the seam can close the pane without calling collapse().
+                s.leave_settings(cx);
             }
             if !s.shows(Surface::Git, cx) {
                 s.context
@@ -320,6 +370,13 @@ impl RightSidebar {
             files_surface: Surface::Agent,
             agent_right_open: if is_agent { initial_open } else { false },
             agent_surface: Surface::Files,
+            // A capture can start directly in Settings, before Sessions attaches.
+            settings: (initial_surface == Surface::ComputerSettings).then_some(SettingsVisit {
+                machine: None,
+                source: Surface::Files,
+                was_open: false,
+                page: SettingsPage::Overview,
+            }),
             home_visible: false,
             home_pane: None,
             last_badge: None,
@@ -343,7 +400,17 @@ impl RightSidebar {
         cloud_catalog: Entity<crate::features::cloud::CloudCatalog>,
         cx: &mut Context<Self>,
     ) {
-        cx.observe(&sessions, |s, _, cx| {
+        if let Some(visit) = &mut self.settings {
+            visit.machine = Some(sessions.read(cx).active_machine());
+        }
+        cx.observe(&sessions, |s, sessions, cx| {
+            if s.settings.as_ref().is_some_and(|visit| {
+                visit.machine.as_ref() != Some(sessions.read(cx).context().machine())
+            }) {
+                // Local and peer workspaces can both have no hosted project.
+                s.set_surface(Surface::Files, cx);
+                cx.notify();
+            }
             s.notify_if_badge_changed(cx);
             // A peer and This Mac can both have no hosted workspace.
             if s.guard_screen_surface(cx) {
@@ -407,7 +474,11 @@ impl RightSidebar {
         self.files_shell
             .update(cx, |shell, cx| shell.set_surface(surface, cx));
         self.context_drawer.update(cx, |drawer, cx| {
-            drawer.set_surface(surface, self.is_agent_shell(), cx)
+            let navigation = self
+                .settings
+                .as_ref()
+                .map(|visit| (visit.page, visit.back_target()));
+            drawer.set_surface(surface, self.is_agent_shell(), navigation, cx)
         });
     }
 
@@ -438,6 +509,7 @@ impl RightSidebar {
     }
 
     fn set_surface(&mut self, surface: Surface, cx: &mut Context<Self>) {
+        self.settings = None;
         self.surface = surface;
         if self.is_agent_shell() && self.home_pane.is_none() {
             self.agent_surface = surface;
@@ -451,6 +523,7 @@ impl RightSidebar {
         if self.file_mode || self.view == view {
             return;
         }
+        self.leave_settings(cx);
         let currently_open = self.open(cx);
         match self.view {
             WorkspaceView::Files => {
@@ -547,6 +620,7 @@ impl RightSidebar {
             return;
         }
         if previous.is_none() && open {
+            self.leave_settings(cx);
             self.agent_surface = self.surface;
         }
         self.home_pane = open.then_some(if chat {
@@ -659,6 +733,9 @@ impl RightSidebar {
     }
 
     pub(super) fn set_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        if !open {
+            self.leave_settings(cx);
+        }
         if !open || self.surface != Surface::Git {
             self.context
                 .source_control
@@ -745,6 +822,11 @@ impl RightSidebar {
             return;
         }
         let machine_changed = self.set_host(hosted_project, cx);
+        if let Some(visit) = &mut self.settings
+            && (machine_changed || (workspace_changed && visit.source == Surface::Preview))
+        {
+            visit.source = Surface::Files;
+        }
         // The file tree may still be cold when the user first opens a chat
         // resource. Its attachment is not navigation away from that chat.
         if !self.home_detail()
@@ -765,6 +847,7 @@ impl RightSidebar {
         self.context
             .source_control
             .update(cx, |git, cx| git.cancel_panel_resize(cx));
+        self.settings = None;
         self.file_mode = true;
         self.restored = true;
         self.surface = Surface::Agent;
@@ -863,22 +946,89 @@ impl RightSidebar {
         cx.notify();
     }
 
-    /// Opens the ADE View right Context Drawer on `Settings` (`ComputerSettings`).
     pub fn open_computer_settings(&mut self, cx: &mut Context<Self>) {
-        self.set_surface(Surface::ComputerSettings, cx);
-        self.context_drawer
-            .update(cx, |d, cx| d.set_appearance_open(false, cx));
+        self.visit_settings(SettingsPage::Overview, cx);
+    }
+
+    /// A resource from the previous machine is never a valid return target.
+    pub(in crate::app) fn open_switched_computer_settings(&mut self, cx: &mut Context<Self>) {
+        self.settings = None;
+        self.surface = Surface::Files;
+        self.open_computer_settings(cx);
+    }
+
+    pub fn open_computer_appearance(&mut self, cx: &mut Context<Self>) {
+        self.visit_settings(SettingsPage::DirectAppearance, cx);
+    }
+
+    fn visit_settings(&mut self, page: SettingsPage, cx: &mut Context<Self>) {
+        let machine = self.context_drawer.read(cx).active_machine(cx);
+        if let Some(visit) = &mut self.settings
+            && visit.machine == machine
+        {
+            visit.page = page;
+        } else {
+            self.settings = Some(SettingsVisit {
+                machine,
+                source: match self.surface {
+                    Surface::ComputerSettings | Surface::Agent | Surface::HostTools => {
+                        Surface::Files
+                    }
+                    other => other,
+                },
+                was_open: self.open(cx),
+                page,
+            });
+        }
+        self.surface = Surface::ComputerSettings;
+        self.sync_shells(cx);
         self.set_open(true, cx);
         cx.notify();
     }
 
-    /// Opens the ADE View right Context Drawer directly on the computer's `Appearance` subview.
-    pub fn open_computer_appearance(&mut self, cx: &mut Context<Self>) {
-        self.set_surface(Surface::ComputerSettings, cx);
-        self.context_drawer
-            .update(cx, |d, cx| d.set_appearance_open(true, cx));
-        self.set_open(true, cx);
+    /// Restore the underlying resource without activating it on collapse.
+    fn leave_settings(&mut self, cx: &mut Context<Self>) {
+        let Some(visit) = self.settings.take() else {
+            return;
+        };
+        let surface = match visit.source {
+            _ if visit.machine != self.context_drawer.read(cx).active_machine(cx) => Surface::Files,
+            Surface::Screen if !self.screen_tab_available(cx) => Surface::Files,
+            Surface::Preview if self.context_drawer.read(cx).preview_path(cx).is_none() => {
+                Surface::Files
+            }
+            Surface::CloudHistory
+                if !self
+                    .context
+                    .cloud_history
+                    .read(cx)
+                    .matches(self.hosted_project(cx), cx) =>
+            {
+                Surface::Files
+            }
+            other => other,
+        };
+        self.set_surface(surface, cx);
         cx.notify();
+    }
+
+    pub(in crate::app) fn back_from_settings(&mut self, cx: &mut Context<Self>) {
+        let Some(visit) = &self.settings else { return };
+        match visit.back_target() {
+            Some(Surface::ComputerSettings) => self.open_computer_settings(cx),
+            None => {
+                self.collapse(cx);
+                cx.emit(SidebarEvent::Closed);
+            }
+            Some(_) => {
+                self.leave_settings(cx);
+                if self.needs_cloud_compute(cx)
+                    && self.context_drawer.read(cx).remote_device(cx).is_none()
+                {
+                    cx.emit(SidebarEvent::ComputeSurfaceOpened);
+                }
+            }
+        }
     }
 
     /// Drawer Changes/History tab: switches to CloudHistory (hosted) or Git (local).
@@ -989,6 +1139,7 @@ impl RightSidebar {
             .host_tools
             .update(cx, |h, cx| h.show(tool, window, cx));
         if shown {
+            self.settings = None;
             self.surface = Surface::HostTools;
             self.sync_shells(cx);
             self.set_open(true, cx);
@@ -1025,6 +1176,7 @@ impl RightSidebar {
     /// `closeWorkspaceSidebars`: the sidebar collapses; drafts, widths and
     /// sessions stay.
     pub fn collapse(&mut self, cx: &mut Context<Self>) {
+        self.leave_settings(cx);
         if self.surface == Surface::CloudHistory {
             self.context.cloud_history.update(cx, |h, cx| h.close(cx));
         }
@@ -1033,10 +1185,7 @@ impl RightSidebar {
 
     /// The keyboard, computer button and edge gesture reopen the same resource.
     fn reopen_drawer(&mut self, cx: &mut Context<Self>) {
-        if !matches!(
-            self.surface,
-            Surface::Preview | Surface::Browser | Surface::ComputerSettings
-        ) {
+        if !matches!(self.surface, Surface::Preview | Surface::Browser) {
             return self.open_screen(cx);
         }
         self.set_open(true, cx);

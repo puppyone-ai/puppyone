@@ -373,6 +373,18 @@ impl TextInput {
     pub fn current_text(&self, cx: &App) -> String {
         dispatch!(&self.field, |s| s.read(cx).value().to_string())
     }
+    /// Byte offset in the same UTF-8 document as token_spans.
+    pub fn caret(&self, cx: &App) -> usize {
+        dispatch!(&self.field, |s| s.read(cx).cursor())
+    }
+    pub fn place_caret(&self, offset: usize, cx: &mut App) {
+        dispatch!(&self.field, |s| s.update(cx, |s, cx| {
+            if s.value().is_char_boundary(offset) {
+                s.set_selected_range(offset..offset, cx);
+                cx.notify();
+            }
+        }));
+    }
     /// The ids of the tokens in the text, in order.
     pub fn token_ids(&self, cx: &App) -> Vec<String> {
         dispatch!(&self.field, |s| s

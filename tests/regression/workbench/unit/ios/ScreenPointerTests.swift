@@ -4,6 +4,38 @@ import XCTest
 final class ScreenPointerTests: XCTestCase {
     private let display = CGSize(width: 1600, height: 900)
 
+    func testArrowTipMatchesTheClickPixelAtAllFourCorners() {
+        let view = CGSize(width: 357, height: 200.8125)
+        for dx: CGFloat in [-500, 500] {
+            for dy: CGFloat in [-500, 500] {
+                var pointer = ScreenPointer()
+                pointer.apply(.move(CGSize(width: dx, height: dy), width: view.width, speed: 800),
+                              display: display) { _, _, _ in }
+                let arrow = pointer.arrow(in: view, display: display)
+                guard let tip = arrow.first else { return XCTFail("Missing cursor") }
+                XCTAssertTrue(arrow.allSatisfy { CGRect(origin: .zero, size: view).contains($0) })
+                pointer.apply(.click, display: display) { x, y, _ in
+                    XCTAssertEqual(x, dx < 0 ? 0 : 1599)
+                    XCTAssertEqual(y, dy < 0 ? 0 : 899)
+                    XCTAssertEqual(tip.x * display.width / view.width, CGFloat(x) + 0.5, accuracy: 0.0001)
+                    XCTAssertEqual(tip.y * display.height / view.height, CGFloat(y) + 0.5, accuracy: 0.0001)
+                }
+            }
+        }
+    }
+
+    func testResizingVideoKeepsArrowAnchoredToSameRemotePixel() {
+        var pointer = ScreenPointer()
+        pointer.apply(.move(CGSize(width: 13.4, height: -9.7), width: 330, speed: 80),
+                      display: display) { _, _, _ in }
+        let portrait = pointer.arrow(in: CGSize(width: 320, height: 180), display: display)
+        let landscape = pointer.arrow(in: CGSize(width: 640, height: 360), display: display)
+        guard let a = portrait.first, let b = landscape.first else { return XCTFail("Missing cursor") }
+        XCTAssertEqual(a.x * 2, b.x)
+        XCTAssertEqual(a.y * 2, b.y)
+        XCTAssertTrue(pointer.arrow(in: .zero, display: display).isEmpty)
+    }
+
     func testTapDoesNotUseTouchLocation() {
         var pointer = ScreenPointer()
         for start in [CGPoint(x: 2, y: 9), CGPoint(x: 340, y: 182)] {

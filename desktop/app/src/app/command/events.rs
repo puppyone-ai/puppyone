@@ -1782,7 +1782,7 @@ impl Shell {
             self.frame.focus.focus(window, cx);
         }
         self.sidebar.update(cx, |s, cx| match surface {
-            agent_sidebar::InspectComputerSurface::Settings => s.open_computer_settings(cx),
+            agent_sidebar::InspectComputerSurface::Settings => s.open_switched_computer_settings(cx),
             agent_sidebar::InspectComputerSurface::Screen => s.open_screen(cx),
             _ if keep_screen => s.reveal_screen(cx),
             _ => s.open_files(cx),
@@ -1841,14 +1841,6 @@ impl Shell {
             AgentSidebarEvent::ShowCreatingMachineStatus => {
                 return self.show_creating_cloud_machine_status(window, cx);
             }
-            AgentSidebarEvent::DeleteCloudMachine { project_id, name } => {
-                return self.confirm_delete_cloud_computer(
-                    project_id.clone(),
-                    name.clone(),
-                    window,
-                    cx,
-                );
-            }
             AgentSidebarEvent::SelectRemoteMachine {
                 device,
                 authority,
@@ -1892,8 +1884,15 @@ impl Shell {
                     return;
                 }
                 self.set_popover(None, cx);
-                self.prepare_workspace_screen(machine, cx);
                 let sessions = self.agent.sessions.clone();
+                // Inspecting this computer does not select a new chat or workspace.
+                if matches!(surface, InspectComputerSurface::Settings)
+                    && sessions.read(cx).active_machine() == *machine
+                {
+                    self.sidebar.update(cx, |s, cx| s.open_computer_settings(cx));
+                    return;
+                }
+                self.prepare_workspace_screen(machine, cx);
                 if !machine.is_remote()
                     && (sessions.read(cx).active_machine() != *machine
                         || sessions.read(cx).shown().is_none())
@@ -1916,7 +1915,7 @@ impl Shell {
                         self.sidebar.update(cx, |s, cx| match surface {
                             InspectComputerSurface::Files => s.open_files(cx),
                             InspectComputerSurface::Screen => s.open_screen(cx),
-                            InspectComputerSurface::Settings => s.open_computer_settings(cx),
+                            InspectComputerSurface::Settings => s.open_switched_computer_settings(cx),
                         });
                     }
                     sessions::Machine::Remote(device_id) => {
@@ -1925,6 +1924,10 @@ impl Shell {
                         else {
                             return;
                         };
+                        if matches!(surface, InspectComputerSurface::Settings) {
+                            self.select_remote_machine(device_id, true, window, cx);
+                            return;
+                        }
                         if matches!(surface, InspectComputerSurface::Screen) {
                             if sessions.read(cx).active_machine() != *machine
                                 && let Some(folder) = host
@@ -1965,7 +1968,7 @@ impl Shell {
                             InspectComputerSurface::Files | InspectComputerSurface::Screen => {
                                 s.open_files(cx)
                             }
-                            InspectComputerSurface::Settings => s.open_computer_settings(cx),
+                            InspectComputerSurface::Settings => s.open_switched_computer_settings(cx),
                         });
                     }
                 }
@@ -2018,47 +2021,16 @@ impl Shell {
                 self.sync_remote_sessions(device_id.clone(), cx);
                 return;
             }
-            AgentSidebarEvent::AddToChat(project_id, platform) => {
-                let target = platform.map(crate::app::cloud_agents_ui::AddTarget::Chat);
-                let project_id = project_id.clone();
-                let project_name = self
-                    .cloud
-                    .read(cx)
-                    .catalog
-                    .read(cx)
-                    .projects()
-                    .iter()
-                    .find(|e| e.id == project_id)
-                    .map(|e| e.name.clone())
-                    .unwrap_or_else(|| {
-                        crate::localization::t("cloud.home.location.cloud").to_owned()
-                    });
-                self.open_cloud_entry(project_id.clone(), window, cx);
-                self.cloud.update(cx, |c, cx| {
-                    c.open_agents_add_for_project(project_id, project_name, target, window, cx)
-                });
-                cx.notify();
-                return;
-            }
             AgentSidebarEvent::RefreshCloudCatalog => {
                 self.refresh_cloud_catalog(true, cx);
             }
-            AgentSidebarEvent::SignIn | AgentSidebarEvent::AddComputer => {
+            AgentSidebarEvent::SignIn => {
                 self.set_popover(None, cx);
-                use window_cloud::sign_in::Reason;
-                let reason = if matches!(event, AgentSidebarEvent::AddComputer) {
-                    Reason::AddComputer
-                } else {
-                    Reason::Account
-                };
-                self.cloud
-                    .update(cx, |c, cx| c.open_ade_sign_in(reason, window, cx));
+                self.cloud.update(cx, |c, cx| {
+                    c.open_ade_sign_in(window_cloud::sign_in::Reason::Account, window, cx)
+                });
             }
             AgentSidebarEvent::TopUp => self.open_credit_sheet(window, cx),
-            AgentSidebarEvent::StorageFull(org) => self.open_capacity_billing(
-                crate::features::settings::BillingIntent::Storage(org.clone()),
-                cx,
-            ),
             AgentSidebarEvent::ManagePlan(org) => self.show_settings(
                 Some(crate::features::settings::Page::Plan),
                 Some(org.clone()),
@@ -2429,6 +2401,32 @@ impl Shell {
                     self.sidebar.update(cx, |s, cx| s.open_preview(cx));
                 }
             }
+            SidebarEvent::ChooseRemoteFolder { device, at } => {
+                if self.active_context(cx).machine() == &sessions::Machine::remote(device) {
+                    self.agent
+                        .sidebar
+                        .update(cx, |s, cx| s.show_remote_projects(device, *at, cx));
+                }
+            }
+            SidebarEvent::ConnectChatApp { project } => {
+                if self.active_context(cx).hosted_project() != Some(project.as_str()) {
+                    return;
+                }
+                let Some(entry) = self
+                    .cloud
+                    .read(cx)
+                    .catalog
+                    .read(cx)
+                    .visible_projects(cx)
+                    .into_iter()
+                    .find(|entry| entry.id == *project)
+                else {
+                    return;
+                };
+                self.cloud.update(cx, |c, cx| {
+                    c.open_agents_add_for_project(entry.id, entry.name, None, window, cx)
+                });
+            }
             SidebarEvent::OpenSettings(crate::features::settings::Page::Plan) => {
                 return self.open_screen_billing(window, cx);
             }
@@ -2705,6 +2703,16 @@ impl Shell {
     /// A machine without a usable path owns all three panes, but no
     /// workspace. Cancel pending file opens without destroying warm chats.
     fn show_remote_machine(&mut self, device: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_remote_machine(device, false, window, cx);
+    }
+
+    fn select_remote_machine(
+        &mut self,
+        device: &str,
+        settings: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.set_popover(None, cx);
         let keep_screen = self.sidebar.read(cx).viewing_screen(cx);
         self.prepare_workspace_screen(&sessions::Machine::remote(device), cx);
@@ -2720,7 +2728,9 @@ impl Shell {
             .update(cx, |e, cx| e.clear_workspace(cx));
         self.sidebar.update(cx, |s, cx| {
             s.begin_context_switch(None, true, cx);
-            if keep_screen {
+            if settings {
+                s.open_switched_computer_settings(cx)
+            } else if keep_screen {
                 s.open_screen(cx)
             } else {
                 s.open_files(cx)

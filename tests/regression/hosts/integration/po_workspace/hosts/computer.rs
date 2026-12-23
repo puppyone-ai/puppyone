@@ -136,3 +136,41 @@ async fn withdrawing_shell_stops_exec_but_keeps_file_access() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn one_read_does_not_confer_other_actions_even_on_a_writable_host() {
+    use crate::workspace::hosts::protocol::Request;
+    let root = tempfile::tempdir().unwrap();
+    let cloud = fake(crate::platform::paths::canonical_user_path(root.path()).unwrap());
+    let hosts = Hosts::new(cloud);
+    let mut device = hosts.catalog().await.unwrap().remove(0);
+    device.folders[0].is_home = true;
+    assert!(Target::resolve(&device, FOLDER).is_none());
+    let target = Target::readable(&device, FOLDER).unwrap();
+    assert!(
+        hosts
+            .computer_exec(&target, &["echo".into()])
+            .await
+            .is_err()
+    );
+    let (reader, _) = hosts.connect(FOLDER, Some(&target)).await.unwrap();
+    assert!(reader.agent_session().await.is_err());
+    assert!(reader.terminal("shell", 80, 24).await.is_err());
+    assert!(reader.exec("echo refused").await.is_err());
+    let files = reader.files().await.unwrap();
+    let list = Request::List {
+        path: String::new(),
+    };
+    assert!(files.request(&list).await.is_ok());
+    assert!(files.request(&list).await.is_err());
+    let (reader, _) = hosts.connect(FOLDER, Some(&target)).await.unwrap();
+    let write = Request::Write {
+        path: "deny".into(),
+        content_base64: "YWJj".into(),
+        expected_revision: Some(None),
+    };
+    assert!(reader.files().await.unwrap().request(&write).await.is_err());
+    assert!(!root.path().join("deny").exists());
+    device.folders[0].revision += 1;
+    assert!(!target.matches(&device, FOLDER));
+}

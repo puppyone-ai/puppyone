@@ -65,6 +65,8 @@ pub struct CloudEntry {
     pub can_rename: bool,
     /// `projectAllows(project, "project.delete")`.
     pub can_delete: bool,
+    /// Explicit authority to read and edit this computer's access list.
+    pub can_manage_members: bool,
     /// Cloud-persisted visual identity (`projects.appearance`), when present.
     pub appearance: Option<super::services::ProjectAppearance>,
 }
@@ -109,6 +111,7 @@ pub fn parse_projects(value: &Value) -> Vec<CloudEntry> {
                 windows: p["computer_platform"] == "windows",
                 can_rename: allows("project.settings.manage"),
                 can_delete: allows("project.delete"),
+                can_manage_members: allows("project.member.manage"),
                 appearance: p
                     .get("appearance")
                     .filter(|v| v.is_object())

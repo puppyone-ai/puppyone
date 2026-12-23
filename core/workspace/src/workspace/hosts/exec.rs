@@ -508,9 +508,7 @@ impl Run {
     /// Evaluate one coherent grant both at SSH admission and immediately
     /// before spawn. The requested operation determines its own capability.
     pub(super) fn allowed(&self, grant: &super::files::Grant) -> bool {
-        grant.active
-            && super::access::FolderAccess::from_grants(&grant.capabilities)
-                .allows(self.capability())
+        grant.allows(self.capability())
     }
 }
 

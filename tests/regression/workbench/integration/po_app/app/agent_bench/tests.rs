@@ -716,6 +716,54 @@ fn draw(cx: &mut VisualTestContext) {
 }
 
 #[gpui::test]
+fn permission_picker_is_bound_to_the_offering_cloud_host(cx: &mut TestAppContext) {
+    use crate::agent::contract::session_port::{ProviderCapability, permission};
+    use po_client::features::session_ports::cloud_computer::CloudComputerHost;
+    let project = "project-modes";
+    let (_bench, launcher, tab, cx) = cloud_launcher(cx, project);
+    let slot = LauncherSlot::Tab(tab);
+    let reached = |cx: &mut VisualTestContext, device: &str| {
+        cx.update(|_, cx| {
+            crate::features::cloud::global_computer_agents(cx).update(cx, |s, cx| {
+                s.agents_mut().seed_reached(
+                    project,
+                    CloudComputerHost {
+                        device_id: device.into(),
+                        folder_id: "folder".into(),
+                        name: "Cloud".into(),
+                    },
+                    vec![ProviderCapability {
+                        id: "codex".into(),
+                        modes: vec![permission::DEFAULT.into(), permission::UNTRUSTED.into()],
+                        ..Default::default()
+                    }],
+                );
+                cx.notify();
+            });
+        });
+    };
+    reached(cx, "first");
+    draw(cx);
+    assert!(cx.debug_bounds("launcher-permission").is_none());
+    choose_cli(cx, project, "codex");
+    draw(cx);
+    for selector in ["launcher-permission", "launcher-permission-1"] {
+        let target = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_click(target, Modifiers::none());
+        cx.run_until_parked();
+        draw(cx);
+    }
+    let selected = |cx: &mut VisualTestContext| {
+        launcher.read_with(cx, |l, cx| {
+            l.draft_permission(slot, "codex", Some(project), cx)
+        })
+    };
+    assert_eq!(selected(cx), Ok(Some(permission::UNTRUSTED.into())));
+    reached(cx, "replacement");
+    assert_eq!(selected(cx), Err(()));
+}
+
+#[gpui::test]
 fn cloud_launcher_picker_shows_the_computers_clis_sign_in_and_models(cx: &mut TestAppContext) {
     const PROJECT: &str = "project-computer-picker";
     let (_workbench, launcher, tab, cx) = cloud_launcher(cx, PROJECT);
@@ -2312,7 +2360,7 @@ fn dropping_external_finder_files_and_pasting_images_work_on_launcher(cx: &mut T
     )));
     assert!(submission.attachments.iter().any(|a| matches!(
         a,
-        SeededAttachment::PastedImage { name, .. } if name == "pasted-image-1.png"
+        SeededAttachment::InlineFile { name, .. } if name == "pasted-image-1.png"
     )));
 }
 
@@ -2461,6 +2509,20 @@ fn l1_launcher_shows_provider_parameter_pickers_persists_per_provider_routes_and
     };
     draw(cx);
 
+    let attach = cx.debug_bounds("launcher-attach-trigger").unwrap();
+    let permission = cx.debug_bounds("launcher-permission").unwrap();
+    assert!(permission.left() >= attach.right());
+    assert_eq!(attach.center().y, permission.center().y);
+    click(cx, "launcher-permission");
+    assert!(cx.debug_bounds("launcher-agent-popover").is_none());
+    click(cx, "launcher-permission-1");
+    assert!(cx.debug_bounds("launcher-permission-1").is_none());
+    assert!(launcher.read_with(cx, |l, _| l.pages.values().any(|p| {
+        p.permission
+            .as_ref()
+            .is_some_and(|(owner, value)| owner.runtime == "codex" && value == "plan")
+    })));
+
     // 1. No dangling controls below the composer; the session menu lists
     // flat models with the reasoning bar at its foot, no Mode row and no
     // caption naming the Agent.
@@ -2533,6 +2595,10 @@ fn l1_launcher_shows_provider_parameter_pickers_persists_per_provider_routes_and
     });
     assert_eq!(codex_route.model_id.as_deref(), Some("o3"));
     assert_eq!(codex_route.effort.as_deref(), Some("xhigh"));
+    assert_eq!(
+        codex_route.mode, None,
+        "permissions are not global preferences"
+    );
 
     // 3. Switching provider live to Cursor (the rail keeps the menu open)
     // shows Cursor's models; selecting Composer, which has no reasoning
@@ -2545,6 +2611,7 @@ fn l1_launcher_shows_provider_parameter_pickers_persists_per_provider_routes_and
     assert!(cx.debug_bounds("launcher-reasoning-footer").is_none());
     assert!(cx.debug_bounds("launcher-effort-0").is_none());
     card_holds(cx, "for a model without a reasoning bar");
+    assert!(launcher.read_with(cx, |l, _| l.pages.values().all(|p| p.permission.is_none())));
     let cursor_route = prefs.read_with(cx, |p, _| {
         p.state
             .agent_routing
@@ -3091,4 +3158,241 @@ fn local_launcher_distinguishes_host_inventory_from_legacy_and_missing_installat
     assert!(rows[0].bundled());
     assert_eq!(rows[0].label, "From the Host");
     assert!(rows[0].executable.as_os_str().is_empty());
+}
+
+#[gpui::test]
+fn computer_picker_in_launcher_lists_peers_and_pins_only_the_clicked_folder(
+    cx: &mut TestAppContext,
+) {
+    use crate::features::{cloud::account, flags, hosts};
+    let (workbench, launcher, cx) = compose(cx);
+    let root = tempfile::tempdir().unwrap();
+    launcher.update(cx, |l, cx| l.show_local(root.path().to_owned(), cx));
+    let tab = workbench
+        .update(cx, |w, cx| w.new_launcher_tab(0, cx))
+        .unwrap();
+    draw(cx);
+    let input = launcher.read_with(cx, |l, _| l.tab_input(tab)).unwrap();
+    cx.update(|window, cx| {
+        window.activate_window();
+        input.focus_handle(cx).focus(window, cx);
+    });
+    draw(cx);
+    let bounds = cx.debug_bounds("launcher-composer-input").unwrap();
+    let attach = cx.debug_bounds("launcher-attach-trigger").unwrap();
+    cx.simulate_click(attach.center(), gpui::Modifiers::default());
+    draw(cx);
+    assert!(cx.did_prompt_for_paths());
+    assert!(cx.debug_bounds("computer-picker").is_none());
+    cx.simulate_path_prompt_response(|p| {
+        assert!(p.multiple && p.files && !p.directories);
+        None
+    });
+    draw(cx);
+    cx.simulate_input("@");
+    draw(cx);
+    draw(cx);
+    assert_eq!(input.read_with(cx, |i, cx| i.current_text(cx)), "@");
+    assert!(cx.debug_bounds("computer-empty").is_some());
+    assert_eq!(cx.debug_bounds("launcher-composer-input"), Some(bounds));
+
+    cx.update(|_,cx| {
+        let (broker,browser) = crate::cloud::auth::account_fixture();
+        account::install_fixture(broker,browser,cx);
+        flags::open_host_devices_rollout(cx);
+        let catalog = serde_json::json!({"devices":[
+            {"id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","name":"Studio PC","online":true,"state":"active",
+            "folders":[{"id":"11111111-1111-4111-8111-111111111111","name":"Project","state":"active","revision":7,
+            "capabilities":["folder.read","folder.write","folder.shell"]}]},
+            {"id":"cccccccc-cccc-4ccc-8ccc-cccccccccccc","name":"Laptop","online":true,"state":"active",
+            "folders":[{"id":"22222222-2222-4222-8222-222222222222","name":"Home","state":"active","is_home":true,
+            "capabilities":["folder.read","folder.write","folder.shell"]}]}
+        ]});
+        let pool = hosts::account_hosts(cx).unwrap();
+        hosts::global(cx).update(cx, |h,cx| {
+            h.install_fixture(&catalog,"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",cx);
+            h.install(pool,h.devices().to_vec(),cx);
+        });
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("computer-disabled").is_none());
+    let panel = cx.debug_bounds("computer-picker").unwrap();
+    assert!(panel.size.width <= gpui::px(250.) && panel.size.height <= gpui::px(124.));
+    assert!(cx.debug_bounds("select-computer-0").is_none());
+    // A Home-only computer can be mentioned without opening a browser.
+    cx.simulate_keystrokes("down enter");
+    draw(cx);
+    assert!(cx.debug_bounds("computer-picker").is_none());
+    assert!(cx.debug_bounds("agent-mention:@Laptop:ready").is_some());
+    assert!(input.read_with(cx, |i, cx| i.current_text(cx)).starts_with("@Laptop"));
+    cx.simulate_keystrokes("backspace");
+    draw(cx);
+    cx.simulate_input("@");
+    draw(cx);
+    let home = cx.debug_bounds("computer-folders-1").unwrap();
+    cx.simulate_click(home.center(), gpui::Modifiers::default());
+    draw(cx);
+    assert!(cx.debug_bounds("browse-computer-0").is_some());
+    assert!(cx.debug_bounds("select-computer-0").is_none());
+    let back = cx.debug_bounds("computer-back").unwrap();
+    cx.simulate_click(back.center(), gpui::Modifiers::default());
+    draw(cx);
+    let pc = cx.debug_bounds("computer-peer-0").unwrap();
+    cx.simulate_click(pc.center(), gpui::Modifiers::default());
+    draw(cx);
+    assert!(cx.debug_bounds("select-computer-1").is_none());
+    assert!(cx.debug_bounds("computer-picker").is_none());
+    assert!(cx.debug_bounds("agent-mention:@Studio-PC:ready").is_some());
+    // Deleting the computer removes its per-turn selection. Mentioning it again
+    // in the middle of a sentence must keep the cursor beside the chip.
+    cx.simulate_keystrokes("backspace");
+    draw(cx);
+    assert!(cx.debug_bounds("agent-mention:@Studio-PC:ready").is_none());
+    assert!(
+        input
+            .read_with(cx, |i, cx| i.current_text(cx))
+            .trim()
+            .is_empty()
+    );
+    cx.simulate_input("@");
+    draw(cx);
+    let pc = cx.debug_bounds("computer-peer-0").unwrap();
+    cx.simulate_click(pc.center(), gpui::Modifiers::default());
+    draw(cx);
+    let file = root.path().join("sales.csv");
+    std::fs::write(&file, "sales\n42").unwrap();
+    let add = cx.debug_bounds("launcher-attach-trigger").unwrap();
+    cx.simulate_click(add.center(), gpui::Modifiers::default());
+    draw(cx);
+    assert!(cx.did_prompt_for_paths());
+    cx.simulate_path_prompt_response(|_| Some(vec![file]));
+    cx.run_until_parked();
+    draw(cx);
+    draw(cx);
+    assert!(cx.debug_bounds("agent-mention:@Studio-PC:ready").is_some());
+    let remove = cx.debug_bounds("remove-token:@sales.csv").unwrap();
+    cx.simulate_click(remove.center(), gpui::Modifiers::default());
+    draw(cx);
+    assert!(cx.debug_bounds("remove-token:@sales.csv").is_none());
+    assert!(cx.debug_bounds("agent-mention:@Studio-PC:ready").is_some());
+    let text = input.read_with(cx, |i, cx| i.current_text(cx));
+    assert_eq!(text.trim(), "@Studio-PC");
+    launcher.read_with(cx, |l, cx| {
+        let state = &l.pages[&LauncherSlot::Tab(tab)].computer;
+        assert_eq!(
+            state.resolve(&text, &[], cx).unwrap().unwrap().alias,
+            "Studio-PC"
+        );
+        assert!(
+            crate::features::chat_session::computers::DraftComputer::default()
+                .resolve(&text, &[], cx)
+                .is_err()
+        );
+    });
+    cx.update(|_, cx| {
+        hosts::global(cx).update(cx, |h, cx| {
+            let mut peers = h.devices().to_vec();
+            peers[0].folders[0].revision += 1;
+            h.install(h.hosts().unwrap(), peers, cx);
+        })
+    });
+    launcher.read_with(cx, |l, cx| {
+        assert!(
+            l.pages[&LauncherSlot::Tab(tab)]
+                .computer
+                .resolve(&text, &[], cx)
+                .is_err()
+        );
+    });
+}
+
+#[gpui::test]
+fn computer_picker_in_launcher_attaches_one_file_from_home_without_shell(cx: &mut TestAppContext) {
+    use crate::features::chat_session::SeededAttachment;
+    use crate::features::{cloud::account, flags, hosts};
+    use crate::workspace::hosts::{remote::Hosts, testing};
+    let (workbench, launcher, cx) = compose(cx);
+    let source = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(source.path().join("note.txt"), b"from home").unwrap();
+    let peer = testing::fake(crate::platform::paths::canonical_user_path(source.path()).unwrap());
+    launcher.update(cx, |l, cx| l.show_local(root.path().to_owned(), cx));
+    let tab = workbench
+        .update(cx, |w, cx| w.new_launcher_tab(0, cx))
+        .unwrap();
+    cx.update(|_, cx| {
+        let (broker, browser) = crate::cloud::auth::account_fixture();
+        crate::cloud::auth::sign_in_again(&broker, testing::ACCOUNT);
+        account::install_fixture(broker, browser, cx);
+        flags::open_host_devices_rollout(cx);
+        let data = serde_json::json!({"devices":[
+            {"id":testing::DEVICE,"name":"CNM","platform":"win32","online":true,"state":"active",
+            "folders":[{"id":testing::FOLDER,"name":"Home","state":"active","revision":3,
+                "is_home":true,"capabilities":["folder.read"]}]},
+            {"id":"cccccccc-cccc-4ccc-8ccc-cccccccccccc","name":"Unavailable","platform":"linux",
+            "online":false,"state":"active","folders":[]}
+        ]});
+        hosts::global(cx).update(cx, |h, cx| {
+            h.install_fixture(&data, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", cx);
+            h.install(Hosts::new(peer.clone()), h.devices().to_vec(), cx);
+        });
+    });
+    draw(cx);
+    let input = launcher.read_with(cx, |l, _| l.tab_input(tab)).unwrap();
+    cx.update(|window, cx| {
+        window.activate_window();
+        input.focus_handle(cx).focus(window, cx);
+    });
+    draw(cx);
+    cx.simulate_input("@");
+    for selector in ["computer-folders-0", "browse-computer-0", "computer-file-0"] {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            cx.run_until_parked();
+            draw(cx);
+            if let Some(bounds) = cx.debug_bounds(selector) {
+                if selector == "computer-folders-0" {
+                    assert!(cx.debug_bounds("computer-disabled").is_some());
+                    cx.simulate_keystrokes("right");
+                } else if selector == "computer-file-0" {
+                    cx.simulate_keystrokes("enter");
+                } else {
+                    cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+                }
+                break;
+            }
+            assert!(std::time::Instant::now() < end, "missing {selector}");
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+    }
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        cx.run_until_parked();
+        draw(cx);
+        let ready = launcher.read_with(cx, |l, cx| {
+            let slot = LauncherSlot::Tab(tab);
+            let sub = l.build_seeded_submission(slot, cx);
+            if sub.attachments.is_empty() {
+                return false;
+            }
+            assert!(
+                matches!(&sub.attachments[..],[SeededAttachment::InlineFile{name,bytes,..}]
+                if name=="note.txt" && bytes.as_slice()==b"from home")
+            );
+            assert!(sub.text.contains("@note.txt"));
+            assert!(
+                l.pages[&slot]
+                    .computer
+                    .resolve(&sub.text, &[], cx)
+                    .unwrap()
+                    .is_none()
+            );
+            true
+        });
+        if ready {
+            break;
+        }
+        assert!(std::time::Instant::now() < end, "file never staged");
+        std::thread::sleep(std::time::Duration::from_millis(8));
+    }
 }

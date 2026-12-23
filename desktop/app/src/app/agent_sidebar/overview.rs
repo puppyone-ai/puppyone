@@ -17,17 +17,6 @@ impl AgentSidebar {
         self.mark_dirty(cx);
     }
 
-    pub(in crate::app) fn add_computer(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
-        if crate::features::flags::host_devices_enabled(&self.preferences, cx)
-            && crate::features::cloud::account::has_account(cx)
-        {
-            self.open_menu(MenuTarget::AddComputer, at, cx);
-        } else {
-            self.menu = None;
-            cx.emit(AgentSidebarEvent::NewCloudMachine);
-        }
-    }
-
     pub(super) fn overview_scope(
         &self,
         sessions: &Sessions,

@@ -60,17 +60,16 @@ impl TileLed {
     }
 }
 
-/// Width breakpoints for the standard first row. The sidebar can keep its
+/// Whole-tile breakpoints for the standard first row and the Arc dock. The sidebar can keep its
 /// cached list while the right edge moves between these breakpoints.
 #[derive(Clone, Copy, PartialEq)]
-pub(super) struct TitlebarSlots {
-    regular: usize,
-    compact: usize,
+pub(super) struct PickerSlots {
+    capacity: usize,
+    pub(super) in_titlebar: bool,
 }
 
-impl TitlebarSlots {
+impl PickerSlots {
     const GAP: f32 = 4.;
-    const TIGHT_GAP: f32 = 2.;
 
     fn leading() -> f32 {
         title_bar::leading_inset(0.) + metric::TITLEBAR_CONTENT_START
@@ -80,12 +79,22 @@ impl TitlebarSlots {
         theme::control_compact().min(28.)
     }
 
-    pub(super) fn new(width: f32) -> Self {
-        let room = width.floor() - Self::leading() - metric::TITLEBAR_CONTENT_END;
-        let capacity = |gap: f32| ((room + gap) / (Self::edge() + gap)).floor() as usize;
+    pub(super) fn titlebar(width: f32) -> Self {
+        Self::fit(
+            width - Self::leading() - metric::TITLEBAR_CONTENT_END,
+            Self::edge(),
+            true,
+        )
+    }
+
+    pub(super) fn dock(width: f32, edge: f32, padding: f32) -> Self {
+        Self::fit(width - padding * 2., edge, false)
+    }
+
+    fn fit(room: f32, edge: f32, in_titlebar: bool) -> Self {
         Self {
-            regular: capacity(Self::GAP),
-            compact: capacity(Self::TIGHT_GAP),
+            capacity: ((room + Self::GAP) / (edge + Self::GAP)).floor() as usize,
+            in_titlebar,
         }
     }
 }
@@ -285,16 +294,12 @@ impl AgentSidebar {
         let group = SharedString::from(id);
         self.tile_frame(group.clone(), id.into(), size, false, t)
             .group(group.clone())
-            .tooltip(tooltip(tr(
-                if crate::features::flags::host_devices_enabled(&self.preferences, cx)
-                    && crate::features::cloud::account::has_account(cx)
-                {
-                    "hosts.settings.add"
-                } else {
-                    "puppytwo.place.newCloudMachine"
-                },
-            )))
-            .on_click(cx.listener(|s, e: &ClickEvent, _, cx| s.add_computer(e.position(), cx)))
+            .tooltip(tooltip(tr("puppytwo.place.newCloudMachine")))
+            .on_click(cx.listener(|s, _, _, cx| {
+                s.menu = None;
+                cx.emit(AgentSidebarEvent::NewCloudMachine);
+                cx.notify();
+            }))
             .child(
                 Icon::product(ProductIcon::Add)
                     .with_size(px(visuals::sidebar().rail_icon))
@@ -618,6 +623,30 @@ impl AgentSidebar {
         }
         menu
     }
+    fn render_dock(
+        &self,
+        buttons: Vec<AnyElement>,
+        padding: f32,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let dock = self.dock.as_ref().expect("Arc dock");
+        h_flex()
+            .id("agent-sidebar-arc-dock")
+            .debug_selector(|| "agent-sidebar-arc-dock".into())
+            .w_full()
+            .flex_shrink_0()
+            .items_center()
+            .gap(px(PickerSlots::GAP))
+            .px(px(padding))
+            .pb(px(visuals::spacing().normal))
+            .focusable()
+            .tab_stop(true)
+            .on_key_down(cx.listener(Self::on_dock_key))
+            .track_scroll(&dock.scroll)
+            .children(buttons)
+            .into_any_element()
+    }
+
     pub(super) fn render_computer_grid(
         &self,
         t: &Theme,
@@ -629,8 +658,12 @@ impl AgentSidebar {
 
         let badges = self.card_skin.visuals.components.computer_tile.badges;
         let mut tile = self.card_skin.resolve_computer_tile();
-        if self.titlebar.get().is_some() {
-            tile.edge = TitlebarSlots::edge();
+        if self
+            .picker_slots
+            .get()
+            .is_some_and(|slots| slots.in_titlebar)
+        {
+            tile.edge = PickerSlots::edge();
         }
         let add_tile = self.add_computer_tile("agent-sidebar-grid-add", tile.edge, t, cx);
 
@@ -720,9 +753,6 @@ impl AgentSidebar {
                 t,
             )
             .group(tile_group.clone())
-            .when(self.dock.is_some(), |d| {
-                d.flex_shrink(1.).min_w(px(tile.mark + 2.))
-            })
             .tooltip(tooltip(tip))
             .on_click(cx.listener(move |s, e: &ClickEvent, window, cx| {
                 s.select_rail_machine(click_machine.clone(), e.position(), window, cx);
@@ -756,16 +786,16 @@ impl AgentSidebar {
 
         let retry = self.catalog_retry_tile(tile.edge, t, cx);
         let overview = self.overview_tile(tile.edge, t, cx);
-        if let Some(slots) = self.titlebar.get() {
+        if let Some(slots) = self.picker_slots.get() {
             let fixed = 1 + usize::from(overview.is_some()); // Add and optional Home
             let total = fixed + machines.len() + usize::from(retry.is_some());
-            let overflow = total > slots.compact;
+            let overflow = total > slots.capacity;
             let mut buttons = Vec::new();
             // A closing pane can be narrower than its minimum. Never draw
             // part of a control while it crosses that range.
-            if slots.compact >= total.min(fixed + 2) {
+            if slots.capacity >= total.min(fixed + 2) {
                 buttons.extend(overview.map(|d| d.into_any_element()));
-                let room = slots.compact.saturating_sub(fixed + usize::from(overflow));
+                let room = slots.capacity.saturating_sub(fixed + usize::from(overflow));
                 let active = machines.iter().position(|m| m.machine == active_machine);
                 let keep_active = active.is_some_and(|i| i >= room);
                 let leading = room.saturating_sub(usize::from(keep_active));
@@ -813,13 +843,19 @@ impl AgentSidebar {
                 } else {
                     buttons.extend(retry.map(|d| d.into_any_element()));
                 }
+                // The cached pane can be wider than the visible sidebar during
+                // a drag. Keep Add in the row, never at the cached right edge.
                 buttons.push(add_tile.into_any_element());
+                if self.dock.is_some() {
+                    return self.render_dock(buttons, tile.left, cx);
+                }
             }
-            let gap = if buttons.len() <= slots.regular {
-                TitlebarSlots::GAP
-            } else {
-                TitlebarSlots::TIGHT_GAP
-            };
+            if !slots.in_titlebar {
+                return div()
+                    .h(px(tile.edge + visuals::spacing().normal))
+                    .flex_shrink_0()
+                    .into_any_element();
+            }
             let inset = px(self.card_skin.visuals.components.sidebar.divider);
             return h_flex()
                 .id("agent-sidebar-computer-grid")
@@ -831,14 +867,14 @@ impl AgentSidebar {
                 .items_center()
                 .child(
                     title_bar::drag_area("header-drag-sidebar-leading")
-                        .w(px(TitlebarSlots::leading()))
+                        .w(px(PickerSlots::leading()))
                         .flex_shrink_0(),
                 )
                 .child(
                     h_flex()
                         .flex_shrink_0()
                         .items_center()
-                        .gap(px(gap))
+                        .gap(px(PickerSlots::GAP))
                         .children(buttons),
                 )
                 .child(
@@ -861,29 +897,14 @@ impl AgentSidebar {
         if let Some(retry) = retry {
             tiles.push(retry.into_any_element());
         }
-        if let Some(dock) = &self.dock {
-            let strip = h_flex()
-                .id("agent-sidebar-arc-strip")
-                .min_w_0()
-                .overflow_x_scroll()
-                .track_scroll(&dock.scroll)
-                .children(tiles);
-            return h_flex()
-                .id("agent-sidebar-arc-dock")
-                .debug_selector(|| "agent-sidebar-arc-dock".into())
-                .w_full()
-                .flex_shrink_0()
-                .items_center()
-                .justify_between()
-                .px(px(tile.left))
-                .pb(px(visuals::spacing().normal))
-                .focusable()
-                .tab_stop(true)
-                .on_key_down(cx.listener(Self::on_dock_key))
-                .children(overview)
-                .child(strip)
-                .child(add_tile)
-                .into_any_element();
+        if self.dock.is_some() {
+            let buttons = overview
+                .into_iter()
+                .map(IntoElement::into_any_element)
+                .chain(tiles)
+                .chain([add_tile.into_any_element()])
+                .collect();
+            return self.render_dock(buttons, tile.left, cx);
         }
 
         v_flex()
@@ -1124,11 +1145,8 @@ impl AgentSidebar {
                 )
                 .into_any_element()
         };
-        let mut more = Some(if offline {
-            inactive("ellipsis")
-        } else {
-            more_btn.into_any_element()
-        });
+        // Settings, notification preferences and hiding are available offline.
+        let mut more = Some(more_btn.into_any_element());
         let mut new_chat = if offline {
             Some(inactive("square-pen"))
         } else {

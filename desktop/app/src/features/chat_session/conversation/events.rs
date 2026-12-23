@@ -71,11 +71,12 @@ impl UnifiedChatConversation {
                 mentions,
                 removed,
             } => {
-                for id in removed {
+                for id in removed.iter().filter(|id| !super::computers::is_computer_token(id)) {
                     self.session.remove_reference(id);
                 }
                 self.drop_notice = None;
                 self.set_draft(text.clone(), mentions.clone());
+                self.computer.query_at(text, mentions, self.composer.read(cx).caret(cx));
                 self.schedule_typing_wake(text, window, cx);
             }
             ComposerEvent::RemoveReference(id) => {
@@ -87,7 +88,12 @@ impl UnifiedChatConversation {
             ComposerEvent::Submit => self.submit(window, cx),
             ComposerEvent::Stop => self.session.stop(),
             ComposerEvent::Paste(pasted) => self.stage_pasted_files(pasted, window, cx),
-            ComposerEvent::PickFiles => self.pick_files(window, cx),
+            ComposerEvent::PickFiles => {
+                self.computer.close_menu();
+                self.focus_composer(window, cx);
+                self.pick_files(window, cx);
+            }
+            ComposerEvent::ChangeComputer => self.computer.change(),
             ComposerEvent::SetShared(shared) => self.session.set_shared(*shared),
             ComposerEvent::SetChatSync(synced) => {
                 if let (Some(toggle), Some(sid)) = (
@@ -109,13 +115,15 @@ impl UnifiedChatConversation {
         text: String,
         mentions: Vec<PromptMention>,
     ) {
+        self.computer.edited(&text, &mentions);
+        let mut mentions = mentions;
+        mentions.retain(|m| !super::computers::is_computer_token(&m.reference_id));
         if self.setup.seed_armed {
             let snapshot = self.session.snapshot();
             if snapshot.draft != text || snapshot.draft_mentions != mentions {
                 self.setup.seed_armed = false;
             }
         }
-        self.computer.edited(&text, &mentions);
         self.session.set_draft_document(text, mentions);
     }
 
@@ -198,13 +206,13 @@ impl UnifiedChatConversation {
             cx.emit(UnifiedChatEvent::ComputeIntent { submit: true });
         }
         self.transcript.update(cx, |t, _| t.follow_submission());
-        self.send_user_draft(cx);
+        self.send_user_draft(window, cx);
         self.on_state_change(window, cx);
     }
 
     /// The composer and the launcher's one-shot handoff share this boundary.
-    pub(super) fn send_user_draft(&mut self, cx: &mut Context<Self>) {
-        let selection = match self.computer.selection(&self.session.snapshot(), cx) {
+    pub(super) fn send_user_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let selection = match self.computer.selection(&self.session.snapshot(), window, cx) {
             Ok(selection) => selection,
             Err(notice) => {
                 self.drop_notice = Some(notice.into());

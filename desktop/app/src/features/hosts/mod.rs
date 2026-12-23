@@ -6,6 +6,8 @@
 //! works where this computer cannot share its own. The folders this
 //! computer opened recently are kept for restoring a window ([`recents`]).
 mod agent_scope;
+mod attachment;
+pub(crate) use attachment::AttachmentRoot;
 mod bootstrap;
 mod computer_access;
 mod host_engine;
@@ -115,6 +117,19 @@ pub fn current(cx: &App) -> Option<&HostCatalog> {
         && catalog.loaded()
         && catalog.authority.as_ref() == Some(&account_key(&binding)))
     .then_some(catalog)
+}
+
+/// A picker should distinguish an empty list from a catalog that cannot be read yet.
+pub fn catalog_notice(cx: &App) -> Option<&'static str> {
+    if crate::features::cloud::account::broker_and_binding(cx).is_none() {
+        Some("native.billing.signComputer")
+    } else if read(cx).is_some_and(|c| c.reading()) {
+        Some("agent.computer.loading")
+    } else if read(cx).is_some_and(|c| c.error()) {
+        Some("hosts.access.network")
+    } else {
+        None
+    }
 }
 
 /// The signed-in account's Hosts pool, or `None` when signed out.

@@ -14,8 +14,8 @@ pub fn pack() -> io::Result<()> {
     // Explicit allowlist. The product registry must not depend on a legacy
     // package manifest or pick up local drafts.
     let names = [
-        "board", "celadon", "default", "headline", "metro", "paper", "phosphor", "poster",
-        "receipt", "soda", "studio", "wall",
+        "board", "celadon", "default", "headline", "matinee", "metro", "paper", "phosphor",
+        "poster", "receipt", "soda", "studio", "wall",
     ];
     let presets = root.join("assets/ui-templates/presets");
     let out = env::var_os("OUT_DIR").unwrap();

@@ -15,7 +15,7 @@ struct ComputerScreen: View {
                 if c.isPersonalHost && !c.status.isUp {
                     Notice(title: c.paused ? "Access paused" : "Computer offline", text: nil)
                 } else {
-                    ScreenWithControl(cid: c.id, radius: 20)
+                    ScreenWithControl(cid: c.id)
                         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(PO.edge))
                 }
@@ -118,8 +118,7 @@ struct ControlledScreen: View {
                 openFullScreen()
             }, stop: { feed.releaseInput() })
             VStack(spacing: 12) {
-                ScreenWithControl(cid: c.id, radius: 20)
-                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                ScreenWithControl(cid: c.id)
                     .layoutPriority(1)
                 if typing {
                     Spacer(minLength: 0)

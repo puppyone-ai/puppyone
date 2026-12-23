@@ -9,6 +9,7 @@ use crate::{
 use gpui::{prelude::*, *};
 use std::path::PathBuf;
 mod active_context;
+mod ade_intro;
 pub(crate) mod agent_bench;
 mod agent_sidebar;
 mod appearance;
@@ -22,6 +23,7 @@ mod cloud_computer_ui;
 mod cloud_members_ui;
 pub(crate) mod coachmarks;
 mod command;
+mod computer_guide;
 mod context;
 mod create_machine;
 mod dialogs;
@@ -88,6 +90,7 @@ pub struct Shell {
     /// The Header, its popovers, the project rail and the introductions.
     chrome: Entity<chrome::WindowChrome>,
     home: Entity<home::Homepage>,
+    intro: ade_intro::Intro,
     /// The window's Cloud: catalog, association, publication, Agents, Share.
     cloud: Entity<window_cloud::WindowCloud>,
     /// Window dialogs, bottom to top, and the Settings and Help content.
@@ -293,6 +296,7 @@ impl Shell {
             dialogs,
             file: None,
             applied_view: initial_view,
+            intro: ade_intro::Intro::for_launch(plan.restore_last),
             frame: WindowFrame::new(focus),
         };
         s.wire(&s.session.docs.clone(), Self::woke, window, cx);
@@ -613,13 +617,12 @@ impl Shell {
 }
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        crate::platform::watchdog::activity("shell.render");
-        #[cfg(test)]
-        {
-            self.frame.frames += 1;
-        }
+        self.frame.begin_render(window, cx);
         let size = window.viewport_size();
         let (w, h) = (f32::from(size.width), f32::from(size.height));
+        if let Some(page) = ade_intro::page(self, window, cx) {
+            return page;
+        }
         let (t, file, home) = (cx.palette(), self.file_mode(), self.home_visible(cx));
         let is_agent = self.is_agent_view(cx);
         let rail = self.active_rail_width(cx);
@@ -673,9 +676,6 @@ impl Render for Shell {
             window.request_animation_frame();
         }
         self.sync_web_hosts(crossing, window, cx);
-        if !self.frame.captured && std::env::var_os("PUPPYONE_SCREENSHOT").is_some() {
-            cx.defer_in(window, |s, w, cx| s.capture_tick(w, cx));
-        }
         let weak = cx.weak_entity();
         let mut root = on_shell_actions(
             div()

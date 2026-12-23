@@ -5,6 +5,8 @@
 //! hears every request as a [`ComposerEvent`]; the composer holds only the
 //! editor and what it last showed of the draft.
 mod attachments;
+mod chip;
+pub(crate) use chip::prompt_chip;
 mod commands;
 mod layout;
 use crate::theme::visuals;
@@ -57,6 +59,7 @@ pub struct ComposerInput {
     pub placeholder: String,
     pub hide_placeholder: bool,
     pub runtime_label: String,
+    pub runtime_id: Option<String>,
     /// The Agent's brand mark for the session trigger.
     pub runtime_icon_key: Option<String>,
     pub running: bool,
@@ -108,6 +111,7 @@ impl ComposerInput {
             placeholder: view.composer_placeholder.clone(),
             hide_placeholder: false,
             runtime_label: view.runtime.runtime_label.clone(),
+            runtime_id: state.selected_runtime_id.clone(),
             runtime_icon_key: view.runtime.runtime_icon_key.clone(),
             running: view.running,
             stopping: state.stopping,
@@ -149,6 +153,7 @@ pub enum ComposerEvent {
     Paste(PastedFiles),
     /// `+`: files from this computer.
     PickFiles,
+    ChangeComputer,
     /// A slash command was chosen.
     Command(String),
     /// Toggled collaborative task visibility (`true` = Team visible, `false` = Only me).
@@ -195,18 +200,22 @@ fn token_renderer(
         let status = reference
             .as_ref()
             .map_or(ReferenceStatus::Ready, |r| r.status);
-        let selector = format!("agent-mention:{label}:{}", status_name(status));
-        let chip = mention_chip(&a, label, status == ReferenceStatus::Resolving)
-            .debug_selector(move || selector)
-            .when(token.is_selected(), |d| {
-                d.bg(theme::alpha(a.accent, visuals::tints().mention_selected))
-            });
-        match reference.filter(|r| r.status == ReferenceStatus::Error) {
-            Some(reference) => {
-                failed_mention(chip, &reference, palette.danger, &composer).into_any_element()
-            }
-            None => chip.into_any_element(),
+        if let Some(reference) = reference.filter(|r| r.status == ReferenceStatus::Error) {
+            let selector = format!("agent-mention:{label}:error");
+            let chip = mention_chip(&a, label, false).debug_selector(move || selector);
+            return failed_mention(chip, &reference, palette.danger, &composer).into_any_element();
         }
+        let composer = composer.clone();
+        let id = token.token().id().to_string();
+        prompt_chip(token, &a, status, move |remove, w, cx| {
+            let _ = composer.update(cx, |c, cx| {
+                if remove {
+                    c.act_on_mention("remove", &id, w, cx)
+                } else {
+                    cx.emit(ComposerEvent::ChangeComputer)
+                }
+            });
+        })
     })
 }
 
@@ -316,7 +325,47 @@ pub fn can_submit(state: &AgentControllerState, view: &AgentChatViewModel) -> bo
         && (!view.running || (view.queue_available && !state.stopping))
 }
 
-/// UTF-16 offset → byte offset in `text`.
+/// Read an editor and its inline file tokens together in UTF-16 units.
+pub(crate) fn prompt_document(input: &TextInput, cx: &App) -> (String, Vec<PromptMention>) {
+    // Read with the tokens: right after an insertion the cached text
+    // is still the previous one.
+    let text = input.current_text(cx);
+    let mentions = input
+        .token_spans(cx)
+        .into_iter()
+        .filter(|(_, range)| {
+            range.start <= range.end
+                && range.end <= text.len()
+                && text.is_char_boundary(range.start)
+                && text.is_char_boundary(range.end)
+        })
+        .map(|(id, range)| PromptMention {
+            reference_id: id,
+            start: crate::text::len16(&text[..range.start]),
+            end: crate::text::len16(&text[..range.end]),
+        })
+        .collect();
+    (text, mentions)
+}
+
+pub(crate) fn prompt_content(text: &str, mentions: &[PromptMention]) -> InputContent {
+    let mut content = InputContent::new(text.to_owned());
+    for mention in mentions {
+        let start = byte_offset(text, mention.start);
+        let end = byte_offset(text, mention.end);
+        let id = mention.reference_id.clone();
+        let label = text[start..end].to_string();
+        if let Ok(next) = content
+            .clone()
+            .with_token(start..end, InlineToken::new(id, label))
+        {
+            content = next;
+        }
+    }
+    content
+}
+
+/// UTF-16 offset to byte offset in the editor.
 fn byte_offset(text: &str, units: usize) -> usize {
     crate::text::head16(text, units).len()
 }
@@ -475,6 +524,15 @@ impl ComposerView {
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         self.input.focus_handle(cx).focus(window, cx);
     }
+    pub(crate) fn editor(&self) -> Entity<TextInput> {
+        self.input.clone()
+    }
+    pub(crate) fn caret(&self, cx: &App) -> usize {
+        self.input.read(cx).caret(cx)
+    }
+    pub(crate) fn place_caret(&self, offset: usize, cx: &mut App) {
+        self.input.update(cx, |input, cx| input.place_caret(offset, cx));
+    }
     /// Current `(text, mentions)` shown in the prompt input.
     pub fn document(&self, cx: &App) -> (String, Vec<PromptMention>) {
         self.composer_document(cx)
@@ -482,26 +540,7 @@ impl ComposerView {
     /// The composer's document as `(text, mentions)`: each token is one
     /// mention, its range in UTF-16 units.
     fn composer_document(&self, cx: &App) -> (String, Vec<PromptMention>) {
-        let input = self.input.read(cx);
-        // Read with the tokens: right after an insertion the cached text
-        // is still the previous one.
-        let text = input.current_text(cx);
-        let mentions = input
-            .token_spans(cx)
-            .into_iter()
-            .filter(|(_, range)| {
-                range.start <= range.end
-                    && range.end <= text.len()
-                    && text.is_char_boundary(range.start)
-                    && text.is_char_boundary(range.end)
-            })
-            .map(|(id, range)| PromptMention {
-                reference_id: id,
-                start: crate::text::len16(&text[..range.start]),
-                end: crate::text::len16(&text[..range.end]),
-            })
-            .collect();
-        (text, mentions)
+        prompt_document(self.input.read(cx), cx)
     }
 
     /// Whether `reference` belongs on the 40px visual image shelf rather than
@@ -521,19 +560,7 @@ impl ComposerView {
         if draft != self.shown_draft {
             let current = self.composer_document(cx);
             if current != draft {
-                let mut content = InputContent::new(draft.0.clone());
-                for mention in &draft.1 {
-                    let start = byte_offset(&draft.0, mention.start);
-                    let end = byte_offset(&draft.0, mention.end);
-                    let id = mention.reference_id.clone();
-                    let label = draft.0[start..end].to_string();
-                    if let Ok(next) = content
-                        .clone()
-                        .with_token(start..end, InlineToken::new(id, label))
-                    {
-                        content = next;
-                    }
-                }
+                let content = prompt_content(&draft.0, &draft.1);
                 self.input
                     .update(cx, |input, cx| input.set_content(content, window, cx));
             }
@@ -633,6 +660,7 @@ impl ComposerView {
                 .child(self.input.clone())
                 .into_any_element(),
             leading,
+            permission: self.render_permission(&view, cx),
             picker: unified_control,
             primary,
         };

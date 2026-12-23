@@ -15,7 +15,7 @@ pub enum SeededAttachment {
         display_name: String,
         mime: String,
     },
-    PastedImage {
+    InlineFile {
         name: String,
         mime: String,
         bytes: Arc<Vec<u8>>,

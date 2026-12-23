@@ -3,7 +3,8 @@
 use super::*;
 use crate::features::chat_session::AgentTheme;
 use crate::features::chat_session::session_menu::{
-    COMPOSER_ACTION, SessionTriggerStyle, composer_frame, composer_prompt, session_trigger,
+    COMPOSER_ACTION, SessionTriggerStyle, composer_frame, composer_prompt, mode_control,
+    permission_picker, session_trigger,
 };
 use crate::features::chat_session::{PrimaryActionState, composer_primary_button};
 use crate::localization::t as tr;
@@ -13,9 +14,151 @@ use crate::ui::components::{Icon, IconButton, Menu, PopoverMenu};
 use crate::ui::resource_drag::ResourceDrag;
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::Sizable as _;
+use po_client::features::session_ports::cloud_computer::{CloudComputerHost, ComputerState};
+
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct DraftAgent {
+    pub runtime: String,
+    // Unlike a personal computer draft, a cloud slot does not own a bound port yet.
+    cloud: Option<(String, CloudComputerHost)>,
+}
 
 impl AgentBenchLauncher {
-    /// The L1 hero composer card: the prompt over `[+] … [session trigger][send]`.
+    fn draft_modes(
+        &self,
+        slot: LauncherSlot,
+        cloud_project: Option<&str>,
+        local: impl FnOnce() -> Vec<AgentSessionControl>,
+        cx: &App,
+    ) -> Option<(DraftAgent, AgentSessionControl)> {
+        if let Some(project) = cloud_project {
+            use crate::agent::contract::session_port::MachineCapabilities;
+            use crate::features::cloud::agent_compute::store::GlobalComputerAgents;
+            use crate::features::session_ports::inspection_from_capabilities;
+            // Read an already reached Host. Rendering never wakes a computer or
+            // borrows the local Agent's permissions for an offline catalog row.
+            let computer = cx
+                .try_global::<GlobalComputerAgents>()?
+                .0
+                .read(cx)
+                .project(project)?;
+            let ComputerState::Reached(host) = &computer.state else {
+                return None;
+            };
+            let runtime = computer.selected.as_ref()?;
+            let offered = computer.offered(runtime)?;
+            if offered.modes.len() < 2 {
+                return None;
+            }
+            let caps = MachineCapabilities::cloud_computer(vec![
+                crate::agent::contract::session_port::ProviderCapability {
+                    id: offered.id.clone(),
+                    modes: offered.modes.clone(),
+                    ..Default::default()
+                },
+            ]);
+            let inspection = inspection_from_capabilities(&caps, Some(runtime));
+            let controls = resolve_runtime_controls(&inspection, &Default::default());
+            let owner = DraftAgent {
+                runtime: runtime.clone(),
+                cloud: Some((project.to_owned(), host.clone())),
+            };
+            return Some((owner, mode_control(&controls)?.clone()));
+        }
+        let (runtime, control) = match &self.pages.get(&slot)?.target {
+            DraftTarget::Remote(draft) => (draft.selected()?.id.clone(), draft.modes()?.clone()),
+            DraftTarget::Cloud(_) => return None,
+            DraftTarget::Local => (self.active_runtime_id()?, mode_control(&local())?.clone()),
+        };
+        Some((
+            DraftAgent {
+                runtime,
+                cloud: None,
+            },
+            control,
+        ))
+    }
+
+    pub(super) fn draft_permission(
+        &self,
+        slot: LauncherSlot,
+        runtime: &str,
+        project: Option<&str>,
+        cx: &App,
+    ) -> Result<Option<String>, ()> {
+        let Some((owner, value)) = self.pages.get(&slot).and_then(|p| p.permission.as_ref()) else {
+            return Ok(None);
+        };
+        if owner.runtime != runtime {
+            return Ok(None);
+        }
+        let (active, control) = self
+            .draft_modes(slot, project, || self.active_controls(cx), cx)
+            .ok_or(())?;
+        if &active != owner || !control.options.iter().any(|o| &o.value == value) {
+            return Err(());
+        }
+        Ok(Some(value.clone()))
+    }
+
+    pub(super) fn reject_draft_permission(&mut self, slot: LauncherSlot, cx: &mut Context<Self>) {
+        self.page_mut(slot, cx).permission = None;
+        self.set_launch_error(slot, tr("agent.permissions.unavailable").into(), cx);
+        cx.notify();
+    }
+
+    fn render_draft_permission(
+        &self,
+        slot: LauncherSlot,
+        chats: bool,
+        cloud_project: Option<&str>,
+        local: Vec<AgentSessionControl>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let (owner, mut modes) = self.draft_modes(slot, cloud_project, || local, cx)?;
+        let page = self.pages.get(&slot)?;
+        let input = page.input.as_ref()?.entity_id();
+        if let Some((selected, value)) = &page.permission
+            && selected == &owner
+        {
+            modes.value = Some(value.clone());
+        }
+        let host = cx.weak_entity();
+        let target = self.remote_draft(slot).map(|draft| draft.port_key());
+        Some(permission_picker(
+            ("launcher-permission-menu", slot.element_key()),
+            "launcher-permission",
+            &modes,
+            false,
+            !chats,
+            move |value, cx| {
+                let _ = host.update(cx, |s, cx| {
+                    let root = s.draft_root(slot, cx);
+                    let project = s.slot_cloud_project(slot, root.as_deref());
+                    if s.pages
+                        .get(&slot)
+                        .and_then(|p| p.input.as_ref())
+                        .is_some_and(|i| i.entity_id() == input)
+                        && let Some((active, control)) =
+                            s.draft_modes(slot, project.as_deref(), || s.active_controls(cx), cx)
+                        && active == owner
+                        && match (s.remote_draft(slot), &target) {
+                            (Some(draft), Some(port)) => port.ptr_eq(&draft.port_key()),
+                            (None, None) => true,
+                            _ => false,
+                        }
+                        && control.options.iter().any(|o| o.value == value)
+                    {
+                        s.page_mut(slot, cx).permission = Some((active, value));
+                        cx.notify();
+                    }
+                });
+            },
+            cx,
+        ))
+    }
+
+    /// The L1 hero composer card: the prompt over `[+][permissions] … [session trigger][send]`.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn render_hero_composer(
         &mut self,
@@ -59,13 +202,16 @@ impl AgentBenchLauncher {
             self.has_attachments(slot)
         };
         let ready = active.is_some() || remote.is_some_and(|draft| draft.selected().is_some());
-        let can_send = (has_text || has_attachments) && chats && ready;
+        let can_send = (has_text || has_attachments)
+            && chats
+            && ready
+            && !self.pages.get(&slot).is_some_and(|p| p.computer.menu_open());
         let picker_open = self.is_picker_open(slot);
         let visual = self.render_visual_attachments(slot, window, cx);
         let has_visual = visual.is_some();
 
         // Leading control in the composer toolbar:
-        // Always show `+` to attach files (Local) or PNG/JPEG/GIF/WebP images (Cloud).
+        // The plus button opens the native file picker directly.
         let plus_btn = div()
             .debug_selector(|| "launcher-attach-trigger".into())
             .child(
@@ -73,7 +219,7 @@ impl AgentBenchLauncher {
                     ("launcher-attach-trigger", key_id),
                     Icon::new("plus").with_size(px(16.)).stroke(1.75),
                 )
-                .label(tr("agent.reference.addFromComputer"))
+                .label(tr("agent.computer.files"))
                 .no_tooltip()
                 .with_size(px(COMPOSER_ACTION))
                 .size(px(COMPOSER_ACTION))
@@ -90,7 +236,10 @@ impl AgentBenchLauncher {
                 )
                 .disabled(!chats)
                 .on_click(cx.listener(move |s, _, w, cx| {
+                    s.page_mut(slot, cx).computer.close_menu();
+                    s.focus_page(slot, group, tab, w, cx);
                     s.pick_external_files(slot, group, tab, w, cx);
+                    cx.notify();
                 })),
             );
         let attach = Some(plus_btn.into_any_element());
@@ -100,9 +249,15 @@ impl AgentBenchLauncher {
         // An Agent whose last check needed a sign-in, or could not read its
         // models, wears a "!".
         let remote = self.remote_draft(slot);
+        let local = !cloud && !self.is_remote_slot(slot, root);
+        let controls = if local {
+            self.active_controls(cx)
+        } else {
+            Vec::new()
+        };
         let summary = remote
             .map(|draft| draft.trigger())
-            .unwrap_or_else(|| self.trigger_summary(active, cloud_project, cx));
+            .unwrap_or_else(|| self.trigger_summary(active, cloud_project, &controls, cx));
         let attention = !cloud
             && active.is_some_and(|inst| self.needs_attention(&agent_chat_runtime_id(inst), cx));
         let icon_key = remote
@@ -195,6 +350,11 @@ impl AgentBenchLauncher {
                 .child(input)
                 .into_any_element(),
             leading: [attach, None, None],
+            permission: if local || remote.is_some() || cloud {
+                self.render_draft_permission(slot, chats, cloud_project, controls, cx)
+            } else {
+                None
+            },
             picker: Some(
                 div()
                     .min_w_0()

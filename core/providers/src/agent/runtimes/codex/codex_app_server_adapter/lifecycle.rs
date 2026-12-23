@@ -1,7 +1,17 @@
 //! Codex app-server connection lifecycle, inspection, session bootstrap, history, and disposal.
 use super::*;
+use crate::agent::contract::session_port::permission;
 
 impl CodexAppServerAdapter {
+    fn bind_thread(&self, id: String, result: &Value) {
+        *self.0.thread_id.borrow_mut() = Some(id);
+        *self.0.initial_approval.borrow_mut() = result
+            .get("approvalPolicy")
+            .filter(|p| p.is_string() || p.is_object())
+            .cloned();
+        self.0.approval_overridden.set(false);
+    }
+
     /// `adapter.connect()`.
     pub async fn connect(&self) -> AgentResult<()> {
         self.connect_with(true).await
@@ -57,6 +67,7 @@ impl CodexAppServerAdapter {
                         Some(redact_secret_text(&error.message));
                 }
                 ConnectionEvent::Exit(info) => {
+                    inner.clear_computer();
                     codex_clear_pending_approvals(&inner, "cancel", false);
                     (inner.on_exit)(info);
                 }
@@ -211,7 +222,12 @@ impl CodexAppServerAdapter {
         Ok(json!({
             "account": account,
             "models": models,
-            "modes": [],
+            "modes": if inner.spawner.is_some() { json!([]) } else { json!([
+                { "id": permission::DEFAULT, "displayName": "Default", "isDefault": true },
+                { "id": permission::UNTRUSTED, "displayName": "Ask for untrusted commands" },
+                { "id": permission::ON_REQUEST, "displayName": "Ask on request" },
+                { "id": permission::NEVER, "displayName": "Never ask" },
+            ]) },
             "commands": [],
             "capabilities": *CODEX_CAPABILITIES,
             "runtime": {
@@ -310,12 +326,12 @@ impl CodexAppServerAdapter {
         .await
     }
 
-    pub(super) async fn create_session_inner(&self, selection: Value) -> AgentResult<Value> {
-        self.0.park_on_dispose.set(false);
-        self.connect_with(true).await?;
-        let model = selection.get("model").filter(|m| js::truthy(m)).cloned();
-        let effort = selection.get("effort").cloned().unwrap_or(Value::Null);
-        self.0.session_lifecycle_type.set(Some("session.started"));
+    fn thread_options(&self) -> Obj {
+        let base = Obj::new().set("cwd", self.0.workspace_root.as_str());
+        if self.0.spawner.is_none() {
+            // Keep the local provider's own sandbox and approval policy.
+            return base.opt("config", self.0.computer_config());
+        }
         let inner_sandbox = if self.0.outer_seatbelt() {
             // macOS Seatbelt forbids nested `sandbox-exec`; the entire codex
             // app-server tree is already confined by `exec::FolderSandbox` (S5d).
@@ -323,15 +339,21 @@ impl CodexAppServerAdapter {
         } else {
             "workspace-write"
         };
+        base.set("approvalPolicy", "on-request").set("sandbox", inner_sandbox)
+    }
+
+    pub(super) async fn create_session_inner(&self, selection: Value) -> AgentResult<Value> {
+        self.0.park_on_dispose.set(false);
+        self.connect_with(true).await?;
+        let model = selection.get("model").filter(|m| js::truthy(m)).cloned();
+        let effort = selection.get("effort").cloned().unwrap_or(Value::Null);
+        self.0.session_lifecycle_type.set(Some("session.started"));
         let result = self
             .0
             .require_connection()?
             .request(
                 "thread/start",
-                Obj::new()
-                    .set("cwd", self.0.workspace_root.as_str())
-                    .set("approvalPolicy", "on-request")
-                    .set("sandbox", inner_sandbox)
+                self.thread_options()
                     .set("ephemeral", false)
                     .set("threadSource", "puppyone-desktop")
                     .opt("model", model)
@@ -345,7 +367,7 @@ impl CodexAppServerAdapter {
             result.get("thread").and_then(|t| t.get("id")),
             "Codex thread/start did not return a thread id.",
         )?;
-        *self.0.thread_id.borrow_mut() = Some(thread_id);
+        self.bind_thread(thread_id, &result);
         Ok(js::with(
             &normalize_provider_session(&result),
             "effort",
@@ -359,21 +381,13 @@ impl CodexAppServerAdapter {
         let model = request.get("model").filter(|m| js::truthy(m)).cloned();
         let effort = request.get("effort").cloned().unwrap_or(Value::Null);
         self.0.session_lifecycle_type.set(Some("session.resumed"));
-        let inner_sandbox = if self.0.outer_seatbelt() {
-            "danger-full-access"
-        } else {
-            "workspace-write"
-        };
         let result = async {
             let history = self.0.history_request()?;
             request_codex_metadata_only_thread(
                 &*history,
                 "thread/resume",
-                Obj::new()
+                self.thread_options()
                     .opt("threadId", request.get("threadId").cloned())
-                    .set("cwd", self.0.workspace_root.as_str())
-                    .set("approvalPolicy", "on-request")
-                    .set("sandbox", inner_sandbox)
                     .opt("model", model)
                     .build(),
             )
@@ -394,7 +408,7 @@ impl CodexAppServerAdapter {
             result.get("thread").and_then(|t| t.get("id")),
             "Codex thread/resume did not return a thread id.",
         )?;
-        *self.0.thread_id.borrow_mut() = Some(thread_id);
+        self.bind_thread(thread_id, &result);
         Ok(js::with(
             &normalize_provider_session(&result),
             "effort",
@@ -442,6 +456,7 @@ impl CodexAppServerAdapter {
             }
             return Ok(());
         }
+        inner.clear_computer();
         codex_clear_pending_approvals(inner, "cancel", true);
         codex_clear_pending_questions(inner, true);
         if inner.park_on_dispose.replace(false)

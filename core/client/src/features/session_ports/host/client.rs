@@ -1158,6 +1158,27 @@ pub fn inspection_from_capabilities(
 }
 
 impl AgentSessionPort for HostClient {
+    fn chat_computer(
+        &self,
+        session_id: String,
+        remove: Option<crate::agent::contract::session_port::ChatComputer>,
+    ) -> Result<Option<crate::agent::contract::session_port::ChatComputer>, SessionPortError> {
+        if self.shared.connector.machine_kind() != MachineKind::Local {
+            return Err(SessionPortError::permission_denied("Local IPC required."));
+        }
+        self.with_client(|client| async move {
+            match client
+                .request(AgentSessionRequest::ChatComputer { session_id, remove })
+                .await?
+            {
+                AgentSessionResponse::ChatComputer { selection } => Ok(selection),
+                _ => Err(SessionPortError::unavailable(
+                    "Unexpected chat computer response.",
+                )),
+            }
+        })
+    }
+
     fn capabilities(&self) -> MachineCapabilities {
         if let Some(cached) = self.cached_capabilities() {
             return cached;
@@ -1228,10 +1249,10 @@ impl AgentSessionPort for HostClient {
             } else if let Some(effort) = selected.effort.clone() {
                 turn.effort = Some(effort);
             }
-            if turn.mode_id.is_some() {
-                selected.mode = turn.mode_id.clone();
-            } else if let Some(mode) = selected.mode.clone() {
-                turn.mode_id = Some(mode);
+            // A turn is not a settings write. In particular a rejected mode
+            // must not become the implicit policy on the next submission.
+            if turn.mode_id.is_none() {
+                turn.mode_id.clone_from(&selected.mode);
             }
         }
         if self.shared.connector.machine_kind() == MachineKind::Local

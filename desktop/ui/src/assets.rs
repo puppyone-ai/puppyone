@@ -267,6 +267,7 @@ embedded! {
     "agents" / "replit.svg",
     "agents" / "viktor.png",
     "agents" / "workbuddy.png",
+    "brand" / "creative-mode.svg",
     "brand" / "puppy-dark-onboarding.svg",
     "brand" / "puppy-dark.svg",
     "brand" / "puppy-lite.svg",

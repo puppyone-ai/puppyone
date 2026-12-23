@@ -12,6 +12,7 @@ use super::agent_command_outcome_policy::{
 use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::domain::agent_events::redact_secret_text;
 use crate::agent::contract::js::Obj;
+use crate::agent::contract::session_port::ComputerReference;
 use crate::agent::domain::agent_session_model::SessionRef;
 use regex::Regex;
 use serde_json::{Value, json};
@@ -43,24 +44,29 @@ fn user_message_id(session: &SessionRef, command_id: &str) -> Value {
     })
 }
 
-/// Add the CLI hint only at the provider boundary. Titles, the optimistic
-/// transcript and persisted display events retain the original user text.
-fn provider_prompt(prompt: &str, request: &Value) -> AgentResult<String> {
+/// Keep the user text intact for native tools. Only shell-based providers
+/// need a CLI hint. Neither path changes titles or the displayed transcript.
+fn provider_prompt(
+    prompt: &str,
+    request: &Value,
+    native_tool: bool,
+) -> AgentResult<(String, Option<ComputerReference>)> {
     let Some(value) = request.get("computer") else {
-        return Ok(prompt.to_owned());
+        return Ok((prompt.to_owned(), None));
     };
-    let reference =
-        serde_json::from_value::<crate::agent::contract::session_port::ComputerReference>(
-            value.clone(),
-        )
+    let reference = serde_json::from_value::<ComputerReference>(value.clone())
         .ok()
-        .filter(|r| r.valid())
+        .filter(|reference| reference.intent.is_none() && reference.valid())
         .ok_or_else(|| AgentError::new("Invalid computer reference."))?;
+    if native_tool {
+        return Ok((prompt.to_owned(), Some(reference)));
+    }
     let alias = reference.alias;
     let cli = crate::platform::process::shell_invocation(&reference.executable);
-    Ok(format!(
-        "{prompt}\n\n[Computer selected for this turn only]\nUse your local shell to run {cli} list or {cli} exec {alias} -- <program> [args...] for @{alias}. Each invocation starts in the selected remote folder. Never substitute another computer, fall back to local execution or retry an unknown outcome."
-    ))
+    let hint = format!(
+        "{prompt}\n\n[Chat computer] Use only the current turn’s tool entry. The chat can retain the selection and provide a fresh entry on later turns. Never reuse an earlier entry.\nFor @{alias}, use your shell with the following local client. To see files, first run {cli} folders {alias} to discover the shared folders for this selection, then {cli} ls {alias} <folder> [relative-path] or {cli} read {alias} <folder> <relative-path>. Quote all arguments literally. These actions do not require Terminal. For an explicit program use {cli} exec {alias} -- <program> [args...]. Never use exec to bypass a denied read. The CLI needs a private local IPC connection. If the sandbox blocks it before dispatch, request the provider's one-time approval for that exact CLI invocation only, if available. Never request a persistent rule. Local IPC denial says nothing about remote permissions. Each exec starts in the selected remote folder. Never substitute another computer, fall back to local execution or retry an unknown outcome."
+    );
+    Ok((hint, None))
 }
 
 /// `executeAgentStartTransaction(context, { runtimeSession, emit, persistSoon, attachmentStore, onSettled })`.
@@ -98,8 +104,11 @@ pub async fn execute_agent_start_transaction(
         }
         let references = prepared.references.clone();
         let adapter = session.adapter().ok_or_else(|| AgentError::new("The Agent runtime is disconnected."))?;
+        let (prompt, computer) =
+            provider_prompt(&prepared.prompt, &request, adapter.implements("computerTool"))?;
         let start = TurnStart {
-            prompt: provider_prompt(&prepared.prompt, &request)?,
+            prompt,
+            computer,
             client_user_message_id: user_message_id(&session, &command_id).as_str().map(str::to_owned),
             model: model.clone(),
             effort: effort.clone(),

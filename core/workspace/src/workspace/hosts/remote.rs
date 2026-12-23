@@ -314,6 +314,14 @@ pub trait Cloud: Send + Sync {
     ) -> Result<Value, HostError> {
         Err(HostError::new("not_allowed"))
     }
+    fn read_certificate(
+        &self,
+        _device: &str,
+        _folder: &str,
+        _public_key: &str,
+    ) -> Result<Value, HostError> {
+        Err(HostError::new("not_allowed"))
+    }
     /// Signed revocation only. An earlier server may purge history on DELETE.
     fn revoke(&self, device: &str) -> Result<Value, HostError>;
     /// The origin a tunnel uses when the certificate names no gateway.
@@ -363,12 +371,15 @@ pub fn caller_failure(error: AuthError) -> HostError {
     }
     failure.code = match error {
         AuthError::SecureStorage => "caller_identity",
-        AuthError::Expired | AuthError::InvalidCredentials | AuthError::SessionChanged => "caller_session",
+        AuthError::Expired | AuthError::InvalidCredentials | AuthError::SessionChanged => {
+            "caller_session"
+        }
         _ if failure.status == 401 => "caller_session",
         _ if matches!(failure.status, 404 | 405 | 422) => "caller_protocol",
         _ if matches!(failure.status, 0 | 502..=504) => "caller_network",
         _ => "caller_registration",
-    }.into();
+    }
+    .into();
     // Registration did not write a file. An ambiguous response concerns only the registration.
     failure.outcome_unknown = false;
     failure
@@ -426,16 +437,21 @@ impl BrokerCloud {
         &self,
         device: &str,
         public_key: &str,
-        folder: Option<&str>,
+        folder: Option<(&str, super::computer::Purpose)>,
     ) -> Result<Value, HostError> {
-        if !uuid(device) || folder.is_some_and(|f| !uuid(f)) {
+        use super::computer::Purpose;
+        if !uuid(device) || folder.is_some_and(|(f, _)| !uuid(f)) {
             return Err(HostError::new("invalid_request"));
         }
         let mut body = json!({ "public_key": public_key });
         let target = match folder {
-            Some(id) => {
-                body["exec_folder_id"] = json!(id);
-                format!("exec-v1:{device}:{id}:{public_key}")
+            Some((id, purpose)) => {
+                let field = match purpose {
+                    Purpose::Read => "read_folder_id",
+                    Purpose::Exec => "exec_folder_id",
+                };
+                body[field] = json!(id);
+                format!("{}:{device}:{id}:{public_key}", purpose.prefix())
             }
             None => device.to_owned(),
         };
@@ -497,7 +513,24 @@ impl Cloud for BrokerCloud {
         folder: &str,
         public_key: &str,
     ) -> Result<Value, HostError> {
-        self.issue(device, public_key, Some(folder))
+        self.issue(
+            device,
+            public_key,
+            Some((folder, super::computer::Purpose::Exec)),
+        )
+    }
+
+    fn read_certificate(
+        &self,
+        device: &str,
+        folder: &str,
+        public_key: &str,
+    ) -> Result<Value, HostError> {
+        self.issue(
+            device,
+            public_key,
+            Some((folder, super::computer::Purpose::Read)),
+        )
     }
 
     fn revoke(&self, device: &str) -> Result<Value, HostError> {
@@ -802,10 +835,12 @@ impl Hosts {
         self.bind_folder(&device.id, folder)?;
         let key = new_key();
         let (id, line) = (device.registration().to_owned(), public_line(&key));
-        let scoped = target.map(|_| folder.to_owned());
+        use super::computer::Purpose;
+        let scoped = target.map(|t| (folder.to_owned(), t.purpose));
         let issued = self
             .blocking(move |cloud| match scoped {
-                Some(folder) => cloud.exec_certificate(&id, &folder, &line),
+                Some((folder, Purpose::Exec)) => cloud.exec_certificate(&id, &folder, &line),
+                Some((folder, Purpose::Read)) => cloud.read_certificate(&id, &folder, &line),
                 None => cloud.certificate(&id, &line),
             })
             .await?;
@@ -814,14 +849,15 @@ impl Hosts {
         else {
             return Err(HostError::new("folder_unavailable"));
         };
-        if target.is_some() {
+        if let Some(target) = target {
             // Reject a silent downgrade before opening a tunnel. The Host verifies
             // the CA signature, exact account and device during authentication.
             let cert = russh::keys::Certificate::from_openssh(certificate.trim())
                 .map_err(|_| HostError::new("not_allowed"))?;
             if !cert
                 .key_id()
-                .strip_prefix("exec-v1:")
+                .strip_prefix(target.purpose.prefix())
+                .and_then(|key| key.strip_prefix(':'))
                 .and_then(|key| key.split_once(':'))
                 .is_some_and(|(owner, id)| !owner.is_empty() && id == folder)
                 || !cert

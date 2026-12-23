@@ -522,24 +522,11 @@ impl Surface {
                 t,
             ));
         }
-        let mut d = d.child(heads(
+        d.child(heads(
             tr("native.billing.storageFull"),
             tr("native.billing.storageHelp"),
             t,
-        ));
-        if let Some(usage) = self.plan_page.snapshot.usage.as_ref()
-            && let Some(limit) = usage.storage.limit_bytes.filter(|limit| *limit > 0)
-        {
-            let used = usage.storage.logical_bytes;
-            d = d
-                .child(row(
-                    tr("settings.plan.storageLabel"),
-                    fine(format!("{} / {}", f::storage(used), f::storage(limit)), t),
-                    t,
-                ))
-                .child(meter(used as f64, limit as f64, false, t));
-        }
-        d
+        ))
     }
     fn pay_actions(&self, d: Dialog, t: Theme, cx: &Context<Self>) -> Dialog {
         let c = &self.plan_page.controller;
@@ -609,54 +596,30 @@ impl Surface {
                         .gap(px(6.))
                         .child(value(tr("native.billing.streamGain"), true, t))
                         .child(value(gain, false, t))
-                        .children(offer.storage_bytes.zip(offer.projects).map(
-                            |(storage, projects)| {
-                                value(
+                        .children(offer.projects.map(|projects| {
+                            value(
+                                tf(
                                     if offer.per_person {
-                                        tf(
-                                            "native.billing.storageGain",
-                                            &[
-                                                ("storage", f::storage(storage).into()),
-                                                ("projects", projects.to_string().into()),
-                                            ],
-                                        )
+                                        "native.plan.gain.projectsEach"
                                     } else {
-                                        format!(
-                                            "{} · {}",
-                                            tf(
-                                                "native.plan.proStorage",
-                                                &[("storage", f::storage(storage).into())]
-                                            ),
-                                            tf(
-                                                "native.plan.proProjects",
-                                                &[("projects", projects.to_string().into())]
-                                            )
-                                        )
+                                        "native.plan.proProjects"
                                     },
-                                    false,
-                                    t,
-                                )
-                            },
-                        )),
+                                    &[("projects", projects.to_string().into())],
+                                ),
+                                false,
+                                t,
+                            )
+                        })),
                 );
         } else if matches!(p.intent, Projects(_) | Storage(_)) {
             d = self.capacity_reading(d, &p.intent, t);
-            let benefit = if matches!(p.intent, Projects(_)) {
-                offer.projects.map(|n| {
-                    tf(
-                        "native.plan.proProjects",
-                        &[("projects", n.to_string().into())],
-                    )
-                })
-            } else {
-                offer.storage_bytes.map(|n| {
-                    tf(
-                        "native.plan.proStorage",
-                        &[("storage", f::storage(n).into())],
-                    )
-                })
-            };
-            if let Some(benefit) = benefit {
+            if matches!(p.intent, Projects(_))
+                && let Some(n) = offer.projects
+            {
+                let benefit = tf(
+                    "native.plan.proProjects",
+                    &[("projects", n.to_string().into())],
+                );
                 d = d.child(value(
                     format!("{} · {}", plan_name(chosen), benefit),
                     true,
@@ -772,37 +735,10 @@ impl Surface {
         self.pay_actions(d, t, cx)
     }
     fn hours_reading(&self, t: Theme) -> Option<Div> {
-        let snapshot = &self.plan_page.snapshot;
-        let hours = pricing::resolve_agent_hours(snapshot.usage.as_ref());
-        let (used, total) = (hours.used?, hours.total?);
-        let reset = snapshot
-            .usage
-            .as_ref()?
-            .runtime
-            .allowance
-            .as_ref()
-            .and_then(|a| a.resets_at.as_deref())
-            .map(f::short_date)
-            .filter(|s| !s.is_empty());
-        Some(
-            v_flex()
-                .gap(px(6.))
-                .child(
-                    h_flex()
-                        .gap(px(10.))
-                        .child(meter(used, total, false, t))
-                        .child(
-                            text(meter_label(used, total), 12., 16., t.muted)
-                                .font_family(theme::mono()),
-                        ),
-                )
-                .children(
-                    reset.map(|date| {
-                        fine(tf("settings.plan.resetsOn", &[("date", date.into())]), t)
-                    }),
-                ),
-        )
+        let usage = self.plan_page.snapshot.usage.as_ref()?;
+        Some(super::super::hours::HoursLeft::read(usage)?.view("billing-hours-meter", false, t))
     }
+
     fn hours_sheet(&self, d: Dialog, t: Theme, cx: &Context<Self>) -> Dialog {
         let pro = self
             .plan_page
@@ -1167,7 +1103,4 @@ impl Surface {
             )
         }
     }
-}
-fn meter_label(used: f64, total: f64) -> String {
-    format!("{}/{} h", f::hours(used), f::hours(total))
 }

@@ -1,10 +1,13 @@
 //! A provider launches the installed desktop binary under a per-turn CLI
 //! name. The client owns the local endpoint, account and selected target.
 //! The CLI never loads the desktop account or an SSH private key.
+mod files;
+pub mod stdio;
 use super::{Hosts, Output, Target};
 use crate::agent::contract::session_port::ComputerReference;
 use crate::platform::{fs, local_ipc};
 use crate::workspace::hosts::remote::runtime;
+use futures_util::future::{BoxFuture, FutureExt, Shared};
 use std::{
     io::{self, Write},
     path::Path,
@@ -12,6 +15,7 @@ use std::{
     time::Duration,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
@@ -21,6 +25,46 @@ const STDERR: u8 = 2;
 const EXIT: u8 = 3;
 const UNKNOWN: &str = "Computer command outcome unknown. Do not retry automatically.";
 const LIFETIME: Duration = Duration::from_secs(30 * 60);
+
+/// A mention names a computer. Only a specific project can authorize exec.
+/// For an ambiguous selection the client returns an index into the pinned
+/// candidates. Neither the agent nor a later catalog update can add a target.
+pub enum CommandAccess {
+    Folder(Target),
+    MentionOnly,
+    Ask {
+        folders: Vec<Target>,
+        request: oneshot::Sender<oneshot::Sender<usize>>,
+    },
+}
+
+impl From<Target> for CommandAccess {
+    fn from(target: Target) -> Self {
+        Self::Folder(target)
+    }
+}
+
+type TurnFolder = Shared<BoxFuture<'static, Result<Target, &'static str>>>;
+
+impl CommandAccess {
+    // Poll lazily on the first valid exec. Even concurrent callers share
+    // one decision, including cancellation, until the lease is dropped.
+    async fn resolve(self) -> Result<Target, &'static str> {
+        let denied = "No project was selected for this turn. Do not run this command elsewhere.";
+        match self {
+            Self::Folder(target) => Ok(target),
+            Self::MentionOnly => Err(
+                "No shared project allows Terminal for this selection. No command was sent. Files access is separate. Do not run this command elsewhere.",
+            ),
+            Self::Ask { folders, request } => {
+                let (reply, answer) = oneshot::channel();
+                request.send(reply).map_err(|_| denied)?;
+                let index = answer.await.map_err(|_| denied)?;
+                folders.get(index).cloned().ok_or(denied)
+            }
+        }
+    }
+}
 
 /// Owned by exactly one submitting chat. Stop also drops in-flight SSH I/O.
 pub struct Lease {
@@ -39,7 +83,22 @@ impl Drop for Lease {
 }
 
 impl Lease {
-    pub async fn open(hosts: Arc<Hosts>, target: Target, alias: String) -> io::Result<Self> {
+    pub async fn open(
+        hosts: Arc<Hosts>,
+        access: impl Into<CommandAccess>,
+        alias: String,
+    ) -> io::Result<Self> {
+        Self::open_with_files(hosts, access, alias, Vec::new()).await
+    }
+
+    pub async fn open_with_files(
+        hosts: Arc<Hosts>,
+        access: impl Into<CommandAccess>,
+        alias: String,
+        reads: Vec<(String, Target)>,
+    ) -> io::Result<Self> {
+        let reads = Arc::new(reads);
+        let folder = access.into().resolve().boxed().shared();
         let directory = tempfile::Builder::new()
             .prefix("po-turn-")
             .rand_bytes(20)
@@ -48,6 +107,7 @@ impl Lease {
         fs::set_private_dir_permissions(dir)?;
         let binary = dir.join(ComputerReference::binary_name());
         let reference = ComputerReference {
+            intent: None,
             alias: alias.clone(),
             executable: binary
                 .to_str()
@@ -73,11 +133,12 @@ impl Lease {
                         _ = requests.join_next(), if !requests.is_empty() => {}
                         stream = listener.accept(), if requests.len() < 8 => {
                             let Ok(mut stream) = stream else { break };
-                            let (hosts, target, alias) = (hosts.clone(), target.clone(), alias.clone());
+                            let (hosts, folder, alias) = (hosts.clone(), folder.clone(), alias.clone());
+                            let reads = reads.clone();
                             requests.spawn(async move {
                                 let ready = timeout(Duration::from_secs(5), request(&mut stream, &token)).await;
                                 if let Ok(Ok(args)) = ready {
-                                    let _ = respond(&mut stream, &hosts, &target, &alias, &args).await;
+                                    let _ = respond(&mut stream, &hosts, folder, &reads, &alias, &args).await;
                                 }
                             });
                         }
@@ -123,7 +184,8 @@ async fn frame(stream: &mut local_ipc::Stream, kind: u8, data: &[u8]) -> io::Res
 async fn respond(
     stream: &mut local_ipc::Stream,
     hosts: &Hosts,
-    target: &Target,
+    folder: TurnFolder,
+    reads: &[(String, Target)],
     alias: &str,
     args: &[String],
 ) -> io::Result<()> {
@@ -132,12 +194,41 @@ async fn respond(
             frame(stream, STDOUT, format!("{alias}\n").as_bytes()).await?;
             0
         }
-        [op, name, sep, argv @ ..]
-            if op == "exec" && name == alias && sep == "--" && !argv.is_empty() =>
+        [op, name, rest @ ..]
+            if name == alias && matches!(op.as_str(), "folders" | "ls" | "read") =>
         {
             let result = tokio::select! {
                 _ = stream.read_u8() => return Ok(()),
-                result = hosts.computer_exec(target, argv) => result,
+                result = files::request(hosts, reads, op, rest) => result,
+            };
+            match result {
+                Ok(data) => {
+                    frame(stream, STDOUT, &data).await?;
+                    0
+                }
+                Err(reason) => {
+                    frame(stream, STDERR, reason.as_bytes()).await?;
+                    125
+                }
+            }
+        }
+        [op, name, sep, argv @ ..]
+            if op == "exec" && name == alias && sep == "--" && !argv.is_empty() =>
+        {
+            let target = tokio::select! {
+                _ = stream.read_u8() => return Ok(()),
+                result = folder => result,
+            };
+            let target = match target {
+                Ok(target) => target,
+                Err(reason) => {
+                    frame(stream, STDERR, reason.as_bytes()).await?;
+                    return exit_status(stream, 125).await;
+                }
+            };
+            let result = tokio::select! {
+                _ = stream.read_u8() => return Ok(()),
+                result = hosts.computer_exec(&target, argv) => result,
             };
             match result {
                 Ok(mut command) => loop {
@@ -168,13 +259,17 @@ async fn respond(
             frame(
                 stream,
                 STDERR,
-                format!("Usage: computer list | computer exec {alias} -- PROGRAM [ARGS...]\n")
+                format!("Usage: computer list | computer folders {alias} | computer ls {alias} FOLDER [PATH] | computer read {alias} FOLDER PATH | computer exec {alias} -- PROGRAM [ARGS...]\n")
                     .as_bytes(),
             )
             .await?;
             2
         }
     };
+    exit_status(stream, code).await
+}
+
+async fn exit_status(stream: &mut local_ipc::Stream, code: u32) -> io::Result<()> {
     stream.write_u8(EXIT).await?;
     stream.write_u32(code).await
 }
@@ -183,8 +278,17 @@ async fn respond(
 pub fn dispatch() -> Option<i32> {
     let mut args = std::env::args_os();
     let path = std::path::PathBuf::from(args.next()?);
+    if path.file_stem()? != "computer" {
+        if args.next().as_deref() != Some(stdio::SWITCH.as_ref()) {
+            return None;
+        }
+        let Some(dir) = args.next() else {
+            return Some(2);
+        };
+        return Some(if stdio::run(dir.into()).is_ok() { 0 } else { 1 });
+    }
     let dir = path.parent()?;
-    if path.file_stem()? != "computer" || !dir.file_name()?.to_str()?.starts_with("po-turn-") {
+    if !dir.file_name()?.to_str()?.starts_with("po-turn-") {
         return None;
     }
     let Ok(argv) = args
@@ -196,17 +300,44 @@ pub fn dispatch() -> Option<i32> {
     };
     let result = runtime().block_on(invoke(dir, &argv, &mut io::stdout(), &mut io::stderr()));
     Some(result.unwrap_or_else(|err| {
-        eprintln!("Computer CLI unavailable ({err}). {UNKNOWN}");
+        eprintln!("{err}");
         125
     }))
 }
 
-async fn invoke(
+#[derive(Debug)]
+enum InvocationError {
+    Local(io::Error),
+    Unconfirmed(io::Error),
+}
+
+impl std::fmt::Display for InvocationError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Local(err) => {
+                write!(
+                    f,
+                    "Computer CLI could not connect locally ({err}). No command was sent."
+                )?;
+                if err.kind() == io::ErrorKind::PermissionDenied {
+                    write!(
+                        f,
+                        " If blocked by the local sandbox, request the provider's one-time approval for this exact invocation. Do not change remote permissions."
+                    )?;
+                }
+                Ok(())
+            }
+            Self::Unconfirmed(err) => write!(f, "Computer CLI interrupted ({err}). {UNKNOWN}"),
+        }
+    }
+}
+
+// The receiver cannot dispatch before it has the argument frame. Once we
+// start writing that frame, treat any lost acknowledgement conservatively.
+async fn prepare_invocation(
     dir: &Path,
     args: &[String],
-    out: &mut (impl Write + Send),
-    err: &mut (impl Write + Send),
-) -> io::Result<i32> {
+) -> io::Result<(local_ipc::Stream, Vec<u8>)> {
     let token = std::fs::read(dir.join("token"))?;
     let data = serde_json::to_vec(args)?;
     if token.len() != 32 || data.len() > MAX_FRAME {
@@ -215,7 +346,30 @@ async fn invoke(
     let mut stream = local_ipc::connect(&local_ipc::named_endpoint_path(dir, "exec.sock")).await?;
     stream.write_all(&token).await?;
     stream.write_u32(data.len() as u32).await?;
-    stream.write_all(&data).await?;
+    Ok((stream, data))
+}
+
+async fn invoke(
+    dir: &Path,
+    args: &[String],
+    out: &mut (impl Write + Send),
+    err: &mut (impl Write + Send),
+) -> Result<i32, InvocationError> {
+    let (mut stream, data) = prepare_invocation(dir, args)
+        .await
+        .map_err(InvocationError::Local)?;
+    exchange(&mut stream, &data, out, err)
+        .await
+        .map_err(InvocationError::Unconfirmed)
+}
+
+async fn exchange(
+    stream: &mut local_ipc::Stream,
+    data: &[u8],
+    out: &mut (impl Write + Send),
+    err: &mut (impl Write + Send),
+) -> io::Result<i32> {
+    stream.write_all(data).await?;
     loop {
         let dest: &mut (dyn Write + Send) = match stream.read_u8().await? {
             EXIT => return Ok(stream.read_u32().await? as i32),
@@ -223,7 +377,7 @@ async fn invoke(
             STDERR => err,
             _ => return Err(io::ErrorKind::InvalidData.into()),
         };
-        dest.write_all(&read_frame(&mut stream).await?)?;
+        dest.write_all(&read_frame(stream).await?)?;
         dest.flush()?;
     }
 }

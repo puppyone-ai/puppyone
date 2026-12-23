@@ -1,5 +1,33 @@
 //! Codex app-server turn execution, steering, interruption, forking, compaction, and interactions.
 use super::*;
+use crate::agent::contract::session_port::permission;
+
+impl Inner {
+    fn turn_approval(&self, mode: Option<&str>) -> AgentResult<Option<Value>> {
+        if self.spawner.is_some() {
+            if mode.is_some_and(permission::is_permission) {
+                return Err(AgentError::new("This sandbox has a fixed approval policy."));
+            }
+            return Ok(Some(json!("on-request")));
+        }
+        let policy = match mode {
+            None | Some(permission::DEFAULT) if !self.approval_overridden.get() => return Ok(None),
+            None | Some(permission::DEFAULT) => self.initial_approval.borrow().clone(),
+            Some(permission::UNTRUSTED) => Some(json!("untrusted")),
+            Some(permission::ON_REQUEST) => Some(json!("on-request")),
+            Some(permission::NEVER) => Some(json!("never")),
+            _ => return Err(AgentError::new("Unsupported Codex approval policy.")),
+        };
+        if self.initial_approval.borrow().is_none() {
+            return Err(AgentError::new(
+                "Codex did not report its initial approval policy.",
+            ));
+        }
+        // Also restore on the next default turn after an ambiguous RPC outcome.
+        self.approval_overridden.set(true);
+        Ok(policy)
+    }
+}
 
 impl CodexAppServerAdapter {
     pub(super) async fn start_turn_inner(&self, request: Value) -> AgentResult<Value> {
@@ -34,15 +62,18 @@ impl CodexAppServerAdapter {
         } else {
             references
         };
+        let (prompt, computer) = inner.prepare_computer(&request)?;
         let input = build_codex_turn_input(
-            js::str_or_empty(request.get("prompt")),
+            &prompt,
             &references,
             Some(&inner.workspace_root),
         )?;
+        let approval = inner.turn_approval(request.get("mode").and_then(Value::as_str))?;
         let (resolve, mut native_start) = oneshot::channel::<String>();
         // Codex does not support a local prompt queue, so one pending start can
         // be correlated safely with the next native turn/started notification.
         let pending = Rc::new(PendingTurnStart {
+            computer: RefCell::new(computer),
             resolve: RefCell::new(Some(resolve)),
             uncertain: Cell::new(false),
             client_user_message_id: client_user_message_id.clone(),
@@ -81,7 +112,7 @@ impl CodexAppServerAdapter {
                     .set("clientUserMessageId", client_user_message_id.as_str())
                     .set("input", input)
                     .set("cwd", inner.workspace_root.as_str())
-                    .set("approvalPolicy", "on-request")
+                    .opt("approvalPolicy", approval)
                     .opt("model", model.clone().filter(js::truthy))
                     .opt("effort", effort)
                     .build(),
@@ -132,6 +163,7 @@ impl CodexAppServerAdapter {
         if !inner.terminal_turn_ids.borrow().contains(&turn_id) {
             let mut active = inner.active_turn_id.borrow_mut();
             if active.as_ref().is_none_or(|active| *active == turn_id) {
+                inner.bind_computer(&turn_id, &pending);
                 *active = Some(turn_id.clone());
             }
         }
@@ -190,6 +222,9 @@ impl CodexAppServerAdapter {
                 RequestOptions::default(),
             )
             .await?;
+        if self.0.active_turn_id.borrow().as_deref() == turn_id.as_str() {
+            self.0.clear_computer();
+        }
         codex_clear_pending_approvals_for_turn(&self.0, turn_id.as_str(), "turn-interrupted", true);
         codex_clear_pending_questions_for_turn(&self.0, turn_id.as_str().unwrap_or(""), true);
         Ok(Value::Null)

@@ -29,7 +29,10 @@ impl AgentSidebar {
             source: view.source,
             rail,
             two_line,
-            under_controls: self.titlebar.get().is_some()
+            under_controls: self
+                .picker_slots
+                .get()
+                .is_some_and(|slots| slots.in_titlebar)
                 && !self.search_open
                 && !self.has_custom_surface()
                 && self.card_skin.regions.sidebar.is_none(),

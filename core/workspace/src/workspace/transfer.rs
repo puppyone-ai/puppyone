@@ -78,7 +78,7 @@ impl File {
         Self(Endpoint::Picked(path))
     }
 
-    fn read(&self) -> Result<Arc<[u8]>> {
+    pub fn read(&self) -> Result<Arc<[u8]>> {
         match &self.0 {
             Endpoint::Workspace(ws, id) => {
                 ws.check_identity(id)?;

@@ -1,0 +1,119 @@
+//! ADE's opening scene occupies the first application window. Its lifetime
+//! does not follow the selected machine, draft, project or chat history.
+mod art;
+mod board;
+
+use super::{
+    Shell,
+    chrome::window_frame::{title_bar, window_controls},
+    on_shell_actions,
+};
+use crate::{theme, ui::appearance::ActiveAppearance};
+use board::Board;
+use gpui::{prelude::*, *};
+
+pub(super) enum Intro {
+    Waiting,
+    Playing { board: Entity<Board>, preview: bool },
+    Done,
+}
+
+impl Intro {
+    pub(super) fn for_launch(restore_last: bool) -> Self {
+        let capture = cfg!(feature = "dev-capture")
+            && std::env::var("PUPPYONE_CAPTURE_SURFACE").as_deref() == Ok("ade-onboarding");
+        if restore_last || capture {
+            Self::Waiting
+        } else {
+            Self::Done
+        }
+    }
+
+    pub(super) fn active(&self) -> bool {
+        !matches!(self, Self::Done)
+    }
+
+    pub(super) fn previewing(&self) -> bool {
+        matches!(self, Self::Playing { preview: true, .. })
+    }
+}
+
+pub(super) fn replay_key(key: &Keystroke) -> bool {
+    let mods = key.modifiers;
+    key.key.eq_ignore_ascii_case("l") && mods.alt && mods.shift && !mods.platform && !mods.control
+}
+
+impl Intro {
+    pub(super) fn play(&mut self, preview: bool, window: &mut Window, cx: &mut Context<Shell>) {
+        let board = cx.new(|_| Board::new());
+        cx.subscribe_in(&board, window, |s, _, _: &board::GetStarted, w, cx| {
+            s.finish_intro(w, cx);
+        })
+        .detach();
+        *self = Self::Playing { board, preview };
+        cx.notify();
+    }
+
+    pub(super) fn ready(&self, cx: &App) -> bool {
+        matches!(self, Self::Playing { board, .. } if board.read(cx).ready())
+    }
+}
+
+/// Resolve once, after preferences load. While waiting we paint only the
+/// window background, so restored content never flashes before the scene.
+pub(super) fn page(
+    owner: &mut Shell,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+) -> Option<Stateful<Div>> {
+    if matches!(owner.intro, Intro::Waiting) {
+        let prefs = owner.prefs.store.read(cx);
+        if prefs.loaded {
+            if owner.is_agent_view(cx)
+                && (prefs.state.experimental.always_onboarding
+                    || !prefs.state.ade_onboarding_completed)
+            {
+                owner.intro.play(false, window, cx);
+                owner.frame.focus.focus(window, cx);
+            } else {
+                owner.intro = Intro::Done;
+            }
+        }
+    }
+    let board = match &owner.intro {
+        Intro::Done => return None,
+        Intro::Waiting => None,
+        Intro::Playing { board, .. } => Some(board.clone()),
+    };
+    owner.sync_web_hosts(true, window, cx);
+    let shell = cx.weak_entity();
+    Some(on_shell_actions(
+        div()
+            .id("ade-intro")
+            .debug_selector(|| "ade-intro".into())
+            .relative()
+            .size_full()
+            .bg(cx.palette().canvas)
+            .font(crate::ui::fonts::font(
+                crate::typography::fonts::Role::Ui,
+                cx,
+            ))
+            .track_focus(&owner.frame.focus)
+            .capture_key_down(cx.listener(Shell::intro_key))
+            .children(board)
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w_full()
+                    .h(px(theme::HEADER))
+                    .flex()
+                    .child(title_bar::drag_area("ade-intro-drag").flex_1())
+                    .children(window_controls::render(window, cx)),
+            ),
+        move |command, w, cx| {
+            let _ = shell.update(cx, |s, cx| s.command(command, w, cx));
+        },
+    ))
+}

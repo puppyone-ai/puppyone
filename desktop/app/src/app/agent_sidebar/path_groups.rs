@@ -213,10 +213,21 @@ impl AgentSidebar {
                 loose.push(card);
             }
         }
-        if folders.is_empty() && (!flat || loose.is_empty()) {
+        if folders.is_empty() && !flat {
             return false;
         }
         if flat {
+            if query.is_none() || !loose.is_empty() {
+                builder.push_row(
+                    format!("chats-heading:{}", machine.key),
+                    SUBHEADING_HEIGHT,
+                    SidebarRowKind::ChatsHeading {
+                        machine: machine.machine.clone(),
+                        key: format!("rail-chats-{}", machine.key),
+                        indent: SECTION_ICON_ALIGN_INSET,
+                    },
+                );
+            }
             for card in loose.drain(..) {
                 push_card(builder, card);
             }
@@ -253,7 +264,7 @@ impl AgentSidebar {
                 push_card(builder, card);
             }
         }
-        if !loose.is_empty() {
+        if !flat && (query.is_none() || !loose.is_empty()) {
             builder.push_row(
                 "local:home".into(),
                 SUBHEADING_HEIGHT,

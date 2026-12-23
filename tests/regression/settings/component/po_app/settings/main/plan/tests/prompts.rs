@@ -213,6 +213,7 @@ fn set_machine_space(h: &mut BillingFixture, org: &str) {
                 windows: false,
                 can_rename: false,
                 can_delete: false,
+                can_manage_members: false,
                 appearance: None,
             }]);
             cx.notify();

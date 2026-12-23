@@ -23,6 +23,7 @@ use std::path::PathBuf;
 pub enum SettingsEvent {
     RequestSignIn,
     Billing(bool),
+    AppearancePicker(bool),
     ComparePlans,
     DesignStyle(PathBuf, String),
     Close,
@@ -94,8 +95,7 @@ pub struct SettingsWorkspaceSurface {
     /// Screenshot-only page request, applied once the page becomes available
     /// (project pages wait for the asynchronously opened folder).
     capture_page: Option<Page>,
-    /// Whether Settings › Appearance shows all installed styles or only the curated first row.
-    pub(super) styles_expanded: bool,
+    pub(super) appearance_picker: Option<(super::main::AppearancePicker, FocusHandle)>,
     pub(super) style_tools_expanded: bool,
 }
 impl EventEmitter<SettingsEvent> for SettingsWorkspaceSurface {}
@@ -109,6 +109,10 @@ impl SettingsWorkspaceSurface {
         // Account is global. Opening it never changes the selected organization.
         if page != Page::Space {
             self.space_page.focus_invite = None;
+        }
+        if self.page != page {
+            self.dismiss_appearance_picker(cx);
+            self.style_tools_expanded = false;
         }
         self.page = page;
         if matches!(page, Page::Git | Page::Host) {
@@ -429,7 +433,7 @@ impl SettingsWorkspaceSurface {
             content_overflows: false,
             compute_timer: None,
             capture_page: None,
-            styles_expanded: false,
+            appearance_picker: None,
             style_tools_expanded: false,
         };
         s.sync_patterns(cx);

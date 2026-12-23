@@ -7,6 +7,7 @@
 //! plan changes when the server says so, never when the browser comes back.
 //! One change is confirmed at a time, where it was asked for (`Target`).
 mod format;
+mod hours;
 pub(crate) mod prompt;
 mod view;
 

@@ -12,8 +12,24 @@ struct ScreenPointer {
         case scroll(Int)
     }
 
-    func point(in size: CGSize) -> CGPoint {
-        CGPoint(x: position.x * size.width, y: position.y * size.height)
+    private func pixel(in display: CGSize) -> CGPoint {
+        CGPoint(x: min(65535, display.width - 1, (position.x * display.width).rounded()),
+                y: min(65535, display.height - 1, (position.y * display.height).rounded()))
+    }
+
+    /// The tip sits at the center of the exact pixel sent to the host. Only the tail flips at an edge.
+    func arrow(in view: CGSize, display: CGSize) -> [CGPoint] {
+        guard display.width >= 1, display.height >= 1, view.width > 0, view.height > 0 else { return [] }
+        let target = pixel(in: display)
+        let x = (target.x + 0.5) * view.width / display.width
+        let y = (target.y + 0.5) * view.height / display.height
+        let dx: CGFloat = x + 12 > view.width ? -1 : 1
+        let dy: CGFloat = y + 17 > view.height ? -1 : 1
+        func vertex(_ u: CGFloat, _ v: CGFloat) -> CGPoint {
+            CGPoint(x: x + dx * u, y: y + dy * v)
+        }
+        return [vertex(0, 0), vertex(0, 13), vertex(3.4, 10), vertex(6.2, 15.6),
+                vertex(8.8, 14.3), vertex(6, 8.8), vertex(10.8, 8.8)]
     }
 
     mutating func apply(_ action: Action, display: CGSize, send: (UInt16, UInt16, UInt8) -> Void) {
@@ -25,9 +41,9 @@ struct ScreenPointer {
             position.x = min(1, max(0, position.x + delta.width * gain / width))
             position.y = min(1, max(0, position.y + delta.height * gain / width * display.width / display.height))
         }
-        let pixel = point(in: display)
-        let x = UInt16(min(65535, display.width - 1, pixel.x.rounded()))
-        let y = UInt16(min(65535, display.height - 1, pixel.y.rounded()))
+        let target = pixel(in: display)
+        let x = UInt16(target.x)
+        let y = UInt16(target.y)
         switch action {
         case .move:
             send(x, y, dragging ? 1 : 0)

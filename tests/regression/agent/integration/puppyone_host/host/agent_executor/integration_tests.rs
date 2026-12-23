@@ -174,6 +174,8 @@ fn each_runtime_is_offered_with_its_own_models() {
                            "message": "", "selectable": false}},
         ],
         "models": [{"id": "gpt-5.4", "model": "gpt-5.4"}],
+        "capabilities": {"modeSelection": false},
+        "modes": [{"id":"not-selectable"}],
     }));
     let mut asked = Vec::new();
     let offered = providers_from_inspection(&catalog, |id| {
@@ -181,6 +183,8 @@ fn each_runtime_is_offered_with_its_own_models() {
         match id {
             "claude" => Some(inspection(json!({
                 "models": [{"id": "sonnet", "model": "sonnet"}, {"id": "opus", "model": "opus"}],
+                "capabilities": {"modeSelection": true},
+                "modes": [{"id":"plan"}, {"id":"agent", "isDefault":true}],
             }))),
             "github-copilot" => Some(inspection(json!({
                 "readiness": {"provider": "github-copilot", "status": "installed-not-authenticated",
@@ -194,6 +198,8 @@ fn each_runtime_is_offered_with_its_own_models() {
     assert_eq!(ids, ["codex", "claude"]);
     assert_eq!(offered[0].models, ["gpt-5.4"]);
     assert_eq!(offered[1].models, ["sonnet", "opus"]);
+    assert!(offered[0].modes.is_empty());
+    assert_eq!(offered[1].modes, ["agent", "plan"]);
 }
 
 #[test]
@@ -1471,6 +1477,21 @@ fn remote_turn(turns: RemoteTurns) -> (DurableRunState, PathBuf, Option<PathBuf>
         .map(po_client::features::session_ports::RemoteAgentSessionPort::new)
         .expect("Channel 1 port over real russh");
 
+    if turns == RemoteTurns::Guest {
+        let denied = port
+            .submit(SubmitTurn {
+                request_id: "req-guest-change-permission".into(),
+                provider_id: Some("codex".into()),
+                mode_id: Some(crate::agent::contract::session_port::permission::NEVER.into()),
+                parts: vec![InputPart::Text {
+                    text: "test".into(),
+                }],
+                ..SubmitTurn::default()
+            })
+            .unwrap_err();
+        assert_eq!(denied.code, SessionPortErrorCode::InvalidInput);
+        assert!(sandboxes.lock().unwrap().is_empty());
+    }
     let mut run = port
         .submit(SubmitTurn {
             request_id: "req-remote-turn-1".into(),

@@ -949,6 +949,15 @@ impl Sessions {
             .is_some_and(|c| self.started(c))
     }
 
+    /// Wait for history to load. Blank drafts do not count as started chats.
+    pub(in crate::app) fn first_local_chat(&self) -> bool {
+        self.loaded
+            && self.active_machine().is_local()
+            && !self.library.cards.iter().any(|card| {
+                card.machine.is_local() && card.sessions.iter().any(|session| self.started(session))
+            })
+    }
+
     /// Whether card `card` is listed: one of its sessions has started.
     pub fn listed(&self, card: &Card) -> bool {
         self.machine_visible(&card.machine)

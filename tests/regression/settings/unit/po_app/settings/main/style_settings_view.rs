@@ -14,7 +14,7 @@ fn style(id: &str, themed: bool, views: &[&str]) -> Style {
 }
 
 #[test]
-fn collapsed_styles_show_featured_and_promote_selected() {
+fn collapsed_styles_keep_slots_stable_and_show_the_active_package() {
     let styles = [
         style("board", true, &[]),
         style("celadon", true, &[]),
@@ -27,13 +27,18 @@ fn collapsed_styles_show_featured_and_promote_selected() {
         .into_iter()
         .map(|s| s.id.as_str())
         .collect();
-    assert_eq!(collapsed, ["board", "paper", "soda"]);
+    assert_eq!(collapsed, ["board", "paper", "soda", "celadon"]);
+    let same: Vec<_> = visible_styles(&styles, Some("paper"), false)
+        .into_iter()
+        .map(|s| s.id.as_str())
+        .collect();
+    assert_eq!(same, collapsed);
 
     let promoted: Vec<&str> = visible_styles(&styles, Some("metro"), false)
         .into_iter()
         .map(|s| s.id.as_str())
         .collect();
-    assert_eq!(promoted, ["metro", "board", "paper"]);
+    assert_eq!(promoted, ["board", "paper", "soda", "metro"]);
 
     let expanded: Vec<&str> = visible_styles(&styles, None, true)
         .into_iter()

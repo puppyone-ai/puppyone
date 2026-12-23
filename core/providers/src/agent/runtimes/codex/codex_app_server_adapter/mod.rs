@@ -1,6 +1,7 @@
 //! `runtimes/codex/codex-app-server-adapter.mjs`: Codex's native
 //! app-server (`codex app-server --listen stdio://`) behind the runtime
 //! port.
+mod computer;
 mod lifecycle;
 mod turns;
 
@@ -72,7 +73,7 @@ pub static CODEX_CAPABILITIES: LazyLock<Value> = LazyLock::new(|| {
         "attachments": true,
         "contextReferences": true,
         "modelSelection": true,
-        "modeSelection": false,
+        "modeSelection": true,
         "slashCommands": false,
         "sessionHistory": true,
         "history": { "discovery": "paged", "exactOpen": "supported", "hydration": "paged" },
@@ -90,7 +91,7 @@ pub static CODEX_CAPABILITIES: LazyLock<Value> = LazyLock::new(|| {
         "protocol": { "name": "codex-app-server", "version": 1 },
         "constraints": {
             "modelSwitch": "turn-boundary",
-            "modeSwitch": "unsupported",
+            "modeSwitch": "turn-boundary",
             "forkRequiresIdle": true,
             "compactionRequiresIdle": true,
         },
@@ -138,6 +139,7 @@ pub struct CodexAdapterOptions {
 
 /// One `turn/start` awaiting its native correlation.
 struct PendingTurnStart {
+    computer: RefCell<Option<crate::agent::contract::session_port::ComputerReference>>,
     resolve: RefCell<Option<oneshot::Sender<String>>>,
     uncertain: Cell<bool>,
     client_user_message_id: String,
@@ -145,6 +147,7 @@ struct PendingTurnStart {
 
 /// The adapter's state, shared with its interaction handlers.
 pub struct Inner {
+    computer: Option<computer::Computer>,
     executable_path: String,
     environment: Option<Value>,
     source_scope_id: String,
@@ -161,6 +164,10 @@ pub struct Inner {
     listener_id: Cell<Option<u64>>,
     park_on_dispose: Cell<bool>,
     pub(super) thread_id: RefCell<Option<String>>,
+    // turn/start overrides persist in the native thread. Keep the actual initial
+    // policy (including a granular policy), not an assumed product default.
+    initial_approval: RefCell<Option<Value>>,
+    approval_overridden: Cell<bool>,
     active_turn_id: RefCell<Option<String>>,
     terminal_turn_ids: RefCell<Vec<String>>,
     pending_turn_start: RefCell<Option<Rc<PendingTurnStart>>>,
@@ -263,6 +270,7 @@ impl Inner {
                     *self.active_turn_id.borrow_mut() = Some(turn_id.clone());
                     let pending = self.pending_turn_start.borrow_mut().take();
                     if let Some(pending) = pending {
+                        self.bind_computer(&turn_id, &pending);
                         event["payload"] = js::with(
                             &event["payload"],
                             "clientUserMessageId",
@@ -289,6 +297,7 @@ impl Inner {
                     }
                     if self.active_turn_id.borrow().as_deref() == Some(turn_id.as_str()) {
                         *self.active_turn_id.borrow_mut() = None;
+                        self.clear_computer();
                     }
                     codex_clear_pending_approvals_for_turn(
                         self,
@@ -360,6 +369,7 @@ impl CodexAppServerAdapter {
                 Rc::new(move || closed.upgrade().is_none_or(|inner| inner.disposed.get())),
             );
             Inner {
+                computer: options.spawner.is_none().then(computer::Computer::open).flatten(),
                 executable_path: options.executable_path,
                 environment: options.environment,
                 source_scope_id,
@@ -380,6 +390,8 @@ impl CodexAppServerAdapter {
                 listener_id: Cell::new(None),
                 park_on_dispose: Cell::new(false),
                 thread_id: RefCell::default(),
+                initial_approval: RefCell::default(),
+                approval_overridden: Cell::new(false),
                 active_turn_id: RefCell::default(),
                 terminal_turn_ids: RefCell::default(),
                 pending_turn_start: RefCell::default(),
@@ -457,9 +469,12 @@ impl AgentRuntimeAdapter for CodexAppServerAdapter {
         Box::pin(self.dispose_with("Codex app-server adapter closed."))
     }
     fn implements(&self, name: &str) -> bool {
+        // A missing helper must fail the selection, never fall back to
+        // asking the model to run a local command in the sandbox.
         matches!(
             name,
-            "bootstrapSession"
+            "computerTool"
+                | "bootstrapSession"
                 | "steerTurn"
                 | "resolveApproval"
                 | "resolveQuestion"

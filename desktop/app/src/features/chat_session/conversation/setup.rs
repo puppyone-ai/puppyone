@@ -106,6 +106,22 @@ impl UnifiedChatConversation {
         (!trimmed.is_empty()).then(|| trimmed.to_owned())
     }
 
+    pub(crate) fn set_launcher_submission(
+        &mut self,
+        submission: super::computers::LauncherSubmission,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.computer = submission.computer;
+        if let Some(mode) = submission.mode {
+            self.choose_turn_mode(mode);
+        }
+        if submission.prompt.attachments.is_empty() {
+            self.computer.trim_leading(&submission.prompt.text);
+        }
+        self.set_seeded_submission(submission.prompt, window, cx);
+    }
+
     /// Arms a one-shot launcher handoff (text + optional staged attachments)
     /// that stages references once the runtime settles and auto-submits.
     pub fn set_seeded_submission(
@@ -144,7 +160,12 @@ impl UnifiedChatConversation {
     }
 
     /// `preferredRuntimeId`, `preferredRoute` from the Workbench item.
-    pub fn set_routing(&mut self, routing: AgentRouting, cx: &mut Context<Self>) {
+    pub fn set_routing(&mut self, mut routing: AgentRouting, cx: &mut Context<Self>) {
+        if routing.preferred_route.mode.is_some()
+            && self.session.snapshot().selected_mode_id.is_some()
+        {
+            routing.preferred_route.mode = None;
+        }
         if self.setup.routing == routing {
             return;
         }
@@ -271,7 +292,7 @@ impl UnifiedChatConversation {
         {
             self.setup.compute_access_prompt = false;
             self.transcript.update(cx, |t, _| t.follow_latest());
-            self.send_user_draft(cx);
+            self.send_user_draft(window, cx);
         }
         if !drives_runtimes {
             return;

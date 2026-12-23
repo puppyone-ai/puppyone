@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="112" height="72" viewBox="0 0 112 72" fill="none">
+<defs>
+ <linearGradient id="lilac" x1="0" y1=".25" x2=".55" y2="1"><stop stop-color="#e6deff"/><stop offset="1" stop-color="#b6a1fe"/></linearGradient>
+ <linearGradient id="melon" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#fff0d4"/><stop offset="1" stop-color="#ffb18d"/></linearGradient>
+ <linearGradient id="mint" x1=".1" y1="0" x2=".6" y2="1"><stop stop-color="#c6f4e7"/><stop offset="1" stop-color="#75ceb7"/></linearGradient>
+</defs>
+<g><g transform="rotate(-14 40 34)">
+<rect x="8" y="16" width="55" height="41" rx="5" fill="url(#melon)" stroke="#9c654a" stroke-width=".6"/>
+<path d="M8 24H63" stroke="#b26340" opacity=".65"/>
+<g fill="#955836"><circle cx="12" cy="20" r="1"/><circle cx="15.5" cy="20" r="1"/><circle cx="19" cy="20" r="1"/></g>
+<path d="M12 32H23M12 36H18M12 40H22M12 48H19" stroke="#914a2c" stroke-width="1.6" stroke-linecap="round" opacity=".7"/>
+</g></g>
+<g><g transform="rotate(13 74 33)">
+<rect x="47" y="11" width="56" height="41" rx="5" fill="url(#mint)" stroke="#528e7b" stroke-width=".6"/>
+<path d="M47 18H103" stroke="#478779" opacity=".64"/>
+<circle cx="98" cy="14.5" r="1.3" fill="#4c8c7b"/>
+<path d="M87 22H99V32H87ZM87 35H99V45H87Z" fill="#3a8a74" opacity=".62"/>
+</g></g>
+<g><g transform="rotate(-3 54 38)">
+<rect x="22.5" y="19.5" width="65" height="43.5" rx="5" fill="#000" opacity=".18"/>
+<rect x="22.5" y="18.5" width="65" height="43" rx="5" fill="url(#lilac)" stroke="#73679c" stroke-width=".8"/>
+<g fill="#695398"><circle cx="27" cy="23" r="1.2"/><circle cx="31.2" cy="23" r="1.2"/><circle cx="35.4" cy="23" r="1.2"/></g>
+<rect x="40.5" y="21.5" width="44" height="37" rx="3.5" fill="#fff" opacity=".8"/>
+<path d="M26.5 31H36M26.5 35H34M26.5 39H35M26.5 53H32" stroke="#73539a" stroke-width="1.5" stroke-linecap="round" opacity=".78"/>
+<rect x="26" y="29" width="11" height="4" rx="1" fill="#724bc6" opacity=".21"/>
+<rect x="45" y="26" width="15" height="4.5" rx="1.5" fill="#9c86e5"/>
+<path d="M46 36H75M46 40H67M46 44H71" stroke="#9584cc" stroke-width="1.6" stroke-linecap="round"/>
+<rect x="45" y="49" width="34" height="6" rx="2" stroke="#baa8ed"/>
+</g></g>
+<path d="M74 41 91 49 83 51 80 59Z" fill="#28232f" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/>
+<path d="m31 5 1.6 4.6L37 11l-4.4 1.4L31 17l-1.6-4.6L25 11l4.4-1.4Z" fill="#a894d3"/>
+</svg>

@@ -8,7 +8,7 @@ use crate::agent::contract::session_port::{
 };
 use crate::features::chat_session::{
     AgentRouting, CommitCloseFn, ConversationHistorySource, HistoryBrowser,
-    HistoryTarget as AuxiliaryWorkbenchHistoryTarget, SeededSubmission, UnifiedChatConversation,
+    HistoryTarget as AuxiliaryWorkbenchHistoryTarget, computers::LauncherSubmission, UnifiedChatConversation,
     UnifiedChatItem, parse_agent_chat_history_target,
 };
 use crate::features::hosts::LocalHostEndpoint;
@@ -415,6 +415,7 @@ impl AgentChats {
 
     /// Prepares a new runtime chat pre-seeded with `initial_prompt` for one-shot
     /// auto-submission once discovery and routing preferences settle.
+    #[cfg(test)]
     pub fn prepare_seeded(
         &mut self,
         root: &Path,
@@ -423,35 +424,21 @@ impl AgentChats {
         window: &mut Window,
         cx: &mut App,
     ) -> Result<UnifiedChatItem, String> {
-        self.prepare_with_prompt(root, runtime_id, None, Some(initial_prompt), window, cx)
+        self.prepare_seeded_submission(root, runtime_id, LauncherSubmission::plain(initial_prompt), window, cx)
     }
 
     /// Prepares a new runtime chat pre-seeded with prompt segments and staged
     /// attachments (workspace paths, external files, pasted images) from the L1
     /// launcher.
-    pub fn prepare_seeded_submission(
+    pub(crate) fn prepare_seeded_submission(
         &mut self,
         root: &Path,
         runtime_id: &str,
-        submission: SeededSubmission,
+        submission: LauncherSubmission,
         window: &mut Window,
         cx: &mut App,
     ) -> Result<UnifiedChatItem, String> {
-        if submission.attachments.is_empty() {
-            return self.prepare_seeded(root, runtime_id, &submission.text, window, cx);
-        }
-        if let Some((panel, item)) = self.take_reserve(root, runtime_id, cx) {
-            panel.update(cx, |p, cx| p.set_seeded_submission(submission, window, cx));
-            return Ok(item);
-        }
-        let client = self.new_panel_client(root, cx)?;
-        client.select_provider(runtime_id);
-        let close_client = client.clone();
-        let panel = self.panel_for(root, client, None, window, cx);
-        panel.update(cx, |p, cx| p.set_seeded_submission(submission, window, cx));
-        Ok(UnifiedChatItem::new(panel, root.to_path_buf())
-            .with_preferences(self.preferences.clone())
-            .with_commit_close(Some(local_commit_close(close_client))))
+        self.prepare_with_prompt(root, runtime_id, None, Some(submission), window, cx)
     }
 
     fn prepare_with_prompt(
@@ -459,46 +446,27 @@ impl AgentChats {
         root: &Path,
         runtime_id: &str,
         session_id: Option<String>,
-        initial_prompt: Option<&str>,
+        initial_prompt: Option<LauncherSubmission>,
         window: &mut Window,
         cx: &mut App,
     ) -> Result<UnifiedChatItem, String> {
-        if session_id.is_none()
-            && let Some((panel, item)) = self.take_reserve(root, runtime_id, cx)
+        let (panel, item) = if session_id.is_none()
+            && let Some(ready) = self.take_reserve(root, runtime_id, cx)
         {
-            if let Some(prompt) = initial_prompt {
-                panel.update(cx, |p, cx| {
-                    p.set_seeded_submission(
-                        SeededSubmission {
-                            text: prompt.to_owned(),
-                            ..Default::default()
-                        },
-                        window,
-                        cx,
-                    )
-                });
-            }
-            return Ok(item);
+            ready
+        } else {
+            let client = self.new_panel_client(root, cx)?;
+            Self::bind_chat(&client, runtime_id, session_id)?;
+            let panel = self.panel_for(root, client.clone(), None, window, cx);
+            let item = UnifiedChatItem::new(panel.clone(), root.to_path_buf())
+                .with_preferences(self.preferences.clone())
+                .with_commit_close(Some(local_commit_close(client)));
+            (panel, item)
+        };
+        if let Some(submission) = initial_prompt {
+            panel.update(cx, |p, cx| p.set_launcher_submission(submission, window, cx));
         }
-        let client = self.new_panel_client(root, cx)?;
-        Self::bind_chat(&client, runtime_id, session_id)?;
-        let close_client = client.clone();
-        let panel = self.panel_for(root, client, None, window, cx);
-        if let Some(prompt) = initial_prompt {
-            panel.update(cx, |p, cx| {
-                p.set_seeded_submission(
-                    SeededSubmission {
-                        text: prompt.to_owned(),
-                        ..Default::default()
-                    },
-                    window,
-                    cx,
-                )
-            });
-        }
-        Ok(UnifiedChatItem::new(panel, root.to_path_buf())
-            .with_preferences(self.preferences.clone())
-            .with_commit_close(Some(local_commit_close(close_client))))
+        Ok(item)
     }
 
     fn bind_chat(

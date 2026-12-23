@@ -133,13 +133,59 @@ impl InlineAttachment {
     }
 }
 
-/// Only a local invocation hint travels through Channel 1. The selected
-/// IDs, SSH credential and local IPC secret stay with the submitting client.
+/// Non-secret selection scoped to one private local chat. A folder revision
+/// is a ceiling on what the next turn may request, never a grant.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChatComputer {
+    pub account: String,
+    pub device: String,
+    pub registration: String,
+    pub alias: String,
+    pub reads: Vec<(String, i64)>,
+    pub commands: Vec<(String, i64)>,
+}
+
+impl ChatComputer {
+    pub fn valid(&self) -> bool {
+        let id = |s: &str| !s.is_empty() && s.len() <= 512 && !s.chars().any(char::is_control);
+        self.account.len() == 64
+            && self.account.bytes().all(|b| b.is_ascii_hexdigit())
+            && id(&self.device)
+            && id(&self.registration)
+            && id(&self.alias)
+            && self.alias.len() <= 256
+            && self
+                .alias
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
+            && self.reads.len() <= 256
+            && self.commands.len() <= 256
+            && self
+                .reads
+                .iter()
+                .chain(&self.commands)
+                .all(|(folder, _)| id(folder))
+    }
+}
+
+/// Only an explicit picker action may replace a previous selection.
+/// The Host consumes this field before handing the invocation to the engine.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ComputerIntent {
+    pub selection: ChatComputer,
+    pub explicit: bool,
+}
+
+/// Invocation for one turn. No credentials travel through Channel 1.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ComputerReference {
     pub alias: String,
     pub executable: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intent: Option<Box<ComputerIntent>>,
 }
 
 impl ComputerReference {
@@ -155,6 +201,10 @@ impl ComputerReference {
                 .alias
                 .chars()
                 .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
+            && self
+                .intent
+                .as_ref()
+                .is_none_or(|i| i.selection.alias == self.alias && i.selection.valid())
             && self.executable.len() <= 4096
             && !self.executable.chars().any(char::is_control)
             && path.is_absolute()
@@ -282,7 +332,10 @@ impl SubmitTurn {
         let mut has_content = !self.prompt_text().trim().is_empty();
         for part in &self.parts {
             if let InputPart::Computer(reference) = part {
-                if caps.machine_kind != super::MachineKind::Local || computer || !reference.valid()
+                if caps.machine_kind != super::MachineKind::Local
+                    || self.visibility == Some(super::SessionVisibility::Project)
+                    || computer
+                    || !reference.valid()
                 {
                     return Err(SessionPortError::invalid_input(
                         "Select one computer in a local chat.",

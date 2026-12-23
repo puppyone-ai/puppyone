@@ -219,6 +219,27 @@ impl UnifiedChatConversation {
         }
     }
 
+    pub(super) fn add_computer_file(
+        &mut self,
+        file: &super::computers::Attachment,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.refuses_references() {
+            return;
+        }
+        let before = self.reference_ids();
+        let adding = self.session.add_files(vec![StageFile {
+            name: file.name.clone(),
+            mime: mime_for(&file.name).into(),
+            size: file.bytes.len() as f64,
+            bytes: Some(file.bytes.clone()),
+            path: None,
+        }]);
+        self.report_adding(before, adding, window, cx);
+        self.focus_composer(window, cx);
+    }
+
     pub(super) fn pick_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.refuses_references() {
             return;

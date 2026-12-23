@@ -239,7 +239,9 @@ impl AgentSessionPort for LazyRemoteAgentSessionPort {
                 turn.provider_id = Some(choice.provider.clone());
                 turn.model_id.clone_from(&choice.model);
                 turn.effort.clone_from(&choice.effort);
-                turn.mode_id.clone_from(&choice.mode);
+                if turn.mode_id.is_none() {
+                    turn.mode_id.clone_from(&choice.mode);
+                }
             } else if turn.provider_id.is_none() {
                 let catalog = self.catalog(false)?;
                 let Some(only) = RemoteSelection::sole_default(&catalog.capabilities) else {

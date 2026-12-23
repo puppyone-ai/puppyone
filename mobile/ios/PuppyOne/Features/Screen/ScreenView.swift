@@ -111,7 +111,7 @@ private struct IslandPanel: View {
             .padding(.horizontal, 10)
             .frame(height: 44)
             ScreenWithControl(cid: computer.id)
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: mine ? 0 : 18, style: .continuous))
             HStack(spacing: 10) {
                 Button {
                     store.toggleInput(computer.id)
@@ -143,8 +143,6 @@ private struct IslandPanel: View {
 struct ScreenWithControl: View {
     @Environment(AppStore.self) private var store
     var cid: String
-    /// The corners of whatever clips it, for the ring shown while you're in control.
-    var radius: CGFloat = 18
 
     var body: some View {
         let computer = store.directory.computer(cid)
@@ -158,39 +156,28 @@ struct ScreenWithControl: View {
         }
         .overlay {
             if enabled, let feed = store.screenFeed(cid) {
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .strokeBorder(PO.amber, lineWidth: 1.5).allowsHitTesting(false)
-                ScreenCursor(feed: feed, embedded: store.capabilities.liveScreen && computer?.isPersonalHost == true)
-                    .allowsHitTesting(false)
+                ScreenCursor(feed: feed).allowsHitTesting(false)
                 ScreenTouchSurface(feed: feed)
             }
         }
+        // Reserve the border outside the video, cursor, and touch coordinate space.
+        .padding(enabled ? 1.5 : 0)
+        .background(enabled ? PO.amber : Color.clear, ignoresSafeAreaEdges: [])
     }
 }
 
 private struct ScreenCursor: View {
     let feed: ScreenFeed
-    let embedded: Bool
 
     var body: some View {
-        GeometryReader { g in
-            let p = feed.pointer.point(in: g.size)
-            if embedded {
-                // Personal video already carries the host cursor. Mark the click target without a second arrow.
-                Circle().strokeBorder(PO.amber, lineWidth: 2)
-                    .frame(width: 14, height: 14).position(p)
-            } else {
-                // Keep the tip on the actual pixel even at the right and bottom edges.
-                let flipX = p.x > g.size.width - 15
-                let flipY = p.y > g.size.height - 19
-                Image(systemName: "cursorarrow")
-                    .resizable()
-                    .frame(width: 13, height: 17)
-                    .foregroundStyle(.black)
-                    .shadow(color: .white, radius: 0.5)
-                    .scaleEffect(x: flipX ? -1 : 1, y: flipY ? -1 : 1)
-                    .offset(x: p.x - (flipX ? 13 : 0), y: p.y - (flipY ? 17 : 0))
-            }
+        let pointer = feed.pointer
+        let display = feed.pointerDisplay
+        Canvas { context, size in
+            var arrow = Path()
+            arrow.addLines(pointer.arrow(in: size, display: display))
+            arrow.closeSubpath()
+            context.fill(arrow, with: .color(.black))
+            context.stroke(arrow, with: .color(.white), style: StrokeStyle(lineWidth: 1, lineJoin: .round))
         }
         .accessibilityHidden(true)
     }
@@ -329,41 +316,48 @@ struct FullScreenView: View {
 
     var body: some View {
         let mine = store.inputEnabled(cid)
-        ZStack(alignment: .top) {
-            Color.black.ignoresSafeArea()
-            ScreenWithControl(cid: cid).frame(maxWidth: .infinity, maxHeight: .infinity)
-            HStack(spacing: 12) {
-                Button { dismiss() } label: { Image(systemName: "xmark").frame(width: 40, height: 40) }
-                    .buttonStyle(.glass).buttonBorderShape(.circle)
-                Text(store.directory.computer(cid)?.name ?? "").font(.headline).foregroundStyle(.white)
-                Spacer()
-                if mine {
-                    Button { typing.toggle() } label: { Image(systemName: typing ? "keyboard.chevron.compact.down" : "keyboard").frame(width: 40, height: 40) }
-                        .buttonStyle(.glass).buttonBorderShape(.circle)
-                }
-                Button { store.toggleInput(cid) } label: {
-                    Label(mine ? "Disable Input" : "Enable Input", systemImage: mine ? "arrow.uturn.backward" : "hand.raised.fill").padding(.horizontal, 6)
-                }
-                .buttonStyle(.glass)
-                .disabled(!store.canEnableInput(cid))
+        ScreenWithControl(cid: cid)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .top) { if !mine { controls } }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if mine && !typing { controls }
             }
-            .padding(.horizontal, 16).padding(.top, 8)
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(spacing: 0) {
-                if mine && typing, let feed = store.screenFeed(cid) {
-                    ScreenKeyboard(feed: feed, name: store.directory.computer(cid)?.name ?? "") {
-                        typing = false
+            .background(Color.black.ignoresSafeArea())
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack(spacing: 0) {
+                    if mine && typing, let feed = store.screenFeed(cid) {
+                        ScreenKeyboard(feed: feed, name: store.directory.computer(cid)?.name ?? "") {
+                            typing = false
+                        }
+                        .padding(.horizontal, 16)
                     }
-                    .padding(.horizontal, 16)
+                    ComputerDock(fullScreen: cid) { dismiss() }
                 }
-                ComputerDock(fullScreen: cid) { dismiss() }
             }
+            .environment(\.colorScheme, .dark)
+            .onChange(of: mine) { if !mine { typing = false } }
+            .onAppear { Orientation.set(.landscapeRight) }
+            .onDisappear { Orientation.set(.portrait) }
+            .statusBarHidden()
+    }
+
+    private var controls: some View {
+        let mine = store.inputEnabled(cid)
+        return HStack(spacing: 12) {
+            Button { dismiss() } label: { Image(systemName: "xmark").frame(width: 40, height: 40) }
+                .buttonStyle(.glass).buttonBorderShape(.circle)
+            Text(store.directory.computer(cid)?.name ?? "").font(.headline).foregroundStyle(.white)
+            Spacer()
+            if mine {
+                Button { typing = true } label: { Image(systemName: "keyboard").frame(width: 40, height: 40) }
+                    .buttonStyle(.glass).buttonBorderShape(.circle)
+            }
+            Button { store.toggleInput(cid) } label: {
+                Label(mine ? "Disable Input" : "Enable Input", systemImage: mine ? "arrow.uturn.backward" : "hand.raised.fill").padding(.horizontal, 6)
+            }
+            .buttonStyle(.glass)
+            .disabled(!store.canEnableInput(cid))
         }
-        .environment(\.colorScheme, .dark)
-        .onChange(of: mine) { if !mine { typing = false } }
-        .onAppear { Orientation.set(.landscapeRight) }
-        .onDisappear { Orientation.set(.portrait) }
-        .statusBarHidden()
+        .padding(.horizontal, 16).padding(.top, 8)
     }
 }

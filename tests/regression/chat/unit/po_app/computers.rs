@@ -18,3 +18,15 @@ fn computer_suggestions_ignore_email_paths_and_file_chips() {
     assert_eq!((files[0].start, files[0].end), (8, 13));
     assert_eq!(alias("Studio Mac / 工作"), "Studio-Mac-工作");
 }
+
+#[test]
+fn choosing_a_file_replaces_only_the_query_at_the_caret() {
+    let mut picker = super::DraftComputer::default();
+    let mut text = "请看 @team @CN 后面的内容".to_owned();
+    picker.query_at(&text, &[], "请看 @team @CN".len());
+    assert_eq!(
+        picker.consume_file_query(&mut text, &mut []),
+        Some("请看 @team ".len())
+    );
+    assert_eq!(text, "请看 @team  后面的内容");
+}

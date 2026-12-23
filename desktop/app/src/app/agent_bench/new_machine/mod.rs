@@ -1,13 +1,7 @@
-//! ADE View's "New cloud machine" sheet (`ade-new-machine/v1.html`):
-//! architecturally separate from IDE View's `CreateProject` (`home/create_project.rs`).
-//!
-//! In ADE View the user claims a new computer with its own retro Hall-of-Fame
-//! silhouette, name, owner (`Just me` or a Team with its Space livery), and an
-//! optional desktop screen (`With a screen`). Underneath it still creates a
-//! Cloud project in the chosen space, saves `ComputerIdentity` in `Sessions`,
-//! optionally enables `cloud_desktop` (`SandboxSettings::desktop = Some(true)`),
-//! and wakes the Compute Plane while showing a 3-step live boot card (which can
-//! be dismissed via "Keep working" without interrupting boot).
+//! Cloud computer setup owns one draft scoped to the active workspace.
+//! Appearance, optional sharing and connection help are mutually exclusive
+//! pages. Only the main page can submit. Once submitted, the existing boot
+//! task can continue in the background.
 mod view;
 
 use crate::app::{
@@ -136,6 +130,12 @@ pub(super) fn step_for_boot_stage(stage: BootStage) -> (BootStep, BootDetail) {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Phase {
     Pick,
+    Access {
+        invalid_email: bool,
+    },
+    Guide {
+        copied: bool,
+    },
     Booting {
         step: BootStep,
         detail: BootDetail,
@@ -155,7 +155,7 @@ pub(super) struct NewMachineSheet {
     pub named: bool,
     pub shape: ComputerShape,
     pub color: u32,
-    pub customizing_appearance: bool,
+    pub swipe: crate::app::space_swipe::SpaceSwipeGesture,
     pub swap_gen: u64,
     pub organization_id: Option<String>,
     /// Runs Windows instead of Linux, where the organization offers it.
@@ -308,7 +308,7 @@ impl NewCloudMachine {
             named: true,
             shape: cm.shape,
             color: cm.color,
-            customizing_appearance: false,
+            swipe: Default::default(),
             swap_gen: 0,
             windows: false,
             organization_id: cloud::active_organization(cx).map(|m| m.id.clone()),
@@ -374,7 +374,7 @@ impl NewCloudMachine {
             );
             input.appearance = false;
             input.submit_on_enter = true;
-            input.prompt_text = Some((15., 20.));
+            input.prompt_text = Some((18., 24.));
             input.font_weight = Some(FontWeight::SEMIBOLD);
             input.text_align = TextAlign::Center;
             input.placeholder_color = Some(|t| t.subtle);
@@ -432,9 +432,15 @@ impl NewCloudMachine {
             input.prompt_text = Some((12., 18.));
             input
         });
-        cx.subscribe_in(&invite_input, window, |s, _, event, _, cx| {
+        cx.subscribe_in(&invite_input, window, |s, _, event, w, cx| {
             if matches!(event, InputEvent::Submit) {
-                s.add_invite_email(cx);
+                s.add_invite_email(w, cx);
+            } else if let Some(sheet) = &mut s.sheet
+                && let Phase::Access { invalid_email } = &mut sheet.phase
+                && *invalid_email
+            {
+                *invalid_email = false;
+                cx.notify();
             }
         })
         .detach();
@@ -452,10 +458,10 @@ impl NewCloudMachine {
             named: false,
             shape,
             color,
-            customizing_appearance: false,
+            swipe: Default::default(),
             swap_gen: 0,
             windows: false,
-            organization_id: organization_id.clone(),
+            organization_id,
             invited_user_ids: HashSet::new(),
             invite_input,
             invited_emails: Vec::new(),
@@ -465,9 +471,6 @@ impl NewCloudMachine {
             minimized: false,
             attempt: self.next_attempt,
         });
-        if let Some(org) = destination(&organizations, organization_id.as_deref()) {
-            self.ensure_team_members(org.id.clone(), cx);
-        }
         self.present_on_dialog_layer(cx);
         cx.notify();
     }
@@ -495,7 +498,19 @@ impl NewCloudMachine {
         }
     }
 
-    fn dismiss_dialog(&mut self, _key: DialogKey, _window: &mut Window, cx: &mut Context<Self>) {
+    fn dismiss_dialog(&mut self, _key: DialogKey, window: &mut Window, cx: &mut Context<Self>) {
+        self.back_or_dismiss(window, cx);
+    }
+
+    pub(super) fn back_or_dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(sheet) = self.sheet.as_mut()
+            && matches!(sheet.phase, Phase::Guide { .. } | Phase::Access { .. })
+        {
+            sheet.phase = Phase::Pick;
+            sheet.focus.focus(window, cx);
+            cx.notify();
+            return;
+        }
         self.dismiss(cx);
     }
 
@@ -598,7 +613,7 @@ impl NewCloudMachine {
             }
             return;
         }
-        if !matches!(sheet.phase, Phase::Pick) {
+        if matches!(sheet.phase, Phase::Booting { .. }) {
             return;
         }
         if sheet.organization_id.is_none() {
@@ -607,9 +622,14 @@ impl NewCloudMachine {
         let Some(org) = destination(&organizations, sheet.organization_id.as_deref()) else {
             sheet.invited_user_ids.clear();
             sheet.invited_emails.clear();
+            if matches!(sheet.phase, Phase::Access { .. }) {
+                sheet.phase = Phase::Pick;
+            }
             return;
         };
-        self.ensure_team_members(org.id.clone(), cx);
+        if matches!(sheet.phase, Phase::Access { .. }) {
+            self.ensure_team_members(org.id.clone(), cx);
+        }
     }
 
     fn ensure_team_members(&mut self, org_id: String, cx: &mut Context<Self>) {
@@ -647,6 +667,13 @@ impl NewCloudMachine {
     }
 
     #[cfg(test)]
+    pub(crate) fn draft_identity(&self, cx: &App) -> Option<(ComputerShape, String)> {
+        self.sheet
+            .as_ref()
+            .map(|s| (s.shape, self.display_name(cx)))
+    }
+
+    #[cfg(test)]
     pub(crate) fn name_cursor_bounds(&self, cx: &App) -> Option<Bounds<Pixels>> {
         self.sheet
             .as_ref()
@@ -667,12 +694,59 @@ impl NewCloudMachine {
         }
     }
 
-    pub(super) fn toggle_customize_appearance(&mut self, cx: &mut Context<Self>) {
-        if let Some(sheet) = self.sheet.as_mut()
+    pub(super) fn can_connect_existing(&self, cx: &App) -> bool {
+        cloud::account::has_account(cx)
+            && self
+                .launcher
+                .read(cx)
+                .preferences
+                .as_ref()
+                .is_some_and(|prefs| crate::features::flags::host_devices_enabled(prefs, cx))
+    }
+
+    pub(super) fn open_access(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let teams = self.destinations(cx);
+        let Some(sheet) = self.sheet.as_mut() else {
+            return;
+        };
+        if !matches!(sheet.phase, Phase::Pick) {
+            return;
+        }
+        let Some(org) = destination(&teams, sheet.organization_id.as_deref()) else {
+            return;
+        };
+        sheet.phase = Phase::Access {
+            invalid_email: false,
+        };
+        sheet
+            .invite_input
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx);
+        self.ensure_team_members(org.id.clone(), cx);
+        cx.notify();
+    }
+
+    pub(super) fn open_guide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.can_connect_existing(cx)
+            && let Some(sheet) = self.sheet.as_mut()
             && matches!(sheet.phase, Phase::Pick)
         {
-            sheet.customizing_appearance = !sheet.customizing_appearance;
+            sheet.phase = Phase::Guide { copied: false };
+            sheet.focus.focus(window, cx);
             cx.notify();
+        }
+    }
+
+    pub(super) fn adjacent(shape: ComputerShape, step: isize) -> ComputerShape {
+        let order = ComputerShape::CLOUD_PICKER_ORDER;
+        let index = order.iter().position(|s| *s == shape).unwrap_or_default();
+        order[(index as isize + step).rem_euclid(order.len() as isize) as usize]
+    }
+
+    pub(super) fn step_shape(&mut self, step: isize, cx: &mut Context<Self>) {
+        if let Some(sheet) = self.sheet.as_ref() {
+            self.select_shape(Self::adjacent(sheet.shape, step), cx);
         }
     }
 
@@ -775,7 +849,7 @@ impl NewCloudMachine {
 
     pub(super) fn toggle_member(&mut self, user_id: String, cx: &mut Context<Self>) {
         if let Some(sheet) = self.sheet.as_mut()
-            && matches!(sheet.phase, Phase::Pick)
+            && matches!(sheet.phase, Phase::Access { .. })
         {
             if !sheet.invited_user_ids.remove(&user_id) {
                 sheet.invited_user_ids.insert(user_id);
@@ -785,37 +859,51 @@ impl NewCloudMachine {
         }
     }
 
-    pub(super) fn add_invite_email(&mut self, cx: &mut Context<Self>) {
+    // Only the access page can commit recipients. A hidden input must
+    // never grant access when the user creates a computer.
+    pub(super) fn add_invite_email(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(sheet) = self.sheet.as_mut() else {
-            return;
+            return false;
         };
-        if !matches!(sheet.phase, Phase::Pick) {
-            return;
-        }
+        let Phase::Access { invalid_email } = &mut sheet.phase else {
+            return false;
+        };
         let raw = sheet.invite_input.read(cx).text().to_owned();
-        let mut added = false;
-        for token in raw.split(|c: char| c == ',' || c == ';' || c.is_whitespace()) {
-            let email = token.trim().to_lowercase();
-            let valid = email.contains('@')
-                && email
-                    .split_once('@')
-                    .is_some_and(|(local, domain)| !local.is_empty() && domain.contains('.'));
-            if valid && !sheet.invited_emails.iter().any(|e| e == &email) {
+        let emails: Vec<_> = raw
+            .split(|c: char| c == ',' || c == ';' || c.is_whitespace())
+            .filter(|token| !token.is_empty())
+            .map(str::to_lowercase)
+            .collect();
+        *invalid_email = emails.iter().any(|email| {
+            !email.split_once('@').is_some_and(|(local, domain)| {
+                !local.is_empty()
+                    && !domain.contains('@')
+                    && domain.contains('.')
+                    && !domain.starts_with('.')
+                    && !domain.ends_with('.')
+            })
+        });
+        cx.notify();
+        if *invalid_email {
+            sheet
+                .invite_input
+                .read(cx)
+                .focus_handle(cx)
+                .focus(window, cx);
+            return false;
+        }
+        for email in emails {
+            if !sheet.invited_emails.contains(&email) {
                 sheet.invited_emails.push(email);
-                added = true;
             }
         }
-        if added {
-            let input = sheet.invite_input.clone();
-            input.update(cx, |i, cx| i.set_text("", cx));
-            sheet.error = None;
-            cx.notify();
-        }
+        sheet.invite_input.update(cx, |i, cx| i.set_text("", cx));
+        true
     }
 
     pub(super) fn remove_invite_email(&mut self, email: String, cx: &mut Context<Self>) {
         if let Some(sheet) = self.sheet.as_mut()
-            && matches!(sheet.phase, Phase::Pick)
+            && matches!(sheet.phase, Phase::Access { .. })
         {
             sheet.invited_emails.retain(|e| e != &email);
             cx.notify();
@@ -823,7 +911,6 @@ impl NewCloudMachine {
     }
 
     pub(super) fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.add_invite_email(cx);
         let organizations = self.destinations(cx);
         let Some(sheet) = self.sheet.as_mut() else {
             return;
@@ -868,7 +955,7 @@ impl NewCloudMachine {
         let attempt = sheet.attempt;
         let invited_user_ids: Vec<String> = sheet.invited_user_ids.iter().cloned().collect();
         let invited_emails = sheet.invited_emails.clone();
-        let shared_count = Some(invited_user_ids.len() + invited_emails.len());
+        let shared_count = Some(invited_user_ids.len());
         sheet.editing_name = false;
         sheet.error = None;
         sheet.phase = Phase::Booting {
