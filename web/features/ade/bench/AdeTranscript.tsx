@@ -65,6 +65,7 @@ export interface AdeTranscriptProps {
   ownerUserId: string | null;
   ownerName: string | null;
   visibility: SessionVisibility;
+  loadingPlaceholder?: React.ReactNode;
   footerComposer?: React.ReactNode;
   onLoadEarlier: () => void;
   onApprove: (runId: string, callId: string, allow: boolean) => void;
@@ -719,6 +720,11 @@ function TranscriptBottomDock({
   );
 }
 
+function LoadingConversation({ placeholder }: { placeholder?: React.ReactNode }) {
+  const { t } = useAdeI18n();
+  return placeholder ?? <AdeLoadingArea label={t('tr.loadingConversation')} size="md" />;
+}
+
 export function AdeTranscript({
   slack,
   projectId,
@@ -729,6 +735,7 @@ export function AdeTranscript({
   ownerUserId,
   ownerName,
   visibility,
+  loadingPlaceholder,
   footerComposer,
   onLoadEarlier,
   onApprove,
@@ -791,7 +798,7 @@ export function AdeTranscript({
 
             {transcript.loading && !meta.hasRuns && (
               <div className="ade-transcript-loading">
-                <AdeLoadingArea label={t('tr.loadingConversation')} size="md" />
+                <LoadingConversation placeholder={loadingPlaceholder} />
               </div>
             )}
 

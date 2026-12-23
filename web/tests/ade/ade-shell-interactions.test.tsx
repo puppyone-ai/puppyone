@@ -90,6 +90,8 @@ vi.mock('@/features/ade/personal/identity', () => ({ knownCaller: async () => nu
 vi.mock('@/features/ade/personal/connection', () => ({ connectHost: host.connect }));
 
 function mockPersonalComputers() {
+  host.connect.mockClear();
+  host.chat.mockClear();
   vi.stubGlobal('isSecureContext', true);
   vi.stubGlobal('indexedDB', {});
   vi.stubGlobal('crypto', { ...crypto, subtle: {}, randomUUID: crypto.randomUUID.bind(crypto) });
@@ -194,6 +196,50 @@ async function checkHostModelSelection() {
   expect(screen.queryByRole('combobox', { name: 'Reasoning effort' })).toBeNull();
 }
 
+async function checkEarlyDraft() {
+  mockPersonalComputers();
+  let complete!: (value: unknown) => void;
+  host.connect.mockReturnValueOnce(new Promise(resolve => { complete = resolve; }));
+  const { container } = render(<AdeWorkspaceShell />);
+  await waitFor(() => expect(host.connect).toHaveBeenCalledTimes(1));
+  expect(container.querySelector('.po-host-skeleton[data-kind="chat"]')).toBeTruthy();
+  fireEvent.click(container.querySelector('.po-host-heading [aria-label="New chat"]')!);
+  const input = container.querySelector('textarea')!;
+  expect(document.activeElement).toBe(input);
+  fireEvent.change(input, { target: { value: 'Local draft' } });
+  expect(container.querySelector('.ade-composer-primary-btn')?.hasAttribute('disabled')).toBe(true);
+  await act(async () => complete({ chat: host.chat, files: host.files }));
+  await screen.findByRole('combobox', { name: 'Model' });
+  expect(container.querySelector('textarea')).toBe(input);
+  expect(input.value).toBe('Local draft');
+  expect(host.chat.mock.calls.some(([q]) => q.op === 'submit')).toBe(false);
+}
+
+async function checkHostSubmission() {
+  mockPersonalComputers();
+  const original = host.chat.getMockImplementation()!;
+  host.chat.mockImplementation(async (query, ...args) => {
+    if (query.op !== 'submit') return original(query, ...args);
+    return { run: { id: 'new', sessionId: 's', requestId: query.turn.requestId,
+      state: 'succeeded', prompt: 'Hello', assistantText: 'OK' } };
+  });
+  const { container } = render(<AdeWorkspaceShell />);
+  await screen.findByText('Existing response');
+  const permission = await screen.findByRole('combobox', { name: 'Mode' });
+  const model = screen.getByRole('combobox', { name: 'Model' });
+  fireEvent.change(model, { target: { value: 'quick' } });
+  fireEvent.change(model, { target: { value: 'neon' } });
+  fireEvent.change(screen.getByRole('combobox', { name: 'Reasoning effort' }), { target: { value: 'low' } });
+  fireEvent.change(permission, { target: { value: 'approval:on-request' } });
+  fireEvent.change(container.querySelector('textarea')!, { target: { value: 'Hello' } });
+  fireEvent.click(container.querySelector('.ade-composer-primary-btn')!);
+  await waitFor(() => expect(host.chat).toHaveBeenCalledWith({
+    op: 'submit', turn: expect.objectContaining({ sessionId: 's', providerId: 'antigravity',
+      modelId: 'neon', effort: 'low', modeId: 'approval:on-request' }),
+  }, 's'));
+  expect((permission as HTMLSelectElement).value).toBe('approval:default');
+}
+
 describe('Web ADE Shell End-to-End Interactions', () => {
   beforeEach(() => {
     window.localStorage.clear();
@@ -265,6 +311,11 @@ describe('Web ADE Shell End-to-End Interactions', () => {
     expect(container.querySelector('textarea')).toBe(composer);
     expect(composer.value).toBe('Unsent');
     fireEvent.click(screen.getByRole('button', { name: 'Older chat' }));
+    expect(container.querySelector('textarea')?.value).toBe('');
+    fireEvent.click(screen.getByRole('button', { name: 'Steam' }));
+    expect(container.querySelector('textarea')?.value).toBe('Unsent');
+    expect(screen.getByText('Existing response')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Older chat' }));
     fireEvent.click(screen.getByRole('button', { name: /Mac.*macOS.*Offline/ }));
     expect(screen.queryByText('Existing question')).toBeNull();
     expect(screen.getByRole('button', { name: /Ding.*Windows.*Online/ })).toBeTruthy();
@@ -277,6 +328,9 @@ describe('Web ADE Shell End-to-End Interactions', () => {
     expect(container.querySelector('.po-host-bench')).toBeNull();
     expect(container.querySelector('.ade-computer-tile')?.getAttribute('aria-label')).toMatch(/Mac/);
   });
+
+  it('keeps New chat usable while the Host is connecting without overwriting its draft', checkEarlyDraft);
+  it('sends model, effort and permission to the bound Host and clears one-turn approval', checkHostSubmission);
 
   async function requestMachineDeletion() {
     setLeftSidebarLayout('default');

@@ -247,7 +247,7 @@ function handlePersonalKey(event: KeyboardEvent, target: NonNullable<ReturnType<
   cur: Runtime, selectView: ReturnType<typeof useSelectWorkspaceView>) {
   const mod = event.ctrlKey || event.metaKey;
   if (event.key === 'Escape') target.reveal(null);
-  else if (mod && event.key.toLowerCase() === 'n') target.select({ id: '' });
+  else if ((mod || event.altKey) && !event.shiftKey && (event.key.toLowerCase() === 'n' || event.code === 'KeyN')) target.select({ id: '' });
   else if (mod && event.key.toLowerCase() === 'j') target.reveal(target.drawer ? null : 'files');
   else if (!mod || !['k', '\\', ','].includes(event.key.toLowerCase())) return false;
   else handleModShortcut(event, cur, selectView);

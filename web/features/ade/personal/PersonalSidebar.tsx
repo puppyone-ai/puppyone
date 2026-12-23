@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronRight, MoreHorizontal, Plus, Search, SquarePen } from 'lucide-react';
+import { AdeSidebarSkeleton } from '../loading/AdeLoadingMark';
 import { HostAgentMark } from '../agentMarks';
 import { useAdeI18n } from '../i18n';
 import { useAdeRuntime } from '../store/adeRuntime';
@@ -30,6 +31,10 @@ function MachineMenu({ workspace }: { workspace: HostWorkspace }) {
         else workspace.reconnect();
         toggle(false);
       }}>{t('device.refresh')}</button>
+      {workspace.client && <button className="ade-menu-item" role="menuitem" onClick={() => {
+        workspace.refreshProviders();
+        toggle(false);
+      }}>{t('device.refreshModels')}</button>}
       <button className="ade-menu-item" role="menuitem" onClick={() => {
         toggle(false);
         library.setSidebarCollapsed(true);
@@ -66,7 +71,8 @@ export function PersonalSidebar({ workspace }: { workspace: HostWorkspace }) {
         onKeyDown={event => { if (event.key === 'Escape') search(null); }} />
     </div>}
     <div className="ade-sidebar-scroll po-host-list">
-      {groups.map((group, index) => {
+      {!directory && !workspace.listError && !workspace.error && workspace.host.status === 'online' && workspace.folder
+        ? <AdeSidebarSkeleton /> : groups.map((group, index) => {
         const rows = directory?.sessions.filter(row => !group.id || row.projectId === group.id) ?? [];
         const matches = rows.filter(row => !query || row.title?.toLowerCase().includes(query.toLowerCase()));
         const closed = folded.has(group.id) && !query;

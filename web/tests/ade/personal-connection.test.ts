@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { keepAlive, RpcChannel, type HostConnection } from '@/features/ade/personal/connection';
 import { readDirectory, submit } from '@/features/ade/personal/directory';
+import { HostReads, IdleLinks } from '@/features/ade/personal/hostResources';
+import type { Caller } from '@/features/ade/personal/identity';
 import type { Session } from '@/packages/host-wasm/host_core';
 
 function loopback() {
@@ -20,6 +22,41 @@ function loopback() {
 }
 
 describe('personal Host Channel 1', () => {
+  it('coalesces concurrent history reads and never lets a stale result replace a refresh', async () => {
+    const cache = new HostReads<string>(2);
+    let finish!: (value: string) => void;
+    const first = cache.read('a', () => new Promise(resolve => { finish = resolve; }));
+    expect(cache.read('a', async () => 'duplicate')).toBe(first);
+    await cache.read('a', async () => 'newer', true);
+    finish('stale');
+    await first;
+    expect(cache.peek('a')).toBe('newer');
+    await cache.read('b', async () => 'another');
+    await cache.read('c', async () => 'next');
+    expect(cache.peek('a')).toBeUndefined();
+    expect(cache.peek('b')).toBe('another');
+  });
+
+  it('only reuses a live scoped folder and tears it down on withdrawal or idle timeout', () => {
+    vi.useFakeTimers();
+    try {
+      const pool = new IdleLinks();
+      const link = { controller: new AbortController(), client: {} as HostConnection, caller: {} as Caller };
+      pool.retain(new Set(['one']));
+      pool.release('one', link);
+      expect(pool.take('other')).toBeUndefined();
+      expect(pool.take('one')?.client).toBe(link.client);
+      pool.release('one', link);
+      pool.retain(new Set());
+      expect(link.controller.signal.aborted).toBe(true);
+      const controller = new AbortController();
+      pool.retain(new Set(['two']));
+      pool.release('two', { ...link, controller });
+      vi.advanceTimersByTime(61000);
+      expect(controller.signal.aborted).toBe(true);
+      expect(pool.take('two')).toBeUndefined();
+    } finally { vi.useRealTimers(); }
+  });
   it('allows slow provider discovery without extending ordinary requests', async () => {
     vi.useFakeTimers();
     const { client, controller, send } = loopback();

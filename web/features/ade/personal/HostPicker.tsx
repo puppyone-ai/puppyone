@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { ChevronDown, RotateCw, ShieldCheck } from 'lucide-react';
+import { HostSkeleton } from './HostSkeleton';
 import { HostAgentMark } from '../agentMarks';
-import { useAdeI18n } from '../i18n';
+import { type AdeMessageKey, useAdeI18n } from '../i18n';
 import type { Provider, ProviderModel } from './directory';
 import type { HostWorkspace } from './navigation';
 
@@ -30,47 +31,86 @@ function useChoices(provider?: Provider) {
   };
 }
 
+const permissions: Record<string, AdeMessageKey> = {
+  'approval:default': 'device.approval.default',
+  'approval:untrusted': 'device.approval.untrusted',
+  'approval:on-request': 'device.approval.request',
+  'approval:never': 'device.approval.never',
+  'approval:accept-edits': 'device.approval.edits',
+  plan: 'device.approval.plan',
+};
+
+type Choices = ReturnType<typeof useChoices>;
+
+function Permissions({ choices }: { choices: Choices }) {
+  const { t } = useAdeI18n();
+  const { modes, chooseMode, options } = choices;
+  if (!modes.length) return <span className="po-host-policy" title={t('device.permissions')}>
+    <ShieldCheck size={15} />{t('device.hostDefault')}
+  </span>;
+  const fallback = modes.find(id => id === 'approval:default' || id === 'default') ?? '';
+  return <label title={t('device.permissions')}>
+    <ShieldCheck size={15} />
+    <select aria-label={t('device.mode')} value={options.modeId || fallback} onChange={event => chooseMode(event.target.value)}>
+      {!fallback && <option value="">{t('device.hostDefault')}</option>}
+      {modes.map(id => <option key={id} value={id}>{Object.hasOwn(permissions, id) ? t(permissions[id]) : id}</option>)}
+    </select><ChevronDown size={13} />
+  </label>;
+}
+
+function ModelPicker({ choices, provider }: { choices: Choices; provider: Provider }) {
+  const { t } = useAdeI18n();
+  const { current, models, setModel, efforts, options, chooseEffort } = choices;
+  return <div className="po-host-model" title={provider.displayName || provider.id}>
+    <HostAgentMark id={provider.iconKey || provider.id} color />
+    {current ? <label>
+      <select aria-label={t('device.model')} value={current.id} onChange={event => setModel(event.target.value)}>
+        {models.map(item => <option key={item.id} value={item.id}>{item.displayName || item.id}</option>)}
+      </select><ChevronDown size={13} />
+    </label> : <span>{provider.displayName || provider.id}</span>}
+    {efforts.length > 0 && <label>
+      <select aria-label={t('device.effort')} value={options.effort || current?.defaultReasoningEffort || efforts[0]}
+        onChange={event => chooseEffort(event.target.value)}>
+        {efforts.map(id => <option key={id} value={id}>{id}</option>)}
+      </select><ChevronDown size={13} />
+    </label>}
+  </div>;
+}
+
+function PendingPicker({ workspace, id }: { workspace: HostWorkspace; id?: string }) {
+  const { t } = useAdeI18n();
+  if (workspace.loadingProviders) return <HostSkeleton kind="controls" />;
+  const label = (id ? id + ' · ' : '') + t(workspace.providerError ?? 'device.modelsFailed');
+  return <div className="po-host-model" title={label}>
+    {id && <HostAgentMark id={id} color />}
+    <span role="status">{label}</span>
+    <button type="button" className="ade-row-icon-btn" aria-label={t('device.refreshModels')}
+      title={t('device.refreshModels')} onClick={workspace.refreshProviders}><RotateCw size={14} /></button>
+  </div>;
+}
+
 export function useHostPicker(workspace: HostWorkspace, fixed?: string) {
   const { t } = useAdeI18n();
-  const { providers, refreshProviders, loadingProviders } = workspace;
+  const { providers } = workspace;
   const [agent, chooseAgent] = useState('');
-  const providerId = fixed || agent || providers[0]?.id;
-  const provider = providers.find(item => item.id === providerId);
-  const { models, current, setModel, efforts, chooseEffort, modes, chooseMode, options } = useChoices(provider);
-  const resetMode = () => chooseMode('');
+  const provider = fixed ? providers.find(item => item.id === fixed)
+    : providers.find(item => item.id === agent) ?? providers.find(p => modelList(p).length) ?? providers[0];
+  const choices = useChoices(provider);
+  const resetMode = () => choices.chooseMode('');
   const picker = <div className="po-host-picker">
     {provider && !fixed && <label>
       <select aria-label={t('device.agent')} value={provider.id} onChange={event => {
         chooseAgent(event.target.value);
-        setModel('');
+        choices.setModel('');
         resetMode();
       }}>
         {providers.map(item => <option key={item.id} value={item.id}>{item.displayName || item.id}</option>)}
       </select><ChevronDown size={13} />
     </label>}
-    {modes.length > 0 && <label>
-      <ShieldCheck size={15} />
-      <select aria-label={t('device.mode')} value={options.modeId || modes[0]} onChange={event => chooseMode(event.target.value)}>
-        {modes.map(id => <option key={id} value={id}>{id.replace(/^approval:/, '')}</option>)}
-      </select><ChevronDown size={13} />
-    </label>}
-    <div className="po-host-model">
-      {providerId && <HostAgentMark id={provider?.iconKey || providerId} color />}
-      {!provider && (loadingProviders ? <span role="status">{t('device.loading')}</span> :
-        <button type="button" className="ade-row-icon-btn" aria-label={t('device.refreshModels')}
-          title={t('device.refreshModels')} onClick={refreshProviders}><RotateCw size={14} /></button>)}
-      {provider && (current ? <label>
-        <select aria-label={t('device.model')} value={current.id} onChange={event => setModel(event.target.value)}>
-          {models.map(item => <option key={item.id} value={item.id}>{item.displayName || item.id}</option>)}
-        </select><ChevronDown size={13} />
-      </label> : <span>{provider.displayName || provider.id}</span>)}
-      {efforts.length > 0 && <label>
-        <select aria-label={t('device.effort')} value={options.effort || current?.defaultReasoningEffort || efforts[0]}
-          onChange={event => chooseEffort(event.target.value)}>
-          {efforts.map(id => <option key={id} value={id}>{id}</option>)}
-        </select><ChevronDown size={13} />
-      </label>}
-    </div>
+    {provider ? <>
+      <Permissions choices={choices} />
+      <ModelPicker provider={provider} choices={choices} />
+    </> : <PendingPicker workspace={workspace} id={fixed} />}
   </div>;
-  return { picker, providerId, options, resetMode };
+  return { picker, providerId: provider?.id, options: choices.options, resetMode, ready: !!provider };
 }

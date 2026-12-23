@@ -100,11 +100,19 @@ export function keepAlive(session: Pick<Session, 'ping'>, controller: AbortContr
 function channels(session: Session, controller: AbortController): HostConnection {
   const { signal } = controller;
   let chat: RpcChannel | undefined;
+  let catalog: RpcChannel | undefined;
   let files: RpcChannel | undefined;
   keepAlive(session, controller);
   signal.addEventListener('abort', () => session.free(), { once: true });
   return {
-    chat: (request, workspace) => (chat ??= new RpcChannel(session, false, signal)).request(request, workspace),
+    // Adapter discovery may take a minute. Use another subsystem on the same
+    // authenticated SSH session so reads and sends never queue behind it.
+    chat: (request, workspace) => {
+      if ('op' in request && request.op === 'capabilities') {
+        return (catalog ??= new RpcChannel(session, false, signal)).request(request);
+      }
+      return (chat ??= new RpcChannel(session, false, signal)).request(request, workspace);
+    },
     files: request => (files ??= new RpcChannel(session, true, signal)).request(request),
   };
 }
@@ -128,34 +136,44 @@ async function start(caller: Caller, registration: string, folder: string, contr
   signal.addEventListener('abort', () => {
     void tunnel.receive(new Uint8Array()).catch(() => {}).finally(() => tunnel.free());
   }, { once: true });
-  const issued = await certificate(caller, registration, tunnel.public_key(), signal);
-  socket = await hostSocket(caller, 'tunnel', folder, signal);
-  const ws = socket;
-  return new Promise<HostConnection>((resolve, reject) => {
-    let ready = false;
-    ws.onclose = () => controller.abort();
-    ws.onerror = () => controller.abort();
-    signal.addEventListener('abort', () => reject(new Error('disconnected')), { once: true });
-    ws.onmessage = event => {
-      if (signal.aborted) return;
-      if (ready && event.data instanceof ArrayBuffer) {
-        void tunnel.receive(new Uint8Array(event.data)).catch(() => controller.abort());
-        return;
-      }
-      try {
-        const frame = JSON.parse(event.data);
-        if (ready || frame.type !== 'ready') throw new Error(frame.code || 'unavailable');
-        ready = true;
-        void tunnel.connect(folder, issued.certificate, issued.host_key).then(session => {
-          if (signal.aborted) session.free();
-          else resolve(channels(session, controller));
-        }).catch(reject);
-      } catch (error) {
-        reject(error);
-        controller.abort();
-      }
-    };
-  });
+  // The signed folder relay and the short-lived SSH certificate have
+  // independent proofs. Start both now, but authenticate SSH only when
+  // both have succeeded. An early SSH banner goes into the WASM duplex.
+  const open = async () => {
+    socket = await hostSocket(caller, 'tunnel', folder, signal);
+    signal.throwIfAborted();
+    const ws = socket;
+    return new Promise<void>((resolve, reject) => {
+      let ready = false;
+      ws.onclose = () => controller.abort();
+      ws.onerror = () => controller.abort();
+      signal.addEventListener('abort', () => reject(new Error('disconnected')), { once: true });
+      ws.onmessage = event => {
+        if (signal.aborted) return;
+        if (ready && event.data instanceof ArrayBuffer) {
+          void tunnel.receive(new Uint8Array(event.data)).catch(() => controller.abort());
+          return;
+        }
+        try {
+          const frame = JSON.parse(event.data);
+          if (ready || frame.type !== 'ready') throw new Error(frame.code || 'unavailable');
+          ready = true;
+          resolve();
+        } catch (error) {
+          reject(error);
+          controller.abort();
+        }
+      };
+    });
+  };
+  const [issued] = await Promise.all([certificate(caller, registration, tunnel.public_key(), signal), open()]);
+  signal.throwIfAborted();
+  const session = await tunnel.connect(folder, issued.certificate, issued.host_key);
+  if (signal.aborted) {
+    session.free();
+    throw new Error('disconnected');
+  }
+  return channels(session, controller);
 }
 
 export async function connectHost(caller: Caller, registration: string, folder: string, controller: AbortController) {

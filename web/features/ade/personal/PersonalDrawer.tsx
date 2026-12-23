@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, MoreHorizontal, RotateCw, Search } from 'lucide-react';
 import type { NodeInfo } from '@/lib/contentTreeApi';
+import { HostSkeleton } from './HostSkeleton';
 import { PersonalComputerMark } from '../computer/PersonalComputer';
 import { DrawerCollapseIcon, DrawerExpandIcon, DrawerFileOptions } from '../drawer/ContextDrawerHeader';
 import { useAdeI18n } from '../i18n';
@@ -117,7 +118,9 @@ export function PersonalDrawer({ workspace }: { workspace: HostWorkspace }) {
       </div>}
       {drawer === 'screen' && caller && <PersonalScreen caller={caller} registration={host.registrationId} />}
       {drawer && (drawer === 'screen' ? !caller : !client || !folder) &&
-        <div className="ade-drawer-empty" role="status">{t(error ?? (folder ? 'device.connecting' : 'device.empty'))}</div>}
+        (error || (!folder && drawer === 'files')
+          ? <div className="ade-drawer-empty" role="status">{t(error ?? 'device.empty')}</div>
+          : <HostSkeleton kind={drawer === 'screen' ? 'screen' : 'preview'} />)}
     </div>
   </aside>;
 }

@@ -146,3 +146,38 @@
 .personal-scroll article ul { list-style: disc; padding-left: 18px; }
 .personal-scroll article ol { list-style: decimal; padding-left: 18px; }
 .personal-video video { min-height: 0; width: 100%; flex: 1; object-fit: contain; background: #000; }
+
+.po-host-policy { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.po-host-picker { flex-wrap: wrap; row-gap: 4px; }
+.po-host-model { max-width: 100%; }
+.po-host-model label:last-child:not(:first-of-type) { flex-shrink: 0; }
+.po-host-model span[role="status"] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.po-host-picker .ade-row-icon-btn { flex: none; }
+.po-host-skeleton {
+  width: 100%; min-width: 0; display: flex; flex-direction: column; gap: 13px;
+  padding: 20px 16px; pointer-events: none;
+}
+.po-host-skeleton span {
+  height: 12px; border-radius: 5px;
+  background: linear-gradient(105deg, transparent 30%, color-mix(in srgb, var(--po-text) 6%, transparent) 50%, transparent 70%)
+    100% 0 / 260% 100% color-mix(in srgb, var(--po-text) 6%, transparent);
+  animation: po-host-loading 1.65s ease-in-out infinite;
+}
+@keyframes po-host-loading { to { background-position: -65% 0; } }
+@media (prefers-reduced-motion: reduce) { .po-host-skeleton span { animation: none; } }
+.po-host-skeleton[data-kind="chat"] { max-width: 760px; margin: 0 auto; }
+.po-host-skeleton[data-kind="chat"] span:is(:first-child,:nth-child(5)) {
+  align-self: flex-end; height: 36px; border-radius: 14px; margin: 20px 0 12px;
+}
+.po-host-skeleton[data-kind="controls"] { flex-direction: row; justify-content: space-between; padding: 0; }
+.po-host-skeleton[data-kind="screen"] { margin: auto; padding: 10px; }
+.po-host-skeleton[data-kind="screen"] span { height: auto; aspect-ratio: 16/10; }
+.po-host-video-stage { display: flex; position: relative; flex: 1; min-height: 0; }
+.po-host-video-stage .personal-center { position: absolute; inset: 0; text-align: center; font-size: var(--po-ade-font-meta); }
+.po-host-video-stage .po-host-skeleton { margin: 0; padding: 0; }
+.personal-video:fullscreen { background: var(--po-ade-sidebar); }
+
+.personal-video[popover] {
+  position: fixed; inset: 0; margin: 0; padding: 0; border: 0; width: 100vw; height: 100dvh;
+  color: var(--po-text); background: var(--po-ade-sidebar);
+}

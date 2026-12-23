@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { RotateCw } from 'lucide-react';
 import type { AgentRun, AgentTool } from '@/features/agent/runtime/types';
 import { HostAgentMark } from '../agentMarks';
@@ -8,12 +8,14 @@ import { useAdeI18n } from '../i18n';
 import { useAdeRuntime } from '../store/adeRuntime';
 import { createEmptyTranscript } from '../store/machinePoolHelpers';
 import type { StagedImageAttachment } from '../types';
+import { historyFor } from './hostResources';
+import { HostSkeleton } from './HostSkeleton';
 import type { HostConnection } from './connection';
 import { type Chat, type Run, running, submit } from './directory';
 import { useHostPicker } from './HostPicker';
 import type { HostWorkspace } from './navigation';
 
-type Conversation = { client: HostConnection; selected: Chat; workspace: HostWorkspace };
+type Conversation = { client?: HostConnection; selected: Chat; workspace: HostWorkspace };
 const ignore = () => {};
 
 function toTool(tool: NonNullable<Run['tools']>[number]): AgentTool {
@@ -38,24 +40,28 @@ export function hostRun(run: Run): AgentRun {
   };
 }
 
-function useRuns(client: HostConnection, id: string) {
-  const [runs, show] = useState<Run[]>([]);
-  const [pending, setPending] = useState(!!id);
+function useRuns(client: HostConnection | undefined, id: string) {
+  const cached = id && client ? historyFor(client).chats.peek(id) : undefined;
+  const [runs, show] = useState<Run[]>(cached ?? []);
+  const [pending, setPending] = useState(!!id && !cached);
   const [failed, fail] = useState(false);
   const [attempt, retry] = useState(0);
   const refresh = () => retry(n => n + 1);
   useEffect(() => {
-    if (!id) return;
+    if (!client || !id) return;
     let live = true;
     let timer: ReturnType<typeof setTimeout>;
     const load = async () => {
       try {
-        const result = await client.chat<{ runs: Run[] }>({ op: 'get_runs', session_id: id }, id);
+        const snapshot = await historyFor(client).chats.read(id, async () => {
+          const result = await client.chat<{ runs: Run[] }>({ op: 'get_runs', session_id: id }, id);
+          if (!Array.isArray(result.runs) || result.runs.some(run => run.sessionId !== id)) throw new Error();
+          return result.runs;
+        }, attempt > 0);
         if (!live) return;
-        if (!Array.isArray(result.runs) || result.runs.some(run => run.sessionId !== id)) throw new Error();
-        show(result.runs);
+        show(snapshot);
         fail(false);
-        if (running(result.runs.at(-1))) timer = setTimeout(load, 1250);
+        if (running(snapshot.at(-1))) timer = setTimeout(load, 1250);
       } catch {
         if (live) fail(true);
       } finally {
@@ -75,11 +81,17 @@ function HostComposer({ selected, client, workspace, busy, disabled, onRun, stop
   const { dark } = useAdeRuntime();
   const [sending, send] = useState(false);
   const [uncertain, warn] = useState(false);
-  const [draft, edit] = useState('');
+  const { drafts } = workspace;
+  const [draft, setDraft] = useState(() => drafts.get(selected.id) ?? '');
+  const edit = (text: string) => {
+    setDraft(text);
+    if (text) drafts.set(selected.id, text);
+    else drafts.delete(selected.id);
+  };
   const [attachments, attach] = useState<StagedImageAttachment[]>([]);
-  const { picker, providerId, options, resetMode } = useHostPicker(workspace, selected.providerId);
+  const { picker, providerId, options, resetMode, ready } = useHostPicker(workspace, selected.providerId);
   const post = async () => {
-    if (sending || disabled || uncertain || busy) return;
+    if (!client || !ready || sending || disabled || uncertain || busy) return;
     send(true);
     try {
       const run = await submit(client, {
@@ -91,11 +103,11 @@ function HostComposer({ selected, client, workspace, busy, disabled, onRun, stop
           { type: 'text', text: draft.trim() },
         ],
       });
-      edit('');
+      if (drafts.get(selected.id) === draft) edit('');
       attach([]);
       resetMode();
       onRun(run);
-      if (!selected.id) workspace.select({ id: run.sessionId, title: draft.trim(), providerId });
+      if (!selected.id && form.current) workspace.select({ id: run.sessionId, title: draft.trim(), providerId });
       workspace.refresh();
     } catch {
       warn(true);
@@ -103,12 +115,16 @@ function HostComposer({ selected, client, workspace, busy, disabled, onRun, stop
       send(false);
     }
   };
-  return <div className="po-host-compose">
+  const form = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!selected.id) form.current?.querySelector('textarea')?.focus({ preventScroll: true });
+  }, [selected]);
+  return <div ref={form} className="po-host-compose">
     {uncertain && <div className="ade-composer-notice" role="alert">{t('device.sentUnknown')}
       <button onClick={() => { warn(false); workspace.refresh(); }}>{t('device.again')}</button>
     </div>}
     <AdeComposer draft={draft} dark={dark} attachments={attachments} isEmptyTeamDraft={false} visibility="private"
-      isRunning={busy} isStopping={stopping} isBusy={sending} sendBlocked={disabled || uncertain}
+      isRunning={busy} isStopping={stopping} isBusy={sending} sendBlocked={!client || !ready || disabled || uncertain}
       placeholder={selected.id ? t('device.reply') : t('askPlaceholder')}
       onDraftChange={edit} onVisibilityChange={ignore} onAddAttachments={items => attach(old => [...old, ...items])}
       onRemoveAttachment={id => attach(old => old.filter(item => item.id !== id))}
@@ -117,18 +133,22 @@ function HostComposer({ selected, client, workspace, busy, disabled, onRun, stop
   </div>;
 }
 
+const PAGE_SIZE = 24;
+
 function ConversationPane({ selected, client, workspace }: Conversation) {
   const { t } = useAdeI18n();
   const { userId } = useAdeRuntime();
   const { runs, show, pending, failed, refresh } = useRuns(client, selected.id);
+  const [limit, extend] = useState(PAGE_SIZE);
+  const visibleRuns = useMemo(() => runs.slice(-limit).map(hostRun), [runs, limit]);
   const [resolving, resolve] = useState<string | null>(null);
   const [error, fail] = useState(false);
   const transcript = useMemo(() => ({
-    ...createEmptyTranscript(), sessionId: selected.id || null, loading: pending, runs: runs.map(hostRun),
+    ...createEmptyTranscript(), sessionId: selected.id || null, loading: pending, runs: visibleRuns, hasEarlier: runs.length > limit,
     error: failed || error ? t('device.readError') : null, resolving,
-  }), [selected.id, pending, runs, failed, error, t, resolving]);
+  }), [selected.id, pending, visibleRuns, runs.length, limit, failed, error, t, resolving]);
   const control = async (runId: string, action: object, key: string) => {
-    if (resolving) return;
+    if (!client || resolving) return;
     resolve(key);
     try {
       await client.chat({ op: 'control', run_id: runId, action }, selected.id);
@@ -143,12 +163,12 @@ function ConversationPane({ selected, client, workspace }: Conversation) {
   return <div className="ade-conversation-stage">
     <AdeTranscript projectId="" transcript={transcript} currentUserId={userId} isTeamSpace={false}
       ownerUserId={userId} ownerName={null} visibility="private" canRun
-      onLoadEarlier={ignore} onDismissError={() => { fail(false); refresh(); }}
+      onLoadEarlier={() => extend(value => value + PAGE_SIZE)} onDismissError={() => { fail(false); refresh(); }}
       onApprove={(id, call, allow) => void control(id, {
         action: 'resolve_approval', call_id: call, decision_id: crypto.randomUUID(), allow,
       }, call)}
       onOpenFile={() => workspace.reveal('files')} onOpenHtmlArtifact={ignore}
-      footerComposer={composer} />
+      loadingPlaceholder={<HostSkeleton kind="chat" />} footerComposer={composer} />
   </div>;
 }
 

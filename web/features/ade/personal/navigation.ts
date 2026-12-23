@@ -15,9 +15,11 @@ export interface HostWorkspace {
   caller?: Caller;
   error?: AdeMessageKey;
   directory?: Directory;
+  drafts: Map<string, string>;
   listError: boolean;
   providers: Provider[];
   loadingProviders: boolean;
+  providerError?: AdeMessageKey;
   refreshProviders: () => void;
   selected?: Chat;
   select: (chat: Chat) => void;

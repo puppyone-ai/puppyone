@@ -7,6 +7,8 @@ import { FilesBody, FilesSubbar } from '../drawer/DrawerFilesViews';
 import { sortFileNodes } from '../drawer/drawerFilesOps';
 import { useAdeI18n } from '../i18n';
 import { useAdeRuntime } from '../store/adeRuntime';
+import { HostSkeleton } from './HostSkeleton';
+import { HostReads } from './hostResources';
 import { PersonalMarkdown } from './PersonalMarkdown';
 import type { HostConnection } from './connection';
 
@@ -76,7 +78,7 @@ function Preview({ file, client, rootName, revision, onBack, onNavigate }: {
     <div className="personal-scroll">
       <article>
         {failed && t('device.preview')}
-        {!failed && text === undefined && t('device.loading')}
+        {!failed && text === undefined && <HostSkeleton kind="preview" />}
         {text !== undefined && (/\.(?:md|mdx|markdown)$/i.test(file.path)
           ? <PersonalMarkdown text={text} /> : <pre>{text}</pre>)}
       </article>
@@ -85,18 +87,22 @@ function Preview({ file, client, rootName, revision, onBack, onNavigate }: {
 }
 
 function useDirectory(client: HostConnection, path: string, revision: number) {
-  const [listing, show] = useState<Awaited<ReturnType<typeof readFolder>>>();
+  const { cache, load } = useMemo(() => ({
+    cache: new HostReads<Awaited<ReturnType<typeof readFolder>>>(12),
+    load: (dir: string) => readFolder(client, dir),
+  }), [client]);
+  const [loaded, show] = useState<{ path: string; result: Awaited<ReturnType<typeof readFolder>> }>();
+  const listing = loaded?.path === path ? loaded.result : cache.peek(path);
   const [failed, fail] = useState(false);
   const [attempt, retry] = useState(0);
   useEffect(() => {
     let live = true;
     fail(false);
-    show(undefined);
-    void readFolder(client, path).then(result => {
-      if (live) show(result);
+    void cache.read(path, () => load(path), revision > 0 || attempt > 0).then(result => {
+      if (live) show({ path, result });
     }).catch(() => { if (live) fail(true); });
     return () => { live = false; };
-  }, [path, client, revision, attempt]);
+  }, [path, cache, load, revision, attempt]);
   const listChildren = useCallback(async (dir: string) => (await readFolder(client, dir)).entries, [client]);
   return { listing, failed, listChildren, refresh: () => retry(n => n + 1) };
 }
