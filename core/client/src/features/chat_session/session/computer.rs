@@ -14,7 +14,6 @@ pub struct ComputerSelection {
     pub intent: Option<ComputerIntent>,
     pub hosts: Arc<Hosts>,
     pub access: CommandAccess,
-    pub reads: Vec<(String, crate::workspace::hosts::computer::Target)>,
     pub alias: String,
 }
 
@@ -148,11 +147,10 @@ impl ControllerCore {
         selection: ComputerSelection,
     ) -> Result<ComputerReference, SessionPortError> {
         let lease = runtime()
-            .block_on(Lease::open_with_files(
+            .block_on(Lease::open(
                 selection.hosts,
                 selection.access,
                 selection.alias,
-                selection.reads,
             ))
             .map_err(|_| {
                 SessionPortError::unavailable(crate::localization::t("agent.computer.unavailable"))

@@ -16,7 +16,10 @@ fn computer_hint_only_reaches_the_selected_provider_turn() {
     assert!(selection.is_none());
     assert!(sent.starts_with(original));
     assert!(sent.contains("fresh entry on later turns"));
-    assert!(sent.contains(" exec CNM -- "));
+    assert!(sent.contains(" bash CNM -- "));
+    for removed in [" exec CNM ", " folders CNM", " read CNM ", " ls CNM "] {
+        assert!(!sent.contains(removed));
+    }
     assert!(sent.contains("one-time approval"));
     assert!(sent.contains("before dispatch"));
     assert!(sent.contains("Never substitute"));

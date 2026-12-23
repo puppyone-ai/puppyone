@@ -16,20 +16,24 @@ async fn client(path: &Path) -> Session {
 async fn login_lock_is_released_before_command_and_logout_revokes_all_generations() {
     let dir = tempfile::tempdir().unwrap();
     let (desktop, _) = account_fixture();
+    let action = Action::Bash {
+        computer: "Studio Mac",
+        script: "pwd",
+    };
     let mut first = client(dir.path()).await;
     assert!(
         tokio::time::timeout(Duration::from_millis(80), acquire(dir.path()))
             .await
             .is_err()
     );
-    let _first_hosts = first.authorize(Action::List).await.unwrap().unwrap();
+    let _first_hosts = first.authorize(action).await.unwrap().unwrap();
     let mut second = client(dir.path()).await;
-    let _second_hosts = second.authorize(Action::List).await.unwrap().unwrap();
+    let _second_hosts = second.authorize(action).await.unwrap().unwrap();
     assert!(first.current() && second.current());
     let mut logout = client(dir.path()).await;
     assert!(logout.authorize(Action::Logout).await.unwrap().is_none());
     assert!(!first.current() && !second.current());
-    assert!(logout.authorize(Action::List).await.is_err());
+    assert!(logout.authorize(action).await.is_err());
     logout.generation.current().unwrap();
     assert!(!first.current());
     assert!(desktop.signed_in_binding().is_some());
