@@ -1,3 +1,5 @@
+import { chatCore } from './core/chatCore';
+import { AgentProtocolError } from './types';
 import type {
   AgentRun,
   AgentTool,
@@ -6,29 +8,6 @@ import type {
   HostChatRecordEvent,
   RunState,
 } from './types';
-
-const RUN_STATE_MAP: Record<string, RunState> = {
-  queued: 'queued',
-  running: 'running',
-  in_progress: 'running',
-  active: 'running',
-  waiting_approval: 'waiting_approval',
-  needs_approval: 'waiting_approval',
-  publishing: 'publishing',
-  completed: 'succeeded',
-  finished: 'succeeded',
-  succeeded: 'succeeded',
-  done: 'succeeded',
-  idle: 'succeeded',
-  stopped: 'stopped',
-  cancelled: 'stopped',
-  canceled: 'stopped',
-  interrupted: 'stopped',
-  failed: 'failed',
-  error: 'failed',
-  conflict: 'conflict',
-  outcome_unknown: 'outcome_unknown',
-};
 
 const COMPLETED_TOOL_STATES = new Set(['completed', 'succeeded', 'failed', 'error', 'done']);
 const TERMINAL_EVENT_FALLBACKS: Record<string, RunState> = {
@@ -71,8 +50,7 @@ function firstNonEmptyRecord(
 }
 
 function mapRunState(raw: string | undefined | null, fallback: RunState = 'running'): RunState {
-  const key = (raw ?? '').toLowerCase().replaceAll('-', '_');
-  return Object.hasOwn(RUN_STATE_MAP, key) ? RUN_STATE_MAP[key]! : fallback;
+  return chatCore.historyState(raw ?? '', fallback);
 }
 
 function mapToolState(raw: string | undefined | null, kind: string): AgentTool['state'] {
@@ -280,7 +258,14 @@ export function projectChatHistoryToRuns(
   const { session } = history;
   const providerId = asString(session.provider_id).trim();
   const resolvedAgentId = agentId || providerId;
-  const sorted = [...(history.events ?? [])].sort((a, b) => a.sequence - b.sequence);
+  const events = history.events ?? [];
+  const sequences = Float64Array.from(events, ({ sequence }) => {
+    if (!Number.isSafeInteger(sequence) || sequence < 0) {
+      throw new AgentProtocolError('Cloud Agent returned an invalid history cursor.');
+    }
+    return sequence;
+  });
+  const order = chatCore.historyOrder(sequences);
   const turns = new Map<string, TurnBuilder>();
   const turnOrder: string[] = [];
 
@@ -319,10 +304,8 @@ export function projectChatHistoryToRuns(
   };
 
   const finished = new Set<string>();
-  let previousSequence: number | undefined;
-  for (const event of sorted) {
-    if (event.sequence === previousSequence) continue;
-    previousSequence = event.sequence;
+  for (const index of order) {
+    const event = events[index];
     const envelope = asRecord(event.envelope);
     const payload = extractPayload(event);
     const kind = event.kind || asString(envelope.type);
