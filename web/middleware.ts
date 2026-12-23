@@ -1,3 +1,4 @@
+import { hostUpgrade } from '@/lib/hostUpgrade';
 import { NextResponse, type NextRequest } from 'next/server';
 import { createAuthServerClient } from '@/features/auth/supabase/server-client';
 import { safeNext } from '@/lib/safeNext';
@@ -26,6 +27,7 @@ function detectLocale(request: NextRequest): string {
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
+  if (pathname.startsWith('/api/host-socket/')) return hostUpgrade(request);
   const client = request.nextUrl.searchParams.get('client');
   const delegated = pathname === '/login' && (client === 'desktop' || client === 'website');
   const publicBillingReturn =
@@ -95,6 +97,7 @@ export async function middleware(request: NextRequest) {
 // Auth callbacks own their cookie exchange and are deliberately outside this middleware.
 export const config = {
   matcher: [
+    '/api/host-socket/:path*',
     '/:workspaceId([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})/:path*',
     '/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$|auth/callback|auth/confirm|oauth/callback|api).*)',
   ],

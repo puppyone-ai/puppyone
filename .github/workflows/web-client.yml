@@ -7,6 +7,7 @@ on:
     branches: [qubits, main]
     paths: &web_paths
       - 'web/**'
+      - 'vendor/russh/**'
       - 'core/contracts/src/agent/contract/chat_replay.rs'
       - 'contracts/host-agent-session-v2.json'
       - '.github/workflows/web-client.yml'
@@ -51,6 +52,9 @@ jobs:
           tar -xzf "$RUNNER_TEMP/bindgen.tar.gz" -C "$RUNNER_TEMP" "$name/wasm-bindgen"
           RUSTUP_TOOLCHAIN=1.97.1 WASM_BINDGEN="$RUNNER_TEMP/$name/wasm-bindgen" npm run wasm:build
           git diff --exit-code -- packages/chat-wasm
+          # ring includes C code. The module can differ between LLVM versions.
+          RUSTUP_TOOLCHAIN=1.97.1 WASM_BINDGEN="$RUNNER_TEMP/$name/wasm-bindgen" npm run host-wasm:build
+          npm run wasm:check
       - run: npm ci
       - name: Check standalone dependencies, UI snapshot and HTTP contracts
         run: |

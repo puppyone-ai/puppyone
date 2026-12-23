@@ -1,0 +1,10 @@
+{
+  "host-wasm/Cargo.toml": "803289629bc2a4a3d851a6d1d87349640c98e62ac19fdff82dcdb414b09cf4a2",
+  "host-wasm/Cargo.lock": "c9d765bf0d5c040f17e09ac0275cdb236da92c708d1fa4323298a0a8be7153ee",
+  "host-wasm/src/lib.rs": "bf4bcb0c0fa244c98f5622be5d0ecf5f196ab0d41f8c47c2959fcc492c19e40f",
+  "packages/host-wasm/host_core.js": "668527edb0f85eef3cc5566c7cc911df9ea55c812e2e80fa2f3172796cdd5057",
+  "packages/host-wasm/host_core.d.ts": "6c7611e0712bea515f4fbaa4b31890666de3ca0793b80fe92a3ee8635cc30273",
+  "packages/host-wasm/host_core_bg.wasm": "cbdd7d8bdeae8c9f06283d2295a188246312c58da3c722aa788b5345d565b95d",
+  "packages/host-wasm/host_core_bg.wasm.d.ts": "e75c2e1f6d005d5876c5ed04bae81f2614192fe7f927f7b71b673fc39deda7a2",
+  "russh": "f9523d9f216e9a42814dccc982af6083b6436c56a84b3e8d9bf6043096d14d75"
+}
