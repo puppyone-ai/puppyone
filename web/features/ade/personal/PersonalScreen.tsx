@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { Maximize2, Minimize2 } from 'lucide-react';
+import { Maximize2, Minimize2, MousePointer2 } from 'lucide-react';
 import { useAdeI18n, type AdeMessageKey } from '../i18n';
 import { type Caller, hostSocket } from './identity';
 import { type Display, screenFailure, stages, viewer } from './screenViewer';
 import { HostSkeleton } from './HostSkeleton';
+import { bindScreenControl } from './screenControl';
 
 type Status = { label: AdeMessageKey; action?: 'play' | 'retry' } | null;
 
@@ -24,10 +25,10 @@ function useScreenSize() {
       }
     };
     document.addEventListener('fullscreenchange', changed);
-    document.addEventListener('keydown', escape, true);
+    document.addEventListener('keydown', escape);
     return () => {
       document.removeEventListener('fullscreenchange', changed);
-      document.removeEventListener('keydown', escape, true);
+      document.removeEventListener('keydown', escape);
     };
   }, []);
   const toggle = async () => {
@@ -52,6 +53,26 @@ function useScreenSize() {
   return { surface, full, toggle };
 }
 
+type Mode = 'pending' | 'view' | 'ready' | 'active';
+
+function ControlButton({ mode, control }: {
+  mode: Mode; control: React.MutableRefObject<ReturnType<typeof bindScreenControl> | undefined>;
+}) {
+  const { t } = useAdeI18n();
+  if (mode === 'pending') return <span />;
+  if (mode === 'view') return <small title={t('device.screenControlOff')}>{t('device.viewOnly')}</small>;
+  const active = mode === 'active';
+  const label = t(active ? 'dr.releaseControl' : 'dr.takeControl');
+  return <button type="button" className={active ? 'ade-screen-tb-btn ade-screen-tb-btn-active' : 'ade-screen-tb-btn'}
+    aria-label={label}
+    onMouseDown={event => event.preventDefault()}
+    onClick={() => active ? control.current?.release() : control.current?.take()}>
+    <MousePointer2 size={13} strokeWidth={1.8} />
+    {label}
+    {active && <kbd className="ade-screen-esc-hint">esc</kbd>}
+  </button>;
+}
+
 export function PersonalScreen({ caller, registration }: { caller: Caller; registration: string }) {
   const { t } = useAdeI18n();
   const video = useRef<HTMLVideoElement>(null);
@@ -60,6 +81,8 @@ export function PersonalScreen({ caller, registration }: { caller: Caller; regis
   const [displays, list] = useState<Display[]>([]);
   const [status, setStatus] = useState<Status>({ label: 'device.connecting' });
   const [attempt, retry] = useState(0);
+  const control = useRef<ReturnType<typeof bindScreenControl>>();
+  const [mode, setMode] = useState<Mode>('pending');
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
@@ -73,6 +96,22 @@ export function PersonalScreen({ caller, registration }: { caller: Caller; regis
       controller.abort();
     };
     const fail = (code: string) => stop(screenFailure(code));
+    let channel: RTCDataChannel | null | undefined;
+    const input = (next: typeof channel) => {
+      if (next === channel && control.current) return;
+      control.current?.dispose();
+      control.current = undefined;
+      channel = next;
+      if (signal.aborted) return;
+      if (!visible || !next) {
+        setMode(next === null ? 'view' : 'pending');
+        return;
+      }
+      control.current = bindScreenControl(element, next, enabled => setMode(enabled ? 'active' : 'ready'),
+        () => fail('closed'));
+      setMode('ready');
+    };
+    setMode('pending');
     const stage = (key: keyof typeof stages) => {
       if (signal.aborted || visible) return;
       clearTimeout(timer);
@@ -84,6 +123,7 @@ export function PersonalScreen({ caller, registration }: { caller: Caller; regis
       if (signal.aborted || !element.videoWidth) return;
       clearTimeout(timer);
       visible = true;
+      input(channel);
       setStatus(null);
     };
     const blocked = () => {
@@ -102,7 +142,7 @@ export function PersonalScreen({ caller, registration }: { caller: Caller; regis
     stage('signaling');
     void hostSocket(caller, 'screen', registration, signal).then(ws => {
       if (signal.aborted) return;
-      const accept = viewer(ws, element, signal, display, { stage, fail, blocked });
+      const accept = viewer(ws, element, signal, display, { stage, fail, blocked, input });
       ws.onclose = () => fail('closed');
       let queue = Promise.resolve();
       ws.onmessage = event => {
@@ -117,7 +157,7 @@ export function PersonalScreen({ caller, registration }: { caller: Caller; regis
 
   return <div className="personal-video" ref={surface}>
     <div className="ade-drawer-subbar">
-      <small>{t('device.viewOnly')}</small>
+      <ControlButton mode={status ? 'pending' : mode} control={control} />
       {displays.length > 1 && <select aria-label={t('device.display')}
         value={displays.find(item => item.id === display)?.id || displays[0].id}
         onChange={event => choose(event.target.value)}>
@@ -129,8 +169,10 @@ export function PersonalScreen({ caller, registration }: { caller: Caller; regis
         {full ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
       </button>}
     </div>
-    <div className="po-host-video-stage">
-      <video ref={video} muted playsInline autoPlay style={{ opacity: status ? 0 : 1 }} />
+    <div className="po-host-video-stage" data-mode={status ? 'pending' : mode}>
+      <video ref={video} muted playsInline autoPlay tabIndex={-1}
+        aria-label={t('dr.screen')} style={{ opacity: status ? 0 : 1 }} />
+      {!status && mode === 'ready' && <span className="po-host-control-hint">{t('device.screenControlHint')}</span>}
       {status && <div role="status" className="personal-center">
         {!status.action && <HostSkeleton kind="screen" />}
         {status.action !== 'play' && t(status.label)}

@@ -11,8 +11,6 @@ import {
 } from './screenRuntime';
 import { useAdeI18n } from '../i18n';
 
-const WHEEL_STEP_PX = 24;
-const MAX_WHEEL_STEPS = 16;
 const COMPACT_TOOLBAR_WIDTH = 380;
 
 function ScreenViewportStage({
@@ -43,7 +41,6 @@ function ScreenViewportStage({
   children: React.ReactNode;
 }) {
   const lastMoveAtRef = useRef<number>(0);
-  const wheelAccRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
 
   // If the user presses a mouse button inside the remote picture and drags outside
   // before releasing, release the remote button cleanly without edge-clamping (S08).
@@ -66,7 +63,7 @@ function ScreenViewportStage({
     return () => window.removeEventListener('mouseup', onWindowMouseUp);
   }, [frameDims, input, interactive, runtime, stageRef]);
 
-  const sendPointer = (clientX: number, clientY: number, maskOverride?: number): boolean => {
+  const sendPointer = (clientX: number, clientY: number): boolean => {
     if (!interactive || !stageRef.current) return false;
     const pos = mapPointer(
       stageRef.current.getBoundingClientRect(),
@@ -77,8 +74,7 @@ function ScreenViewportStage({
     );
     if (!pos) return false;
     input.lastPos = pos;
-    const mask = maskOverride ?? input.buttons;
-    runtime.sendCommand({ kind: 'pointer', mask, x: pos[0], y: pos[1] });
+    runtime.sendCommand({ kind: 'pointer', mask: input.buttons, x: pos[0], y: pos[1] });
     return true;
   };
 
@@ -129,38 +125,7 @@ function ScreenViewportStage({
     );
     if (!mapped) return;
     e.preventDefault();
-    input.lastPos = mapped;
-    let scale = 1;
-    if (e.deltaMode === 1) scale = WHEEL_STEP_PX;
-    else if (e.deltaMode === 2) scale = 240;
-    wheelAccRef.current.x += e.deltaX * scale;
-    wheelAccRef.current.y += e.deltaY * scale;
-
-    const stepsY = Math.max(
-      -MAX_WHEEL_STEPS,
-      Math.min(MAX_WHEEL_STEPS, Math.trunc(wheelAccRef.current.y / WHEEL_STEP_PX)),
-    );
-    const stepsX = Math.max(
-      -MAX_WHEEL_STEPS,
-      Math.min(MAX_WHEEL_STEPS, Math.trunc(wheelAccRef.current.x / WHEEL_STEP_PX)),
-    );
-
-    if (stepsY !== 0) {
-      wheelAccRef.current.y -= stepsY * WHEEL_STEP_PX;
-      const bit = stepsY < 0 ? 1 << 3 : 1 << 4;
-      for (let i = 0; i < Math.abs(stepsY); i += 1) {
-        runtime.sendCommand({ kind: 'pointer', mask: input.buttons | bit, x: mapped[0], y: mapped[1] });
-        runtime.sendCommand({ kind: 'pointer', mask: input.buttons, x: mapped[0], y: mapped[1] });
-      }
-    }
-    if (stepsX !== 0) {
-      wheelAccRef.current.x -= stepsX * WHEEL_STEP_PX;
-      const bit = stepsX < 0 ? 1 << 5 : 1 << 6;
-      for (let i = 0; i < Math.abs(stepsX); i += 1) {
-        runtime.sendCommand({ kind: 'pointer', mask: input.buttons | bit, x: mapped[0], y: mapped[1] });
-        runtime.sendCommand({ kind: 'pointer', mask: input.buttons, x: mapped[0], y: mapped[1] });
-      }
-    }
+    for (const command of input.wheel(e, mapped)) runtime.sendCommand(command);
   };
 
   const handleKey = (e: React.KeyboardEvent, down: boolean) => {

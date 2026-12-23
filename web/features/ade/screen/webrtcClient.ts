@@ -60,8 +60,10 @@ export function buildScreenSignalUrl(projectId: string): string {
 }
 
 /** Desktop `encode_input_command`: compact DataChannel JSON. */
-export function encodeInputCommand(cmd: RfbCommand): string {
+export function encodeInputCommand(cmd: RfbCommand | { kind: 'control'; enabled: boolean }): string {
   switch (cmd.kind) {
+    case 'control':
+      return JSON.stringify({ t: 'control', enabled: cmd.enabled });
     case 'pointer':
       return JSON.stringify({ t: 'p', m: cmd.mask, x: cmd.x, y: cmd.y });
     case 'key':

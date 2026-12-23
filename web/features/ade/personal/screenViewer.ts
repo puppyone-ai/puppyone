@@ -2,8 +2,8 @@ import type { AdeMessageKey } from '../i18n';
 
 export type Display = { id: string };
 type Signal =
-  | { type: 'displays'; ticket: string; displays: Display[] }
-  | { type: 'session'; ice_servers: RTCIceServer[] }
+  | { type: 'displays'; ticket: string; displays: Display[]; control?: boolean }
+  | { type: 'session'; ice_servers: RTCIceServer[]; control?: boolean }
   | { type: 'answer'; sdp: string }
   | { type: 'ice'; candidate: string; sdp_mid?: string; sdp_mline_index?: number }
   | { type: 'error'; code: string };
@@ -30,13 +30,16 @@ type Callbacks = {
   stage: (value: keyof typeof stages) => void;
   fail: (code: string) => void;
   blocked: () => void;
+  // null means the Host only granted viewing. undefined suspends an existing lease.
+  input?: (channel: RTCDataChannel | null | undefined) => void;
 };
 
-// One gateway lease per viewer. ICE is relay-only. The input channel is
-// used solely to request keyframes (PLI), never keyboard or pointer input.
+// Mirror workspace/screen.rs admission. Negotiating a control-capable lease
+// doesn't enable input until the user explicitly takes control of a live frame.
 export function viewer(ws: WebSocket, video: HTMLVideoElement, signal: AbortSignal, display: string,
-  { stage, fail, blocked }: Callbacks) {
+  { stage, fail, blocked, input: onInput }: Callbacks) {
   let peer: RTCPeerConnection | undefined;
+  let allowed = false;
   let disconnect: ReturnType<typeof setTimeout> | undefined;
   let offerDeadline: ReturnType<typeof setTimeout> | undefined;
   let offer: string | undefined;
@@ -55,11 +58,14 @@ export function viewer(ws: WebSocket, video: HTMLVideoElement, signal: AbortSign
   signal.addEventListener('abort', () => {
     clearTimeout(offerDeadline);
     clearTimeout(disconnect);
+    onInput?.(undefined);
     peer?.close();
     video.srcObject = null;
   }, { once: true });
 
-  function start(servers: RTCIceServer[]) {
+  function start(servers: RTCIceServer[], granted?: boolean) {
+    if (granted === false) allowed = false;
+    if (!allowed) onInput?.(null);
     if (!servers?.length) throw new Error('relay');
     const pc = new RTCPeerConnection({ iceServers: servers, iceTransportPolicy: 'relay', bundlePolicy: 'max-bundle' });
     peer = pc;
@@ -68,7 +74,13 @@ export function viewer(ws: WebSocket, video: HTMLVideoElement, signal: AbortSign
     const keyframe = () => {
       if (!signal.aborted && input.readyState === 'open') input.send(JSON.stringify({ t: 'pli' }));
     };
-    input.onopen = keyframe;
+    const ready = () => {
+      if (signal.aborted || input.readyState !== 'open') return;
+      keyframe();
+      if (allowed && pc.connectionState === 'connected') onInput?.(input);
+    };
+    input.onopen = ready;
+    input.onclose = input.onerror = () => { if (!signal.aborted) fail('closed'); };
     pc.ontrack = event => {
       if (signal.aborted) return;
       video.srcObject = event.streams[0] ?? new MediaStream([event.track]);
@@ -81,10 +93,13 @@ export function viewer(ws: WebSocket, video: HTMLVideoElement, signal: AbortSign
       if (signal.aborted) return;
       clearTimeout(disconnect);
       if (pc.connectionState === 'failed') fail('relay');
-      if (pc.connectionState === 'disconnected') disconnect = setTimeout(() => fail('relay'), 8000);
+      if (pc.connectionState === 'disconnected') {
+        if (allowed) onInput?.(undefined);
+        disconnect = setTimeout(() => fail('relay'), 8000);
+      }
       if (pc.connectionState === 'connected') {
         stage('video');
-        keyframe();
+        ready();
       }
     };
     pc.onicecandidate = ({ candidate }) => {
@@ -105,15 +120,16 @@ export function viewer(ws: WebSocket, video: HTMLVideoElement, signal: AbortSign
   return async (message: Signal) => {
     if (signal.aborted) return;
     if (message.type === 'error') throw new Error(message.code);
-    if (message.type === 'displays') {
+    if (message.type === 'displays' && !peer) {
       const selected = message.displays.find(item => item.id === display) ?? message.displays[0];
       if (!selected) throw new Error('no_desktop');
-      send({ type: 'select', ticket: message.ticket, display: selected.id, control: false });
+      allowed = message.control === true;
+      send({ type: 'select', ticket: message.ticket, display: selected.id, control: allowed });
       return message.displays;
     }
     if (message.type === 'session' && !peer) {
       stage('relay');
-      const pc = start(message.ice_servers);
+      const pc = start(message.ice_servers, message.control);
       const description = await pc.createOffer();
       offer = description.sdp;
       await pc.setLocalDescription(description);

@@ -202,6 +202,15 @@
 .po-host-skeleton[data-kind="screen"] { margin: auto; padding: 10px; }
 .po-host-skeleton[data-kind="screen"] span { height: auto; aspect-ratio: 16/10; }
 .po-host-video-stage { display: flex; position: relative; flex: 1; min-height: 0; }
+.po-host-video-stage[data-mode="ready"] video { cursor: pointer; }
+.po-host-video-stage[data-mode="active"] video { touch-action: none; outline: none; }
+.po-host-control-hint {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  padding: 6px 12px; border-radius: 999px; white-space: nowrap;
+  background: var(--po-ade-sidebar); color: var(--po-text);
+  font-size: var(--po-ade-font-meta); pointer-events: none; opacity: 0;
+}
+.po-host-video-stage:hover .po-host-control-hint { opacity: 1; }
 .po-host-video-stage .personal-center { position: absolute; inset: 0; text-align: center; font-size: var(--po-ade-font-meta); }
 .po-host-video-stage .po-host-skeleton { margin: 0; padding: 0; }
 .personal-video:fullscreen { background: var(--po-ade-sidebar); }
