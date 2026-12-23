@@ -382,7 +382,7 @@ fn computer_picker_in_first_turn_passes_a_reference_only_after_selection(cx: &mu
             match change {
                 0 => saved.account = "0".repeat(64),
                 1 => saved.registration = "replaced".into(),
-                _ => saved.reads[0].1 += 1,
+                _ => saved.commands[0].1 += 1,
             }
             assert!(panel.computer.selection(&stale, window, cx).is_err());
         }
@@ -397,7 +397,7 @@ fn computer_picker_in_first_turn_passes_a_reference_only_after_selection(cx: &mu
             selection.access,
             crate::workspace::hosts::computer::cli::CommandAccess::MentionOnly
         ));
-        assert_eq!(selection.reads.len(), 1);
+        assert!(selection.intent.unwrap().selection.reads.is_empty());
     });
     cx.simulate_input("continue");
     draw(cx);

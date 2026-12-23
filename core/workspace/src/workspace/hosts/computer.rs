@@ -109,28 +109,18 @@ pub enum Output {
 }
 
 impl Hosts {
-    /// A delegated reader gets exactly one Files request on its own connection.
-    async fn computer_read(
-        &self,
-        target: &Target,
-        request: super::protocol::Request,
-    ) -> Result<serde_json::Value, HostError> {
-        use super::protocol::Request;
-        if target.purpose != Purpose::Read
-            || !matches!(request, Request::List { .. } | Request::Read { .. })
-        {
-            return Err(HostError::new("not_allowed"));
+    /// Bash is started only by the target Host. Preserve the script as one
+    /// literal argument through the SSH command encoder, including newlines.
+    pub async fn computer_bash(&self, target: &Target, script: &str) -> Result<Command, HostError> {
+        if !cli::valid_script(script) {
+            return Err(HostError::new("invalid_request"));
         }
-        let (access, _) = self.connect(&target.folder, Some(target)).await?;
-        access.files().await?.request(&request).await
+        let argv = ["bash", "--noprofile", "--norc", "-c", script].map(str::to_owned);
+        self.computer_exec(target, &argv).await
     }
 
     /// One connection per non-interactive command. No implicit retries.
-    pub async fn computer_exec(
-        &self,
-        target: &Target,
-        argv: &[String],
-    ) -> Result<Command, HostError> {
+    async fn computer_exec(&self, target: &Target, argv: &[String]) -> Result<Command, HostError> {
         if target.purpose != Purpose::Exec {
             return Err(HostError::new("not_allowed"));
         }

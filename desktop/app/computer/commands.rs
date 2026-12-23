@@ -1,9 +1,9 @@
 use po_workspace::workspace::hosts::{
-    computer::{Output, Target},
+    computer::{Output, Target, cli::parse_bash},
     lines::HostError,
     remote::{Device, Hosts},
 };
-use std::io::Write;
+use std::io::{self, IsTerminal, Write};
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub(super) enum Action<'a> {
@@ -11,12 +11,7 @@ pub(super) enum Action<'a> {
     Version,
     Login,
     Logout,
-    List,
-    Exec {
-        computer: &'a str,
-        folder: Option<&'a str>,
-        argv: &'a [String],
-    },
+    Bash { computer: &'a str, script: &'a str },
 }
 
 impl<'a> Action<'a> {
@@ -28,28 +23,9 @@ impl<'a> Action<'a> {
                 "-V" | "--version" => Some(Self::Version),
                 "login" => Some(Self::Login),
                 "logout" => Some(Self::Logout),
-                "list" => Some(Self::List),
                 _ => None,
             },
-            [op, computer, rest @ ..] if op == "exec" && !computer.trim().is_empty() => {
-                let (folder, rest) = match rest {
-                    [flag, value, tail @ ..] if flag == "--folder" && !value.trim().is_empty() => {
-                        (Some(value.as_str()), tail)
-                    }
-                    _ => (None, rest),
-                };
-                let [separator, argv @ ..] = rest else {
-                    return None;
-                };
-                (separator == "--" && argv.first().is_some_and(|v| !v.is_empty())).then_some(
-                    Self::Exec {
-                        computer,
-                        folder,
-                        argv,
-                    },
-                )
-            }
-            _ => None,
+            _ => parse_bash(args).map(|(computer, script)| Self::Bash { computer, script }),
         }
     }
 }
@@ -76,36 +52,64 @@ pub(super) struct Selection {
 pub(super) fn select(
     devices: &[Device],
     computer: &str,
-    folder: Option<&str>,
+    choose: impl FnOnce(&[String]) -> Option<usize>,
 ) -> Result<Selection, &'static str> {
     let mut devices = devices
         .iter()
         .filter(|d| personal(d) && matches(computer, &d.id, &d.name));
     let device = devices
         .next()
-        .ok_or("Unknown personal computer. Run 'computer list'.")?;
+        .ok_or("Unknown personal computer. Check the device name in PuppyOne.")?;
     if devices.next().is_some() {
         return Err("Multiple computers have that name. Specify the computer ID.");
     }
     if !device.online || device.state != "active" {
         return Err("The selected computer is offline or paused.");
     }
-    let mut folders = device.folders.iter().filter(|f| match folder {
-        Some(key) => matches(key, &f.id, &f.name),
-        None => Target::resolve(device, &f.id).is_some(),
-    });
-    let first = folders
-        .next()
-        .ok_or("No matching folder with Shell access.")?;
-    if folders.next().is_some() {
-        return Err("Multiple folders match. Specify --folder with the folder ID.");
-    }
+    let choices: Vec<_> = device
+        .folders
+        .iter()
+        .filter_map(|folder| {
+            let target = Target::resolve(device, &folder.id)?;
+            Some((target, format!("{:?} ({})", folder.name, folder.id)))
+        })
+        .collect();
+    let index = match choices.len() {
+        0 => return Err("No project allows Bash on this computer. Home is not a command target."),
+        1 => 0,
+        _ => choose(
+            &choices
+                .iter()
+                .map(|(_, label)| label.clone())
+                .collect::<Vec<_>>(),
+        )
+        .ok_or("Select a project in an interactive terminal. No command was sent.")?,
+    };
+    let (target, folder) = choices
+        .into_iter()
+        .nth(index)
+        .ok_or("Invalid project selection.")?;
     Ok(Selection {
-        target: Target::resolve(device, &first.id)
-            .ok_or("Shell access is unavailable for the selected folder.")?,
+        target,
         computer: format!("{:?} ({})", device.name, device.id),
-        folder: format!("{:?} ({})", first.name, first.id),
+        folder,
     })
+}
+
+// Project choice stays on the initiating computer, outside the Bash script.
+// Never take a default or read a choice from piped data.
+fn choose_project(labels: &[String], err: &mut impl Write) -> Option<usize> {
+    if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
+        return None;
+    }
+    for (i, label) in labels.iter().enumerate() {
+        writeln!(err, "  {}  {label}", i + 1).ok()?;
+    }
+    write!(err, "Choose a project (Enter to cancel): ").ok()?;
+    err.flush().ok()?;
+    let mut line = String::new();
+    io::stdin().read_line(&mut line).ok()?;
+    line.trim().parse::<usize>().ok()?.checked_sub(1)
 }
 
 const UNKNOWN: &str = "Command outcome unknown. Do not retry automatically.";
@@ -126,39 +130,12 @@ pub(super) async fn execute(
     confirm: impl FnOnce(&str) -> bool,
 ) -> Result<u32, String> {
     let devices = hosts.catalog().await.map_err(failure)?;
-    if action == Action::List {
-        // Quote labels so a remote name cannot inject terminal control sequences.
-        for device in devices.iter().filter(|d| personal(d)) {
-            let status = if device.state != "active" {
-                "paused"
-            } else if device.online {
-                "online"
-            } else {
-                "offline"
-            };
-            writeln!(out, "{}  {status:<7}  {:?}", device.id, device.name)
-                .map_err(|e| e.to_string())?;
-            for folder in device
-                .shared_paths()
-                .filter(|f| !f.is_home && f.access().execution.terminal)
-            {
-                writeln!(out, "  --folder {}  {:?}", folder.id, folder.name)
-                    .map_err(|e| e.to_string())?;
-            }
-        }
-        return Ok(0);
-    }
-    let Action::Exec {
-        computer,
-        folder,
-        argv,
-    } = action
-    else {
-        return Err("Expected list or exec.".into());
+    let Action::Bash { computer, script } = action else {
+        return Err("Expected a Bash script.".into());
     };
-    let selected = select(&devices, computer, folder)?;
+    let selected = select(&devices, computer, |labels| choose_project(labels, err))?;
     let details = format!(
-        "Run this command once?\n\nComputer  {}\nFolder  {}\nArguments  {argv:?}",
+        "Run this command once?\n\nComputer  {}\nFolder  {}\nBash  {script:?}",
         selected.computer, selected.folder
     );
     if details.len() > 1024 {
@@ -168,7 +145,7 @@ pub(super) async fn execute(
         return Err("Command not approved or confirmation unavailable.".into());
     }
     let mut command = hosts
-        .computer_exec(&selected.target, argv)
+        .computer_bash(&selected.target, script)
         .await
         .map_err(failure)?;
     loop {
