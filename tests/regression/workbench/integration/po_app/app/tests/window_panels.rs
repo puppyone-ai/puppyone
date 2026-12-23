@@ -129,6 +129,20 @@ fn only_a_mounted_appearance_panel_owns_a_webview(cx: &mut TestAppContext) {
     wear_panel_style(&view, cx, Some("matinee"));
     assert!(cx.debug_bounds("window-panel-matinee/douyin").is_some());
     assert_eq!(hosts(cx), before);
+
+    // The SDK already excludes the open drawer from the available width.
+    // On a wide display, the video should stay beside all three default columns.
+    cx.simulate_resize(size(px(1512.), px(868.)));
+    view.update(cx, |s, cx| {
+        s.panes.update(cx, |p, cx| p.set_right_open(true, cx));
+        cx.notify();
+    });
+    settle(cx);
+    let video = cx.debug_bounds("window-panel-matinee/douyin").unwrap();
+    assert!(
+        video.left() > px(900.) && video.top() < px(100.),
+        "{video:?}"
+    );
 }
 
 #[gpui::test]

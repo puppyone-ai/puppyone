@@ -194,9 +194,13 @@ pub fn view(cx: &Ui) -> View {
     let c = cx.colors();
     let closed = cx.window_toggled(COLLAPSED);
     let hongguo = cx.window_toggled(HONGGUO);
-    // Leave space for the conversation even when Files is open.
-    let reserve =
-        422. + if cx.sidebar_open() { 250. } else { 0. } + if cx.drawer_open() { 360. } else { 0. };
+    // Ui::width already excludes the open context drawer.
+    let reserve = 422.
+        + if cx.sidebar_open() {
+            official::panes::DEFAULT_AGENT_WIDTH
+        } else {
+            0.
+        };
     let available = cx.width() - reserve;
     let stacked = available < 280.;
     let edge = if cx.width() < 680. { 6. } else { 9. };
