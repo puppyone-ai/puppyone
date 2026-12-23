@@ -1,9 +1,9 @@
 //! One footer trigger. The current organization owns the plan; the account owns AI credit.
 use super::*;
-use crate::features::{billing_ui::*, cloud, model_connections as models};
-use crate::ui::components::ButtonVariant;
+use crate::features::{billing_ui::secondary, cloud, model_connections as models};
+use crate::ui::components::SurfaceElevation;
 
-const ORGANIZATION_MENU_WIDTH: f32 = 320.;
+const ORGANIZATION_MENU_WIDTH: f32 = 300.;
 
 pub(super) struct Readings {
     namespace: String,
@@ -122,7 +122,11 @@ impl AgentSidebar {
         self.account_billing = None;
     }
 
-    fn organization_header(&self, t: Theme, cx: &Context<Self>) -> Option<AnyElement> {
+    fn organization_section(
+        &self,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Option<(AnyElement, Vec<MenuItem>)> {
         use crate::features::settings::usage_summary;
         use crate::workspace::cloud::machines::PlanKey;
         let active = cloud::active_organization(cx);
@@ -154,41 +158,17 @@ impl AgentSidebar {
         let show_plan = snapshot.is_some_and(|s| {
             s.can_manage_billing == Some(true) && s.organization.as_deref() == Some(&org.id)
         });
-        let ty = theme::ty();
-        let sp = visuals::spacing();
-        // Keep the prototype's columns stable across system fonts. At larger
-        // sizes or for longer translations, let the actions wrap as a pair.
-        let columns = match crate::localization::current_id().code() {
-            "en" if ty.ui.hint <= 13. => Some((4., 3.)),
-            "zh-Hans" => Some((1., 1.)),
-            _ => None,
-        };
-        let button = |id, key, icon: &'static str, plan: bool| {
+        let item = |id: &'static str, key: &'static str, icon: &'static str, plan: bool| {
             let target = org.id.clone();
             let authority = cloud::current_memberships(cx)
                 .and_then(|m| m.authority())
                 .map(str::to_owned);
-            action(id, tr(key), ButtonVariant::Outline)
-                .min_w_0()
-                .leading(
-                    Icon::new(icon)
-                        .with_size(px(sp.group))
-                        .color(t.sidebar_text),
-                )
-                .flex_grow(1.)
-                .when_some(columns, |b, (settings, billing)| {
-                    b.flex_basis(px(0.))
-                        .flex_grow(if plan { billing } else { settings })
-                })
-                .max_w_full()
-                .h(px(theme::control() - sp.micro))
-                .text_size(px(ty.ui.hint))
-                .line_height(px(ty.left.line_height))
-                .text_color(theme::mix(t.text, t.muted, 0.58))
-                .font_weight(FontWeight::NORMAL)
-                .border_color(t.border_strong)
-                .px(px(sp.compact))
-                .on_click(cx.listener(move |s, _, _, cx| {
+            let host = cx.weak_entity();
+            MenuItem::new(tr(key))
+                .selector(id)
+                .icon(icon)
+                .color(t.text)
+                .on_click(move |_, cx| {
                     if authority.is_none()
                         || cloud::current_memberships(cx).and_then(|m| m.authority())
                             != authority.as_deref()
@@ -196,71 +176,57 @@ impl AgentSidebar {
                     {
                         return;
                     }
-                    let action = if plan {
-                        AgentSidebarEvent::ManagePlan(target.clone())
-                    } else {
-                        AgentSidebarEvent::OpenSettings(Page::SpaceSettings)
-                    };
-                    s.close_account_menu();
-                    cx.emit(action);
-                    cx.notify();
-                }))
+                    let _ = host.update(cx, |s, cx| {
+                        let action = if plan {
+                            AgentSidebarEvent::ManagePlan(target.clone())
+                        } else {
+                            AgentSidebarEvent::OpenSettings(Page::SpaceSettings)
+                        };
+                        s.close_account_menu();
+                        cx.emit(action);
+                        cx.notify();
+                    });
+                })
         };
-        let actions = h_flex()
+        let mut actions = vec![item(
+            "ade-organization-settings",
+            "native.organization.settings",
+            "settings",
+            false,
+        )];
+        if show_plan {
+            actions.push(item(
+                "ade-account-plan",
+                "native.organization.billing",
+                "credit-card",
+                true,
+            ));
+        }
+        let ty = theme::ty().left;
+        let sp = visuals::spacing();
+        let header = v_flex()
             .w_full()
             .min_w_0()
-            .flex_wrap()
-            .mt(px(sp.block))
-            .gap(px(sp.inline))
-            .child(button(
-                "ade-organization-settings",
-                "native.organization.settings",
-                "settings",
-                false,
-            ))
-            .when(show_plan, |d| {
-                d.child(button(
-                    "ade-account-plan",
-                    "native.organization.billing",
-                    "credit-card",
-                    true,
-                ))
-            });
-        Some(
-            v_flex()
-                .w_full()
-                .min_w_0()
-                .px(px(sp.content))
-                .py(px(sp.normal))
-                .child(
-                    v_flex()
-                        .w_full()
-                        .min_w_0()
-                        .gap(px(sp.micro))
-                        .child(
-                            div()
-                                .text_size(px(ty.ui.label))
-                                .line_height(px(ty.left.line_height + sp.micro))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(t.text)
-                                .truncate()
-                                .child(cloud::machine_name(org)),
-                        )
-                        .children(detail.map(|line| {
-                            div()
-                                .text_size(px(ty.left.meta))
-                                .line_height(px(ty.left.line_height))
-                                .text_color(t.muted)
-                                .child(line)
-                        })),
-                )
-                .child(actions)
-                .children(
-                    plan.and_then(|p| p.hours)
-                        .map(|h| h.view("ade-hours-meter", true, t).mt(px(sp.group))),
-                )
-                .into_any_element(),
-        )
+            .px(px(metric::MENU_ITEM_PADDING_INLINE))
+            .py(px(sp.normal))
+            .text_size(px(ty.content))
+            .line_height(px(ty.line_height))
+            .font_weight(FontWeight::NORMAL)
+            .text_color(t.text)
+            .child(div().min_w_0().truncate().child(cloud::machine_name(org)))
+            .children(detail.map(|line| {
+                div()
+                    .mt(px(sp.micro))
+                    .text_size(px(ty.meta))
+                    .text_color(t.muted)
+                    .child(line)
+            }))
+            .children(
+                plan.and_then(|p| p.hours)
+                    .map(|h| h.view("ade-hours-meter", true, t).mt(px(sp.section))),
+            )
+            .into_any_element();
+        Some((header, actions))
     }
 
     pub(super) fn organization_menu(
@@ -291,8 +257,8 @@ impl AgentSidebar {
         };
         let account = navigate(Page::Account);
         let general = navigate(Page::General);
-        let header = (!details)
-            .then(|| self.organization_header(t, cx))
+        let organization = (!details)
+            .then(|| self.organization_section(t, cx))
             .flatten();
         let wallet = details.then(|| self.personal_credit(t, cx)).flatten();
         let host = cx.weak_entity();
@@ -308,12 +274,8 @@ impl AgentSidebar {
             let width =
                 px(ORGANIZATION_MENU_WIDTH).min(window.viewport_size().width - px(sp.panel));
             let menu = menu
-                .variant(MenuVariant::Project)
-                .fill(t.overlay)
-                .palette(Theme {
-                    shell_divider: t.border_strong,
-                    ..t
-                })
+                .variant(MenuVariant::SidebarAction)
+                .elevation(SurfaceElevation::Project)
                 .w(width)
                 .max_w(width);
             if details {
@@ -333,8 +295,12 @@ impl AgentSidebar {
                 );
             }
             let mut menu = menu;
-            if let Some(header) = header {
-                menu = menu.child_element(header).separator();
+            if let Some((header, actions)) = organization {
+                menu = menu
+                    .child_element(header)
+                    .separator()
+                    .items(actions)
+                    .separator();
             }
             if !organizations.is_empty() {
                 menu = menu.items(organizations).separator();
@@ -342,13 +308,14 @@ impl AgentSidebar {
             menu.item(
                 MenuItem::new(tr("settings.sidebar.account"))
                     .selector("ade-personal-account")
-                    .color(t.sidebar_text)
+                    .icon("user-round")
+                    .color(t.text)
                     .trailing(
                         h_flex()
                             .gap(px(sp.normal))
                             .child(
                                 div()
-                                    .max_w(width * 0.6)
+                                    .max_w(width * 0.5)
                                     .truncate()
                                     .text_size(px(theme::ty().left.meta))
                                     .text_color(t.muted)

@@ -127,14 +127,15 @@ pub(in crate::app) fn organization_items(
         }
         let mut row = MenuItem::new(cloud::machine_name(org))
             .selector(format!("account-organization-{org_id}"))
-            .icon_element(cloud::machine_mark(org).into_any_element())
             .selected(selected)
             .on_click(move |_, cx| {
                 cloud::switch_organization(&key, &org_id, cx);
             });
-        if !include_current {
-            row = row.color(cx.palette().text);
-        }
+        row = if include_current {
+            row.icon_element(cloud::machine_mark(org).into_any_element())
+        } else {
+            row.icon("users").color(cx.palette().text)
+        };
         if let Some(plan) = &org.plan_id {
             let name = tr(&format!("native.plan.name.{}", PlanKey::of(plan).key())).to_owned();
             row = if include_current {
@@ -160,6 +161,7 @@ pub(in crate::app) fn organization_items(
             MenuItem::new(title).fact(true).label_view(
                 div()
                     .text_size(px(theme::ty().left.meta))
+                    .text_color(cx.palette().muted)
                     .child(title)
                     .into_any_element(),
             ),
@@ -171,7 +173,7 @@ pub(in crate::app) fn organization_items(
     items.push(if include_current {
         create
     } else {
-        create.color(cx.palette().sidebar_text)
+        create.color(cx.palette().text)
     });
     items
 }

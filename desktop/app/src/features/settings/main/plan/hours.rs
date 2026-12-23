@@ -35,11 +35,6 @@ impl HoursLeft {
         let ty = theme::ty();
         let spacing = visuals::spacing();
         let percent = self.remaining / self.total * 100.;
-        let color = if f::low_hours(percent) {
-            t.danger
-        } else {
-            t.text
-        };
         let left = if self.remaining > 0. && self.remaining < 0.1 {
             format!("<{}", f::hours(0.1))
         } else {
@@ -49,14 +44,64 @@ impl HoursLeft {
             .reset
             .as_deref()
             .map(f::short_date)
-            .filter(|s| !s.is_empty());
-        let meta = if compact { ty.left.meta } else { ty.ui.meta };
-        v_flex()
+            .filter(|s| !s.is_empty())
+            .map(|date| tf("native.plan.hoursReset", &[("date", date.into())]));
+        let total = tf(
+            "native.plan.hoursTotal",
+            &[("hours", format_decimal(self.total, 1).into())],
+        );
+        let remaining = div()
+            .debug_selector(move || format!("{id}-left"))
+            .flex_shrink_0()
+            .whitespace_nowrap()
+            .child(tf(
+                "settings.plan.hoursRemaining",
+                &[("hours", left.into())],
+            ));
+        let reading = v_flex()
             .w_full()
             .min_w_0()
+            .line_height(px(ty.left.line_height));
+        if compact {
+            return reading
+                .gap(px(spacing.inline))
+                .text_size(px(ty.left.content))
+                .font_weight(FontWeight::NORMAL)
+                .text_color(t.text)
+                .child(
+                    h_flex()
+                        .w_full()
+                        .min_w_0()
+                        .gap(px(spacing.compact))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(tr("native.plan.computerHours")),
+                        )
+                        .child(remaining),
+                )
+                .child(cells(id, Some(percent), true, t))
+                .child(
+                    h_flex()
+                        .w_full()
+                        .justify_between()
+                        .flex_wrap()
+                        .gap(px(spacing.inline))
+                        .text_size(px(ty.left.meta))
+                        .text_color(t.muted)
+                        .child(total)
+                        .children(reset),
+                );
+        }
+        let color = if f::low_hours(percent) {
+            t.danger
+        } else {
+            t.text
+        };
+        reading
             .gap(px(spacing.tight))
-            .text_size(px(meta))
-            .line_height(px(ty.left.line_height))
+            .text_size(px(ty.ui.meta))
             .text_color(t.muted)
             .child(
                 h_flex()
@@ -67,37 +112,20 @@ impl HoursLeft {
                     .child(
                         div()
                             .text_color(t.text)
-                            .text_size(px(if compact { ty.ui.hint } else { ty.ui.label }))
+                            .text_size(px(ty.ui.label))
                             .child(tr("native.plan.computerHours")),
                     )
-                    .child(tf(
-                        "native.plan.hoursTotal",
-                        &[("hours", format_decimal(self.total, 1).into())],
-                    )),
+                    .child(total),
             )
             .child(
                 h_flex()
                     .w_full()
                     .min_w_0()
                     .gap(px(spacing.compact))
-                    .when(compact, |d| d.mt(px(spacing.micro)))
-                    .child(div().flex_1().min_w_0().truncate().children(
-                        reset.map(|date| tf("native.plan.hoursReset", &[("date", date.into())])),
-                    ))
-                    .child(
-                        div()
-                            .debug_selector(move || format!("{id}-left"))
-                            .flex_shrink_0()
-                            .whitespace_nowrap()
-                            .font_family(theme::mono())
-                            .text_color(color)
-                            .child(tf(
-                                "settings.plan.hoursRemaining",
-                                &[("hours", left.into())],
-                            )),
-                    ),
+                    .child(div().flex_1().min_w_0().truncate().children(reset))
+                    .child(remaining.font_family(theme::mono()).text_color(color)),
             )
-            .child(cells(id, Some(percent), compact, t))
+            .child(cells(id, Some(percent), false, t))
     }
 }
 
@@ -123,7 +151,7 @@ pub(super) fn cells(id: &'static str, percent: Option<f64>, compact: bool, t: Th
         .w_full()
         .min_w_0()
         .h(px(if compact {
-            spacing.normal
+            spacing.inline
         } else {
             spacing.block
         }))
