@@ -433,7 +433,7 @@ impl super::UnifiedChatConversation {
                 .cursor_pointer()
                 .on_click(cx.listener(|this, _, _, _| this.session.reload_chat_computer()));
         } else if let Some(saved) = &state.chat_computer {
-            let same_account = super::account(cx).as_ref() == Some(&saved.account);
+            let same_account = hosts::saved_account_key(cx).as_ref() == Some(&saved.account);
             let peer = rows(cx).into_iter().find(|p| {
                 p.account == saved.account
                     && p.id == saved.device

@@ -143,18 +143,6 @@ impl Peer {
     }
 }
 
-// Stable across reconnects. hosts::current additionally checks the current
-// login instance and epoch, including when a prior account had the same name.
-fn account(cx: &App) -> Option<String> {
-    let (_, binding) = crate::features::cloud::account::broker_and_binding(cx)?;
-    let key = serde_json::json!([binding.environment.api(), binding.user]);
-    Some(
-        blake3::hash(key.to_string().as_bytes())
-            .to_hex()
-            .to_string(),
-    )
-}
-
 // Presence, read access and terminal access are three separate questions.
 fn rows(cx: &App) -> Vec<Peer> {
     if !flags::host_devices_available(cx) {
@@ -163,7 +151,7 @@ fn rows(cx: &App) -> Vec<Peer> {
     let Some(catalog) = hosts::current(cx) else {
         return Vec::new();
     };
-    let Some(account) = account(cx) else {
+    let Some(account) = hosts::saved_account_key(cx) else {
         return Vec::new();
     };
     catalog

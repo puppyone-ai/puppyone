@@ -98,6 +98,18 @@ struct AccountHosts {
 }
 impl Global for AccountHosts {}
 
+/// Stable across reconnects so a chat can remember the selected computer.
+/// Live operations must also use `current`, which checks login instance and epoch.
+pub(crate) fn saved_account_key(cx: &App) -> Option<String> {
+    let (_, binding) = crate::features::cloud::account::broker_and_binding(cx)?;
+    let key = serde_json::json!([binding.environment.api(), binding.user]);
+    Some(
+        blake3::hash(key.to_string().as_bytes())
+            .to_hex()
+            .to_string(),
+    )
+}
+
 fn account_key(binding: &crate::cloud::auth::model::Binding) -> String {
     serde_json::json!([
         binding.environment.api(),
