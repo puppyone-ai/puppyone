@@ -35,10 +35,9 @@ pub fn provider_spec() -> ProviderSpec {
             history_import: true,
         },
         brand: ProviderBrandSpec {
-            light_asset: Cow::Borrowed("codex-light.png"),
-            dark_asset: Some(Cow::Borrowed("codex-dark.png")),
-            brand_light_asset: Some(Cow::Borrowed("chatgpt.png")),
-            brand_dark_asset: Some(None),
+            // Raw image views use the same knot as the tintable navigation and launcher mark.
+            light_asset: Cow::Borrowed("chatgpt-light.png"),
+            dark_asset: Some(Cow::Borrowed("chatgpt-dark.png")),
             monochrome_svg: Some(Cow::Borrowed("agents/chatgpt-mark.svg")),
             brand_monochrome_svg: Some(Cow::Borrowed("agents/chatgpt-mark.svg")),
             launcher_svg: Some(Cow::Borrowed("agents/chatgpt-mark.svg")),

@@ -76,7 +76,7 @@ pub mod illustration {
     };
     const CODEX: Chip = Chip {
         id: codex::CANONICAL_ID,
-        border: 0x8ea2ff,
+        border: 0x999999,
     };
     const CURSOR: Chip = Chip {
         id: cursor::CANONICAL_ID,

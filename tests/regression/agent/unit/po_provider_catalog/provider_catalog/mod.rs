@@ -46,3 +46,21 @@ fn presentation_aliases_are_unambiguous_and_do_not_register_agents() {
         );
     }
 }
+
+#[test]
+fn codex_keeps_its_identity_and_uses_the_chatgpt_knot_on_every_surface() {
+    let spec = codex::provider_spec();
+    assert_eq!(spec.id.as_str(), "codex");
+    assert_eq!(spec.display_name, "Codex");
+    assert_eq!(spec.icon_key, "codex");
+    let template = Some("agents/chatgpt-mark.svg");
+    for dark in [false, true] {
+        assert_eq!(spec.brand.navigation_svg(dark), template);
+    }
+    assert_eq!(spec.brand.launcher_svg.as_deref(), template);
+    assert_eq!(spec.brand.brand_monochrome_svg.as_deref(), template);
+    assert_eq!(spec.brand.artwork(false), "chatgpt-light.png");
+    assert_eq!(spec.brand.artwork(true), "chatgpt-dark.png");
+    assert_eq!(spec.brand_light_asset(), spec.brand.artwork(false));
+    assert_eq!(spec.brand_dark_asset(), Some(spec.brand.artwork(true)));
+}

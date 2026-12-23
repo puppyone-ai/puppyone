@@ -4,6 +4,17 @@
       "filename": "light.png",
       "idiom": "universal",
       "scale": "3x"
+    },
+    {
+      "filename": "dark.png",
+      "idiom": "universal",
+      "scale": "3x",
+      "appearances": [
+        {
+          "appearance": "luminosity",
+          "value": "dark"
+        }
+      ]
     }
   ],
   "info": {

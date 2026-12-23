@@ -12,6 +12,19 @@ export function chatgptMask(png) {
     png.toString('base64') + '"/></svg>\n');
 }
 
+// Plain image views cannot apply a theme tint. Derive both inks from the
+// exact same cropped alpha mask as the sidebar and launcher.
+export function themedKnot(mask) {
+  const image = PNG.sync.read(raster('chatgpt-mark.svg', mask));
+  function ink(value) {
+    for (let i = 0; i < image.data.length; i += 4) {
+      image.data[i] = image.data[i + 1] = image.data[i + 2] = value;
+    }
+    return PNG.sync.write(image);
+  }
+  return { light: ink(0), dark: ink(255) };
+}
+
 export function raster(source, bytes) {
   let input = bytes;
   if (source.endsWith('.png')) {

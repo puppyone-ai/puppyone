@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { delimiter, dirname, join, relative, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
 import { parseArgs } from 'node:util';
-import { chatgptMask, navigationMask, raster } from './provider-marks/artwork.mjs';
+import { chatgptMask, navigationMask, raster, themedKnot } from './provider-marks/artwork.mjs';
 import { mobileCatalog } from './provider-marks/mobile.mjs';
 
 const { values: { check, 'cloud-web': cloud } } = parseArgs({
@@ -28,9 +28,13 @@ function emit(file, content) {
 }
 const mobile = (path, content) => emit(join(root, path), content);
 const publish = (path, content) => emit(join(web, path), content);
-const read = path => readFileSync(join(root, 'assets/agents', path));
+const agentFile = path => join(root, 'assets/agents', path);
+const read = path => outputs.get(agentFile(path)) ?? readFileSync(agentFile(path));
 const mask = chatgptMask(read('chatgpt.png'));
-emit(join(root, 'assets/agents/chatgpt-mark.svg'), mask);
+emit(agentFile('chatgpt-mark.svg'), mask);
+const knot = themedKnot(mask);
+emit(agentFile('chatgpt-light.png'), knot.light);
+emit(agentFile('chatgpt-dark.png'), knot.dark);
 
 const env = { ...process.env, PATH: process.env.PATH + delimiter + join(homedir(), '.cargo', 'bin') };
 const catalog = JSON.parse(execFileSync(process.env.CARGO || 'cargo', [
@@ -47,7 +51,7 @@ function copyAsset(source, extract) {
   const file = source.replace(/^agents\//, '');
   if (!/^(?:[a-z0-9_-]+\/)*[a-z0-9_-]+\.(svg|png)$/.test(file)) throw new Error('Invalid artwork ' + source);
   const url = '/icons/agents/' + file;
-  publish('public' + url, file === 'chatgpt-mark.svg' ? mask : read(file));
+  publish('public' + url, read(file));
   if (!extract) return url;
   const target = url.replace(/\.(svg|png)$/, '-navigation.png');
   const pixels = navigationMask(png(url));
