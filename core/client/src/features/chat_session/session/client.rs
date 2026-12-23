@@ -37,6 +37,7 @@ pub(super) struct ControllerCore {
     /// The draft's references, for machines that take them inline.
     pub(super) references: Mutex<InlineReferences>,
     pub(super) controls: Mutex<super::turn::ControlFeedback>,
+    pub(super) saved_computer: Mutex<super::computer::SavedComputer>,
     pub(super) computer: Mutex<Option<super::computer::ComputerTurn>>,
     /// The session's display as last read.
     pub(super) display: Mutex<FollowedDisplay>,
@@ -211,6 +212,7 @@ impl UnifiedSessionController {
             state: Mutex::new(state),
             references: Mutex::default(),
             controls: Mutex::default(),
+            saved_computer: Mutex::default(),
             computer: Mutex::default(),
             display: Mutex::default(),
             following: AtomicBool::new(false),
@@ -236,6 +238,7 @@ impl UnifiedSessionController {
             return;
         }
         self.core.revoke_computer();
+        self.core.invalidate_computer();
         let next_caps = next_port.capabilities();
         let next_provider = next_caps.providers.first().map(|p| p.id.clone());
         *self.core.port.lock().unwrap() = next_port.clone();
@@ -300,6 +303,7 @@ impl UnifiedSessionController {
         let pushes = self.core.pushes.load(Ordering::SeqCst);
         let mut state = merge(base, status, &display, pushes);
         self.core.reconcile_computer(&state);
+        self.restore_computer(&mut state, port);
         // Reconcile on the snapshot. An early push must not clear the
         // private request id that the in-flight receipt still needs.
         let shown = state.reconcile_submission(&display);

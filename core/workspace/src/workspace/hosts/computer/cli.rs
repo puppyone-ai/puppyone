@@ -107,6 +107,7 @@ impl Lease {
         fs::set_private_dir_permissions(dir)?;
         let binary = dir.join(ComputerReference::binary_name());
         let reference = ComputerReference {
+            intent: None,
             alias: alias.clone(),
             executable: binary
                 .to_str()

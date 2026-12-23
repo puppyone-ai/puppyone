@@ -1494,6 +1494,39 @@ fn native_discovery_skips_recorded_and_deleted_conversations() {
     });
 }
 
+#[test]
+fn chat_computer_is_separate_from_history_and_removed_on_delete() {
+    use super::chat_record_store::ComputerEdit;
+    use crate::agent::contract::session_port::ChatComputer;
+    run(async {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("chats.sqlite");
+        let (id, _, _) = record_conversation(&db_path, "Hello").await;
+        let store = ChatRecordStore::open(db_path);
+        let saved = ChatComputer {
+            account: "a".repeat(64),
+            device: "target".into(),
+            registration: "r1".into(),
+            alias: "Desk".into(),
+            reads: vec![("project".into(), 4)],
+            commands: vec![],
+        };
+        let edit = |session: &str, action| {
+            store.chat_computer("chat:/workspace".into(), session.into(), action)
+        };
+        edit(&id, ComputerEdit::Select(saved.clone()))
+            .await
+            .unwrap();
+        assert_eq!(edit(&id, ComputerEdit::Read).await.unwrap(), Some(saved));
+        assert_eq!(edit("fork", ComputerEdit::Read).await.unwrap(), None);
+        store
+            .soft_delete_session(id.clone(), "2026-12-23T10:00:00Z".into())
+            .await
+            .unwrap();
+        assert_eq!(edit(&id, ComputerEdit::Read).await.unwrap(), None);
+    });
+}
+
 /// Archive and delete reach a recorded conversation that is not open, and a
 /// failure to write the record is reported instead of swallowed.
 #[test]

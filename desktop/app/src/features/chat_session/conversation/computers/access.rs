@@ -1,9 +1,11 @@
 //! The editor only pins a computer. Ask for a project if and when the
 //! submitted turn first needs a command and has more than one choice.
+use super::{Choice, Peer};
 use super::{
     DraftComputer, PromptMention, Target, UnifiedChatConversation, UnifiedSessionState, hosts,
     local, mention, rows, t,
 };
+use crate::agent::contract::session_port::{ChatComputer, ComputerIntent};
 use crate::features::chat_session::session::ComputerSelection;
 use crate::localization::bidi_isolate;
 use crate::workspace::hosts::{computer::cli::CommandAccess, remote::Hosts};
@@ -17,6 +19,43 @@ pub(crate) struct Resolved {
     label: String,
     folders: Vec<(String, Target)>,
     reads: Vec<(String, Target)>,
+}
+
+impl Choice {
+    fn snapshot(&self) -> ChatComputer {
+        ChatComputer {
+            account: self.account.clone(),
+            device: self.device.clone(),
+            registration: self.registration.clone(),
+            alias: self.alias.clone(),
+            reads: self.reads.iter().map(Target::folder_revision).collect(),
+            commands: self.targets.iter().map(Target::folder_revision).collect(),
+        }
+    }
+}
+
+impl Peer {
+    // Rebuild from live targets only. Never accept a new registration, folder,
+    // revision or action just because the alias still matches.
+    pub(super) fn restore(&self, saved: &ChatComputer) -> Option<Choice> {
+        if self.status.is_some()
+            || self.account != saved.account
+            || self.id != saved.device
+            || self.registration != saved.registration
+            || self.alias != saved.alias
+        {
+            return None;
+        }
+        let mut choice = self.choice(None);
+        choice
+            .reads
+            .retain(|t| saved.reads.contains(&t.folder_revision()));
+        choice
+            .targets
+            .retain(|t| saved.commands.contains(&t.folder_revision()));
+        (choice.reads.len() == saved.reads.len() && choice.targets.len() == saved.commands.len())
+            .then_some(choice)
+    }
 }
 
 impl DraftComputer {
@@ -33,9 +72,33 @@ impl DraftComputer {
                 Ok(None)
             };
         }
-        Ok(self
-            .resolve(&state.draft, &state.draft_mentions, cx)?
-            .map(|resolved| resolved.for_turn(window, cx)))
+        let explicit = self.resolve(&state.draft, &state.draft_mentions, cx)?;
+        let (resolved, intent) = if let (Some(resolved), Some(choice)) = (explicit, &self.selected)
+        {
+            let intent = state
+                .capabilities
+                .supports_chat_computer()
+                .then(|| ComputerIntent {
+                    selection: choice.snapshot(),
+                    explicit: true,
+                });
+            (resolved, intent)
+        } else if let Some(saved) = &state.chat_computer {
+            let (peer, choice) = rows(cx)
+                .into_iter()
+                .find_map(|p| p.restore(saved).map(|c| (p, c)))
+                .ok_or_else(|| t("agent.computer.unavailable"))?;
+            (
+                Self::resolve_choice(peer, &choice, cx)?,
+                Some(ComputerIntent {
+                    selection: saved.clone(),
+                    explicit: false,
+                }),
+            )
+        } else {
+            return Ok(None);
+        };
+        Ok(Some(resolved.for_turn(intent, window, cx)))
     }
 
     pub(crate) fn resolve(
@@ -52,35 +115,7 @@ impl DraftComputer {
             if self.selected_range(text).is_none() {
                 return Err(t("agent.computer.unavailable"));
             }
-            let hosts = hosts::current(cx)
-                .and_then(|catalog| catalog.hosts())
-                .ok_or_else(|| t("agent.computer.unavailable"))?;
-            let reads = peer
-                .folders
-                .iter()
-                .filter_map(|f| {
-                    let target = f.read.as_ref()?;
-                    choice
-                        .reads
-                        .contains(target)
-                        .then(|| (f.name.clone(), target.clone()))
-                })
-                .collect();
-            let folders = peer
-                .folders
-                .into_iter()
-                .filter_map(|f| {
-                    let target = f.command?;
-                    choice.targets.contains(&target).then_some((f.name, target))
-                })
-                .collect();
-            return Ok(Some(Resolved {
-                hosts,
-                alias: choice.alias.clone(),
-                reads,
-                label: peer.label,
-                folders,
-            }));
+            return Self::resolve_choice(peer, choice, cx).map(Some);
         }
         if let Some(name) = typed
             && !name.is_empty()
@@ -91,11 +126,44 @@ impl DraftComputer {
         }
         Ok(None)
     }
+
+    fn resolve_choice(peer: Peer, choice: &Choice, cx: &App) -> Result<Resolved, &'static str> {
+        let hosts = hosts::current(cx)
+            .and_then(|catalog| catalog.hosts())
+            .ok_or_else(|| t("agent.computer.unavailable"))?;
+        let reads = peer
+            .folders
+            .iter()
+            .filter_map(|f| {
+                let target = f.read.as_ref()?;
+                choice
+                    .reads
+                    .contains(target)
+                    .then(|| (f.name.clone(), target.clone()))
+            })
+            .collect();
+        let folders = peer
+            .folders
+            .into_iter()
+            .filter_map(|f| {
+                let target = f.command?;
+                choice.targets.contains(&target).then_some((f.name, target))
+            })
+            .collect();
+        Ok(Resolved {
+            hosts,
+            alias: choice.alias.clone(),
+            reads,
+            label: peer.label,
+            folders,
+        })
+    }
 }
 
 impl Resolved {
     fn for_turn(
         self,
+        intent: Option<ComputerIntent>,
         window: &mut Window,
         cx: &mut Context<UnifiedChatConversation>,
     ) -> ComputerSelection {
@@ -138,6 +206,7 @@ impl Resolved {
             }
         };
         ComputerSelection {
+            intent,
             hosts: self.hosts,
             reads: self.reads,
             access,

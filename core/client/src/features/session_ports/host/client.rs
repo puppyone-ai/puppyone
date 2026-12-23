@@ -1158,6 +1158,27 @@ pub fn inspection_from_capabilities(
 }
 
 impl AgentSessionPort for HostClient {
+    fn chat_computer(
+        &self,
+        session_id: String,
+        remove: Option<crate::agent::contract::session_port::ChatComputer>,
+    ) -> Result<Option<crate::agent::contract::session_port::ChatComputer>, SessionPortError> {
+        if self.shared.connector.machine_kind() != MachineKind::Local {
+            return Err(SessionPortError::permission_denied("Local IPC required."));
+        }
+        self.with_client(|client| async move {
+            match client
+                .request(AgentSessionRequest::ChatComputer { session_id, remove })
+                .await?
+            {
+                AgentSessionResponse::ChatComputer { selection } => Ok(selection),
+                _ => Err(SessionPortError::unavailable(
+                    "Unexpected chat computer response.",
+                )),
+            }
+        })
+    }
+
     fn capabilities(&self) -> MachineCapabilities {
         if let Some(cached) = self.cached_capabilities() {
             return cached;

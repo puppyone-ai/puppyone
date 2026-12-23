@@ -395,6 +395,86 @@ pub(super) fn highlight(a: &AgentTheme) -> Rgba {
     theme::alpha(a.accent, theme::visuals::tints().mention_selected)
 }
 
+impl super::UnifiedChatConversation {
+    pub(in crate::features::chat_session::conversation) fn computer_footer(
+        &self,
+        editor: AnyElement,
+        state: &super::UnifiedSessionState,
+        a: &AgentTheme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if self.computer.selected.is_some() || !super::local(state) {
+            return editor;
+        }
+        let mut chip = h_flex()
+            .id("chat-computer")
+            .debug_selector(|| "chat-computer".into())
+            .gap(px(5.))
+            .px(px(7.))
+            .h(px(24.))
+            .rounded(px(6.))
+            .bg(a.row_hover)
+            .text_color(a.text_muted)
+            .max_w_full()
+            .text_size(px(12.));
+        if state.computer_failed {
+            chip = chip
+                .child(t("agent.computer.unavailable"))
+                .child(t("ade.newMachine.retry"))
+                .cursor_pointer()
+                .on_click(cx.listener(|this, _, _, _| this.session.reload_chat_computer()));
+        } else if let Some(saved) = &state.chat_computer {
+            let same_account = super::account(cx).as_ref() == Some(&saved.account);
+            let peer = rows(cx).into_iter().find(|p| {
+                p.account == saved.account
+                    && p.id == saved.device
+                    && p.registration == saved.registration
+            });
+            if let Some(p) = &peer {
+                chip = chip.child(mark(p));
+            }
+            let label = if same_account {
+                format!("@{}", saved.alias)
+            } else {
+                t("agent.computer.unavailable").into()
+            };
+            chip = chip.child(div().min_w_0().truncate().child(label));
+            if same_account && peer.as_ref().and_then(|p| p.restore(saved)).is_none() {
+                chip = chip.child(
+                    peer.and_then(|p| p.status)
+                        .unwrap_or_else(|| t("agent.computer.unavailable")),
+                );
+            }
+            if !state.running() && !state.submitting && !state.computer_pending {
+                let expected = saved.clone();
+                chip = chip.child(
+                    div()
+                        .id("remove-chat-computer")
+                        .debug_selector(|| "remove-chat-computer".into())
+                        .aria_label(t("native.chatApps.remove"))
+                        .cursor_pointer()
+                        .p(px(3.))
+                        .child(Icon::new("x").with_size(px(12.)).color(a.text_muted))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.session.remove_chat_computer(&expected);
+                        })),
+                );
+            }
+        } else {
+            return editor;
+        }
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .gap(px(5.))
+            .items_start()
+            .child(chip)
+            .child(editor)
+            .into_any_element()
+    }
+}
+
 fn mark(peer: &super::Peer) -> ComputerMark {
     ComputerMark::from_identity(&peer_identity(&peer.platform, &peer.label)).size(16.)
 }

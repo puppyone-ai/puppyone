@@ -18,6 +18,7 @@ use crate::agent::application::ports::{
     ChatEventRecord, ChatRecordStoreHealth, ChatRecords, ChatSessionPatch, ChatSessionRecord,
     ListChatSessionsQuery, LoadedChatRecord, Pending,
 };
+use crate::agent::contract::session_port::ChatComputer;
 use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::clock;
 use crate::rusqlite::{self, Connection, OptionalExtension, TransactionBehavior, params};
@@ -30,7 +31,21 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::chat_directory::{self, ChatKey, DirectoryChanges};
 
+/// A native session can precede its first transcript write. Keep this mapping
+/// independent of the event log, scoped like the Host's session admissions.
+pub enum ComputerEdit {
+    Read,
+    Select(ChatComputer),
+    Remove(ChatComputer),
+}
+
 enum Command {
+    Computer {
+        scope: String,
+        session: String,
+        edit: ComputerEdit,
+        reply: oneshot::Sender<AgentResult<Option<ChatComputer>>>,
+    },
     Projects {
         expected: Option<i64>,
         edits: Vec<crate::agent::contract::chat_directory::ProjectEdit>,
@@ -256,6 +271,20 @@ impl Drop for Inner {
 pub struct ChatRecordStore(Arc<Inner>);
 
 impl ChatRecordStore {
+    pub fn chat_computer(
+        &self,
+        scope: String,
+        session: String,
+        edit: ComputerEdit,
+    ) -> Pending<Option<ChatComputer>> {
+        self.send_request(|reply| Command::Computer {
+            scope,
+            session,
+            edit,
+            reply,
+        })
+    }
+
     pub fn project_changes(&self) -> tokio::sync::watch::Receiver<i64> {
         let mut changes = self.0.changes.clone();
         changes.mark_unchanged();
@@ -510,6 +539,15 @@ impl WorkerState {
                         .map_err(|e| AgentError::new(e.to_string())),
                     None => Ok(Default::default()),
                 };
+                let _ = reply.send(result);
+            }
+            Command::Computer {
+                scope,
+                session,
+                edit,
+                reply,
+            } => {
+                let result = self.with_writer(|conn| db_computer(conn, &scope, &session, edit));
                 let _ = reply.send(result);
             }
             Command::Directory {
@@ -1028,6 +1066,55 @@ fn db_append_events(
 
     tx.commit()?;
     Ok(new_last)
+}
+
+fn db_computer(
+    conn: &mut Connection,
+    scope: &str,
+    session: &str,
+    edit: ComputerEdit,
+) -> Result<Option<ChatComputer>, WriteError> {
+    let key = params![scope, session];
+    let encode = |selection: &ChatComputer| {
+        if !selection.valid() {
+            return Err(WriteError::Logic("Invalid chat computer.".into()));
+        }
+        serde_json::to_string(selection).map_err(|e| WriteError::Logic(e.to_string()))
+    };
+    match edit {
+        ComputerEdit::Read => {
+            let raw: Option<String> = conn
+                .query_row(
+                    "SELECT selection FROM chat_computers WHERE scope = ?1 AND session_id = ?2",
+                    key,
+                    |r| r.get(0),
+                )
+                .optional()?;
+            raw.map(|json| {
+                serde_json::from_str::<ChatComputer>(&json)
+                    .ok()
+                    .filter(ChatComputer::valid)
+                    .ok_or_else(|| WriteError::Logic("Invalid saved computer.".into()))
+            })
+            .transpose()
+        }
+        ComputerEdit::Select(selection) => {
+            conn.execute(
+                "INSERT INTO chat_computers(scope, session_id, selection) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(scope, session_id) DO UPDATE SET selection = excluded.selection",
+                params![scope, session, encode(&selection)?],
+            )?;
+            Ok(Some(selection))
+        }
+        ComputerEdit::Remove(expected) => {
+            if conn.execute(
+                "DELETE FROM chat_computers WHERE scope = ?1 AND session_id = ?2 AND selection = ?3",
+                params![scope, session, encode(&expected)?])? == 0 {
+                return Err(WriteError::Logic("The selected computer has changed.".into()));
+            }
+            Ok(None)
+        }
+    }
 }
 
 fn db_purge_session(conn: &mut Connection, session_id: &str) -> Result<(), WriteError> {

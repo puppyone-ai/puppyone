@@ -1,5 +1,5 @@
 //! Explicit computer mentions in a private local chat. A text match can
-//! show a picker. A selection pins a device and its eligible projects for this turn.
+//! show a picker. A selection pins a device and a ceiling on the projects this chat may use.
 use super::{UnifiedChatConversation, UnifiedSessionState};
 use crate::agent::contract::dto::PromptMention;
 use crate::agent::contract::session_port::MachineKind;
@@ -17,6 +17,7 @@ use std::ops::Range;
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Choice {
+    account: String,
     alias: String,
     token_id: String,
     device: String,
@@ -99,6 +100,7 @@ struct Folder {
 }
 
 struct Peer {
+    account: String,
     id: String,
     registration: String,
     alias: String,
@@ -127,6 +129,7 @@ impl Peer {
             .filter_map(|f| f.read.clone())
             .collect();
         Choice {
+            account: self.account.clone(),
             reads,
             device: self.id.clone(),
             registration: self.registration.clone(),
@@ -138,6 +141,7 @@ impl Peer {
 
     fn contains(&self, choice: &Choice) -> bool {
         self.status.is_none()
+            && self.account == choice.account
             && self.id == choice.device
             && self.registration == choice.registration
             && self.alias == choice.alias
@@ -152,12 +156,27 @@ impl Peer {
     }
 }
 
+// Stable across reconnects. hosts::current additionally checks the current
+// login instance and epoch, including when a prior account had the same name.
+fn account(cx: &App) -> Option<String> {
+    let (_, binding) = crate::features::cloud::account::broker_and_binding(cx)?;
+    let key = serde_json::json!([binding.environment.api(), binding.user]);
+    Some(
+        blake3::hash(key.to_string().as_bytes())
+            .to_hex()
+            .to_string(),
+    )
+}
+
 // Presence, read access and terminal access are three separate questions.
 fn rows(cx: &App) -> Vec<Peer> {
     if !flags::host_devices_available(cx) {
         return Vec::new();
     }
     let Some(catalog) = hosts::current(cx) else {
+        return Vec::new();
+    };
+    let Some(account) = account(cx) else {
         return Vec::new();
     };
     catalog
@@ -190,6 +209,7 @@ fn rows(cx: &App) -> Vec<Peer> {
                 })
                 .collect();
             Peer {
+                account: account.clone(),
                 id: device.id.clone(),
                 registration: device.registration().to_owned(),
                 alias,

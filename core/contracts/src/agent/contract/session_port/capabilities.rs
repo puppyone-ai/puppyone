@@ -472,6 +472,13 @@ impl Default for MachineCapabilities {
 }
 
 impl MachineCapabilities {
+    /// This extension is opt-in. An empty v2 operation list can only imply
+    /// the baseline operations, never support for persisting a choice.
+    pub fn supports_chat_computer(&self) -> bool {
+        self.machine_kind == MachineKind::Local
+            && self.supported_ops.iter().any(|op| op == "chat_computer")
+    }
+
     /// Standard capability profile for Local (`This Computer`) runtimes.
     pub fn local(providers: Vec<ProviderCapability>, supports_steer: bool, supports_questions: bool) -> Self {
         Self {

@@ -554,10 +554,14 @@ impl Render for UnifiedChatConversation {
             self.build_readonly_dock(&chat.session, cx)
         } else {
             use crate::ui::appearance::ActiveAppearance;
-            let picker = show_dock.then(|| self.computer_picker(
-                &chat.session, &super::AgentTheme::new(&cx.palette()), cx
-            )).flatten();
-            self.computer.wrap(self.composer.clone().into_any_element(), picker, false)
+            let theme = super::AgentTheme::new(&cx.palette());
+            let picker = show_dock
+                .then(|| self.computer_picker(&chat.session, &theme, cx))
+                .flatten();
+            let editor =
+                self.computer
+                    .wrap(self.composer.clone().into_any_element(), picker, false);
+            self.computer_footer(editor, &chat.session, &theme, cx)
         };
         let announcer = self.setup.announcement.clone().map(|text| {
             let selector = format!("agent-announcer:{text}");

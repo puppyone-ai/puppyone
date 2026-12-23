@@ -1355,6 +1355,7 @@ impl HostAgentSessionService {
             caps.supported_ops.push("project_directory".into());
             if self.machine_kind == MachineKind::Local {
                 caps.supported_ops.push("local_directory".into());
+                caps.supported_ops.push("chat_computer".into());
             }
         }
         caps
@@ -1631,6 +1632,7 @@ impl HostAgentSessionService {
                 | AgentSessionRequest::GetRuns { .. }
                 | AgentSessionRequest::Receipt { .. }
                 | AgentSessionRequest::PollEvents { .. }
+                | AgentSessionRequest::ChatComputer { .. }
                 | AgentSessionRequest::Submit { .. }
                 | AgentSessionRequest::Control { .. }
                 | AgentSessionRequest::ForkSession { .. }
@@ -1652,7 +1654,24 @@ impl HostAgentSessionService {
                 edits,
                 offset,
                 revision,
-            } => self.project_page(channel_folder, folder_root.as_deref(), edits, offset, revision),
+            } => self.project_page(
+                channel_folder,
+                folder_root.as_deref(),
+                edits,
+                offset,
+                revision,
+            ),
+            AgentSessionRequest::ChatComputer { session_id, remove } => {
+                use crate::agent::storage::chat_record_store::ComputerEdit;
+                let gate = self.admission(folder_id, &session_id);
+                let _guard = gate.lock().unwrap();
+                let selection = self.chat_computer(
+                    folder_id,
+                    &session_id,
+                    remove.map_or(ComputerEdit::Read, ComputerEdit::Remove),
+                )?;
+                Ok(AgentSessionResponse::ChatComputer { selection })
+            }
             AgentSessionRequest::LocalDirectory { edits, after } => {
                 self.local_directory(edits, after)
             }
@@ -2465,6 +2484,22 @@ impl HostAgentSessionService {
             .as_deref()
             .map(|sid| self.admission(folder_id, sid));
         let _guard = admission.as_ref().map(|gate| gate.lock().unwrap());
+        // Fingerprint the complete request for replay, then strip the local
+        // selection before even preparing a provider session.
+        let computer = turn.parts.iter_mut().find_map(|part| match part {
+            crate::agent::contract::session_port::InputPart::Computer(reference) => {
+                reference.intent.take()
+            }
+            _ => None,
+        });
+        if let Some(intent) = &computer {
+            self.project_store(None)?;
+            if !intent.explicit && turn.session_id.is_none() {
+                return Err(SessionPortError::conflict(
+                    "Select a computer in this chat.",
+                ));
+            }
+        }
         let prompt = turn.prompt_text();
         let attachments = turn.image_attachments().into_iter().cloned().collect();
         let now = now_rfc3339();
@@ -2508,7 +2543,7 @@ impl HostAgentSessionService {
                 .prepare_session(folder_id, folder_root.as_deref(), &turn)?
         };
 
-        let (run_id, session_id) = {
+        let (session_id, waiting) = {
             let mut folders = self.folders.lock().unwrap();
             let store = folders.entry(folder_id.to_owned()).or_default();
             let session_id = turn
@@ -2545,6 +2580,36 @@ impl HostAgentSessionService {
                     ));
                 }
             }
+            (session_id, waiting)
+        };
+        // Serialize with remove and other submissions for this session. Never
+        // wait for SQLite while holding the global folders lock.
+        if let Some(intent) = computer {
+            use crate::agent::storage::chat_record_store::ComputerEdit;
+            if waiting {
+                return Err(SessionPortError::conflict(
+                    "Wait for the current turn to finish.",
+                ));
+            }
+            if intent.explicit {
+                self.chat_computer(
+                    folder_id,
+                    &session_id,
+                    ComputerEdit::Select(intent.selection),
+                )?;
+            } else if self
+                .chat_computer(folder_id, &session_id, ComputerEdit::Read)?
+                .as_ref()
+                != Some(&intent.selection)
+            {
+                return Err(SessionPortError::conflict(
+                    "The chat computer changed. Select it again.",
+                ));
+            }
+        }
+        let run_id = {
+            let mut folders = self.folders.lock().unwrap();
+            let store = folders.entry(folder_id.to_owned()).or_default();
             // Driver bindings span folders and clients can reconnect after restart.
             let run_id = format!("host-run-{}", uuid::Uuid::new_v4());
             store.intents.insert(turn.request_id.clone(), intent);
@@ -2610,7 +2675,7 @@ impl HostAgentSessionService {
                 !sub.tx.is_closed()
             });
             store.runs_by_id.insert(run_id.clone(), initial);
-            (run_id, session_id)
+            run_id
         };
 
         drop(reservation);

@@ -318,7 +318,9 @@ fn computer_picker_in_reply_keeps_the_editor_in_place_and_offers_local_files(
 fn computer_picker_in_first_turn_passes_a_reference_only_after_selection(cx: &mut TestAppContext) {
     use crate::features::chat_session::computers::LauncherSubmission;
     use crate::features::{cloud::account, flags, hosts};
-    let (chat, cx) = setup_on(cx, super::combined::models(), None);
+    let mut caps = super::combined::models();
+    caps.supported_ops.push("chat_computer".into());
+    let (chat, cx) = setup_on(cx, caps, None);
     cx.update(|_,cx| {
         let (broker,browser) = crate::cloud::auth::account_fixture();
         account::install_fixture(broker,browser,cx);
@@ -360,6 +362,74 @@ fn computer_picker_in_first_turn_passes_a_reference_only_after_selection(cx: &mu
     assert_eq!(turns.len(), 1);
     assert_eq!(turns[0].computer().unwrap().alias, "Desk");
     assert_eq!(turns[0].prompt_text(), "compare @Desk");
+    let first = turns[0].computer().unwrap().clone();
+    assert!(first.intent.as_ref().unwrap().explicit);
+    drop(turns);
+    chat.machine
+        .push(|run| run.state = DurableRunState::Succeeded);
+    chat.until(cx, |_| {
+        let s = chat.ctrl.snapshot();
+        !s.running() && s.chat_computer.is_some()
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("chat-computer").is_some());
+    // Exercise the exact selection boundary again with stale and narrower snapshots.
+    chat.panel.update_in(cx, |panel, window, cx| {
+        let original = chat.ctrl.snapshot();
+        for change in 0..3 {
+            let mut stale = original.clone();
+            let saved = stale.chat_computer.as_mut().unwrap();
+            match change {
+                0 => saved.account = "0".repeat(64),
+                1 => saved.registration = "replaced".into(),
+                _ => saved.reads[0].1 += 1,
+            }
+            assert!(panel.computer.selection(&stale, window, cx).is_err());
+        }
+        let mut narrower = original;
+        narrower.chat_computer.as_mut().unwrap().commands.clear();
+        let selection = panel
+            .computer
+            .selection(&narrower, window, cx)
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            selection.access,
+            crate::workspace::hosts::computer::cli::CommandAccess::MentionOnly
+        ));
+        assert_eq!(selection.reads.len(), 1);
+    });
+    cx.simulate_input("continue");
+    draw(cx);
+    cx.simulate_keystrokes("enter");
+    chat.until(cx, |_| chat.machine.turns.lock().unwrap().len() == 2);
+    let turns = chat.machine.turns.lock().unwrap();
+    let next = turns[1].computer().unwrap();
+    assert_eq!(turns[1].prompt_text(), "continue");
+    assert_ne!(first.executable, next.executable);
+    assert!(!next.intent.as_ref().unwrap().explicit);
+    assert_eq!(
+        first.intent.unwrap().selection,
+        next.intent.as_ref().unwrap().selection
+    );
+    drop(turns);
+    chat.machine
+        .push(|run| run.state = DurableRunState::Succeeded);
+    chat.until(cx, |_| {
+        let s = chat.ctrl.snapshot();
+        !s.running() && s.chat_computer.is_some()
+    });
+    draw(cx);
+    click(cx, "remove-chat-computer");
+    chat.until(cx, |_| {
+        let s = chat.ctrl.snapshot();
+        s.chat_computer.is_none() && !s.computer_pending
+    });
+    cx.simulate_input("local");
+    draw(cx);
+    cx.simulate_keystrokes("enter");
+    chat.until(cx, |_| chat.machine.turns.lock().unwrap().len() == 3);
+    assert!(chat.machine.turns.lock().unwrap()[2].computer().is_none());
 }
 
 #[gpui::test]

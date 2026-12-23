@@ -35,7 +35,8 @@ pub const AGENT_SESSION_V1_OPS: &[&str] = &[
 /// Common Channel 1 v2 catalog (including Cloud). Personal directory operations
 /// are opt-in extensions. An exact guest grant gets only a read-only folder
 /// projection, never local_directory or the owner's computer-wide directory.
-pub const PERSONAL_DIRECTORY_OPS: &[&str] = &["project_directory", "local_directory"];
+pub const PERSONAL_DIRECTORY_OPS: &[&str] =
+    &["project_directory", "local_directory", "chat_computer"];
 
 /// Common Channel 1 v2 operation catalog advertised in
 /// [`MachineCapabilities::supported_ops`].
@@ -90,6 +91,11 @@ pub enum AgentSessionRequest {
     LocalDirectory {
         edits: Vec<(ChatKey, bool)>,
         after: i64,
+    },
+    /// Local IPC only. The folder comes from the channel, never this payload.
+    ChatComputer {
+        session_id: String,
+        remove: Option<crate::agent::contract::session_port::ChatComputer>,
     },
     // --- v1 operations ---
     /// The machine's manifest. With `runtime_id`, only that runtime is
@@ -225,7 +231,8 @@ impl AgentSessionRequest {
         hint: Option<&'a str>,
     ) -> Option<Result<&'a str, SessionPortError>> {
         let explicit = match self {
-            Self::GetRuns { session_id }
+            Self::ChatComputer { session_id, .. }
+            | Self::GetRuns { session_id }
             | Self::ForkSession { session_id, .. }
             | Self::RenameSession { session_id, .. }
             | Self::ArchiveSession { session_id, .. }
@@ -258,6 +265,7 @@ impl AgentSessionRequest {
         match self {
             Self::ProjectDirectory { .. } => "project_directory",
             Self::LocalDirectory { .. } => "local_directory",
+            Self::ChatComputer { .. } => "chat_computer",
             Self::Capabilities { .. } => "capabilities",
             Self::ListSessions { .. } => "list_sessions",
             Self::GetRuns { .. } => "get_runs",
@@ -308,6 +316,9 @@ pub enum AgentSessionResponse {
     },
     LocalDirectory {
         changes: DirectoryChanges,
+    },
+    ChatComputer {
+        selection: Option<crate::agent::contract::session_port::ChatComputer>,
     },
     // --- v1 responses ---
     Capabilities {
