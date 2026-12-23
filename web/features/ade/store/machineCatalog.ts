@@ -42,6 +42,7 @@ export function authorizedComputers(rows: readonly ProjectInfo[], orgs: readonly
 
 /** Only a catalog machine can be entered. A creation always opens its status instead. */
 export type MachineRow =
+  | { kind: 'personal'; key: string; host: import('./personalHosts').PersonalHost }
   | { kind: 'creation'; key: string; creation: AdeCreatingMachine }
   | { kind: 'machine'; key: string; machine: CloudMachineCatalogItem };
 

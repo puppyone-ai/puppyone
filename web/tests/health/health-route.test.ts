@@ -22,3 +22,9 @@ it('supports body-free HEAD and reports no credentials or infrastructure details
   expect(response.headers.get('x-puppyone-service')).toBe('puppyone-cloud-web');
   expect(response.headers.get('cache-control')).toBe('no-store');
 });
+it('identifies a deployed Web checkout without exposing arbitrary build values', async () => {
+  vi.stubEnv('WEB_SOURCE_SHA', 'a'.repeat(40));
+  expect((await GET().json()).webRevision).toBe('a'.repeat(40));
+  vi.stubEnv('WEB_SOURCE_SHA', 'unrecognized-value');
+  expect(await GET().json()).not.toHaveProperty('webRevision');
+});

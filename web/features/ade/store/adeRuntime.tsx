@@ -16,6 +16,7 @@ import React, {
 } from 'react';
 import { useTheme } from 'next-themes';
 import { ByoStore, ByoStoreContext } from '../byo/byoStore';
+import { usePersonalHosts } from './personalHosts';
 import { authorizedComputers, buildMachineCatalog, type MachineRow } from './machineCatalog';
 import { MachineCreationController, type MachineCreateInput } from './machineCreation';
 import { AdeHomeStore, type AdeWorkspaceView, type HomeDetailSurface, type HomePresentationState } from './homeStore';
@@ -81,6 +82,7 @@ export interface AdeRuntimeContextValue {
   /** Entry targets only. Render the full list from machineRows. */
   machines: CloudMachineCatalogItem[];
   machineRows: MachineRow[];
+  personalHostsFailed: boolean;
   machinesLoading: boolean;
   catalogSettled: boolean;
   machinesError: string | null;
@@ -474,9 +476,16 @@ export function AdeRuntimeProvider({
     setSearchRequestTick(t => t + 1);
   }, [library]);
 
-  const { machines, machineRows } = useVisibleCatalog({
+  const { hosts, failed: personalHostsFailed, loading: hostsLoading, refresh: refreshHosts } =
+    usePersonalHosts(session ? userId : null);
+  const { machines, machineRows: cloudRows } = useVisibleCatalog({
     projects, orgs, poolState, creation: creatingMachine,
   });
+  // Only cloud projects enter the project pool, permissions and route resolver.
+  const machineRows = useMemo<MachineRow[]>(() => [
+    ...hosts.map(host => ({ kind: 'personal' as const, key: `device:${userId}:${host.deviceId}:${host.registrationId}`, host })),
+    ...cloudRows,
+  ], [cloudRows, hosts, userId]);
   const catalogSettled = !projectsLoading && !orgsLoading;
   const visibleIds = useMemo(() => new Set(machines.map(m => m.id)), [machines]);
   const libraryState = useMemo(() => ({
@@ -666,8 +675,9 @@ export function AdeRuntimeProvider({
   );
 
   const refreshMachines = useCallback(async () => {
+    refreshHosts();
     await refreshProjectList();
-  }, [refreshProjectList]);
+  }, [refreshHosts, refreshProjectList]);
 
   const deleteCloudMachine = useCallback(
     async (projectId: string) => {
@@ -705,8 +715,9 @@ export function AdeRuntimeProvider({
       refreshOrgs,
       machines,
       machineRows,
-      machinesLoading: !isAuthReady || !session || orgsLoading || projectsLoading,
-      catalogSettled,
+      personalHostsFailed,
+      machinesLoading: !isAuthReady || !session || orgsLoading || projectsLoading || hostsLoading,
+      catalogSettled: catalogSettled && !hostsLoading,
       machinesError: orgsError ?? projectsError ?? null,
       refreshMachines,
       activeMachine,
@@ -749,7 +760,7 @@ export function AdeRuntimeProvider({
       activeCard, activeMachine, catalogSettled, creatingMachine, currentOrg, dark, deleteCloudMachine,
       dismissNotice, enterComputer, getIdentity, getMachineActivities, getMachineSummary, getPresence,
       getSessionStatus, getSpaceAccess, goHome, home, homeState, isAuthReady, library, libraryState,
-      machines, machineRows, newChatPickerOpen, newMachineOpen, notices, openChatCard, openChatResource,
+      machines, machineRows, personalHostsFailed, hostsLoading, newChatPickerOpen, newMachineOpen, notices, openChatCard, openChatResource,
       moveDraft, openNewChat, orgs, orgsError, orgsLoading, pool, poolState, projectsError, projectsLoading,
       pushNotice, refreshMachines, refreshOrgs, requestSidebarSearch, retryRouteSession, screen,
       screenState, creation, createMachine, searchRequestTick, session, settingsTab, signOut, switchOrg,

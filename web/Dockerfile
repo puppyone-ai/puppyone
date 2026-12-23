@@ -37,7 +37,9 @@ ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL \
     APP_VERSION=$APP_VERSION \
     NEXT_TELEMETRY_DISABLED=1
 
-RUN npm run build
+RUN for key in NEXT_PUBLIC_API_URL NEXT_PUBLIC_APP_URL NEXT_PUBLIC_SUPABASE_URL NEXT_PUBLIC_SUPABASE_ANON_KEY; do \
+      test -n "$(printenv "$key")" || { echo "Missing $key" >&2; exit 1; }; \
+    done && APP_VERSION="${APP_VERSION:-$(node -p 'require("./package.json").version')}" npm run build
 
 FROM node:22.22.3-bookworm-slim AS runner
 WORKDIR /app
@@ -50,8 +52,10 @@ COPY --from=builder --chown=node:node /app/public ./public
 COPY --from=builder --chown=node:node /app/.next/standalone ./
 COPY --from=builder --chown=node:node /app/.next/static ./.next/static
 
-ARG SOURCE_SHA=unknown
-LABEL org.opencontainers.image.source="https://github.com/puppyone-ai/puppyone-cloud" \
+ARG RAILWAY_GIT_COMMIT_SHA
+ARG SOURCE_SHA=${RAILWAY_GIT_COMMIT_SHA}
+ENV WEB_SOURCE_SHA=$SOURCE_SHA
+LABEL org.opencontainers.image.source="https://github.com/puppyone-ai/puppyone" \
       org.opencontainers.image.revision=$SOURCE_SHA
 
 USER node

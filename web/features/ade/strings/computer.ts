@@ -1,5 +1,18 @@
 /** Computer shape and color names — the desktop's `puppytwo.computer.shape.*` / `.color.*`. */
 export const COMPUTER_EN = {
+  'device.personal': 'My computer',
+  'device.online': 'Online',
+  'device.offline': 'Offline',
+  'device.paused': 'Access paused',
+  'device.folders': 'Shared folders',
+  'device.empty': 'No folders shared',
+  'device.read': 'Read only',
+  'device.write': 'Read and write',
+  'device.terminal': 'Terminal',
+  'device.handoff': 'Open the desktop app and select this computer to use chats and files.',
+  'device.open': 'Open PuppyOne Desktop',
+  'device.close': 'Close',
+  'device.retry': 'Couldn’t load your computers. Retry',
   'shape.macbook': 'MacBook',
   'shape.apple2': 'Green screen',
   'shape.lisa': 'Lisa',
@@ -25,6 +38,19 @@ export const COMPUTER_EN = {
 export type ComputerMessageKey = keyof typeof COMPUTER_EN;
 
 export const COMPUTER_ZH: Record<ComputerMessageKey, string> = {
+  'device.personal': '我的电脑',
+  'device.online': '在线',
+  'device.offline': '离线',
+  'device.paused': '已暂停接入',
+  'device.folders': '共享文件夹',
+  'device.empty': '未共享文件夹',
+  'device.read': '只读',
+  'device.write': '可读写',
+  'device.terminal': '终端',
+  'device.handoff': '要使用对话和文件，请打开桌面端并选择这台电脑。',
+  'device.open': '打开 PuppyOne 桌面端',
+  'device.close': '关闭',
+  'device.retry': '无法加载个人电脑，点击重试',
   'shape.macbook': 'MacBook',
   'shape.apple2': '绿屏 Apple II',
   'shape.lisa': 'Lisa',

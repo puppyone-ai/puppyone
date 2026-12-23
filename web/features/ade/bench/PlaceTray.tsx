@@ -1,5 +1,7 @@
 'use client';
 
+import { PersonalComputer } from '../computer/PersonalComputer';
+
 import React, { useCallback, useRef, useState } from 'react';
 import { Check, ChevronDown, Plus, Sparkles } from 'lucide-react';
 import { ComputerMark } from '../computer/ComputerMark';
@@ -38,6 +40,7 @@ function PlacePickerMenu({
   return (
     <div className="ade-place-menu" role="menu" aria-label={t('place.where')} onKeyDown={walkAdeMenu}>
       {machineRows.map(row => {
+        if (row.kind === 'personal') return <PersonalComputer key={row.key} host={row.host} view="place" />;
         if (row.kind === 'creation') {
           const { shape, color, name, error } = row.creation;
           return (

@@ -125,6 +125,24 @@ describe('Web ADE Shell End-to-End Interactions', () => {
     },
   );
 
+  it('shows personal computers alongside cloud machines without starting a project for the device', async () => {
+    const id = 'a0000000-0000-4000-8000-000000000001';
+    setLeftSidebarLayout('default');
+    mocks.apiRaw.mockImplementation(async (path: string) => path === '/api/v1/hosts' ? { devices: [{
+      id, name: 'Ding', platform: 'win32', state: 'active', online: true,
+      folders: [{ id, name: 'Notes', state: 'active', capabilities: ['folder.read'] }],
+    }] } : []);
+    const { container } = render(<AdeWorkspaceShell />);
+    const entries = await screen.findAllByRole('button', { name: /Ding.*Windows.*Online/ });
+    expect(container.textContent).toContain('Alpha Machine');
+    const dialog = entries[0].nextElementSibling as HTMLDialogElement;
+    dialog.showModal = () => dialog.setAttribute('open', '');
+    fireEvent.click(entries[0]);
+    expect(within(screen.getByRole('dialog')).getByText('Notes')).toBeTruthy();
+    expect(within(dialog).getByText('Read only')).toBeTruthy();
+    expect(mocks.apiRaw.mock.calls.some(([path]) => path.includes(id))).toBe(false);
+  });
+
   async function requestMachineDeletion() {
     setLeftSidebarLayout('default');
     mocks.apiRaw.mockResolvedValue([]);
