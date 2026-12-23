@@ -211,12 +211,52 @@ pub fn detach_daemon_std(command: &mut Command) {
     let _ = command;
 }
 
+/// Quote one literal argument for the native shell (PowerShell or sh).
+pub fn shell_argument(value: &str) -> String {
+    #[cfg(windows)]
+    return format!("'{}'", value.replace('\'', "''"));
+    #[cfg(not(windows))]
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
 /// Invoke a literal executable path in the native shell (PowerShell or sh).
 pub fn shell_invocation(executable: &str) -> String {
+    let path = shell_argument(executable);
     #[cfg(windows)]
-    return format!("& '{}'", executable.replace('\'', "''"));
+    return format!("& {path}");
     #[cfg(not(windows))]
-    format!("'{}'", executable.replace('\'', "'\\''"))
+    path
+}
+
+/// Resolve the system shell and its non-interactive arguments without a PATH lookup.
+pub fn native_shell_command(command: &str) -> Option<(std::path::PathBuf, Vec<String>)> {
+    use std::path::PathBuf;
+
+    #[cfg(windows)]
+    let (program, mut args) = (
+        PathBuf::from(std::env::var_os("SystemRoot")?)
+            .join(r"System32\WindowsPowerShell\v1.0\powershell.exe"),
+        vec![
+            "-NoLogo".into(),
+            "-NoProfile".into(),
+            "-NonInteractive".into(),
+            "-Command".into(),
+        ],
+    );
+    #[cfg(unix)]
+    let (program, mut args) = (
+        PathBuf::from(if cfg!(target_os = "macos") {
+            "/bin/zsh"
+        } else {
+            "/bin/sh"
+        }),
+        vec!["-c".into()],
+    );
+    if !program.is_absolute() || !program.is_file() {
+        return None;
+    }
+    args.push(command.to_owned());
+    Some((program, args))
 }
 
 /// Returns candidate executable paths for `name` inside `dir`, accounting for

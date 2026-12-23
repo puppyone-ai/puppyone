@@ -70,30 +70,8 @@ impl Execution for DeviceExec {
         {
             return Err("not_allowed");
         }
-        #[cfg(windows)]
-        let (program, mut args) = (
-            PathBuf::from(std::env::var_os("SystemRoot").ok_or("shell_unavailable")?)
-                .join(r"System32\WindowsPowerShell\v1.0\powershell.exe"),
-            vec![
-                "-NoLogo".into(),
-                "-NoProfile".into(),
-                "-NonInteractive".into(),
-                "-Command".into(),
-            ],
-        );
-        #[cfg(unix)]
-        let (program, mut args) = (
-            PathBuf::from(if cfg!(target_os = "macos") {
-                "/bin/zsh"
-            } else {
-                "/bin/sh"
-            }),
-            vec!["-c".into()],
-        );
-        if !program.is_absolute() || !program.is_file() {
-            return Err("shell_unavailable");
-        }
-        args.push(command.clone());
+        let (program, args) = crate::platform::process::native_shell_command(command)
+            .ok_or("shell_unavailable")?;
         let env = [
             "PATH",
             "HOME",
