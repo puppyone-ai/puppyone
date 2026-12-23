@@ -219,6 +219,12 @@ pub(crate) fn draw(
                 d = d.flex_col().overflow_hidden().child(native(k)?);
             }
         }
+        if s.window_drag == Some(true) {
+            let area = d
+                .id(("template-window-drag", id))
+                .debug_selector(|| "template-window-drag".into());
+            return Some(crate::features::window_chrome::drag_area(area).into_any_element());
+        }
         if s.resizable
             && let Some(width) = s.w
         {

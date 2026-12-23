@@ -3197,7 +3197,7 @@ fn only_the_grip_on_its_mark_picks_a_pane_up(cx: &mut TestAppContext) {
         draw(cx);
         dragging
     };
-    let moves = || crate::features::agent_bench::WINDOW_MOVES.with(|n| n.get());
+    let moves = || crate::features::window_chrome::WINDOW_MOVES.with(|n| n.get());
     let before = moves();
     let name = cx
         .debug_bounds(selector("name"))

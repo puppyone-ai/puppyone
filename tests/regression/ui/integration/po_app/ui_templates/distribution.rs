@@ -12,7 +12,12 @@ fn native_install_seeds_the_public_matinee_source_without_legacy_packages() {
     );
     assert!(!root.join("ui-templates").exists());
     let source = root.join("styles/matinee");
-    for name in ["main.rs", "panels/hongguo.rs", "panels/douyin.rs"] {
+    for name in [
+        "main.rs",
+        "theme.rs",
+        "panels/hongguo.rs",
+        "panels/douyin.rs",
+    ] {
         assert_eq!(
             fs::read(source.join(name)).unwrap(),
             fs::read(

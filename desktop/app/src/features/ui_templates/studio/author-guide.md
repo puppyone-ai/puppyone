@@ -237,6 +237,7 @@ pub fn view(cx: &Ui) -> View {
 ```
 
 - `official::root(cx)` 是 Default 的布局。可以只放 `cx.workbench()`，也可以完全省略工作台、侧栏和抽屉。把多个不同名字的面板用 `row()` 和 `column()` 组合成多栏或网格。每个名字只在当前风格的 `panels/` 中查找，根布局里每帧最多使用一次。原生 GPUI 的 `native.rs` 用 `ui.panel("reader")` 取一次，找不到或重复取时返回 `None`。
+- 自绘标题栏时，给标题和空白处留一个可拖动容器，例如 `row().window_drag().flex_1().h(px(48.)).child(text("Studio"))`。把按钮放在容器旁边。拖动区只用于窗口根布局，不能嵌套点击操作、滚动列表或原生控件。
 - 窗口级开关用 `cx.window_toggled(0)` 读取，给按钮加 `.on_click(cx.actions().window_toggle(0))`。编号为 0 到 63，切换电脑时保留，换外观时重置。按电脑保存的开关仍用 `cx.toggled(0)`。参考 `../matinee/main.rs`。
 - 要把面板作为聊天分屏里的独立标签，可在当前风格的新建空白页点「添加面板」。这个菜单只列出当前风格的面板。切换外观会保留用户已打开的标签。
 

@@ -40,6 +40,18 @@ fn only_a_mounted_appearance_panel_owns_a_webview(cx: &mut TestAppContext) {
         assert!(cx.debug_bounds("panel-web-load").is_none());
     }
     wear_panel_style(&view, cx, Some("matinee"));
+    let moves = || crate::features::window_chrome::WINDOW_MOVES.with(|n| n.get());
+    let initial = moves();
+    let title = cx
+        .debug_bounds("template-window-drag")
+        .expect("draggable title bar");
+    assert!(title.size.width > px(300.));
+    cx.simulate_click(title.center(), Modifiers::none());
+    settle(cx);
+    let after_title = moves();
+    let native =
+        crate::platform::conventions::Conventions::current().native_nonclient_window_controls;
+    assert_eq!(after_title, initial + usize::from(!native));
     let video = cx
         .debug_bounds("window-panel-matinee/douyin")
         .expect("right panel");
@@ -93,6 +105,11 @@ fn only_a_mounted_appearance_panel_owns_a_webview(cx: &mut TestAppContext) {
     );
     assert_eq!(hosts(cx), before + 1);
     click(cx, "template-window-toggle-0");
+    assert_eq!(
+        moves(),
+        after_title,
+        "switching a site cannot drag the window"
+    );
     assert!(cx.debug_bounds("window-panel-matinee/hongguo").is_some());
     assert_eq!(hosts(cx), before);
     click(cx, "panel-web-load");
@@ -112,6 +129,20 @@ fn only_a_mounted_appearance_panel_owns_a_webview(cx: &mut TestAppContext) {
     wear_panel_style(&view, cx, Some("matinee"));
     assert!(cx.debug_bounds("window-panel-matinee/douyin").is_some());
     assert_eq!(hosts(cx), before);
+
+    // The SDK already excludes the open drawer from the available width.
+    // On a wide display, the video should stay beside all three default columns.
+    cx.simulate_resize(size(px(1512.), px(868.)));
+    view.update(cx, |s, cx| {
+        s.panes.update(cx, |p, cx| p.set_right_open(true, cx));
+        cx.notify();
+    });
+    settle(cx);
+    let video = cx.debug_bounds("window-panel-matinee/douyin").unwrap();
+    assert!(
+        video.left() > px(900.) && video.top() < px(100.),
+        "{video:?}"
+    );
 }
 
 #[gpui::test]

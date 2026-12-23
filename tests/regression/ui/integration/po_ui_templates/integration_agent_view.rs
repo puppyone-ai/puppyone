@@ -546,3 +546,30 @@ fn window_panels_are_root_mounts_and_can_fill_any_grid_without_a_bench() {
     scene.chat.children.push(panel("video"));
     assert!(scene.validate(&data).is_err());
 }
+
+#[test]
+fn window_drag_regions_cannot_steal_input_from_actions_or_native_views() {
+    let data = input();
+    let mut scene = Scene::render(&data, Overrides::default());
+    let button = || text("Switch").on_click(Action::WindowToggle(1));
+    scene.root = row()
+        .child(row().window_drag().child(text("Title")).flex_1())
+        .child(button());
+    scene.validate(&data).unwrap();
+
+    for invalid in [
+        button().window_drag(),
+        row().window_drag().on_click(Action::WindowToggle(1)),
+        row().window_drag().child(column().child(button())),
+        row().window_drag().child(Kind::Workbench.view()),
+        row().window_drag().child(column().scroll_y()),
+        row().on_click(Action::Toggle(0)).child(div().window_drag()),
+        row().window_drag().child(div().window_drag()),
+    ] {
+        scene.root = invalid;
+        assert!(scene.validate(&data).is_err());
+    }
+    let mut scene = Scene::render(&data, Overrides::default());
+    scene.chat.children.push(row().window_drag());
+    assert!(scene.validate(&data).is_err());
+}

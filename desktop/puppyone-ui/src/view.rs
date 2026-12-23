@@ -71,6 +71,8 @@ pub struct Style {
     pub shadow: Option<Shadow>,
     pub resizable: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub window_drag: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub padding: Option<[f32; 4]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub outline: Option<(f32, u32)>,
@@ -268,6 +270,12 @@ impl View {
     }
     pub fn mx_auto(mut self) -> Self {
         self.style.centered = true;
+        self
+    }
+    /// Let the OS move the window from this passive row or column. Keep
+    /// actions and native controls in siblings, outside the drag region.
+    pub fn window_drag(mut self) -> Self {
+        self.style.window_drag = Some(true);
         self
     }
     pub fn resizable(mut self, v: f32) -> Self {
