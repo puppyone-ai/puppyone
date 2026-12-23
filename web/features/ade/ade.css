@@ -9055,7 +9055,6 @@ body.ade-pane-resizing {
 /* Personal computers share the cloud catalog's geometry, without a fabricated screen. */
 .ade-device-card,
 .ade-device-row,
-.ade-device-dialog button,
 .ade-device-retry {
   appearance: none;
   background: none;
@@ -9065,9 +9064,7 @@ body.ade-pane-resizing {
   font: inherit;
   cursor: pointer;
 }
-.ade-device-row,
-.ade-device-dialog header,
-.ade-device-dialog li {
+.ade-device-row {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -9082,8 +9079,7 @@ body.ade-pane-resizing {
   text-align: left;
 }
 .ade-device-row:hover,
-.ade-device-retry:hover,
-.ade-device-dialog header button:hover { background: var(--po-hover); }
+.ade-device-retry:hover { background: var(--po-hover); }
 .ade-device-screen {
   display: flex;
   flex-direction: column;
@@ -9098,11 +9094,8 @@ body.ade-pane-resizing {
 .ade-device-card:hover .ade-device-screen { border-color: var(--po-text-muted); }
 .ade-device-screen,
 .ade-device-status,
-.ade-device-dialog small,
-.ade-device-dialog p,
 .ade-device-retry { color: var(--po-text-muted); font-size: 12px; }
-.ade-device-status,
-.ade-device-dialog small { margin-left: auto; white-space: nowrap; }
+.ade-device-status { margin-left: auto; white-space: nowrap; }
 .ade-device-status[data-status='online']::before {
   content: '';
   display: inline-block;
@@ -9112,32 +9105,4 @@ body.ade-pane-resizing {
   background: var(--po-accent);
   margin-right: 5px;
   vertical-align: 2px;
-}
-.ade-device-dialog {
-  margin: auto;
-  padding: 0;
-  width: min(380px, 92vw);
-  max-height: 85dvh;
-  background: var(--po-canvas);
-  color: var(--po-text);
-  border-radius: 14px;
-  border: 1px solid var(--po-border);
-  font: 14px/1.5 var(--po-font-sans);
-  overflow-wrap: anywhere;
-  text-align: left;
-}
-.ade-device-dialog::backdrop { background: rgb(0 0 0 / 28%); }
-.ade-device-dialog > div { padding: 20px; }
-.ade-device-dialog header { font-size: 16px; }
-.ade-device-dialog header button { margin-left: auto; padding: 6px; border-radius: 6px; }
-.ade-device-dialog p { margin: 8px 0 18px; }
-.ade-device-dialog ul { margin: 6px 0 16px; padding: 0; }
-.ade-device-dialog li { padding: 8px 0; border-bottom: 1px solid var(--po-border-subtle); }
-.ade-device-dialog svg { flex-shrink: 0; }
-.ade-device-dialog .ade-device-open {
-  width: 100%;
-  padding: 8px;
-  color: var(--po-canvas);
-  background: var(--po-text);
-  border-radius: 8px;
 }

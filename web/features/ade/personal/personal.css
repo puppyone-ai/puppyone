@@ -1,0 +1,121 @@
+.personal, .personal main, .personal-center, .personal-compose {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.personal [hidden] { display: none !important; }
+.personal button, .personal select, .personal textarea {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+}
+.personal button, .personal select {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 7px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 20px;
+}
+.personal button:not(:disabled):hover, .personal button[aria-pressed=true], .personal select:hover {
+  background: var(--po-hover);
+  color: var(--po-text);
+}
+.personal button:disabled { opacity: .45; cursor: default; }
+.personal svg, .personal small { flex-shrink: 0; }
+.personal small, .personal aside p, .personal details, .personal h3, .personal-head button {
+  color: var(--po-text-muted);
+  font-size: 13px;
+}
+.personal button.personal-action, .personal button.personal-action:not(:disabled):hover {
+  background: var(--po-text);
+  color: var(--po-canvas);
+  padding: 9px 15px;
+  border-radius: 20px;
+}
+.personal button.personal-action:not(:disabled):hover { opacity: .85; }
+.personal-head, .personal-title, .personal-head nav, .personal-folder, .personal-compose > div {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+.personal-head {
+  display: grid;
+  grid-template-columns: auto auto 1fr auto 1fr;
+  gap: 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--po-border-subtle);
+  font-size: 14px;
+}
+.personal-head strong { max-width: 16vw; }
+.personal-head nav { grid-column: 4; gap: 4px; }
+.personal-head .ade-device-status { margin-left: 0; }
+.personal-folder { margin-left: auto; gap: 4px; }
+.personal strong, .personal button > span, .personal select {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.personal main, .personal-center, .personal-body, .personal-body > div { flex: 1; min-height: 0; }
+.personal-body, .personal-body > div { display: flex; }
+.personal-center {
+  justify-content: center;
+  align-items: center;
+  gap: 16px;
+  padding: 20px;
+  color: var(--po-text-muted);
+  text-align: center;
+}
+.personal-center strong { font-size: 18px; color: var(--po-text); }
+.personal-center > span { max-width: 360px; line-height: 1.65; font-size: 14px; }
+.personal aside {
+  width: clamp(220px, 23%, 310px);
+  padding: 8px 10px;
+  overflow: auto;
+  border-right: 1px solid var(--po-border-subtle);
+}
+.personal aside button { width: 100%; text-align: left; }
+.personal aside h3, .personal aside p { margin: 18px 10px 6px; font-weight: 500; }
+.personal-title { justify-content: space-between; font-size: 14px; }
+.personal main > .personal-title { padding: 8px 20px; min-height: 50px; }
+.personal-title button:last-child { width: auto; flex-shrink: 0; }
+.personal-scroll { overflow: auto; flex: 1; }
+.personal article, .personal-compose { width: min(740px, calc(100% - 40px)); margin: 0 auto; }
+.personal article { padding: 16px 0 32px; font-size: 15px; line-height: 1.65; overflow-wrap: anywhere; }
+.personal article section { margin-bottom: 32px; }
+.personal article :is(h1,h2,h3,p,ul,ol,pre,details) { margin: .8em 0; }
+.personal article :is(h1,h2,h3) { font-weight: 600; font-size: 1.2em; color: inherit; }
+.personal article ul { list-style: disc; padding-left: 22px; }
+.personal article ol { list-style: decimal; padding-left: 22px; }
+.personal article a { color: var(--po-accent); text-decoration: underline; }
+.personal article pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
+.personal article code { background: var(--po-hover); border-radius: 4px; padding: 2px 4px; }
+.personal article p.personal-prompt {
+  width: fit-content;
+  white-space: pre-wrap;
+  max-width: 80%;
+  padding: 10px 16px;
+  background: var(--po-hover);
+  border-radius: 18px;
+  margin: 0 0 22px auto;
+}
+.personal-compose { border: 1px solid var(--po-border); border-radius: 20px; padding: 10px; margin-bottom: 20px; }
+.personal-compose textarea { resize: none; padding: 4px 8px; font-size: 15px; }
+.personal-compose button.personal-action { padding: 9px; margin-left: auto; }
+.personal-compose select { max-width: 40%; }
+.personal-video video { min-height: 0; width: 100%; flex: 1; object-fit: contain; background: #000; }
+@media (max-width: 820px) {
+  .personal-head { display: flex; flex-wrap: wrap; gap: 5px; padding: 6px; }
+  .personal-head nav { order: 5; width: 100%; justify-content: center; }
+  .personal-folder small { display: none; }
+  .personal-folder { max-width: 26vw; }
+  .personal aside { width: 34%; padding: 4px; }
+  .personal article, .personal-compose { width: calc(100% - 16px); }
+}

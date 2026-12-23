@@ -29,6 +29,7 @@ import { HOME_BASE_MIN_CHAT_WIDTH, resolveHomeResponsiveLayout } from './home/ho
 import { useAdeGlobalShortcuts } from './useAdeGlobalShortcuts';
 import type { AdeNotice } from './types';
 import './ade.css';
+import { PersonalRouter } from './personal/PersonalWorkspace';
 import { useAdeI18n } from './i18n';
 
 function AdeNoticeStack({
@@ -321,7 +322,7 @@ export function AdeWorkspaceShell({
       initialLocation={initialLocation}
       initialSessionId={initialSessionId}
     >
-      <AdeShellInner />
+      <PersonalRouter><AdeShellInner /></PersonalRouter>
     </AdeRuntimeProvider>
   );
 }

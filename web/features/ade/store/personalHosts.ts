@@ -7,7 +7,7 @@ export interface PersonalHost {
   name: string;
   platform: 'darwin' | 'win32' | 'linux';
   status: 'online' | 'offline' | 'paused';
-  folders: { id: string; name: string; writable: boolean; terminal: boolean }[];
+  folders: { id: string; name: string; writable: boolean; terminal: boolean; home?: boolean }[];
 }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -37,22 +37,11 @@ export function personalHosts(payload: unknown): PersonalHost[] {
       hosts.set(deviceId, null);
       continue;
     }
-    const folders: PersonalHost['folders'] = [];
-    for (const folder of Array.isArray(item.folders) ? item.folders : []) {
-      if (!record(folder) || !uuid(folder.id) || folder.state !== 'active'
-          || typeof folder.name !== 'string' || !folder.name.trim()
-          || !Array.isArray(folder.capabilities) || !folder.capabilities.includes('folder.read')) continue;
-      folders.push({
-        id: folder.id, name: folder.name.trim(),
-        writable: folder.capabilities.includes('folder.write'),
-        terminal: folder.capabilities.includes('folder.shell'),
-      });
-    }
+    const folders = readFolders(item.folders);
     hosts.set(deviceId, {
       deviceId, registrationId: item.id, name: item.name.trim(),
       platform: item.platform,
-      status: item.state === 'paused' || item.inbound_paused === true
-        ? 'paused' : item.online === true ? 'online' : 'offline',
+      status: hostStatus(item),
       folders,
     });
   }
@@ -115,4 +104,24 @@ export function usePersonalHosts(owner: string | null) {
 
   const current = inventory?.owner === owner ? inventory : null;
   return { hosts: current?.hosts ?? empty, failed: !!current?.failed, loading: !!owner && !current, refresh };
+}
+
+function readFolders(raw: unknown) {
+  const folders: PersonalHost['folders'] = [];
+  for (const folder of Array.isArray(raw) ? raw : []) {
+    if (!record(folder) || !uuid(folder.id) || folder.state !== 'active'
+        || typeof folder.name !== 'string' || !folder.name.trim()
+        || !Array.isArray(folder.capabilities) || !folder.capabilities.includes('folder.read')) continue;
+    folders.push({
+      id: folder.id, name: folder.name.trim(), home: folder.is_home === true,
+      writable: folder.capabilities.includes('folder.write'),
+      terminal: folder.capabilities.includes('folder.shell'),
+    });
+  }
+  return folders;
+}
+
+function hostStatus(item: Record<string, unknown>) {
+  if (item.state === 'paused' || item.inbound_paused === true) return 'paused';
+  return item.online === true ? 'online' : 'offline';
 }

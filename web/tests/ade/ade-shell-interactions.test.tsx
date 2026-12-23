@@ -135,12 +135,17 @@ describe('Web ADE Shell End-to-End Interactions', () => {
     const { container } = render(<AdeWorkspaceShell />);
     const entries = await screen.findAllByRole('button', { name: /Ding.*Windows.*Online/ });
     expect(container.textContent).toContain('Alpha Machine');
-    const dialog = entries[0].nextElementSibling as HTMLDialogElement;
-    dialog.showModal = () => dialog.setAttribute('open', '');
     fireEvent.click(entries[0]);
-    expect(within(screen.getByRole('dialog')).getByText('Notes')).toBeTruthy();
-    expect(within(dialog).getByText('Read only')).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByText('Open PuppyOne Desktop')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Chat' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Files' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Screen' })).toBeTruthy();
+    expect(screen.getByRole('option', { name: 'Notes' })).toBeTruthy();
+    expect(screen.getByText('Read only')).toBeTruthy();
     expect(mocks.apiRaw.mock.calls.some(([path]) => path.includes(id))).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'All computers' }));
+    expect(container.textContent).toContain('Alpha Machine');
   });
 
   async function requestMachineDeletion() {
