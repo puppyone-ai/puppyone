@@ -1,5 +1,9 @@
 'use client';
 
+import { usePersonal } from '../personal/navigation';
+import { HomeNavTile } from './HomeNavTile';
+export { HomeNavTile } from './HomeNavTile';
+import { PersonalSidebar } from '../personal/PersonalSidebar';
 import { PersonalComputer } from '../computer/PersonalComputer';
 
 /**
@@ -15,7 +19,7 @@ import { PersonalComputer } from '../computer/PersonalComputer';
  * the chosen computer's ✎.
  */
 import React, { useMemo, useState } from 'react';
-import { ChevronUp, LayoutGrid, MoreHorizontal, Plus, Search, SquarePen } from 'lucide-react';
+import { ChevronUp, MoreHorizontal, Plus, Search, SquarePen } from 'lucide-react';
 import { useWorkspacePreferences, type AdeSidebarCardMark } from '@/lib/workspacePreferences';
 import { ComputerMark } from '../computer/ComputerMark';
 import { useAdeRuntime, useMachineChats } from '../store/adeRuntime';
@@ -488,42 +492,21 @@ export function AddComputerTile({ kind }: { kind: 'grid' | 'rail' }) {
   );
 }
 
-export function HomeNavTile({ kind }: { kind: 'grid' | 'rail' }) {
-  const { t } = useAdeI18n();
-  const { homeState, goHome } = useAdeRuntime();
-  const isHome = homeState.view === 'home';
-  return (
-    <button
-      type="button"
-      className="ade-computer-tile ade-computer-tile-home"
-      data-kind={kind}
-      data-home-nav="true"
-      data-selected={isHome ? 'true' : 'false'}
-      aria-current={isHome ? 'page' : undefined}
-      title={t('home.title')}
-      aria-label={t('home.title')}
-      onClick={goHome}
-    >
-      <LayoutGrid size={15} strokeWidth={1.8} />
-    </button>
-  );
-}
-
 /** Shared by grid, rail and the collapsed sidebar. */
 export function ComputerTiles({ kind, onOpenMenu }: {
   kind: 'grid' | 'rail';
   onOpenMenu?: (menu: ContextMenuState) => void;
 }) {
   const { machineRows, activeMachine, homeState, enterComputer } = useAdeRuntime();
+  const { active } = usePersonal();
   const inHome = homeState.view === 'home';
   return (
     <>
-      <HomeNavTile kind={kind} />
-      {machineRows.map(row => row.kind === 'creation' ? (
-        <CreatingComputerTile key={row.key} kind={kind} creatingMachine={row.creation} />
-      ) : row.kind === 'personal' ? (
-        <PersonalComputer key={row.key} host={row.host} view={kind} />
-      ) : (
+      {!active && <HomeNavTile kind={kind} />}
+      {machineRows.map(row => {
+        if (row.kind === 'creation') return <CreatingComputerTile key={row.key} kind={kind} creatingMachine={row.creation} />;
+        if (row.kind === 'personal') return <PersonalComputer key={row.key} host={row.host} view={kind} />;
+        return (
         <ComputerTile
           key={row.key}
           machine={row.machine}
@@ -534,8 +517,10 @@ export function ComputerTiles({ kind, onOpenMenu }: {
           onSelect={() => enterComputer(row.machine.id)}
           onOpenMenu={onOpenMenu}
         />
-      ))}
+        );
+      })}
       <AddComputerTile kind={kind} />
+      {active && <HomeNavTile kind={kind} />}
     </>
   );
 }
@@ -784,6 +769,7 @@ export function SidebarComputerGridLayout(props: AltSidebarLayoutProps & ChosenL
   const { t } = useAdeI18n();
   const { activeMachine: chosen, homeState } = useAdeRuntime();
   const { leftSidebarGridTwoLine } = useWorkspacePreferences();
+  const { active: personal } = usePersonal();
   const inHome = homeState.view === 'home';
   const rowStyle: CardRowStyle = leftSidebarGridTwoLine ? 'twoLine' : 'standard';
   return (
@@ -794,6 +780,8 @@ export function SidebarComputerGridLayout(props: AltSidebarLayoutProps & ChosenL
         </div>
       </div>
       <div className="ade-computer-grid-rule" aria-hidden="true" />
+      {personal && <PersonalSidebar workspace={personal} />}
+      {!personal && <>
       {inHome ? (
         <HomeOverviewHeader showSearch={false} onSearch={props.onSearch} />
       ) : (
@@ -821,6 +809,7 @@ export function SidebarComputerGridLayout(props: AltSidebarLayoutProps & ChosenL
           )
         )}
       </div>
+      </>}
     </div>
   );
 }

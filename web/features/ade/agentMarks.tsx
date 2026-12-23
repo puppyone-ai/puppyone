@@ -175,3 +175,24 @@ export function AgentLauncherIcon({
     </span>
   );
 }
+
+const hostIcons: Record<string, string> = {
+  'antigravity': 'antigravity', 'agy': 'antigravity', 'gemini': 'gemini', 'gemini-cli': 'gemini',
+  'pi': 'pi-monochrome', 'cursor': 'cursor-monochrome', 'opencode': 'opencode',
+  'claude': 'claude-code', 'claude-code': 'claude-code', 'codex': 'chatgpt-mark', 'openai': 'chatgpt-mark',
+  'copilot': 'github-copilot', 'github-copilot': 'github-copilot',
+  'puppyone': 'built-in-agent', 'puppyone-agent': 'built-in-agent', 'hosted': 'built-in-agent',
+};
+
+/** Desktop sidebar and title marks use one ink. Keep full colour for the picker. */
+export function HostAgentMark({ id, color = false }: { id?: string; color?: boolean }) {
+  const key = id?.toLowerCase().replace(/^acp[:/.-]/, '') || '';
+  const name = Object.hasOwn(hostIcons, key) ? hostIcons[key] : undefined;
+  const src = DIR + name + '.svg';
+  return <Slot size={16}>
+    {!name && <span aria-hidden>{key.slice(0, 1).toUpperCase() || '·'}</span>}
+    {name && color && name === 'antigravity' && <BrandPicture src={src} size={16} opacity={1} />}
+    {name && (!color || name !== 'antigravity') &&
+      <MaskGlyph src={src} size={16} color={color ? 'currentColor' : 'var(--po-text-muted)'} />}
+  </Slot>;
+}

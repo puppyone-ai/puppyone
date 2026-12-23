@@ -5,12 +5,15 @@ interface Project { id: string; name: string }
 export interface Directory { sessions: Chat[]; projects: Project[] }
 interface Page { next: number; directory: Directory & { revision: string } }
 export interface Provider {
-  id: string; displayName: string; models?: string[];
+  id: string; iconKey?: string; displayName: string; models?: string[];
   modelInfos?: { id: string; displayName?: string; isDefault?: boolean }[];
 }
 export interface Run {
   id: string; sessionId: string; requestId: string; state: string; prompt: string; assistantText: string;
-  errorMessage?: string; errorCode?: string; tools?: { name: string; state: string; outputText?: string }[];
+  providerId?: string; sequence?: number; createdAt?: string; updatedAt?: string; stopRequested?: boolean;
+  errorMessage?: string; errorCode?: string;
+  tools?: { callId: string; input?: Record<string, unknown>; name: string; state: string;
+    textOffset?: number; outputText?: string; isError?: boolean }[];
 }
 
 export async function readDirectory(client: HostConnection): Promise<Directory> {
@@ -59,7 +62,9 @@ export function running(run?: Run) {
 }
 
 export async function submit(client: HostConnection, turn: {
-  sessionId?: string; requestId: string; providerId?: string; modelId?: string; parts: { type: 'text'; text: string }[];
+  sessionId?: string; requestId: string; providerId?: string; modelId?: string; parts: ({ type: 'text'; text: string } | {
+    type: 'attachment'; kind: 'image'; name: string; mimeType: string; dataBase64: string;
+  })[];
 }) {
   // Only look up the receipt after an ambiguous failure. Never re-send the turn.
   const reply = await client.chat<{ run: Run }>({ op: 'submit', turn }, turn.sessionId).catch(async error => {

@@ -11,6 +11,7 @@ import React, { useCallback, useState } from 'react';
 import { PanelLeft, Search, SquarePen } from 'lucide-react';
 import { useAdeRuntime } from '../store/adeRuntime';
 import { useAdeI18n } from '../i18n';
+import { usePersonal } from '../personal/navigation';
 import { ComputerTiles } from './SidebarLayouts';
 import { SidebarAccountFooter } from './SidebarMenus';
 
@@ -33,9 +34,11 @@ export function newChatShortcut(): string {
 /** New chat following L07: active/open chat computer, picker in pure Home grid, or create when empty. */
 export function useNewChat(): () => void {
   const { openNewChat } = useAdeRuntime();
+  const { active } = usePersonal();
   return useCallback(() => {
-    openNewChat();
-  }, [openNewChat]);
+    if (active) active.select({ id: '' });
+    else openNewChat();
+  }, [active, openNewChat]);
 }
 
 /**

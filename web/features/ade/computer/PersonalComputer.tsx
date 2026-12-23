@@ -1,7 +1,6 @@
 'use client';
 
-import { useContext } from 'react';
-import { OpenPersonal } from '../personal/navigation';
+import { usePersonal } from '../personal/navigation';
 import { useAdeI18n } from '../i18n';
 import { HOME_SCREEN_ASPECT } from '../home/homeLayout';
 import { useAdeRuntime } from '../store/adeRuntime';
@@ -30,7 +29,7 @@ export function PersonalComputer(props: Props) {
   const { host, view } = props;
   const { dark } = useAdeRuntime();
   const { t } = useAdeI18n();
-  const open = useContext(OpenPersonal);
+  const { open, active } = usePersonal();
   const platform = platforms[host.platform];
   const status = t(`device.${host.status}`);
   const label = [host.name, t('device.personal'), platform, status].join(' · ');
@@ -72,7 +71,7 @@ export function PersonalComputer(props: Props) {
     );
   }
   return (
-      <button type="button" className="ade-computer-tile" data-kind={view} data-selected="false" {...trigger}>
+      <button type="button" className="ade-computer-tile" data-kind={view} data-selected={active?.host.deviceId === host.deviceId} aria-pressed={active?.host.deviceId === host.deviceId} {...trigger}>
         <span className="ade-computer-tile-mark">{mark(18)}</span>
       </button>
   );

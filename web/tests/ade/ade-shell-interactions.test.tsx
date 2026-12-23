@@ -83,6 +83,12 @@ vi.mock('@/components/UserMenuPanel', () => ({
   default: () => null,
 }));
 
+const host = vi.hoisted(() => ({
+  enroll: vi.fn(), connect: vi.fn(), chat: vi.fn(), files: vi.fn(),
+}));
+vi.mock('@/features/ade/personal/identity', () => ({ knownCaller: async () => null, enroll: host.enroll }));
+vi.mock('@/features/ade/personal/connection', () => ({ connectHost: host.connect }));
+
 describe('Web ADE Shell End-to-End Interactions', () => {
   beforeEach(() => {
     window.localStorage.clear();
@@ -93,6 +99,7 @@ describe('Web ADE Shell End-to-End Interactions', () => {
     mocks.publishedListDir.mockReset();
     mocks.publishedReadFile.mockReset();
     Element.prototype.scrollIntoView = vi.fn();
+    Element.prototype.scrollTo = vi.fn();
     vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   });
 
@@ -125,27 +132,59 @@ describe('Web ADE Shell End-to-End Interactions', () => {
     },
   );
 
-  it('shows personal computers alongside cloud machines without starting a project for the device', async () => {
+  it('opens the desktop shell on the most recent Host chat without a second authorization screen', async () => {
+    vi.stubGlobal('isSecureContext', true);
+    vi.stubGlobal('indexedDB', {});
+    vi.stubGlobal('crypto', { ...crypto, subtle: {}, randomUUID: crypto.randomUUID.bind(crypto) });
     const id = 'a0000000-0000-4000-8000-000000000001';
-    setLeftSidebarLayout('default');
+    const offline = 'a0000000-0000-4000-8000-000000000002';
+    setLeftSidebarLayout('computer_grid');
     mocks.apiRaw.mockImplementation(async (path: string) => path === '/api/v1/hosts' ? { devices: [{
+      id: offline, name: 'Mac', platform: 'darwin', state: 'active', online: false, folders: [],
+    }, {
       id, name: 'Ding', platform: 'win32', state: 'active', online: true,
       folders: [{ id, name: 'Notes', state: 'active', capabilities: ['folder.read'] }],
     }] } : []);
+    host.enroll.mockResolvedValue({ clientId: 'web' });
+    host.connect.mockResolvedValue({ chat: host.chat, files: host.files });
+    host.files.mockResolvedValue({ entries: [{ kind: 'file', name: 'README.md', size: 20 }] });
+    host.chat.mockImplementation(async ({ op }: { op: string }) => {
+      if (op === 'project_directory') return { next: 0, directory: {
+        revision: 'v1', projects: [{ id: 'p', name: 'Chats' }],
+        sessions: [{ id: 's', title: 'Steam', providerId: 'antigravity', projectId: 'p' }],
+      } };
+      if (op === 'capabilities') return { capabilities: { providers: [{ id: 'antigravity', displayName: 'Antigravity' }] } };
+      if (op === 'get_runs') return { runs: [{
+        id: 'r', sessionId: 's', requestId: 'key', state: 'succeeded', prompt: 'Existing question', assistantText: 'Existing response',
+      }] };
+      throw new Error(op);
+    });
     const { container } = render(<AdeWorkspaceShell />);
-    const entries = await screen.findAllByRole('button', { name: /Ding.*Windows.*Online/ });
-    expect(container.textContent).toContain('Alpha Machine');
-    fireEvent.click(entries[0]);
-    expect(screen.queryByRole('dialog')).toBeNull();
-    expect(screen.queryByText('Open PuppyOne Desktop')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Chat' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Files' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Screen' })).toBeTruthy();
+    await screen.findByText('Existing response');
+    const sidebar = container.querySelector('.ade-sidebar')!;
+    expect(sidebar.querySelector('.ade-computer-grid')).toBeTruthy();
+    expect(sidebar.querySelector('.ade-account-footer-btn')).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Alpha Machine' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Ding.*Windows.*Online/ }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.queryByText('Connect this browser')).toBeNull();
+    expect(screen.queryByText('Select a chat')).toBeNull();
+    expect(container.querySelector('.ade-card-row .ade-agent-mask')?.getAttribute('style')).toContain('antigravity.svg');
+    const composer = container.querySelector('.ade-composer-textarea') as HTMLTextAreaElement;
+    expect(composer).toBeTruthy();
+    fireEvent.change(composer, { target: { value: 'Unsent' } });
+    expect(host.files).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Files and screen' }));
+    expect(await screen.findByText('README.md')).toBeTruthy();
     expect(screen.getByRole('option', { name: 'Notes' })).toBeTruthy();
-    expect(screen.getByText('Read only')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Files and screen' }));
+    expect(composer.value).toBe('Unsent');
+    fireEvent.click(screen.getByRole('button', { name: /Mac.*macOS.*Offline/ }));
+    expect(screen.queryByText('Existing question')).toBeNull();
+    expect(screen.getByRole('button', { name: /Ding.*Windows.*Online/ })).toBeTruthy();
+    expect(host.connect).toHaveBeenCalledTimes(1);
     expect(mocks.apiRaw.mock.calls.some(([path]) => path.includes(id))).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'All computers' }));
-    expect(container.textContent).toContain('Alpha Machine');
+    expect(container.querySelector('.po-host-bench')).toBeNull();
   });
 
   async function requestMachineDeletion() {

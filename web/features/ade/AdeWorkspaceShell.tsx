@@ -29,7 +29,8 @@ import { HOME_BASE_MIN_CHAT_WIDTH, resolveHomeResponsiveLayout } from './home/ho
 import { useAdeGlobalShortcuts } from './useAdeGlobalShortcuts';
 import type { AdeNotice } from './types';
 import './ade.css';
-import { PersonalRouter } from './personal/PersonalWorkspace';
+import { usePersonal } from './personal/navigation';
+import { PersonalBench, PersonalRouter } from './personal/PersonalWorkspace';
 import { useAdeI18n } from './i18n';
 
 function AdeNoticeStack({
@@ -87,13 +88,14 @@ function useShellWidth(shellRef: React.RefObject<HTMLDivElement>): number {
 
 function useSidebarDisclosure(runtime: ReturnType<typeof useAdeRuntime>, panes: ReturnType<typeof useAdePanes>, homeCollapsed: boolean) {
   const { library, libraryState, activeMachine, activeCard, homeState } = runtime;
-  const inHome = homeState.view === 'home';
+  const { active } = usePersonal();
+  const inHome = !active && homeState.view === 'home';
   const compact = inHome ? homeCollapsed : panes.railOnly;
   const [showOverlay, setShowOverlay] = useState(false);
   const overlay = compact && showOverlay && !libraryState.sidebarCollapsed;
   useEffect(() => {
     setShowOverlay(false);
-  }, [activeMachine?.id, activeCard?.id, inHome]);
+  }, [activeMachine?.id, activeCard?.id, inHome, active?.host.deviceId, active?.selected?.id]);
   useEffect(() => {
     if (libraryState.sidebarCollapsed || !compact) setShowOverlay(false);
   }, [libraryState.sidebarCollapsed, compact]);
@@ -127,7 +129,8 @@ function AdeShellInner() {
   const gridColsRef = useRef(1);
   const shellWidth = useShellWidth(shellRef);
 
-  const inHome = homeState.view === 'home';
+  const { active: personal } = usePersonal();
+  const inHome = !personal && homeState.view === 'home';
   const hasRouteError = !inHome && Boolean(homeState.routeError);
   const chatMinWidth = useMemo(
     () =>
@@ -208,7 +211,9 @@ function AdeShellInner() {
   };
 
   let mainWorkspace: React.ReactNode;
-  if (inHome) {
+  if (personal) {
+    mainWorkspace = <PersonalBench workspace={personal} />;
+  } else if (inHome) {
     mainWorkspace = (
       <HomeWorkbench
         responsive={homeResponsive}
@@ -255,7 +260,7 @@ function AdeShellInner() {
       ref={shellRef}
       className="ade-shell"
       data-workspace-view="ade"
-      data-ade-view={homeState.view}
+      data-ade-view={personal ? 'computer' : homeState.view}
       data-sidebar-overlay={overlay || undefined}
       data-resizing={panes.sidebar.dragging || panes.drawer.dragging ? 'true' : 'false'}
     >

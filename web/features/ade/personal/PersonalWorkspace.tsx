@@ -1,178 +1,212 @@
 'use client';
 
-import { ArrowLeft, Folder, MessageSquare, Monitor, RotateCw } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { Folder, Laptop, X } from 'lucide-react';
 import { useAdeI18n, type AdeMessageKey } from '../i18n';
 import { useAdeRuntime } from '../store/adeRuntime';
 import type { PersonalHost } from '../store/personalHosts';
-import { OpenPersonal } from './navigation';
+import { PersonalNavigation, usePersonal, type Drawer, type HostWorkspace } from './navigation';
 import { type Caller, enroll, knownCaller } from './identity';
 import { connectHost, type HostConnection } from './connection';
+import { type Chat, type Directory, type Provider, readDirectory } from './directory';
 import { PersonalChat } from './PersonalChat';
 import { PersonalFiles } from './PersonalFiles';
 import { PersonalScreen } from './PersonalScreen';
 import './personal.css';
 
-type Tab = 'chat' | 'files' | 'screen';
-const tabs = { chat: MessageSquare, files: Folder, screen: Monitor };
+type Props = { children: ReactNode };
 
-function Back({ onClick }: { onClick: () => void }) {
-  const { t } = useAdeI18n();
-  return <button type="button" onClick={onClick}><ArrowLeft size={16} />{t('device.back')}</button>;
+function remembered(owner: string | null) {
+  try { return owner ? localStorage.getItem('puppyone.ade.host.' + owner) : null; }
+  catch { return null; }
 }
 
-// Select by signed-in owner and registration. A reinstalled or revoked host
-// must never inherit a live connection or a draft from its predecessor.
-export function PersonalRouter({ children }: { children: ReactNode }) {
-  const { machineRows, userId, refreshMachines, personalHostsFailed } = useAdeRuntime();
-  const { t } = useAdeI18n();
-  const [selected, select] = useState<string | null>(null);
-  const back = () => select(null);
-  if (!selected) {
-    return <OpenPersonal.Provider value={host => select([userId, host.deviceId, host.registrationId].join('/'))}>
-      {children}
-    </OpenPersonal.Provider>;
-  }
-  const row = machineRows.find(row => row.kind === 'personal'
-    && [userId, row.host.deviceId, row.host.registrationId].join('/') === selected);
+// Never manufacture a cloud project for a physical device. Cloud deep links,
+// explicit Home navigation and a visible cloud chat take precedence over restore.
+export function PersonalRouter({ children }: Props) {
+  const { machineRows, userId, homeState, home, goHome } = useAdeRuntime();
+  const hosts = machineRows.flatMap(row => row.kind === 'personal' ? [row.host] : []);
+  const [choice, setChoice] = useState<{ owner: string | null; id: string | null }>();
+  const clear = () => setChoice({ owner: userId, id: null });
+  const open = (host: PersonalHost) => {
+    if (!goHome()) return;
+    home.backToGrid();
+    home.closeChat();
+    setChoice({ owner: userId, id: host.deviceId });
+  };
+  const preferred = choice?.owner === userId ? choice.id : remembered(userId);
+  const onHome = homeState.view === 'home' && !homeState.chat && !homeState.detail && !homeState.focusedProjectId;
+  const explicitHome = choice?.owner === userId && choice.id === null;
+  const selected = hosts.find(item => item.deviceId === preferred)
+    ?? hosts.find(item => item.status === 'online') ?? hosts[0];
+  const target = userId && onHome && !explicitHome ? selected : undefined;
   return (
-    <div className="ade-shell personal" data-workspace-view="ade">
-      {userId && row?.kind === 'personal' ? (
-        <Workspace key={selected} owner={userId} host={row.host} back={back} />
-      ) : (
-        <div className="personal-center">
-          <Back onClick={back} />
-          {personalHostsFailed
-            ? <button onClick={() => void refreshMachines()}>{t('device.retry')}</button>
-            : t('device.unavailable')}
-        </div>
-      )}
-    </div>
+    <PersonalNavigation.Provider value={{ open, clear }}>
+      {target && userId ? (
+        <ActiveHost key={[userId, target.deviceId, target.registrationId].join('/')} host={target} owner={userId}>
+          {children}
+        </ActiveHost>
+      ) : children}
+    </PersonalNavigation.Provider>
   );
 }
 
-function Workspace({ owner, host, back }: { owner: string; host: PersonalHost; back: () => void }) {
-  const { refreshMachines } = useAdeRuntime();
-  const { t } = useAdeI18n();
-  const [tab, setTab] = useState<Tab>('chat');
-  const [folderId, choose] = useState('');
-  const folder = host.folders.find(item => item.id === folderId)
-    ?? host.folders.find(item => item.home) ?? host.folders[0];
-  const [attempt, retry] = useState(0);
-  const [access, setAccess] = useState<Caller | 'loading' | 'consent' | 'unsupported' | 'denied' | 'failed'>('loading');
-  const [confirmed, confirm] = useState(false);
-
-  useEffect(() => {
-    if (host.status !== 'online') return;
-    const controller = new AbortController();
-    const { signal } = controller;
-    setAccess('loading');
-    const read = async () => {
-      if (!window.isSecureContext || !crypto.subtle || !window.indexedDB) return setAccess('unsupported');
-      const caller = confirmed ? await enroll(owner, signal) : await knownCaller(owner);
-      if (!signal.aborted) setAccess(caller ?? 'consent');
-    };
-    void read().catch(error => {
-      if (!signal.aborted) setAccess(error.name === 'NotSupportedError' ? 'unsupported' : 'failed');
-    });
-    return () => controller.abort();
-  }, [owner, host.status, confirmed, attempt]);
-
-  return (
-    <>
-      <header className="personal-head">
-        <Back onClick={back} />
-        <strong>{host.name}</strong>
-        <span className="ade-device-status" data-status={host.status}>{t(`device.${host.status}`)}</span>
-        <nav>
-          {(Object.keys(tabs) as Tab[]).map(id => {
-            const Icon = tabs[id];
-            return <button key={id} aria-pressed={id === tab} onClick={() => setTab(id)}>
-              <Icon size={16} />{t(`device.${id}`)}
-            </button>;
-          })}
-        </nav>
-        {folder && tab !== 'screen' && (
-          <label className="personal-folder">
-            <Folder size={15} />
-            <select value={folder.id} onChange={event => choose(event.target.value)} aria-label={t('device.folders')}>
-              {host.folders.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-            </select>
-            <small>{t(folder.writable ? 'device.write' : 'device.read')}</small>
-          </label>
-        )}
-      </header>
-      {host.status !== 'online' && (
-        <div className="personal-center">{t(`device.${host.status}`)}
-          <button onClick={() => void refreshMachines()}>{t('device.again')}</button>
-        </div>
-      )}
-      {host.status === 'online' && typeof access === 'string' && (
-        <div className="personal-center" role="status">
-          <Monitor size={32} />
-          <strong>{host.name}</strong>
-          <span>{t(`device.${access}`)}</span>
-          {access === 'consent' && <button className="personal-action" onClick={() => confirm(true)}>{t('device.connect')}</button>}
-          {access === 'failed' && <button onClick={() => retry(n => n + 1)}>{t('device.again')}</button>}
-        </div>
-      )}
-      {host.status === 'online' && typeof access !== 'string' && (
-        <>
-          {folder ? (
-            <Connected key={folder.id} caller={access} registration={host.registrationId} folder={folder.id} tab={tab} />
-          ) : tab !== 'screen' && <div className="personal-center">{t('device.empty')}</div>}
-          {tab === 'screen' && <PersonalScreen caller={access} registration={host.registrationId} />}
-        </>
-      )}
-    </>
-  );
+function failure(reason: unknown): AdeMessageKey {
+  if (!(reason instanceof Error)) return 'device.failed';
+  if (reason.message === 'device_clock_skew') return 'device.clock';
+  if (reason.name === 'NotSupportedError' || reason.message === 'unsupported') return 'device.unsupported';
+  if (/revoked|proof|not_allowed|client_unavailable/.test(reason.message)) return 'device.denied';
+  return 'device.failed';
 }
 
-function Connected({ caller, registration, folder, tab }: {
-  caller: Caller; registration: string; folder: string; tab: Tab;
-}) {
-  const { t } = useAdeI18n();
-  const [client, setClient] = useState<HostConnection>();
-  const [error, setError] = useState<AdeMessageKey>();
+function useConnection(owner: string, host: PersonalHost, folderId?: string) {
+  const [link, set] = useState<Pick<HostWorkspace, 'caller' | 'client' | 'error'>>({});
   const [attempt, retry] = useState(0);
-  const [visited, setVisited] = useState({ chat: tab === 'chat', files: tab === 'files' });
+  const { status, registrationId } = host;
   useEffect(() => {
-    if (tab !== 'screen') setVisited(old => old[tab] ? old : { ...old, [tab]: true });
-  }, [tab]);
-  const needed = visited.chat || visited.files;
-  useEffect(() => {
-    if (!needed) return;
+    if (status !== 'online') return;
     let active = true;
     const controller = new AbortController();
-    setError(undefined);
-    setClient(undefined);
-    void connectHost(caller, registration, folder, controller).then(connection => {
+    const { signal } = controller;
+    set({});
+    const start = async () => {
+      if (!window.isSecureContext || !crypto.subtle || !window.indexedDB) throw new Error('unsupported');
+      const caller = await knownCaller(owner) ?? await enroll(owner, signal);
       if (!active) return;
-      setClient(connection);
-      controller.signal.addEventListener('abort', () => {
-        if (active) setError('device.failed');
+      set({ caller });
+      if (!folderId) return;
+      const client = await connectHost(caller, registrationId, folderId, controller);
+      if (!active) return;
+      set({ caller, client });
+      signal.addEventListener('abort', () => {
+        if (active) set({ caller, error: 'device.failed' });
       });
-    }).catch(reason => {
-      if (!active) return;
-      if (reason.message === 'device_clock_skew') setError('device.clock');
-      else if (/revoked|proof|not_allowed/.test(reason.message)) setError('device.denied');
-      else setError('device.failed');
+    };
+    void start().catch(reason => {
+      if (active) set(prev => ({ caller: prev.caller, error: failure(reason) }));
     });
     return () => { active = false; controller.abort(); };
-  }, [caller, registration, folder, attempt, needed]);
+  }, [owner, registrationId, folderId, status, attempt]);
+  return { ...link, reconnect: () => retry(n => n + 1) };
+}
 
+function useHistory(client?: HostConnection) {
+  const [directory, show] = useState<Directory>();
+  const [providers, setProviders] = useState<Provider[]>([]);
+  const [selected, select] = useState<Chat>();
+  const [listError, fail] = useState(false);
+  const [revision, reload] = useState(0);
+  const refresh = useCallback(() => reload(n => n + 1), []);
+  useEffect(() => {
+    if (!client) return;
+    let live = true;
+    fail(false);
+    void readDirectory(client).then(data => {
+      if (!live) return;
+      show(data);
+      select(current => {
+        if (current && !current.id) return current;
+        return data.sessions.find(chat => chat.id === current?.id) ?? data.sessions[0] ?? { id: '' };
+      });
+    }, () => { if (live) fail(true); });
+    return () => { live = false; };
+  }, [client, revision]);
+  useEffect(() => {
+    if (!client) return;
+    let live = true;
+    void client.chat<{ capabilities: { providers: Provider[] } }>({ op: 'capabilities' }).then(result => {
+      if (live && Array.isArray(result.capabilities.providers)) setProviders(result.capabilities.providers);
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [client]);
+  return { directory, providers, selected, select, refresh, listError };
+}
+
+function ActiveHost({ owner, host, children }: Props & { owner: string; host: PersonalHost }) {
+  const [folderId, chooseFolder] = useState('');
+  const folder = host.folders.find(item => item.id === folderId)
+    ?? host.folders.find(item => item.home) ?? host.folders[0];
+  useEffect(() => {
+    try { localStorage.setItem('puppyone.ade.host.' + owner, host.deviceId); } catch { /* Storage optional. */ }
+  }, [owner, host.deviceId]);
   return (
-    <div className="personal-body" hidden={tab === 'screen'}>
-      {error && <div className="personal-center" role="alert">{t(error)}
-        <button onClick={() => retry(n => n + 1)}><RotateCw size={14} />{t('device.again')}</button>
+    <FolderScope key={[folder?.id, host.status].join('/')} owner={owner} host={host}
+      folder={folder} chooseFolder={chooseFolder}>{children}</FolderScope>
+  );
+}
+
+function FolderScope({ owner, host, folder, chooseFolder, children }: Props &
+  Pick<HostWorkspace, 'host' | 'folder' | 'chooseFolder'> & { owner: string }) {
+  const parent = usePersonal();
+  const link = useConnection(owner, host, folder?.id);
+  const history = useHistory(link.client);
+  const [drawer, reveal] = useState<Drawer>(null);
+  const active = { host, folder, chooseFolder, ...link, ...history, drawer, reveal };
+  return <PersonalNavigation.Provider value={{ ...parent, active }}>{children}</PersonalNavigation.Provider>;
+}
+
+function HostDrawer({ workspace }: { workspace: HostWorkspace }) {
+  const { t } = useAdeI18n();
+  const { drawer, reveal, caller, host, folder, chooseFolder, client } = workspace;
+  const [visited, setVisited] = useState(false);
+  useEffect(() => { if (drawer === 'files') setVisited(true); }, [drawer]);
+  return (
+    <section className="po-host-drawer" hidden={!drawer}>
+      <header className="ade-pane-header">
+        <button className="ade-pane-action-btn" onClick={() => reveal('files')} aria-pressed={drawer === 'files'}
+          aria-label={t('device.files')} title={t('device.files')}><Folder size={16} /></button>
+        <button className="ade-pane-action-btn" onClick={() => reveal('screen')} aria-pressed={drawer === 'screen'}
+          aria-label={t('device.screen')} title={t('device.screen')}><Laptop size={16} /></button>
+        {drawer === 'files' && folder && (
+          <select aria-label={t('device.folders')} value={folder.id} onChange={event => chooseFolder(event.target.value)}>
+            {host.folders.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
+        )}
+        <div className="ade-pane-header-spacer" />
+        <button className="ade-pane-action-btn" aria-label={t('device.close')} onClick={() => reveal(null)}><X size={15} /></button>
+      </header>
+      {visited && <div className="personal-body" hidden={drawer !== 'files'}>
+        {client && folder && <PersonalFiles client={client} />}
+        {!folder && <div className="personal-center">{t('device.empty')}</div>}
       </div>}
-      {!error && !client && <div role="status" className="personal-center">{t('device.connecting')}</div>}
-      {!error && client && (
+      {drawer === 'screen' && caller && <PersonalScreen caller={caller} registration={host.registrationId} />}
+    </section>
+  );
+}
+
+export function PersonalBench({ workspace }: { workspace: HostWorkspace }) {
+  const { t } = useAdeI18n();
+  const { refreshMachines } = useAdeRuntime();
+  const { host, error, folder, client, selected, drawer, reveal, listError } = workspace;
+  const online = host.status === 'online';
+  const message = !online ? host.status : undefined;
+  let notice: AdeMessageKey | undefined = error;
+  if (message) notice = `device.${message}`;
+  else if (!folder) notice = 'device.empty';
+  else if (listError) notice = 'device.readError';
+  const retry = () => {
+    if (!online) void refreshMachines();
+    else if (listError && client) workspace.refresh();
+    else workspace.reconnect();
+  };
+  const toggle = (
+    <button className="ade-pane-action-btn" aria-pressed={!!drawer} title={t('device.drawer')}
+      aria-label={t('device.drawer')} onClick={() => reveal(drawer ? null : 'files')}>
+      <Laptop size={18} />
+    </button>
+  );
+  return <div className="po-host-bench" data-drawer={drawer || undefined}>
+    <div className="ade-pane" data-focused="true">
+      {client && selected ? <PersonalChat workspace={workspace} client={client} selected={selected} trailing={toggle} /> : (
         <>
-          {visited.chat && <div hidden={tab !== 'chat'}><PersonalChat client={client} active={tab === 'chat'} /></div>}
-          {visited.files && <div hidden={tab !== 'files'}><PersonalFiles client={client} /></div>}
+          <header className="ade-pane-header"><div className="ade-pane-header-spacer" />{online && toggle}</header>
+          <div className="personal-center" role="status">
+            {notice ? t(notice) : t('device.connecting')}
+            {notice && <button className="ade-row-icon-btn" onClick={retry}>{t('device.again')}</button>}
+          </div>
         </>
       )}
     </div>
-  );
+    <HostDrawer workspace={workspace} />
+  </div>;
 }

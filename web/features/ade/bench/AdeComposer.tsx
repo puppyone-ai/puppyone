@@ -221,6 +221,8 @@ function ComposerAttachmentShelf({
 }
 
 export interface AdeComposerProps {
+  /** The Host supplies its own provider/model catalog outside the input. */
+  hostPicker?: React.ReactNode;
   projectId?: string;
   draft: string;
   attachments: readonly StagedImageAttachment[];
@@ -282,6 +284,7 @@ function shouldSubmitTextarea(e: React.KeyboardEvent<HTMLTextAreaElement>): bool
 }
 
 function ComposerToolbarRow({
+  host,
   fileInputRef,
   menuRef,
   disabled,
@@ -312,6 +315,7 @@ function ComposerToolbarRow({
   onSubmit,
   onStop,
 }: {
+  host: boolean;
   fileInputRef: React.RefObject<HTMLInputElement>;
   menuRef: React.RefObject<HTMLDivElement>;
   disabled: boolean;
@@ -378,7 +382,7 @@ function ComposerToolbarRow({
       </div>
 
       <div className="ade-composer-toolbar-right" ref={menuRef}>
-        <ComposerSessionMenu
+        {!host && <ComposerSessionMenu
           projectId={projectId}
           dark={dark}
           open={sessionMenuOpen}
@@ -394,7 +398,7 @@ function ComposerToolbarRow({
           onSelectCli={onSelectByo}
           onSelectModel={onSelectModel}
           onSelectReasoningEffort={onSelectReasoningEffort}
-        />
+        />}
 
         <ComposerPrimaryButton
           isRunning={isRunning}
@@ -585,6 +589,7 @@ export function AdeComposer(props: AdeComposerProps) {
         />
 
         <ComposerToolbarRow
+          host={!!props.hostPicker}
           fileInputRef={fileInputRef}
           menuRef={menuRef}
           disabled={disabled}
@@ -617,6 +622,7 @@ export function AdeComposer(props: AdeComposerProps) {
         />
       </div>
 
+      {props.hostPicker}
       {!hideInlineNotice && notice && <div className="ade-composer-notice">{notice}</div>}
     </div>
   );

@@ -1,5 +1,6 @@
 'use client';
 
+import { usePersonal } from './personal/navigation';
 import { useEffect, useRef } from 'react';
 import { useSelectWorkspaceView } from '@/lib/workspacePreferences';
 import type { useAdeRuntime } from './store/adeRuntime';
@@ -185,6 +186,9 @@ function handleHomeUnmodifiedKey(event: KeyboardEvent, ctx: Runtime, gridCols: n
 
 export function useAdeGlobalShortcuts(ctx: Runtime, gridColsRef: React.MutableRefObject<number>) {
   const selectView = useSelectWorkspaceView();
+  const { active } = usePersonal();
+  const personal = useRef(active);
+  personal.current = active;
   const ctxRef = useRef(ctx);
   ctxRef.current = ctx;
 
@@ -196,6 +200,11 @@ export function useAdeGlobalShortcuts(ctx: Runtime, gridColsRef: React.MutableRe
 
       const cur = ctxRef.current;
       const mod = event.metaKey || event.ctrlKey;
+      if (personal.current) {
+        if (!handlePersonalKey(event, personal.current, cur, selectView)) return;
+        event.preventDefault();
+        return;
+      }
       let handled = false;
       if (mod && !event.altKey) {
         handled = handleModShortcut(event, cur, selectView);
@@ -232,4 +241,15 @@ export function useAdeGlobalShortcuts(ctx: Runtime, gridColsRef: React.MutableRe
       window.removeEventListener('blur', onBlur);
     };
   }, [gridColsRef, selectView]);
+}
+
+function handlePersonalKey(event: KeyboardEvent, target: NonNullable<ReturnType<typeof usePersonal>['active']>,
+  cur: Runtime, selectView: ReturnType<typeof useSelectWorkspaceView>) {
+  const mod = event.ctrlKey || event.metaKey;
+  if (event.key === 'Escape') target.reveal(null);
+  else if (mod && event.key.toLowerCase() === 'n') target.select({ id: '' });
+  else if (mod && event.key.toLowerCase() === 'j') target.reveal(target.drawer ? null : 'files');
+  else if (!mod || !['k', '\\', ','].includes(event.key.toLowerCase())) return false;
+  else handleModShortcut(event, cur, selectView);
+  return true;
 }

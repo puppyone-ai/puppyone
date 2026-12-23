@@ -1,5 +1,6 @@
 'use client';
 
+import { usePersonal } from '../personal/navigation';
 import { PersonalComputer, DirectoryRetry } from '../computer/PersonalComputer';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -357,12 +358,11 @@ function SidebarScrollBody({
         )}
 
         {tree &&
-          machineRows.map((row, mIdx) => row.kind === 'creation' ? (
-            <CreatingMachineRow key={row.key} creating={row.creation} />
-          ) : row.kind === 'personal' ? (
-            row.host.name.toLowerCase().includes(normalizedQuery)
-              ? <PersonalComputer key={row.key} host={row.host} view="row" /> : null
-          ) : (
+          machineRows.map((row, mIdx) => {
+            if (row.kind === 'creation') return <CreatingMachineRow key={row.key} creating={row.creation} />;
+            if (row.kind === 'personal') return row.host.name.toLowerCase().includes(normalizedQuery)
+              ? <PersonalComputer key={row.key} host={row.host} view="row" /> : null;
+            return (
             <SidebarMachineGroup
               key={row.key}
               machine={row.machine}
@@ -370,7 +370,8 @@ function SidebarScrollBody({
               layoutMode="default"
               {...sharedLayoutProps}
             />
-          ))}
+            );
+          })}
 
         {showNewMachineRow && (
           <button
@@ -441,7 +442,9 @@ export function AgentSidebar() {
     openChatCard,
     pushNotice,
   } = useAdeRuntime();
-  const { leftSidebarCardMark, leftSidebarLayout } = useWorkspacePreferences();
+  const { active: personal } = usePersonal();
+  const { leftSidebarCardMark, leftSidebarLayout: preference } = useWorkspacePreferences();
+  const leftSidebarLayout = personal ? 'computer_grid' : preference;
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -616,20 +619,17 @@ export function AgentSidebar() {
     />
   );
   // A first computer in progress already has a tile, but no chat list yet.
-  let chosenLayout: 'computer_grid' | 'computer_rail' | null = null;
-  if (machineRows.length > 0 && (leftSidebarLayout === 'computer_grid' || leftSidebarLayout === 'computer_rail')) {
-    chosenLayout = leftSidebarLayout;
-  }
+  const chosenLayout = machineRows.length > 0 ? computerLayout(leftSidebarLayout) : null;
 
   return (
-    <aside className="ade-sidebar" data-layout={leftSidebarLayout} aria-label={t('sb.label')}>
-      <SidebarTopBar
+    <aside className="ade-sidebar" data-personal={personal ? "true" : undefined} data-layout={leftSidebarLayout} aria-label={t('sb.label')}>
+      {!personal && <SidebarTopBar
         showSearch={leftSidebarLayout !== 'computer_rail' || machines.length === 0}
         onSearch={openSearch}
         onCollapse={() => library.setSidebarCollapsed(true)}
-      />
+      />}
 
-      <HistoryStatus />
+      {!personal && <HistoryStatus />}
 
       {chosenLayout === 'computer_grid' && (
         <SidebarComputerGridLayout
@@ -725,4 +725,9 @@ export function AgentSidebar() {
       <span className="sr-only" data-active-machine={activeMachine?.id ?? ''} />
     </aside>
   );
+}
+
+function computerLayout(value: ReturnType<typeof useWorkspacePreferences>['leftSidebarLayout']) {
+  if (value === 'computer_grid' || value === 'computer_rail') return value;
+  return null;
 }
