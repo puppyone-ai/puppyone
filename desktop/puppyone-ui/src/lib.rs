@@ -65,6 +65,9 @@ impl Session {
 pub struct Input {
     #[serde(default)]
     pub local: u64,
+    /// Window-local presentation state, independent of the current machine.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub window_local: u64,
     pub sessions: Vec<Session>,
     pub active: Option<SessionId>,
     pub dark: bool,
@@ -77,10 +80,14 @@ pub struct Input {
     pub canvas: u32,
     pub accent: u32,
 }
+fn is_zero(bits: &u64) -> bool {
+    *bits == 0
+}
 impl Default for Input {
     fn default() -> Self {
         Self {
             local: 0,
+            window_local: 0,
             sessions: vec![],
             active: None,
             dark: false,
@@ -98,11 +105,16 @@ impl Default for Input {
 pub enum Action {
     OpenChat(SessionId),
     Toggle(u8),
+    WindowToggle(u8),
 }
 pub struct Actions;
 impl Actions {
     pub fn toggle(&self, index: u8) -> Action {
         Action::Toggle(index)
+    }
+    /// Toggle a bit for this window and appearance, across machine changes.
+    pub fn window_toggle(&self, index: u8) -> Action {
+        Action::WindowToggle(index)
     }
     pub fn open_chat(&self, id: SessionId) -> Action {
         Action::OpenChat(id)
@@ -161,6 +173,9 @@ impl Ui<'_> {
     pub fn toggled(&self, n: u8) -> bool {
         n < 64 && (self.input.local & (1u64 << n)) != 0
     }
+    pub fn window_toggled(&self, n: u8) -> bool {
+        n < 64 && (self.input.window_local & (1u64 << n)) != 0
+    }
     pub fn sessions(&self) -> impl Iterator<Item = &Session> {
         self.input.sessions.iter()
     }
@@ -209,6 +224,11 @@ impl Ui<'_> {
     }
     pub fn workbench(&self) -> View {
         Kind::Workbench.view()
+    }
+    /// Mount a panel declared by this appearance anywhere in the root.
+    /// Each name can occur once. Removing the mount releases its contents.
+    pub fn panel(&self, name: impl Into<String>) -> View {
+        Kind::Panel(name.into()).view()
     }
     pub fn context_drawer(&self) -> View {
         Kind::Drawer.view()
@@ -291,4 +311,13 @@ macro_rules! export_views {
 pub fn render_bytes(input: &[u8], f: Overrides) -> Vec<u8> {
     let scene = Scene::render(&serde_json::from_slice(input).unwrap(), f);
     serde_json::to_vec(&scene).unwrap()
+}
+
+/// Portable identifier shared by appearance packages and panel mounts.
+pub fn valid_id(id: &str) -> bool {
+    (1..=48).contains(&id.len())
+        && id.as_bytes()[0].is_ascii_lowercase()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
 }

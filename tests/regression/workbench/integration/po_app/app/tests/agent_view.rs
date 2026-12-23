@@ -6,6 +6,8 @@ use core::prelude::v1::test;
 
 #[path = "recent_groups.rs"]
 mod recent_groups;
+#[path = "window_panels.rs"]
+mod window_panels;
 
 /// Starts a Shell window and switches it into Puppy Two's Agent outer shell so
 /// all Agent-view integration tests exercise the unified Agent shell directly.
@@ -8387,6 +8389,16 @@ fn sidebar_template_reorders_native_styled_text_without_replacing_controls(
     assert!(cx.debug_bounds("agent-sidebar-inspect-settings").is_some());
 }
 
+fn wear_panel_style(view: &Entity<Shell>, cx: &mut VisualTestContext, name: Option<&str>) {
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(|p| p.experimental.workbench_template = name.map(str::to_owned), cx)
+        })
+    });
+    cx.run_until_parked();
+    draw(cx);
+}
+
 #[gpui::test]
 fn community_panel_keeps_its_tab_across_reload_and_removal(cx: &mut TestAppContext) {
     use crate::features::{
@@ -8430,7 +8442,17 @@ fn community_panel_keeps_its_tab_across_reload_and_removal(cx: &mut TestAppConte
         )
     });
     let tab = wb.read_with(cx, |w, cx| w.global_tabs(cx)[0].clone());
+    assert!(cx.debug_bounds("launcher-panel-picker").is_none());
+    wear_panel_style(&view, cx, Some("desk"));
     assert!(cx.debug_bounds("launcher-panel-picker").is_some());
+    wear_panel_style(&view, cx, None);
+    assert!(cx.debug_bounds("launcher-panel-picker").is_none());
+    // A click from a menu that was open before switching must not replace the draft.
+    launcher.update_in(cx, |l, w, cx| {
+        l.open_panel(tab.group.unwrap(), tab.tab, "desk", "time", w, cx)
+    });
+    assert!(wb.read_with(cx, |b, _| b.active_blank_launcher().is_some()));
+    wear_panel_style(&view, cx, Some("desk"));
     view.update_in(cx, |_, window, cx| {
         launcher.update(cx, |l, cx| {
             l.open_panel(tab.group.unwrap(), tab.tab, "desk", "time", window, cx)
@@ -8588,6 +8610,7 @@ fn theme_changes_leave_a_chat_a_terminal_and_a_poster_in_their_own_panes(cx: &mu
     cx.run_until_parked();
     draw(cx);
     let (g, poster) = split(cx, term, Edge::Bottom);
+    wear_panel_style(&view, cx, Some("desk"));
     launcher.update_in(cx, |s, w, cx| {
         s.open_panel(g, poster, "desk", "poster", w, cx)
     });
@@ -9003,6 +9026,7 @@ fn community_panel_webview_requires_consent_and_follows_split_visibility(cx: &mu
     let (group, tab) = bench.read_with(cx, |b, _| b.active_blank_launcher().unwrap());
     let hosts = |cx: &mut VisualTestContext| cx.update(|w, _| crate::web_host::live_host_count(w));
     let before = hosts(cx);
+    wear_panel_style(&view, cx, Some("desk"));
     launcher.update_in(cx, |s, w, cx| {
         s.open_panel(group, tab, "desk", "reader", w, cx)
     });

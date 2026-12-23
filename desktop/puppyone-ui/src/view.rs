@@ -18,6 +18,7 @@ pub enum Kind {
     ComputerName,
     Sidebar,
     Workbench,
+    Panel(String),
     Drawer,
     Chat(SessionId),
     TaskBar,
