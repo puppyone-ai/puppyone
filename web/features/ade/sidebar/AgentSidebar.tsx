@@ -1,5 +1,6 @@
 'use client';
 
+import { overviewEnabled } from '../store/overview';
 import { usePersonal } from '../personal/navigation';
 import { PersonalComputer, DirectoryRetry } from '../computer/PersonalComputer';
 
@@ -43,7 +44,7 @@ import { SidebarTopBar, newChatShortcut, useNewChat } from './SidebarChrome';
 function HistoryStatus() {
   const { t } = useAdeI18n();
   const { homeState, machines, poolState, pool } = useAdeRuntime();
-  if (homeState.view !== 'home') return null;
+  if (!overviewEnabled || homeState.view !== 'home') return null;
   const failed = machines.filter(m => poolState.sessionsError?.[m.id]);
   if (failed.length) {
     return (
@@ -392,6 +393,7 @@ function SidebarScrollBody({
 function HomeNavRow() {
   const { t } = useAdeI18n();
   const { homeState, goHome } = useAdeRuntime();
+  if (!overviewEnabled) return null;
   const isHome = homeState.view === 'home';
   return (
     <div className="ade-home-nav-wrap">
@@ -454,9 +456,9 @@ export function AgentSidebar() {
     openChatCard,
     pushNotice,
   } = useAdeRuntime();
-  const { active: personal } = usePersonal();
+  const { active: personal, unavailableCloud = [] } = usePersonal();
   const { leftSidebarCardMark, leftSidebarLayout: preference } = useWorkspacePreferences();
-  const leftSidebarLayout = personal ? 'computer_grid' : preference;
+  const leftSidebarLayout = personal && preference !== 'computer_rail' ? 'computer_grid' : preference;
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -631,7 +633,7 @@ export function AgentSidebar() {
     />
   );
   // A first computer in progress already has a tile, but no chat list yet.
-  const chosenLayout = machineRows.length > 0 ? computerLayout(leftSidebarLayout) : null;
+  const chosenLayout = computerLayout(leftSidebarLayout, machineRows.length + unavailableCloud.length);
   const controls = useSidebarControls(leftSidebarLayout, openSearch);
 
   return (
@@ -640,6 +642,7 @@ export function AgentSidebar() {
 
       {!personal && <HistoryStatus />}
 
+      {chosenLayout && !personal && <DirectoryRetry />}
       {chosenLayout === 'computer_grid' && (
         <SidebarComputerGridLayout
           {...sharedLayoutProps}
@@ -737,7 +740,8 @@ export function AgentSidebar() {
   );
 }
 
-function computerLayout(value: ReturnType<typeof useWorkspacePreferences>['leftSidebarLayout']) {
+function computerLayout(value: ReturnType<typeof useWorkspacePreferences>['leftSidebarLayout'], count: number) {
+  if (!count) return null;
   if (value === 'computer_grid' || value === 'computer_rail') return value;
   return null;
 }

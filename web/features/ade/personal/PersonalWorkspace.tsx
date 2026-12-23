@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useAdeI18n, type AdeMessageKey } from '../i18n';
 import { useAdeRuntime } from '../store/adeRuntime';
+import { useComputerEntry } from '../store/useComputerEntry';
 import type { PersonalHost } from '../store/personalHosts';
 import { PersonalNavigation, usePersonal, type Drawer, type HostWorkspace } from './navigation';
 import { type Caller, enroll, knownCaller } from './identity';
@@ -13,7 +14,7 @@ import { PersonalDrawerToggle } from './PersonalDrawer';
 import { historyFor, IdleLinks } from './hostResources';
 import { warmChat } from './useHostRuns';
 import { useHostProviders } from './useHostProviders';
-import { AdeSidebarSkeleton } from '../loading/AdeLoadingMark';
+import { StartupSidebar, useCloudIcons } from './StartupSidebar';
 import { HostSkeleton } from './HostSkeleton';
 import './personal.css';
 
@@ -22,15 +23,11 @@ type Props = { children: ReactNode };
 const scopeKey = (owner: string, device: string, registration: string, folder?: string) =>
   [owner, device, registration, folder].join('/');
 
-function remembered(owner: string | null) {
-  try { return owner ? localStorage.getItem('puppyone.ade.host.' + owner) : null; }
-  catch { return null; }
-}
-
 // Never manufacture a cloud project for a physical device. Cloud deep links,
 // explicit Home navigation and a visible cloud chat take precedence over restore.
 export function PersonalRouter({ children }: Props) {
-  const { machineRows, userId, homeState, home, goHome, personalHostsLoading, libraryState } = useAdeRuntime();
+  const { machineRows, userId } = useAdeRuntime();
+  const { cloud, unavailableCloud } = useCloudIcons();
   const hosts = useMemo(() => machineRows.flatMap(row => row.kind === 'personal' ? [row.host] : []), [machineRows]);
   const [idle] = useState(() => new IdleLinks());
   useEffect(() => {
@@ -39,35 +36,20 @@ export function PersonalRouter({ children }: Props) {
     idle.retain(new Set(allowed));
   }, [userId, hosts, idle]);
   useEffect(() => () => idle.retain(new Set()), [idle]);
-  const [choice, setChoice] = useState<{ owner: string | null; id: string | null }>();
-  const clear = () => setChoice({ owner: userId, id: null });
-  const open = (host: PersonalHost) => {
-    if (!goHome()) return;
-    home.backToGrid();
-    home.closeChat();
-    setChoice({ owner: userId, id: host.deviceId });
-  };
-  const preferred = choice?.owner === userId ? choice.id : remembered(userId);
-  const onHome = homeState.view === 'home' && !homeState.chat && !homeState.detail && !homeState.focusedProjectId;
-  const explicitHome = choice?.owner === userId && choice.id === null;
-  const selected = hosts.find(item => item.deviceId === preferred)
-    ?? hosts.find(item => item.status === 'online') ?? hosts[0];
-  const target = userId && onHome && !explicitHome ? selected : undefined;
-  // Never flash a different computer's dashboard while restoring a Host.
-  if (onHome && preferred && personalHostsLoading) {
-    return <div className="ade-shell" data-workspace-view="ade" aria-busy="true">
-      {!libraryState.sidebarCollapsed && <aside className="ade-sidebar"
-        style={{ width: libraryState.sidebarWidth, maxWidth: '40vw' }}><AdeSidebarSkeleton /></aside>}
+  const { open, clear, target, waiting, preferred, choose } = useComputerEntry(hosts);
+  const content = waiting ? (
+    <div className="ade-shell" data-workspace-view="ade" aria-busy="true">
+      <StartupSidebar hosts={hosts} cloud={cloud} preferred={preferred} choose={choose} />
       <div className="ade-pane"><HostSkeleton kind="chat" /></div>
-    </div>;
-  }
+    </div>
+  ) : children;
   return (
-    <PersonalNavigation.Provider value={{ open, clear }}>
+    <PersonalNavigation.Provider value={{ open, clear, unavailableCloud }}>
       {target && userId ? (
         <ActiveHost idle={idle} key={[userId, target.deviceId, target.registrationId].join('/')} host={target} owner={userId}>
-          {children}
+          {content}
         </ActiveHost>
-      ) : children}
+      ) : content}
     </PersonalNavigation.Provider>
   );
 }
@@ -78,6 +60,11 @@ function failure(reason: unknown): AdeMessageKey {
   if (reason.name === 'NotSupportedError' || reason.message === 'unsupported') return 'device.unsupported';
   if (/revoked|proof|not_allowed|client_unavailable/.test(reason.message)) return 'device.denied';
   return 'device.failed';
+}
+
+function interruptedHandshake(reason: unknown) {
+  return reason instanceof Error && (reason.name === 'AbortError' || reason.name === 'TimeoutError'
+    || reason.message === 'disconnected' || reason.message === 'timeout');
 }
 
 function useConnection(idle: IdleLinks, owner: string, host: PersonalHost, folderId?: string) {
@@ -108,11 +95,18 @@ function useConnection(idle: IdleLinks, owner: string, host: PersonalHost, folde
       signal.addEventListener('abort', lost, { once: true });
     };
     const lost = () => { if (active) retry(n => n + 1); };
+    let retryTimer: number | undefined;
     void start().catch(reason => {
-      if (active) set(prev => ({ caller: prev.caller, error: failure(reason) }));
+      if (!active) return;
+      if (attempt === 0 && interruptedHandshake(reason)) {
+        retryTimer = window.setTimeout(lost, 1000);
+        return;
+      }
+      set(prev => ({ caller: prev.caller, error: failure(reason) }));
     });
     return () => {
       active = false;
+      window.clearTimeout(retryTimer);
       signal.removeEventListener('abort', lost);
       if (established) idle.release(key, established);
       else controller.abort();
@@ -165,9 +159,6 @@ function ActiveHost({ idle, owner, host, children }: Props & { idle: IdleLinks; 
   const [drawer, reveal] = useState<Drawer>(null);
   const folder = host.folders.find(item => item.id === folderId)
     ?? host.folders.find(item => item.home) ?? host.folders[0];
-  useEffect(() => {
-    try { localStorage.setItem('puppyone.ade.host.' + owner, host.deviceId); } catch { /* Storage optional. */ }
-  }, [owner, host.deviceId]);
   return (
     <FolderScope idle={idle} key={[folder?.id, host.status].join('/')} owner={owner} host={host}
       folder={folder} chooseFolder={chooseFolder} drawer={drawer} reveal={reveal}>{children}</FolderScope>
@@ -185,12 +176,14 @@ function FolderScope({ idle, owner, host, folder, chooseFolder, drawer, reveal, 
 
 export function PersonalBench({ workspace }: { workspace: HostWorkspace }) {
   const { t } = useAdeI18n();
-  const { refreshMachines } = useAdeRuntime();
+  const { refreshMachines, personalHostsFailed } = useAdeRuntime();
   const { host, error, folder, client, selected, drawer, reveal, listError } = workspace;
   const online = host.status === 'online';
-  const message = !online ? host.status : undefined;
+  const loading = host.status === 'loading';
+  const message = !online && !loading ? host.status : undefined;
   let notice: AdeMessageKey | undefined;
-  if (message) notice = `device.${message}`;
+  if (loading) notice = personalHostsFailed ? 'device.loadFailed' : undefined;
+  else if (message) notice = `device.${message}`;
   else if (error) notice = error;
   else if (!folder) notice = 'device.empty';
   else if (listError) notice = 'device.readError';

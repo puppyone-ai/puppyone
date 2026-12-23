@@ -89,7 +89,7 @@ export function SidebarTopBar({
 /** The hidden sidebar: mark (show control on hover), ✎, computer tiles, account. */
 export function CollapsedSidebarRail({ onExpand }: { onExpand?: () => void } = {}) {
   const { t } = useAdeI18n();
-  const { library, machines } = useAdeRuntime();
+  const { library, machineRows } = useAdeRuntime();
   const newChat = useNewChat();
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
 
@@ -110,7 +110,7 @@ export function CollapsedSidebarRail({ onExpand }: { onExpand?: () => void } = {
         </button>
       </div>
 
-      {machines.length > 0 && (
+      {machineRows.some(row => row.kind !== 'creation') && (
         <>
           <button
             type="button"
@@ -129,7 +129,7 @@ export function CollapsedSidebarRail({ onExpand }: { onExpand?: () => void } = {
         className="ade-collapsed-rail-tiles"
         role="tablist"
         aria-orientation="vertical"
-        aria-label={t('sb.cloudComputers')}
+        aria-label={t('sb.computers')}
       >
         <ComputerTiles kind="grid" />
       </div>

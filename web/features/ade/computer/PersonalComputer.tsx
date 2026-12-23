@@ -73,7 +73,8 @@ export function PersonalComputer(props: Props) {
     );
   }
   return (
-      <button type="button" className="ade-computer-tile" data-kind={view} data-selected={active?.host.deviceId === host.deviceId} aria-pressed={active?.host.deviceId === host.deviceId} {...trigger}>
+      <button type="button" role="tab" className="ade-computer-tile" data-kind={view}
+        data-selected={active?.host.deviceId === host.deviceId} aria-selected={active?.host.deviceId === host.deviceId} {...trigger}>
         <span className="ade-computer-tile-mark">{mark(18)}</span>
       </button>
   );

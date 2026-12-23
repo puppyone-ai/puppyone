@@ -25,7 +25,7 @@ export const BENCH_EN = {
   'shell.backOnline': 'Back online. Refreshing active computer…',
   // Loading
   'loading.generic': 'Loading',
-  'loading.machines': 'Loading Cloud Computers',
+  'loading.machines': 'Loading computers',
   'loading.files': 'Loading files…',
   'loading.history': 'Loading history',
   // Place tray
@@ -204,7 +204,7 @@ export const BENCH_ZH: Record<BenchMessageKey, string> = {
   'shell.offline': '网络断开了。网络恢复后会自动重连。',
   'shell.backOnline': '网络已恢复，正在刷新当前电脑…',
   'loading.generic': '正在加载',
-  'loading.machines': '正在加载云电脑',
+  'loading.machines': '正在加载电脑',
   'loading.files': '正在加载文件…',
   'loading.history': '正在加载历史记录',
   'place.where': '选择工作位置',

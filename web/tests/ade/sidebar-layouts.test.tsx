@@ -66,11 +66,17 @@ vi.mock('@/lib/apiClient', async importOriginal => {
 });
 vi.mock('@/components/UserMenuPanel', () => ({ default: () => null }));
 
-function renderShell(layout: AdeSidebarLayoutMode) {
+async function renderShell(layout: AdeSidebarLayoutMode) {
   resetWorkspacePreferencesForTests();
   updateWorkspacePreferences({ workspaceView: 'ade', leftSidebarLayout: layout });
   render(<AdeWorkspaceShell initialProjectId="proj-alpha" />);
-  return screen.getByLabelText('Agent sidebar');
+  return readySidebar();
+}
+
+async function readySidebar() {
+  const sidebar = screen.getByLabelText('Agent sidebar');
+  await waitFor(() => expect(sidebar.querySelector('.ade-sidebar-skeleton')).toBeNull());
+  return sidebar;
 }
 
 it('uses desktop grid widths for a fresh profile and keeps saved tree layouts and custom widths', () => {
@@ -104,8 +110,8 @@ describe('ADE sidebar layouts follow the desktop', () => {
     vi.unstubAllGlobals();
   });
 
-  it('keeps a top bar with the hide control above New chat in Default', () => {
-    const sidebar = renderShell('default');
+  it('keeps a top bar with the hide control above New chat in Default', async () => {
+    const sidebar = await renderShell('default');
     const top = sidebar.querySelector('.ade-sidebar-top') as HTMLElement;
     expect(within(top).getByRole('button', { name: 'Hide sidebar' })).toBeTruthy();
     expect(within(top).getByRole('button', { name: 'Search chats' })).toBeTruthy();
@@ -114,8 +120,8 @@ describe('ADE sidebar layouts follow the desktop', () => {
     expect(sidebar.querySelector('.ade-new-chat-wrap .ade-new-chat-btn')).toBeTruthy();
   });
 
-  it('turns only the chevron glyph, which lives in the computer logo slot', () => {
-    const sidebar = renderShell('default');
+  it('turns only the chevron glyph, which lives in the computer logo slot', async () => {
+    const sidebar = await renderShell('default');
     const heading = sidebar.querySelector('[data-ade-machine-header="proj-alpha"]') as HTMLElement;
     const button = heading.querySelector('.ade-machine-mark-slot .ade-machine-chevron-btn') as HTMLElement;
     expect(button).toBeTruthy();
@@ -128,10 +134,10 @@ describe('ADE sidebar layouts follow the desktop', () => {
     expect(heading.querySelector('.ade-machine-chevron-inline')).toBeNull();
   });
 
-  it('grid: icon-only tiles, the chosen computer named once in its header, no New chat row', () => {
-    const sidebar = renderShell('computer_grid');
+  it('grid: icon-only tiles, the chosen computer named once in its header, no New chat row', async () => {
+    const sidebar = await renderShell('computer_grid');
     expect(sidebar.querySelector('.ade-new-chat-btn')).toBeNull();
-    const tiles = within(sidebar).getByRole('tablist', { name: 'Cloud Computers' });
+    const tiles = within(sidebar).getByRole('tablist', { name: 'Computers' });
     const alpha = within(tiles).getByRole('tab', { name: 'Alpha Machine' });
     expect(alpha.getAttribute('aria-selected')).toBe('true');
     expect(alpha.textContent).toBe('');
@@ -145,8 +151,8 @@ describe('ADE sidebar layouts follow the desktop', () => {
     expect(sidebar.querySelector('.ade-machine-header')).toBeNull();
   });
 
-  it('rail: the logo column beside the chosen computer, search in its header', () => {
-    const sidebar = renderShell('computer_rail');
+  it('rail: the logo column beside the chosen computer, search in its header', async () => {
+    const sidebar = await renderShell('computer_rail');
     expect(sidebar.querySelector('.ade-new-chat-btn')).toBeNull();
     const top = sidebar.querySelector('.ade-sidebar-top') as HTMLElement;
     expect(within(top).queryByRole('button', { name: 'Search chats' })).toBeNull();
@@ -157,8 +163,8 @@ describe('ADE sidebar layouts follow the desktop', () => {
     expect(within(header).getByRole('button', { name: 'New chat' })).toBeTruthy();
   });
 
-  it('sections: calm section headings with a hairline between computers', () => {
-    const sidebar = renderShell('machine_sections');
+  it('sections: calm section headings with a hairline between computers', async () => {
+    const sidebar = await renderShell('machine_sections');
     expect(sidebar.querySelector('.ade-new-chat-btn')).toBeTruthy();
     const headings = sidebar.querySelectorAll('.ade-machine-header[data-variant="section"]');
     expect(headings).toHaveLength(2);
@@ -166,7 +172,7 @@ describe('ADE sidebar layouts follow the desktop', () => {
     expect(sidebar.querySelector('.ade-guide-machine')).toBeNull();
   });
 
-  it('sections without computer logos put the chevron after the name', () => {
+  it('sections without computer logos put the chevron after the name', async () => {
     resetWorkspacePreferencesForTests();
     updateWorkspacePreferences({
       workspaceView: 'ade',
@@ -174,7 +180,7 @@ describe('ADE sidebar layouts follow the desktop', () => {
       leftSidebarHideComputerLogo: true,
     });
     render(<AdeWorkspaceShell initialProjectId="proj-alpha" />);
-    const sidebar = screen.getByLabelText('Agent sidebar');
+    const sidebar = await readySidebar();
     const heading = sidebar.querySelector('.ade-machine-header[data-variant="section"]') as HTMLElement;
     expect(heading.querySelector('.ade-machine-mark-slot')).toBeNull();
     expect(heading.querySelector('.ade-machine-chevron-inline .ade-machine-chevron-glyph')).toBeTruthy();
@@ -198,8 +204,8 @@ describe('web chrome: one 48px band, no title-bar stand-ins', () => {
     vi.unstubAllGlobals();
   });
 
-  it('the sidebar band leads with the mark; the bench band has no show-sidebar control', () => {
-    const sidebar = renderShell('computer_grid');
+  it('the sidebar band leads with the mark; the bench band has no show-sidebar control', async () => {
+    const sidebar = await renderShell('computer_grid');
     const top = sidebar.querySelector('.ade-sidebar-top') as HTMLElement;
     expect(top.firstElementChild?.classList.contains('ade-sidebar-brand')).toBe(true);
     expect(within(top).getByText('PuppyOne')).toBeTruthy();
@@ -214,12 +220,12 @@ describe('web chrome: one 48px band, no title-bar stand-ins', () => {
     resetWorkspacePreferencesForTests();
     updateWorkspacePreferences({ workspaceView: 'ade', leftSidebarLayout: 'computer_grid' });
     render(<AdeWorkspaceShell initialView="computer" />);
-    const sidebar = screen.getByLabelText('Agent sidebar');
+    const sidebar = await readySidebar();
     fireEvent.click(within(sidebar).getByRole('button', { name: 'Hide sidebar' }));
 
     const rail = screen.getByRole('complementary', { name: 'Collapsed sidebar' });
     expect(within(rail).getByRole('button', { name: 'New chat' })).toBeTruthy();
-    const tiles = within(rail).getByRole('tablist', { name: 'Cloud Computers' });
+    const tiles = within(rail).getByRole('tablist', { name: 'Computers' });
     expect(within(tiles).getAllByRole('tab')).toHaveLength(2);
     expect(within(tiles).getByRole('tab', { name: 'Alpha Machine' }).getAttribute('aria-selected')).toBe('true');
 
@@ -234,8 +240,8 @@ describe('web chrome: one 48px band, no title-bar stand-ins', () => {
     expect(screen.getByLabelText('Agent sidebar').getAttribute('aria-hidden')).toBeNull();
   });
 
-  it('the drawer band leads with the computer chip, as on the desktop; closed, the mark moves to the bench band', () => {
-    renderShell('computer_grid');
+  it('the drawer band leads with the computer chip, as on the desktop; closed, the mark moves to the bench band', async () => {
+    await renderShell('computer_grid');
     const header = document.querySelector('.ade-drawer-header') as HTMLElement;
     const chip = header.firstElementChild as HTMLElement;
     expect(chip.getAttribute('aria-label')).toBe('Hide right sidebar');

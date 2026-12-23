@@ -1,9 +1,11 @@
 'use client';
 
+import { overviewEnabled } from '../store/overview';
 import { usePersonal } from '../personal/navigation';
 import { HomeNavTile } from './HomeNavTile';
 export { HomeNavTile } from './HomeNavTile';
 import { PersonalSidebar } from '../personal/PersonalSidebar';
+import { UnavailableCloudTiles } from '../personal/StartupSidebar';
 import { PersonalComputer } from '../computer/PersonalComputer';
 
 /**
@@ -88,7 +90,7 @@ function SectionMachineBody({
 }) {
   const { t } = useAdeI18n();
   const { library, libraryState, homeState, dark, userId, getSessionStatus, openChatCard } = useAdeRuntime();
-  const inHome = homeState.view === 'home';
+  const inHome = overviewEnabled && homeState.view === 'home';
   const query = props.normalizedQuery;
   const spaces = libraryState.spaces.filter(s => s.projectId === machine.id);
   const cards = libraryState.cards.filter(c => c.projectId === machine.id && isCardListed(c));
@@ -309,7 +311,7 @@ export function SidebarSectionsLayout(props: AltSidebarLayoutProps & { twoLine: 
     useWorkspacePreferences();
   const [expandedSections, toggleSection] = useSectionToggles();
   const query = props.normalizedQuery;
-  const inHome = homeState.view === 'home';
+  const inHome = overviewEnabled && homeState.view === 'home';
 
   const shown = machineRows.filter(row => {
     if (!query || row.kind === 'creation') return true;
@@ -410,7 +412,6 @@ export function ComputerTile({
       aria-selected={selected}
       aria-label={name}
       title={[name, machine.spaceLabel].filter(Boolean).join(' · ')}
-      aria-description={machine.spaceLabel}
       className="ade-computer-tile"
       data-kind={kind}
       data-selected={selected ? 'true' : 'false'}
@@ -499,10 +500,10 @@ export function ComputerTiles({ kind, onOpenMenu }: {
 }) {
   const { machineRows, activeMachine, homeState, enterComputer } = useAdeRuntime();
   const devicesFirst = machineRows.some(row => row.kind === 'personal');
-  const inHome = homeState.view === 'home';
+  const inHome = overviewEnabled && homeState.view === 'home';
   return (
     <>
-      {!devicesFirst && <HomeNavTile kind={kind} />}
+      {overviewEnabled && !devicesFirst && <HomeNavTile kind={kind} />}
       {machineRows.map(row => {
         if (row.kind === 'creation') return <CreatingComputerTile key={row.key} kind={kind} creatingMachine={row.creation} />;
         if (row.kind === 'personal') return <PersonalComputer key={row.key} host={row.host} view={kind} />;
@@ -519,8 +520,9 @@ export function ComputerTiles({ kind, onOpenMenu }: {
         />
         );
       })}
+      <UnavailableCloudTiles kind={kind} />
       <AddComputerTile kind={kind} />
-      {devicesFirst && <HomeNavTile kind={kind} />}
+      {overviewEnabled && devicesFirst && <HomeNavTile kind={kind} />}
     </>
   );
 }
@@ -770,12 +772,12 @@ export function SidebarComputerGridLayout(props: AltSidebarLayoutProps & ChosenL
   const { activeMachine: chosen, homeState } = useAdeRuntime();
   const { leftSidebarGridTwoLine } = useWorkspacePreferences();
   const { active: personal } = usePersonal();
-  const inHome = homeState.view === 'home';
+  const inHome = overviewEnabled && homeState.view === 'home';
   const rowStyle: CardRowStyle = leftSidebarGridTwoLine ? 'twoLine' : 'standard';
   return (
     <div className="ade-grid-layout">
       <div className="ade-computer-grid">
-        <div className="ade-computer-grid-tiles" role="tablist" aria-label={t('sb.cloudComputers')}>
+        <div className="ade-computer-grid-tiles" role="tablist" aria-label={t('sb.computers')}>
           <ComputerTiles kind="grid" onOpenMenu={props.onOpenMenu} />
           {props.controls}
         </div>
@@ -820,14 +822,17 @@ export function SidebarComputerRailLayout(props: AltSidebarLayoutProps & ChosenL
   const { t } = useAdeI18n();
   const { activeMachine: chosen, homeState } = useAdeRuntime();
   const { leftSidebarRailTwoLine } = useWorkspacePreferences();
-  const inHome = homeState.view === 'home';
+  const { active: personal } = usePersonal();
+  const inHome = overviewEnabled && homeState.view === 'home';
   const rowStyle: CardRowStyle = leftSidebarRailTwoLine ? 'twoLine' : 'standard';
   return (
     <div className="ade-rail-layout">
-      <div className="ade-computer-rail" role="tablist" aria-label={t('sb.cloudComputers')}>
+      <div className="ade-computer-rail" role="tablist" aria-label={t('sb.computers')}>
         <ComputerTiles kind="rail" onOpenMenu={props.onOpenMenu} />
       </div>
       <div className="ade-rail-column">
+        {personal && <PersonalSidebar workspace={personal} />}
+        {!personal && <>
         {inHome ? (
           <HomeOverviewHeader showSearch onSearch={props.onSearch} />
         ) : (
@@ -855,6 +860,7 @@ export function SidebarComputerRailLayout(props: AltSidebarLayoutProps & ChosenL
             )
           )}
         </div>
+        </>}
       </div>
     </div>
   );

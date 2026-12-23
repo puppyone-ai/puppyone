@@ -1,5 +1,6 @@
 'use client';
 
+import { overviewEnabled } from './store/overview';
 import type { WorkspaceLocation } from '@/features/workspace/navigation/routes';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -90,7 +91,7 @@ function useShellWidth(shellRef: React.RefObject<HTMLDivElement>): number {
 function useSidebarDisclosure(runtime: ReturnType<typeof useAdeRuntime>, panes: ReturnType<typeof useAdePanes>, homeCollapsed: boolean) {
   const { library, libraryState, activeMachine, activeCard, homeState } = runtime;
   const { active } = usePersonal();
-  const inHome = !active && homeState.view === 'home';
+  const inHome = overviewEnabled && !active && homeState.view === 'home';
   const compact = inHome ? homeCollapsed : panes.railOnly;
   const [showOverlay, setShowOverlay] = useState(false);
   const overlay = compact && showOverlay && !libraryState.sidebarCollapsed;
@@ -149,7 +150,7 @@ function AdeShellInner() {
   const shellWidth = useShellWidth(shellRef);
 
   const { active: personal } = usePersonal();
-  const inHome = !personal && homeState.view === 'home';
+  const inHome = overviewEnabled && !personal && homeState.view === 'home';
   const chatMinWidth = useMemo(
     () =>
       Math.max(
@@ -275,7 +276,7 @@ function AdeShellInner() {
       ref={shellRef}
       className="ade-shell"
       data-workspace-view="ade"
-      data-ade-view={personal ? 'computer' : homeState.view}
+      data-ade-view={inHome ? 'home' : 'computer'}
       data-sidebar-overlay={overlay || undefined}
       data-resizing={panes.sidebar.dragging || panes.drawer.dragging ? 'true' : 'false'}
     >

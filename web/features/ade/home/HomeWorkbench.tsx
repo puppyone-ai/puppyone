@@ -1,5 +1,6 @@
 'use client';
 
+import { overviewEnabled } from '../store/overview';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { MessageSquare, Monitor, X } from 'lucide-react';
 import { useAdeRuntime } from '../store/adeRuntime';
@@ -279,7 +280,7 @@ export function HomeRouteErrorStage() {
             </button>
           )}
           <button type="button" className="ade-btn ade-btn-primary" onClick={goHome}>
-            {t('home.returnHome')}
+            {t(overviewEnabled ? 'home.returnHome' : 'home.returnWorkspace')}
           </button>
         </div>
       </div>

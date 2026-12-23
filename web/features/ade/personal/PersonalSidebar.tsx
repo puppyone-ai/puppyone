@@ -60,6 +60,7 @@ export function PersonalSidebar({ workspace }: { workspace: HostWorkspace }) {
   const [folded, fold] = useState<Set<string>>(new Set());
   const [query, search] = useState<string | null>(null);
   const groups = directory?.projects.length ? directory.projects : [{ id: '', name: t('sb.chats') }];
+  const loading = host.status === 'loading';
   const newChat = () => { select({ id: '' }); search(null); };
   useEffect(() => { if (searchRequestTick) search(''); }, [searchRequestTick]);
   return <>
@@ -67,11 +68,11 @@ export function PersonalSidebar({ workspace }: { workspace: HostWorkspace }) {
       <div className="ade-chosen-header-lead">
         <span aria-hidden className="po-host-system" style={{ maskImage: `url(/icons/os-${systemIcon[host.platform]}.svg)` }} />
         <strong title={host.name}>{host.name}</strong>
-        <MachineMenu workspace={workspace} />
+        {!loading && <MachineMenu workspace={workspace} />}
       </div>
       <div className="ade-chosen-header-trail">
         <button className="ade-row-icon-btn" aria-label={t('newChat')} title={t('newChat')}
-          onClick={newChat}><SquarePen size={15} /></button>
+          disabled={loading} onClick={newChat}><SquarePen size={15} /></button>
       </div>
     </div>
     {query !== null && <div className="ade-sidebar-search">
@@ -81,7 +82,7 @@ export function PersonalSidebar({ workspace }: { workspace: HostWorkspace }) {
         onKeyDown={event => { if (event.key === 'Escape') search(null); }} />
     </div>}
     <div className="ade-sidebar-scroll po-host-list">
-      {!directory && !workspace.listError && !workspace.error && workspace.host.status === 'online' && workspace.folder
+      {loading || (!directory && !workspace.listError && !workspace.error && host.status === 'online' && workspace.folder)
         ? <AdeSidebarSkeleton /> : groups.map((group, index) => {
         const rows = directory?.sessions.filter(row => !group.id || row.projectId === group.id) ?? [];
         const matches = rows.filter(row => !query || row.title?.toLowerCase().includes(query.toLowerCase()));

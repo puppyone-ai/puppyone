@@ -1,5 +1,6 @@
 'use client';
 
+import { overviewEnabled } from '../store/overview';
 import React, { useCallback, useRef, useState } from 'react';
 import { Plus, X } from 'lucide-react';
 import { computeSubtreeMinSize, countLeaves } from '../store/paneTree';
@@ -163,7 +164,7 @@ export function AgentBench() {
   const { t } = useAdeI18n();
   const runtime = useAdeRuntime();
   const { libraryState, machineRows, machinesLoading, activeMachine, activeCard, setNewMachineOpen } = runtime;
-  const inHome = runtime.homeState?.view === 'home';
+  const inHome = overviewEnabled && runtime.homeState?.view === 'home';
   // In Home view, the chat header carries only Hide chat (no screen controls or drawer toggle).
   // In single-computer view, the bench band holds only the drawer's toggle.
   let trailingChrome: React.ReactNode = null;

@@ -32,6 +32,7 @@ export interface HostWorkspace {
 export const PersonalNavigation = createContext<{
   open: (host: PersonalHost) => void;
   clear: () => void;
+  unavailableCloud?: { id: string; name: string }[];
   active?: HostWorkspace;
 }>({ open: () => {}, clear: () => {} });
 

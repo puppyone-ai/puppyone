@@ -1,5 +1,6 @@
 'use client';
 
+import { overviewEnabled } from './store/overview';
 import { usePersonal } from './personal/navigation';
 import { useEffect, useRef } from 'react';
 import { useSelectWorkspaceView } from '@/lib/workspacePreferences';
@@ -71,7 +72,7 @@ function handleAltShortcut(event: KeyboardEvent, ctx: Runtime): boolean {
     ctx.openNewChat();
     return true;
   }
-  if (!event.shiftKey && key === 's') {
+  if (overviewEnabled && !event.shiftKey && key === 's') {
     const eligible = ctx.machines.map(m => m.id);
     if (eligible.length === 0) return false;
     if (ctx.homeState.view !== 'home') {
@@ -128,7 +129,7 @@ function unwindHomeEscape(ctx: Runtime): boolean {
 }
 
 function handleHomeUnmodifiedKey(event: KeyboardEvent, ctx: Runtime, gridCols: number): boolean {
-  if (ctx.homeState.view !== 'home') return false;
+  if (!overviewEnabled || ctx.homeState.view !== 'home') return false;
   if (ctx.screenState.interactive) return false;
 
   if (event.key === 'Escape') {

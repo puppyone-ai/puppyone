@@ -15,6 +15,8 @@ const mocks = vi.hoisted(() => ({
   deleteProject: vi.fn(),
   publishedListDir: vi.fn(),
   publishedReadFile: vi.fn(),
+  projectsLoading: false,
+  projectsError: null as { status: number } | null,
   projects: [
     {
       id: 'proj-alpha',
@@ -48,9 +50,9 @@ vi.mock('@/contexts/OrganizationContext', () => ({
 }));
 vi.mock('@/lib/hooks/useData', () => ({
   useProjects: () => ({
-    projects: mocks.projects,
-    isLoading: false,
-    error: null,
+    projects: mocks.projectsError ? [] : mocks.projects,
+    isLoading: mocks.projectsLoading,
+    error: mocks.projectsError,
     refresh: vi.fn(),
   }),
   refreshProjects: vi.fn(),
@@ -252,12 +254,180 @@ async function checkHostSubmission() {
   expect((permission as HTMLSelectElement).value).toBe('approval:default');
 }
 
+async function requestMachineDeletion() {
+  setLeftSidebarLayout('default');
+  mocks.apiRaw.mockResolvedValue([]);
+  mocks.publishedListDir.mockResolvedValue({ nodes: [] });
+  render(<AdeWorkspaceShell initialProjectId="proj-alpha" />);
+  const header = await waitFor(() => {
+    const target = document.querySelector('[data-ade-machine-header="proj-alpha"]');
+    expect(target).toBeTruthy();
+    return target!;
+  });
+  fireEvent.contextMenu(header);
+  fireEvent.click(await screen.findByRole('menuitem', { name: /Delete computer/ }));
+  const dialog = screen.getByRole('dialog');
+  expect(dialog.textContent).toContain('Alpha Machine');
+  expect(dialog.textContent).toContain('permanently removed');
+  expect(mocks.deleteProject).not.toHaveBeenCalled();
+  return dialog;
+}
+
+function checkComputerEntry() {
+  it('keeps a cloud retry tile across a gateway outage and drops it on explicit denial', async () => {
+    mockPersonalComputers();
+    const first = render(<AdeWorkspaceShell />);
+    await screen.findByText('Existing response');
+    first.unmount();
+    mocks.projectsError = { status: 502 };
+    const next = render(<AdeWorkspaceShell />);
+    await screen.findByText('Existing response');
+    expect(screen.getByRole('tab', { name: /Alpha Machine.*Retry/ })).toBeTruthy();
+    mocks.projectsError = { status: 403 };
+    next.rerender(<AdeWorkspaceShell />);
+    expect(screen.queryByRole('tab', { name: /Alpha Machine/ })).toBeNull();
+    expect(screen.getByText('Existing response')).toBeTruthy();
+  });
+
+  it('retries an interrupted handshake once without repeating an access denial', async () => {
+    mockPersonalComputers();
+    host.connect.mockRejectedValueOnce(new Error('disconnected')).mockRejectedValueOnce(new Error('not_allowed'));
+    vi.useFakeTimers();
+    try {
+      render(<AdeWorkspaceShell />);
+      const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+      await advance(0);
+      expect(host.connect).toHaveBeenCalledTimes(1);
+      await advance(1000);
+      await advance(5000);
+      expect(host.connect).toHaveBeenCalledTimes(2);
+      expect(screen.getByRole('tab', { name: /Ding.*Online/ }).getAttribute('aria-selected')).toBe('true');
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('paints both cached icon sets and validates a queued switch before entering the cloud project', async () => {
+    mockPersonalComputers();
+    const first = render(<AdeWorkspaceShell />);
+    await screen.findByText('Existing response');
+    first.unmount();
+    mocks.projectsLoading = true;
+    const second = render(<AdeWorkspaceShell />);
+    expect(screen.getAllByRole('tab')).toHaveLength(3);
+    expect(screen.getByRole('tab', { name: /Ding.*Loading/ }).getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(screen.getByRole('tab', { name: /Alpha Machine.*Loading/ }));
+    expect(second.container.querySelector('[data-active-machine]')).toBeNull();
+    expect(host.connect).toHaveBeenCalledTimes(1);
+    mocks.projectsLoading = false;
+    second.rerender(<AdeWorkspaceShell />);
+    const chosen = await screen.findByRole('tab', { name: 'Alpha Machine' });
+    expect(chosen.getAttribute('aria-selected')).toBe('true');
+    expect(host.connect).toHaveBeenCalledTimes(1);
+  });
+
+  it('joins fast device icons with slower cloud rows and keeps the choice when another computer comes online', async () => {
+    const id = mockPersonalComputers();
+    localStorage.setItem('puppyone.ade.host.user-1', id);
+    mocks.projectsLoading = true;
+    const view = render(<AdeWorkspaceShell />);
+    await act(async () => {});
+    expect(view.container.querySelector('.ade-sidebar-skeleton')).toBeTruthy();
+    expect(view.container.querySelector('.ade-computer-tile, [data-home-view]')).toBeNull();
+    mocks.projectsLoading = false;
+    view.rerender(<AdeWorkspaceShell />);
+    await screen.findByText('Existing response');
+    const request = mocks.apiRaw.getMockImplementation()!;
+    const { devices } = await request('/api/v1/hosts');
+    mocks.apiRaw.mockResolvedValueOnce({ devices: [{ ...devices[0], online: true }, devices[1]] });
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    expect(screen.getByRole('tab', { name: /Mac.*Online/ })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: /Ding.*Online/ }).getAttribute('aria-selected')).toBe('true');
+    expect(host.connect).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders an explicit project route while its full switcher is still loading', async () => {
+    const id = mockPersonalComputers();
+    localStorage.setItem('puppyone.ade.host.user-1', id);
+    const { container } = render(<AdeWorkspaceShell initialProjectId="proj-alpha" />);
+    expect(container.querySelector('textarea')).toBeTruthy();
+    expect(container.querySelector('.ade-computer-tile, [data-home-view]')).toBeNull();
+    expect((await screen.findByRole('tab', { name: 'Alpha Machine' })).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('tab', { name: /Ding.*Online/ })).toBeTruthy();
+    expect(host.connect).not.toHaveBeenCalled();
+  });
+
+  it('does not paint a cloud-only switcher or overview when the device directory is slower', async () => {
+    mockPersonalComputers();
+    const request = mocks.apiRaw.getMockImplementation()!;
+    let release!: () => void;
+    const pending = new Promise<void>(done => { release = done; });
+    mocks.apiRaw.mockImplementation(async (path: string) => {
+      if (path === '/api/v1/hosts') await pending;
+      return request(path);
+    });
+    const { container } = render(<AdeWorkspaceShell />);
+    expect(container.querySelector('.ade-sidebar-skeleton')).toBeTruthy();
+    expect(container.querySelector('.ade-computer-tile, [data-home-view]')).toBeNull();
+    expect(mocks.apiRaw.mock.calls.some(([path]) => path.includes('/host/sessions'))).toBe(false);
+    await act(async () => release());
+    await screen.findByText('Existing response');
+    expect(screen.getAllByRole('tab').map(tab => tab.getAttribute('aria-label'))).toEqual([
+      expect.stringMatching(/Mac.*Offline/), expect.stringMatching(/Ding.*Online/), 'Alpha Machine',
+    ]);
+  });
+
+  it('keeps the same chat and draft across missed polls and honors an actual device removal', async () => {
+    mockPersonalComputers();
+    const { container } = render(<AdeWorkspaceShell />);
+    await screen.findByText('Existing response');
+    const composer = container.querySelector('textarea')!;
+    fireEvent.change(composer, { target: { value: 'Keep this draft' } });
+    for (const failure of [new Error('timeout'), { status: 499 }, { status: 503 }]) {
+      mocks.apiRaw.mockRejectedValueOnce(failure);
+      await act(async () => { window.dispatchEvent(new Event('focus')); });
+      expect(container.querySelector('textarea')).toBe(composer);
+      expect(composer.value).toBe('Keep this draft');
+      expect(container.querySelector('[data-home-view], [data-home-nav]')).toBeNull();
+    }
+    expect(host.connect).toHaveBeenCalledTimes(1);
+    mocks.apiRaw.mockResolvedValueOnce({ devices: [] });
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    expect(screen.queryByText('Existing response')).toBeNull();
+    expect(screen.getByRole('tab', { name: 'Alpha Machine' }).getAttribute('aria-selected')).toBe('true');
+    expect(container.querySelector('[data-home-view]')).toBeNull();
+  });
+
+  it('restores offline and cloud choices on reload, including in rail mode', async () => {
+    mockPersonalComputers();
+    setLeftSidebarLayout('computer_rail');
+    const first = render(<AdeWorkspaceShell />);
+    await screen.findByText('Existing response');
+    fireEvent.click(screen.getByRole('tab', { name: /Mac.*Offline/ }));
+    first.unmount();
+    const second = render(<AdeWorkspaceShell />);
+    expect(screen.getByRole('tab', { name: /Mac.*Loading/ }).getAttribute('aria-selected')).toBe('true');
+    expect((await screen.findByRole('tab', { name: /Mac.*Offline/ })).getAttribute('aria-selected')).toBe('true');
+    expect(second.container.querySelector('.ade-computer-rail')).toBeTruthy();
+    expect(host.connect).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('tab', { name: 'Alpha Machine' }));
+    second.unmount();
+    const third = render(<AdeWorkspaceShell />);
+    const alpha = await screen.findByRole('tab', { name: 'Alpha Machine' });
+    expect(alpha.getAttribute('aria-selected')).toBe('true');
+    fireEvent.keyDown(window, { key: 's', altKey: true });
+    expect(third.container.querySelector('[data-home-view], [data-home-nav]')).toBeNull();
+    expect(screen.getByRole('tab', { name: /Ding.*Online/ })).toBeTruthy();
+    expect(host.connect).toHaveBeenCalledTimes(1);
+  });
+}
+
 describe('Web ADE Shell End-to-End Interactions', () => {
   beforeEach(() => {
     window.localStorage.clear();
     window.sessionStorage.clear();
     resetWorkspacePreferencesForTests();
     mocks.apiRaw.mockReset();
+    mocks.projectsLoading = false;
+    mocks.projectsError = null;
     mocks.apiStream.mockReset();
     mocks.deleteProject.mockReset();
     mocks.publishedListDir.mockReset();
@@ -296,6 +466,8 @@ describe('Web ADE Shell End-to-End Interactions', () => {
     },
   );
 
+  describe('computer entry and refresh', checkComputerEntry);
+
   it('opens the desktop shell on the most recent Host chat without a second authorization screen', async () => {
     const id = mockPersonalComputers();
     const { container } = render(<AdeWorkspaceShell />);
@@ -304,7 +476,7 @@ describe('Web ADE Shell End-to-End Interactions', () => {
     expect(sidebar.querySelector('.ade-computer-grid')).toBeTruthy();
     expect(sidebar.querySelector('.ade-account-footer-btn')).toBeTruthy();
     expect(screen.getByRole('tab', { name: 'Alpha Machine' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: /Ding.*Windows.*Online/ }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('tab', { name: /Ding.*Windows.*Online/ }).getAttribute('aria-selected')).toBe('true');
     expect(screen.queryByText('Connect this browser')).toBeNull();
     expect(screen.queryByText('Select a chat')).toBeNull();
     expect(container.querySelector('.ade-card-row .ade-agent-mask')?.getAttribute('style')).toContain('antigravity.svg');
@@ -328,36 +500,21 @@ describe('Web ADE Shell End-to-End Interactions', () => {
     expect(container.querySelector('textarea')?.value).toBe('Unsent');
     expect(screen.getByText('Existing response')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Older chat' }));
-    fireEvent.click(screen.getByRole('button', { name: /Mac.*macOS.*Offline/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /Mac.*macOS.*Offline/ }));
     expect(screen.queryByText('Existing question')).toBeNull();
-    expect(screen.getByRole('button', { name: /Ding.*Windows.*Online/ })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: /Ding.*Windows.*Online/ })).toBeTruthy();
     expect(host.connect).toHaveBeenCalledTimes(2);
-    fireEvent.click(screen.getByRole('button', { name: /Ding.*Windows.*Online/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /Ding.*Windows.*Online/ }));
     expect((await screen.findByRole('button', { name: 'Older chat' })).getAttribute('aria-pressed')).toBe('true');
     expect(host.chat.mock.calls.some(([request]) => request.op === 'submit')).toBe(false);
     expect(mocks.apiRaw.mock.calls.some(([path]) => path.includes(id))).toBe(false);
-    fireEvent.click(screen.getByRole('button', { name: 'All computers' }));
-    expect(container.querySelector('.po-host-bench')).toBeNull();
+    expect(container.querySelector('[data-home-nav], [data-home-view]')).toBeNull();
+    expect(container.querySelector('.po-host-bench')).toBeTruthy();
     expect(container.querySelector('.ade-computer-tile')?.getAttribute('aria-label')).toMatch(/Mac/);
   });
 
   it('keeps New chat usable while the Host is connecting without overwriting its draft', checkEarlyDraft);
   it('sends model, effort and permission to the bound Host and clears one-turn approval', checkHostSubmission);
-
-  async function requestMachineDeletion() {
-    setLeftSidebarLayout('default');
-    mocks.apiRaw.mockResolvedValue([]);
-    mocks.publishedListDir.mockResolvedValue({ nodes: [] });
-    render(<AdeWorkspaceShell initialProjectId="proj-alpha" />);
-    const header = document.querySelector('[data-ade-machine-header="proj-alpha"]')!;
-    fireEvent.contextMenu(header);
-    fireEvent.click(await screen.findByRole('menuitem', { name: /Delete computer/ }));
-    const dialog = screen.getByRole('dialog');
-    expect(dialog.textContent).toContain('Alpha Machine');
-    expect(dialog.textContent).toContain('permanently removed');
-    expect(mocks.deleteProject).not.toHaveBeenCalled();
-    return dialog;
-  }
 
   it.each(['cancel', 'backdrop', 'Escape'])('does not delete the cloud computer on %s', async action => {
     const dialog = await requestMachineDeletion();

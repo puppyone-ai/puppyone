@@ -1,5 +1,6 @@
 'use client';
 
+import { overviewEnabled } from './overview';
 import type { WorkspaceLocation } from '@/features/workspace/navigation/routes';
 
 import React, {
@@ -502,11 +503,13 @@ export function AdeRuntimeProvider({
   const { machines, machineRows: cloudRows } = useVisibleCatalog({
     projects, orgs, poolState, creation: creatingMachine,
   });
-  // Only cloud projects enter the project pool, permissions and route resolver.
-  const machineRows = useMemo<MachineRow[]>(() => [
+  // A deep link may already render the named project. Publish its switcher
+  // separately, once the other source has rows (or confirms there are none).
+  const waitingForIcons = !overviewEnabled && hostsLoading && !hosts.length && !!machines.length && !creatingMachine;
+  const machineRows = useMemo<MachineRow[]>(() => waitingForIcons ? [] : [
     ...hosts.map(host => ({ kind: 'personal' as const, key: `device:${userId}:${host.deviceId}:${host.registrationId}`, host })),
     ...cloudRows,
-  ], [cloudRows, hosts, userId]);
+  ], [cloudRows, hosts, userId, waitingForIcons]);
   const catalogSettled = !projectsLoading && !orgsLoading;
   const visibleIds = useMemo(() => new Set(machines.map(m => m.id)), [machines]);
   const libraryState = useMemo(() => ({
@@ -524,7 +527,7 @@ export function AdeRuntimeProvider({
       home.reset();
     }
   }, [creation, home, orgId, screen]);
-  useHomeDiscovery(pool, machines, Boolean(userId && homeState.view === 'home'));
+  useHomeDiscovery(pool, machines, Boolean(overviewEnabled && userId && homeState.view === 'home'));
 
   const {
     goHome,
@@ -652,8 +655,9 @@ export function AdeRuntimeProvider({
 
   const refreshMachines = useCallback(async () => {
     refreshHosts();
-    await refreshProjectList();
-  }, [refreshHosts, refreshProjectList]);
+    if (orgsError) await refreshOrgs();
+    else await refreshProjectList();
+  }, [refreshHosts, refreshProjectList, orgsError, refreshOrgs]);
 
   const deleteCloudMachine = useCallback(
     async (projectId: string) => {
@@ -693,7 +697,7 @@ export function AdeRuntimeProvider({
       machineRows,
       personalHostsFailed,
       personalHostsLoading: hostsLoading,
-      machinesLoading: !isAuthReady || !session || orgsLoading || projectsLoading,
+      machinesLoading: !isAuthReady || !session || orgsLoading || projectsLoading || waitingForIcons,
       catalogSettled: catalogSettled && !hostsLoading,
       machinesError: orgsError ?? projectsError ?? null,
       refreshMachines,
@@ -738,7 +742,7 @@ export function AdeRuntimeProvider({
       dismissNotice, enterComputer, getIdentity, getMachineActivities, getMachineSummary, getPresence,
       getSessionStatus, getSpaceAccess, goHome, home, homeState, isAuthReady, library, libraryState,
       machines, machineRows, personalHostsFailed, hostsLoading, newChatPickerOpen, newMachineOpen, notices, openChatCard, openChatResource,
-      moveDraft, openNewChat, orgs, orgsError, orgsLoading, pool, poolState, projectsError, projectsLoading,
+      moveDraft, openNewChat, orgs, orgsError, orgsLoading, pool, poolState, projectsError, projectsLoading, waitingForIcons,
       pushNotice, refreshMachines, refreshOrgs, requestSidebarSearch, retryRouteSession, screen,
       screenState, creation, createMachine, searchRequestTick, session, settingsTab, signOut, switchOrg,
       userAvatarUrl, userEmail, userId, userName,
