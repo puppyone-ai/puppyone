@@ -1514,16 +1514,42 @@ fn chat_computer_is_separate_from_history_and_removed_on_delete() {
         let edit = |session: &str, action| {
             store.chat_computer("chat:/workspace".into(), session.into(), action)
         };
-        edit(&id, ComputerEdit::Select(saved.clone()))
+        use crate::agent::contract::session_port::ChatComputerUpdate;
+        let replace = |expected, next| ComputerEdit::Replace(ChatComputerUpdate { expected, next });
+        assert!(
+            edit(&id, replace(vec![], vec![saved.clone()]))
+                .await
+                .is_err()
+        );
+        let mut a = saved;
+        a.commands.push(("project".into(), 4));
+        let b = ChatComputer {
+            alias: "Other".into(),
+            device: "other".into(),
+            ..a.clone()
+        };
+        let both = vec![a.clone(), b.clone()];
+        edit(&id, replace(vec![], vec![a.clone()])).await.unwrap();
+        // Singletons still decode from the legacy object format.
+        assert_eq!(
+            edit(&id, ComputerEdit::Read).await.unwrap(),
+            vec![a.clone()]
+        );
+        edit(&id, replace(vec![a.clone()], both.clone()))
             .await
             .unwrap();
-        assert_eq!(edit(&id, ComputerEdit::Read).await.unwrap(), Some(saved));
-        assert_eq!(edit("fork", ComputerEdit::Read).await.unwrap(), None);
+        assert!(edit(&id, replace(vec![a], vec![])).await.is_err());
+        assert_eq!(edit(&id, ComputerEdit::Read).await.unwrap(), both);
+        assert_eq!(
+            edit(&id, replace(both, vec![b.clone()])).await.unwrap(),
+            vec![b]
+        );
+        assert!(edit("fork", ComputerEdit::Read).await.unwrap().is_empty());
         store
             .soft_delete_session(id.clone(), "2026-12-23T10:00:00Z".into())
             .await
             .unwrap();
-        assert_eq!(edit(&id, ComputerEdit::Read).await.unwrap(), None);
+        assert!(edit(&id, ComputerEdit::Read).await.unwrap().is_empty());
     });
 }
 

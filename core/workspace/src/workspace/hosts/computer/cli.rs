@@ -46,7 +46,6 @@ const LIFETIME: Duration = Duration::from_secs(30 * 60);
 /// candidates. Neither the agent nor a later catalog update can add a target.
 pub enum CommandAccess {
     Folder(Target),
-    MentionOnly,
     Ask {
         folders: Vec<Target>,
         request: oneshot::Sender<oneshot::Sender<usize>>,
@@ -68,9 +67,6 @@ impl CommandAccess {
         let denied = "No scope was selected for this turn. Do not run this command elsewhere.";
         match self {
             Self::Folder(target) => Ok(target),
-            Self::MentionOnly => Err(
-                "No SSH command access in this selection. The owner can enable computer commands or a project terminal on the target, then select the computer again. No command was sent. Do not run it elsewhere.",
-            ),
             Self::Ask { folders, request } => {
                 let (reply, answer) = oneshot::channel();
                 request.send(reply).map_err(|_| denied)?;
@@ -80,6 +76,9 @@ impl CommandAccess {
         }
     }
 }
+
+/// Recheck the chat's current selection just before dispatch.
+pub type CheckAttachment = Arc<dyn Fn() -> BoxFuture<'static, bool> + Send + Sync>;
 
 /// Owned by exactly one submitting chat. Stop also drops in-flight SSH I/O.
 pub struct Lease {
@@ -103,14 +102,21 @@ impl Lease {
         access: impl Into<CommandAccess>,
         alias: String,
     ) -> io::Result<Self> {
-        let access = access.into();
+        Self::open_checked(hosts, access.into(), alias, None).await
+    }
+
+    pub async fn open_checked(
+        hosts: Arc<Hosts>,
+        access: CommandAccess,
+        alias: String,
+        check: Option<CheckAttachment>,
+    ) -> io::Result<Self> {
         let shell = match &access {
             CommandAccess::Folder(target) => target.shell,
             CommandAccess::Ask { folders, .. } => folders
                 .first()
                 .filter(|first| folders.iter().all(|t| t.shell == first.shell))
                 .map_or(ComputerShell::Multiple, |t| t.shell),
-            CommandAccess::MentionOnly => ComputerShell::Unavailable,
         };
         let folder = access.resolve().boxed().shared();
         let directory = tempfile::Builder::new()
@@ -148,10 +154,11 @@ impl Lease {
                         stream = listener.accept(), if requests.len() < 8 => {
                             let Ok(mut stream) = stream else { break };
                             let (hosts, folder, alias) = (hosts.clone(), folder.clone(), alias.clone());
+                            let check = check.clone();
                             requests.spawn(async move {
                                 let ready = timeout(Duration::from_secs(5), request(&mut stream, &token)).await;
                                 if let Ok(Ok(args)) = ready {
-                                    let _ = respond(&mut stream, &hosts, folder, &alias, &args).await;
+                                    let _ = respond(&mut stream, &hosts, folder, &alias, &args, check).await;
                                 }
                             });
                         }
@@ -200,6 +207,7 @@ async fn respond(
     folder: TurnFolder,
     alias: &str,
     args: &[String],
+    check: Option<CheckAttachment>,
 ) -> io::Result<()> {
     let code = match parse_ssh(args) {
         Some((name, script)) if name == alias => {
@@ -214,6 +222,23 @@ async fn respond(
                     return exit_status(stream, 125).await;
                 }
             };
+            // Recheck after any delayed project/Provider approval and
+            // immediately before the SSH dispatch. Never reuse a stale grant.
+            if let Some(check) = check {
+                let allowed = tokio::select! {
+                    _ = stream.read_u8() => return Ok(()),
+                    allowed = check() => allowed,
+                };
+                if !allowed {
+                    frame(
+                        stream,
+                        STDERR,
+                        b"Chat computer access changed. No command sent.",
+                    )
+                    .await?;
+                    return exit_status(stream, 125).await;
+                }
+            }
             let result = tokio::select! {
                 _ = stream.read_u8() => return Ok(()),
                 result = hosts.computer_ssh(&target, script) => result,

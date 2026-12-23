@@ -232,7 +232,7 @@ fn parse_agent_request_body(channel: &str, value: &Value) -> Contract<Value> {
                 input
                     .get("computer")
                     .map(|value| {
-                        serde_json::from_value::<super::session_port::ComputerReference>(
+                        serde_json::from_value::<super::session_port::ComputerReferences>(
                             value.clone(),
                         )
                         .ok()

@@ -135,13 +135,16 @@ async fn dropping_the_lease_stops_two_concurrent_remote_processes() {
 }
 
 #[tokio::test]
-async fn mentioning_a_computer_without_a_project_never_opens_a_tunnel() {
+async fn removing_a_computer_before_dispatch_prevents_a_tunnel() {
     let root = tempfile::tempdir().unwrap();
     let cloud = fake(root.path().to_owned());
-    let lease = Lease::open(
-        Hosts::new(cloud.clone()),
-        CommandAccess::MentionOnly,
+    let hosts = Hosts::new(cloud.clone());
+    let device = hosts.catalog().await.unwrap().remove(0);
+    let lease = Lease::open_checked(
+        hosts,
+        CommandAccess::Folder(Target::resolve(&device, FOLDER).unwrap()),
         "CNM".into(),
+        Some(Arc::new(|| Box::pin(async { false }))),
     )
     .await
     .unwrap();
@@ -149,11 +152,7 @@ async fn mentioning_a_computer_without_a_project_never_opens_a_tunnel() {
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let args = ["ssh", "CNM", "echo ok"].map(str::to_owned);
     assert_eq!(invoke(dir, &args, &mut out, &mut err).await.unwrap(), 125);
-    assert!(
-        String::from_utf8(err)
-            .unwrap()
-            .contains("SSH command access")
-    );
+    assert!(String::from_utf8(err).unwrap().contains("No command sent"));
     assert!(cloud.tunnels.lock().unwrap().is_empty());
 }
 

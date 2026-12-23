@@ -116,9 +116,6 @@ impl UnifiedChatConversation {
         if let Some(mode) = submission.mode {
             self.choose_turn_mode(mode);
         }
-        if submission.prompt.attachments.is_empty() {
-            self.computer.trim_leading(&submission.prompt.text);
-        }
         self.set_seeded_submission(submission.prompt, window, cx);
     }
 

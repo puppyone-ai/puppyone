@@ -1376,7 +1376,7 @@ mod lifecycle {
             registration: "r1".into(),
             alias: "CNM".into(),
             reads: vec![("home".into(), 1)],
-            commands: vec![],
+            commands: vec![("project".into(), 1)],
         };
         let send = |id: &str, explicit| {
             let mut t = turn(id);
@@ -1397,6 +1397,10 @@ mod lifecycle {
         let read = || Request::ChatComputer {
             session_id: "s".into(),
             remove: None,
+        };
+        let list = || Request::ChatComputers {
+            session_id: "s".into(),
+            update: None,
         };
         let clear = || Request::ChatComputer {
             session_id: "s".into(),
@@ -1429,9 +1433,18 @@ mod lifecycle {
             assert_eq!(call(read()).unwrap(), pinned);
             assert_eq!(
                 local
-                    .handle_with_root("local", Some(other), read())
+                    .handle_with_root("local", Some(other.clone()), read())
                     .unwrap(),
                 empty
+            );
+            assert_eq!(
+                local.handle_with_root("local", Some(other), list()).unwrap(),
+                Response::ChatComputers { selections: vec![] }
+            );
+            assert!(
+                remote
+                    .handle_with_root("ssh", Some(home.clone()), list())
+                    .is_err()
             );
             assert!(
                 remote
@@ -1453,6 +1466,12 @@ mod lifecycle {
         let (local, _, recorder) = open();
         let call = |r| local.handle_with_root("local", Some(home.clone()), r);
         assert_eq!(call(read()).unwrap(), pinned);
+        assert_eq!(
+            call(list()).unwrap(),
+            Response::ChatComputers {
+                selections: vec![selected.clone()]
+            }
+        );
         let receipt = call(send("two", false)).unwrap();
         recorder.sinks.lock().unwrap()[0].finish(DurableRunState::Succeeded, None);
         let mut old = selected.clone();
@@ -1474,6 +1493,42 @@ mod lifecycle {
         };
         assert_eq!(first.id, replay.id);
         assert!(call(send("three", false)).is_err());
+        // A late edit from a second window cannot restore a detached peer.
+        let edit = |expected, next| Request::ChatComputers {
+            session_id: "s".into(),
+            update: Some(crate::agent::contract::session_port::ChatComputerUpdate {
+                expected,
+                next,
+            }),
+        };
+        let other = ChatComputer {
+            device: "c".into(),
+            alias: "Ding".into(),
+            ..selected.clone()
+        };
+        let both = vec![selected.clone(), other.clone()];
+        assert_eq!(
+            call(edit(vec![], both.clone())).unwrap(),
+            Response::ChatComputers {
+                selections: both.clone()
+            }
+        );
+        let (reopened, _, _) = open();
+        assert_eq!(
+            reopened.handle_with_root("local", Some(home.clone()), list()).unwrap(),
+            Response::ChatComputers { selections: both.clone() }
+        );
+        assert!(call(read()).is_err());
+        assert!(call(clear()).is_err());
+        assert_eq!(
+            call(edit(both.clone(), vec![other.clone()])).unwrap(),
+            Response::ChatComputers {
+                selections: vec![other.clone()]
+            }
+        );
+        assert!(call(edit(both, vec![selected.clone()])).is_err());
+        assert!(call(send("detached", false)).is_err());
+        call(edit(vec![other], vec![])).unwrap();
         assert_eq!(call(read()).unwrap(), empty);
         assert_eq!(recorder.sinks.lock().unwrap().len(), 1);
     }

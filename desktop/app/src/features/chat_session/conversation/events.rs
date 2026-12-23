@@ -71,7 +71,7 @@ impl UnifiedChatConversation {
                 mentions,
                 removed,
             } => {
-                for id in removed.iter().filter(|id| !super::computers::is_computer_token(id)) {
+                for id in removed {
                     self.session.remove_reference(id);
                 }
                 self.drop_notice = None;
@@ -93,7 +93,6 @@ impl UnifiedChatConversation {
                 self.focus_composer(window, cx);
                 self.pick_files(window, cx);
             }
-            ComposerEvent::ChangeComputer => self.computer.change(),
             ComposerEvent::SetShared(shared) => self.session.set_shared(*shared),
             ComposerEvent::SetChatSync(synced) => {
                 if let (Some(toggle), Some(sid)) = (
@@ -116,8 +115,6 @@ impl UnifiedChatConversation {
         mentions: Vec<PromptMention>,
     ) {
         self.computer.edited(&text, &mentions);
-        let mut mentions = mentions;
-        mentions.retain(|m| !super::computers::is_computer_token(&m.reference_id));
         if self.setup.seed_armed {
             let snapshot = self.session.snapshot();
             if snapshot.draft != text || snapshot.draft_mentions != mentions {
@@ -219,7 +216,7 @@ impl UnifiedChatConversation {
                 return;
             }
         };
-        match self.session.submit_draft_with_computer(selection) {
+        match self.session.submit_draft_with_computers(selection) {
             Ok(_) => {
                 self.computer = Default::default();
                 cx.emit(UnifiedChatEvent::Submitted);

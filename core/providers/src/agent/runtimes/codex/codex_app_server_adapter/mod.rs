@@ -139,7 +139,7 @@ pub struct CodexAdapterOptions {
 
 /// One `turn/start` awaiting its native correlation.
 struct PendingTurnStart {
-    computer: RefCell<Option<crate::agent::contract::session_port::ComputerReference>>,
+    computer: RefCell<Option<crate::agent::contract::session_port::ComputerReferences>>,
     resolve: RefCell<Option<oneshot::Sender<String>>>,
     uncertain: Cell<bool>,
     client_user_message_id: String,

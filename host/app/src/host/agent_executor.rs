@@ -1412,7 +1412,7 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
                 ..Default::default()
             },
             prompt,
-            computer: ctx.turn.computer().cloned(),
+            computer: ctx.turn.provider_computers(),
             model: ctx.turn.model_id.clone(),
             effort: ctx.turn.effort.clone(),
             mode: ctx.turn.mode_id.clone(),

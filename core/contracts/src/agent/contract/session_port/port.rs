@@ -111,6 +111,17 @@ pub trait AgentSessionPort: Send + Sync {
         ))
     }
 
+    /// Private local Host only. A missing update is a read.
+    fn chat_computers(
+        &self,
+        _session_id: String,
+        _update: Option<super::ChatComputerUpdate>,
+    ) -> Result<Vec<super::ChatComputer>, SessionPortError> {
+        Err(SessionPortError::unsupported(
+            "Chat computers require local Host support.",
+        ))
+    }
+
     /// Lists recent sessions on this machine.
     fn list_sessions(&self, limit: usize) -> Result<Vec<SessionSummary>, SessionPortError>;
 

@@ -1,8 +1,6 @@
 //! One editor decoration shared by the launcher and conversation. The token
 //! label is still the exact @text for clipboard, editing and submission.
 use super::*;
-use crate::features::chat_session::computers::token_identity;
-use crate::ui::components::{ComputerMark, peer_identity};
 use gpui_kit::base::h_flex;
 use gpui_kit::component::input::InlineTokenContext;
 
@@ -10,20 +8,15 @@ pub(crate) fn prompt_chip(
     token: &InlineTokenContext,
     a: &AgentTheme,
     status: ReferenceStatus,
-    action: impl Fn(bool, &mut Window, &mut App) + 'static,
+    remove: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let id = token.token().id().to_string();
     let raw = token.token().label().to_string();
-    let pc = token_identity(&id);
-    let label = pc
-        .map(|(_, name)| name)
-        .unwrap_or_else(|| raw.strip_prefix('@').unwrap_or(&raw));
+    let label = raw.strip_prefix('@').unwrap_or(&raw);
     let name = bidi_isolate(label);
     let selector = format!("agent-mention:{raw}:{}", status_name(status));
     let can_edit = !token.is_disabled() && !token.is_readonly();
-    let action = Rc::new(action);
-    let remove = action.clone();
-    let tint = if pc.is_some() { a.accent } else { a.text_muted };
+    let tint = a.text_muted;
     let mut chip = h_flex()
         .id(SharedString::from(format!("draft-mention-{id}")))
         .debug_selector(move || selector)
@@ -38,7 +31,7 @@ pub(crate) fn prompt_chip(
         .gap(px(visuals::spacing().compact))
         .rounded(px(visuals::corners().button))
         .border_1()
-        .border_color(theme::alpha(tint, if pc.is_some() { 0.24 } else { 0.14 }))
+        .border_color(theme::alpha(tint, 0.14))
         .bg(theme::alpha(
             tint,
             if token.is_selected() {
@@ -52,46 +45,29 @@ pub(crate) fn prompt_chip(
         .line_height(px(visuals::lines().dense))
         .font_weight(FontWeight::MEDIUM)
         .when(status == ReferenceStatus::Resolving, |s| s.opacity(0.7));
-    if let Some((platform, label)) = pc {
-        chip = chip
-            .child(ComputerMark::from_identity(&peer_identity(platform, label)).size(16.))
-            .when(can_edit, |chip| {
-                chip.cursor_pointer()
-                    .hover(move |s| s.bg(theme::alpha(tint, 0.2)))
-                    .on_mouse_down(MouseButton::Left, |_, w, cx| {
-                        w.prevent_default();
-                        cx.stop_propagation();
-                    })
-                    .on_click(move |_, w, cx| {
-                        cx.stop_propagation();
-                        action(false, w, cx)
-                    })
-            });
-    } else {
-        let sheet = matches!(
-            label
-                .rsplit('.')
-                .next()
-                .unwrap_or("")
-                .to_ascii_lowercase()
-                .as_str(),
-            "csv" | "tsv" | "xls" | "xlsx" | "numbers"
-        );
-        chip = chip.child(
-            Icon::new(if sheet { "table-2" } else { "file" })
-                .with_size(px(14.))
-                .color(if sheet {
-                    a.diff_added_text
-                } else {
-                    a.text_muted
-                }),
-        );
-    }
+    let sheet = matches!(
+        label
+            .rsplit('.')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase()
+            .as_str(),
+        "csv" | "tsv" | "xls" | "xlsx" | "numbers"
+    );
+    chip = chip.child(
+        Icon::new(if sheet { "table-2" } else { "file" })
+            .with_size(px(14.))
+            .color(if sheet {
+                a.diff_added_text
+            } else {
+                a.text_muted
+            }),
+    );
     let file_selector = format!("agent-mention:{raw}");
     let mut caption = h_flex().min_w_0().debug_selector(move || file_selector);
     if let Some((stem, ext)) = label
         .rsplit_once('.')
-        .filter(|(s, e)| pc.is_none() && !s.is_empty() && e.len() <= 8 && !e.is_empty())
+        .filter(|(s, e)| !s.is_empty() && e.len() <= 8 && !e.is_empty())
     {
         caption = caption
             .child(div().min_w_0().truncate().child(bidi_isolate(stem)))
@@ -132,7 +108,7 @@ pub(crate) fn prompt_chip(
                     })
                     .on_click(move |_, w, cx| {
                         cx.stop_propagation();
-                        remove(true, w, cx)
+                        remove(w, cx)
                     })
                     .test_support(),
             )

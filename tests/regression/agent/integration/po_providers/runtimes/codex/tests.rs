@@ -1924,7 +1924,8 @@ fn computer_approval_binds_one_native_call_to_the_selected_turn() {
         let path = std::env::temp_dir().join("po-turn-fixture");
         adapter
             .start_turn(command(json!({
-                "prompt":"Check @CNM", "computer":{"alias":"CNM","endpoint":path}
+                "prompt":"Check @CNM", "computer":[{"alias":"CNM","endpoint":path},
+                    {"alias":"Ding","endpoint":std::env::temp_dir().join("po-turn-ding")}]
             })))
             .await
             .unwrap();
@@ -1952,6 +1953,15 @@ fn computer_approval_binds_one_native_call_to_the_selected_turn() {
         assert_eq!(response(), "cancel");
         ask(2, "turn-1", "other");
         assert_eq!(response(), "cancel");
+        ask(15, "turn-1", "Ding");
+        assert!(
+            events.borrow().last().unwrap()["payload"]["command"]
+                .as_str()
+                .unwrap()
+                .contains("ssh Ding")
+        );
+        resolve(15, "decline").unwrap();
+        assert_eq!(count(), 0);
         ask(3, "turn-1", "CNM");
         let event = events.borrow().last().unwrap().clone();
         assert_eq!(event["type"], "approval.requested");

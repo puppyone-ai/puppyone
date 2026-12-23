@@ -82,7 +82,7 @@ struct Machine {
     current: Mutex<DurableRun>,
     wake: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     turns: Mutex<Vec<SubmitTurn>>,
-    computer: Mutex<Option<crate::agent::contract::session_port::ChatComputer>>,
+    computer: Mutex<Vec<crate::agent::contract::session_port::ChatComputer>>,
     controls: Mutex<Vec<(String, SessionControlAction)>>,
     refuse: Mutex<Option<SessionPortError>>,
     hold: Mutex<Option<mpsc::Receiver<()>>>,
@@ -145,16 +145,16 @@ impl Machine {
 }
 
 impl AgentSessionPort for Machine {
-    fn chat_computer(
+    fn chat_computers(
         &self,
         id: String,
-        remove: Option<crate::agent::contract::session_port::ChatComputer>,
-    ) -> Result<Option<crate::agent::contract::session_port::ChatComputer>, SessionPortError> {
+        update: Option<crate::agent::contract::session_port::ChatComputerUpdate>,
+    ) -> Result<Vec<crate::agent::contract::session_port::ChatComputer>, SessionPortError> {
         assert_eq!(id, "chat");
         let mut saved = self.computer.lock().unwrap();
-        if remove.is_some() {
-            assert_eq!(*saved, remove);
-            *saved = None;
+        if let Some(update) = update {
+            assert_eq!(*saved, update.expected);
+            *saved = update.next;
         }
         Ok(saved.clone())
     }
@@ -194,12 +194,12 @@ impl AgentSessionPort for Machine {
             turns.len()
         };
         self.receipt()?;
-        if let Some(intent) = turn.computer().and_then(|c| c.intent.as_ref()) {
+        for intent in turn.computers().filter_map(|c| c.intent.as_ref()) {
             let mut saved = self.computer.lock().unwrap();
             if intent.explicit {
-                *saved = Some(intent.selection.clone());
+                saved.push(intent.selection.clone());
             } else {
-                assert_eq!(saved.as_ref(), Some(&intent.selection));
+                assert!(saved.contains(&intent.selection));
             }
         }
         if self.caps.supports_queue

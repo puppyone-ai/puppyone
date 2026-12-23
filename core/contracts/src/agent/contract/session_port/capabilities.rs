@@ -479,6 +479,11 @@ impl MachineCapabilities {
             && self.supported_ops.iter().any(|op| op == "chat_computer")
     }
 
+    pub fn supports_chat_computers(&self) -> bool {
+        self.machine_kind == MachineKind::Local
+            && self.supported_ops.iter().any(|op| op == "chat_computers")
+    }
+
     /// Standard capability profile for Local (`This Computer`) runtimes.
     pub fn local(providers: Vec<ProviderCapability>, supports_steer: bool, supports_questions: bool) -> Self {
         Self {

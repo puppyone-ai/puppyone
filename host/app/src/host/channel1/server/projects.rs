@@ -67,7 +67,7 @@ impl HostAgentSessionService {
         scope: &str,
         session: &str,
         edit: crate::agent::storage::chat_record_store::ComputerEdit,
-    ) -> Result<Option<crate::agent::contract::session_port::ChatComputer>, SessionPortError> {
+    ) -> Result<Vec<crate::agent::contract::session_port::ChatComputer>, SessionPortError> {
         if self.machine_kind != MachineKind::Local || !self.paired {
             return Err(SessionPortError::permission_denied("Local IPC required."));
         }

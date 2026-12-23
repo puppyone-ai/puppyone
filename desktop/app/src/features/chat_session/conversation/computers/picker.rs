@@ -1,6 +1,7 @@
 //! Both composers open the same resource menu. Keep the popup out of the
 //! layout so typing @ doesn't move the input or reflow the transcript.
 use super::{DraftComputer, Pick, rows};
+use crate::agent::contract::session_port::ChatComputer;
 use crate::features::chat_session::AgentTheme;
 use crate::features::{flags, hosts};
 use crate::localization::t;
@@ -98,6 +99,7 @@ impl DraftComputer {
     pub(crate) fn picker<V: 'static>(
         &self,
         text: &str,
+        saved: &[ChatComputer],
         input: Entity<TextInput>,
         local: bool,
         a: &AgentTheme,
@@ -115,6 +117,16 @@ impl DraftComputer {
                 r.alias.to_lowercase().contains(&query) || r.label.to_lowercase().contains(&query)
             });
         }
+        let added = |p: &super::Peer| {
+            saved.iter().any(|s| p.restore(s).is_some())
+                || self.selected.iter().any(|c| p.contains(c))
+        };
+        options.sort_by_key(|peer| {
+            (
+                peer.status.is_some(),
+                added(peer) || peer.folders.iter().all(|f| f.command.is_none()),
+            )
+        });
         let peer = self
             .peer
             .as_ref()
@@ -142,9 +154,21 @@ impl DraftComputer {
                 .enumerate()
                 .filter(|(_, p)| p.status.is_none())
             {
-                entries.push((i, Pick::Choose(p.choice(None))));
+                let device = p
+                    .folders
+                    .iter()
+                    .find(|f| f.id.starts_with("device:"))
+                    .and_then(|f| f.command.as_ref());
+                let choice = p.choice(device);
+                let pick = if choice.targets.is_empty() || added(p) {
+                    Pick::Peer(Some(p.id.clone()))
+                } else {
+                    Pick::Choose(choice)
+                };
+                entries.push((i, pick));
             }
         }
+        let entries_were_empty = entries.is_empty();
         let cursor = self.highlighted.min(entries.len().saturating_sub(1));
         let active = entries.get(cursor).map(|(i, _)| *i);
         let cursor = Cell::new(cursor);
@@ -192,6 +216,7 @@ impl DraftComputer {
                 MenuKey::Accept => actions[cursor.get()].1.clone(),
                 MenuKey::Expand => match &actions[cursor.get()].1 {
                     Pick::Choose(choice) if !nested => Pick::Peer(Some(choice.device.clone())),
+                    Pick::Peer(peer) => Pick::Peer(peer.clone()),
                     Pick::Browse(root) => Pick::Browse(root.clone()),
                     _ => return,
                 },
@@ -221,7 +246,7 @@ impl DraftComputer {
                 move |this, _, w, cx| dismiss(this, Pick::Dismiss, w, cx)
             }))
             .occlude()
-            .w(px(228.))
+            .w(px(286.))
             .p(px(5.))
             .rounded(px(10.))
             .shadow_md()
@@ -295,7 +320,9 @@ impl DraftComputer {
                         .child(dismiss),
                 )
                 .child(divider(a));
-            if peer.folders.is_empty() {
+            if peer.status.is_none() && peer.folders.iter().all(|f| f.command.is_none()) {
+                list = list.child(hint(t("agent.computer.needsCommand"), a));
+            } else if peer.folders.is_empty() {
                 list = list.child(hint(
                     peer.status.unwrap_or_else(|| t("agent.computer.noFolders")),
                     a,
@@ -342,8 +369,8 @@ impl DraftComputer {
             if options.is_empty() {
                 list = list.child(hint(empty_message(local, filtered, cx), a));
             }
-            let mut choices = entries.into_iter();
             for (i, peer) in options.into_iter().enumerate() {
+                let attached = added(&peer);
                 let row = item()
                     .id(("computer-peer", i))
                     .debug_selector(move || format!("computer-peer-{i}"))
@@ -356,17 +383,20 @@ impl DraftComputer {
                             .child(tag(status, a).debug_selector(|| "computer-disabled".into())),
                     )
                 } else {
-                    let (_, pick) = choices.next()?;
+                    let (_, pick) = entries.iter().find(|(idx, _)| *idx == i)?.clone();
                     let open = action.clone();
                     let more = action.clone();
                     let id = peer.id.clone();
                     list.child(
                         row.cursor_pointer()
-                            .when(peer.folders.iter().all(|f| f.command.is_none()), |r| {
-                                r.child(tag(t("agent.computer.textOnly"), a))
-                            })
+                            .when(attached, |r| r.child(tag(t("agent.computer.added"), a)))
                             .when(
-                                peer.folders.iter().any(|f| f.id.starts_with("device:")),
+                                !attached && peer.folders.iter().all(|f| f.command.is_none()),
+                                |r| r.child(tag(t("agent.computer.denied"), a)),
+                            )
+                            .when(
+                                !attached
+                                    && peer.folders.iter().any(|f| f.id.starts_with("device:")),
                                 |r| r.child(tag(t("hosts.exec.computer"), a)),
                             )
                             .when(active != Some(i), |r| r.hover(move |d| d.bg(hover)))
@@ -395,13 +425,161 @@ impl DraftComputer {
         }
         Some(Popup {
             keys,
-            body: panel.child(list).into_any_element(),
+            body: panel
+                .child(list)
+                .when(local && !entries_were_empty, |p| {
+                    p.child(divider(a))
+                        .child(hint(t("agent.computer.explain"), a))
+                })
+                .into_any_element(),
         })
     }
 }
 
 pub(super) fn highlight(a: &AgentTheme) -> Rgba {
     theme::alpha(a.accent, theme::visuals::tints().mention_selected)
+}
+
+impl DraftComputer {
+    /// Shared by the empty launcher and replies. Keep links outside the editable
+    /// text so selecting or deleting the prompt never changes permission.
+    pub(crate) fn chips<V: 'static>(
+        &self,
+        editor: AnyElement,
+        state: Option<&super::UnifiedSessionState>,
+        a: &AgentTheme,
+        cx: &mut Context<V>,
+        action: impl Fn(&mut V, String, bool, &mut Window, &mut Context<V>) + Clone + 'static,
+    ) -> AnyElement {
+        let saved = state
+            .map(|s| s.chat_computers.as_slice())
+            .unwrap_or_default();
+        if self.selected.is_empty() && saved.is_empty() {
+            return editor;
+        }
+        let peers = rows(cx);
+        let account = hosts::saved_account_key(cx);
+        let mut bar = h_flex()
+            .w_full()
+            .min_w_0()
+            .flex_wrap()
+            .gap(px(6.))
+            .pt(px(7.));
+        let busy = state.is_some_and(|s| s.submitting || s.computer_pending);
+        for (index, c) in saved
+            .iter()
+            .cloned()
+            .chain(self.selected.iter().map(super::Choice::snapshot))
+            .enumerate()
+        {
+            let peer = peers.iter().find(|p| {
+                p.account == c.account && p.id == c.device && p.registration == c.registration
+            });
+            let name = if account.as_ref() == Some(&c.account) {
+                format!("@{}", c.alias)
+            } else {
+                t("agent.computer.unavailable").to_owned()
+            };
+            let status = match peer {
+                None => Some(t("agent.computer.unavailable")),
+                Some(p) if p.status.is_some() => p.status,
+                Some(p) if p.folders.iter().all(|f| f.command.is_none()) => {
+                    Some(t("agent.computer.denied"))
+                }
+                Some(p) if p.restore(&c).is_none() => Some(t("agent.computer.confirm")),
+                _ if state
+                    .is_some_and(|s| s.running() && !s.active_computers.contains(&c.device)) =>
+                {
+                    Some(t("agent.computer.next"))
+                }
+                _ => None,
+            };
+            let mut label = h_flex()
+                .id(("chat-computer", index))
+                .min_w_0()
+                .debug_selector(move || {
+                    if index == 0 {
+                        "chat-computer".to_owned()
+                    } else {
+                        format!("chat-computer-{index}")
+                    }
+                })
+                .h_full()
+                .gap(px(5.))
+                .when_some(peer, |d, p| d.child(mark(p)))
+                .child(div().min_w_0().truncate().child(name))
+                .when(status.is_none(), |d| {
+                    d.child(
+                        div()
+                            .flex_shrink_0()
+                            .size(px(5.))
+                            .rounded_full()
+                            .bg(if busy {
+                                a.text_subtle
+                            } else {
+                                a.diff_added_text
+                            }),
+                    )
+                })
+                .when_some(status, |d, s| {
+                    d.child(div().text_color(a.text_muted).truncate().child(s))
+                });
+            if !busy && peer.is_some_and(|p| p.status.is_none()) {
+                let open = action.clone();
+                let id = c.device.clone();
+                label = label.cursor_pointer().on_click(
+                    cx.listener(move |this, _, w, cx| open(this, id.clone(), false, w, cx)),
+                );
+            }
+            let mut chip = h_flex()
+                .h(px(24.))
+                .gap(px(4.))
+                .px(px(6.))
+                .rounded(px(6.))
+                .bg(a.row_hover)
+                .text_color(a.text_muted)
+                .max_w_full()
+                .text_size(px(theme::ty().left.meta))
+                .child(label);
+            if busy {
+                chip = chip.child(div().size(px(18.)));
+            } else {
+                let remove = action.clone();
+                chip = chip.child(
+                    div()
+                        .id(("remove-chat-computer", index))
+                        .debug_selector(move || {
+                            if index == 0 {
+                                "remove-chat-computer".to_owned()
+                            } else {
+                                format!("remove-chat-computer-{index}")
+                            }
+                        })
+                        .aria_label(t("native.chatApps.remove"))
+                        .cursor_pointer()
+                        .p(px(3.))
+                        .rounded(px(4.))
+                        .hover({
+                            let color = a.border_subtle;
+                            move |d| d.bg(color)
+                        })
+                        .child(Icon::new("x").with_size(px(12.)).color(a.text_muted))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, w, cx| {
+                            cx.stop_propagation();
+                            remove(this, c.device.clone(), true, w, cx)
+                        })),
+                );
+            }
+            bar = bar.child(chip);
+        }
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .gap(px(7.))
+            .child(bar)
+            .child(editor)
+            .into_any_element()
+    }
 }
 
 impl super::UnifiedChatConversation {
@@ -412,75 +590,49 @@ impl super::UnifiedChatConversation {
         a: &AgentTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if self.computer.selected.is_some() || !super::local(state) {
+        if !super::local(state) {
             return editor;
         }
-        let mut chip = h_flex()
-            .id("chat-computer")
-            .debug_selector(|| "chat-computer".into())
-            .gap(px(5.))
-            .px(px(7.))
-            .h(px(24.))
-            .rounded(px(6.))
-            .bg(a.row_hover)
-            .text_color(a.text_muted)
-            .max_w_full()
-            .text_size(px(12.));
         if state.computer_failed {
-            chip = chip
-                .child(t("agent.computer.unavailable"))
-                .child(t("ade.newMachine.retry"))
-                .cursor_pointer()
-                .on_click(cx.listener(|this, _, _, _| this.session.reload_chat_computer()));
-        } else if let Some(saved) = &state.chat_computer {
-            let same_account = hosts::saved_account_key(cx).as_ref() == Some(&saved.account);
-            let peer = rows(cx).into_iter().find(|p| {
-                p.account == saved.account
-                    && p.id == saved.device
-                    && p.registration == saved.registration
-            });
-            if let Some(p) = &peer {
-                chip = chip.child(mark(p));
-            }
-            let label = if same_account {
-                format!("@{}", saved.alias)
-            } else {
-                t("agent.computer.unavailable").into()
-            };
-            chip = chip.child(div().min_w_0().truncate().child(label));
-            if same_account && peer.as_ref().and_then(|p| p.restore(saved)).is_none() {
-                chip = chip.child(
-                    peer.and_then(|p| p.status)
-                        .unwrap_or_else(|| t("agent.computer.unavailable")),
-                );
-            }
-            if !state.running() && !state.submitting && !state.computer_pending {
-                let expected = saved.clone();
-                chip = chip.child(
-                    div()
-                        .id("remove-chat-computer")
-                        .debug_selector(|| "remove-chat-computer".into())
-                        .aria_label(t("native.chatApps.remove"))
+            return v_flex()
+                .w_full()
+                .gap(px(7.))
+                .child(
+                    h_flex()
+                        .id("retry-computers")
                         .cursor_pointer()
-                        .p(px(3.))
-                        .child(Icon::new("x").with_size(px(12.)).color(a.text_muted))
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            cx.stop_propagation();
-                            this.session.remove_chat_computer(&expected);
-                        })),
-                );
-            }
-        } else {
-            return editor;
+                        .gap(px(6.))
+                        .text_size(px(theme::ty().left.meta))
+                        .text_color(a.text_muted)
+                        .child(t("agent.computer.unavailable"))
+                        .child(t("ade.newMachine.retry"))
+                        .on_click(cx.listener(|this, _, _, _| this.session.reload_chat_computer())),
+                )
+                .child(editor)
+                .into_any_element();
         }
-        v_flex()
-            .w_full()
-            .min_w_0()
-            .gap(px(5.))
-            .items_start()
-            .child(chip)
-            .child(editor)
-            .into_any_element()
+        let saved = state.chat_computers.clone();
+        self.computer.chips(
+            editor,
+            Some(state),
+            a,
+            cx,
+            move |this, id, remove, w, cx| {
+                if !remove {
+                    this.computer.change();
+                    this.computer.show_peer(Some(id));
+                } else if saved.iter().any(|p| p.device == id) {
+                    let next = saved.iter().filter(|p| p.device != id).cloned().collect();
+                    if !this.session.edit_chat_computers(&saved, next) {
+                        this.drop_notice = Some(t("agent.computer.unavailable").into());
+                    }
+                } else {
+                    this.computer.remove(&id);
+                }
+                this.focus_composer(w, cx);
+                cx.notify();
+            },
+        )
     }
 }
 

@@ -153,7 +153,6 @@ pub enum ComposerEvent {
     Paste(PastedFiles),
     /// `+`: files from this computer.
     PickFiles,
-    ChangeComputer,
     /// A slash command was chosen.
     Command(String),
     /// Toggled collaborative task visibility (`true` = Team visible, `false` = Only me).
@@ -207,14 +206,8 @@ fn token_renderer(
         }
         let composer = composer.clone();
         let id = token.token().id().to_string();
-        prompt_chip(token, &a, status, move |remove, w, cx| {
-            let _ = composer.update(cx, |c, cx| {
-                if remove {
-                    c.act_on_mention("remove", &id, w, cx)
-                } else {
-                    cx.emit(ComposerEvent::ChangeComputer)
-                }
-            });
+        prompt_chip(token, &a, status, move |w, cx| {
+            let _ = composer.update(cx, |c, cx| c.act_on_mention("remove", &id, w, cx));
         })
     })
 }

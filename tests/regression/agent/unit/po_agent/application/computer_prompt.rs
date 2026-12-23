@@ -8,7 +8,7 @@ fn computer_hint_only_reaches_the_selected_provider_turn() {
     let mut request = json!({"prompt":original,"computer":{"alias":"CNM","endpoint":path}});
     let (native, selection) = provider_prompt(original, &request, true).unwrap();
     assert_eq!(native, original);
-    assert_eq!(selection.unwrap().alias, "CNM");
+    assert_eq!(selection.unwrap().entries()[0].alias, "CNM");
     let (sent, selection) = provider_prompt(original, &request, false).unwrap();
     assert!(selection.is_none());
     assert!(sent.starts_with(original));
@@ -28,6 +28,23 @@ fn computer_hint_only_reaches_the_selected_provider_turn() {
             (original.to_owned(), None)
         );
     }
+    let pair = json!({"computer":[request["computer"],{
+        "alias":"Ding","shell":"power_shell",
+        "endpoint":std::env::temp_dir().join("po-turn-other")
+    }]});
+    let (sent, _) = provider_prompt(original, &pair, false).unwrap();
+    assert!(sent.contains(" ssh CNM ") && sent.contains(" ssh Ding "));
+    assert!(sent.contains("PowerShell"));
+    let (_, native) = provider_prompt(original, &pair, true).unwrap();
+    let refs = native.unwrap();
+    assert_eq!(refs.entries().len(), 2);
+    assert!(
+        refs.find("Ding")
+            .unwrap()
+            .endpoint
+            .ends_with("po-turn-other")
+    );
+    assert!(refs.find("Unselected").is_none());
     request["computer"]["alias"] = json!("other\nname");
     assert!(provider_prompt(original, &request, false).is_err());
     assert!(provider_prompt(original, &request, true).is_err());

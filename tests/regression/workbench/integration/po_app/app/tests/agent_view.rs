@@ -9532,8 +9532,8 @@ fn ade_blank_computer_mention_on_the_first_keystroke(cx: &mut TestAppContext) {
         flags::open_host_devices_rollout(cx);
         let data = serde_json::json!({"devices":[
             {"id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","name":"CNM","state":"active","online":true,
-            "folders":[{"name":"Home","id":"11111111-1111-4111-8111-111111111111","revision":2,
-                "state":"active","is_home":true,"capabilities":["folder.read"]}]}
+            "folders":[{"name":"Project","id":"11111111-1111-4111-8111-111111111111","revision":2,
+                "state":"active","capabilities":["folder.read","folder.write","folder.shell"]}]}
         ]});
         let pool = hosts::account_hosts(cx).unwrap();
         hosts::global(cx).update(cx, |h, cx| {
@@ -9577,11 +9577,11 @@ fn ade_blank_computer_mention_on_the_first_keystroke(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("computer-peer-0").is_some());
     cx.simulate_keystrokes("enter");
     draw(cx);
-    assert!(cx.debug_bounds("agent-mention:@CNM:ready").is_some());
+    assert!(cx.debug_bounds("chat-computer").is_some());
     cx.simulate_input("你好");
     assert_eq!(
         input.read_with(cx, |i, cx| i.current_text(cx)).trim(),
-        "@CNM你好"
+        "你好"
     );
 
     let sessions = view.read_with(cx, |s, _| s.agent.sessions.clone());
@@ -9598,6 +9598,7 @@ fn ade_blank_computer_mention_on_the_first_keystroke(cx: &mut TestAppContext) {
         )
     });
     assert_ne!(next.entity_id(), input.entity_id());
+    assert!(cx.debug_bounds("chat-computer").is_none());
     assert!(next.read_with(cx, |i, cx| i.current_text(cx)).is_empty());
     // Preparing a chat temporarily prevents creation, but editing stays live.
     use crate::features::agent_bench::ItemKind;
@@ -9622,12 +9623,12 @@ fn ade_blank_computer_mention_on_the_first_keystroke(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("down enter");
     draw(cx);
     assert!(
-        cx.debug_bounds("agent-mention:@CNM:ready").is_some(),
+        cx.debug_bounds("chat-computer").is_some(),
         "a quick Enter in New Chat selects the computer"
     );
     bench.update(cx, |b, cx| b.cancel_creation(permit, cx));
     cx.update(|w, cx| sessions.update(cx, |s, cx| s.show_card(&card, None, w, cx)));
     cx.run_until_parked();
     draw(cx);
-    assert!(cx.debug_bounds("agent-mention:@CNM:ready").is_some());
+    assert!(cx.debug_bounds("chat-computer").is_some());
 }

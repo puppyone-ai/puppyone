@@ -52,7 +52,6 @@ fn describe(event: &ComposerEvent) -> String {
         ComposerEvent::Stop => "stop".into(),
         ComposerEvent::Paste(_) => "paste".into(),
         ComposerEvent::PickFiles => "pick files".into(),
-        ComposerEvent::ChangeComputer => "change computer".into(),
         ComposerEvent::Command(name) => format!("command {name}"),
         ComposerEvent::SetShared(shared) => format!("shared {shared}"),
         ComposerEvent::SetChatSync(synced) => format!("chat-sync {synced}"),
