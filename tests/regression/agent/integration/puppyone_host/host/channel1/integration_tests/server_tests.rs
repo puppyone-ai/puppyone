@@ -1293,9 +1293,10 @@ mod lifecycle {
         }
         fn start_turn(
             &self,
-            _: HostExecutionContext,
+            context: HostExecutionContext,
             sink: HostRunSink,
         ) -> Result<HostExecutionMode, SessionPortError> {
+            assert!(context.turn.computer().is_none_or(|r| r.intent.is_none()));
             self.sinks.lock().unwrap().push(sink);
             Ok(HostExecutionMode::Streaming)
         }
@@ -1346,6 +1347,135 @@ mod lifecycle {
             panic!()
         };
         run
+    }
+
+    #[test]
+    fn chat_computer_survives_restart_but_not_detach_or_replay() {
+        use crate::agent::contract::session_port::{
+            ChatComputer, ComputerIntent, ComputerReference,
+        };
+        use crate::agent::storage::chat_record_store::ChatRecordStore;
+        let dir = tempfile::tempdir().unwrap();
+        let home = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
+        let other = home.join("other");
+        std::fs::create_dir(&other).unwrap();
+        let open = || {
+            let recorder = Arc::new(Recorder::default());
+            let (local, remote) =
+                HostAgentSessionService::paired_owners(recorder.clone(), recorder.clone());
+            let db = ChatRecordStore::open(home.join("chats.sqlite"));
+            (
+                local.with_fixture_directory(db.clone(), home.clone()),
+                remote.with_fixture_directory(db, home.clone()),
+                recorder,
+            )
+        };
+        let selected = ChatComputer {
+            account: "a".repeat(64),
+            device: "b".into(),
+            registration: "r1".into(),
+            alias: "CNM".into(),
+            reads: vec![("home".into(), 1)],
+            commands: vec![],
+        };
+        let send = |id: &str, explicit| {
+            let mut t = turn(id);
+            t.parts.push(InputPart::Computer(ComputerReference {
+                alias: selected.alias.clone(),
+                executable: home
+                    .join(format!("po-turn-{id}"))
+                    .join(ComputerReference::binary_name())
+                    .to_string_lossy()
+                    .into_owned(),
+                intent: Some(Box::new(ComputerIntent {
+                    selection: selected.clone(),
+                    explicit,
+                })),
+            }));
+            Request::Submit { turn: t }
+        };
+        let read = || Request::ChatComputer {
+            session_id: "s".into(),
+            remove: None,
+        };
+        let clear = || Request::ChatComputer {
+            session_id: "s".into(),
+            remove: Some(selected.clone()),
+        };
+        let empty = Response::ChatComputer { selection: None };
+        let pinned = Response::ChatComputer {
+            selection: Some(selected.clone()),
+        };
+        {
+            let (local, remote, recorder) = open();
+            assert!(
+                local
+                    .capabilities()
+                    .supported_ops
+                    .iter()
+                    .any(|op| op == "chat_computer")
+            );
+            assert!(
+                !remote
+                    .capabilities()
+                    .supported_ops
+                    .iter()
+                    .any(|op| op == "chat_computer")
+            );
+            let call = |r| local.handle_with_root("local", Some(home.clone()), r);
+            assert!(call(send("forged", false)).is_err());
+            assert_eq!(call(read()).unwrap(), empty);
+            assert!(call(send("one", true)).is_ok());
+            assert_eq!(call(read()).unwrap(), pinned);
+            assert_eq!(
+                local
+                    .handle_with_root("local", Some(other), read())
+                    .unwrap(),
+                empty
+            );
+            assert!(
+                remote
+                    .handle_with_root("ssh", Some(home.clone()), read())
+                    .is_err()
+            );
+            assert!(
+                remote
+                    .handle_with_root("ssh", Some(home.clone()), clear())
+                    .is_err()
+            );
+            assert!(
+                remote
+                    .handle_with_root("ssh", Some(home.clone()), send("remote", true))
+                    .is_err()
+            );
+            recorder.sinks.lock().unwrap()[0].finish(DurableRunState::Succeeded, None);
+        }
+        let (local, _, recorder) = open();
+        let call = |r| local.handle_with_root("local", Some(home.clone()), r);
+        assert_eq!(call(read()).unwrap(), pinned);
+        let receipt = call(send("two", false)).unwrap();
+        recorder.sinks.lock().unwrap()[0].finish(DurableRunState::Succeeded, None);
+        let mut old = selected.clone();
+        old.registration = "old".into();
+        assert!(
+            call(Request::ChatComputer {
+                session_id: "s".into(),
+                remove: Some(old)
+            })
+            .is_err()
+        );
+        assert_eq!(call(read()).unwrap(), pinned);
+        assert_eq!(call(clear()).unwrap(), empty);
+        let Response::Run { run: first } = receipt else {
+            panic!()
+        };
+        let Response::Run { run: replay } = call(send("two", false)).unwrap() else {
+            panic!()
+        };
+        assert_eq!(first.id, replay.id);
+        assert!(call(send("three", false)).is_err());
+        assert_eq!(call(read()).unwrap(), empty);
+        assert_eq!(recorder.sinks.lock().unwrap().len(), 1);
     }
 
     #[test]

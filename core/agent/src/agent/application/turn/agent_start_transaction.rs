@@ -56,7 +56,7 @@ fn provider_prompt(
     };
     let reference = serde_json::from_value::<ComputerReference>(value.clone())
         .ok()
-        .filter(ComputerReference::valid)
+        .filter(|reference| reference.intent.is_none() && reference.valid())
         .ok_or_else(|| AgentError::new("Invalid computer reference."))?;
     if native_tool {
         return Ok((prompt.to_owned(), Some(reference)));
@@ -64,7 +64,7 @@ fn provider_prompt(
     let alias = reference.alias;
     let cli = crate::platform::process::shell_invocation(&reference.executable);
     let hint = format!(
-        "{prompt}\n\n[Computer selected for this turn only]\nFor @{alias}, use your shell with the following local client. To see files, first run {cli} folders {alias} to discover the shared folders for this selection, then {cli} ls {alias} <folder> [relative-path] or {cli} read {alias} <folder> <relative-path>. Quote all arguments literally. These actions do not require Terminal. For an explicit program use {cli} exec {alias} -- <program> [args...]. Never use exec to bypass a denied read. The CLI needs a private local IPC connection. If the sandbox blocks it before dispatch, request the provider's one-time approval for that exact CLI invocation only, if available. Never request a persistent rule. Local IPC denial says nothing about remote permissions. Each exec starts in the selected remote folder. Never substitute another computer, fall back to local execution or retry an unknown outcome."
+        "{prompt}\n\n[Chat computer] Use only the current turn’s tool entry. The chat can retain the selection and provide a fresh entry on later turns. Never reuse an earlier entry.\nFor @{alias}, use your shell with the following local client. To see files, first run {cli} folders {alias} to discover the shared folders for this selection, then {cli} ls {alias} <folder> [relative-path] or {cli} read {alias} <folder> <relative-path>. Quote all arguments literally. These actions do not require Terminal. For an explicit program use {cli} exec {alias} -- <program> [args...]. Never use exec to bypass a denied read. The CLI needs a private local IPC connection. If the sandbox blocks it before dispatch, request the provider's one-time approval for that exact CLI invocation only, if available. Never request a persistent rule. Local IPC denial says nothing about remote permissions. Each exec starts in the selected remote folder. Never substitute another computer, fall back to local execution or retry an unknown outcome."
     );
     Ok((hint, None))
 }

@@ -165,7 +165,20 @@ impl UnifiedSessionController {
             visibility,
             parts,
         };
-        let validation = if computer.is_some()
+        let validation = if snap.computer_pending
+            && !computer
+                .as_ref()
+                .and_then(|c| c.intent.as_ref())
+                .is_some_and(|i| i.explicit)
+        {
+            Err(SessionPortError::conflict(crate::localization::t(
+                "agent.computer.loading",
+            )))
+        } else if computer.is_none() && (snap.chat_computer.is_some() || snap.computer_failed) {
+            Err(SessionPortError::conflict(crate::localization::t(
+                "agent.computer.unavailable",
+            )))
+        } else if computer.is_some()
             && (snap.capabilities.machine_kind
                 != crate::agent::contract::session_port::MachineKind::Local
                 || snap.shared
@@ -228,6 +241,10 @@ impl UnifiedSessionController {
         let core = self.core.clone();
         let sent_id = request_id.clone();
         self.dispatch(move || {
+            let selected = computer
+                .as_ref()
+                .and_then(|c| c.intent.as_ref())
+                .map(|i| i.selection.clone());
             let sent = (|| {
                 if let Some(selection) = computer {
                     let reference = core.open_computer(&sent_id, selection)?;
@@ -244,6 +261,16 @@ impl UnifiedSessionController {
                     return;
                 }
                 s.submitting = false;
+                if let Some(selection) = selected {
+                    // A receipt confirms the Host has compared or saved the
+                    // selection. Only a failed or ambiguous receipt needs a read.
+                    match &sent {
+                        Ok(run) if !run.session_id.is_empty() => {
+                            core.remember_computer(run.session_id.clone(), selection)
+                        }
+                        _ => core.invalidate_computer(),
+                    }
+                }
                 match sent {
                     Ok(run) => {
                         if s.session_id.is_none() && !run.session_id.is_empty() {

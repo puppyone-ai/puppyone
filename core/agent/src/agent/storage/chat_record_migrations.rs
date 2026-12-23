@@ -17,7 +17,7 @@ use std::time::Duration;
 pub const BUSY_TIMEOUT_MS: u64 = 5_000;
 
 /// Latest schema version supported by this build.
-pub const LATEST_SCHEMA_VERSION: u32 = 3;
+pub const LATEST_SCHEMA_VERSION: u32 = 4;
 
 /// One immutable forward migration step.
 #[derive(Clone, Copy)]
@@ -44,6 +44,25 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 3,
         name: "host_chat_projects",
         up: super::chat_projects::migrate,
+    },
+    Migration {
+        version: 4,
+        name: "private_chat_computers",
+        up: |tx| {
+            tx.execute_batch(
+                "CREATE TABLE chat_computers (
+                scope TEXT NOT NULL,
+                session_id TEXT NOT NULL,
+                selection TEXT NOT NULL,
+                PRIMARY KEY(scope, session_id)
+            ) WITHOUT ROWID;
+            CREATE TRIGGER detach_computer_after_delete AFTER DELETE ON sessions
+              BEGIN DELETE FROM chat_computers WHERE session_id = OLD.id; END;
+            CREATE TRIGGER detach_computer_after_soft_delete AFTER UPDATE OF deleted_at ON sessions
+              WHEN NEW.deleted_at IS NOT NULL
+              BEGIN DELETE FROM chat_computers WHERE session_id = NEW.id; END;",
+            )
+        },
     },
 ];
 

@@ -2087,6 +2087,7 @@ fn computer_is_local_only_and_never_part_of_the_display_prompt() {
     use crate::agent::contract::protocol::{AgentRequest, StartTurn};
     let dir = std::env::temp_dir().join("po-turn-test");
     let computer = ComputerReference {
+        intent: None,
         alias: "CNM".into(),
         executable: dir
             .join(ComputerReference::binary_name())
@@ -2108,6 +2109,9 @@ fn computer_is_local_only_and_never_part_of_the_display_prompt() {
     assert_eq!(decoded.prompt_text(), "Compare @CNM");
     let local = MachineCapabilities::local(vec![], true, false);
     decoded.validate_for(&local).unwrap();
+    let mut shared = decoded.clone();
+    shared.visibility = Some(SessionVisibility::Project);
+    assert!(shared.validate_for(&local).is_err());
     assert!(
         decoded
             .validate_for(&MachineCapabilities::remote_host(vec![]))

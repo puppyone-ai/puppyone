@@ -34,6 +34,10 @@ pub struct Target {
 }
 
 impl Target {
+    pub fn folder_revision(&self) -> (String, i64) {
+        (self.folder.clone(), self.revision)
+    }
+
     pub fn resolve(device: &Device, folder: &str) -> Option<Self> {
         Self::for_action(device, folder, Purpose::Exec)
     }

@@ -36,6 +36,9 @@ pub struct UnifiedSessionState {
     /// this request's user message before we learn the run id.
     pub pending_run_id: Option<String>,
     pub shared: bool,
+    pub chat_computer: Option<crate::agent::contract::session_port::ChatComputer>,
+    pub computer_pending: bool,
+    pub computer_failed: bool,
     pub current_user_id: Option<String>,
     pub owner_user_id: Option<String>,
     pub owner_name: Option<String>,

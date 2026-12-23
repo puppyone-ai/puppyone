@@ -100,6 +100,17 @@ pub trait AgentSessionPort: Send + Sync {
     /// Advertises this machine's provider, attachment, and collaboration profile.
     fn capabilities(&self) -> MachineCapabilities;
 
+    /// Read a private session selection or remove exactly the displayed one.
+    fn chat_computer(
+        &self,
+        _session_id: String,
+        _remove: Option<super::ChatComputer>,
+    ) -> Result<Option<super::ChatComputer>, SessionPortError> {
+        Err(SessionPortError::unsupported(
+            "Chat computers require local Host support.",
+        ))
+    }
+
     /// Lists recent sessions on this machine.
     fn list_sessions(&self, limit: usize) -> Result<Vec<SessionSummary>, SessionPortError>;
 

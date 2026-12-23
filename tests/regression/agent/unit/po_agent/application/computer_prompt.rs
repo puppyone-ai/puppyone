@@ -15,6 +15,7 @@ fn computer_hint_only_reaches_the_selected_provider_turn() {
     let (sent, selection) = provider_prompt(original, &request, false).unwrap();
     assert!(selection.is_none());
     assert!(sent.starts_with(original));
+    assert!(sent.contains("fresh entry on later turns"));
     assert!(sent.contains(" exec CNM -- "));
     assert!(sent.contains("one-time approval"));
     assert!(sent.contains("before dispatch"));
