@@ -1,8 +1,8 @@
-//! A small, optional projection of the current computer's visible sessions.
-//! Everything below the strip, including the split, belongs to Default.
+//! Wrap the Default workspace with an independent panel. No tab or chat owns it.
 use puppyone_ui::prelude::*;
 
-const GUIDE: u8 = 0;
+const HONGGUO: u8 = 0;
+const COLLAPSED: u8 = 1;
 
 pub fn view(cx: &Ui) -> View {
     let c = cx.colors();
@@ -64,7 +64,25 @@ pub fn view(cx: &Ui) -> View {
                 .text_color(c.text_muted),
             )
     };
-    let guide = cx.toggled(GUIDE);
+    let collapsed = cx.window_toggled(COLLAPSED);
+    let hongguo = cx.window_toggled(HONGGUO);
+    let site = |name, selected| {
+        row()
+            .items_center()
+            .padding([5., 10., 5., 10.])
+            .rounded(px(6.))
+            .when(selected, |r| r.bg(c.chat_row_hover))
+            .when(!selected, |r| {
+                r.hover_bg(c.chat_row_hover)
+                    .on_click(cx.actions().window_toggle(HONGGUO))
+            })
+            .child(
+                text(name)
+                    .font_weight(if selected { 600 } else { 450 })
+                    .text_size(px(12.))
+                    .text_color(if selected { c.text } else { c.text_muted }),
+            )
+    };
     // A custom root occupies the full window, including the macOS title bar.
     let inset = if cfg!(target_os = "macos") { 94. } else { 14. };
     let strip = row()
@@ -88,37 +106,52 @@ pub fn view(cx: &Ui) -> View {
             .child(div().w(px(1.)).h(px(13.)).bg(c.divider))
         })
         .child(row().items_center().flex_1().overflow_hidden().child(cue))
+        .when(!collapsed, |r| {
+            r.child(
+                row()
+                    .items_center()
+                    .gap(px(2.))
+                    .child(site("抖音", !hongguo))
+                    .child(site("红果", hongguo)),
+            )
+        })
         .child(
             row()
-                .padding([4., 8., 4., 8.])
+                .items_center()
+                .padding([5., 8., 5., 8.])
                 .rounded(px(6.))
                 .hover_bg(c.chat_row_hover)
-                .on_click(cx.actions().toggle(GUIDE))
+                .on_click(cx.actions().window_toggle(COLLAPSED))
                 .child(
-                    text(if guide {
-                        "收起指引  ↑"
-                    } else {
-                        "如何开播  ↓"
-                    })
-                    .text_size(px(12.))
-                    .text_color(c.text),
+                    text(if collapsed { "展开视频" } else { "收起" })
+                        .text_size(px(12.))
+                        .text_color(c.text_muted),
                 ),
         );
+
+    // Keep chat usable when the inspector opens or the window narrows.
+    let stacked = cx.width() < if cx.sidebar_open() { 940. } else { 700. };
+    let body = if stacked { column() } else { row() };
+    let body = body
+        .flex_1()
+        .overflow_hidden()
+        .child(div().flex_1().overflow_hidden().child(official::root(cx)))
+        .when(!collapsed, |body| {
+            let video = cx.panel(if hongguo { "hongguo" } else { "douyin" });
+            if stacked {
+                body.child(div().h(px(1.)).bg(c.divider))
+                    .child(video.h(px((cx.height() * 0.36).min(360.))))
+            } else {
+                body.child(div().w(px(1.)).bg(c.divider)).child(
+                    video
+                        .resizable(px((cx.width() * 0.29).clamp(280., 440.)))
+                        .max_w(px(cx.width() * 0.44)),
+                )
+            }
+        });
     column()
         .size_full()
         .child(strip)
-        .when(guide, |root| {
-            root.child(
-                column()
-                    .bg(c.surface_chrome)
-                    .gap(px(4.))
-                    .padding([0., 16., 12., 16.])
-                    .child(text("在聊天标题栏选择「左右分屏」，在右侧空白页点「添加面板」。")
-                        .text_size(px(13.)).text_color(c.text).line_clamp(2))
-                    .child(text("选 matinee / hongguo（红果短剧）或 matinee / douyin（抖音），核对网址后允许加载。")
-                        .text_size(px(12.)).text_color(c.text_muted).line_clamp(3))
-            )
-        })
         .child(div().h(px(1.)).bg(c.divider))
-        .child(div().flex_1().overflow_hidden().child(official::root(cx)))
+        .child(body)
 }

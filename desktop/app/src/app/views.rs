@@ -413,7 +413,7 @@ fn render_files_body(
     stack.main(frame.layout.editor, main).into_any_element()
 }
 
-/// Puppy Two's Agent-first (`Agent`) three-pane body:
+/// Each appearance owns the Agent root. Default places these mounts side by side.
 /// - Start: `AgentSidebarColumn` (`AgentSidebar` backed by `Sessions`)
 /// - Main: `AgentBench` (cards & split panes), workspace notice or All computers
 /// - End: `RightSidebar` rendering `ContextDrawer` (`Screen | Files`) outside the overview
@@ -522,7 +522,7 @@ fn render_agent_body(
         home_chat: overview_end,
     };
     let top_changed = handles.bench_top_state.replace(next_top_state) != next_top_state;
-    let template = &handles.template;
+    let template = &mut handles.template;
     if !template.standard && !frame.opening {
         use po_ui_templates::ui::Kind;
         let mut main =
@@ -567,6 +567,7 @@ fn render_agent_body(
                     )
                 }),
                 workbench: main.take(),
+                panels: std::mem::take(&mut template.panels),
                 drawer: end
                     .take()
                     .zip(frame.panes.end)
@@ -574,19 +575,29 @@ fn render_agent_body(
                 dark: crate::ui::appearance::ActiveAppearance::is_dark(cx),
             };
             let body = render(&mut ui);
-            end = ui.drawer.map(IntoElement::into_any_element);
+            // Only a mounted workbench has an implicit inspector. A standalone
+            // dashboard can deliberately omit all three native columns.
+            main = ui.workbench;
+            if main.is_none() {
+                end = ui.drawer.map(IntoElement::into_any_element);
+            }
             body
         } else {
-            crate::features::ui_templates::draw_scene(
+            let rendered = crate::features::ui_templates::draw_scene(
                 &template.scene.root,
                 Some((&template.open, template.accent)),
                 |kind| match kind {
                     Kind::Sidebar => sidebar.take(),
                     Kind::Workbench | Kind::Chat(_) => main.take(),
                     Kind::Drawer => end.take(),
+                    Kind::Panel(name) => template.panels.remove(name),
                     other => meta.element(other, cx),
                 },
-            )
+            );
+            if main.is_some() {
+                end = None;
+            }
+            rendered
         };
         let top = if frame.headerless {
             0.
@@ -602,6 +613,7 @@ fn render_agent_body(
             .overflow_hidden()
             .child(
                 div()
+                    .id(template.owner.unwrap_or("template-root"))
                     .absolute()
                     .inset_0()
                     .when(end.is_some(), |d| d.right(px(frame.layout.auxiliary.w)))
@@ -621,7 +633,8 @@ fn render_agent_body(
         }
         return (
             root.into_any_element(),
-            !overview_main
+            main.is_none()
+                && !overview_main
                 && chat_notice.is_none()
                 && handles.agent_bench.read(cx).has_top_header(),
         );

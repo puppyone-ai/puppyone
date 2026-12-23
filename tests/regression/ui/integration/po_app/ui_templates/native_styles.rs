@@ -51,7 +51,7 @@ fn bundled_native_styles_reuse_the_host_without_a_worker() {
     }
 }
 #[test]
-fn matinee_keeps_default_mounts_and_offers_only_an_explicit_chat_action() {
+fn matinee_wraps_default_with_an_independent_window_panel() {
     use po_ui_templates::surface::Slot;
     use po_ui_templates::ui::{Action, Kind, View};
     fn actions(node: &View, out: &mut Vec<Action>) {
@@ -114,8 +114,28 @@ fn matinee_keeps_default_mounts_and_offers_only_an_explicit_chat_action() {
                 .into_iter()
                 .map(|id| Action::OpenChat(SessionId(id)))
                 .collect();
-            wanted.push(Action::Toggle(0));
+            wanted.extend([Action::WindowToggle(0), Action::WindowToggle(1)]);
             assert_eq!(actual, wanted);
+            for (bits, site) in [
+                (0, Some("douyin")),
+                (1, Some("hongguo")),
+                (2, None),
+                (3, None),
+            ] {
+                let mut data = input.clone();
+                data.window_local = bits;
+                let scene = Scene::render(&data, skin.native.unwrap().views);
+                scene
+                    .validate_with_panels(&data, |id| skin.panels.contains_key(id))
+                    .unwrap();
+                for name in ["douyin", "hongguo"] {
+                    assert_eq!(
+                        scene.root.has(&Kind::Panel(name.into())),
+                        site == Some(name)
+                    );
+                }
+                assert!(scene.root.has(&Kind::Workbench));
+            }
         }
     }
 }
