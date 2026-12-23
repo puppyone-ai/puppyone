@@ -10,11 +10,11 @@ const HELP: &str = "PuppyOne Computer CLI
 
   computer login
   computer logout
-  computer list
-  computer exec COMPUTER [--folder FOLDER] -- PROGRAM [ARG...]
+  computer bash COMPUTER -- 'SCRIPT'
 
-Use an exact name or ID from 'computer list'. If several folders allow
-commands, select one with --folder. Each command runs once on that Host.
+Use an exact computer name or ID. Quote the script as one literal argument.
+If several projects allow Bash, select one when prompted. Bash runs once on
+the target Host in the selected project.
 The CLI signs in separately from the desktop app. Running a command
 requires confirmation on this computer (Zenity on Linux).";
 

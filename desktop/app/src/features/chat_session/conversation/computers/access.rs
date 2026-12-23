@@ -18,7 +18,6 @@ pub(crate) struct Resolved {
     pub(crate) alias: String,
     label: String,
     folders: Vec<(String, Target)>,
-    reads: Vec<(String, Target)>,
 }
 
 impl Choice {
@@ -28,7 +27,7 @@ impl Choice {
             device: self.device.clone(),
             registration: self.registration.clone(),
             alias: self.alias.clone(),
-            reads: self.reads.iter().map(Target::folder_revision).collect(),
+            reads: Vec::new(), // Legacy wire field. No file grants go to a turn.
             commands: self.targets.iter().map(Target::folder_revision).collect(),
         }
     }
@@ -48,13 +47,9 @@ impl Peer {
         }
         let mut choice = self.choice(None);
         choice
-            .reads
-            .retain(|t| saved.reads.contains(&t.folder_revision()));
-        choice
             .targets
             .retain(|t| saved.commands.contains(&t.folder_revision()));
-        (choice.reads.len() == saved.reads.len() && choice.targets.len() == saved.commands.len())
-            .then_some(choice)
+        (choice.targets.len() == saved.commands.len()).then_some(choice)
     }
 }
 
@@ -131,17 +126,6 @@ impl DraftComputer {
         let hosts = hosts::current(cx)
             .and_then(|catalog| catalog.hosts())
             .ok_or_else(|| t("agent.computer.unavailable"))?;
-        let reads = peer
-            .folders
-            .iter()
-            .filter_map(|f| {
-                let target = f.read.as_ref()?;
-                choice
-                    .reads
-                    .contains(target)
-                    .then(|| (f.name.clone(), target.clone()))
-            })
-            .collect();
         let folders = peer
             .folders
             .into_iter()
@@ -153,7 +137,6 @@ impl DraftComputer {
         Ok(Resolved {
             hosts,
             alias: choice.alias.clone(),
-            reads,
             label: peer.label,
             folders,
         })
@@ -208,7 +191,6 @@ impl Resolved {
         ComputerSelection {
             intent,
             hosts: self.hosts,
-            reads: self.reads,
             access,
             alias: self.alias,
         }

@@ -823,7 +823,7 @@ fn resumes_metadata_only_and_restores_paginated_turns_and_items_in_transcript_or
         assert!(resume.get("approvalPolicy").is_none() && resume.get("sandbox").is_none());
         let tools = resume["config"]["mcp_servers"].as_object().unwrap();
         let spec = tools.values().next().unwrap();
-        assert_eq!(spec["tools"]["computer_exec"]["approval_mode"], "prompt");
+        assert_eq!(spec["tools"]["computer_bash"]["approval_mode"], "prompt");
         assert_eq!(resume["excludeTurns"], true);
         assert_eq!(connection.requests_of("thread/turns/list").len(), 2);
         assert_eq!(connection.requests_of("thread/items/list").len(), 2);
@@ -1916,9 +1916,9 @@ fn computer_approval_binds_one_native_call_to_the_selected_turn() {
             .iter()
             .next()
             .unwrap();
-        assert_eq!(spec["tools"]["computer_exec"]["approval_mode"], "prompt");
-        assert_eq!(spec["enabled_tools"], json!(["computer_exec", "computer_files"]));
-        assert_eq!(spec["tools"]["computer_files"]["approval_mode"], "prompt");
+        assert_eq!(spec["tools"]["computer_bash"]["approval_mode"], "prompt");
+        assert_eq!(spec["enabled_tools"], json!(["computer_bash"]));
+        assert!(spec["tools"].get("computer_files").is_none());
         let directory = std::path::Path::new(spec["args"][1].as_str().unwrap());
         let count = || std::fs::read_dir(directory).unwrap().count();
         let path = std::env::temp_dir()
@@ -1932,14 +1932,14 @@ fn computer_approval_binds_one_native_call_to_the_selected_turn() {
             .unwrap();
         let first = &connection.requests_of("turn/start")[0];
         assert!(first.get("approvalPolicy").is_none());
-        assert!(first["input"].to_string().contains("computer_exec"));
+        assert!(first["input"].to_string().contains("computer_bash"));
         assert!(!first.to_string().contains("po-turn-fixture"));
         let ask = |id, turn, alias| {
             connection.emit(request(json!({
                 "method":"mcpServer/elicitation/request","id":id,"params":{
                     "threadId":"thread-1","turnId":turn,"mode":"form","serverName":server,
-                    "_meta":{"codex_approval_kind":"mcp_tool_call","tool_name":"computer_exec",
-                        "tool_params":{"computer":alias,"argv":["ls","-la"]}}
+                    "_meta":{"codex_approval_kind":"mcp_tool_call","tool_name":"computer_bash",
+                        "tool_params":{"computer":alias,"script":"ls -la"}}
                 }
             })))
         };
@@ -1984,11 +1984,7 @@ fn computer_approval_binds_one_native_call_to_the_selected_turn() {
         list(6, "other");
         assert_eq!(response(), "cancel");
         list(7, "CNM");
-        let event = events.borrow().last().unwrap().clone();
-        assert_eq!(event["type"], "approval.requested");
-        assert!(event["payload"]["command"].as_str().unwrap().contains("Home"));
-        resolve(7, "decline").unwrap();
-        assert_eq!(response(), "decline");
+        assert_eq!(response(), "cancel");
         assert_eq!(count(), 0);
         ask(4, "turn-1", "CNM");
         resolve(4, "accept").unwrap();
