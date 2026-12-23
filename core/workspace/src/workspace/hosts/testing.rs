@@ -230,7 +230,7 @@ impl Cloud for Fake {
             }
         }
         let refuse = *self.refuse.lock().unwrap();
-        let (host, folder) = if url.path() == format!("/api/v1/hosts/devices/{}/exec", self.device)
+        let (host, folder) = if url.path() == format!("/api/v1/hosts/devices/{}/tunnel", self.device)
         {
             let id = self
                 .host

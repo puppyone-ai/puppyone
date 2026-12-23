@@ -558,7 +558,7 @@ impl Cloud for BrokerCloud {
         let folder = if let Some(id) = url
             .path()
             .strip_prefix("/api/v1/hosts/devices/")
-            .and_then(|p| p.strip_suffix("/exec"))
+            .and_then(|p| p.strip_suffix("/tunnel"))
         {
             device_scope = format!("device-exec-v1:{id}");
             &device_scope
@@ -901,7 +901,7 @@ impl Hosts {
             .and_then(|v| url::Url::parse(v).ok())
             .unwrap_or_else(|| self.cloud.origin());
         let path = if computer {
-            format!("/api/v1/hosts/devices/{}/exec", device.registration())
+            format!("/api/v1/hosts/devices/{}/tunnel", device.registration())
         } else {
             format!("/api/v1/hosts/folders/{folder}/tunnel")
         };

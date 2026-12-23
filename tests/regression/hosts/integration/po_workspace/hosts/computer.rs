@@ -195,7 +195,10 @@ async fn device_exec_is_opt_in_single_use_and_never_inherits_folder_authority() 
     assert!(access.exec("puppyone-agent claude").await.is_err());
     let _first = access.exec("echo relay").await.unwrap();
     assert!(access.exec("echo again").await.is_err());
-    assert!(cloud.tunnels.lock().unwrap()[0].ends_with("/exec"));
+    assert!(cloud.tunnels.lock().unwrap()[0].ends_with(&format!(
+        "/api/v1/hosts/devices/{}/tunnel",
+        device.registration()
+    )));
     if crate::platform::process::unprivileged_user() {
         let mut command = hosts.computer_ssh(&target, "echo relay").await.unwrap();
         let mut stdout = Vec::new();

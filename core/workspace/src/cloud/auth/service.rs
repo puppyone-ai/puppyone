@@ -1121,7 +1121,7 @@ impl Broker {
     }
 }
 
-/// Folder tunnels and device screen signaling over WSS (WS only for loopback
+/// Folder and device SSH tunnels and device screen signaling over WSS (WS only for loopback
 /// development), with no credentials, query or fragment of its own.
 pub(super) fn tunnel_address(url: &url::Url) -> bool {
     let secure = match url.scheme() {
@@ -1143,7 +1143,7 @@ pub(super) fn tunnel_address(url: &url::Url) -> bool {
                 .strip_prefix("/api/v1/hosts/devices/")
                 .and_then(|s| {
                     s.strip_suffix("/screen")
-                        .or_else(|| s.strip_suffix("/exec"))
+                        .or_else(|| s.strip_suffix("/tunnel"))
                 })
         });
     super::model::endpoint(&origin, true).is_ok()
