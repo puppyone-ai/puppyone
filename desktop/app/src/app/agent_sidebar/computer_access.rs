@@ -27,7 +27,7 @@ enum AccessState {
 struct AccessList {
     members: Vec<Member>,
     candidates: Option<Vec<Member>>,
-    workspace_wide: bool,
+    organization_wide: bool,
 }
 
 #[derive(Clone)]
@@ -43,8 +43,8 @@ impl AccessList {
             return Err(Error::Invalid("project.member.manage"));
         }
         let members = client.project_members(id)?;
-        let workspace_wide = project.visibility.as_deref() == Some("org");
-        let candidates = if workspace_wide {
+        let organization_wide = project.visibility.as_deref() == Some("org");
+        let candidates = if organization_wide {
             Some(Vec::new())
         } else {
             org.and_then(|org| client.members(org).ok())
@@ -59,7 +59,7 @@ impl AccessList {
         Ok(Self {
             members,
             candidates,
-            workspace_wide,
+            organization_wide,
         })
     }
 }
@@ -296,8 +296,8 @@ impl AgentSidebar {
                     );
             }
             AccessState::Ready(list, None) => {
-                if list.workspace_wide {
-                    body = body.child(caption(tr("puppytwo.computer.workspaceWide")));
+                if list.organization_wide {
+                    body = body.child(caption(tr("puppytwo.computer.organizationWide")));
                 }
                 for m in &list.members {
                     let role = match m.role.as_str() {
@@ -306,7 +306,7 @@ impl AgentSidebar {
                         "viewer" => tr("native.space.role.viewer"),
                         _ => &m.role,
                     };
-                    let remove = (!list.workspace_wide
+                    let remove = (!list.organization_wide
                         && m.user_id != panel.binding.user
                         && matches!(m.role.as_str(), "editor" | "viewer"))
                     .then(|| Change::Remove(m.clone()));
