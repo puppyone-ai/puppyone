@@ -76,6 +76,8 @@ export interface CollapsiblePaneFrameProps extends Omit<HTMLAttributes<HTMLDivEl
   resizeHandle?: ReactNode;
   /** Keeps the gutter mounted while its drag previews a collapse (it holds the pointer capture). */
   keepResizeHandle?: boolean;
+  /** Preserve a visited file browser's navigation and scroll position. */
+  keepMounted?: boolean;
   /**
    * What the collapsed pane keeps on screen, at `collapsedWidth` (the web
    * sidebar's rail). The frame then closes to that width instead of 0, the
@@ -178,6 +180,7 @@ export function CollapsiblePaneFrame({
   frameRef,
   resizeHandle,
   keepResizeHandle = false,
+  keepMounted,
   collapsedContent,
   collapsedWidth = 0,
   className,
@@ -238,7 +241,7 @@ export function CollapsiblePaneFrame({
   };
 
   const phase = paneFramePhase(resizing, snapshot);
-  const contentMounted = open || snapshot.transitioning || resizing || keepResizeHandle;
+  const contentMounted = [open, snapshot.transitioning, resizing, keepResizeHandle].some(Boolean);
   const hasCollapsedLayer = collapsedContent !== undefined && collapsedWidth > 0;
   const mergedStyle = paneFrameStyle(style, open, width, hasCollapsedLayer ? collapsedWidth : 0);
 
@@ -264,9 +267,10 @@ export function CollapsiblePaneFrame({
       onTransitionEnd={handleTransitionEnd}
     >
       <div className="ade-collapsible-viewport">
-        {contentMounted && (
+        {(contentMounted || keepMounted) && (
           <div
             className="ade-collapsible-content"
+            style={contentMounted ? undefined : { visibility: 'hidden' }}
             aria-hidden={!open ? true : undefined}
           >
             {children}

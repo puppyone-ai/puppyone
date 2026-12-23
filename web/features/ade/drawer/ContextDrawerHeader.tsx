@@ -62,6 +62,60 @@ export function DrawerExpandIcon({ size = 15 }: { size?: number }) {
   );
 }
 
+export function DrawerFileOptions({ filesView, onSelectView }: {
+  filesView: AdeFilesViewMode;
+  onSelectView: (mode: AdeFilesViewMode) => void;
+}) {
+  const { t } = useAdeI18n();
+  const { adeShowHiddenFiles } = useWorkspacePreferences();
+  return <>
+    <button
+      type="button"
+      role="menuitemradio"
+      aria-checked={filesView === 'icons'}
+      className="ade-menu-item"
+      onClick={() => onSelectView('icons')}
+    >
+      <LayoutGrid size={14} strokeWidth={1.7} />
+      <span className="ade-menu-item-label">{t('dr.icons')}</span>
+      {filesView === 'icons' && <Check size={13} strokeWidth={2} />}
+    </button>
+    <button
+      type="button"
+      role="menuitemradio"
+      aria-checked={filesView === 'list'}
+      className="ade-menu-item"
+      onClick={() => onSelectView('list')}
+    >
+      <List size={14} strokeWidth={1.7} />
+      <span className="ade-menu-item-label">{t('dr.list')}</span>
+      {filesView === 'list' && <Check size={13} strokeWidth={2} />}
+    </button>
+    <button
+      type="button"
+      role="menuitemradio"
+      aria-checked={filesView === 'outline'}
+      className="ade-menu-item"
+      onClick={() => onSelectView('outline')}
+    >
+      <ListTree size={14} strokeWidth={1.7} />
+      <span className="ade-menu-item-label">{t('dr.outline')}</span>
+      {filesView === 'outline' && <Check size={13} strokeWidth={2} />}
+    </button>
+    <button
+      type="button"
+      role="menuitemcheckbox"
+      aria-checked={adeShowHiddenFiles}
+      className="ade-menu-item"
+      onClick={() => updateWorkspacePreferences({ adeShowHiddenFiles: !adeShowHiddenFiles })}
+    >
+      <span className="ade-menu-item-label">{t('dr.showHidden')}</span>
+      {adeShowHiddenFiles && <Check size={13} strokeWidth={2} />}
+    </button>
+    <div className="ade-menu-divider" />
+  </>;
+}
+
 function DrawerActionsMenu({
   left,
   fileMenu,
@@ -90,61 +144,13 @@ function DrawerActionsMenu({
   onCollapse: () => void;
 }) {
   const { t } = useAdeI18n();
-  const { adeShowHiddenFiles } = useWorkspacePreferences();
   return (
     <AdeMenu
       className="ade-drawer-menu"
       label={t('dr.computerActions')}
       style={{ left: `min(${left}px, 100% - var(--ade-actions-width) - 8px)` }}
     >
-      {fileMenu && (
-        <>
-          <button
-            type="button"
-            role="menuitemradio"
-            aria-checked={filesView === 'icons'}
-            className="ade-menu-item"
-            onClick={() => onSelectView('icons')}
-          >
-            <LayoutGrid size={14} strokeWidth={1.7} />
-            <span className="ade-menu-item-label">{t('dr.icons')}</span>
-            {filesView === 'icons' && <Check size={13} strokeWidth={2} />}
-          </button>
-          <button
-            type="button"
-            role="menuitemradio"
-            aria-checked={filesView === 'list'}
-            className="ade-menu-item"
-            onClick={() => onSelectView('list')}
-          >
-            <List size={14} strokeWidth={1.7} />
-            <span className="ade-menu-item-label">{t('dr.list')}</span>
-            {filesView === 'list' && <Check size={13} strokeWidth={2} />}
-          </button>
-          <button
-            type="button"
-            role="menuitemradio"
-            aria-checked={filesView === 'outline'}
-            className="ade-menu-item"
-            onClick={() => onSelectView('outline')}
-          >
-            <ListTree size={14} strokeWidth={1.7} />
-            <span className="ade-menu-item-label">{t('dr.outline')}</span>
-            {filesView === 'outline' && <Check size={13} strokeWidth={2} />}
-          </button>
-          <button
-            type="button"
-            role="menuitemcheckbox"
-            aria-checked={adeShowHiddenFiles}
-            className="ade-menu-item"
-            onClick={() => updateWorkspacePreferences({ adeShowHiddenFiles: !adeShowHiddenFiles })}
-          >
-            <span className="ade-menu-item-label">{t('dr.showHidden')}</span>
-            {adeShowHiddenFiles && <Check size={13} strokeWidth={2} />}
-          </button>
-          <div className="ade-menu-divider" />
-        </>
-      )}
+      {fileMenu && <DrawerFileOptions filesView={filesView} onSelectView={onSelectView} />}
       <button type="button" role="menuitem" className="ade-menu-item" onClick={() => onOpenSurface('history')}>
         <History size={14} strokeWidth={1.7} />
         <span className="ade-menu-item-label">{t('dr.history')}</span>

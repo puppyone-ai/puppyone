@@ -102,9 +102,18 @@ function mockPersonalComputers() {
     id, name: 'Ding', platform: 'win32', state: 'active', online: true,
     folders: [{ id, name: 'Notes', state: 'active', capabilities: ['folder.read'] }],
   }] } : []);
+  host.files.mockClear();
   host.enroll.mockResolvedValue({ clientId: 'web' });
   host.connect.mockResolvedValue({ chat: host.chat, files: host.files });
-  host.files.mockResolvedValue({ entries: [{ kind: 'file', name: 'README.md', size: 20 }] });
+  host.files.mockImplementation(async ({ action, path }) => {
+    if (action === 'read' && path === 'Guide/Intro.md') return { content_base64: btoa('# Personal document') };
+    if (path === 'Guide') return { entries: [{ kind: 'file', name: 'Intro.md', size: 20 }] };
+    return { entries: [
+      { kind: 'file', name: 'README.md', size: 20 },
+      { kind: 'directory', name: 'Guide', size: 0 },
+      { kind: 'file', name: '.hidden', size: 8 },
+    ] };
+  });
   host.chat.mockImplementation(async ({ op, session_id }: { op: string; session_id?: string }) => {
     if (op === 'project_directory') return { next: 0, directory: {
       revision: 'v1', projects: [{ id: 'p', name: 'Chats' }],
@@ -127,6 +136,42 @@ function mockPersonalComputers() {
     throw new Error(op);
   });
   return id;
+}
+
+async function checkPersonalDrawer(container: HTMLElement) {
+  expect(container.querySelector('.po-host-heading .lucide-panel-left')).toBeNull();
+  const open = () => fireEvent.click(screen.getByRole('button', { name: 'Files and screen' }));
+  const close = () => fireEvent.click(screen.getByRole('button', { name: 'Hide right sidebar' }));
+  open();
+  const drawer = container.querySelector('[data-pane-side="right"] .ade-drawer')!;
+  expect(await screen.findByText('README.md')).toBeTruthy();
+  expect(drawer.querySelector('.ade-drawer-tabs')?.textContent).toBe('FilesScreen');
+  expect(drawer.querySelectorAll('.ade-icon-tile')).toHaveLength(2);
+  expect(drawer.querySelector('.ade-drawer-chip-mark svg')).toBeTruthy();
+  expect(screen.queryByText('Select a file to preview')).toBeNull();
+  expect(screen.getByText('Notes')).toBeTruthy();
+  expect(screen.queryByRole('combobox', { name: 'Shared folders' })).toBeNull();
+  fireEvent.click(screen.getByText('Guide'));
+  fireEvent.click(await screen.findByText('Intro.md'));
+  expect(await screen.findByText('Personal document')).toBeTruthy();
+  close();
+  open();
+  expect(screen.getByText('Personal document')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Back to files' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+  expect(await screen.findByText('Guide')).toBeTruthy();
+  const choose = (name: string) => {
+    fireEvent.click(screen.getByRole('button', { name: 'Computer actions' }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name }));
+  };
+  choose('List');
+  expect(drawer.querySelectorAll('.ade-list-row')).toHaveLength(2);
+  choose('Outline');
+  fireEvent.click(screen.getByText('Guide'));
+  expect(await screen.findByText('Intro')).toBeTruthy();
+  expect(host.files).toHaveBeenLastCalledWith({ action: 'list', path: 'Guide' });
+  expect(mocks.publishedListDir).not.toHaveBeenCalled();
+  close();
 }
 
 async function checkHostModelSelection() {
@@ -204,10 +249,7 @@ describe('Web ADE Shell End-to-End Interactions', () => {
       .toContain('built-in-agent.svg');
     fireEvent.change(composer, { target: { value: 'Unsent' } });
     expect(host.files).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Files and screen' }));
-    expect(await screen.findByText('README.md')).toBeTruthy();
-    expect(screen.getByRole('option', { name: 'Notes' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Files and screen' }));
+    await checkPersonalDrawer(container);
     expect(composer.value).toBe('Unsent');
     await act(async () => host.connect.mock.calls[0][3].abort());
     await waitFor(() => expect(host.connect).toHaveBeenCalledTimes(2));

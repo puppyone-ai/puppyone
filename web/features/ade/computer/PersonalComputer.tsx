@@ -10,6 +10,11 @@ import { ComputerMark } from './ComputerMark';
 const platforms = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' };
 const shapes = { darwin: 'macbook', win32: 'thinkpad', linux: 'nextcube' } as const;
 
+export function PersonalComputerMark({ host, size = 18 }: { host: PersonalHost; size?: number }) {
+  const { dark } = useAdeRuntime();
+  return <ComputerMark shape={shapes[host.platform]} color={host.platform === 'win32' ? 0x5d7d9c : 0x5f6670} dark={dark} size={size} />;
+}
+
 export function DirectoryRetry() {
   const { t } = useAdeI18n();
   const { personalHostsFailed, refreshMachines } = useAdeRuntime();
@@ -27,15 +32,12 @@ type Props = { host: PersonalHost } & (
 
 export function PersonalComputer(props: Props) {
   const { host, view } = props;
-  const { dark } = useAdeRuntime();
   const { t } = useAdeI18n();
   const { open, active } = usePersonal();
   const platform = platforms[host.platform];
   const status = t(`device.${host.status}`);
   const label = [host.name, t('device.personal'), platform, status].join(' · ');
-  const mark = (size: number) => (
-    <ComputerMark shape={shapes[host.platform]} color={host.platform === 'win32' ? 0x5d7d9c : 0x5f6670} dark={dark} size={size} />
-  );
+  const mark = (size: number) => <PersonalComputerMark host={host} size={size} />;
   const badge = <span className="ade-device-status" data-status={host.status}>{status}</span>;
   const trigger = {
     title: label, 'aria-label': label,

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronRight, MoreHorizontal, PanelLeft, Plus, Search, SquarePen } from 'lucide-react';
+import { ChevronRight, MoreHorizontal, Plus, Search, SquarePen } from 'lucide-react';
 import { HostAgentMark } from '../agentMarks';
 import { useAdeI18n } from '../i18n';
 import { useAdeRuntime } from '../store/adeRuntime';
@@ -10,6 +10,7 @@ const systemIcon = { darwin: 'apple', win32: 'win', linux: 'linux' };
 
 function MachineMenu({ workspace }: { workspace: HostWorkspace }) {
   const { t } = useAdeI18n();
+  const { library } = useAdeRuntime();
   const [open, toggle] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   useAdeMenuDismiss({ rootRef, open, onDismiss: () => toggle(false), autoFocus: false });
@@ -29,13 +30,17 @@ function MachineMenu({ workspace }: { workspace: HostWorkspace }) {
         else workspace.reconnect();
         toggle(false);
       }}>{t('device.refresh')}</button>
+      <button className="ade-menu-item" role="menuitem" onClick={() => {
+        toggle(false);
+        library.setSidebarCollapsed(true);
+      }}>{t('sb.hide')}</button>
     </div>}
   </div>;
 }
 
 export function PersonalSidebar({ workspace }: { workspace: HostWorkspace }) {
   const { t } = useAdeI18n();
-  const { library, searchRequestTick } = useAdeRuntime();
+  const { searchRequestTick } = useAdeRuntime();
   const { selected, select, directory, host, providers } = workspace;
   const [folded, fold] = useState<Set<string>>(new Set());
   const [query, search] = useState<string | null>(null);
@@ -50,8 +55,6 @@ export function PersonalSidebar({ workspace }: { workspace: HostWorkspace }) {
         <MachineMenu workspace={workspace} />
       </div>
       <div className="ade-chosen-header-trail">
-        <button className="ade-row-icon-btn" aria-label={t('sb.hide')} title={t('sb.hideShortcut')}
-          onClick={() => library.setSidebarCollapsed(true)}><PanelLeft size={14} /></button>
         <button className="ade-row-icon-btn" aria-label={t('newChat')} title={t('newChat')}
           onClick={newChat}><SquarePen size={15} /></button>
       </div>

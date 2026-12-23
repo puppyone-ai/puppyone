@@ -87,7 +87,7 @@ export function PersonalScreen({ caller, registration }: { caller: Caller; regis
     return () => { clearTimeout(timer); element.onplaying = null; controller.abort(); };
   }, [caller, registration, display, attempt]);
   return <main className="personal-video">
-    <div className="personal-title">
+    <div className="ade-drawer-subbar">
       <small>{t('device.viewOnly')}</small>
       {displays.length > 1 && <select aria-label={t('device.display')} value={display || displays[0].id}
         onChange={event => choose(event.target.value)}>
@@ -96,7 +96,7 @@ export function PersonalScreen({ caller, registration }: { caller: Caller; regis
     </div>
     {status && <div role="status" className="personal-center">
       {t(status)}
-      {status !== 'device.connecting' && <button onClick={() => retry(n => n + 1)}>{t('device.again')}</button>}
+      {status !== 'device.connecting' && <button className="ade-inline-link" onClick={() => retry(n => n + 1)}>{t('device.again')}</button>}
     </div>}
     <video ref={video} muted playsInline autoPlay hidden={!!status} />
   </main>;

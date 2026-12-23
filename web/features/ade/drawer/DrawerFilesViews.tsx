@@ -76,8 +76,11 @@ function handleOutlineArrowNav(event: React.KeyboardEvent<HTMLButtonElement>) {
   next?.focus();
 }
 
+type ListChildren = (path: string) => Promise<NodeInfo[]>;
+
 function OutlineNode({
   projectId,
+  listChildren,
   node,
   depth,
   dark,
@@ -88,6 +91,7 @@ function OutlineNode({
   onDropIntoFolder,
 }: {
   projectId: string;
+  listChildren?: ListChildren;
   node: NodeInfo;
   depth: number;
   dark: boolean;
@@ -111,10 +115,11 @@ function OutlineNode({
     if (!isFolder || !open) return;
     let cancelled = false;
     setLoading(true);
-    void files
-      .listDir(projectId, node.path)
-      .then(res => {
-        if (!cancelled) setChildren(sortFileNodes(res.nodes));
+    const pending = listChildren
+      ? listChildren(node.path)
+      : files.listDir(projectId, node.path).then(res => res.nodes);
+    void pending.then(nodes => {
+        if (!cancelled) setChildren(sortFileNodes(nodes));
       })
       .catch(() => {
         if (!cancelled) setChildren([]);
@@ -125,7 +130,7 @@ function OutlineNode({
     return () => {
       cancelled = true;
     };
-  }, [files, identity, isFolder, node.path, open, projectId, revision]);
+  }, [files, listChildren, identity, isFolder, node.path, open, projectId, revision]);
 
   return (
     <div>
@@ -134,14 +139,14 @@ function OutlineNode({
         className="ade-outline-row"
         data-drop-folder={dropActive ? 'true' : 'false'}
         style={{ paddingLeft: 10 + depth * 24 }}
-        draggable
+        draggable={!listChildren}
         onDragStart={e => {
           e.dataTransfer.setData('application/x-puppyone-ade-file', node.path);
           e.dataTransfer.setData('application/x-puppyone-ade-project', projectId);
           e.dataTransfer.effectAllowed = 'copyMove';
         }}
         onDragOver={e => {
-          if (isFolder && e.dataTransfer.types.includes('application/x-puppyone-ade-file')) {
+          if (!listChildren && isFolder && e.dataTransfer.types.includes('application/x-puppyone-ade-file')) {
             e.preventDefault();
             e.stopPropagation();
             setDropActive(true);
@@ -150,7 +155,7 @@ function OutlineNode({
         onDragLeave={() => setDropActive(false)}
         onDrop={e => {
           setDropActive(false);
-          if (!isFolder) return;
+          if (listChildren || !isFolder) return;
           const src = e.dataTransfer.getData('application/x-puppyone-ade-file');
           if (src && src !== node.path && !node.path.startsWith(`${src}/`)) {
             e.preventDefault();
@@ -204,6 +209,7 @@ function OutlineNode({
             <OutlineNode
               key={child.path}
               projectId={projectId}
+              listChildren={listChildren}
               node={child}
               depth={depth + 1}
               dark={dark}
@@ -430,6 +436,7 @@ function makeFolderDropHandlers(params: {
 
 export function FilesBody({
   projectId,
+  listChildren,
   entries,
   freshPaths,
   filesView,
@@ -450,6 +457,7 @@ export function FilesBody({
   onUploadClick,
 }: {
   projectId: string;
+  listChildren?: ListChildren;
   entries: readonly NodeInfo[];
   /** Entries that just appeared; the icon view lands them. */
   freshPaths?: ReadonlySet<string>;
@@ -523,7 +531,7 @@ export function FilesBody({
             data-drop-folder={dropFolderPath === node.path ? 'true' : 'false'}
             data-fresh={freshPaths?.has(node.path) ? 'true' : undefined}
             title={node.name}
-            draggable
+            draggable={!listChildren}
             onDragStart={e => {
               e.dataTransfer.setData('application/x-puppyone-ade-file', node.path);
               e.dataTransfer.setData('application/x-puppyone-ade-project', projectId);
@@ -558,7 +566,7 @@ export function FilesBody({
             type="button"
             className="ade-list-row"
             data-drop-folder={dropFolderPath === node.path ? 'true' : 'false'}
-            draggable
+            draggable={!listChildren}
             onDragStart={e => {
               e.dataTransfer.setData('application/x-puppyone-ade-file', node.path);
               e.dataTransfer.setData('application/x-puppyone-ade-project', projectId);
@@ -596,6 +604,7 @@ export function FilesBody({
         <OutlineNode
           key={node.path}
           projectId={projectId}
+          listChildren={listChildren}
           node={node}
           depth={0}
           dark={dark}

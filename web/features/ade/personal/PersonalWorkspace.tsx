@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { Folder, Laptop, X } from 'lucide-react';
 import { useAdeI18n, type AdeMessageKey } from '../i18n';
 import { useAdeRuntime } from '../store/adeRuntime';
 import type { PersonalHost } from '../store/personalHosts';
@@ -10,8 +9,7 @@ import { type Caller, enroll, knownCaller } from './identity';
 import { connectHost, type HostConnection } from './connection';
 import { type Chat, type Directory, type Provider, readDirectory } from './directory';
 import { PersonalChat } from './PersonalChat';
-import { PersonalFiles } from './PersonalFiles';
-import { PersonalScreen } from './PersonalScreen';
+import { PersonalDrawerToggle } from './PersonalDrawer';
 import './personal.css';
 
 type Props = { children: ReactNode };
@@ -169,35 +167,6 @@ function FolderScope({ owner, host, folder, chooseFolder, drawer, reveal, childr
   return <PersonalNavigation.Provider value={{ ...parent, active }}>{children}</PersonalNavigation.Provider>;
 }
 
-function HostDrawer({ workspace }: { workspace: HostWorkspace }) {
-  const { t } = useAdeI18n();
-  const { drawer, reveal, caller, host, folder, chooseFolder, client } = workspace;
-  const [visited, setVisited] = useState(false);
-  useEffect(() => { if (drawer === 'files') setVisited(true); }, [drawer]);
-  return (
-    <section className="po-host-drawer" hidden={!drawer}>
-      <header className="ade-pane-header">
-        <button className="ade-pane-action-btn" onClick={() => reveal('files')} aria-pressed={drawer === 'files'}
-          aria-label={t('device.files')} title={t('device.files')}><Folder size={16} /></button>
-        <button className="ade-pane-action-btn" onClick={() => reveal('screen')} aria-pressed={drawer === 'screen'}
-          aria-label={t('device.screen')} title={t('device.screen')}><Laptop size={16} /></button>
-        {drawer === 'files' && folder && (
-          <select aria-label={t('device.folders')} value={folder.id} onChange={event => chooseFolder(event.target.value)}>
-            {host.folders.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-          </select>
-        )}
-        <div className="ade-pane-header-spacer" />
-        <button className="ade-pane-action-btn" aria-label={t('device.close')} onClick={() => reveal(null)}><X size={15} /></button>
-      </header>
-      {visited && <div className="personal-body" hidden={drawer !== 'files'}>
-        {client && folder && <PersonalFiles client={client} />}
-        {!folder && <div className="personal-center">{t('device.empty')}</div>}
-      </div>}
-      {drawer === 'screen' && caller && <PersonalScreen caller={caller} registration={host.registrationId} />}
-    </section>
-  );
-}
-
 export function PersonalBench({ workspace }: { workspace: HostWorkspace }) {
   const { t } = useAdeI18n();
   const { refreshMachines } = useAdeRuntime();
@@ -213,12 +182,7 @@ export function PersonalBench({ workspace }: { workspace: HostWorkspace }) {
     else if (listError && client) workspace.refresh();
     else workspace.reconnect();
   };
-  const toggle = (
-    <button className="ade-pane-action-btn" aria-pressed={!!drawer} title={t('device.drawer')}
-      aria-label={t('device.drawer')} onClick={() => reveal(drawer ? null : 'files')}>
-      <Laptop size={18} />
-    </button>
-  );
+  const toggle = !drawer && <PersonalDrawerToggle host={host} onClick={() => reveal('files')} />;
   return <div className="po-host-bench" data-drawer={drawer || undefined}>
     <div className="ade-pane" data-focused="true">
       {client && selected ? <PersonalChat workspace={workspace} client={client} selected={selected} trailing={toggle} /> : (
@@ -231,6 +195,5 @@ export function PersonalBench({ workspace }: { workspace: HostWorkspace }) {
         </>
       )}
     </div>
-    <HostDrawer workspace={workspace} />
   </div>;
 }

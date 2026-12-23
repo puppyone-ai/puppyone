@@ -88,9 +88,10 @@ export function useAdePanes(
   library: AdeLibraryStore,
   state: AdeLibraryState,
   hasComputer: boolean,
+  hostDrawer?: { open: boolean; setOpen: (open: boolean) => void },
 ): Readonly<{ sidebar: AdePane; drawer: AdePane; railOnly: boolean }> {
   const viewportWidth = useViewportWidth();
-  const drawerOpen = state.drawer.open && hasComputer;
+  const drawerOpen = (hostDrawer?.open ?? state.drawer.open) && hasComputer;
   const railOnly = hasComputer && viewportWidth < state.sidebarWidth + BENCH_MIN_WIDTH +
     (drawerOpen ? DRAWER_MIN_WIDTH : 0);
   const sidebar = useCollapsiblePaneResize({
@@ -125,7 +126,7 @@ export function useAdePanes(
       applyCommit(
         commit,
         width => library.setDrawerWidth(width),
-        open => library.setDrawerOpen(open),
+        hostDrawer?.setOpen ?? (open => library.setDrawerOpen(open)),
       ),
   });
   return {

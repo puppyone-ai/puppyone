@@ -31,6 +31,7 @@ import type { AdeNotice } from './types';
 import './ade.css';
 import { usePersonal } from './personal/navigation';
 import { PersonalBench, PersonalRouter } from './personal/PersonalWorkspace';
+import { PersonalDrawer } from './personal/PersonalDrawer';
 import { useAdeI18n } from './i18n';
 
 function AdeNoticeStack({
@@ -108,6 +109,24 @@ function useSidebarDisclosure(runtime: ReturnType<typeof useAdeRuntime>, panes: 
   return { sidebarOpen, overlay, expandSidebar };
 }
 
+function useComputerPanes(runtime: ReturnType<typeof useAdeRuntime>, inHome: boolean, shellWidth: number) {
+  const { active } = usePersonal();
+  const { library, libraryState, activeMachine, homeState } = runtime;
+  const hasRouteError = !active && !inHome && !!homeState.routeError;
+  const hasComputer = !!active || (!inHome && !hasRouteError && !!activeMachine);
+  const panes = useAdePanes(library, libraryState, hasComputer, active && {
+    open: !!active.drawer, setOpen: open => active.reveal(open ? active.drawer ?? 'files' : null),
+  });
+  const cloudBench = useMemo(() => <AgentBench />, []);
+  const cloudDrawer = useMemo(() => <ContextDrawer />, []);
+  return {
+    panes, hasRouteError,
+    bench: active ? <PersonalBench workspace={active} /> : cloudBench,
+    drawerContent: active ? <PersonalDrawer workspace={active} /> : cloudDrawer,
+    drawerWidth: active ? Math.min(panes.drawer.width, shellWidth) : panes.drawer.width,
+  };
+}
+
 function AdeShellInner() {
   const { t } = useAdeI18n();
   const runtime = useAdeRuntime();
@@ -131,7 +150,6 @@ function AdeShellInner() {
 
   const { active: personal } = usePersonal();
   const inHome = !personal && homeState.view === 'home';
-  const hasRouteError = !inHome && Boolean(homeState.routeError);
   const chatMinWidth = useMemo(
     () =>
       Math.max(
@@ -173,13 +191,11 @@ function AdeShellInner() {
     library.setReadingCard(readingId);
   }, [activeCard, homeResponsive.mode, homeState, inHome, library]);
 
-  const panes = useAdePanes(library, libraryState, !inHome && !hasRouteError && Boolean(activeMachine));
+  const { panes, hasRouteError, bench, drawerContent, drawerWidth } = useComputerPanes(runtime, inHome, shellWidth);
   const { sidebarOpen, overlay, expandSidebar } =
     useSidebarDisclosure(runtime, panes, homeResponsive.effectiveSidebarCollapsed);
   const sidebarContent = useMemo(() => <AgentSidebar />, []);
   const sidebarRail = useMemo(() => <CollapsedSidebarRail onExpand={expandSidebar} />, [expandSidebar]);
-  const bench = useMemo(() => <AgentBench />, []);
-  const drawerContent = useMemo(() => <ContextDrawer />, []);
 
   const handleColsChange = useCallback((cols: number) => {
     gridColsRef.current = cols;
@@ -211,9 +227,7 @@ function AdeShellInner() {
   };
 
   let mainWorkspace: React.ReactNode;
-  if (personal) {
-    mainWorkspace = <PersonalBench workspace={personal} />;
-  } else if (inHome) {
+  if (inHome) {
     mainWorkspace = (
       <HomeWorkbench
         responsive={homeResponsive}
@@ -231,7 +245,8 @@ function AdeShellInner() {
         <CollapsiblePaneFrame
           side="right"
           open={panes.drawer.open}
-          width={panes.drawer.width}
+          width={drawerWidth}
+          keepMounted={!!personal}
           resizing={panes.drawer.tracking}
           keepResizeHandle={panes.drawer.dragging}
           className="ade-pane-wrap"
