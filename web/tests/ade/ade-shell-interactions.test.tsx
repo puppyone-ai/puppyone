@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdeWorkspaceShell } from '@/features/ade/AdeWorkspaceShell';
 import {
@@ -89,9 +89,46 @@ const host = vi.hoisted(() => ({
 vi.mock('@/features/ade/personal/identity', () => ({ knownCaller: async () => null, enroll: host.enroll }));
 vi.mock('@/features/ade/personal/connection', () => ({ connectHost: host.connect }));
 
+function mockPersonalComputers() {
+  vi.stubGlobal('isSecureContext', true);
+  vi.stubGlobal('indexedDB', {});
+  vi.stubGlobal('crypto', { ...crypto, subtle: {}, randomUUID: crypto.randomUUID.bind(crypto) });
+  const id = 'a0000000-0000-4000-8000-000000000001';
+  const offline = 'a0000000-0000-4000-8000-000000000002';
+  setLeftSidebarLayout('computer_grid');
+  mocks.apiRaw.mockImplementation(async (path: string) => path === '/api/v1/hosts' ? { devices: [{
+    id: offline, name: 'Mac', platform: 'darwin', state: 'active', online: false, folders: [],
+  }, {
+    id, name: 'Ding', platform: 'win32', state: 'active', online: true,
+    folders: [{ id, name: 'Notes', state: 'active', capabilities: ['folder.read'] }],
+  }] } : []);
+  host.enroll.mockResolvedValue({ clientId: 'web' });
+  host.connect.mockResolvedValue({ chat: host.chat, files: host.files });
+  host.files.mockResolvedValue({ entries: [{ kind: 'file', name: 'README.md', size: 20 }] });
+  host.chat.mockImplementation(async ({ op, session_id }: { op: string; session_id?: string }) => {
+    if (op === 'project_directory') return { next: 0, directory: {
+      revision: 'v1', projects: [{ id: 'p', name: 'Chats' }],
+      sessions: [
+        { id: 's', title: 'Steam', providerId: 'antigravity', projectId: 'p' },
+        { id: 'other', title: 'Older chat', providerId: 'puppyone', projectId: 'p' },
+      ],
+    } };
+    if (op === 'capabilities') return { capabilities: { providers: [
+      { id: 'antigravity', displayName: 'Antigravity' },
+      { id: 'puppyone', displayName: 'Built-in Agent', iconKey: 'built-in-agent' },
+    ] } };
+    if (op === 'get_runs') return { runs: [{
+      id: 'r', sessionId: session_id, requestId: 'key', state: 'succeeded', prompt: 'Existing question', assistantText: 'Existing response',
+    }] };
+    throw new Error(op);
+  });
+  return id;
+}
+
 describe('Web ADE Shell End-to-End Interactions', () => {
   beforeEach(() => {
     window.localStorage.clear();
+    window.sessionStorage.clear();
     resetWorkspacePreferencesForTests();
     mocks.apiRaw.mockReset();
     mocks.apiStream.mockReset();
@@ -133,32 +170,7 @@ describe('Web ADE Shell End-to-End Interactions', () => {
   );
 
   it('opens the desktop shell on the most recent Host chat without a second authorization screen', async () => {
-    vi.stubGlobal('isSecureContext', true);
-    vi.stubGlobal('indexedDB', {});
-    vi.stubGlobal('crypto', { ...crypto, subtle: {}, randomUUID: crypto.randomUUID.bind(crypto) });
-    const id = 'a0000000-0000-4000-8000-000000000001';
-    const offline = 'a0000000-0000-4000-8000-000000000002';
-    setLeftSidebarLayout('computer_grid');
-    mocks.apiRaw.mockImplementation(async (path: string) => path === '/api/v1/hosts' ? { devices: [{
-      id: offline, name: 'Mac', platform: 'darwin', state: 'active', online: false, folders: [],
-    }, {
-      id, name: 'Ding', platform: 'win32', state: 'active', online: true,
-      folders: [{ id, name: 'Notes', state: 'active', capabilities: ['folder.read'] }],
-    }] } : []);
-    host.enroll.mockResolvedValue({ clientId: 'web' });
-    host.connect.mockResolvedValue({ chat: host.chat, files: host.files });
-    host.files.mockResolvedValue({ entries: [{ kind: 'file', name: 'README.md', size: 20 }] });
-    host.chat.mockImplementation(async ({ op }: { op: string }) => {
-      if (op === 'project_directory') return { next: 0, directory: {
-        revision: 'v1', projects: [{ id: 'p', name: 'Chats' }],
-        sessions: [{ id: 's', title: 'Steam', providerId: 'antigravity', projectId: 'p' }],
-      } };
-      if (op === 'capabilities') return { capabilities: { providers: [{ id: 'antigravity', displayName: 'Antigravity' }] } };
-      if (op === 'get_runs') return { runs: [{
-        id: 'r', sessionId: 's', requestId: 'key', state: 'succeeded', prompt: 'Existing question', assistantText: 'Existing response',
-      }] };
-      throw new Error(op);
-    });
+    const id = mockPersonalComputers();
     const { container } = render(<AdeWorkspaceShell />);
     await screen.findByText('Existing response');
     const sidebar = container.querySelector('.ade-sidebar')!;
@@ -171,6 +183,9 @@ describe('Web ADE Shell End-to-End Interactions', () => {
     expect(container.querySelector('.ade-card-row .ade-agent-mask')?.getAttribute('style')).toContain('antigravity.svg');
     const composer = container.querySelector('.ade-composer-textarea') as HTMLTextAreaElement;
     expect(composer).toBeTruthy();
+    expect(composer.rows).toBe(1);
+    expect(screen.getByRole('button', { name: 'Older chat' }).querySelector('.ade-agent-mask')?.getAttribute('style'))
+      .toContain('built-in-agent.svg');
     fireEvent.change(composer, { target: { value: 'Unsent' } });
     expect(host.files).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Files and screen' }));
@@ -178,13 +193,22 @@ describe('Web ADE Shell End-to-End Interactions', () => {
     expect(screen.getByRole('option', { name: 'Notes' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Files and screen' }));
     expect(composer.value).toBe('Unsent');
+    await act(async () => host.connect.mock.calls[0][3].abort());
+    await waitFor(() => expect(host.connect).toHaveBeenCalledTimes(2));
+    expect(container.querySelector('textarea')).toBe(composer);
+    expect(composer.value).toBe('Unsent');
+    fireEvent.click(screen.getByRole('button', { name: 'Older chat' }));
     fireEvent.click(screen.getByRole('button', { name: /Mac.*macOS.*Offline/ }));
     expect(screen.queryByText('Existing question')).toBeNull();
     expect(screen.getByRole('button', { name: /Ding.*Windows.*Online/ })).toBeTruthy();
-    expect(host.connect).toHaveBeenCalledTimes(1);
+    expect(host.connect).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole('button', { name: /Ding.*Windows.*Online/ }));
+    expect((await screen.findByRole('button', { name: 'Older chat' })).getAttribute('aria-pressed')).toBe('true');
+    expect(host.chat.mock.calls.some(([request]) => request.op === 'submit')).toBe(false);
     expect(mocks.apiRaw.mock.calls.some(([path]) => path.includes(id))).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'All computers' }));
     expect(container.querySelector('.po-host-bench')).toBeNull();
+    expect(container.querySelector('.ade-computer-tile')?.getAttribute('aria-label')).toMatch(/Mac/);
   });
 
   async function requestMachineDeletion() {

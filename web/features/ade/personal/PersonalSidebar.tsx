@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronRight, Laptop, MoreHorizontal, PanelLeft, Plus, Search, SquarePen } from 'lucide-react';
+import { ChevronRight, MoreHorizontal, PanelLeft, Plus, Search, SquarePen } from 'lucide-react';
 import { HostAgentMark } from '../agentMarks';
 import { useAdeI18n } from '../i18n';
 import { useAdeRuntime } from '../store/adeRuntime';
 import { useAdeMenuDismiss } from '../menu/AdeMenu';
 import type { HostWorkspace } from './navigation';
+
+const systemIcon = { darwin: 'apple', win32: 'win', linux: 'linux' };
 
 function MachineMenu({ workspace }: { workspace: HostWorkspace }) {
   const { t } = useAdeI18n();
@@ -43,7 +45,7 @@ export function PersonalSidebar({ workspace }: { workspace: HostWorkspace }) {
   return <>
     <div className="ade-chosen-header po-host-heading">
       <div className="ade-chosen-header-lead">
-        <Laptop size={16} aria-hidden />
+        <span aria-hidden className="po-host-system" style={{ maskImage: `url(/icons/os-${systemIcon[host.platform]}.svg)` }} />
         <strong title={host.name}>{host.name}</strong>
         <MachineMenu workspace={workspace} />
       </div>

@@ -572,7 +572,7 @@ export function AdeComposer(props: AdeComposerProps) {
 
         <textarea
           ref={textareaRef}
-          rows={2}
+          rows={props.hostPicker ? 1 : 2}
           className="ade-composer-textarea"
           data-has-attachments={hasShelfItems ? 'true' : 'false'}
           value={draft}

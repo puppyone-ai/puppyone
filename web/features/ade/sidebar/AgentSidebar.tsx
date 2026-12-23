@@ -428,6 +428,18 @@ function NewChatRow({ onNewChat }: { onNewChat: () => void }) {
   );
 }
 
+function useSidebarControls(layout: ReturnType<typeof useWorkspacePreferences>['leftSidebarLayout'], openSearch: () => void) {
+  const { machineRows, machines, library } = useAdeRuntime();
+  const { active } = usePersonal();
+  const devicesFirst = layout === 'computer_grid' && machineRows.some(row => row.kind === 'personal');
+  const controls = !active && <SidebarTopBar
+    showSearch={layout !== 'computer_rail' || machines.length === 0}
+    onSearch={openSearch}
+    onCollapse={() => library.setSidebarCollapsed(true)}
+  />;
+  return { devicesFirst: devicesFirst || undefined, above: !devicesFirst && controls, inline: devicesFirst && controls };
+}
+
 export function AgentSidebar() {
   const { t } = useAdeI18n();
   const {
@@ -620,20 +632,18 @@ export function AgentSidebar() {
   );
   // A first computer in progress already has a tile, but no chat list yet.
   const chosenLayout = machineRows.length > 0 ? computerLayout(leftSidebarLayout) : null;
+  const controls = useSidebarControls(leftSidebarLayout, openSearch);
 
   return (
-    <aside className="ade-sidebar" data-personal={personal ? "true" : undefined} data-layout={leftSidebarLayout} aria-label={t('sb.label')}>
-      {!personal && <SidebarTopBar
-        showSearch={leftSidebarLayout !== 'computer_rail' || machines.length === 0}
-        onSearch={openSearch}
-        onCollapse={() => library.setSidebarCollapsed(true)}
-      />}
+    <aside className="ade-sidebar" data-personal={controls.devicesFirst} data-layout={leftSidebarLayout} aria-label={t('sb.label')}>
+      {controls.above}
 
       {!personal && <HistoryStatus />}
 
       {chosenLayout === 'computer_grid' && (
         <SidebarComputerGridLayout
           {...sharedLayoutProps}
+          controls={controls.inline}
           search={searchRow}
           onSearch={openSearch}
           scrollRef={scrollRef}

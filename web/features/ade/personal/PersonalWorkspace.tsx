@@ -60,7 +60,7 @@ function failure(reason: unknown): AdeMessageKey {
 }
 
 function useConnection(owner: string, host: PersonalHost, folderId?: string) {
-  const [link, set] = useState<Pick<HostWorkspace, 'caller' | 'client' | 'error'>>({});
+  const [link, set] = useState<Pick<HostWorkspace, 'caller' | 'client' | 'error' | 'reconnecting'>>({});
   const [attempt, retry] = useState(0);
   const { status, registrationId } = host;
   useEffect(() => {
@@ -68,19 +68,21 @@ function useConnection(owner: string, host: PersonalHost, folderId?: string) {
     let active = true;
     const controller = new AbortController();
     const { signal } = controller;
-    set({});
+    set(prev => prev.client ? { ...prev, reconnecting: true } : {});
     const start = async () => {
       if (!window.isSecureContext || !crypto.subtle || !window.indexedDB) throw new Error('unsupported');
       const caller = await knownCaller(owner) ?? await enroll(owner, signal);
       if (!active) return;
-      set({ caller });
+      set(prev => ({ ...prev, caller }));
       if (!folderId) return;
       const client = await connectHost(caller, registrationId, folderId, controller);
-      if (!active) return;
+      if (!active || signal.aborted) throw new Error('disconnected');
       set({ caller, client });
+      // Reopen a dropped transport once. Keep the transcript and draft mounted
+      // during recovery. Failed handshakes and denied access never loop.
       signal.addEventListener('abort', () => {
-        if (active) set({ caller, error: 'device.failed' });
-      });
+        if (active) retry(n => n + 1);
+      }, { once: true });
     };
     void start().catch(reason => {
       if (active) set(prev => ({ caller: prev.caller, error: failure(reason) }));
@@ -90,7 +92,7 @@ function useConnection(owner: string, host: PersonalHost, folderId?: string) {
   return { ...link, reconnect: () => retry(n => n + 1) };
 }
 
-function useHistory(client?: HostConnection) {
+function useHistory(key: string, client?: HostConnection) {
   const [directory, show] = useState<Directory>();
   const [providers, setProviders] = useState<Provider[]>([]);
   const [selected, select] = useState<Chat>();
@@ -104,13 +106,19 @@ function useHistory(client?: HostConnection) {
     void readDirectory(client).then(data => {
       if (!live) return;
       show(data);
+      let restored: string | null = null;
+      try { restored = sessionStorage.getItem(key); } catch { /* Storage optional. */ }
       select(current => {
         if (current && !current.id) return current;
-        return data.sessions.find(chat => chat.id === current?.id) ?? data.sessions[0] ?? { id: '' };
+        return data.sessions.find(chat => chat.id === (current?.id ?? restored)) ?? data.sessions[0] ?? { id: '' };
       });
     }, () => { if (live) fail(true); });
     return () => { live = false; };
-  }, [client, revision]);
+  }, [client, revision, key]);
+  useEffect(() => {
+    if (!selected?.id) return;
+    try { sessionStorage.setItem(key, selected.id); } catch { /* Storage optional. */ }
+  }, [key, selected?.id]);
   useEffect(() => {
     if (!client) return;
     let live = true;
@@ -124,6 +132,7 @@ function useHistory(client?: HostConnection) {
 
 function ActiveHost({ owner, host, children }: Props & { owner: string; host: PersonalHost }) {
   const [folderId, chooseFolder] = useState('');
+  const [drawer, reveal] = useState<Drawer>(null);
   const folder = host.folders.find(item => item.id === folderId)
     ?? host.folders.find(item => item.home) ?? host.folders[0];
   useEffect(() => {
@@ -131,16 +140,15 @@ function ActiveHost({ owner, host, children }: Props & { owner: string; host: Pe
   }, [owner, host.deviceId]);
   return (
     <FolderScope key={[folder?.id, host.status].join('/')} owner={owner} host={host}
-      folder={folder} chooseFolder={chooseFolder}>{children}</FolderScope>
+      folder={folder} chooseFolder={chooseFolder} drawer={drawer} reveal={reveal}>{children}</FolderScope>
   );
 }
 
-function FolderScope({ owner, host, folder, chooseFolder, children }: Props &
-  Pick<HostWorkspace, 'host' | 'folder' | 'chooseFolder'> & { owner: string }) {
+function FolderScope({ owner, host, folder, chooseFolder, drawer, reveal, children }: Props &
+  Pick<HostWorkspace, 'host' | 'folder' | 'chooseFolder' | 'drawer' | 'reveal'> & { owner: string }) {
   const parent = usePersonal();
   const link = useConnection(owner, host, folder?.id);
-  const history = useHistory(link.client);
-  const [drawer, reveal] = useState<Drawer>(null);
+  const history = useHistory(['puppyone.ade.chat', owner, host.deviceId, host.registrationId, folder?.id].join('/'), link.client);
   const active = { host, folder, chooseFolder, ...link, ...history, drawer, reveal };
   return <PersonalNavigation.Provider value={{ ...parent, active }}>{children}</PersonalNavigation.Provider>;
 }

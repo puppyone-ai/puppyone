@@ -13,6 +13,7 @@ export class Session {
     free(): void;
     [Symbol.dispose](): void;
     open(files: boolean, output: Function): Promise<Port>;
+    ping(): Promise<void>;
 }
 
 export class Tunnel {
@@ -33,13 +34,14 @@ export interface InitOutput {
     readonly __wbg_tunnel_free: (a: number, b: number) => void;
     readonly port_write: (a: number, b: number, c: number) => number;
     readonly session_open: (a: number, b: number, c: number) => number;
+    readonly session_ping: (a: number) => number;
     readonly tunnel_connect: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => number;
     readonly tunnel_new: (a: number, b: number) => void;
     readonly tunnel_public_key: (a: number, b: number) => void;
     readonly tunnel_receive: (a: number, b: number, c: number) => number;
     readonly ring_core_0_17_14__bn_mul_mont: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
-    readonly __wasm_bindgen_func_elem_637: (a: number, b: number, c: number, d: number) => void;
-    readonly __wasm_bindgen_func_elem_668: (a: number, b: number, c: number, d: number) => void;
+    readonly __wasm_bindgen_func_elem_648: (a: number, b: number, c: number, d: number) => void;
+    readonly __wasm_bindgen_func_elem_679: (a: number, b: number, c: number, d: number) => void;
     readonly __wbindgen_export: (a: number) => void;
     readonly __wbindgen_export2: (a: number, b: number) => void;
     readonly __wbindgen_export3: (a: number, b: number) => number;

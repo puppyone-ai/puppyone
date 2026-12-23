@@ -182,6 +182,7 @@ const hostIcons: Record<string, string> = {
   'claude': 'claude-code', 'claude-code': 'claude-code', 'codex': 'chatgpt-mark', 'openai': 'chatgpt-mark',
   'copilot': 'github-copilot', 'github-copilot': 'github-copilot',
   'puppyone': 'built-in-agent', 'puppyone-agent': 'built-in-agent', 'hosted': 'built-in-agent',
+  'built-in-agent': 'built-in-agent',
 };
 
 /** Desktop sidebar and title marks use one ink. Keep full colour for the picker. */

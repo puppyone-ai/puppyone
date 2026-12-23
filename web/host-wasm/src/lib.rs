@@ -122,6 +122,12 @@ pub struct Session(client::Handle<Verifier>);
 
 #[wasm_bindgen]
 impl Session {
+    // The browser owns the timer. russh's native Tokio timer isn't available in WASM.
+    pub async fn ping(&self) -> Result<(), JsError> {
+        self.0.send_ping().await?;
+        Ok(())
+    }
+
     pub async fn open(&self, files: bool, output: Function) -> Result<Port, JsError> {
         let subsystem = if files {
             "puppyone-files"

@@ -4,6 +4,8 @@
   max-height: 128px;
 }
 .ade-sidebar[data-personal] .ade-computer-grid-tiles { align-items: center; }
+.ade-computer-grid-tiles .ade-sidebar-top { margin-left: auto; padding: 0; height: 28px; }
+.ade-computer-grid-tiles .ade-sidebar-brand { display: none; }
 .po-host-heading.ade-chosen-header { margin: 6px 0 9px; padding-inline: 21px 14px; }
 .po-host-heading .ade-chosen-header-lead { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .po-host-heading strong, .po-host-group span, .po-host-picker select {
@@ -12,6 +14,13 @@
   overflow: hidden;
 }
 .po-host-heading strong { font-weight: 600; font-size: var(--po-ade-font-text); }
+.po-host-system {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  background: var(--po-text-muted);
+  mask: center / contain no-repeat;
+}
 .po-host-heading svg, .po-host-list svg, .po-host-picker svg { flex-shrink: 0; }
 .po-host-menu { position: relative; }
 .po-host-actions {
@@ -56,6 +65,16 @@
   flex: 1;
 }
 .po-host-bench { position: relative; }
+.po-host-bench .ade-transcript-column ol { list-style: decimal; }
+.po-host-bench .ade-transcript-column ul { list-style: disc; }
+.po-host-bench .ade-transcript-column :is(ol, ul) { padding-inline-start: 1.6em; }
+.po-host-bench .ade-tool-action {
+  min-width: 0;
+  flex-shrink: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .po-host-bench .ade-pane-identity { gap: 7px; }
 .po-host-bench .po-host-refresh { opacity: 0; }
 .po-host-bench .ade-pane-identity:hover .po-host-refresh, .po-host-bench .po-host-refresh:focus-visible { opacity: 1; }
@@ -71,13 +90,13 @@
 .personal-center button { width: auto; padding-inline: 10px; }
 .po-host-compose .ade-composer-frame { position: relative; flex-direction: column; }
 .po-host-compose .ade-composer-textarea { padding: 12px 44px; min-height: 44px; }
-.po-host-compose .ade-composer-toolbar { position: absolute; inset: auto 0 0; pointer-events: none; }
+.po-host-compose .ade-composer-toolbar { position: absolute; inset: auto 0 0; padding: 8px; pointer-events: none; }
 .po-host-compose .ade-composer-toolbar :is(button, input) { pointer-events: auto; }
 .po-host-compose .ade-composer-shelf { padding-inline: 12px; }
 .po-host-picker { justify-content: space-between; font-size: 13px; min-height: 36px; padding: 4px 8px 0; }
 .po-host-picker label:last-child { margin-left: auto; }
 .po-host-picker select, .po-host-drawer select { color: inherit; background: transparent; min-width: 0; cursor: pointer; }
-.po-host-picker select { appearance: none; max-width: 240px; }
+.po-host-picker select { appearance: none; field-sizing: content; max-width: 240px; }
 .po-host-picker label:hover { color: var(--po-text); }
 .po-host-picker option, .po-host-drawer option { background: var(--po-canvas); }
 .po-host-drawer {

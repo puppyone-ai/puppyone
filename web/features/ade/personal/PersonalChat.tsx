@@ -78,6 +78,7 @@ function ProviderPicker({ provider, providers, model, change, fixed }: {
 }) {
   const { t } = useAdeI18n();
   const models = modelList(provider);
+  const defaultModel = models.find(item => item.isDefault);
   return <div className="po-host-picker">
     {provider && !fixed && <label>
       <select aria-label={t('device.agent')} value={provider.id} onChange={event => change(event.target.value, '')}>
@@ -87,8 +88,8 @@ function ProviderPicker({ provider, providers, model, change, fixed }: {
     {provider && <label>
       <HostAgentMark id={provider.iconKey || provider.id} color />
       {models.length > 0 ? <>
-        <select aria-label={t('device.model')} value={model} onChange={event => change(provider.id, event.target.value)}>
-          <option value="">{models.find(item => item.isDefault)?.displayName || t('device.default')}</option>
+        <select aria-label={t('device.model')} value={model || defaultModel?.id || ''} onChange={event => change(provider.id, event.target.value)}>
+          {!defaultModel && <option value="">{t('device.default')}</option>}
           {models.map(item => <option key={item.id} value={item.id}>{item.displayName || item.id}</option>)}
         </select><ChevronDown size={13} />
       </> : <span>{provider.displayName || provider.id}</span>}
@@ -169,7 +170,7 @@ function ConversationPane({ selected, client, workspace }: Conversation) {
   };
   const tail = runs.at(-1);
   const composer = <HostComposer selected={selected} client={client} workspace={workspace}
-    busy={running(tail)} disabled={failed || pending || tail?.state === 'waiting_approval'}
+    busy={running(tail)} disabled={!!workspace.reconnecting || failed || pending || tail?.state === 'waiting_approval'}
     onRun={run => { show(prev => [...prev, run]); refresh(); }}
     stop={() => { if (tail) void control(tail.id, { action: 'stop' }, 'stop'); }} stopping={resolving === 'stop'} />;
   return <div className="ade-conversation-stage">

@@ -11,6 +11,7 @@ export interface HostWorkspace {
   folder: PersonalHost['folders'][number] | undefined;
   chooseFolder: (id: string) => void;
   client?: HostConnection;
+  reconnecting?: boolean;
   caller?: Caller;
   error?: AdeMessageKey;
   directory?: Directory;

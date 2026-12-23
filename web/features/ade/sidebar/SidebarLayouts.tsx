@@ -498,11 +498,11 @@ export function ComputerTiles({ kind, onOpenMenu }: {
   onOpenMenu?: (menu: ContextMenuState) => void;
 }) {
   const { machineRows, activeMachine, homeState, enterComputer } = useAdeRuntime();
-  const { active } = usePersonal();
+  const devicesFirst = machineRows.some(row => row.kind === 'personal');
   const inHome = homeState.view === 'home';
   return (
     <>
-      {!active && <HomeNavTile kind={kind} />}
+      {!devicesFirst && <HomeNavTile kind={kind} />}
       {machineRows.map(row => {
         if (row.kind === 'creation') return <CreatingComputerTile key={row.key} kind={kind} creatingMachine={row.creation} />;
         if (row.kind === 'personal') return <PersonalComputer key={row.key} host={row.host} view={kind} />;
@@ -520,7 +520,7 @@ export function ComputerTiles({ kind, onOpenMenu }: {
         );
       })}
       <AddComputerTile kind={kind} />
-      {active && <HomeNavTile kind={kind} />}
+      {devicesFirst && <HomeNavTile kind={kind} />}
     </>
   );
 }
@@ -765,7 +765,7 @@ function HomeCrossComputerList({
 }
 
 /** Rust `render_computer_grid` + header + list (Scheme I). */
-export function SidebarComputerGridLayout(props: AltSidebarLayoutProps & ChosenLayoutSlots) {
+export function SidebarComputerGridLayout(props: AltSidebarLayoutProps & ChosenLayoutSlots & { controls?: React.ReactNode }) {
   const { t } = useAdeI18n();
   const { activeMachine: chosen, homeState } = useAdeRuntime();
   const { leftSidebarGridTwoLine } = useWorkspacePreferences();
@@ -777,6 +777,7 @@ export function SidebarComputerGridLayout(props: AltSidebarLayoutProps & ChosenL
       <div className="ade-computer-grid">
         <div className="ade-computer-grid-tiles" role="tablist" aria-label={t('sb.cloudComputers')}>
           <ComputerTiles kind="grid" onOpenMenu={props.onOpenMenu} />
+          {props.controls}
         </div>
       </div>
       <div className="ade-computer-grid-rule" aria-hidden="true" />

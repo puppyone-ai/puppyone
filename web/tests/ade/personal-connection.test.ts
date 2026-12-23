@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { RpcChannel, type HostConnection } from '@/features/ade/personal/connection';
+import { keepAlive, RpcChannel, type HostConnection } from '@/features/ade/personal/connection';
 import { readDirectory, submit } from '@/features/ade/personal/directory';
 import type { Session } from '@/packages/host-wasm/host_core';
 
@@ -20,6 +20,33 @@ function loopback() {
 }
 
 describe('personal Host Channel 1', () => {
+  it('keeps idle sessions alive beyond the Host timeout and stops on exit', async () => {
+    vi.useFakeTimers();
+    const controller = new AbortController();
+    try {
+      const ping = vi.fn().mockResolvedValue(undefined);
+      keepAlive({ ping }, controller);
+      await vi.advanceTimersByTimeAsync(41000);
+      expect(ping).toHaveBeenCalledTimes(4);
+      expect(controller.signal.aborted).toBe(false);
+      controller.abort();
+      await vi.advanceTimersByTimeAsync(20000);
+      expect(ping).toHaveBeenCalledTimes(4);
+    } finally { controller.abort(); vi.useRealTimers(); }
+  });
+
+  it('closes a stalled transport without queueing more pings', async () => {
+    vi.useFakeTimers();
+    const controller = new AbortController();
+    try {
+      const ping = vi.fn().mockReturnValue(new Promise(() => {}));
+      keepAlive({ ping }, controller);
+      await vi.advanceTimersByTimeAsync(31000);
+      expect(controller.signal.aborted).toBe(true);
+      expect(ping).toHaveBeenCalledTimes(1);
+    } finally { controller.abort(); vi.useRealTimers(); }
+  });
+
   it('multiplexes fragmented UTF-8, out-of-order responses and pushes', async () => {
     const { client, requests, controller, send } = loopback();
     const one = client.request({ op: 'get_runs', session_id: 's' }, 's');

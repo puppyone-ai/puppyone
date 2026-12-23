@@ -73,9 +73,32 @@ export interface HostConnection {
   files: <T>(request: object) => Promise<T>;
 }
 
-function channels(session: Session, signal: AbortSignal): HostConnection {
+// A Host times out idle SSH sessions after 35s. Use the same cadence as
+// desktop, with at most one ping outstanding. No chat or file RPC is replayed.
+export function keepAlive(session: Pick<Session, 'ping'>, controller: AbortController) {
+  const { signal } = controller;
+  let pending = false;
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  const timer = setInterval(() => {
+    if (pending) return;
+    pending = true;
+    deadline = setTimeout(() => controller.abort(), 20000);
+    void session.ping().then(() => {
+      clearTimeout(deadline);
+      pending = false;
+    }, () => controller.abort());
+  }, 10000);
+  signal.addEventListener('abort', () => {
+    clearInterval(timer);
+    clearTimeout(deadline);
+  }, { once: true });
+}
+
+function channels(session: Session, controller: AbortController): HostConnection {
+  const { signal } = controller;
   let chat: RpcChannel | undefined;
   let files: RpcChannel | undefined;
+  keepAlive(session, controller);
   signal.addEventListener('abort', () => session.free(), { once: true });
   return {
     chat: (request, workspace) => (chat ??= new RpcChannel(session, false, signal)).request(request, workspace),
@@ -122,7 +145,7 @@ async function start(caller: Caller, registration: string, folder: string, contr
         ready = true;
         void tunnel.connect(folder, issued.certificate, issued.host_key).then(session => {
           if (signal.aborted) session.free();
-          else resolve(channels(session, signal));
+          else resolve(channels(session, controller));
         }).catch(reject);
       } catch (error) {
         reject(error);
