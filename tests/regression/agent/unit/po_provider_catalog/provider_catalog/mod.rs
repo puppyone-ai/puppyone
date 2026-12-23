@@ -19,3 +19,30 @@ fn installs_all_builtin_and_acp_specs_without_engine() {
     assert!(cloud_ids.contains(&"claude"));
     assert!(cloud_ids.contains(&"github-copilot"));
 }
+
+#[test]
+fn presentation_aliases_are_unambiguous_and_do_not_register_agents() {
+    install();
+    for spec in mark_specs() {
+        for key in spec.icon_keys() {
+            assert_eq!(lookup_mark(key).unwrap().id, spec.id, "{key}");
+        }
+        assert!(!spec.brand.artwork(false).is_empty());
+        assert!(!spec.brand.artwork(true).is_empty());
+        assert!(spec.brand.navigation_scale() > 0.);
+    }
+    assert_eq!(
+        lookup_mark(" HOSTED ").unwrap().id.as_str(),
+        "puppyone-agent"
+    );
+    assert_eq!(
+        lookup_mark("google-antigravity").unwrap().id.as_str(),
+        "antigravity"
+    );
+    for key in ["hosted", "google-antigravity", "gemini-cli", "gemini"] {
+        assert!(
+            lookup_provider(key).is_none(),
+            "{key} must remain presentation-only"
+        );
+    }
+}

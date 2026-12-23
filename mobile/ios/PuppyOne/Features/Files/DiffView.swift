@@ -22,7 +22,7 @@ struct DiffView: View {
                     HStack(spacing: 8) {
                         if let version {
                             if let agent = AgentKind(rawValue: version.a) {
-                                AgentMark(kind: agent, size: 18)
+                                AgentMark(kind: agent, size: 18, role: .navigation)
                                 Text("\(agent.name) · \(version.tm)")
                             } else {
                                 Text(version.tm)

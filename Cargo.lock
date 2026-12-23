@@ -7459,6 +7459,7 @@ dependencies = [
  "image",
  "po-contracts",
  "po-platform",
+ "po-provider-catalog",
  "po-theme",
  "po-workspace",
  "qrcodegen",

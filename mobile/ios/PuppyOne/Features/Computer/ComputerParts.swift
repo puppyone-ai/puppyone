@@ -246,7 +246,7 @@ private struct ComputerChatRow: View {
         let _ = RenderCount.tick("ComputerChatRow#\(chat.id)")
         #endif
         ComputerListRow(title: Text(chat.t).fontWeight(chat.st == .approval ? .semibold : .regular)) {
-            ChatAgentMark(kind: chat.agent, size: 20).opacity(dim ? 0.5 : 1)
+            AgentMark(kind: chat.agent, size: 20, role: .navigation).opacity(dim ? 0.5 : 1)
         } trailing: {
             trailing
         }

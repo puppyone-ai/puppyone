@@ -10,6 +10,7 @@ pub mod claude;
 pub mod codex;
 pub mod copilot;
 pub mod cursor;
+pub mod external_brands;
 pub mod hermes;
 pub mod opencode_native;
 pub mod pi;
@@ -42,6 +43,31 @@ pub fn builtin_specs() -> Vec<ProviderSpec> {
     ];
     specs.extend(acp_specs::builtin_acp_specs());
     specs
+}
+
+/// Bundled presentation metadata, including marks for historical chats.
+pub fn mark_specs() -> Vec<ProviderSpec> {
+    let mut specs = builtin_specs();
+    for mark in external_brands::HISTORICAL_MARKS.iter() {
+        if !specs.iter().any(|s| s.id == mark.id) {
+            specs.push(mark.clone());
+        }
+    }
+    specs
+}
+
+/// Installed providers take precedence over display-only historical marks.
+pub fn lookup_mark(key: &str) -> Option<ProviderSpec> {
+    po_contracts::agent::contract::provider_catalog::lookup_provider_mark(key).or_else(|| {
+        external_brands::HISTORICAL_MARKS
+            .iter()
+            .find(|entry| {
+                entry
+                    .icon_keys()
+                    .any(|alias| alias.eq_ignore_ascii_case(key.trim()))
+            })
+            .cloned()
+    })
 }
 
 /// Registers the pure-data product specs with `po-contracts`'s global catalog
