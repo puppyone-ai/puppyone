@@ -110,7 +110,7 @@
   "agent.computer.confirm": "要確認",
   "agent.computer.next": "次の送信から有効",
   "agent.computer.needsCommand": "対象のコンピュータの「設定 → コンピュータへのアクセス」でエージェントと CLI のコマンドを許可してください。",
-  "agent.computer.explain": "このチャットからコンピュータを削除するまで、エージェントは選択した範囲内でコマンドを実行できます。",
+  "agent.computer.explain": "チャットから外すと実行権限が切れます。",
   "agent.computer.unavailable": "コンピュータまたはフォルダが利用できません。選び直してください。",
   "agent.approval.collapse": "詳細を閉じる",
   "agent.approval.expand": "詳細をすべて表示",

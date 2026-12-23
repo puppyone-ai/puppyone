@@ -110,7 +110,7 @@
   "agent.computer.confirm": "Confirm access",
   "agent.computer.next": "Next message",
   "agent.computer.needsCommand": "On that computer, open Settings → Computer access and allow Agent and CLI commands.",
-  "agent.computer.explain": "Your agent can run commands on the selected computer or in the chosen folder until you remove it from this chat.",
+  "agent.computer.explain": "Remove to end command access.",
   "agent.computer.unavailable": "Computer or folder unavailable. Select again.",
   "agent.approval.collapse": "Collapse details",
   "agent.approval.expand": "View full details",

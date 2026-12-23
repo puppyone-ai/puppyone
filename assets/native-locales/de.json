@@ -110,7 +110,7 @@
   "agent.computer.confirm": "Bestätigen",
   "agent.computer.next": "Ab nächster Nachricht",
   "agent.computer.needsCommand": "Erlaube auf dem Zielcomputer unter Einstellungen → Computerzugriff Befehle für Agent und CLI.",
-  "agent.computer.explain": "Der Agent kann im gewählten Bereich Befehle ausführen, bis du diesen Computer aus dem Chat entfernst.",
+  "agent.computer.explain": "Entfernen entzieht die Befehlsrechte.",
   "agent.computer.unavailable": "Computer oder Ordner nicht verfügbar. Bitte erneut auswählen.",
   "agent.approval.collapse": "Details ausblenden",
   "agent.approval.expand": "Alle Details anzeigen",

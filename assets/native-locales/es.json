@@ -110,7 +110,7 @@
   "agent.computer.confirm": "Confirmar",
   "agent.computer.next": "Próximo mensaje",
   "agent.computer.needsCommand": "En el equipo de destino, permite los comandos del agente y de la CLI en Ajustes → Acceso al equipo.",
-  "agent.computer.explain": "El agente puede ejecutar comandos en el ámbito elegido hasta que quites este equipo del chat.",
+  "agent.computer.explain": "Al quitarlo, se revoca el acceso.",
   "agent.computer.unavailable": "Equipo o carpeta no disponible. Vuelve a elegir.",
   "agent.approval.collapse": "Ocultar detalles",
   "agent.approval.expand": "Ver todos los detalles",

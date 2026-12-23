@@ -110,7 +110,7 @@
   "agent.computer.confirm": "Confirmar",
   "agent.computer.next": "Próxima mensagem",
   "agent.computer.needsCommand": "No computador de destino, permita comandos do agente e da CLI em Configurações → Acesso ao computador.",
-  "agent.computer.explain": "O agente pode executar comandos no escopo escolhido até você remover o computador desta conversa.",
+  "agent.computer.explain": "Remover revoga o acesso aos comandos.",
   "agent.computer.unavailable": "Computador ou pasta indisponível. Escolha novamente.",
   "agent.approval.collapse": "Ocultar detalhes",
   "agent.approval.expand": "Ver todos os detalhes",
