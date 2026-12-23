@@ -348,6 +348,14 @@ impl HostService {
     pub fn has_state(dir: &Path) -> bool {
         dir.join("host-sharing.json").exists()
     }
+    /// Only a cloud computer's owner signs an Agent in without a sandbox.
+    fn owner_sign_in(&self) -> Option<Arc<dyn super::exec::Execution>> {
+        (self.authority == super::access::AgentAuthority::CloudOwner).then(|| {
+            Arc::new(super::exec::OwnerSignIn {
+                search_dirs: crate::platform::environment::search_dirs(),
+            }) as _
+        })
+    }
     fn sharing(&self) -> Sharing {
         let mut sharing = self.sharing.lock().unwrap();
         sharing
@@ -543,7 +551,8 @@ impl HostService {
             }),
             self.sandbox
                 .clone()
-                .map(|s| s as Arc<dyn super::exec::Execution>),
+                .map(|s| s as Arc<dyn super::exec::Execution>)
+                .or_else(|| self.owner_sign_in()),
         );
         if self.authority == super::access::AgentAuthority::PersonalOwner {
             ssh.enable_computer_cli();
