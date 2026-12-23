@@ -129,7 +129,9 @@ impl DraftComputer {
                     entries.push((folders.len(), Pick::Choose(peer.choice(Some(target)))));
                     folders.push((i, folder));
                 }
-                if let Some(root) = hosts::AttachmentRoot::capture(&peer.id, &folder.id, cx) {
+                if !folder.id.starts_with("device:")
+                    && let Some(root) = hosts::AttachmentRoot::capture(&peer.id, &folder.id, cx)
+                {
                     entries.push((folders.len(), Pick::Browse(root)));
                     folders.push((i, folder));
                 }
@@ -360,6 +362,13 @@ impl DraftComputer {
                     let id = peer.id.clone();
                     list.child(
                         row.cursor_pointer()
+                            .when(peer.folders.iter().all(|f| f.command.is_none()), |r| {
+                                r.child(tag(t("agent.computer.textOnly"), a))
+                            })
+                            .when(
+                                peer.folders.iter().any(|f| f.id.starts_with("device:")),
+                                |r| r.child(tag(t("hosts.exec.computer"), a)),
+                            )
                             .when(active != Some(i), |r| r.hover(move |d| d.bg(hover)))
                             .child(
                                 div()

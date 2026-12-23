@@ -32,7 +32,7 @@ impl Authority {
                 action: Capability::Read,
                 expires,
             },
-            Scope::Exec { expires } => Principal::Computer {
+            Scope::Exec { expires } | Scope::DeviceExec { expires } => Principal::Computer {
                 on_behalf_of: account,
                 action: Capability::Shell,
                 expires,

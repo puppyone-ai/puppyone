@@ -10,11 +10,11 @@ const HELP: &str = "PuppyOne Computer CLI
 
   computer login
   computer logout
-  computer bash COMPUTER -- 'SCRIPT'
+  computer ssh COMPUTER 'COMMAND'
 
-Use an exact computer name or ID. Quote the script as one literal argument.
-If several projects allow Bash, select one when prompted. Bash runs once on
-the target Host in the selected project.
+Use an exact computer name or ID. Quote the command as one literal argument.
+If several scopes are available, select one when prompted. The target
+runs the command once with its own shell over the PuppyOne Cloud relay.
 The CLI signs in separately from the desktop app. Running a command
 requires confirmation on this computer (Zenity on Linux).";
 

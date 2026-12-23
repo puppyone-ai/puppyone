@@ -125,6 +125,9 @@ pub struct Fake {
 }
 #[cfg(test)]
 impl Fake {
+    pub(crate) fn device_exec(&self, grant: Option<String>) {
+        self.host.set_device_grant(grant);
+    }
     pub(crate) fn enforce(&self) {
         self.host.enforce(FOLDER);
     }
@@ -180,6 +183,7 @@ impl Cloud for Fake {
             capabilities.push("folder.agent");
         }
         Ok(json!({"devices": [{
+            "exec_grant":self.host.device_grant.borrow().clone(),
             "id": self.device, "name": "Studio Mac", "platform": "darwin", "state": "active",
             "revision": 1, "online": *self.online.lock().unwrap(), "last_seen_at": null,
             "folders": [{"id": FOLDER, "name": "notes", "state": "active", "revision": 3,
@@ -194,6 +198,9 @@ impl Cloud for Fake {
         self.issue(device, public_key, format!("user:{ACCOUNT}"))
     }
 
+    fn device_certificate(&self, device: &str, grant: &str, key: &str) -> Result<Value, HostError> {
+        self.issue(device, key, format!("device-exec-v1:{ACCOUNT}:{grant}"))
+    }
     fn exec_certificate(
         &self,
         device: &str,
@@ -223,11 +230,28 @@ impl Cloud for Fake {
             }
         }
         let refuse = *self.refuse.lock().unwrap();
-        let folder = url.path().strip_prefix("/api/v1/hosts/folders/")
-            .and_then(|s| s.strip_suffix("/tunnel"))
-            .ok_or_else(|| HostError::new("folder_unavailable"))?
-            .to_owned();
-        let host = self.host.clone();
+        let (host, folder) = if url.path() == format!("/api/v1/hosts/devices/{}/exec", self.device)
+        {
+            let id = self
+                .host
+                .device_grant
+                .borrow()
+                .clone()
+                .ok_or_else(|| HostError::new("not_allowed"))?;
+            (
+                self.host
+                    .device_endpoint(&id)
+                    .ok_or_else(|| HostError::new("not_allowed"))?,
+                id,
+            )
+        } else {
+            let id = url
+                .path()
+                .strip_prefix("/api/v1/hosts/folders/")
+                .and_then(|s| s.strip_suffix("/tunnel"))
+                .ok_or_else(|| HostError::new("folder_unavailable"))?;
+            (self.host.clone(), id.to_owned())
+        };
         let (near, far) = tokio::io::duplex(256 * 1024);
         let client = runtime().block_on(async move {
             tokio::spawn(async move {

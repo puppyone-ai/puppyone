@@ -1141,7 +1141,10 @@ pub(super) fn tunnel_address(url: &url::Url) -> bool {
         .or_else(|| {
             url.path()
                 .strip_prefix("/api/v1/hosts/devices/")
-                .and_then(|s| s.strip_suffix("/screen"))
+                .and_then(|s| {
+                    s.strip_suffix("/screen")
+                        .or_else(|| s.strip_suffix("/exec"))
+                })
         });
     super::model::endpoint(&origin, true).is_ok()
         && resource.is_some_and(|f| {

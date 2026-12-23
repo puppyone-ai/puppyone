@@ -1,14 +1,11 @@
 use super::provider_prompt;
-use crate::agent::contract::session_port::ComputerReference;
 use serde_json::json;
 
 #[test]
 fn computer_hint_only_reaches_the_selected_provider_turn() {
     let original = "Compare @CNM";
-    let path = std::env::temp_dir()
-        .join("po-turn-test")
-        .join(ComputerReference::binary_name());
-    let mut request = json!({"prompt":original,"computer":{"alias":"CNM","executable":path}});
+    let path = std::env::temp_dir().join("po-turn-test");
+    let mut request = json!({"prompt":original,"computer":{"alias":"CNM","endpoint":path}});
     let (native, selection) = provider_prompt(original, &request, true).unwrap();
     assert_eq!(native, original);
     assert_eq!(selection.unwrap().alias, "CNM");
@@ -16,7 +13,7 @@ fn computer_hint_only_reaches_the_selected_provider_turn() {
     assert!(selection.is_none());
     assert!(sent.starts_with(original));
     assert!(sent.contains("fresh entry on later turns"));
-    assert!(sent.contains(" bash CNM -- "));
+    assert!(sent.contains(" ssh CNM "));
     for removed in [" exec CNM ", " folders CNM", " read CNM ", " ls CNM "] {
         assert!(!sent.contains(removed));
     }

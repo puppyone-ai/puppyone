@@ -443,7 +443,7 @@ async fn session(
     mut stopped: tokio::sync::watch::Receiver<bool>,
     mut power: tokio::sync::watch::Receiver<Power>,
 ) -> Ended {
-    let socket = tokio::select! {
+    let (socket, exec_supported) = tokio::select! {
         opened = open(shared, owner) => match opened {
             Ok(socket) => socket,
             Err(ended) => return ended,
@@ -452,11 +452,20 @@ async fn session(
         _ = asleep(&mut power) => return Ended::Asleep,
     };
     shared.update(|s| s.state = State::Online);
-    serve(shared, owner, ssh, socket, &mut stopped, &mut power).await
+    serve(
+        shared,
+        owner,
+        ssh,
+        exec_supported,
+        socket,
+        &mut stopped,
+        &mut power,
+    )
+    .await
 }
 
 /// The challenge, the socket and `ready` for this epoch.
-async fn open(shared: &Arc<Shared>, owner: &Owner) -> Result<Box<dyn Socket>, Ended> {
+async fn open(shared: &Arc<Shared>, owner: &Owner) -> Result<(Box<dyn Socket>, bool), Ended> {
     let lost = || Ended::Lost { was_online: false };
     let (account, device) = (owner.account_id.as_str(), owner.device_id.as_str());
     // A device-signed challenge request; once more with the Cloud's clock.
@@ -552,7 +561,7 @@ async fn open(shared: &Arc<Shared>, owner: &Owner) -> Result<Box<dyn Socket>, En
                 Some(Ok(Message::Text(text))) => {
                     let frame: Value = serde_json::from_str(&text).unwrap_or_default();
                     return if frame["type"] == "ready" && frame["epoch"] == epoch {
-                        Ok(())
+                        Ok(frame["device_exec"] == 1)
                     } else {
                         Err(lost())
                     };
@@ -570,8 +579,7 @@ async fn open(shared: &Arc<Shared>, owner: &Owner) -> Result<Box<dyn Socket>, En
         }
     })
     .await;
-    ready.map_err(|_| lost())??;
-    Ok(socket)
+    Ok((socket, ready.map_err(|_| lost())??))
 }
 
 struct Tunnel {
@@ -582,6 +590,7 @@ async fn serve(
     shared: &Arc<Shared>,
     owner: &Owner,
     ssh: Option<&HostSsh>,
+    exec_supported: bool,
     socket: Box<dyn Socket>,
     stopped: &mut tokio::sync::watch::Receiver<bool>,
     power: &mut tokio::sync::watch::Receiver<Power>,
@@ -589,6 +598,14 @@ async fn serve(
     let online = Ended::Lost { was_online: true };
     let (mut sink, mut source) = socket.split();
     let (out, mut outgoing) = tokio::sync::mpsc::unbounded_channel::<Value>();
+    let mut grants = ssh
+        .filter(|_| exec_supported)
+        .map(|host| host.device_grant.subscribe());
+    if let Some(rx) = &mut grants
+        && let Some(id) = rx.borrow_and_update().as_ref()
+    {
+        let _ = out.send(json!({"type":"exec_grant","grant":id}));
+    }
     let mut screens = super::screen::Sessions::default();
     let mut tunnels: HashMap<String, Tunnel> = HashMap::new();
     let (ended_tx, mut ended_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
@@ -599,6 +616,11 @@ async fn serve(
         tokio::select! {
             _ = stopped.changed() => break Ended::Stopped,
             _ = asleep(power) => break Ended::Asleep,
+            _ = async { if let Some(rx) = &mut grants { let _ = rx.changed().await; } }, if grants.is_some() => {
+                if let Some(rx) = &mut grants {
+                    let _ = out.send(json!({"type":"exec_grant","grant":*rx.borrow_and_update()}));
+                }
+            }
             _ = beat.tick() => {
                 if heard.elapsed() > shared.timing.silent {
                     break online;
@@ -647,7 +669,8 @@ async fn serve(
                     }
                     Some("tunnel_open") => {
                         let stream = frame["stream"].as_str().unwrap_or_default().to_owned();
-                        let folder = frame["folder_id"].as_str().unwrap_or_default().to_owned();
+                        let device = frame.get("exec_grant").is_some();
+                        let folder = frame[if device {"exec_grant"} else {"folder_id"}].as_str().unwrap_or_default().to_owned();
                         let valid_stream = !stream.is_empty()
                             && stream.len() <= 64
                             && stream.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
@@ -663,10 +686,14 @@ async fn serve(
                             let _ = out.send(refuse("tunnel_limit"));
                             continue;
                         }
-                        if shared.registry.resolve(owner, &folder).is_none() {
+                        let Some(ssh) = (if device && exec_supported && frame.get("folder_id").is_none() {
+                            ssh.device_endpoint(&folder)
+                        } else if !device && shared.registry.resolve(owner, &folder).is_some() {
+                            Some(ssh.clone())
+                        } else { None }) else {
                             let _ = out.send(refuse("folder_unavailable"));
                             continue;
-                        }
+                        };
                         let (near, far) = tokio::io::duplex(256 * 1024);
                         let (input, mut inputs) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
                         tunnels.insert(stream.clone(), Tunnel { input });
@@ -698,7 +725,7 @@ async fn serve(
                             }
                             let _ = write.shutdown().await;
                         });
-                        let (ssh, ended) = (ssh.clone(), ended_tx.clone());
+                        let ended = ended_tx.clone();
                         tokio::spawn(async move {
                             ssh.serve(far, folder).await;
                             let _ = ended.send(stream);

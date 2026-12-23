@@ -178,23 +178,46 @@ pub struct ComputerIntent {
     pub explicit: bool,
 }
 
+/// Only a formatting hint for a Provider. Never interpreted as an authorization.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ComputerShell {
+    #[default]
+    Project,
+    PowerShell,
+    Posix,
+    Multiple,
+    Unavailable,
+}
+
+impl ComputerShell {
+    pub fn guidance(self) -> &'static str {
+        match self {
+            Self::Project => "Use POSIX sh in the selected sandboxed project.",
+            Self::PowerShell => "The target runs Windows PowerShell in the user's home. Use PowerShell syntax.",
+            Self::Posix => "Use POSIX shell syntax. The starting directory is the target user's home.",
+            Self::Multiple => "Several scopes are available. Use a command valid across them or ask the user to select a specific scope under @.",
+            Self::Unavailable => "No command access was selected. Do not call this tool. The owner may enable remote commands or a project terminal on the target before selecting again.",
+        }
+    }
+}
+
 /// Invocation for one turn. No credentials travel through Channel 1.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ComputerReference {
+    #[serde(default)]
+    pub shell: ComputerShell,
     pub alias: String,
-    pub executable: String,
+    pub endpoint: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub intent: Option<Box<ComputerIntent>>,
 }
 
 impl ComputerReference {
-    pub fn binary_name() -> String {
-        format!("computer{}", std::env::consts::EXE_SUFFIX)
-    }
+    pub const TURN_SWITCH: &'static str = "--puppyone-turn";
 
     pub fn valid(&self) -> bool {
-        let path = std::path::Path::new(&self.executable);
         !self.alias.is_empty()
             && self.alias.len() <= 256
             && self
@@ -205,18 +228,24 @@ impl ComputerReference {
                 .intent
                 .as_ref()
                 .is_none_or(|i| i.selection.alias == self.alias && i.selection.valid())
-            && self.executable.len() <= 4096
-            && !self.executable.chars().any(char::is_control)
+            && Self::valid_endpoint(&self.endpoint)
+    }
+
+    pub fn valid_endpoint(endpoint: &str) -> bool {
+        let path = std::path::Path::new(endpoint);
+        endpoint.len() <= 4096
+            && !endpoint.chars().any(char::is_control)
             && path.is_absolute()
             && path
                 .file_name()
                 .and_then(|n| n.to_str())
-                .is_some_and(|n| n == Self::binary_name())
-            && path
-                .parent()
-                .and_then(|dir| dir.file_name())
-                .and_then(|n| n.to_str())
-                .is_some_and(|name| name.starts_with("po-turn-"))
+                .and_then(|name| name.strip_prefix("po-turn-"))
+                .is_some_and(|id| {
+                    !id.is_empty()
+                        && id
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+                })
     }
 }
 

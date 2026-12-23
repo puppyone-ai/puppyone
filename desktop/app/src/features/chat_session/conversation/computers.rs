@@ -181,7 +181,7 @@ fn rows(cx: &App) -> Vec<Peer> {
             } else {
                 None
             };
-            let folders = device
+            let mut folders: Vec<Folder> = device
                 .readable_projects()
                 .filter(|_| status.is_none())
                 .map(|path| {
@@ -194,6 +194,16 @@ fn rows(cx: &App) -> Vec<Peer> {
                     }
                 })
                 .collect();
+            if let Some(target) = Target::device(device).filter(|_| status.is_none()) {
+                folders.insert(
+                    0,
+                    Folder {
+                        id: target.folder_revision().0,
+                        name: t("hosts.exec.computer").into(),
+                        command: Some(target),
+                    },
+                );
+            }
             Peer {
                 account: account.clone(),
                 id: device.id.clone(),

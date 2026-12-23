@@ -1,5 +1,5 @@
 use po_workspace::workspace::hosts::{
-    computer::{Output, Target, cli::parse_bash},
+    computer::{Output, Target, cli::parse_ssh},
     lines::HostError,
     remote::{Device, Hosts},
 };
@@ -11,7 +11,7 @@ pub(super) enum Action<'a> {
     Version,
     Login,
     Logout,
-    Bash { computer: &'a str, script: &'a str },
+    Ssh { computer: &'a str, script: &'a str },
 }
 
 impl<'a> Action<'a> {
@@ -25,7 +25,7 @@ impl<'a> Action<'a> {
                 "logout" => Some(Self::Logout),
                 _ => None,
             },
-            _ => parse_bash(args).map(|(computer, script)| Self::Bash { computer, script }),
+            _ => parse_ssh(args).map(|(computer, script)| Self::Ssh { computer, script }),
         }
     }
 }
@@ -73,9 +73,17 @@ pub(super) fn select(
             let target = Target::resolve(device, &folder.id)?;
             Some((target, format!("{:?} ({})", folder.name, folder.id)))
         })
+        .chain(
+            Target::device(device)
+                .map(|target| (target, "Entire computer (as the signed-in user)".into())),
+        )
         .collect();
     let index = match choices.len() {
-        0 => return Err("No project allows Bash on this computer. Home is not a command target."),
+        0 => {
+            return Err(
+                "No SSH command access. Enable computer commands or a project terminal on the target.",
+            );
+        }
         1 => 0,
         _ => choose(
             &choices
@@ -83,12 +91,12 @@ pub(super) fn select(
                 .map(|(_, label)| label.clone())
                 .collect::<Vec<_>>(),
         )
-        .ok_or("Select a project in an interactive terminal. No command was sent.")?,
+        .ok_or("Select a scope in an interactive terminal. No command was sent.")?,
     };
     let (target, folder) = choices
         .into_iter()
         .nth(index)
-        .ok_or("Invalid project selection.")?;
+        .ok_or("Invalid scope selection.")?;
     Ok(Selection {
         target,
         computer: format!("{:?} ({})", device.name, device.id),
@@ -96,7 +104,7 @@ pub(super) fn select(
     })
 }
 
-// Project choice stays on the initiating computer, outside the Bash script.
+// Project choice stays on the initiating computer, outside the SSH command.
 // Never take a default or read a choice from piped data.
 fn choose_project(labels: &[String], err: &mut impl Write) -> Option<usize> {
     if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
@@ -105,7 +113,7 @@ fn choose_project(labels: &[String], err: &mut impl Write) -> Option<usize> {
     for (i, label) in labels.iter().enumerate() {
         writeln!(err, "  {}  {label}", i + 1).ok()?;
     }
-    write!(err, "Choose a project (Enter to cancel): ").ok()?;
+    write!(err, "Choose a scope (Enter to cancel): ").ok()?;
     err.flush().ok()?;
     let mut line = String::new();
     io::stdin().read_line(&mut line).ok()?;
@@ -130,12 +138,12 @@ pub(super) async fn execute(
     confirm: impl FnOnce(&str) -> bool,
 ) -> Result<u32, String> {
     let devices = hosts.catalog().await.map_err(failure)?;
-    let Action::Bash { computer, script } = action else {
-        return Err("Expected a Bash script.".into());
+    let Action::Ssh { computer, script } = action else {
+        return Err("Expected an SSH command.".into());
     };
     let selected = select(&devices, computer, |labels| choose_project(labels, err))?;
     let details = format!(
-        "Run this command once?\n\nComputer  {}\nFolder  {}\nBash  {script:?}",
+        "Run this command once?\n\nComputer  {}\nScope  {}\nCommand  {script:?}",
         selected.computer, selected.folder
     );
     if details.len() > 1024 {
@@ -145,7 +153,7 @@ pub(super) async fn execute(
         return Err("Command not approved or confirmation unavailable.".into());
     }
     let mut command = hosts
-        .computer_bash(&selected.target, script)
+        .computer_ssh(&selected.target, script)
         .await
         .map_err(failure)?;
     loop {

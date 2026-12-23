@@ -251,6 +251,25 @@ impl SettingsWorkspaceSurface {
             folders = folders.child(self.folder_row(t, row, home, pending, cx));
         }
         list = list.child(rule(t)).child(folders);
+        if let Some(enabled) = status.and_then(|s| s.device_exec) {
+            let blocked = !enabled && (reason.is_some() || this_device.is_none());
+            let toggle = Switch::new("host-device-exec", tr("hosts.exec.allow"))
+                .checked(enabled)
+                .disabled(blocked)
+                .on_change(|on, _, cx| {
+                    hosts::host_link(cx).update(cx, |l, cx| l.set_device_exec(on, cx))
+                });
+            list = list
+                .child(rule(t))
+                .child(permission_row(
+                    t,
+                    "terminal",
+                    "hosts.exec.allow",
+                    blocked,
+                    toggle,
+                ))
+                .child(access_note("hosts.exec.scope"));
+        }
         if let Some(mode) = screen_mode {
             let viewing = matches!(mode, "view" | "control");
             let blocked = reason.or_else(|| {
