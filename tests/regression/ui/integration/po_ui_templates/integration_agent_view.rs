@@ -507,3 +507,42 @@ fn worker_negotiates_the_palette_for_modules_that_reject_unknown_fields() {
         );
     }
 }
+
+#[test]
+fn window_panels_are_root_mounts_and_can_fill_any_grid_without_a_bench() {
+    let data = input();
+    let mut scene = Scene::render(
+        &data,
+        Overrides {
+            root: |ui| {
+                column()
+                    .size_full()
+                    .children([["clock", "feed"], ["tasks", "notes"]].map(|names| {
+                        row()
+                            .flex_1()
+                            .children(names.map(|name| ui.panel(name).flex_1()))
+                    }))
+            },
+            ..Default::default()
+        },
+    );
+    scene.validate(&data).unwrap();
+    assert!(!scene.root.has(&Kind::Workbench));
+    assert!(
+        scene
+            .validate_with_panels(&data, |name| name != "feed")
+            .unwrap_err()
+            .contains("feed")
+    );
+    let panel = |id: &str| Kind::Panel(id.into()).view();
+    scene.root = row().child(panel("video")).child(panel("video"));
+    assert!(scene.validate(&data).is_err());
+    for id in ["", "../video", "other/video", "https://example.com"] {
+        scene.root = panel(id);
+        assert!(scene.validate(&data).is_err(), "{id}");
+    }
+    scene.root = column().child(panel("video").resizable(px(320.)));
+    scene.validate(&data).unwrap();
+    scene.chat.children.push(panel("video"));
+    assert!(scene.validate(&data).is_err());
+}

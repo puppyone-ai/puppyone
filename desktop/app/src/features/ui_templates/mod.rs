@@ -194,6 +194,15 @@ struct Handle(Entity<TemplateStore>);
 impl Global for Handle {}
 
 #[cfg(test)]
+pub(crate) fn install_bundled_for_test(cx: &mut App) {
+    global(cx).update(cx, |s, cx| {
+        s.catalog = native::catalog().unwrap();
+        s.register_themes();
+        cx.notify();
+    });
+}
+
+#[cfg(test)]
 pub(crate) fn install_for_test(cx: &mut App, root: &std::path::Path) {
     global(cx).update(cx, |s, cx| {
         s.catalog = watch::Revision::default()

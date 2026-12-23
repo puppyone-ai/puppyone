@@ -9,6 +9,15 @@ enum Area {
 impl Scene {
     /// Validate in the desktop even when the worker has already checked the frame.
     pub fn validate(&self, data: &Input) -> Result<(), String> {
+        self.validate_with_panels(data, |_| true)
+    }
+
+    /// Check references against the same appearance that produced this frame.
+    pub fn validate_with_panels(
+        &self,
+        data: &Input,
+        declared: impl Fn(&str) -> bool,
+    ) -> Result<(), String> {
         let mut count = 0;
         for (area, root) in [
             (Area::Root, &self.root),
@@ -17,6 +26,13 @@ impl Scene {
         ] {
             let mut slots = vec![];
             check(root, area, data, 0, &mut count, &mut slots, false)?;
+            for slot in &slots {
+                if let Kind::Panel(name) = slot
+                    && !declared(name)
+                {
+                    return Err(format!("undeclared window panel {name:?}"));
+                }
+            }
             let required: &[Kind] = match area {
                 Area::Root | Area::Step => &[],
                 Area::Chat => &[Kind::TaskBar, Kind::Status, Kind::Stream, Kind::Composer],
@@ -113,7 +129,7 @@ fn check(
             && !matches!(node.kind, Workbench | Composer | Stream | Activity | User))
         || (s.lanes.is_some() && node.kind != Kind::ActivityPart(crate::ActivityPart::Ribbon))
         || (s.gradient.is_some() && s.bg.is_none())
-        || (s.resizable && !matches!(node.kind, Sidebar | Drawer))
+        || (s.resizable && !matches!(node.kind, Sidebar | Drawer | Panel(_)))
     {
         return Err("invalid visual property".into());
     }
@@ -122,7 +138,7 @@ fn check(
     {
         return Err("action is outside this view".into());
     }
-    if let Some(Action::Toggle(id)) = node.action
+    if let Some(Action::Toggle(id) | Action::WindowToggle(id)) = node.action
         && (area != Area::Root || parent_action || id >= 64)
     {
         return Err("invalid local action".into());
@@ -164,6 +180,7 @@ fn check(
             let valid = match slot {
                 Sidebar => area == Area::Root && data.sidebar,
                 Workbench => area == Area::Root,
+                Panel(id) => area == Area::Root && crate::valid_id(id),
                 Drawer => area == Area::Root && data.drawer,
                 Chat(id) => area == Area::Root && Some(*id) == data.active,
                 TaskBar | Status | Stream | Composer => area == Area::Chat,

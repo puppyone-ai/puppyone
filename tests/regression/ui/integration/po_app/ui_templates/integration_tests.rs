@@ -217,7 +217,16 @@ fn a_panel_and_partial_chat_skin_install_together_and_recover_as_one() {
         store.skin(Some("desk")).root(Region::Composer),
         official().root(Region::Composer)
     );
-    assert_eq!(store.panels(), vec![("desk".into(), "time".into())]);
+    for style in [None, Some("official"), Some("default"), Some("missing")] {
+        assert!(
+            store.panels(style).is_empty(),
+            "{style:?} cannot borrow another appearance's panels"
+        );
+    }
+    assert_eq!(
+        store.panels(Some("desk")),
+        vec![("desk".into(), "time".into())]
+    );
     assert!(store.choices().is_empty());
     b.templates
         .get_mut(&Region::Layout)
@@ -233,7 +242,7 @@ fn a_panel_and_partial_chat_skin_install_together_and_recover_as_one() {
     fs::remove_dir_all(&dir).unwrap();
     store.catalog = scan(tmp.path(), &store.catalog).unwrap();
     assert_eq!(store.skin(Some("desk")).width(), 680.);
-    assert!(store.panels().is_empty());
+    assert!(store.panels(Some("desk")).is_empty());
 }
 
 // Compile only the checked-in Rust examples here. Installed packages are always data.

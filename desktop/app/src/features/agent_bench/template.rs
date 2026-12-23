@@ -24,8 +24,6 @@ impl AgentBench {
         );
         let settings = prefs.clone();
         cx.observe(&catalog, move |s, store, cx| {
-            // Installed panels also change the launcher menu on the official skin.
-            cx.notify();
             s.use_skin(
                 store.read(cx).skin(
                     settings

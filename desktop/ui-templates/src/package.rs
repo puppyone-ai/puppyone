@@ -47,13 +47,7 @@ pub fn decode_portrait(bytes: &[u8]) -> Result<image::RgbaImage, String> {
         .map_err(|e| e.to_string())
 }
 
-pub fn valid_id(id: &str) -> bool {
-    (1..=48).contains(&id.len())
-        && id.as_bytes()[0].is_ascii_lowercase()
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
-}
+pub use crate::ui::valid_id;
 
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

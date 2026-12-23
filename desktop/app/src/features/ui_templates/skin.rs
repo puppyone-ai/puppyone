@@ -566,13 +566,20 @@ impl TemplateStore {
             .map(|b| b.appearance(self.dark).clone())
             .unwrap_or_else(|| reference(self.dark))
     }
-    pub fn panels(&self) -> Vec<(String, String)> {
-        self.catalog
-            .bundles
-            .iter()
-            .flat_map(|(id, b)| b.skin.panels.keys().map(|p| (id.clone(), p.clone())))
+    /// Only the active appearance contributes new launcher actions.
+    pub fn panels(&self, choice: Option<&str>) -> Vec<(String, String)> {
+        self.workbench_choice(choice)
+            .and_then(|name| self.catalog.bundles.get_key_value(name))
+            .into_iter()
+            .flat_map(|(id, b)| {
+                b.appearance(self.dark)
+                    .panels
+                    .keys()
+                    .map(|p| (id.clone(), p.clone()))
+            })
             .collect()
     }
+    /// A previously opened tab keeps its original owner across style changes.
     pub fn panel(&self, package: &str, id: &str) -> Option<Arc<Skin>> {
         let b = self.catalog.bundles.get(package)?.appearance(self.dark);
         b.panels.contains_key(id).then(|| b.clone())
