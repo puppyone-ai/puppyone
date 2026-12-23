@@ -76,8 +76,11 @@ fn seeds() -> io::Result<BTreeMap<String, Seed>> {
             .package
             .insert(name.into(), data);
     }
+    // This test fixture models a legacy installation. Native-only additions
+    // ship source and optional previews without a historical JSON package.
+    all.retain(|_, seed| seed.package.contains_key(Path::new("manifest.json")));
     for (id, seed) in &mut all {
-        if seed.source.is_empty() || !seed.package.contains_key(Path::new("manifest.json")) {
+        if seed.source.is_empty() {
             return Err(io::Error::other(format!("Incomplete style: {id}")));
         }
         seed.source.insert(
