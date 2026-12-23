@@ -1,5 +1,7 @@
 'use client';
 
+import { PersonalComputer } from '../computer/PersonalComputer';
+
 /**
  * The four refined left-sidebar layouts — the web twin of the desktop's
  * `agent_sidebar/strategies.rs` + `rail.rs`:
@@ -307,6 +309,7 @@ export function SidebarSectionsLayout(props: AltSidebarLayoutProps & { twoLine: 
 
   const shown = machineRows.filter(row => {
     if (!query || row.kind === 'creation') return true;
+    if (row.kind === 'personal') return row.host.name.toLowerCase().includes(query);
     const { machine } = row;
     const spaces = libraryState.spaces.filter(s => s.projectId === machine.id);
     return libraryState.cards.some(
@@ -328,6 +331,7 @@ export function SidebarSectionsLayout(props: AltSidebarLayoutProps & { twoLine: 
   return (
     <div className="ade-sections-layout">
       {shown.map((row, index) => {
+        if (row.kind === 'personal') return <PersonalComputer key={row.key} host={row.host} view="row" />;
         if (row.kind === 'creation') return <CreatingMachineRow key={row.key} creating={row.creation} />;
         const { machine } = row;
         const hasChats = libraryState.cards.some(c => c.projectId === machine.id && isCardListed(c));
@@ -517,6 +521,8 @@ export function ComputerTiles({ kind, onOpenMenu }: {
       <HomeNavTile kind={kind} />
       {machineRows.map(row => row.kind === 'creation' ? (
         <CreatingComputerTile key={row.key} kind={kind} creatingMachine={row.creation} />
+      ) : row.kind === 'personal' ? (
+        <PersonalComputer key={row.key} host={row.host} view={kind} />
       ) : (
         <ComputerTile
           key={row.key}

@@ -1,5 +1,7 @@
 'use client';
 
+import { PersonalComputer, DirectoryRetry } from '../computer/PersonalComputer';
+
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LayoutGrid, Plus, Search, SquarePen, X } from 'lucide-react';
 import { useWorkspacePreferences } from '@/lib/workspacePreferences';
@@ -335,6 +337,7 @@ function SidebarScrollBody({
         data-sections={sections ? 'true' : undefined}
         onScroll={onScroll}
       >
+        <DirectoryRetry />
         <SidebarEmptyNotices
           machinesCount={machineRows.length}
           machinesLoading={machinesLoading}
@@ -355,6 +358,9 @@ function SidebarScrollBody({
         {tree &&
           machineRows.map((row, mIdx) => row.kind === 'creation' ? (
             <CreatingMachineRow key={row.key} creating={row.creation} />
+          ) : row.kind === 'personal' ? (
+            row.host.name.toLowerCase().includes(normalizedQuery)
+              ? <PersonalComputer key={row.key} host={row.host} view="row" /> : null
           ) : (
             <SidebarMachineGroup
               key={row.key}
@@ -563,6 +569,7 @@ export function AgentSidebar() {
 
   const hasAnySearchMatch =
     !normalizedQuery ||
+    machineRows.some(row => row.kind === 'personal' && row.host.name.toLowerCase().includes(normalizedQuery)) ||
     matchingCardsAll.length > 0 ||
     libraryState.spaces.some(sp => sp.name.toLowerCase().includes(normalizedQuery));
 

@@ -1,5 +1,7 @@
 'use client';
 
+import { PersonalComputer, DirectoryRetry } from '../computer/PersonalComputer';
+
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { LayoutGrid, List, Maximize2, Plus } from 'lucide-react';
 import { useAdeRuntime } from '../store/adeRuntime';
@@ -307,6 +309,8 @@ function HomeGridEmptyOrRows({
                 width={metrics.cardWidth}
                 onOpenStatus={onNewMachine}
               />
+            ) : item.kind === 'personal' ? (
+              <PersonalComputer key={item.key} host={item.host} view="home" width={metrics.cardWidth} />
             ) : (
               <MachineHomeCard
                 key={item.key}
@@ -479,6 +483,7 @@ export function HomeGridView({
         data-cols={metrics.cols}
         onScroll={e => home.setScrollTop(e.currentTarget.scrollTop)}
       >
+        <DirectoryRetry />
         <HomeGridEmptyOrRows
           machinesLoading={machinesLoading}
           machinesError={machinesError}
