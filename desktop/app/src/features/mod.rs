@@ -21,5 +21,6 @@ pub(crate) mod template_panel;
 pub mod terminal;
 pub mod ui_templates;
 pub mod updates;
+pub(crate) mod window_chrome;
 
 pub mod agent_bench;

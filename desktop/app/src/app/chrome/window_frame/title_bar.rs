@@ -34,28 +34,7 @@ pub fn leading_inset(rail: f32) -> f32 {
 
 /// Empty title-bar space that moves, zooms and opens the window menu.
 pub fn drag_area(id: &'static str) -> Stateful<Div> {
-    let conventions = Conventions::current();
-    div()
-        .id(id)
-        .window_control_area(WindowControlArea::Drag)
-        .cursor(CursorStyle::Arrow)
-        .h_full()
-        // On Windows, leaving `WindowControlArea::Drag` (`HTCAPTION`) free of
-        // mouse-down handlers lets `DefWindowProcW` handle native window drag,
-        // Aero Snap, double-click maximize/restore toggle, and right-click
-        // system window menus.
-        .when(!conventions.native_nonclient_window_controls, |d| {
-            d.on_mouse_down(MouseButton::Left, |e, window, _| {
-                if e.click_count == 2 {
-                    window.zoom_window();
-                } else {
-                    window.start_window_move();
-                }
-            })
-            .on_mouse_down(MouseButton::Right, |e, window, _| {
-                window.show_window_menu(e.position);
-            })
-        })
+    crate::features::window_chrome::drag_area(div().id(id).h_full())
 }
 
 /// Composes the title bar frame around `leading`, optional `tabs`, optional
