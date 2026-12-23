@@ -4,6 +4,7 @@
 /// Managed providers inherit this through shells. The per-turn client uses
 /// its own endpoint and never opens the terminal user's Computer account.
 pub const MANAGED_AGENT_ENV: &str = "PUPPYONE_MANAGED_AGENT";
+pub const COMPUTER_CONTEXT_ENV: &str = "PUPPYONE_COMPUTER_CONTEXT";
 
 /// Device-wide SSH commands must never inherit a privileged Host token.
 pub fn unprivileged_user() -> bool {
@@ -209,23 +210,6 @@ pub fn detach_daemon_std(command: &mut Command) {
     windows::detach_daemon_std(command);
     #[cfg(not(windows))]
     let _ = command;
-}
-
-/// Quote one literal argument for the native shell (PowerShell or sh).
-pub fn shell_argument(value: &str) -> String {
-    #[cfg(windows)]
-    return format!("'{}'", value.replace('\'', "''"));
-    #[cfg(not(windows))]
-    format!("'{}'", value.replace('\'', "'\\''"))
-}
-
-/// Invoke a literal executable path in the native shell (PowerShell or sh).
-pub fn shell_invocation(executable: &str) -> String {
-    let path = shell_argument(executable);
-    #[cfg(windows)]
-    return format!("& {path}");
-    #[cfg(not(windows))]
-    path
 }
 
 /// Resolve the system shell and its non-interactive arguments without a PATH lookup.
@@ -618,6 +602,24 @@ pub fn run_sanitized_shell_command(
     timeout: Duration,
     cancel: &AtomicBool,
 ) -> Result<Vec<u8>, String> {
+    run_chat_shell_command(command, root, timeout, cancel, None)
+}
+
+/// Only the managed CLI locator crosses the native kernel's sanitized shell
+/// boundary. Do not restore the provider environment or its API credentials.
+pub fn run_chat_shell_command(
+    command: &str,
+    root: &Path,
+    timeout: Duration,
+    cancel: &AtomicBool,
+    computer_context: Option<&str>,
+) -> Result<Vec<u8>, String> {
+    let path = super::environment::search_path();
+    let path = if computer_context.is_some() {
+        super::environment::computer_cli_path(&path).ok_or("Computer CLI unavailable")?
+    } else {
+        path
+    };
     let limits = OutputLimits {
         stdout: 8 * 1024 * 1024,
         stderr: 256 * 1024,
@@ -647,12 +649,10 @@ pub fn run_sanitized_shell_command(
             "OS",
         ];
         let mut owned_env = vec![(MANAGED_AGENT_ENV.to_owned(), "1".to_owned())];
-        owned_env.push((
-            "PATH".into(),
-            super::environment::search_path()
-                .to_string_lossy()
-                .into_owned(),
-        ));
+        owned_env.push(("PATH".into(), path.to_string_lossy().into_owned()));
+        if let Some(dir) = computer_context {
+            owned_env.push((COMPUTER_CONTEXT_ENV.into(), dir.into()));
+        }
         let home = super::paths::home_dir().to_string_lossy().into_owned();
         if !home.is_empty() {
             owned_env.push(("USERPROFILE".into(), home.clone()));
@@ -719,9 +719,10 @@ pub fn run_sanitized_shell_command(
     #[cfg(not(windows))]
     {
         // env -i strips provider credentials from child commands; the API key is never in this process environment.
-        let path = format!(
-            "PATH={}",
-            super::environment::search_path().to_string_lossy()
+        let path = format!("PATH={}", path.to_string_lossy());
+        let context = format!(
+            "{COMPUTER_CONTEXT_ENV}={}",
+            computer_context.unwrap_or_default()
         );
         let home = format!("HOME={}", super::paths::home_dir().to_string_lossy());
         run_output(
@@ -731,6 +732,7 @@ pub fn run_sanitized_shell_command(
                 &path,
                 &home,
                 &format!("{MANAGED_AGENT_ENV}=1"),
+                &context,
                 "LANG=en_US.UTF-8",
                 "/bin/bash",
                 "-c",

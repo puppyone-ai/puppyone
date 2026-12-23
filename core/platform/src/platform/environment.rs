@@ -68,3 +68,24 @@ pub fn search_path() -> std::ffi::OsString {
 pub fn system_languages() -> &'static [String] {
     super::locale::system_languages()
 }
+
+/// Make the sibling shipped with this build available only to child shells.
+/// Do not edit login profiles or resolve the binary in a project directory.
+pub fn computer_cli_path(path: &std::ffi::OsStr) -> Option<std::ffi::OsString> {
+    let exe = std::env::current_exe().ok()?;
+    let mut dir = exe.parent()?;
+    if cfg!(debug_assertions) && dir.file_name()? == "deps" {
+        dir = dir.parent()?;
+    }
+    if !dir
+        .join(format!("computer{}", std::env::consts::EXE_SUFFIX))
+        .is_file()
+    {
+        return None;
+    }
+    std::env::join_paths(
+        std::iter::once(dir.to_owned())
+            .chain(std::env::split_paths(path).filter(|p| !p.as_os_str().is_empty() && p != dir)),
+    )
+    .ok()
+}

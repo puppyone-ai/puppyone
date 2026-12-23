@@ -35,6 +35,7 @@ use tokio::task::spawn_local;
 /// worker's environment and bootstrap envelope).
 #[derive(Clone, Debug)]
 struct Launch {
+    computer_context: Option<String>,
     cwd: PathBuf,
     profile: PathBuf,
     no_session: bool,
@@ -112,6 +113,9 @@ fn parse_launch(options: &ConnectionOptions) -> Result<Launch, String> {
         _ => None,
     };
     Ok(Launch {
+        computer_context: env
+            .get(crate::platform::process::COMPUTER_CONTEXT_ENV)
+            .cloned(),
         cwd: options.cwd.clone(),
         profile,
         no_session,

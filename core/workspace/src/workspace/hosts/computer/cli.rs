@@ -1,11 +1,12 @@
-//! The installed application enters SSH client mode before single-instance
-//! routing. Only this turn's private IPC endpoint knows the selected target.
-pub mod stdio;
+//! Private per-turn transport behind Computer CLI. Only the owner of the
+//! live lease can dispatch a command to the selected remote Host.
+mod session;
 use super::{ComputerShell, Hosts, Output, Target};
 use crate::agent::contract::session_port::ComputerReference;
 use crate::platform::{fs, local_ipc};
 use crate::workspace::hosts::remote::runtime;
 use futures_util::future::{BoxFuture, FutureExt, Shared};
+pub use session::{ChatSession, Listing, managed, write_list};
 use std::{
     io::{self, Write},
     path::Path,
@@ -18,11 +19,11 @@ use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
 /// Both the standalone binary and the private turn endpoint use this exact grammar.
-pub fn parse_ssh(args: &[String]) -> Option<(&str, &str)> {
+pub fn parse_execute(args: &[String]) -> Option<(&str, &str)> {
     let [op, name, script] = args else {
         return None;
     };
-    (op == "ssh"
+    (op == "execute"
         && !name.trim().is_empty()
         && !name.starts_with('-')
         && !name.chars().any(char::is_control)
@@ -118,6 +119,14 @@ impl Lease {
                 .filter(|first| folders.iter().all(|t| t.shell == first.shell))
                 .map_or(ComputerShell::Multiple, |t| t.shell),
         };
+        let platform = match &access {
+            CommandAccess::Folder(target) => target.platform.clone(),
+            CommandAccess::Ask { folders, .. } => folders
+                .first()
+                .map(|t| t.platform.clone())
+                .unwrap_or_default(),
+        };
+        let listing = Arc::new(Listing::selected(&alias, &platform, shell));
         let folder = access.resolve().boxed().shared();
         let directory = tempfile::Builder::new()
             .prefix("po-turn-")
@@ -153,12 +162,13 @@ impl Lease {
                         _ = requests.join_next(), if !requests.is_empty() => {}
                         stream = listener.accept(), if requests.len() < 8 => {
                             let Ok(mut stream) = stream else { break };
-                            let (hosts, folder, alias) = (hosts.clone(), folder.clone(), alias.clone());
+                            let (hosts, folder) = (hosts.clone(), folder.clone());
                             let check = check.clone();
+                            let listing = listing.clone();
                             requests.spawn(async move {
                                 let ready = timeout(Duration::from_secs(5), request(&mut stream, &token)).await;
                                 if let Ok(Ok(args)) = ready {
-                                    let _ = respond(&mut stream, &hosts, folder, &alias, &args, check).await;
+                                    let _ = respond(&mut stream, &hosts, folder, &listing, &args, check).await;
                                 }
                             });
                         }
@@ -205,11 +215,22 @@ async fn respond(
     stream: &mut local_ipc::Stream,
     hosts: &Hosts,
     folder: TurnFolder,
-    alias: &str,
+    listing: &Listing,
     args: &[String],
     check: Option<CheckAttachment>,
 ) -> io::Result<()> {
-    let code = match parse_ssh(args) {
+    // Listing a Chat must never open a tunnel or trigger a scope choice.
+    if matches!(args, [op] if op == "ls") {
+        if let Some(check) = check
+            && !check().await
+        {
+            return exit_status(stream, 125).await;
+        }
+        frame(stream, STDOUT, &serde_json::to_vec(listing)?).await?;
+        return exit_status(stream, 0).await;
+    }
+    let alias = &listing.name;
+    let code = match parse_execute(args) {
         Some((name, script)) if name == alias => {
             let target = tokio::select! {
                 _ = stream.read_u8() => return Ok(()),
@@ -272,7 +293,7 @@ async fn respond(
             frame(
                 stream,
                 STDERR,
-                format!("Usage: computer ssh {alias} 'COMMAND'\n").as_bytes(),
+                format!("Usage: computer execute {alias} 'COMMAND'\n").as_bytes(),
             )
             .await?;
             2
@@ -284,41 +305,6 @@ async fn respond(
 async fn exit_status(stream: &mut local_ipc::Stream, code: u32) -> io::Result<()> {
     stream.write_u8(EXIT).await?;
     stream.write_u32(code).await
-}
-
-/// Run before single-instance routing, window setup or account initialization.
-pub fn dispatch() -> Option<i32> {
-    let mut args = std::env::args_os();
-    args.next()?;
-    let mode = args.next()?;
-    if mode == stdio::SWITCH {
-        let Some(dir) = args.next() else {
-            return Some(2);
-        };
-        return Some(if stdio::run(dir.into()).is_ok() { 0 } else { 1 });
-    }
-    if mode != ComputerReference::TURN_SWITCH {
-        return None;
-    }
-    let Some(endpoint) = args.next().and_then(|s| s.into_string().ok()) else {
-        return Some(2);
-    };
-    if !ComputerReference::valid_endpoint(&endpoint) {
-        return Some(2);
-    }
-    let dir = Path::new(&endpoint);
-    let Ok(argv) = args
-        .map(|arg| arg.into_string())
-        .collect::<Result<Vec<_>, _>>()
-    else {
-        eprintln!("Computer arguments must be UTF-8.");
-        return Some(2);
-    };
-    let result = runtime().block_on(invoke(dir, &argv, &mut io::stdout(), &mut io::stderr()));
-    Some(result.unwrap_or_else(|err| {
-        eprintln!("{err}");
-        125
-    }))
 }
 
 #[derive(Debug)]

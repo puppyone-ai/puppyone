@@ -9,6 +9,11 @@ use po_workspace::workspace::hosts::{
 fn only_explicit_noninteractive_commands_parse() {
     for args in [
         "list",
+        "ssh host hostname",
+        "execute",
+        "execute host",
+        "execute host ls -la",
+        "ls --verbose",
         "bash host --folder project -- pwd",
         "bash host",
         "bash host ls",
@@ -25,10 +30,10 @@ fn only_explicit_noninteractive_commands_parse() {
         let args: Vec<_> = args.split_whitespace().map(str::to_owned).collect();
         assert!(Action::parse(&args).is_none());
     }
-    let args = ["ssh", "Studio Mac", "ls -- 'a b'"].map(str::to_owned);
+    let args = ["execute", "Studio Mac", "ls -- 'a b'"].map(str::to_owned);
     assert_eq!(
         Action::parse(&args),
-        Some(Action::Ssh {
+        Some(Action::Execute {
             computer: "Studio Mac",
             script: &args[2]
         })
@@ -47,6 +52,8 @@ async fn ambiguous_paused_managed_and_unauthorized_targets_fail_closed() {
     devices.push(other);
     assert!(commands::select(&devices, "Studio Mac", |_| None).is_err());
     assert!(commands::select(&devices, &devices[1].id, |_| None).is_err());
+    devices[1].managed_by = Some("cloud".into());
+    assert!(commands::select(&devices, "Studio Mac", |_| None).is_err());
     devices[1].name = DEVICE.into();
     assert!(commands::select(&devices, DEVICE, |_| None).is_ok());
     let mut folder = devices[0].folders[0].clone();
@@ -92,7 +99,7 @@ async fn cli_confirms_and_runs_one_literal_ssh_command_over_ssh() {
     let hosts = Hosts::new(cloud.clone());
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let args = [
-        "ssh",
+        "execute",
         "Studio Mac",
         r#"a='a b $(false)'
 printf '%s\000' "$a" | cat
@@ -121,4 +128,44 @@ exit 13"#,
     assert_eq!(out, b"a b $(false)\0");
     assert_eq!(err, b"msg\n");
     assert_eq!(cloud.tunnels.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn computer_ls_lists_devices_without_command_access_or_tunnels() {
+    let dir = tempfile::tempdir().unwrap();
+    let cloud = fake(dir.path().to_owned());
+    let hosts = Hosts::new(cloud.clone());
+    for json in [false, true] {
+        let mut args = vec!["ls".to_string()];
+        if json {
+            args.push("--json".into())
+        }
+        let action = Action::parse(&args).unwrap();
+        let (mut out, mut err) = (vec![], vec![]);
+        assert_eq!(
+            commands::execute(&hosts, action, &mut out, &mut err, |_| panic!(
+                "Listing cannot prompt for execution"
+            ))
+            .await
+            .unwrap(),
+            0
+        );
+        assert!(err.is_empty());
+        if json {
+            let rows: serde_json::Value = serde_json::from_slice(&out).unwrap();
+            assert_eq!(rows[0]["name"], "Studio Mac");
+            assert_eq!(rows[0]["id"], DEVICE);
+            assert_eq!(rows[0]["status"], "online");
+            assert_eq!(rows[0]["shell"], "sh");
+            assert!(rows[0].get("execGrant").is_none());
+        } else {
+            let printed = String::from_utf8(out).unwrap();
+            assert!(
+                printed.contains("Studio Mac")
+                    && printed.contains("NAME")
+                    && printed.contains("SHELL")
+            );
+        }
+    }
+    assert!(cloud.tunnels.lock().unwrap().is_empty());
 }

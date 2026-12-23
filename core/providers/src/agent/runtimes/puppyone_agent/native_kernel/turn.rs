@@ -462,6 +462,7 @@ pub(super) async fn run(
                         details: json!({}),
                     },
                     Ok(()) => {
+                        let context = kernel.launch.computer_context.clone();
                         let (root, profile, name, arguments, cancel) = (
                             cwd.clone(),
                             kernel.launch.profile.clone(),
@@ -470,7 +471,14 @@ pub(super) async fn run(
                             run.aborted.clone(),
                         );
                         tokio::task::spawn_blocking(move || {
-                            tools::execute(&root, Some(&profile), &name, &arguments, &cancel)
+                            tools::execute(
+                                &root,
+                                Some(&profile),
+                                &name,
+                                &arguments,
+                                &cancel,
+                                context.as_deref(),
+                            )
                         })
                         .await
                         .unwrap_or_else(|_| tools::ToolOutcome {

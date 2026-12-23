@@ -14,7 +14,7 @@ async fn only_the_selected_alias_and_current_turn_can_execute() {
     for obsolete in [
         vec!["list"],
         vec!["bash", "CNM", "--", "true"],
-        vec!["ssh", "-oProxyCommand", "echo"],
+        vec!["execute", "-oProxyCommand", "echo"],
         vec!["ls", "CNM", "Home"],
         vec!["folders", "CNM"],
         vec!["read", "CNM", "Home", "notes"],
@@ -25,7 +25,7 @@ async fn only_the_selected_alias_and_current_turn_can_execute() {
         let args: Vec<_> = obsolete.into_iter().map(str::to_owned).collect();
         assert_eq!(invoke(&dir, &args, &mut out, &mut err).await.unwrap(), 2);
     }
-    let mut args = ["ssh", "other", "echo ok"].map(str::to_owned);
+    let mut args = ["execute", "other", "echo ok"].map(str::to_owned);
     assert_eq!(invoke(&dir, &args, &mut out, &mut err).await.unwrap(), 2);
     assert!(cloud.tunnels.lock().unwrap().is_empty());
     args[1] = "CNM".into();
@@ -102,7 +102,7 @@ async fn dropping_the_lease_stops_two_concurrent_remote_processes() {
         let dir = Path::new(&lease.reference.endpoint).to_owned();
         tokio::spawn(async move {
             let script = format!("echo started > {name}; sleep 2; echo late > {name}.late");
-            let args = ["ssh", "Mac", &script].map(str::to_owned);
+            let args = ["execute", "Mac", &script].map(str::to_owned);
             invoke(&dir, &args, &mut Vec::new(), &mut Vec::new()).await
         })
     };
@@ -150,7 +150,7 @@ async fn removing_a_computer_before_dispatch_prevents_a_tunnel() {
     .unwrap();
     let dir = Path::new(&lease.reference.endpoint);
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let args = ["ssh", "CNM", "echo ok"].map(str::to_owned);
+    let args = ["execute", "CNM", "echo ok"].map(str::to_owned);
     assert_eq!(invoke(dir, &args, &mut out, &mut err).await.unwrap(), 125);
     assert!(String::from_utf8(err).unwrap().contains("No command sent"));
     assert!(cloud.tunnels.lock().unwrap().is_empty());
@@ -170,7 +170,7 @@ async fn folder_question_waits_for_exec_and_cancellation_is_final_for_the_turn()
     let lease = Lease::open(hosts, access, "CNM".into()).await.unwrap();
     let dir = Path::new(&lease.reference.endpoint);
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let mut args = ["ssh", "other", "echo ok"].map(str::to_owned);
+    let mut args = ["execute", "other", "echo ok"].map(str::to_owned);
     assert_eq!(invoke(dir, &args, &mut out, &mut err).await.unwrap(), 2);
     assert!(matches!(
         question.try_recv(),
@@ -207,7 +207,7 @@ async fn simultaneous_commands_use_one_explicit_project_choice() {
     };
     let lease = Lease::open(hosts, access, "CNM".into()).await.unwrap();
     let dir = Path::new(&lease.reference.endpoint);
-    let args = ["ssh", "CNM", "echo ok"].map(str::to_owned);
+    let args = ["execute", "CNM", "echo ok"].map(str::to_owned);
     let run = || async {
         let mut out = Vec::new();
         let code = invoke(dir, &args, &mut out, &mut Vec::new()).await.unwrap();
@@ -225,83 +225,74 @@ async fn simultaneous_commands_use_one_explicit_project_choice() {
     assert_eq!(cloud.tunnels.lock().unwrap().len(), 2);
 }
 
-#[cfg(unix)]
 #[tokio::test]
-async fn stdio_uses_only_the_approved_arguments_once_and_revokes_on_drop() {
-    use serde_json::json;
+async fn chat_cli_lists_only_live_selections_and_never_borrows_another_chats_lease() {
+    use crate::agent::contract::session_port::ComputerReferences;
+    use session::Managed;
     let root = tempfile::tempdir().unwrap();
     let cloud = fake(root.path().to_owned());
     let hosts = Hosts::new(cloud.clone());
     let device = hosts.catalog().await.unwrap().remove(0);
-    let target = Target::resolve(&device, FOLDER).unwrap();
-    let lease = Lease::open(hosts, target, "CNM".into()).await.unwrap();
-    let server = stdio::Session::new().unwrap();
-    let approved = json!({"computer":"CNM","command":"echo ok"});
-    let call = stdio::Call::parse_tool(stdio::TOOL, &approved).unwrap();
-    let run = |args: serde_json::Value| {
-        let dir = server.directory().to_owned();
-        tokio::task::spawn_blocking(move || {
-            let response = stdio::request(
-                &dir,
-                &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
-                    "name":"computer_ssh","arguments":args
-                }}),
-            )
-            .unwrap();
-            response["result"].clone()
-        })
+    let lease = |name: &str| {
+        Lease::open(
+            hosts.clone(),
+            Target::resolve(&device, FOLDER).unwrap(),
+            name.into(),
+        )
     };
-    assert_eq!(run(approved.clone()).await.unwrap()["isError"], true);
-    let first = server.handoff(&call, &lease.reference).unwrap();
-    assert!(server.handoff(&call, &lease.reference).is_err());
-    for wrong in [
-        json!({"computer":"other","command":"echo ok"}),
-        json!({"computer":"CNM","command":"echo different"}),
-        json!({"computer":"CNM","command":"echo ok","executable":"/tmp/other"}),
-    ] {
-        assert_eq!(run(wrong).await.unwrap()["isError"], true);
-    }
-    assert!(cloud.tunnels.lock().unwrap().is_empty());
-    let (a, b) = tokio::join!(run(approved.clone()), run(approved.clone()));
-    let replies = [a.unwrap(), b.unwrap()];
-    assert_eq!(replies.iter().filter(|r| r["isError"] == false).count(), 1);
-    let reply = replies.iter().find(|r| r["isError"] == false).unwrap();
-    let result: serde_json::Value =
-        serde_json::from_str(reply["content"][0]["text"].as_str().unwrap()).unwrap();
-    assert_eq!(result["stdout"], "ok\n");
-    assert_eq!(cloud.tunnels.lock().unwrap().len(), 1);
-    drop(first);
-    let cancelled = server.handoff(&call, &lease.reference).unwrap();
-    drop(cancelled);
-    assert_eq!(run(approved.clone()).await.unwrap()["isError"], true);
-    let _stale = server.handoff(&call, &lease.reference).unwrap();
-    drop(lease);
-    assert_eq!(run(approved).await.unwrap()["isError"], true);
-    assert_eq!(cloud.tunnels.lock().unwrap().len(), 1);
-}
-
-#[test]
-fn stdio_only_exposes_ssh_and_rejects_old_or_malformed_calls() {
-    use serde_json::json;
-    let dir = tempfile::tempdir().unwrap();
-    let reply = stdio::request(dir.path(), &json!({"id":1,"method":"tools/list"})).unwrap();
-    let tools = reply["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 1);
-    assert_eq!(tools[0]["name"], "computer_ssh");
+    let first = lease("CNM").await.unwrap();
+    let second = lease("Ding").await.unwrap();
+    let a = ChatSession::new().unwrap();
+    let b = ChatSession::new().unwrap();
+    let load = |ctx: &ChatSession| Managed::load(ctx.directory()).unwrap();
+    assert!(load(&a).list().await.unwrap().is_empty());
+    let both = ComputerReferences::Many(vec![first.reference.clone(), second.reference.clone()]);
+    a.bind(&both).unwrap();
+    b.bind(&ComputerReferences::One(second.reference.clone()))
+        .unwrap();
+    let rows = load(&a).list().await.unwrap();
     assert_eq!(
-        tools[0]["inputSchema"]["required"],
-        json!(["computer", "command"])
+        rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
+        vec!["CNM", "Ding"]
     );
-    let call = json!({"computer":"Mac", "command":"echo hello"});
-    for tool in ["computer_exec", "computer_files"] {
-        assert!(stdio::Call::parse_tool(tool, &call).is_none());
+    let mut rendered = vec![];
+    write_list(&rows, true, &mut rendered).unwrap();
+    let rendered = String::from_utf8(rendered).unwrap();
+    for hidden in ["po-turn-", "endpoint", "token", "registration", FOLDER] {
+        assert!(!rendered.contains(hidden));
     }
-    for invalid in [
-        json!({"computer":"Mac","argv":["ls"]}),
-        json!({"computer":"Mac","operation":"read","path":"foo"}),
-        json!({"computer":"Mac","command":" "}),
-        json!({"computer":"Mac","command":"echo\0ignored"}),
-    ] {
-        assert!(stdio::Call::parse_tool(stdio::TOOL, &invalid).is_none());
+    let rows = load(&b).list().await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].name, "Ding");
+    assert!(
+        load(&b)
+            .execute("CNM", "hostname", &mut vec![], &mut vec![])
+            .await
+            .is_err()
+    );
+    assert!(cloud.tunnels.lock().unwrap().is_empty());
+    let old = load(&a);
+    drop(first);
+    assert!(
+        old.execute("CNM", "hostname", &mut vec![], &mut vec![])
+            .await
+            .is_err()
+    );
+    assert_eq!(load(&a).list().await.unwrap().len(), 1);
+    a.clear().unwrap();
+    assert!(load(&a).list().await.unwrap().is_empty());
+    assert_eq!(load(&b).list().await.unwrap().len(), 1);
+    assert!(cloud.tunnels.lock().unwrap().is_empty());
+    #[cfg(unix)]
+    {
+        let mut out = vec![];
+        assert_eq!(
+            load(&b)
+                .execute("Ding", "printf good", &mut out, &mut vec![])
+                .await
+                .unwrap(),
+            0
+        );
+        assert_eq!(out, b"good");
     }
 }

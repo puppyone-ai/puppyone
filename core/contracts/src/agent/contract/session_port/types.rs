@@ -280,8 +280,6 @@ impl ComputerReference {
         self.alias.to_lowercase() == other.alias.to_lowercase() || self.endpoint == other.endpoint
     }
 
-    pub const TURN_SWITCH: &'static str = "--puppyone-turn";
-
     pub fn valid(&self) -> bool {
         !self.alias.is_empty()
             && self.alias.len() <= 256

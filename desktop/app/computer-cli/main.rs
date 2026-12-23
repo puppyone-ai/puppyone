@@ -3,20 +3,23 @@ mod account;
 mod commands;
 
 use commands::Action;
-use po_workspace::workspace::hosts::{AVAILABLE, remote::runtime};
+use po_workspace::workspace::hosts::{AVAILABLE, computer::cli, remote::runtime};
 use std::io::{self, Write};
 
 const HELP: &str = "PuppyOne Computer CLI
 
   computer login
   computer logout
-  computer ssh COMPUTER 'COMMAND'
+  computer ls [--json]
+  computer execute COMPUTER 'COMMAND'
 
-Use an exact computer name or ID. Quote the command as one literal argument.
-If several scopes are available, select one when prompted. The target
-runs the command once with its own shell over the PuppyOne Cloud relay.
-The CLI signs in separately from the desktop app. Running a command
-requires confirmation on this computer (Zenity on Linux).";
+Quote COMMAND as one literal argument. The target runs it once in its own
+shell over the PuppyOne Cloud relay.
+
+Chat uses only selected aliases from computer ls. Login and logout are
+unavailable in Chat. Personal terminals sign in separately from Desktop.
+Use an exact personal computer name or ID, choose a scope if prompted,
+and confirm each command on this computer (Zenity on Linux).";
 
 fn main() {
     let args = std::env::args_os()
@@ -51,8 +54,24 @@ fn main() {
 }
 
 fn run(action: Action<'_>) -> Result<u32, String> {
-    if std::env::var_os(po_platform::platform::process::MANAGED_AGENT_ENV).is_some() {
-        return Err("Managed agents must use the computer selected for this turn.".into());
+    // Check both signals before opening the personal account or credential store.
+    if let Some(result) = cli::managed() {
+        let context = result?;
+        let mut out = io::stdout();
+        return runtime().block_on(async {
+            match action {
+                Action::List { json } => {
+                    cli::write_list(&context.list().await?, json, &mut out)?;
+                    Ok(0)
+                }
+                Action::Execute { computer, script } => {
+                    context
+                        .execute(computer, script, &mut out, &mut io::stderr())
+                        .await
+                }
+                _ => Err("Sign-in and sign-out are unavailable in a managed chat.".into()),
+            }
+        });
     }
     if !AVAILABLE && !matches!(action, Action::Logout) {
         return Err("Remote computers are unavailable in this build.".into());

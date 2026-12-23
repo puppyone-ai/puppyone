@@ -62,9 +62,9 @@ impl CodexAppServerAdapter {
         } else {
             references
         };
-        let (prompt, computer) = inner.prepare_computer(&request)?;
+        let prompt = js::str_or_empty(request.get("prompt"));
         let input = build_codex_turn_input(
-            &prompt,
+            prompt,
             &references,
             Some(&inner.workspace_root),
         )?;
@@ -73,7 +73,6 @@ impl CodexAppServerAdapter {
         // Codex does not support a local prompt queue, so one pending start can
         // be correlated safely with the next native turn/started notification.
         let pending = Rc::new(PendingTurnStart {
-            computer: RefCell::new(computer),
             resolve: RefCell::new(Some(resolve)),
             uncertain: Cell::new(false),
             client_user_message_id: client_user_message_id.clone(),
@@ -163,7 +162,6 @@ impl CodexAppServerAdapter {
         if !inner.terminal_turn_ids.borrow().contains(&turn_id) {
             let mut active = inner.active_turn_id.borrow_mut();
             if active.as_ref().is_none_or(|active| *active == turn_id) {
-                inner.bind_computer(&turn_id, &pending);
                 *active = Some(turn_id.clone());
             }
         }
@@ -222,9 +220,6 @@ impl CodexAppServerAdapter {
                 RequestOptions::default(),
             )
             .await?;
-        if self.0.active_turn_id.borrow().as_deref() == turn_id.as_str() {
-            self.0.clear_computer();
-        }
         codex_clear_pending_approvals_for_turn(&self.0, turn_id.as_str(), "turn-interrupted", true);
         codex_clear_pending_questions_for_turn(&self.0, turn_id.as_str().unwrap_or(""), true);
         Ok(Value::Null)

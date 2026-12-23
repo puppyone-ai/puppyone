@@ -20,17 +20,6 @@ pub struct PendingApproval {
     pub turn_id: String,
     pub item_id: String,
     pub available_decisions: Vec<String>,
-    computer: Option<crate::workspace::hosts::computer::cli::stdio::Call>,
-}
-
-impl PendingApproval {
-    fn answer(&self, decision: &str) -> Value {
-        if self.computer.is_some() {
-            json!({"action":decision,"content":null})
-        } else {
-            json!({"decision":decision})
-        }
-    }
 }
 
 /// One pending native question.
@@ -73,14 +62,7 @@ pub fn codex_resolve_approval(adapter: &Inner, request: &Value) -> AgentResult<(
         ));
     }
     let connection = adapter.require_connection()?;
-    let handoff = match (&pending.computer, decision) {
-        (Some(call), "accept") => Some(adapter.handoff(&pending.turn_id, call)?),
-        _ => None,
-    };
-    connection.respond(pending.rpc_id.clone(), pending.answer(decision))?;
-    if let Some(handoff) = handoff {
-        adapter.keep_handoff(handoff);
-    }
+    connection.respond(pending.rpc_id.clone(), json!({"decision":decision}))?;
     adapter
         .pending_approvals
         .borrow_mut()
@@ -156,32 +138,7 @@ pub fn codex_handle_server_request(adapter: &Inner, message: &Value) {
         return;
     }
     if method == "mcpServer/elicitation/request" {
-        let Some(call) = adapter.computer_call(params) else {
-            let _ = connection.respond(id, json!({"action":"cancel","content":null}));
-            return;
-        };
-        let request_id = format!("codex:{}", js::to_js_string(Some(&id)));
-        let item_id = format!("computer:{request_id}");
-        let decisions = vec!["accept".to_owned(), "decline".to_owned(), "cancel".to_owned()];
-        let command = format!("ssh {} {}", call.computer, json!(call.command));
-        let title = format!("Run SSH command on @{}", call.computer);
-        adapter.pending_approvals.borrow_mut().push(PendingApproval {
-            rpc_id: id,
-            request_id: request_id.clone(),
-            thread_id: js::str_or_empty(params.get("threadId")).to_owned(),
-            turn_id: js::str_or_empty(params.get("turnId")).to_owned(),
-            item_id: item_id.clone(),
-            available_decisions: decisions.clone(),
-            computer: Some(call),
-        });
-        adapter.emit(json!({
-            "type":"approval.requested","providerSessionId":params["threadId"],
-            "turnId":params["turnId"],"itemId":item_id,
-            "payload":bound_renderer_value(&redact_secrets(&json!({
-                "requestId":request_id, "kind":"command", "title":title,
-                "command":command, "availableDecisions":decisions, "startedAtMs":clock::now_ms()
-            })))
-        }));
+        let _ = connection.respond(id, json!({"action":"cancel","content":null}));
         return;
     }
     if method != "item/commandExecution/requestApproval"
@@ -247,7 +204,6 @@ pub fn codex_handle_server_request(adapter: &Inner, message: &Value) {
             turn_id: turn_id.clone(),
             item_id: item_id.clone(),
             available_decisions: available_decisions.clone(),
-            computer: None,
         });
     let title = if !network_approval_context.is_null() {
         "Allow network access"
@@ -407,7 +363,7 @@ pub fn codex_clear_pending_approvals_for_turn(
         .collect();
     for pending in pending {
         if respond {
-            respond_if_open(adapter, &pending.rpc_id, pending.answer("cancel"));
+            respond_if_open(adapter, &pending.rpc_id, json!({"decision":"cancel"}));
         }
         adapter
             .pending_approvals
@@ -422,7 +378,7 @@ pub fn codex_clear_pending_approvals(adapter: &Inner, decision: &str, respond: b
     let pending = std::mem::take(&mut *adapter.pending_approvals.borrow_mut());
     for pending in pending {
         if respond {
-            respond_if_open(adapter, &pending.rpc_id, pending.answer(decision));
+            respond_if_open(adapter, &pending.rpc_id, json!({"decision":decision}));
         }
         adapter.emit(resolved_event(&pending, decision, "adapter-closed"));
     }

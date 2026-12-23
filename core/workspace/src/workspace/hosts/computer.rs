@@ -34,6 +34,7 @@ pub struct Target {
     folder: String,
     revision: i64,
     shell: ComputerShell,
+    platform: String,
     pub(super) purpose: Purpose,
 }
 
@@ -59,6 +60,7 @@ impl Target {
         }
         Some(Self {
             device: device.id.clone(),
+            platform: device.platform.clone(),
             registration: device.registration().into(),
             folder: id.into(),
             revision: 1,
@@ -94,6 +96,7 @@ impl Target {
         }
         Some(Self {
             device: device.id.clone(),
+            platform: device.platform.clone(),
             registration: device.registration().to_owned(),
             folder: path.id.clone(),
             revision: path.revision,

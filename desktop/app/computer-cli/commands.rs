@@ -1,5 +1,8 @@
 use po_workspace::workspace::hosts::{
-    computer::{Output, Target, cli::parse_ssh},
+    computer::{
+        Output, Target,
+        cli::{Listing, parse_execute, write_list},
+    },
     lines::HostError,
     remote::{Device, Hosts},
 };
@@ -11,7 +14,8 @@ pub(super) enum Action<'a> {
     Version,
     Login,
     Logout,
-    Ssh { computer: &'a str, script: &'a str },
+    List { json: bool },
+    Execute { computer: &'a str, script: &'a str },
 }
 
 impl<'a> Action<'a> {
@@ -21,11 +25,13 @@ impl<'a> Action<'a> {
             [op] => match op.as_str() {
                 "help" | "-h" | "--help" => Some(Self::Help),
                 "-V" | "--version" => Some(Self::Version),
+                "ls" => Some(Self::List { json: false }),
                 "login" => Some(Self::Login),
                 "logout" => Some(Self::Logout),
                 _ => None,
             },
-            _ => parse_ssh(args).map(|(computer, script)| Self::Ssh { computer, script }),
+            [op, flag] if op == "ls" && flag == "--json" => Some(Self::List { json: true }),
+            _ => parse_execute(args).map(|(computer, script)| Self::Execute { computer, script }),
         }
     }
 }
@@ -54,16 +60,17 @@ pub(super) fn select(
     computer: &str,
     choose: impl FnOnce(&[String]) -> Option<usize>,
 ) -> Result<Selection, &'static str> {
-    let mut devices = devices
-        .iter()
-        .filter(|d| personal(d) && matches(computer, &d.id, &d.name));
+    let mut devices = devices.iter().filter(|d| matches(computer, &d.id, &d.name));
     let device = devices
         .next()
         .ok_or("Unknown personal computer. Check the device name in PuppyOne.")?;
     if devices.next().is_some() {
         return Err("Multiple computers have that name. Specify the computer ID.");
     }
-    if !device.online || device.state != "active" {
+    if !personal(device) {
+        return Err("Command execution requires a personal computer.");
+    }
+    if !device.online || device.state != "active" || device.inbound_paused == Some(true) {
         return Err("The selected computer is offline or paused.");
     }
     let choices: Vec<_> = device
@@ -81,7 +88,7 @@ pub(super) fn select(
     let index = match choices.len() {
         0 => {
             return Err(
-                "No SSH command access. Enable computer commands or a project terminal on the target.",
+                "No command access. Enable computer commands or a project terminal on the target.",
             );
         }
         1 => 0,
@@ -138,8 +145,13 @@ pub(super) async fn execute(
     confirm: impl FnOnce(&str) -> bool,
 ) -> Result<u32, String> {
     let devices = hosts.catalog().await.map_err(failure)?;
-    let Action::Ssh { computer, script } = action else {
-        return Err("Expected an SSH command.".into());
+    if let Action::List { json } = action {
+        let rows = devices.iter().map(Listing::device).collect::<Vec<_>>();
+        write_list(&rows, json, out)?;
+        return Ok(0);
+    }
+    let Action::Execute { computer, script } = action else {
+        return Err("Expected a computer execute command.".into());
     };
     let selected = select(&devices, computer, |labels| choose_project(labels, err))?;
     let details = format!(

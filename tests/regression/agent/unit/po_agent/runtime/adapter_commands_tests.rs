@@ -41,7 +41,6 @@ fn turn_start_carries_prompt_selection_and_every_reference_list() {
     let entry = json!({"kind": "workspace-entry", "path": "a.md"});
     round_trip(
         &TurnStart {
-            computer: None,
             prompt: "hello".into(),
             client_user_message_id: Some("user-1".into()),
             model: Some("m".into()),
