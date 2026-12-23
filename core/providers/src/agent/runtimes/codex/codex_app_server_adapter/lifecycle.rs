@@ -1,7 +1,17 @@
 //! Codex app-server connection lifecycle, inspection, session bootstrap, history, and disposal.
 use super::*;
+use crate::agent::contract::session_port::permission;
 
 impl CodexAppServerAdapter {
+    fn bind_thread(&self, id: String, result: &Value) {
+        *self.0.thread_id.borrow_mut() = Some(id);
+        *self.0.initial_approval.borrow_mut() = result
+            .get("approvalPolicy")
+            .filter(|p| p.is_string() || p.is_object())
+            .cloned();
+        self.0.approval_overridden.set(false);
+    }
+
     /// `adapter.connect()`.
     pub async fn connect(&self) -> AgentResult<()> {
         self.connect_with(true).await
@@ -212,7 +222,12 @@ impl CodexAppServerAdapter {
         Ok(json!({
             "account": account,
             "models": models,
-            "modes": [],
+            "modes": if inner.spawner.is_some() { json!([]) } else { json!([
+                { "id": permission::DEFAULT, "displayName": "Default", "isDefault": true },
+                { "id": permission::UNTRUSTED, "displayName": "Ask for untrusted commands" },
+                { "id": permission::ON_REQUEST, "displayName": "Ask on request" },
+                { "id": permission::NEVER, "displayName": "Never ask" },
+            ]) },
             "commands": [],
             "capabilities": *CODEX_CAPABILITIES,
             "runtime": {
@@ -352,7 +367,7 @@ impl CodexAppServerAdapter {
             result.get("thread").and_then(|t| t.get("id")),
             "Codex thread/start did not return a thread id.",
         )?;
-        *self.0.thread_id.borrow_mut() = Some(thread_id);
+        self.bind_thread(thread_id, &result);
         Ok(js::with(
             &normalize_provider_session(&result),
             "effort",
@@ -393,7 +408,7 @@ impl CodexAppServerAdapter {
             result.get("thread").and_then(|t| t.get("id")),
             "Codex thread/resume did not return a thread id.",
         )?;
-        *self.0.thread_id.borrow_mut() = Some(thread_id);
+        self.bind_thread(thread_id, &result);
         Ok(js::with(
             &normalize_provider_session(&result),
             "effort",

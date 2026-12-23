@@ -491,6 +491,88 @@ fn maps_current_generated_schema_notifications_to_provider_neutral_events() {
 }
 
 #[test]
+fn permission_picker_only_changes_approval_and_restores_the_native_policy() {
+    use crate::agent::contract::session_port::permission;
+    use crate::agent::runtime::adapter_commands::command;
+    run_local(async {
+        let connection = FakeConnection::new();
+        let original = json!({"granular":{"rules":false,"sandbox_approval":true}});
+        connection.result(
+            "thread/start",
+            json!({
+                "thread":{"id":"thread-1"}, "approvalPolicy": original
+            }),
+        );
+        connection.result("turn/start", json!({"turn":{"id":"turn-1"}}));
+        let adapter = adapter(&connection);
+        adapter.create_session(command(json!({}))).await.unwrap();
+        for mode in [
+            Some(permission::DEFAULT),
+            Some(permission::UNTRUSTED),
+            Some(permission::ON_REQUEST),
+            Some(permission::NEVER),
+            Some(permission::DEFAULT),
+            Some(permission::NEVER),
+            None,
+        ] {
+            adapter
+                .start_turn(command(json!({"prompt":"test", "mode": mode})))
+                .await
+                .unwrap();
+        }
+        assert!(
+            adapter
+                .start_turn(command(json!({
+                    "prompt":"test", "mode": permission::ACCEPT_EDITS
+                })))
+                .await
+                .is_err()
+        );
+        let starts = connection.requests_of("turn/start");
+        assert_eq!(starts.len(), 7);
+        assert!(starts[0].get("approvalPolicy").is_none());
+        assert_eq!(starts[1]["approvalPolicy"], "untrusted");
+        assert_eq!(starts[2]["approvalPolicy"], "on-request");
+        assert_eq!(starts[3]["approvalPolicy"], "never");
+        assert_eq!(starts[4]["approvalPolicy"], original);
+        assert_eq!(starts[6]["approvalPolicy"], original);
+        assert!(starts.iter().all(|p| p.get("sandboxPolicy").is_none()));
+
+        // A resumed binding supplies its own baseline, not the previous thread's.
+        connection.result(
+            "thread/resume",
+            json!({"thread":{"id":"other"}, "approvalPolicy":"on-request"}),
+        );
+        adapter
+            .resume_session(command(json!({"threadId":"other"})))
+            .await
+            .unwrap();
+        for mode in [permission::NEVER, permission::DEFAULT] {
+            adapter
+                .start_turn(command(json!({"prompt":"test", "mode":mode})))
+                .await
+                .unwrap();
+        }
+        assert_eq!(
+            connection.requests_of("turn/start")[8]["approvalPolicy"],
+            "on-request"
+        );
+        connection.result("thread/start", json!({"thread":{"id":"legacy"}}));
+        adapter.create_session(command(json!({}))).await.unwrap();
+        assert!(
+            adapter
+                .start_turn(command(json!({
+                    "prompt":"test", "mode":permission::NEVER
+                })))
+                .await
+                .is_err()
+        );
+        assert_eq!(connection.requests_of("turn/start").len(), 9);
+        adapter.dispose().await.unwrap();
+    });
+}
+
+#[test]
 fn normalizes_legacy_reasoning_effort_and_reuses_one_thread_across_follow_up_turns() {
     run_local(async {
         let connection = FakeConnection::new();
@@ -525,6 +607,9 @@ fn normalizes_legacy_reasoning_effort_and_reuses_one_thread_across_follow_up_tur
             &inspection["runtime"],
             &json!({ "id": "codex", "displayName": "Codex", "iconKey": "codex" }),
         );
+        assert_eq!(inspection["capabilities"]["modeSelection"], true);
+        assert_eq!(inspection["modes"][0]["id"], "approval:default");
+        assert_eq!(inspection["modes"].as_array().unwrap().len(), 4);
         assert_match(
             &inspection["models"][0],
             &json!({ "model": "gpt-5.5", "variants": ["low", "xhigh"], "defaultVariant": "xhigh" }),

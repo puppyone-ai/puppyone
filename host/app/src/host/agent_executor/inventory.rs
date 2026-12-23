@@ -113,7 +113,7 @@ impl AgentHostRuntimeDriver {
             selectable: r.selectable,
             ..RuntimeReadiness::default()
         });
-        let providers = if runnable(&inspection) {
+        let mut providers = if runnable(&inspection) {
             providers_from_inspection(&inspection, |_| None)
                 .into_iter()
                 .filter(|provider| provider.id == runtime_id)
@@ -121,7 +121,18 @@ impl AgentHostRuntimeDriver {
         } else {
             Vec::new()
         };
+        self.scope_permissions(&mut providers);
         Ok((providers, readiness))
+    }
+
+    fn scope_permissions(&self, providers: &mut [ProviderCapability]) {
+        if self.managed_guest_roots {
+            for provider in providers {
+                provider.modes.retain(|id| {
+                    !crate::agent::contract::session_port::permission::is_permission(id)
+                });
+            }
+        }
     }
 
     pub(super) fn inventory(
@@ -129,10 +140,13 @@ impl AgentHostRuntimeDriver {
         mode: AgentCatalogMode,
         refresh: bool,
     ) -> Result<AgentCatalog, SessionPortError> {
-        self.catalog_cache
+        let mut catalog = self
+            .catalog_cache
             .read(&self.catalog_revision, mode, refresh, || {
                 self.load_catalog(mode, refresh)
-            })
+            })?;
+        self.scope_permissions(&mut catalog.providers);
+        Ok(catalog)
     }
 
     fn load_catalog(
@@ -304,11 +318,19 @@ pub fn providers_from_inspection(
             .iter()
             .map(ProviderModelInfo::from_runtime_model)
             .collect();
-        let modes: Vec<String> = inspection
-            .modes
-            .as_ref()
-            .map(|list| list.iter().map(|m| m.id.clone()).collect())
-            .unwrap_or_default();
+        // Channel 1 uses the first mode as the default, not necessarily the
+        // first advertised by a native session.
+        let mut modes = Vec::new();
+        if inspection.capability(crate::agent::contract::dto::Capability::ModeSelection) {
+            let offered = inspection.mode_list();
+            for mode in offered
+                .iter()
+                .filter(|m| m.is_default)
+                .chain(offered.iter().filter(|m| !m.is_default))
+            {
+                modes.push(mode.id.clone());
+            }
+        }
         (model_infos, modes)
     };
     let selected = inspection

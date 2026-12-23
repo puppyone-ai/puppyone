@@ -716,6 +716,54 @@ fn draw(cx: &mut VisualTestContext) {
 }
 
 #[gpui::test]
+fn permission_picker_is_bound_to_the_offering_cloud_host(cx: &mut TestAppContext) {
+    use crate::agent::contract::session_port::{ProviderCapability, permission};
+    use po_client::features::session_ports::cloud_computer::CloudComputerHost;
+    let project = "project-modes";
+    let (_bench, launcher, tab, cx) = cloud_launcher(cx, project);
+    let slot = LauncherSlot::Tab(tab);
+    let reached = |cx: &mut VisualTestContext, device: &str| {
+        cx.update(|_, cx| {
+            crate::features::cloud::global_computer_agents(cx).update(cx, |s, cx| {
+                s.agents_mut().seed_reached(
+                    project,
+                    CloudComputerHost {
+                        device_id: device.into(),
+                        folder_id: "folder".into(),
+                        name: "Cloud".into(),
+                    },
+                    vec![ProviderCapability {
+                        id: "codex".into(),
+                        modes: vec![permission::DEFAULT.into(), permission::UNTRUSTED.into()],
+                        ..Default::default()
+                    }],
+                );
+                cx.notify();
+            });
+        });
+    };
+    reached(cx, "first");
+    draw(cx);
+    assert!(cx.debug_bounds("launcher-permission").is_none());
+    choose_cli(cx, project, "codex");
+    draw(cx);
+    for selector in ["launcher-permission", "launcher-permission-1"] {
+        let target = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_click(target, Modifiers::none());
+        cx.run_until_parked();
+        draw(cx);
+    }
+    let selected = |cx: &mut VisualTestContext| {
+        launcher.read_with(cx, |l, cx| {
+            l.draft_permission(slot, "codex", Some(project), cx)
+        })
+    };
+    assert_eq!(selected(cx), Ok(Some(permission::UNTRUSTED.into())));
+    reached(cx, "replacement");
+    assert_eq!(selected(cx), Err(()));
+}
+
+#[gpui::test]
 fn cloud_launcher_picker_shows_the_computers_clis_sign_in_and_models(cx: &mut TestAppContext) {
     const PROJECT: &str = "project-computer-picker";
     let (_workbench, launcher, tab, cx) = cloud_launcher(cx, PROJECT);
@@ -2461,6 +2509,20 @@ fn l1_launcher_shows_provider_parameter_pickers_persists_per_provider_routes_and
     };
     draw(cx);
 
+    let attach = cx.debug_bounds("launcher-attach-trigger").unwrap();
+    let permission = cx.debug_bounds("launcher-permission").unwrap();
+    assert!(permission.left() >= attach.right());
+    assert_eq!(attach.center().y, permission.center().y);
+    click(cx, "launcher-permission");
+    assert!(cx.debug_bounds("launcher-agent-popover").is_none());
+    click(cx, "launcher-permission-1");
+    assert!(cx.debug_bounds("launcher-permission-1").is_none());
+    assert!(launcher.read_with(cx, |l, _| l.pages.values().any(|p| {
+        p.permission
+            .as_ref()
+            .is_some_and(|(owner, value)| owner.runtime == "codex" && value == "plan")
+    })));
+
     // 1. No dangling controls below the composer; the session menu lists
     // flat models with the reasoning bar at its foot, no Mode row and no
     // caption naming the Agent.
@@ -2533,6 +2595,10 @@ fn l1_launcher_shows_provider_parameter_pickers_persists_per_provider_routes_and
     });
     assert_eq!(codex_route.model_id.as_deref(), Some("o3"));
     assert_eq!(codex_route.effort.as_deref(), Some("xhigh"));
+    assert_eq!(
+        codex_route.mode, None,
+        "permissions are not global preferences"
+    );
 
     // 3. Switching provider live to Cursor (the rail keeps the menu open)
     // shows Cursor's models; selecting Composer, which has no reasoning
@@ -2545,6 +2611,7 @@ fn l1_launcher_shows_provider_parameter_pickers_persists_per_provider_routes_and
     assert!(cx.debug_bounds("launcher-reasoning-footer").is_none());
     assert!(cx.debug_bounds("launcher-effort-0").is_none());
     card_holds(cx, "for a model without a reasoning bar");
+    assert!(launcher.read_with(cx, |l, _| l.pages.values().all(|p| p.permission.is_none())));
     let cursor_route = prefs.read_with(cx, |p, _| {
         p.state
             .agent_routing

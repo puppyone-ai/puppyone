@@ -1,8 +1,5 @@
-//! The person's routing: their preferred Agent and route (model, effort,
-//! mode) applied to a new session of a machine that reports its Agent state,
-//! and what they pick in the session's pickers remembered as the next
-//! preference. On any other machine a pick only sets the session's
-//! controls.
+//! Model and effort can be remembered as preferences. A mode chosen in
+//! the composer belongs only to this chat and overrides a legacy mode route.
 use super::{UnifiedChatConversation, UnifiedChatEvent};
 use crate::agent::contract::dto::Model;
 use crate::features::chat_session::{AgentSessionControlId, pending_preferences};
@@ -10,6 +7,11 @@ use crate::features::settings::{AgentRoutePatch, AgentRoutePreference};
 use gpui::Context;
 
 impl UnifiedChatConversation {
+    pub(super) fn choose_turn_mode(&mut self, value: String) {
+        self.setup.routing.preferred_route.mode = None;
+        self.session.set_turn_mode(value);
+    }
+
     /// The person picked `value` for the session control `id`.
     pub(in crate::features::chat_session) fn select_session_control(
         &mut self,
@@ -32,7 +34,7 @@ impl UnifiedChatConversation {
             match id {
                 AgentSessionControlId::Model => ctrl.set_controls(Some(value), None, None),
                 AgentSessionControlId::Effort => ctrl.set_controls(None, Some(value), None),
-                AgentSessionControlId::Mode => ctrl.set_controls(None, None, Some(value)),
+                AgentSessionControlId::Mode => self.choose_turn_mode(value),
             }
             cx.notify();
             return;
@@ -122,7 +124,8 @@ impl UnifiedChatConversation {
                 provider_id: state.selected_provider_id.clone(),
                 model_id: state.selected_model.clone(),
                 effort: state.selected_effort.clone(),
-                mode: state.selected_mode.clone(),
+                // A permission selected for one chat is not a global route.
+                mode: current.mode.clone(),
                 variant: current.variant.clone(),
             };
             if current != &next {
@@ -130,7 +133,7 @@ impl UnifiedChatConversation {
                     provider_id: Some(next.provider_id),
                     model_id: Some(next.model_id),
                     effort: Some(next.effort),
-                    mode: Some(next.mode),
+                    mode: None,
                     variant: None,
                 }));
             }
@@ -189,22 +192,16 @@ impl UnifiedChatConversation {
                 }
             }
             AgentSessionControlId::Mode => {
-                self.session.set_controls(None, None, Some(value.clone()));
-                self.setup.sent_route.2 = Some(value.clone());
-                AgentRoutePreference {
-                    provider_id: state.selected_provider_id.clone(),
-                    model_id: state.selected_model.clone(),
-                    effort: state.selected_effort.clone(),
-                    mode: Some(value),
-                    ..preferred
-                }
+                self.choose_turn_mode(value);
+                return;
             }
         };
         // A controller wake can beat the enclosing window's preference
         // subscription. Never reapply the old model over the person's pick.
         self.setup.routing.preferred_route = route.clone();
-        cx.emit(UnifiedChatEvent::PreferredRoute(
-            AgentRoutePatch::replacing(&route),
-        ));
+        cx.emit(UnifiedChatEvent::PreferredRoute(AgentRoutePatch {
+            mode: None,
+            ..AgentRoutePatch::replacing(&route)
+        }));
     }
 }

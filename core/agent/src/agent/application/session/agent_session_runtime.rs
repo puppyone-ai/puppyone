@@ -314,7 +314,11 @@ impl AgentSessionRuntime {
             (
                 state.selected_model.clone(),
                 state.selected_effort.clone(),
-                state.selected_mode.clone(),
+                // Approvals apply only at validated turn start, not at native
+                // session creation or when resuming another sender's turn.
+                state.selected_mode.clone().filter(|m| {
+                    !crate::agent::contract::session_port::permission::is_permission(m)
+                }),
             )
         };
         let selection = SessionSelection {

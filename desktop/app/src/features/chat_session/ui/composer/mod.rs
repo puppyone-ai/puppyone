@@ -59,6 +59,7 @@ pub struct ComposerInput {
     pub placeholder: String,
     pub hide_placeholder: bool,
     pub runtime_label: String,
+    pub runtime_id: Option<String>,
     /// The Agent's brand mark for the session trigger.
     pub runtime_icon_key: Option<String>,
     pub running: bool,
@@ -110,6 +111,7 @@ impl ComposerInput {
             placeholder: view.composer_placeholder.clone(),
             hide_placeholder: false,
             runtime_label: view.runtime.runtime_label.clone(),
+            runtime_id: state.selected_runtime_id.clone(),
             runtime_icon_key: view.runtime.runtime_icon_key.clone(),
             running: view.running,
             stopping: state.stopping,
@@ -658,6 +660,7 @@ impl ComposerView {
                 .child(self.input.clone())
                 .into_any_element(),
             leading,
+            permission: self.render_permission(&view, cx),
             picker: unified_control,
             primary,
         };
