@@ -9,6 +9,29 @@ type Push = { subscription_id: string } & (
 type Frame = { id: number; push?: Push; result?: unknown; error?: string | { code?: string; kind?: string } };
 type Listener = { events: (events: RunEvent[]) => void; closed: (reason: string) => void };
 
+// wasm-bindgen keeps &self borrowed until each async method settles. Abort
+// closes the socket and rejects callers immediately. Only destruction of the
+// borrowed handle must wait, including when the underlying operation rejects.
+const borrows = new WeakMap<object, Set<Promise<unknown>>>();
+
+function track<T>(handle: object, call: Promise<T>): Promise<T> {
+  let pending = borrows.get(handle);
+  if (!pending) {
+    pending = new Set();
+    borrows.set(handle, pending);
+  }
+  pending.add(call);
+  const done = () => pending.delete(call);
+  void call.then(done, done);
+  return call;
+}
+
+function dispose(handle: { free(): void }) {
+  const pending = borrows.get(handle);
+  if (pending?.size) void Promise.allSettled(pending).then(() => handle.free());
+  else handle.free();
+}
+
 export class RpcChannel {
   private sequence = 0;
   private pending = new Map<number, Reply>();
@@ -21,7 +44,7 @@ export class RpcChannel {
   constructor(session: Session, private files: boolean, signal: AbortSignal) {
     signal.throwIfAborted();
     signal.addEventListener('abort', () => this.close(), { once: true });
-    this.port = session.open(files, (bytes: Uint8Array) => this.receive(bytes));
+    this.port = track(session, session.open(files, (bytes: Uint8Array) => this.receive(bytes)));
   }
 
   private close() {
@@ -31,7 +54,7 @@ export class RpcChannel {
     this.pending.clear();
     for (const listener of this.listeners.values()) listener.closed('disconnected');
     this.listeners.clear();
-    void this.port.then(port => port.free(), () => {});
+    void this.port.then(dispose, () => {});
   }
 
   private dispatch(push: Push) {
@@ -108,7 +131,7 @@ export class RpcChannel {
     const operation = new Promise<unknown>((resolve, reject) => {
       this.pending.set(id, { resolve: result => { accept?.(result as T); resolve(result); }, reject });
       void this.port.then(port => {
-        if (this.pending.has(id)) return port.write(data);
+        if (this.pending.has(id)) return track(port, port.write(data));
       }).catch(reject);
     });
     // Match the native Host client for slow runtime discovery. Leave interactive
@@ -138,7 +161,7 @@ export function keepAlive(session: Pick<Session, 'ping'>, controller: AbortContr
     if (pending) return;
     pending = true;
     deadline = setTimeout(() => controller.abort(), 20000);
-    void session.ping().then(() => {
+    void track(session, session.ping()).then(() => {
       clearTimeout(deadline);
       pending = false;
     }, () => controller.abort());
@@ -149,13 +172,13 @@ export function keepAlive(session: Pick<Session, 'ping'>, controller: AbortContr
   }, { once: true });
 }
 
-function channels(session: Session, controller: AbortController): HostConnection {
+export function channels(session: Session, controller: AbortController): HostConnection {
   const { signal } = controller;
   let chat: RpcChannel | undefined;
   let catalog: RpcChannel | undefined;
   let files: RpcChannel | undefined;
   keepAlive(session, controller);
-  signal.addEventListener('abort', () => session.free(), { once: true });
+  signal.addEventListener('abort', () => dispose(session), { once: true });
   return {
     // Adapter discovery may take a minute. Use another subsystem on the same
     // authenticated SSH session so reads and sends never queue behind it.
@@ -187,7 +210,8 @@ async function start(caller: Caller, registration: string, folder: string, contr
     } else socket.send(data);
   });
   signal.addEventListener('abort', () => {
-    void tunnel.receive(new Uint8Array()).catch(() => {}).finally(() => tunnel.free());
+    void track(tunnel, tunnel.receive(new Uint8Array())).catch(() => {});
+    dispose(tunnel);
   }, { once: true });
   // The signed folder relay and the short-lived SSH certificate have
   // independent proofs. Start both now, but authenticate SSH only when
@@ -204,7 +228,7 @@ async function start(caller: Caller, registration: string, folder: string, contr
       ws.onmessage = event => {
         if (signal.aborted) return;
         if (ready && event.data instanceof ArrayBuffer) {
-          void tunnel.receive(new Uint8Array(event.data)).catch(() => controller.abort());
+          void track(tunnel, tunnel.receive(new Uint8Array(event.data))).catch(() => controller.abort());
           return;
         }
         try {
@@ -221,7 +245,7 @@ async function start(caller: Caller, registration: string, folder: string, contr
   };
   const [issued] = await Promise.all([certificate(caller, registration, tunnel.public_key(), signal), open()]);
   signal.throwIfAborted();
-  const session = await tunnel.connect(folder, issued.certificate, issued.host_key);
+  const session = await track(tunnel, tunnel.connect(folder, issued.certificate, issued.host_key));
   if (signal.aborted) {
     session.free();
     throw new Error('disconnected');

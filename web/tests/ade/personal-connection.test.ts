@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { keepAlive, RpcChannel, type HostConnection } from '@/features/ade/personal/connection';
+import { channels, keepAlive, RpcChannel, type HostConnection } from '@/features/ade/personal/connection';
 import { readDirectory, submit } from '@/features/ade/personal/directory';
 import { HostReads, IdleLinks } from '@/features/ade/personal/hostResources';
 import type { Caller } from '@/features/ade/personal/identity';
@@ -94,6 +94,39 @@ describe('personal Host Channel 1', () => {
       await vi.advanceTimersByTimeAsync(31000);
       expect(controller.signal.aborted).toBe(true);
       expect(ping).toHaveBeenCalledTimes(1);
+    } finally { controller.abort(); vi.useRealTimers(); }
+  });
+
+  it('aborts immediately but waits for all borrowed session and port handles before freeing them', async () => {
+    vi.useFakeTimers();
+    const controller = new AbortController();
+    try {
+      let done!: () => void;
+      let stopPing!: () => void;
+      let stopOpen!: () => void;
+      const port = { write: () => new Promise<void>(resolve => { done = resolve; }), free: vi.fn() };
+      const session = {
+        ping: () => new Promise<void>(resolve => { stopPing = resolve; }),
+        open: vi.fn().mockResolvedValueOnce(port).mockImplementationOnce(() =>
+          new Promise((_, reject) => { stopOpen = () => reject(new Error('closed')); })),
+        free: vi.fn(),
+      };
+      const client = channels(session as unknown as Session, controller);
+      const chat = expect(client.chat({})).rejects.toThrow('disconnected');
+      const files = expect(client.files({})).rejects.toThrow('disconnected');
+      await vi.advanceTimersByTimeAsync(10000);
+      controller.abort();
+      await Promise.all([chat, files]);
+      expect(port.free).not.toHaveBeenCalled();
+      expect(session.free).not.toHaveBeenCalled();
+      done();
+      stopPing();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(port.free).toHaveBeenCalledOnce();
+      expect(session.free).not.toHaveBeenCalled();
+      stopOpen();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(session.free).toHaveBeenCalledOnce();
     } finally { controller.abort(); vi.useRealTimers(); }
   });
 
