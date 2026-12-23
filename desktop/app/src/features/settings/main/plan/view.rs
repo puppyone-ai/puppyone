@@ -171,7 +171,7 @@ impl SettingsWorkspaceSurface {
         let snapshot = &page.snapshot;
         let mut section = SettingsSection::new(tr("settings.seats.title"));
         if signed_in && space.is_none() {
-            section = section.child(SettingsNote::new(tr("settings.space.choose")));
+            section = section.child(SettingsNote::new(tr("native.organization.choose")));
         }
         let waiting = signed_in && space.is_some();
         let member_without_summary =

@@ -83,7 +83,7 @@ impl Page {
             Self::Account => "settings.account.title",
             Self::Space => "settings.space.membersAndSettings",
             Self::Plan => "settings.seats.title",
-            Self::SpaceSettings => "settings.space.settings",
+            Self::SpaceSettings => "native.organization.settings",
             Self::General => "settings.general.title",
             Self::Appearance => "settings.appearance.title",
             Self::Typography => "settings.typography.title",
@@ -204,7 +204,7 @@ pub fn foot(visibility: Visibility) -> Foot {
     if scope.is_some_and(|s| s.owner) {
         items.push(item(
             SpaceSettings,
-            "settings.space.settings",
+            "native.organization.settings",
             "sliders-horizontal",
         ));
     }
