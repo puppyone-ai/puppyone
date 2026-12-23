@@ -445,3 +445,51 @@ fn signed_personal_home_serves_owner_files_and_agent_without_restoring_a_removed
     );
     host.dispose();
 }
+
+#[test]
+fn device_exec_needs_explicit_local_consent_and_rotates_without_a_project_or_sandbox() {
+    let temp = tempfile::tempdir().unwrap();
+    let host = HostService::with_access(
+        temp.path().join("host"),
+        vec![],
+        "0.4.0",
+        Some(Arc::new(|_| Arc::new(Unreachable))),
+        Arc::new(|| Box::new(MemoryKeys::default())),
+        None,
+        FolderAccess::personal(true, false),
+        super::super::access::AgentAuthority::PersonalOwner,
+    );
+    host.configure(API).unwrap();
+    let change = |on: bool| host.call("setDeviceExec", &json!({"enabled": on}));
+    assert!(change(true).is_err());
+    host.set_person(Some(Arc::new(App::default())));
+    let state = host
+        .call(
+            "ensurePresence",
+            &json!({"name":"Mac", "accountId": ACCOUNT, "generation":"g1"}),
+        )
+        .unwrap();
+    if !host.device_exec_available() {
+        assert!(change(true).is_err());
+        return;
+    }
+    assert_eq!(state["deviceExec"], false);
+    assert_eq!(change(true).unwrap()["deviceExec"], true);
+    let old = host.sharing().device_exec.unwrap().1;
+    let ssh = host
+        .services()
+        .unwrap()
+        .ssh
+        .lock()
+        .unwrap()
+        .clone()
+        .unwrap();
+    assert!(ssh.device_endpoint(&old).is_some());
+    assert_eq!(change(false).unwrap()["deviceExec"], false);
+    assert!(ssh.device_endpoint(&old).is_none());
+    change(true).unwrap();
+    assert_ne!(host.sharing().device_exec.unwrap().1, old);
+    host.stop_sharing().unwrap();
+    assert!(host.sharing().device_exec.is_none());
+    host.dispose();
+}

@@ -823,7 +823,7 @@ fn resumes_metadata_only_and_restores_paginated_turns_and_items_in_transcript_or
         assert!(resume.get("approvalPolicy").is_none() && resume.get("sandbox").is_none());
         let tools = resume["config"]["mcp_servers"].as_object().unwrap();
         let spec = tools.values().next().unwrap();
-        assert_eq!(spec["tools"]["computer_bash"]["approval_mode"], "prompt");
+        assert_eq!(spec["tools"]["computer_ssh"]["approval_mode"], "prompt");
         assert_eq!(resume["excludeTurns"], true);
         assert_eq!(connection.requests_of("thread/turns/list").len(), 2);
         assert_eq!(connection.requests_of("thread/items/list").len(), 2);
@@ -1916,30 +1916,28 @@ fn computer_approval_binds_one_native_call_to_the_selected_turn() {
             .iter()
             .next()
             .unwrap();
-        assert_eq!(spec["tools"]["computer_bash"]["approval_mode"], "prompt");
-        assert_eq!(spec["enabled_tools"], json!(["computer_bash"]));
+        assert_eq!(spec["tools"]["computer_ssh"]["approval_mode"], "prompt");
+        assert_eq!(spec["enabled_tools"], json!(["computer_ssh"]));
         assert!(spec["tools"].get("computer_files").is_none());
         let directory = std::path::Path::new(spec["args"][1].as_str().unwrap());
         let count = || std::fs::read_dir(directory).unwrap().count();
-        let path = std::env::temp_dir()
-            .join("po-turn-fixture")
-            .join(crate::agent::contract::session_port::ComputerReference::binary_name());
+        let path = std::env::temp_dir().join("po-turn-fixture");
         adapter
             .start_turn(command(json!({
-                "prompt":"Check @CNM", "computer":{"alias":"CNM","executable":path}
+                "prompt":"Check @CNM", "computer":{"alias":"CNM","endpoint":path}
             })))
             .await
             .unwrap();
         let first = &connection.requests_of("turn/start")[0];
         assert!(first.get("approvalPolicy").is_none());
-        assert!(first["input"].to_string().contains("computer_bash"));
+        assert!(first["input"].to_string().contains("computer_ssh"));
         assert!(!first.to_string().contains("po-turn-fixture"));
         let ask = |id, turn, alias| {
             connection.emit(request(json!({
                 "method":"mcpServer/elicitation/request","id":id,"params":{
                     "threadId":"thread-1","turnId":turn,"mode":"form","serverName":server,
-                    "_meta":{"codex_approval_kind":"mcp_tool_call","tool_name":"computer_bash",
-                        "tool_params":{"computer":alias,"script":"ls -la"}}
+                    "_meta":{"codex_approval_kind":"mcp_tool_call","tool_name":"computer_ssh",
+                        "tool_params":{"computer":alias,"command":"ls -la"}}
                 }
             })))
         };
@@ -1961,7 +1959,7 @@ fn computer_approval_binds_one_native_call_to_the_selected_turn() {
             event["payload"]["command"]
                 .as_str()
                 .unwrap()
-                .contains("@CNM")
+                .contains("ssh CNM")
         );
         assert_eq!(
             event["payload"]["availableDecisions"],

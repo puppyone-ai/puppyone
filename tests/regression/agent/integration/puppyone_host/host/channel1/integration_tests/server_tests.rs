@@ -1381,10 +1381,10 @@ mod lifecycle {
         let send = |id: &str, explicit| {
             let mut t = turn(id);
             t.parts.push(InputPart::Computer(ComputerReference {
+                shell: Default::default(),
                 alias: selected.alias.clone(),
-                executable: home
+                endpoint: home
                     .join(format!("po-turn-{id}"))
-                    .join(ComputerReference::binary_name())
                     .to_string_lossy()
                     .into_owned(),
                 intent: Some(Box::new(ComputerIntent {

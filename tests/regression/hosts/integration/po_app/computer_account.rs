@@ -16,7 +16,7 @@ async fn client(path: &Path) -> Session {
 async fn login_lock_is_released_before_command_and_logout_revokes_all_generations() {
     let dir = tempfile::tempdir().unwrap();
     let (desktop, _) = account_fixture();
-    let action = Action::Bash {
+    let action = Action::Ssh {
         computer: "Studio Mac",
         script: "pwd",
     };

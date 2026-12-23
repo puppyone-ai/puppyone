@@ -5,6 +5,17 @@
 /// its own endpoint and never opens the terminal user's Computer account.
 pub const MANAGED_AGENT_ENV: &str = "PUPPYONE_MANAGED_AGENT";
 
+/// Device-wide SSH commands must never inherit a privileged Host token.
+pub fn unprivileged_user() -> bool {
+    #[cfg(unix)]
+    // SAFETY: geteuid and getuid do not take pointers or change process state.
+    unsafe {
+        libc::geteuid() != 0 && libc::geteuid() == libc::getuid()
+    }
+    #[cfg(windows)]
+    windows::unprivileged_user()
+}
+
 mod pipes;
 mod signals;
 #[cfg(unix)]
@@ -198,16 +209,6 @@ pub fn detach_daemon_std(command: &mut Command) {
     windows::detach_daemon_std(command);
     #[cfg(not(windows))]
     let _ = command;
-}
-
-/// Publish the current executable under a private, temporary CLI name.
-/// A Windows hard link does not require symlink privileges.
-pub fn link_current_executable(path: &Path) -> std::io::Result<()> {
-    let exe = std::env::current_exe()?;
-    #[cfg(unix)]
-    return std::os::unix::fs::symlink(exe, path);
-    #[cfg(not(unix))]
-    std::fs::hard_link(exe, path)
 }
 
 /// Invoke a literal executable path in the native shell (PowerShell or sh).

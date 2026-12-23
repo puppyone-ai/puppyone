@@ -125,17 +125,14 @@ where
     } else {
         None
     };
-    // Only hand native STUN / UDP TURN URLs to webrtc-ice 0.17.
+    // No host or STUN candidates. TURN/TLS enters via the local UDP adapter.
     let mut rtc_servers: Vec<_> = ice_servers
         .into_iter()
         .filter_map(|s| {
             let urls: Vec<String> = s
                 .urls
                 .into_iter()
-                .filter(|u| {
-                    u.starts_with("stun:")
-                        || (u.starts_with("turn:") && !u.contains("transport=tcp"))
-                })
+                .filter(|u| u.starts_with("turn:") && !u.contains("transport=tcp"))
                 .collect();
             if urls.is_empty() {
                 None
@@ -152,8 +149,13 @@ where
         rtc_servers.push(server);
         relay
     });
+    if rtc_servers.is_empty() {
+        return Err(TransportError::Protocol);
+    }
     let pc = Arc::new(
         api.new_peer_connection(RTCConfiguration {
+            ice_transport_policy:
+                webrtc::peer_connection::policy::ice_transport_policy::RTCIceTransportPolicy::Relay,
             ice_servers: rtc_servers,
             ..Default::default()
         })

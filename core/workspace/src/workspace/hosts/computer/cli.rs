@@ -1,8 +1,7 @@
-//! A provider launches the installed desktop binary under a per-turn CLI
-//! name. The client owns the local endpoint, account and selected target.
-//! The CLI never loads the desktop account or an SSH private key.
+//! The installed application enters SSH client mode before single-instance
+//! routing. Only this turn's private IPC endpoint knows the selected target.
 pub mod stdio;
-use super::{Hosts, Output, Target};
+use super::{ComputerShell, Hosts, Output, Target};
 use crate::agent::contract::session_port::ComputerReference;
 use crate::platform::{fs, local_ipc};
 use crate::workspace::hosts::remote::runtime;
@@ -19,15 +18,19 @@ use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
 /// Both the standalone binary and the private turn endpoint use this exact grammar.
-pub fn parse_bash(args: &[String]) -> Option<(&str, &str)> {
-    let [op, name, separator, script] = args else {
+pub fn parse_ssh(args: &[String]) -> Option<(&str, &str)> {
+    let [op, name, script] = args else {
         return None;
     };
-    (op == "bash" && !name.trim().is_empty() && separator == "--" && valid_script(script))
-        .then_some((name.as_str(), script.as_str()))
+    (op == "ssh"
+        && !name.trim().is_empty()
+        && !name.starts_with('-')
+        && !name.chars().any(char::is_control)
+        && valid_command(script))
+    .then_some((name.as_str(), script.as_str()))
 }
 
-pub(super) fn valid_script(script: &str) -> bool {
+pub(super) fn valid_command(script: &str) -> bool {
     !script.trim().is_empty() && !script.contains('\0') && script.len() <= 65536
 }
 
@@ -38,7 +41,7 @@ const EXIT: u8 = 3;
 const UNKNOWN: &str = "Computer command outcome unknown. Do not retry automatically.";
 const LIFETIME: Duration = Duration::from_secs(30 * 60);
 
-/// A mention names a computer. Only a specific project can authorize exec.
+/// A mention names a computer. The target Host controls the authorized scope.
 /// For an ambiguous selection the client returns an index into the pinned
 /// candidates. Neither the agent nor a later catalog update can add a target.
 pub enum CommandAccess {
@@ -62,11 +65,11 @@ impl CommandAccess {
     // Poll lazily on the first valid exec. Even concurrent callers share
     // one decision, including cancellation, until the lease is dropped.
     async fn resolve(self) -> Result<Target, &'static str> {
-        let denied = "No project was selected for this turn. Do not run this command elsewhere.";
+        let denied = "No scope was selected for this turn. Do not run this command elsewhere.";
         match self {
             Self::Folder(target) => Ok(target),
             Self::MentionOnly => Err(
-                "No authorized Bash project for this selection. Home is not a command target. The target Host needs a supported sandbox and a writable project with Terminal enabled. No command was sent. Do not run it elsewhere.",
+                "No SSH command access in this selection. The owner can enable computer commands or a project terminal on the target, then select the computer again. No command was sent. Do not run it elsewhere.",
             ),
             Self::Ask { folders, request } => {
                 let (reply, answer) = oneshot::channel();
@@ -100,18 +103,28 @@ impl Lease {
         access: impl Into<CommandAccess>,
         alias: String,
     ) -> io::Result<Self> {
-        let folder = access.into().resolve().boxed().shared();
+        let access = access.into();
+        let shell = match &access {
+            CommandAccess::Folder(target) => target.shell,
+            CommandAccess::Ask { folders, .. } => folders
+                .first()
+                .filter(|first| folders.iter().all(|t| t.shell == first.shell))
+                .map_or(ComputerShell::Multiple, |t| t.shell),
+            CommandAccess::MentionOnly => ComputerShell::Unavailable,
+        };
+        let folder = access.resolve().boxed().shared();
         let directory = tempfile::Builder::new()
             .prefix("po-turn-")
             .rand_bytes(20)
             .tempdir()?;
         let dir = directory.path();
         fs::set_private_dir_permissions(dir)?;
-        let binary = dir.join(ComputerReference::binary_name());
+
         let reference = ComputerReference {
+            shell,
             intent: None,
             alias: alias.clone(),
-            executable: binary
+            endpoint: dir
                 .to_str()
                 .ok_or_else(|| io::Error::other("Invalid CLI path"))?
                 .to_owned(),
@@ -119,7 +132,6 @@ impl Lease {
         if !reference.valid() {
             return Err(io::Error::other("Invalid computer selection"));
         }
-        crate::platform::process::link_current_executable(&binary)?;
         let mut token = [0u8; 32];
         getrandom::fill(&mut token).map_err(|_| io::Error::other("IPC unavailable"))?;
         fs::open_private_create_new(&dir.join("token"))?.write_all(&token)?;
@@ -189,7 +201,7 @@ async fn respond(
     alias: &str,
     args: &[String],
 ) -> io::Result<()> {
-    let code = match parse_bash(args) {
+    let code = match parse_ssh(args) {
         Some((name, script)) if name == alias => {
             let target = tokio::select! {
                 _ = stream.read_u8() => return Ok(()),
@@ -204,7 +216,7 @@ async fn respond(
             };
             let result = tokio::select! {
                 _ = stream.read_u8() => return Ok(()),
-                result = hosts.computer_bash(&target, script) => result,
+                result = hosts.computer_ssh(&target, script) => result,
             };
             match result {
                 Ok(mut command) => loop {
@@ -235,7 +247,7 @@ async fn respond(
             frame(
                 stream,
                 STDERR,
-                format!("Usage: computer bash {alias} -- 'SCRIPT'\n").as_bytes(),
+                format!("Usage: computer ssh {alias} 'COMMAND'\n").as_bytes(),
             )
             .await?;
             2
@@ -252,20 +264,24 @@ async fn exit_status(stream: &mut local_ipc::Stream, code: u32) -> io::Result<()
 /// Run before single-instance routing, window setup or account initialization.
 pub fn dispatch() -> Option<i32> {
     let mut args = std::env::args_os();
-    let path = std::path::PathBuf::from(args.next()?);
-    if path.file_stem()? != "computer" {
-        if args.next().as_deref() != Some(stdio::SWITCH.as_ref()) {
-            return None;
-        }
+    args.next()?;
+    let mode = args.next()?;
+    if mode == stdio::SWITCH {
         let Some(dir) = args.next() else {
             return Some(2);
         };
         return Some(if stdio::run(dir.into()).is_ok() { 0 } else { 1 });
     }
-    let dir = path.parent()?;
-    if !dir.file_name()?.to_str()?.starts_with("po-turn-") {
+    if mode != ComputerReference::TURN_SWITCH {
         return None;
     }
+    let Some(endpoint) = args.next().and_then(|s| s.into_string().ok()) else {
+        return Some(2);
+    };
+    if !ComputerReference::valid_endpoint(&endpoint) {
+        return Some(2);
+    }
+    let dir = Path::new(&endpoint);
     let Ok(argv) = args
         .map(|arg| arg.into_string())
         .collect::<Result<Vec<_>, _>>()

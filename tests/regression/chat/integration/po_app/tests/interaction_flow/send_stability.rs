@@ -406,7 +406,7 @@ fn computer_picker_in_first_turn_passes_a_reference_only_after_selection(cx: &mu
     let turns = chat.machine.turns.lock().unwrap();
     let next = turns[1].computer().unwrap();
     assert_eq!(turns[1].prompt_text(), "continue");
-    assert_ne!(first.executable, next.executable);
+    assert_ne!(first.endpoint, next.endpoint);
     assert!(!next.intent.as_ref().unwrap().explicit);
     assert_eq!(
         first.intent.unwrap().selection,

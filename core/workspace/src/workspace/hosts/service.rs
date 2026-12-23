@@ -102,6 +102,9 @@ pub fn is_host_route(route: &str) -> bool {
 struct Sharing {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     screen: Option<super::screen::Grant>,
+    // Owned by the exact account + registration in active. Never inferred from Home.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    device_exec: Option<(Owner, String)>,
     deployment: Option<String>,
     #[serde(default)]
     paused: bool,
@@ -485,6 +488,7 @@ impl HostService {
         {
             let _ = self.save(|s| {
                 if active {
+                    s.device_exec = None;
                     s.active = None
                 }
                 if s.screen.as_ref().is_some_and(|grant| &grant.owner == owner) {
@@ -513,7 +517,13 @@ impl HostService {
         if sharing.paused || services.connector.is_active() {
             return;
         }
-        let Some(owner) = sharing.active.filter(|o| services.registry.has_active(o)) else {
+        let Some(owner) = sharing.active.filter(|o| {
+            services.registry.has_active(o)
+                || sharing
+                    .device_exec
+                    .as_ref()
+                    .is_some_and(|(who, _)| who == o && self.device_exec_available())
+        }) else {
             let presence = services.presence.lock().unwrap().clone();
             if let Some(owner) = presence {
                 services.connector.announce(owner);
@@ -547,6 +557,12 @@ impl HostService {
         );
         if self.authority == super::access::AgentAuthority::PersonalOwner {
             ssh.enable_computer_cli();
+            if let Some((who, id)) = sharing.device_exec
+                && who == owner
+                && self.device_exec_available()
+            {
+                ssh.set_device_grant(Some(id));
+            }
         }
         ssh.git = self
             .sandbox
@@ -592,13 +608,14 @@ impl HostService {
             if let Some(previous) = current {
                 previous.connector.stop();
                 if let Some(ssh) = previous.ssh.lock().unwrap().take() {
-                    ssh.close_all();
+                    ssh.shutdown();
                 }
             }
             if self.sharing().deployment.as_ref() != Some(&deployment) {
                 self.save(|s| {
                     s.deployment = Some(deployment.clone());
                     s.screen = None;
+                    s.device_exec = None;
                     s.active = None;
                 })?;
             }
@@ -613,6 +630,53 @@ impl HostService {
             && self.authority == super::access::AgentAuthority::PersonalOwner
             && !crate::platform::paths::isolated_host()
     }
+    fn device_exec_available(&self) -> bool {
+        self.screen_available() && crate::platform::process::unprivileged_user()
+    }
+
+    fn set_device_exec(&self, enabled: bool) -> Result<Value, String> {
+        let _serial = self.serial.lock().unwrap();
+        let services = self.services()?;
+        let grant = if enabled {
+            if !self.device_exec_available() || self.sharing().paused {
+                return Err(SHARING_UNAVAILABLE.into());
+            }
+            let (_, session) = self.session(&services)?;
+            let owner = services
+                .presence
+                .lock()
+                .unwrap()
+                .clone()
+                .filter(|o| o.account_id == session.user_id)
+                .ok_or("Sign in on this computer first.")?;
+            if self.sharing().active.as_ref().is_some_and(|o| o != &owner) {
+                return Err(SHARING_UNAVAILABLE.into());
+            }
+            Some((owner, uuid::Uuid::new_v4().to_string()))
+        } else {
+            None
+        };
+        self.save(|s| {
+            if let Some((owner, _)) = &grant {
+                s.active = Some(owner.clone());
+            }
+            s.device_exec = grant.clone();
+        })?;
+        let ssh = services.ssh.lock().unwrap().clone();
+        if let Some(ssh) = ssh {
+            ssh.set_device_grant(grant.and_then(|(o, id)| {
+                (o.device_id == ssh.identity.device && o.account_id == ssh.identity.account)
+                    .then_some(id)
+            }));
+        } else if enabled {
+            // Upgrade an announcement-only socket without requiring a shared folder.
+            services.connector.stop();
+            self.connect_active(&services);
+        }
+        self.emit("status", self.status_value(false));
+        Ok(self.status())
+    }
+
     fn set_screen(&self, mode: &str) -> Result<Value, String> {
         let _serial = self.serial.lock().unwrap();
         let grant = match mode {
@@ -680,6 +744,8 @@ impl HostService {
             "hostProtocol": super::control::HOST_PROTOCOL,
             "appVersion": self.app_version,
             "screenMode": screen_mode,
+            "deviceExec": self.device_exec_available().then(|| sharing.device_exec.as_ref()
+                .is_some_and(|(owner,_)| Some(owner) == registered.as_ref().or(sharing.active.as_ref()))),
             "screenViewing": services.as_ref().is_some_and(|s|s.connector.viewing()),
             "machineId": self.machine_id, // legacy IPC
             "stableDeviceId": self.machine_id, "registrationId": device,
@@ -902,6 +968,7 @@ impl HostService {
             self.save(|s| {
                 s.active = None;
                 s.screen = None;
+                s.device_exec = None;
             })?;
         }
         if let Some(stale) = sharing.active.as_ref().or(previous.as_ref())
@@ -1018,7 +1085,7 @@ impl HostService {
         *services.owner.lock().unwrap() = None;
         services.connector.stop();
         if let Some(ssh) = services.ssh.lock().unwrap().take() {
-            ssh.close_all();
+            ssh.shutdown();
         }
     }
 
@@ -1188,15 +1255,19 @@ impl HostService {
                 )
                 .map(|_| ())
         });
-        if self.sharing().active.as_ref() == Some(&owner) && !services.registry.has_active(&owner) {
+        if self.sharing().active.as_ref() == Some(&owner)
+            && !services.registry.has_active(&owner)
+            && self.sharing().device_exec.is_none()
+        {
             *services.owner.lock().unwrap() = None;
             services.connector.stop();
             if let Some(ssh) = services.ssh.lock().unwrap().take() {
-                ssh.close_all();
+                ssh.shutdown();
             }
             self.save(|s| {
                 s.active = None;
                 s.screen = None;
+                s.device_exec = None;
             })?;
             self.connect_active(&services);
         }
@@ -1210,7 +1281,7 @@ impl HostService {
         if self.sharing().active.as_ref() != Some(owner) {
             services.connector.stop();
             if let Some(ssh) = services.ssh.lock().unwrap().take() {
-                ssh.close_all();
+                ssh.shutdown();
             }
             self.save(|s| s.active = Some(owner.clone()))?;
             if self.authority == super::access::AgentAuthority::PersonalOwner {
@@ -1233,6 +1304,7 @@ impl HostService {
         self.save(|s| {
             s.active = None;
             s.screen = None;
+            s.device_exec = None;
         })?;
         self.emit("status", self.status_value(false));
         Ok(true)
@@ -1244,7 +1316,7 @@ impl HostService {
             if paused {
                 services.connector.stop();
                 if let Some(ssh) = services.ssh.lock().unwrap().as_ref() {
-                    ssh.close_all();
+                    ssh.shutdown();
                 }
             } else {
                 self.connect_active(&services);
@@ -1282,7 +1354,7 @@ impl HostService {
             services.connector.stop();
             let ssh = services.ssh.lock().unwrap().take();
             if let Some(ssh) = ssh {
-                ssh.close_all();
+                ssh.shutdown();
             }
         }
     }
@@ -1295,6 +1367,9 @@ impl HostService {
         let text = |key: &str| params[key].as_str().unwrap_or_default().to_owned();
         fn value<T: Serialize>(result: Result<T, String>) -> Result<Value, String> {
             result.and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+        }
+        if method == "setDeviceExec" {
+            return self.set_device_exec(params["enabled"].as_bool().ok_or("Invalid setting.")?);
         }
         if method == "setScreenAccess" {
             return self.set_screen(&text("mode"));

@@ -2087,12 +2087,10 @@ fn computer_is_local_only_and_never_part_of_the_display_prompt() {
     use crate::agent::contract::protocol::{AgentRequest, StartTurn};
     let dir = std::env::temp_dir().join("po-turn-test");
     let computer = ComputerReference {
+        shell: Default::default(),
         intent: None,
         alias: "CNM".into(),
-        executable: dir
-            .join(ComputerReference::binary_name())
-            .to_string_lossy()
-            .into_owned(),
+        endpoint: dir.to_string_lossy().into_owned(),
     };
     let mut turn = SubmitTurn {
         request_id: "r1".into(),

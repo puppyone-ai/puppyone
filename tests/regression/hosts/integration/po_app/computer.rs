@@ -25,12 +25,12 @@ fn only_explicit_noninteractive_commands_parse() {
         let args: Vec<_> = args.split_whitespace().map(str::to_owned).collect();
         assert!(Action::parse(&args).is_none());
     }
-    let args = ["bash", "Studio Mac", "--", "ls -- 'a b'"].map(str::to_owned);
+    let args = ["ssh", "Studio Mac", "ls -- 'a b'"].map(str::to_owned);
     assert_eq!(
         Action::parse(&args),
-        Some(Action::Bash {
+        Some(Action::Ssh {
             computer: "Studio Mac",
-            script: &args[3]
+            script: &args[2]
         })
     );
 }
@@ -64,6 +64,12 @@ async fn ambiguous_paused_managed_and_unauthorized_targets_fail_closed() {
     let project = devices[0].folders[0].clone();
     devices[0].folders[0].is_home = true;
     assert!(commands::select(&devices, DEVICE, |_| None).is_err());
+    devices[0].exec_grant = Some(uuid::Uuid::new_v4().to_string());
+    assert!(commands::select(&devices, DEVICE, |_| None).is_ok());
+    devices[0].inbound_paused = Some(true);
+    assert!(commands::select(&devices, DEVICE, |_| None).is_err());
+    devices[0].inbound_paused = None;
+    devices[0].exec_grant = None;
     for denied in [Capability::Shell, Capability::Write] {
         devices[0].folders[0] = project.clone();
         devices[0].folders[0].capabilities.retain(|c| *c != denied);
@@ -80,17 +86,16 @@ async fn ambiguous_paused_managed_and_unauthorized_targets_fail_closed() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn cli_confirms_and_runs_one_literal_bash_script_over_ssh() {
+async fn cli_confirms_and_runs_one_literal_ssh_command_over_ssh() {
     let dir = tempfile::tempdir().unwrap();
     let cloud = fake(dir.path().to_owned());
     let hosts = Hosts::new(cloud.clone());
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let args = [
-        "bash",
+        "ssh",
         "Studio Mac",
-        "--",
-        r#"a=('a b $(false)')
-printf '%s\000' "${a[0]}" | cat
+        r#"a='a b $(false)'
+printf '%s\000' "$a" | cat
 echo msg >&2
 exit 13"#,
     ]

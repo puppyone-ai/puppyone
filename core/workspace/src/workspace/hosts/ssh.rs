@@ -41,6 +41,7 @@ mod agent_service;
 mod authorization;
 use authorization::Authority;
 mod computer_service;
+mod device_exec;
 
 /// The scope comes exclusively from the CA-signed key ID. Unknown or consumed
 /// scopes have no authority, even if the folder grants the owner every service.
@@ -48,6 +49,7 @@ mod computer_service;
 enum Scope {
     Desktop,
     Exec { expires: u64 },
+    DeviceExec { expires: u64 },
     Read { expires: u64 },
 }
 
@@ -118,6 +120,11 @@ fn certificate_scope(
     if certificate.key_id() == format!("user:{account}") {
         return Ok(Scope::Desktop);
     }
+    if folder.is_some_and(|id| certificate.key_id() == format!("device-exec-v1:{account}:{id}")) {
+        return Ok(Scope::DeviceExec {
+            expires: certificate.valid_before(),
+        });
+    }
     if folder.is_some_and(|id| certificate.key_id() == format!("exec-v1:{account}:{id}")) {
         return Ok(Scope::Exec {
             expires: certificate.valid_before(),
@@ -184,6 +191,8 @@ pub struct HostSsh {
     /// Channel 1 structured Agent session daemon (`puppyone-agent-session`)
     /// used in tests and Phase 3.
     pub agent_sessions: Option<Arc<dyn Channel1Handler>>,
+    device_endpoint: bool,
+    pub(super) device_grant: tokio::sync::watch::Sender<Option<String>>,
     restricted_keys: Option<Arc<RestrictedKeys>>,
     connections: Arc<Mutex<HashMap<u64, Open>>>,
     channel_stops: Arc<Mutex<HashMap<u64, OpenChannel>>>,
@@ -219,6 +228,8 @@ impl HostSsh {
             git: None,
             agent_bridge_dir: None,
             agent_sessions: None,
+            device_endpoint: false,
+            device_grant: tokio::sync::watch::Sender::new(None),
             restricted_keys: None,
             connections: Arc::default(),
             channel_stops: Arc::default(),
@@ -279,6 +290,11 @@ impl HostSsh {
         self.running.lock().unwrap().values().cloned().collect()
     }
     /// Every connection ends (sharing stopped, or "Stop all").
+    pub(super) fn shutdown(&self) {
+        self.device_grant.send_replace(None);
+        self.close_all();
+    }
+
     pub fn close_all(&self) {
         for (_, _, stop) in self.channel_stops.lock().unwrap().values() {
             let _ = stop.send(true);
@@ -519,7 +535,10 @@ impl server::Handler for Connection {
             other => other,
         };
         Ok(match verdict {
-            Ok(Scope::Exec { .. } | Scope::Read { .. })
+            Ok(scope) if matches!(scope, Scope::DeviceExec { .. }) != self.host.device_endpoint => {
+                Auth::reject()
+            }
+            Ok(Scope::DeviceExec { .. } | Scope::Exec { .. } | Scope::Read { .. })
                 if !self
                     .host
                     .restricted_keys
@@ -616,6 +635,9 @@ impl server::Handler for Connection {
             return session.channel_failure(id);
         };
         if let Some(launcher) = command.strip_prefix(&format!("{AGENT_COMMAND} ")) {
+            if !self.desktop() {
+                return session.channel_failure(id);
+            }
             return self.launch_agent(id, launcher, session);
         }
         self.exec_command(id, command, session)

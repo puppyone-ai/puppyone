@@ -9,13 +9,12 @@ async fn only_the_selected_alias_and_current_turn_can_execute() {
     let device = hosts.catalog().await.unwrap().remove(0);
     let target = Target::resolve(&device, FOLDER).unwrap();
     let lease = Lease::open(hosts, target, "CNM".into()).await.unwrap();
-    let dir = Path::new(&lease.reference.executable)
-        .parent()
-        .unwrap()
-        .to_owned();
+    let dir = Path::new(&lease.reference.endpoint).to_owned();
     let (mut out, mut err) = (Vec::new(), Vec::new());
     for obsolete in [
         vec!["list"],
+        vec!["bash", "CNM", "--", "true"],
+        vec!["ssh", "-oProxyCommand", "echo"],
         vec!["ls", "CNM", "Home"],
         vec!["folders", "CNM"],
         vec!["read", "CNM", "Home", "notes"],
@@ -26,7 +25,7 @@ async fn only_the_selected_alias_and_current_turn_can_execute() {
         let args: Vec<_> = obsolete.into_iter().map(str::to_owned).collect();
         assert_eq!(invoke(&dir, &args, &mut out, &mut err).await.unwrap(), 2);
     }
-    let mut args = ["bash", "other", "--", "echo ok"].map(str::to_owned);
+    let mut args = ["ssh", "other", "echo ok"].map(str::to_owned);
     assert_eq!(invoke(&dir, &args, &mut out, &mut err).await.unwrap(), 2);
     assert!(cloud.tunnels.lock().unwrap().is_empty());
     args[1] = "CNM".into();
@@ -65,7 +64,7 @@ async fn stalled_request_does_not_block_a_second_caller_and_both_end_with_the_tu
     )
     .await
     .unwrap();
-    let dir = Path::new(&lease.reference.executable).parent().unwrap();
+    let dir = Path::new(&lease.reference.endpoint);
     let mut stalled = local_ipc::connect(&lease.endpoint).await.unwrap();
     let mut out = Vec::new();
     let code = timeout(
@@ -100,13 +99,10 @@ async fn dropping_the_lease_stops_two_concurrent_remote_processes() {
     .await
     .unwrap();
     let launch = |name: &'static str| {
-        let dir = Path::new(&lease.reference.executable)
-            .parent()
-            .unwrap()
-            .to_owned();
+        let dir = Path::new(&lease.reference.endpoint).to_owned();
         tokio::spawn(async move {
             let script = format!("echo started > {name}; sleep 2; echo late > {name}.late");
-            let args = ["bash", "Mac", "--", &script].map(str::to_owned);
+            let args = ["ssh", "Mac", &script].map(str::to_owned);
             invoke(&dir, &args, &mut Vec::new(), &mut Vec::new()).await
         })
     };
@@ -149,11 +145,15 @@ async fn mentioning_a_computer_without_a_project_never_opens_a_tunnel() {
     )
     .await
     .unwrap();
-    let dir = Path::new(&lease.reference.executable).parent().unwrap();
+    let dir = Path::new(&lease.reference.endpoint);
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let args = ["bash", "CNM", "--", "echo ok"].map(str::to_owned);
+    let args = ["ssh", "CNM", "echo ok"].map(str::to_owned);
     assert_eq!(invoke(dir, &args, &mut out, &mut err).await.unwrap(), 125);
-    assert!(String::from_utf8(err).unwrap().contains("Terminal"));
+    assert!(
+        String::from_utf8(err)
+            .unwrap()
+            .contains("SSH command access")
+    );
     assert!(cloud.tunnels.lock().unwrap().is_empty());
 }
 
@@ -169,9 +169,9 @@ async fn folder_question_waits_for_exec_and_cancellation_is_final_for_the_turn()
         request,
     };
     let lease = Lease::open(hosts, access, "CNM".into()).await.unwrap();
-    let dir = Path::new(&lease.reference.executable).parent().unwrap();
+    let dir = Path::new(&lease.reference.endpoint);
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let mut args = ["bash", "other", "--", "echo ok"].map(str::to_owned);
+    let mut args = ["ssh", "other", "echo ok"].map(str::to_owned);
     assert_eq!(invoke(dir, &args, &mut out, &mut err).await.unwrap(), 2);
     assert!(matches!(
         question.try_recv(),
@@ -207,8 +207,8 @@ async fn simultaneous_commands_use_one_explicit_project_choice() {
         request,
     };
     let lease = Lease::open(hosts, access, "CNM".into()).await.unwrap();
-    let dir = Path::new(&lease.reference.executable).parent().unwrap();
-    let args = ["bash", "CNM", "--", "echo ok"].map(str::to_owned);
+    let dir = Path::new(&lease.reference.endpoint);
+    let args = ["ssh", "CNM", "echo ok"].map(str::to_owned);
     let run = || async {
         let mut out = Vec::new();
         let code = invoke(dir, &args, &mut out, &mut Vec::new()).await.unwrap();
@@ -237,7 +237,7 @@ async fn stdio_uses_only_the_approved_arguments_once_and_revokes_on_drop() {
     let target = Target::resolve(&device, FOLDER).unwrap();
     let lease = Lease::open(hosts, target, "CNM".into()).await.unwrap();
     let server = stdio::Session::new().unwrap();
-    let approved = json!({"computer":"CNM","script":"echo ok"});
+    let approved = json!({"computer":"CNM","command":"echo ok"});
     let call = stdio::Call::parse_tool(stdio::TOOL, &approved).unwrap();
     let run = |args: serde_json::Value| {
         let dir = server.directory().to_owned();
@@ -245,7 +245,7 @@ async fn stdio_uses_only_the_approved_arguments_once_and_revokes_on_drop() {
             let response = stdio::request(
                 &dir,
                 &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
-                    "name":"computer_bash","arguments":args
+                    "name":"computer_ssh","arguments":args
                 }}),
             )
             .unwrap();
@@ -256,9 +256,9 @@ async fn stdio_uses_only_the_approved_arguments_once_and_revokes_on_drop() {
     let first = server.handoff(&call, &lease.reference).unwrap();
     assert!(server.handoff(&call, &lease.reference).is_err());
     for wrong in [
-        json!({"computer":"other","script":"echo ok"}),
-        json!({"computer":"CNM","script":"echo different"}),
-        json!({"computer":"CNM","script":"echo ok","executable":"/tmp/other"}),
+        json!({"computer":"other","command":"echo ok"}),
+        json!({"computer":"CNM","command":"echo different"}),
+        json!({"computer":"CNM","command":"echo ok","executable":"/tmp/other"}),
     ] {
         assert_eq!(run(wrong).await.unwrap()["isError"], true);
     }
@@ -282,26 +282,26 @@ async fn stdio_uses_only_the_approved_arguments_once_and_revokes_on_drop() {
 }
 
 #[test]
-fn stdio_only_exposes_bash_and_rejects_old_or_malformed_calls() {
+fn stdio_only_exposes_ssh_and_rejects_old_or_malformed_calls() {
     use serde_json::json;
     let dir = tempfile::tempdir().unwrap();
     let reply = stdio::request(dir.path(), &json!({"id":1,"method":"tools/list"})).unwrap();
     let tools = reply["result"]["tools"].as_array().unwrap();
     assert_eq!(tools.len(), 1);
-    assert_eq!(tools[0]["name"], "computer_bash");
+    assert_eq!(tools[0]["name"], "computer_ssh");
     assert_eq!(
         tools[0]["inputSchema"]["required"],
-        json!(["computer", "script"])
+        json!(["computer", "command"])
     );
-    let call = json!({"computer":"Mac", "script":"echo hello"});
+    let call = json!({"computer":"Mac", "command":"echo hello"});
     for tool in ["computer_exec", "computer_files"] {
         assert!(stdio::Call::parse_tool(tool, &call).is_none());
     }
     for invalid in [
         json!({"computer":"Mac","argv":["ls"]}),
         json!({"computer":"Mac","operation":"read","path":"foo"}),
-        json!({"computer":"Mac","script":" "}),
-        json!({"computer":"Mac","script":"echo\0ignored"}),
+        json!({"computer":"Mac","command":" "}),
+        json!({"computer":"Mac","command":"echo\0ignored"}),
     ] {
         assert!(stdio::Call::parse_tool(stdio::TOOL, &invalid).is_none());
     }
