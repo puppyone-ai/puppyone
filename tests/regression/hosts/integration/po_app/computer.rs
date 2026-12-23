@@ -53,7 +53,7 @@ async fn ambiguous_paused_managed_and_unauthorized_targets_fail_closed() {
     folder.id = uuid::Uuid::new_v4().to_string();
     devices[0].folders.push(folder);
     assert!(commands::select(&devices, DEVICE, |_| None).is_err());
-    assert!(commands::select(&devices, DEVICE, |_| None).is_err());
+    assert!(commands::select(&devices, DEVICE, |labels| Some(labels.len())).is_err());
     assert!(
         commands::select(&devices, DEVICE, |labels| labels
             .iter()
@@ -61,10 +61,16 @@ async fn ambiguous_paused_managed_and_unauthorized_targets_fail_closed() {
         .is_ok()
     );
     devices[0].folders.pop();
-    devices[0].folders[0]
-        .capabilities
-        .retain(|c| *c != Capability::Write);
+    let project = devices[0].folders[0].clone();
+    devices[0].folders[0].is_home = true;
     assert!(commands::select(&devices, DEVICE, |_| None).is_err());
+    for denied in [Capability::Shell, Capability::Write] {
+        devices[0].folders[0] = project.clone();
+        devices[0].folders[0].capabilities.retain(|c| *c != denied);
+        assert!(commands::select(&devices, DEVICE, |_| None).is_err());
+    }
+    devices[0].folders[0] = project;
+    assert!(commands::select(&devices, DEVICE, |_| None).is_ok());
     devices[0].state = "paused".into();
     assert!(commands::select(&devices, DEVICE, |_| None).is_err());
     devices[0].state = "active".into();
