@@ -364,15 +364,9 @@ fn text_layout(run: &DurableRun) -> TextLayout {
         };
     }
     let at = |offset: Option<u64>| {
-        let mut at = offset.map_or(text.len(), |offset| {
-            usize::try_from(offset)
-                .unwrap_or(usize::MAX)
-                .min(text.len())
-        });
-        while !text.is_char_boundary(at) {
-            at -= 1;
-        }
-        at
+        offset.map_or(text.len(), |n| {
+            super::super::chat_replay::tool_boundary(text, n)
+        })
     };
     let mut steps: Vec<_> = visible
         .map(|(index, tool)| {

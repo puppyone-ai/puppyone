@@ -4,6 +4,7 @@
 //! rows returned by `/hosts/devices/{device_id}/chat-history/*` into
 //! [`SessionSummary`] and [`DurableRun`] timelines so sleeping cloud computers
 //! render lists and transcripts without waking the VM.
+use crate::agent::contract::chat_replay;
 use crate::agent::contract::session_port::{
     DurableActivity, DurableRun, DurableRunState, DurableToolCall, SessionPortError,
     SessionPortErrorCode, SessionSummary, SessionVisibility, ToolOrigin,
@@ -86,7 +87,7 @@ impl CloudHistoryFold {
             changed = true;
         }
         let mut events: Vec<&HostChatEventRecord> = page.events.iter().collect();
-        events.sort_by_key(|e| e.sequence);
+        chat_replay::order_history(&mut events, |e| e.sequence);
 
         let provider_id = (!page.session.provider_id.trim().is_empty())
             .then(|| page.session.provider_id.clone());
@@ -236,18 +237,9 @@ fn first_non_empty<'a>(candidates: &[Option<&'a str>]) -> Option<&'a str> {
 
 /// Use the same Host spelling for directory hints and the detailed event fold.
 pub fn map_run_state(raw: &str, fallback: DurableRunState) -> DurableRunState {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "queued" => DurableRunState::Queued,
-        "running" | "in_progress" | "active" => DurableRunState::Running,
-        "waiting_approval" | "needs_approval" => DurableRunState::WaitingApproval,
-        "publishing" => DurableRunState::Publishing,
-        "completed" | "finished" | "succeeded" | "done" | "idle" => DurableRunState::Succeeded,
-        "stopped" | "cancelled" | "canceled" | "interrupted" => DurableRunState::Stopped,
-        "failed" | "error" => DurableRunState::Failed,
-        "conflict" => DurableRunState::Conflict,
-        "outcome_unknown" | "outcome-unknown" => DurableRunState::OutcomeUnknown,
-        _ => fallback,
-    }
+    chat_replay::history_state(raw)
+        .map(DurableRunState::from_wire)
+        .unwrap_or(fallback)
 }
 
 fn upsert_text_slot(builder: &mut TurnBuilder, key: &str, text: &str, append: bool) {

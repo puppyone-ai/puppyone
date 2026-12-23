@@ -9,6 +9,9 @@
   },
   "scripts": {
     "dev": "next dev",
+    "wasm:build": "node scripts/chat-wasm.mjs build",
+    "wasm:check": "node scripts/chat-wasm.mjs check",
+    "prebuild": "npm run wasm:check",
     "build": "next build",
     "build:local-login": "node scripts/build-local-login.mjs",
     "test:server-memory": "node scripts/check-server-memory.mjs",
