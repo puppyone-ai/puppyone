@@ -4,15 +4,11 @@ import React, { useMemo, useState } from 'react';
 import { useCopyFeedback } from './useCopyFeedback';
 import { slackMessage, type SlackOrigin } from '../chatApps/api';
 import { useTranscriptScroll } from './useTranscriptScroll';
-import { StreamingProse } from './StreamingProse';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import remarkBreaks from 'remark-breaks';
+import { ReplyMarkdown } from './ReplyMarkdown';
 import {
   ArrowDown,
   Check,
   CircleAlert,
-  FileText,
   LockKeyhole,
   ShieldAlert,
   Users,
@@ -37,18 +33,13 @@ import { HostArtifact } from './HostArtifact';
 import { wakeProgress } from '../computer/power';
 import { AdeFileChipCard } from './AdeArtifactCard';
 import {
-  AssistantCodeBlock,
   LiveThinkingTail,
   SemanticToolList,
   formatMessageTimestamp,
-  looksLikeWorkspaceFilePath,
-  stripLineAnchor,
 } from './AdeTranscriptParts';
 import {
   ThinkingBlock,
   TurnTimelineRibbon,
-  WorkspaceMarkdownImage,
-  WorkspaceMarkdownLink,
   extractReasoningFromRun,
   extractTouchedFiles,
 } from './AdeTranscriptExtras';
@@ -128,81 +119,9 @@ function AssistantRunBlock({
       {parts.map((part, index) => 'tools' in part ? (
         <SemanticToolList key={`tools:${part.tools[0]?.call_id}`} tools={part.tools} active={active} onOpenFile={onOpenFile} />
       ) : (
-        <StreamingProse key={`prose:${index}`} streaming={replyStreaming(run) && index === parts.length - 1}>
-          <ReactMarkdown
-            remarkPlugins={[remarkGfm, remarkBreaks]}
-            components={{
-              pre({ children }) {
-                return <>{children}</>;
-              },
-              a({ href, children }) {
-                return (
-                  <WorkspaceMarkdownLink
-                    href={href}
-                    onOpenFile={onOpenFile}
-                    onOpenUrl={onOpenUrl}
-                  >
-                    {children}
-                  </WorkspaceMarkdownLink>
-                );
-              },
-              img({ src, alt }) {
-                return (
-                  <WorkspaceMarkdownImage
-                    projectId={projectId}
-                    src={typeof src === 'string' ? src : undefined}
-                    alt={alt}
-                    onOpenFile={onOpenFile}
-                  />
-                );
-              },
-              table({ children }) {
-                return (
-                  <div className="ade-md-table-wrap">
-                    <table className="ade-md-table">{children}</table>
-                  </div>
-                );
-              },
-              code({ className, children, ...rest }) {
-                const textVal = String(children ?? '');
-                const isBlock = Boolean(className) || textVal.includes('\n');
-                if (!isBlock) {
-                  if (looksLikeWorkspaceFilePath(textVal)) {
-                    const clean = stripLineAnchor(textVal);
-                    return (
-                      <button
-                        type="button"
-                        className="ade-inline-file-chip"
-                        title={textVal.trim()}
-                        onClick={() => onOpenFile(clean)}
-                      >
-                        <FileText size={11.5} strokeWidth={1.75} />
-                        <span>{textVal.trim()}</span>
-                      </button>
-                    );
-                  }
-                  return (
-                    <code className="ade-inline-code" {...rest}>
-                      {children}
-                    </code>
-                  );
-                }
-                return (
-                  <AssistantCodeBlock
-                    className={className}
-                    dark={dark}
-                    streaming={replyStreaming(run) && index === parts.length - 1}
-                    onOpenHtmlArtifact={onOpenHtmlArtifact}
-                  >
-                    {children}
-                  </AssistantCodeBlock>
-                );
-              },
-            }}
-          >
-            {part.text}
-          </ReactMarkdown>
-        </StreamingProse>
+        <ReplyMarkdown key={`prose:${index}`} text={part.text} dark={dark} projectId={projectId}
+          streaming={replyStreaming(run) && index === parts.length - 1}
+          onOpenFile={onOpenFile} onOpenUrl={onOpenUrl} onOpenHtmlArtifact={onOpenHtmlArtifact} />
       ))}
       {run.state === 'failed' && (
         <div role="alert" className="ade-status-card" data-tone="danger">{run.snapshot.error_message || adeT('tr.failed')}</div>

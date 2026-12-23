@@ -20,8 +20,11 @@ export function useTranscriptScroll(tail: AgentRun | undefined) {
   useEffect(() => {
     const previous = previousTail.current;
     previousTail.current = tail;
-    if (atBottom) scrollToBottom();
-    else if (tail && (tail.id !== previous?.id || tail.snapshot.text !== previous.snapshot.text)) {
+    // Let ResizeObserver pin actual height changes. Reading scrollHeight on
+    // each token would force layout even when it still fits on the same line.
+    if (atBottom) {
+      if (tail?.id !== previous?.id || typeof ResizeObserver === 'undefined') scrollToBottom();
+    } else if (tail && (tail.id !== previous?.id || tail.snapshot.text !== previous.snapshot.text)) {
       setUnreadWhileScrolled(true);
     }
   }, [atBottom, scrollToBottom, tail]);

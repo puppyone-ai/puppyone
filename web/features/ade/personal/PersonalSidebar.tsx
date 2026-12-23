@@ -6,6 +6,7 @@ import { useAdeI18n } from '../i18n';
 import { useAdeRuntime } from '../store/adeRuntime';
 import { useAdeMenuDismiss } from '../menu/AdeMenu';
 import type { HostWorkspace } from './navigation';
+import { warmChat } from './useHostRuns';
 
 const systemIcon = { darwin: 'apple', win32: 'win', linux: 'linux' };
 
@@ -47,6 +48,15 @@ export function PersonalSidebar({ workspace }: { workspace: HostWorkspace }) {
   const { t } = useAdeI18n();
   const { searchRequestTick } = useAdeRuntime();
   const { selected, select, directory, host, providers } = workspace;
+  const hover = useRef<ReturnType<typeof setTimeout>>();
+  const cancelWarm = () => clearTimeout(hover.current);
+  useEffect(() => () => clearTimeout(hover.current), [workspace.client]);
+  const prepare = (id: string) => {
+    cancelWarm();
+    const { client } = workspace;
+    if (!client || workspace.reconnecting || selected?.id === id) return;
+    hover.current = setTimeout(() => warmChat(client, id), 120);
+  };
   const [folded, fold] = useState<Set<string>>(new Set());
   const [query, search] = useState<string | null>(null);
   const groups = directory?.projects.length ? directory.projects : [{ id: '', name: t('sb.chats') }];
@@ -94,6 +104,9 @@ export function PersonalSidebar({ workspace }: { workspace: HostWorkspace }) {
             </>}
           </div>
           {!closed && matches.map(row => <button key={row.id} className="ade-card-row" title={row.title}
+            onPointerEnter={event => { if (event.pointerType === 'mouse') prepare(row.id); }}
+            onPointerLeave={cancelWarm} onPointerDown={cancelWarm}
+            onFocus={event => { if (event.target.matches(':focus-visible')) prepare(row.id); }} onBlur={cancelWarm}
             data-selected={row.id === selected?.id} aria-pressed={row.id === selected?.id} onClick={() => select(row)}>
             <HostAgentMark id={providers.find(item => item.id === row.providerId)?.iconKey || row.providerId} />
             <span className="ade-card-title">{row.title || t('device.new')}</span>

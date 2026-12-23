@@ -11,6 +11,7 @@ import { type Chat, type Directory, readDirectory } from './directory';
 import { PersonalChat } from './PersonalChat';
 import { PersonalDrawerToggle } from './PersonalDrawer';
 import { historyFor, IdleLinks } from './hostResources';
+import { warmChat } from './useHostRuns';
 import { useHostProviders } from './useHostProviders';
 import { AdeSidebarSkeleton } from '../loading/AdeLoadingMark';
 import { HostSkeleton } from './HostSkeleton';
@@ -132,11 +133,14 @@ function useHistory(key: string, client?: HostConnection) {
     let live = true;
     fail(false);
     const reads = historyFor(client).directory;
+    let restored: string | null = null;
+    try { restored = sessionStorage.getItem(key); } catch { /* Storage optional. */ }
+    // Both reads use the newly authenticated, folder-scoped channel.
+    // The directory still decides whether this session may be displayed.
+    if (!revision && restored) warmChat(client, restored);
     const apply = (data: Directory) => {
       if (!live) return;
       show(data);
-      let restored: string | null = null;
-      try { restored = sessionStorage.getItem(key); } catch { /* Storage optional. */ }
       select(current => {
         if (current && !current.id) return current;
         return data.sessions.find(chat => chat.id === (current?.id ?? restored)) ?? data.sessions[0] ?? { id: '' };

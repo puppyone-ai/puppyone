@@ -1,12 +1,18 @@
 import type { Port, Session } from '@/packages/host-wasm/host_core';
 import { certificate, hostSocket, type Caller } from './identity';
+import type { Run, RunEvent } from './directory';
 
 type Reply = { resolve: (result: unknown) => void; reject: (error: Error) => void };
-type Frame = { id: number; result?: unknown; error?: string | { code?: string; kind?: string } };
+type Push = { subscription_id: string } & (
+  { type: 'run_events'; events: RunEvent[] } | { type: 'subscription_closed'; reason?: string }
+);
+type Frame = { id: number; push?: Push; result?: unknown; error?: string | { code?: string; kind?: string } };
+type Listener = { events: (events: RunEvent[]) => void; closed: (reason: string) => void };
 
 export class RpcChannel {
   private sequence = 0;
   private pending = new Map<number, Reply>();
+  private listeners = new Map<string, Listener>();
   private decoder = new TextDecoder('utf-8', { fatal: true });
   private text = '';
   private closed = false;
@@ -23,7 +29,19 @@ export class RpcChannel {
     this.closed = true;
     for (const reply of this.pending.values()) reply.reject(new Error('disconnected'));
     this.pending.clear();
+    for (const listener of this.listeners.values()) listener.closed('disconnected');
+    this.listeners.clear();
     void this.port.then(port => port.free(), () => {});
+  }
+
+  private dispatch(push: Push) {
+    const listener = this.listeners.get(push.subscription_id);
+    if (!listener) return;
+    if (push.type === 'run_events' && Array.isArray(push.events)) listener.events(push.events);
+    if (push.type === 'subscription_closed') {
+      this.listeners.delete(push.subscription_id);
+      listener.closed(push.reason ?? 'closed');
+    }
   }
 
   private receive(bytes: Uint8Array) {
@@ -36,8 +54,19 @@ export class RpcChannel {
       if (this.text.length > (this.files ? 12 : 32) * 1024 * 1024) throw new Error('too_large');
       for (const line of lines) {
         const frame: Frame = JSON.parse(line);
+        if (frame.id === 0) {
+          if (frame.push) this.dispatch(frame.push);
+          continue;
+        }
         const reply = this.pending.get(frame.id);
-        if (!reply) continue; // pushes and expired requests
+        if (!reply) {
+          // A timed-out subscribe can still be accepted on the Host.
+          const late = frame.result as { kind?: string; subscription_id?: string } | undefined;
+          if (!this.files && late?.kind === 'subscribed' && late.subscription_id && !this.listeners.has(late.subscription_id)) {
+            void this.request({ op: 'unsubscribe_events', subscription_id: late.subscription_id }).catch(() => {});
+          }
+          continue;
+        }
         this.pending.delete(frame.id);
         const error = frame.error;
         if (error) reply.reject(new Error(typeof error === 'string' ? error : error.code ?? error.kind ?? 'request'));
@@ -49,13 +78,35 @@ export class RpcChannel {
     }
   }
 
-  request<T>(request: object, workspace?: string): Promise<T> {
+  subscribe(run: Run, listener: Listener) {
+    let id: string | undefined;
+    let cancelled = false;
+    const unsubscribe = () => {
+      if (!id || !this.listeners.delete(id)) return;
+      void this.request({ op: 'unsubscribe_events', subscription_id: id }, run.sessionId).catch(() => {});
+    };
+    const request = { op: 'subscribe_events', run_id: run.id, after_seq: run.sequence ?? 0 };
+    // The ack and the first delta may share a single SSH read. Bind the
+    // handler synchronously while decoding the ack, before the next line.
+    void this.request<{ kind: string; subscription_id: string }>(request, run.sessionId, result => {
+      if (result.kind !== 'subscribed' || !result.subscription_id) {
+        if (!cancelled) listener.closed('unsupported');
+        return;
+      }
+      id = result.subscription_id;
+      this.listeners.set(id, listener);
+      if (cancelled) unsubscribe();
+    }).catch(error => { if (!cancelled) listener.closed(error.message); });
+    return () => { cancelled = true; unsubscribe(); };
+  }
+
+  request<T>(request: object, workspace?: string, accept?: (result: T) => void): Promise<T> {
     if (this.closed || this.pending.size >= 16) return Promise.reject(new Error('unavailable'));
     const id = ++this.sequence;
     const frame = this.files ? { id, op: 'request', request } : { id, workspace_session: workspace, request };
     const data = new TextEncoder().encode(JSON.stringify(frame) + '\n');
     const operation = new Promise<unknown>((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
+      this.pending.set(id, { resolve: result => { accept?.(result as T); resolve(result); }, reject });
       void this.port.then(port => {
         if (this.pending.has(id)) return port.write(data);
       }).catch(reject);
@@ -73,6 +124,7 @@ export class RpcChannel {
 
 export interface HostConnection {
   chat: <T>(request: object, workspace?: string) => Promise<T>;
+  subscribe?: (run: Run, listener: Listener) => () => void;
   files: <T>(request: object) => Promise<T>;
 }
 
@@ -113,6 +165,7 @@ function channels(session: Session, controller: AbortController): HostConnection
       }
       return (chat ??= new RpcChannel(session, false, signal)).request(request, workspace);
     },
+    subscribe: (run, listener) => (chat ??= new RpcChannel(session, false, signal)).subscribe(run, listener),
     files: request => (files ??= new RpcChannel(session, true, signal)).request(request),
   };
 }

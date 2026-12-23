@@ -1,35 +1,91 @@
 'use client';
 
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { fadeAppends } from './streamFade';
 
-/** Animate only paragraphs appended during this stream. Restored history paints at full height. */
+// Match ParagraphUnfold in core/client/.../chat_session/domain/stream_presentation.rs.
+// Only the outer clip animates. Markdown, selection and intrinsic line wrapping
+// stay intact. The existing scroll observer follows the changing visible height.
+function unfold(box: HTMLElement, content: HTMLElement) {
+  let shown = 0, target = 0, velocity = 0, width = 0;
+  let previous = 0, frame = 0, ended = 0;
+  const stopFade = fadeAppends(content);
+  function settle() {
+    cancelAnimationFrame(frame);
+    frame = velocity = 0;
+    shown = target;
+    box.style.removeProperty('height');
+    box.style.removeProperty('overflow');
+    box.style.removeProperty('mask-image');
+  }
+  function clip() {
+    box.style.height = shown + 'px';
+    box.style.overflow = 'clip';
+    const edge = Math.max(0, 1 - (target - shown) / 18);
+    box.style.maskImage = `linear-gradient(black max(0px, 100% - 18px), rgba(0,0,0,${edge}))`;
+  }
+  function tick(now: number) {
+    const gap = target - shown;
+    if (gap <= 0.5 || (ended && now - ended >= 360) || document.hidden) return settle();
+    const dt = Math.min(.05, Math.max(.001, (now - previous) / 1000));
+    previous = now;
+    const omega = ended ? 19 : 14.5;
+    const decay = Math.exp(-omega * dt);
+    const a = velocity - omega * gap;
+    const step = gap + (a * dt - gap) * decay;
+    velocity = (velocity - a * omega * dt) * decay;
+    const speed = 460 + 2.4 * gap;
+    if (ended) shown += Math.max(step, gap * .7 * dt / Math.max(dt, (360 - now + ended) / 1000));
+    else {
+      shown += Math.min(step, speed * dt);
+      velocity = Math.min(velocity, speed);
+    }
+    clip();
+    frame = requestAnimationFrame(tick);
+  }
+  const observer = new ResizeObserver(([entry]) => {
+    const size = entry.borderBoxSize?.[0];
+    const nextWidth = size?.inlineSize ?? content.offsetWidth;
+    target = size?.blockSize ?? content.offsetHeight;
+    const resized = !width || Math.abs(nextWidth - width) > .5;
+    width = nextWidth;
+    if (resized || target <= shown + .5 || document.hidden) return settle();
+    if (!frame) {
+      previous = performance.now();
+      clip();
+      frame = requestAnimationFrame(tick);
+    }
+  });
+  observer.observe(content);
+  return {
+    resume() { ended = 0; },
+    end() { ended = performance.now(); },
+    dispose() { observer.disconnect(); stopFade(); settle(); },
+  };
+}
+
 export function StreamingProse({ streaming, children }: { streaming: boolean; children: ReactNode }) {
-  const element = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const prose = useRef<HTMLDivElement>(null);
+  const reveal = useRef<ReturnType<typeof unfold>>();
   useLayoutEffect(() => {
-    const parent = element.current;
-    if (!parent || !streaming || typeof MutationObserver === 'undefined' ||
-        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
-    const animations = new Set<Animation>();
-    const observer = new MutationObserver(records => {
-      for (const record of records) {
-        for (const node of Array.from(record.addedNodes)) {
-          if (!(node instanceof HTMLParagraphElement) || !node.animate || !node.isConnected) continue;
-          const height = node.offsetHeight;
-          if (!height) continue;
-          const animation = node.animate([
-            { height: '0px', opacity: 0, overflow: 'hidden' },
-            { height: height + 'px', opacity: 1, overflow: 'hidden' },
-          ], { duration: 140, easing: 'ease-out' });
-          animations.add(animation);
-          animation.onfinish = () => animations.delete(animation);
-        }
-      }
-    });
-    observer.observe(parent, { childList: true });
-    return () => {
-      observer.disconnect();
-      for (const animation of animations) animation.cancel();
-    };
+    if (!box.current || !prose.current || typeof ResizeObserver === 'undefined' ||
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    if (streaming) {
+      reveal.current ??= unfold(box.current, prose.current);
+      reveal.current.resume();
+    } else if (reveal.current) {
+      reveal.current.end();
+      const deadline = setTimeout(() => {
+        reveal.current?.dispose();
+        reveal.current = undefined;
+      }, 360);
+      return () => clearTimeout(deadline);
+    }
   }, [streaming]);
-  return <div ref={element} className="ade-assistant-prose">{children}</div>;
+  useLayoutEffect(() => () => {
+    reveal.current?.dispose();
+    reveal.current = undefined;
+  }, []);
+  return <div ref={box}><div ref={prose} className="ade-assistant-prose">{children}</div></div>;
 }

@@ -2607,6 +2607,16 @@
   word-break: break-word;
 }
 
+/* The live suffix fades independently of the surrounding rich text. */
+.ade-assistant-prose ::highlight(po-append-0) { color: color-mix(in srgb, currentColor 14%, transparent); }
+.ade-assistant-prose ::highlight(po-append-1) { color: color-mix(in srgb, currentColor 33%, transparent); }
+.ade-assistant-prose ::highlight(po-append-2) { color: color-mix(in srgb, currentColor 51%, transparent); }
+.ade-assistant-prose ::highlight(po-append-3) { color: color-mix(in srgb, currentColor 66%, transparent); }
+.ade-assistant-prose ::highlight(po-append-4) { color: color-mix(in srgb, currentColor 78%, transparent); }
+.ade-assistant-prose ::highlight(po-append-5) { color: color-mix(in srgb, currentColor 87%, transparent); }
+.ade-assistant-prose ::highlight(po-append-6) { color: color-mix(in srgb, currentColor 94%, transparent); }
+.ade-assistant-prose ::highlight(po-append-7) { color: color-mix(in srgb, currentColor 98%, transparent); }
+
 .ade-assistant-prose p {
   margin: 0 0 10px;
 }

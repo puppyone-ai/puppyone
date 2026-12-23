@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { RotateCw } from 'lucide-react';
 import type { AgentRun, AgentTool } from '@/features/agent/runtime/types';
 import { HostAgentMark } from '../agentMarks';
@@ -8,7 +8,7 @@ import { useAdeI18n } from '../i18n';
 import { useAdeRuntime } from '../store/adeRuntime';
 import { createEmptyTranscript } from '../store/machinePoolHelpers';
 import type { StagedImageAttachment } from '../types';
-import { historyFor } from './hostResources';
+import { useHostRuns } from './useHostRuns';
 import { HostSkeleton } from './HostSkeleton';
 import type { HostConnection } from './connection';
 import { type Chat, type Run, running, submit } from './directory';
@@ -29,52 +29,27 @@ function toTool(tool: NonNullable<Run['tools']>[number]): AgentTool {
 
 // The ADE renderer takes an immutable transcript. A Host run never enters the
 // cloud machine pool or gets routed through the project API.
+const projected = new WeakMap<Run, AgentRun>();
+const toolLists = new WeakMap<NonNullable<Run['tools']>, AgentTool[]>();
 export function hostRun(run: Run): AgentRun {
-  return {
+  const previous = projected.get(run);
+  if (previous) return previous;
+  const tools = run.tools && (toolLists.get(run.tools) ?? run.tools.map(toTool));
+  if (run.tools && tools) toolLists.set(run.tools, tools);
+  const value: AgentRun = {
     project_id: '', id: run.id, session_id: run.sessionId, request_id: run.requestId,
     agent_id: run.providerId ?? '', provider_id: run.providerId, prompt: run.prompt,
     state: run.state as AgentRun['state'], sequence: run.sequence ?? 0, stop_requested: !!run.stopRequested,
-    snapshot: { text: run.assistantText, error_message: run.errorMessage || run.errorCode },
+    snapshot: { text: run.assistantText, reply_phase: run.replyPhase, code: run.errorCode,
+      error_message: run.errorMessage || run.errorCode },
     created_at: run.createdAt ?? '', updated_at: run.updatedAt ?? '', publication: null,
-    tools: run.tools?.map(toTool),
+    tools,
   };
+  projected.set(run, value);
+  return value;
 }
 
-function useRuns(client: HostConnection | undefined, id: string) {
-  const cached = id && client ? historyFor(client).chats.peek(id) : undefined;
-  const [runs, show] = useState<Run[]>(cached ?? []);
-  const [pending, setPending] = useState(!!id && !cached);
-  const [failed, fail] = useState(false);
-  const [attempt, retry] = useState(0);
-  const refresh = () => retry(n => n + 1);
-  useEffect(() => {
-    if (!client || !id) return;
-    let live = true;
-    let timer: ReturnType<typeof setTimeout>;
-    const load = async () => {
-      try {
-        const snapshot = await historyFor(client).chats.read(id, async () => {
-          const result = await client.chat<{ runs: Run[] }>({ op: 'get_runs', session_id: id }, id);
-          if (!Array.isArray(result.runs) || result.runs.some(run => run.sessionId !== id)) throw new Error();
-          return result.runs;
-        }, attempt > 0);
-        if (!live) return;
-        show(snapshot);
-        fail(false);
-        if (running(snapshot.at(-1))) timer = setTimeout(load, 1250);
-      } catch {
-        if (live) fail(true);
-      } finally {
-        if (live) setPending(false);
-      }
-    };
-    void load();
-    return () => { live = false; clearTimeout(timer); };
-  }, [id, client, attempt]);
-  return { runs, show, failed, pending, refresh };
-}
-
-function HostComposer({ selected, client, workspace, busy, disabled, onRun, stop, stopping }: Conversation & {
+const HostComposer = memo(function HostComposer({ selected, client, workspace, busy, disabled, onRun, stop, stopping }: Conversation & {
   busy: boolean; disabled: boolean; onRun: (run: Run) => void; stop: () => void; stopping: boolean;
 }) {
   const { t } = useAdeI18n();
@@ -131,14 +106,14 @@ function HostComposer({ selected, client, workspace, busy, disabled, onRun, stop
       onSubmit={() => void post()} onStop={stop}
       hostPicker={picker} />
   </div>;
-}
+});
 
 const PAGE_SIZE = 24;
 
 function ConversationPane({ selected, client, workspace }: Conversation) {
   const { t } = useAdeI18n();
   const { userId } = useAdeRuntime();
-  const { runs, show, pending, failed, refresh } = useRuns(client, selected.id);
+  const { runs, submitted, pending, failed, refresh } = useHostRuns(client, selected.id);
   const [limit, extend] = useState(PAGE_SIZE);
   const visibleRuns = useMemo(() => runs.slice(-limit).map(hostRun), [runs, limit]);
   const [resolving, resolve] = useState<string | null>(null);
@@ -147,19 +122,22 @@ function ConversationPane({ selected, client, workspace }: Conversation) {
     ...createEmptyTranscript(), sessionId: selected.id || null, loading: pending, runs: visibleRuns, hasEarlier: runs.length > limit,
     error: failed || error ? t('device.readError') : null, resolving,
   }), [selected.id, pending, visibleRuns, runs.length, limit, failed, error, t, resolving]);
-  const control = async (runId: string, action: object, key: string) => {
+  const control = useCallback(async (runId: string, action: object, key: string) => {
     if (!client || resolving) return;
     resolve(key);
     try {
       await client.chat({ op: 'control', run_id: runId, action }, selected.id);
       refresh();
     } catch { fail(true); } finally { resolve(null); }
-  };
+  }, [client, resolving, selected.id, refresh]);
   const tail = runs.at(-1);
+  const runId = tail?.id;
+  const stop = useCallback(() => { if (runId) void control(runId, { action: 'stop' }, 'stop'); }, [runId, control]);
+  const { reveal } = workspace;
+  const openFiles = useCallback(() => reveal('files'), [reveal]);
   const composer = <HostComposer selected={selected} client={client} workspace={workspace}
     busy={running(tail)} disabled={!!workspace.reconnecting || failed || pending || tail?.state === 'waiting_approval'}
-    onRun={run => { show(prev => [...prev, run]); refresh(); }}
-    stop={() => { if (tail) void control(tail.id, { action: 'stop' }, 'stop'); }} stopping={resolving === 'stop'} />;
+    onRun={submitted} stop={stop} stopping={resolving === 'stop'} />;
   return <div className="ade-conversation-stage">
     <AdeTranscript projectId="" transcript={transcript} currentUserId={userId} isTeamSpace={false}
       ownerUserId={userId} ownerName={null} visibility="private" canRun
@@ -167,7 +145,7 @@ function ConversationPane({ selected, client, workspace }: Conversation) {
       onApprove={(id, call, allow) => void control(id, {
         action: 'resolve_approval', call_id: call, decision_id: crypto.randomUUID(), allow,
       }, call)}
-      onOpenFile={() => workspace.reveal('files')} onOpenHtmlArtifact={ignore}
+      onOpenFile={openFiles} onOpenHtmlArtifact={ignore}
       loadingPlaceholder={<HostSkeleton kind="chat" />} footerComposer={composer} />
   </div>;
 }

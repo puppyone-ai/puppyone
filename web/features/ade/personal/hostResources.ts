@@ -12,15 +12,18 @@ export class HostReads<T> {
 
   peek(key: string) { return this.snapshots.get(key); }
 
+  put(key: string, value: T) {
+    this.pending.delete(key);
+    this.snapshots.delete(key);
+    this.snapshots.set(key, value);
+    if (this.snapshots.size > this.limit) this.snapshots.delete(this.snapshots.keys().next().value!);
+  }
+
   read(key: string, load: () => Promise<T>, force = false) {
     const existing = this.pending.get(key);
     if (existing && !force) return existing;
     const request = load().then(value => {
-      if (this.pending.get(key) === request) {
-        this.snapshots.delete(key);
-        this.snapshots.set(key, value);
-        if (this.snapshots.size > this.limit) this.snapshots.delete(this.snapshots.keys().next().value!);
-      }
+      if (this.pending.get(key) === request) this.put(key, value);
       return value;
     }).finally(() => {
       if (this.pending.get(key) === request) this.pending.delete(key);
