@@ -521,7 +521,7 @@ impl NewCloudMachine {
                         div()
                             .text_size(px(visuals::labels().meta))
                             .text_color(t.muted)
-                            .child(tr("ade.newMachine.workspace")),
+                            .child(tr("ade.newMachine.for")),
                     )
                     .child(div().flex_1())
                     .when(!sheet.invited_emails.is_empty(), |d| {
@@ -533,7 +533,7 @@ impl NewCloudMachine {
                                 .gap(px(visuals::spacing().tight))
                                 .text_color(t.muted)
                                 .text_size(px(visuals::labels().meta))
-                                .tooltip(tooltip(tr("ade.newMachine.workspaceInvite")))
+                                .tooltip(tooltip(tr("ade.newMachine.organizationInvite")))
                                 .child(Icon::new("mail").with_size(px(13.)).color(t.muted))
                                 .child(sheet.invited_emails.len().to_string()),
                         )
@@ -841,7 +841,7 @@ impl NewCloudMachine {
                     .text_size(px(visuals::labels().note))
                     .text_color(t.muted)
                     .line_height(relative(1.4))
-                    .child(tr("ade.newMachine.workspaceInvite")),
+                    .child(tr("ade.newMachine.organizationInvite")),
             )
             .when(!sheet.invited_emails.is_empty(), |d| d.child(pending))
             .child(invite_row)

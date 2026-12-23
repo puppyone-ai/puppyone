@@ -381,7 +381,7 @@ impl SettingsWorkspaceSurface {
         match self.settings_machine(cx) {
             Some(space) => Ok((space, binding.user.clone())),
             None => Err(section
-                .child(SettingsNote::new(tr("settings.space.choose")))
+                .child(SettingsNote::new(tr("native.organization.choose")))
                 .into_any_element()),
         }
     }
@@ -741,7 +741,7 @@ impl SettingsWorkspaceSurface {
         t: Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let section = SettingsSection::new(tr("settings.space.settings"));
+        let section = SettingsSection::new(tr("native.organization.settings"));
         let (space, me) = match self.space_unavailable(section, cx) {
             Ok(found) => found,
             Err(page) => return page,
@@ -821,7 +821,7 @@ impl SettingsWorkspaceSurface {
                     cx,
                 )
             }));
-        SettingsSection::new(tr("settings.space.settings"))
+        SettingsSection::new(tr("native.organization.settings"))
             .child(
                 v_flex()
                     .gap(px(6.))
@@ -829,7 +829,7 @@ impl SettingsWorkspaceSurface {
                         SettingsList::new()
                             .lead(true)
                             .child(
-                                SettingRow::new(tr("settings.space.name")).control(
+                                SettingRow::new(tr("native.organization.name")).control(
                                     h_flex()
                                         .gap(px(8.))
                                         .child(div().w(px(220.)).child(page.name.clone()))
