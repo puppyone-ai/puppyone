@@ -780,6 +780,10 @@ async fn run_terminal(
         }
     };
     set(State::Running);
+    // As a local PTY says it: the view waits for this before it shows output.
+    outlet.send(Event::Started {
+        input_shell: "sh".into(),
+    });
     // The view's requests arrive on a blocking channel; carry them over.
     let (forward, mut asked) = tokio::sync::mpsc::unbounded_channel();
     std::thread::spawn(move || {

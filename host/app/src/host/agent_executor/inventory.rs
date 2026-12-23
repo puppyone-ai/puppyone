@@ -222,9 +222,13 @@ impl AgentHostRuntimeDriver {
 
 fn availability(readiness: &RuntimeReadiness) -> AgentAvailability {
     match readiness.code.as_str() {
-        "AUTHENTICATION_REQUIRED" | "AUTHENTICATION_EXPIRED" | "AUTH_REQUIRED" | "AUTH_EXPIRED" => {
-            AgentAvailability::SignInRequired
-        }
+        // Claude Code says RUNTIME_SETUP_REQUIRED when nobody signed it in.
+        "AUTHENTICATION_REQUIRED"
+        | "AUTHENTICATION_EXPIRED"
+        | "AUTH_REQUIRED"
+        | "AUTH_EXPIRED"
+        | "RUNTIME_SETUP_REQUIRED"
+        | "PROVIDER_CREDENTIALS_REJECTED" => AgentAvailability::SignInRequired,
         "RUNTIME_NOT_INSTALLED" => AgentAvailability::NotInstalled,
         _ if readiness.status == "not-installed" => AgentAvailability::NotInstalled,
         _ if readiness.is_ready() && readiness.selectable != Some(false) => {
