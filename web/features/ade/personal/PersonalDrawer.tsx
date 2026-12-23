@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, MoreHorizontal, RotateCw } from 'lucide-react';
+import { Check, ChevronDown, MoreHorizontal, RotateCw, Search } from 'lucide-react';
+import type { NodeInfo } from '@/lib/contentTreeApi';
 import { PersonalComputerMark } from '../computer/PersonalComputer';
 import { DrawerCollapseIcon, DrawerExpandIcon, DrawerFileOptions } from '../drawer/ContextDrawerHeader';
 import { useAdeI18n } from '../i18n';
@@ -51,7 +52,9 @@ function ResourceTabs({ workspace }: { workspace: HostWorkspace }) {
   </nav>;
 }
 
-function DrawerHeader({ workspace, refresh }: { workspace: HostWorkspace; refresh: () => void }) {
+function DrawerHeader({ workspace, refresh, toggleSearch, searching }: {
+  workspace: HostWorkspace; refresh: () => void; toggleSearch?: () => void; searching: boolean;
+}) {
   const { t } = useAdeI18n();
   const { library, libraryState } = useAdeRuntime();
   const { drawer, host, reveal } = workspace;
@@ -62,6 +65,10 @@ function DrawerHeader({ workspace, refresh }: { workspace: HostWorkspace; refres
   return <header className="ade-drawer-header">
     <ResourceTabs workspace={workspace} />
     <div className="ade-pane-header-spacer" />
+    {drawer === 'files' && toggleSearch && <button type="button" className="ade-subbar-icon-btn"
+      aria-pressed={searching} aria-label={t('dr.searchFiles')} title={t('dr.searchFiles')} onClick={toggleSearch}>
+      <Search size={15} strokeWidth={1.5} />
+    </button>}
     <div className="ade-drawer-menu-anchor" ref={rootRef}>
       <button type="button" className="ade-drawer-more-btn" data-active={open} aria-label={t('dr.computerActions')}
         aria-expanded={open} aria-haspopup="menu" onClick={() => toggle(!open)}>
@@ -96,13 +103,17 @@ export function PersonalDrawer({ workspace }: { workspace: HostWorkspace }) {
   const { t } = useAdeI18n();
   const { caller, client, host, drawer, folder, error } = workspace;
   const [visited, setVisited] = useState(false);
+  const [query, search] = useState<string | null>(null);
+  const [file, select] = useState<NodeInfo>();
   const [revision, refresh] = useState(0);
   useEffect(() => { if (drawer === 'files') setVisited(true); }, [drawer]);
   return <aside className="ade-drawer po-host-drawer" aria-label={t('device.drawer')}>
-    {drawer && <DrawerHeader workspace={workspace} refresh={() => refresh(n => n + 1)} />}
+    {drawer && <DrawerHeader workspace={workspace} refresh={() => refresh(n => n + 1)}
+      searching={query !== null} toggleSearch={file ? undefined : () => search(query === null ? '' : null)} />}
     <div className="ade-drawer-body">
       {visited && folder && client && <div hidden={drawer !== 'files'} className="ade-drawer-surface-stage">
-        <PersonalFiles client={client} rootName={folder.name} revision={revision} />
+        <PersonalFiles client={client} rootName={folder.name} revision={revision}
+          file={file} select={select} query={query} search={search} />
       </div>}
       {drawer === 'screen' && caller && <PersonalScreen caller={caller} registration={host.registrationId} />}
       {drawer && (drawer === 'screen' ? !caller : !client || !folder) &&

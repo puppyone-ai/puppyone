@@ -101,7 +101,9 @@ function useDirectory(client: HostConnection, path: string, revision: number) {
   return { listing, failed, listChildren, refresh: () => retry(n => n + 1) };
 }
 
-export function PersonalFiles({ client, rootName, revision }: {
+export function PersonalFiles({ client, rootName, revision, file, select, query, search }: {
+  file?: NodeInfo; select: (file?: NodeInfo) => void;
+  query: string | null; search: (query: string | null) => void;
   client: HostConnection; rootName: string; revision: number;
 }) {
   const { t } = useAdeI18n();
@@ -110,8 +112,6 @@ export function PersonalFiles({ client, rootName, revision }: {
   const { filesView } = libraryState.drawer;
   const [history, visit] = useState({ paths: [''], index: 0 });
   const path = history.paths[history.index];
-  const [file, select] = useState<NodeInfo>();
-  const [query, search] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const { listing, failed, listChildren, refresh } = useDirectory(client, path, revision);
   const term = query?.trim().toLowerCase() || '';
@@ -127,7 +127,7 @@ export function PersonalFiles({ client, rootName, revision }: {
   useEffect(() => { if (query !== null && !file) searchRef.current?.focus(); }, [query, file]);
   return <>
     <div className="ade-files-browser" hidden={!!file}>
-      <FilesSubbar rootName={rootName} segments={path ? path.split('/') : []} isOutline={false}
+      <FilesSubbar searchInHeader rootName={rootName} segments={path ? path.split('/') : []} isOutline={false}
         canBack={history.index > 0} canForward={history.index + 1 < history.paths.length}
         onBack={() => move(-1)} onForward={() => move(1)} onNavigate={navigate}
         searchRef={searchRef} searchOpen={query !== null} searchQuery={query || ''}

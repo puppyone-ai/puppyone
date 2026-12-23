@@ -233,6 +233,7 @@ export function FilesSubbar({
   canBack,
   canForward,
   searchOpen,
+  searchInHeader,
   searchQuery,
   searchRef,
   onBack,
@@ -248,6 +249,7 @@ export function FilesSubbar({
   canBack: boolean;
   canForward: boolean;
   searchOpen: boolean;
+  searchInHeader?: boolean;
   searchQuery: string;
   searchRef: React.RefObject<HTMLInputElement>;
   onBack: () => void;
@@ -302,16 +304,20 @@ export function FilesSubbar({
       ) : (
         <>
           <DrawerBreadcrumbBar crumbs={crumbs} onNavigate={onNavigate} />
-          <div className="ade-drawer-header-spacer" />
-          <button
-            type="button"
-            className="ade-subbar-icon-btn"
-            aria-label={t('dr.searchFiles')}
-            title={t('dr.searchWorkspace')}
-            onClick={onOpenSearch}
-          >
-            <Search size={15} strokeWidth={1.5} />
-          </button>
+          {!searchInHeader && (
+            <>
+              <div className="ade-drawer-header-spacer" />
+              <button
+                type="button"
+                className="ade-subbar-icon-btn"
+                aria-label={t('dr.searchFiles')}
+                title={t('dr.searchWorkspace')}
+                onClick={onOpenSearch}
+              >
+                <Search size={15} strokeWidth={1.5} />
+              </button>
+            </>
+          )}
         </>
       )}
     </div>

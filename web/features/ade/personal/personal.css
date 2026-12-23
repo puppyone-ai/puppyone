@@ -1,13 +1,30 @@
-/* The shared ADE frame owns pane sizes, type scale, colour and scrolling. */
+/* Desktop styles/default/typography.rs, SidebarType. Keep the chat scale independent. */
+.ade-shell :is(.ade-sidebar[data-personal], .po-host-drawer) {
+  --po-ade-font-text: 14px;
+  --po-ade-font-line: 19px;
+  --po-ade-font-meta: 12px;
+  font-size: var(--po-ade-font-text);
+  line-height: var(--po-ade-font-line);
+}
+:root[data-ade-scale='small'] :is(.ade-sidebar[data-personal], .po-host-drawer) {
+  --po-ade-font-text: 13px;
+  --po-ade-font-line: 18px;
+  --po-ade-font-meta: 11px;
+}
+:root[data-ade-scale='large'] :is(.ade-sidebar[data-personal], .po-host-drawer) {
+  --po-ade-font-text: 16px;
+  --po-ade-font-line: 21px;
+  --po-ade-font-meta: 14px;
+}
 .ade-sidebar[data-personal] .ade-computer-grid {
-  padding: 10px 12px 9px 14px;
+  padding: 8px 12px 8px 10px;
   max-height: 128px;
 }
 .ade-sidebar[data-personal] .ade-computer-grid-tiles { align-items: center; }
 .ade-computer-grid-tiles .ade-sidebar-top { margin-left: auto; padding: 0; height: 28px; }
 .ade-computer-grid-tiles .ade-sidebar-brand { display: none; }
-.po-host-heading.ade-chosen-header { margin: 6px 0 9px; padding-inline: 21px 14px; }
-.po-host-heading .ade-chosen-header-lead { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.po-host-heading.ade-chosen-header { margin: 6px 0 9px; padding-inline: 18px 14px; }
+.po-host-heading .ade-chosen-header-lead { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .po-host-heading strong, .po-host-group span, .po-host-picker select {
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -38,7 +55,7 @@
 .ade-sidebar-scroll.po-host-list { padding: 0 8px; }
 .po-host-list .ade-card-row {
   width: 100%;
-  padding-inline: 12px;
+  padding-inline: 10px;
   text-align: left;
   height: 34px;
   gap: 10px;
@@ -53,8 +70,8 @@
   min-width: 0;
   color: var(--po-text-muted);
 }
-.po-host-group { padding: 0 4px 0 12px; height: 32px; }
-.po-host-group > button:first-child { flex: 1; gap: 9px; font-size: var(--po-ade-font-text); }
+.po-host-group { padding: 0 4px 0 10px; height: 32px; }
+.po-host-group > button:first-child { flex: 1; gap: 11px; font-size: var(--po-ade-font-text); }
 .po-host-group > button[aria-expanded='true'] > svg { transform: rotate(90deg); }
 .po-host-group > button:hover { color: var(--po-text); }
 .po-host-group small { opacity: .68; font-size: 12px; }
@@ -100,7 +117,17 @@
 .po-host-picker select { appearance: none; field-sizing: content; max-width: 240px; }
 .po-host-picker label:hover { color: var(--po-text); }
 .po-host-picker option, .po-host-drawer option { background: var(--po-canvas); }
-/* Default desktop inspector order. All paint, type and metrics come from ADE. */
+/* styles/default/drawer.rs. A 360px inspector fits exactly four 82px tiles.
+   Paint the divider inside the pane so the grid keeps the full width. */
+.ade-drawer.po-host-drawer {
+  --po-ade-chrome-h: 48px;
+  --po-ade-subbar-h: 44px;
+  border-left: 0;
+  box-shadow: inset 1px 0 var(--po-divider);
+}
+.po-host-drawer .ade-drawer-menu { --ade-actions-width: min(192px, 100% - 16px); }
+.po-host-drawer .ade-breadcrumbs { flex: 1; }
+.po-host-drawer .ade-drawer-header::after { display: none; }
 .po-host-drawer [hidden] { display: none !important; }
 .po-host-drawer .ade-drawer-header { padding-right: 6px; }
 .po-host-drawer .ade-drawer-tabs { margin-inline-start: 0; }

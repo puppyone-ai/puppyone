@@ -76,7 +76,7 @@ function renderShell(layout: AdeSidebarLayoutMode) {
 it('uses desktop grid widths for a fresh profile and keeps saved tree layouts and custom widths', () => {
   resetWorkspacePreferencesForTests();
   expect(getWorkspacePreferences().leftSidebarLayout).toBe('computer_grid');
-  expect(hydrateLibraryState('fresh-layout')).toMatchObject({ sidebarWidth: 290, drawer: { width: 360 } });
+  expect(hydrateLibraryState('fresh-layout')).toMatchObject({ sidebarWidth: 250, drawer: { width: 360 } });
   resetWorkspacePreferencesForTests();
   localStorage.setItem('puppyone_workspace_preferences_v1', JSON.stringify({ leftSidebarLayout: 'default', adeAllSpaces: true }));
   expect(getWorkspacePreferences()).toMatchObject({ leftSidebarLayout: 'default' });

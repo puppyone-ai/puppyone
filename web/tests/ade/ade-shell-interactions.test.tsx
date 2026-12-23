@@ -148,6 +148,15 @@ async function checkPersonalDrawer(container: HTMLElement) {
   expect(drawer.querySelector('.ade-drawer-tabs')?.textContent).toBe('FilesScreen');
   expect(drawer.querySelectorAll('.ade-icon-tile')).toHaveLength(2);
   expect(drawer.querySelector('.ade-drawer-chip-mark svg')).toBeTruthy();
+  const search = screen.getByRole('button', { name: 'Search files' });
+  expect(search.closest('.ade-drawer-header')).toBeTruthy();
+  fireEvent.click(search);
+  const input = drawer.querySelector('.ade-subbar-search-input')!;
+  expect(document.activeElement).toBe(input);
+  fireEvent.change(input, { target: { value: 'Guide' } });
+  expect(screen.queryByText('README.md')).toBeNull();
+  fireEvent.keyDown(input, { key: 'Escape' });
+  expect(screen.getByText('README.md')).toBeTruthy();
   expect(screen.queryByText('Select a file to preview')).toBeNull();
   expect(screen.getByText('Notes')).toBeTruthy();
   expect(screen.queryByRole('combobox', { name: 'Shared folders' })).toBeNull();
