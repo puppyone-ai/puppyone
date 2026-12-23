@@ -114,7 +114,11 @@ function mockPersonalComputers() {
       ],
     } };
     if (op === 'capabilities') return { capabilities: { providers: [
-      { id: 'antigravity', displayName: 'Antigravity' },
+      { id: 'antigravity', displayName: 'Antigravity', modes: ['approval:default', 'approval:on-request'],
+        modelInfos: [
+          { id: 'quick' },
+          { id: 'neon', isDefault: true, reasoningEfforts: ['low', 'high'], defaultReasoningEffort: 'high' },
+        ] },
       { id: 'puppyone', displayName: 'Built-in Agent', iconKey: 'built-in-agent' },
     ] } };
     if (op === 'get_runs') return { runs: [{
@@ -123,6 +127,17 @@ function mockPersonalComputers() {
     throw new Error(op);
   });
   return id;
+}
+
+async function checkHostModelSelection() {
+  expect(host.chat.mock.calls.map(([query]) => query)).toContainEqual({ op: 'capabilities', runtime_id: 'antigravity' });
+  const model = await screen.findByRole('combobox', { name: 'Model' }) as HTMLSelectElement;
+  expect(model.value).toBe('neon');
+  expect(model.options).toHaveLength(2);
+  expect((screen.getByRole('combobox', { name: 'Reasoning effort' }) as HTMLSelectElement).value).toBe('high');
+  expect((screen.getByRole('combobox', { name: 'Mode' }) as HTMLSelectElement).value).toBe('approval:default');
+  fireEvent.change(model, { target: { value: 'quick' } });
+  expect(screen.queryByRole('combobox', { name: 'Reasoning effort' })).toBeNull();
 }
 
 describe('Web ADE Shell End-to-End Interactions', () => {
@@ -184,6 +199,7 @@ describe('Web ADE Shell End-to-End Interactions', () => {
     const composer = container.querySelector('.ade-composer-textarea') as HTMLTextAreaElement;
     expect(composer).toBeTruthy();
     expect(composer.rows).toBe(1);
+    await checkHostModelSelection();
     expect(screen.getByRole('button', { name: 'Older chat' }).querySelector('.ade-agent-mask')?.getAttribute('style'))
       .toContain('built-in-agent.svg');
     fireEvent.change(composer, { target: { value: 'Unsent' } });

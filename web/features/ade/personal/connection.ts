@@ -60,7 +60,10 @@ export class RpcChannel {
         if (this.pending.has(id)) return port.write(data);
       }).catch(reject);
     });
-    const timer = setTimeout(() => this.pending.get(id)?.reject(new Error('timeout')), 25000);
+    // Match the native Host client for slow runtime discovery. Leave interactive
+    // requests on the shorter deadline, including the submit receipt path.
+    const discovery = !this.files && 'op' in request && request.op === 'capabilities';
+    const timer = setTimeout(() => this.pending.get(id)?.reject(new Error('timeout')), discovery ? 60000 : 25000);
     return operation.finally(() => {
       clearTimeout(timer);
       this.pending.delete(id);

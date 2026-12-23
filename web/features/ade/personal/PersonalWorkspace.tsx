@@ -92,9 +92,32 @@ function useConnection(owner: string, host: PersonalHost, folderId?: string) {
   return { ...link, reconnect: () => retry(n => n + 1) };
 }
 
+function useHostProviders(client?: HostConnection, chat?: Chat) {
+  const [providers, setProviders] = useState<Provider[]>([]);
+  const [loadingProviders, loading] = useState(false);
+  const [version, retry] = useState(0);
+  const ready = !!chat;
+  const runtime = chat?.providerId;
+  useEffect(() => {
+    if (!client || !ready) return;
+    let live = true;
+    loading(true);
+    // Inspect only the runtime used by this conversation. A new chat needs the
+    // full catalog. Older Hosts can return the full catalog in both cases.
+    const query = { op: 'capabilities', runtime_id: runtime || undefined };
+    void client.chat<{ capabilities: { providers: Provider[] } }>(query).then(result => {
+      const rows = result.capabilities.providers;
+      if (live && Array.isArray(rows)) setProviders(rows);
+    }).catch(() => {
+      if (live) setProviders([]);
+    }).finally(() => { if (live) loading(false); });
+    return () => { live = false; };
+  }, [client, ready, runtime, version]);
+  return { providers, loadingProviders, refreshProviders: () => retry(n => n + 1) };
+}
+
 function useHistory(key: string, client?: HostConnection) {
   const [directory, show] = useState<Directory>();
-  const [providers, setProviders] = useState<Provider[]>([]);
   const [selected, select] = useState<Chat>();
   const [listError, fail] = useState(false);
   const [revision, reload] = useState(0);
@@ -119,15 +142,8 @@ function useHistory(key: string, client?: HostConnection) {
     if (!selected?.id) return;
     try { sessionStorage.setItem(key, selected.id); } catch { /* Storage optional. */ }
   }, [key, selected?.id]);
-  useEffect(() => {
-    if (!client) return;
-    let live = true;
-    void client.chat<{ capabilities: { providers: Provider[] } }>({ op: 'capabilities' }).then(result => {
-      if (live && Array.isArray(result.capabilities.providers)) setProviders(result.capabilities.providers);
-    }).catch(() => {});
-    return () => { live = false; };
-  }, [client]);
-  return { directory, providers, selected, select, refresh, listError };
+  const catalog = useHostProviders(client, selected);
+  return { directory, ...catalog, selected, select, refresh, listError };
 }
 
 function ActiveHost({ owner, host, children }: Props & { owner: string; host: PersonalHost }) {

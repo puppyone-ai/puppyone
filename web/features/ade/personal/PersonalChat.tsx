@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { ChevronDown, RotateCw } from 'lucide-react';
+import { RotateCw } from 'lucide-react';
 import type { AgentRun, AgentTool } from '@/features/agent/runtime/types';
 import { HostAgentMark } from '../agentMarks';
 import { AdeComposer } from '../bench/AdeComposer';
@@ -9,7 +9,8 @@ import { useAdeRuntime } from '../store/adeRuntime';
 import { createEmptyTranscript } from '../store/machinePoolHelpers';
 import type { StagedImageAttachment } from '../types';
 import type { HostConnection } from './connection';
-import { type Chat, type Provider, type Run, running, submit } from './directory';
+import { type Chat, type Run, running, submit } from './directory';
+import { useHostPicker } from './HostPicker';
 import type { HostWorkspace } from './navigation';
 
 type Conversation = { client: HostConnection; selected: Chat; workspace: HostWorkspace };
@@ -67,36 +68,6 @@ function useRuns(client: HostConnection, id: string) {
   return { runs, show, failed, pending, refresh };
 }
 
-function modelList(provider?: Provider) {
-  if (provider?.modelInfos?.length) return provider.modelInfos;
-  return provider?.models?.map(id => ({ id, displayName: id, isDefault: false })) ?? [];
-}
-
-function ProviderPicker({ provider, providers, model, change, fixed }: {
-  provider?: Provider; providers: Provider[]; model: string; fixed: boolean;
-  change: (provider: string, model: string) => void;
-}) {
-  const { t } = useAdeI18n();
-  const models = modelList(provider);
-  const defaultModel = models.find(item => item.isDefault);
-  return <div className="po-host-picker">
-    {provider && !fixed && <label>
-      <select aria-label={t('device.agent')} value={provider.id} onChange={event => change(event.target.value, '')}>
-        {providers.map(item => <option key={item.id} value={item.id}>{item.displayName || item.id}</option>)}
-      </select><ChevronDown size={13} />
-    </label>}
-    {provider && <label>
-      <HostAgentMark id={provider.iconKey || provider.id} color />
-      {models.length > 0 ? <>
-        <select aria-label={t('device.model')} value={model || defaultModel?.id || ''} onChange={event => change(provider.id, event.target.value)}>
-          {!defaultModel && <option value="">{t('device.default')}</option>}
-          {models.map(item => <option key={item.id} value={item.id}>{item.displayName || item.id}</option>)}
-        </select><ChevronDown size={13} />
-      </> : <span>{provider.displayName || provider.id}</span>}
-    </label>}
-  </div>;
-}
-
 function HostComposer({ selected, client, workspace, busy, disabled, onRun, stop, stopping }: Conversation & {
   busy: boolean; disabled: boolean; onRun: (run: Run) => void; stop: () => void; stopping: boolean;
 }) {
@@ -106,17 +77,13 @@ function HostComposer({ selected, client, workspace, busy, disabled, onRun, stop
   const [uncertain, warn] = useState(false);
   const [draft, edit] = useState('');
   const [attachments, attach] = useState<StagedImageAttachment[]>([]);
-  const [agent, choose] = useState('');
-  const [model, setModel] = useState('');
-  const { providers } = workspace;
-  const providerId = selected.providerId || agent || providers[0]?.id;
-  const provider = providers.find(item => item.id === providerId);
+  const { picker, providerId, options, resetMode } = useHostPicker(workspace, selected.providerId);
   const post = async () => {
     if (sending || disabled || uncertain || busy) return;
     send(true);
     try {
       const run = await submit(client, {
-        requestId: crypto.randomUUID(), sessionId: selected.id || undefined, providerId, modelId: model || undefined,
+        requestId: crypto.randomUUID(), sessionId: selected.id || undefined, providerId, ...options,
         parts: [
           ...attachments.map(({ name, mimeType, dataBase64 }) => ({
             type: 'attachment' as const, kind: 'image' as const, name, mimeType, dataBase64,
@@ -126,6 +93,7 @@ function HostComposer({ selected, client, workspace, busy, disabled, onRun, stop
       });
       edit('');
       attach([]);
+      resetMode();
       onRun(run);
       if (!selected.id) workspace.select({ id: run.sessionId, title: draft.trim(), providerId });
       workspace.refresh();
@@ -145,8 +113,7 @@ function HostComposer({ selected, client, workspace, busy, disabled, onRun, stop
       onDraftChange={edit} onVisibilityChange={ignore} onAddAttachments={items => attach(old => [...old, ...items])}
       onRemoveAttachment={id => attach(old => old.filter(item => item.id !== id))}
       onSubmit={() => void post()} onStop={stop}
-      hostPicker={<ProviderPicker provider={provider} providers={providers} model={model} fixed={!!selected.providerId}
-        change={(id, name) => { choose(id); setModel(name); }} />} />
+      hostPicker={picker} />
   </div>;
 }
 

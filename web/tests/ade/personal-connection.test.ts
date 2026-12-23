@@ -20,6 +20,19 @@ function loopback() {
 }
 
 describe('personal Host Channel 1', () => {
+  it('allows slow provider discovery without extending ordinary requests', async () => {
+    vi.useFakeTimers();
+    const { client, controller, send } = loopback();
+    try {
+      const catalog = client.request({ op: 'capabilities', runtime_id: 'antigravity' });
+      const history = expect(client.request({ op: 'list_sessions' })).rejects.toThrow('timeout');
+      await vi.advanceTimersByTimeAsync(31000);
+      await history;
+      send('{"id":1,"result":{"capabilities":{"providers":[]}}}\n');
+      await expect(catalog).resolves.toEqual({ capabilities: { providers: [] } });
+    } finally { controller.abort(); vi.useRealTimers(); }
+  });
+
   it('keeps idle sessions alive beyond the Host timeout and stops on exit', async () => {
     vi.useFakeTimers();
     const controller = new AbortController();

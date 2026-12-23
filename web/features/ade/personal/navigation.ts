@@ -17,6 +17,8 @@ export interface HostWorkspace {
   directory?: Directory;
   listError: boolean;
   providers: Provider[];
+  loadingProviders: boolean;
+  refreshProviders: () => void;
   selected?: Chat;
   select: (chat: Chat) => void;
   refresh: () => void;

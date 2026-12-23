@@ -4,9 +4,13 @@ export interface Chat { id: string; title?: string; projectId?: string; provider
 interface Project { id: string; name: string }
 export interface Directory { sessions: Chat[]; projects: Project[] }
 interface Page { next: number; directory: Directory & { revision: string } }
+export interface ProviderModel {
+  id: string; displayName?: string; isDefault?: boolean;
+  reasoningEfforts?: string[]; defaultReasoningEffort?: string;
+}
 export interface Provider {
   id: string; iconKey?: string; displayName: string; models?: string[];
-  modelInfos?: { id: string; displayName?: string; isDefault?: boolean }[];
+  modelInfos?: ProviderModel[]; modes?: string[];
 }
 export interface Run {
   id: string; sessionId: string; requestId: string; state: string; prompt: string; assistantText: string;
@@ -62,7 +66,8 @@ export function running(run?: Run) {
 }
 
 export async function submit(client: HostConnection, turn: {
-  sessionId?: string; requestId: string; providerId?: string; modelId?: string; parts: ({ type: 'text'; text: string } | {
+  sessionId?: string; requestId: string; providerId?: string; modelId?: string; effort?: string; modeId?: string;
+  parts: ({ type: 'text'; text: string } | {
     type: 'attachment'; kind: 'image'; name: string; mimeType: string; dataBase64: string;
   })[];
 }) {

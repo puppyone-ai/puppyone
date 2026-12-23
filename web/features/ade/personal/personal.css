@@ -94,7 +94,8 @@
 .po-host-compose .ade-composer-toolbar :is(button, input) { pointer-events: auto; }
 .po-host-compose .ade-composer-shelf { padding-inline: 12px; }
 .po-host-picker { justify-content: space-between; font-size: 13px; min-height: 36px; padding: 4px 8px 0; }
-.po-host-picker label:last-child { margin-left: auto; }
+.po-host-model { margin-left: auto; display: flex; align-items: center; gap: 6px; min-width: 0; }
+.po-host-model label { gap: 3px; }
 .po-host-picker select, .po-host-drawer select { color: inherit; background: transparent; min-width: 0; cursor: pointer; }
 .po-host-picker select { appearance: none; field-sizing: content; max-width: 240px; }
 .po-host-picker label:hover { color: var(--po-text); }
