@@ -390,6 +390,7 @@ export function HomeGridView({
   const {
     home,
     homeState,
+    personalHostsLoading,
     machineRows,
     machinesLoading,
     catalogSettled,
@@ -485,7 +486,7 @@ export function HomeGridView({
       >
         <DirectoryRetry />
         <HomeGridEmptyOrRows
-          machinesLoading={machinesLoading}
+          machinesLoading={machinesLoading || personalHostsLoading}
           machinesError={machinesError}
           catalogSettled={catalogSettled}
           machineRows={machineRows}

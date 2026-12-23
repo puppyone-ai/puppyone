@@ -83,6 +83,7 @@ export interface AdeRuntimeContextValue {
   machines: CloudMachineCatalogItem[];
   machineRows: MachineRow[];
   personalHostsFailed: boolean;
+  personalHostsLoading: boolean;
   machinesLoading: boolean;
   catalogSettled: boolean;
   machinesError: string | null;
@@ -716,7 +717,8 @@ export function AdeRuntimeProvider({
       machines,
       machineRows,
       personalHostsFailed,
-      machinesLoading: !isAuthReady || !session || orgsLoading || projectsLoading || hostsLoading,
+      personalHostsLoading: hostsLoading,
+      machinesLoading: !isAuthReady || !session || orgsLoading || projectsLoading,
       catalogSettled: catalogSettled && !hostsLoading,
       machinesError: orgsError ?? projectsError ?? null,
       refreshMachines,
