@@ -52,7 +52,6 @@ fn bundled_native_styles_reuse_the_host_without_a_worker() {
 }
 #[test]
 fn matinee_wraps_default_with_an_independent_window_panel() {
-    use po_ui_templates::surface::Slot;
     use po_ui_templates::ui::{Action, Kind, View};
     fn actions(node: &View, out: &mut Vec<Action>) {
         out.extend(node.action);
@@ -69,7 +68,9 @@ fn matinee_wraps_default_with_an_independent_window_panel() {
             ("hongguo", "https://hongguoduanju.com/"),
             ("douyin", "https://www.douyin.com/"),
         ] {
-            let leaf = skin.panels[panel].root.find(Slot::WebView).unwrap();
+            let [leaf] = skin.panels[panel].root.children.as_slice() else {
+                panic!("Matinee panel {panel} should contain exactly one website");
+            };
             assert_eq!(leaf.webview_url().unwrap().as_str(), url);
         }
         for (width, local, states, expected) in [
