@@ -13,6 +13,8 @@ How this document is organised:
 
 "The owner" below means the repository owner, who approves releases.
 
+The [Web architecture](web/ARCHITECTURE.md) describes the shared Rust rules, browser runtime and standalone deployment boundary.
+
 ## 1. What each branch is for
 
 | Branch | Purpose | Branch from | Merges into | Lifetime | Rules |
