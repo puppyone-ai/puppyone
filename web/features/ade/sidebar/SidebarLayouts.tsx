@@ -1,11 +1,10 @@
 'use client';
 
 import { overviewEnabled } from '../store/overview';
-import { usePersonal } from '../personal/navigation';
 import { HomeNavTile } from './HomeNavTile';
 export { HomeNavTile } from './HomeNavTile';
-import { DisclosureReveal } from '../motion/motionPrimitives';
-import { PersonalSidebar } from '../personal/PersonalSidebar';
+import { PersonalSessions } from '../personal/PersonalSessions';
+import { SessionGroup } from './SessionList';
 import { UnavailableCloudTiles } from '../personal/StartupSidebar';
 import { PersonalComputer } from '../computer/PersonalComputer';
 
@@ -23,14 +22,16 @@ import { PersonalComputer } from '../computer/PersonalComputer';
  */
 import React, { useMemo, useState } from 'react';
 import { ChevronUp, Plus } from 'lucide-react';
-import { useWorkspacePreferences, type AdeSidebarCardMark } from '@/lib/workspacePreferences';
-import { cloudScreenAccess } from '../computer/power';
+import { useWorkspacePreferences } from '@/lib/workspacePreferences';
+import { ComputerTab } from '../computer/ComputerTab';
+import type { PersonalHost } from '../store/personalHosts';
+import { useComputerTarget } from '../computer/useComputerTarget';
 import { ComputerHeader } from './ComputerHeader';
 import { ComputerMark } from '../computer/ComputerMark';
 import { useAdeRuntime, useMachineChats } from '../store/adeRuntime';
 import { isCardListed } from '../store/libraryStore';
 import { SidebarCardRow, type CardRowPlacement, type CardRowStyle } from './SidebarCardRow';
-import { CreatingMachineRow, SidebarMachineHeading, SidebarSpaceHeaderRow } from './SidebarMachineGroup';
+import { CreatingMachineRow, SidebarMachineHeading, SavedSessionGroup, type SidebarSessionProps } from './SidebarMachineGroup';
 import {
   cardMatchesQuery,
   hasPaneDragType,
@@ -40,23 +41,6 @@ import {
 } from './sidebarHelpers';
 import type { AdeCard, AdeCreatingMachine, CloudMachineCatalogItem, MachineSummary } from '../types';
 import { useAdeI18n } from '../i18n';
-
-export interface AltSidebarLayoutProps {
-  normalizedQuery: string;
-  cardMarkStyle: AdeSidebarCardMark;
-  openMenu: ContextMenuState;
-  renamingId: string | null;
-  renameDraft: string;
-  dragCardId: string | null;
-  dropTarget: { cardId: string; position: CardDropPosition } | null;
-  onToggleFold: (projectId: string) => void;
-  onSetRenamingId: (id: string | null) => void;
-  onSetRenameDraft: (draft: string) => void;
-  onSetDragCardId: (id: string | null) => void;
-  onSetDropTarget: (target: { cardId: string; position: CardDropPosition } | null) => void;
-  onCardDrop: (targetCard: AdeCard, e: React.DragEvent) => void;
-  onOpenMenu: (menu: ContextMenuState) => void;
-}
 
 /** Rust `SECTION_PREVIEW_LIMIT`: loose chats shown per computer before "N more". */
 const SECTION_PREVIEW_LIMIT = 3;
@@ -71,6 +55,8 @@ interface SectionBodyOptions {
   compactTwoLine: boolean;
   inRail: boolean;
   capLoose: boolean;
+  selectedComputer?: boolean;
+  onNewChat?: () => void;
   /** Where "Empty" starts (`empty_indent`). */
   emptyInset: 'body' | 'aligned' | 'compact' | 'none';
 }
@@ -87,11 +73,11 @@ function SectionMachineBody({
   options: SectionBodyOptions;
   expandedSections: ReadonlySet<string>;
   onToggleSection: (projectId: string) => void;
-  props: AltSidebarLayoutProps;
+  props: SidebarSessionProps;
 }) {
   const { t } = useAdeI18n();
   const { library, libraryState, homeState, dark, userId, getSessionStatus, openChatCard } = useAdeRuntime();
-  const inHome = overviewEnabled && homeState.view === 'home';
+  const inHome = !props.target && overviewEnabled && homeState.view === 'home';
   const query = props.normalizedQuery;
   const spaces = libraryState.spaces.filter(s => s.projectId === machine.id);
   const cards = libraryState.cards.filter(c => c.projectId === machine.id && isCardListed(c));
@@ -99,8 +85,6 @@ function SectionMachineBody({
   const matching = query ? cards.filter(c => cardMatchesQuery(c, spaces, query)) : cards;
   const placement: CardRowPlacement = { kind: 'section', alignToMachine: options.alignToMachine };
   const spacePlacement = options.alignToMachine ? 'section-aligned' : 'section';
-  const isCardSelected = (cardId: string) =>
-    inHome ? homeState.chat?.cardId === cardId : libraryState.active.cardId === cardId;
 
   const dragOverCard = (card: AdeCard, event: React.DragEvent) => {
     event.preventDefault();
@@ -129,7 +113,7 @@ function SectionMachineBody({
       rowStyle={options.rowStyle}
       compactTwoLine={options.compactTwoLine}
       inRail={options.inRail}
-      selected={isCardSelected(card.id)}
+      selected={card.id === props.selectedCloudCardId}
       menuOpen={props.openMenu?.kind === 'card' && props.openMenu.cardId === card.id}
       dark={dark}
       userId={userId}
@@ -180,44 +164,39 @@ function SectionMachineBody({
     shownSpaces = true;
     const folded = space.folded && !query;
     return (
-      <div key={space.id} className="ade-space-group">
-        <SidebarSpaceHeaderRow
-          machine={machine}
-          space={space}
-          spaceCards={all}
-          isExpanded={!folded}
-          machineCap="middle"
-          placement={spacePlacement}
-          menuOpen={props.openMenu?.kind === 'space' && props.openMenu.spaceId === space.id}
-          renamingId={props.renamingId}
-          renameDraft={props.renameDraft}
-          dragCardId={props.dragCardId}
-          onSetRenamingId={props.onSetRenamingId}
-          onSetRenameDraft={props.onSetRenameDraft}
-          onSetDragCardId={props.onSetDragCardId}
-          onOpenMenu={props.onOpenMenu}
-        />
-        <DisclosureReveal open={!folded} suspendAnimation={Boolean(query)}>
-          {all.length === 0 && (
-            <div
-              className="ade-section-empty"
-              data-inset="space"
-              onDragOver={e => e.preventDefault()}
-              onDrop={dropInto(space.id)}
-            >
-              {t('sb.dragHere')}
-            </div>
-          )}
-          {inSpace.map(card => row(card, true))}
-        </DisclosureReveal>
-      </div>
+      <SavedSessionGroup key={space.id} searching={!!query}
+        machine={machine}
+        space={space}
+        spaceCards={all}
+        isExpanded={!folded}
+        machineCap="middle"
+        menuOpen={props.openMenu?.kind === 'space' && props.openMenu.spaceId === space.id}
+        renamingId={props.renamingId}
+        renameDraft={props.renameDraft}
+        dragCardId={props.dragCardId}
+        onSetRenamingId={props.onSetRenamingId}
+        onSetRenameDraft={props.onSetRenameDraft}
+        onSetDragCardId={props.onSetDragCardId}
+        onOpenMenu={props.onOpenMenu}
+      >
+        {all.length === 0 && (
+          <div
+            className="ade-section-empty"
+            data-inset="space"
+            onDragOver={e => e.preventDefault()}
+            onDrop={dropInto(space.id)}
+          >
+            {t('sb.dragHere')}
+          </div>
+        )}
+        {inSpace.map(card => row(card, true))}
+      </SavedSessionGroup>
     );
   });
 
   const loose = matching.filter(c => c.spaceId === null);
   const chatsHeading = query ? shownSpaces && loose.length > 0 : spaces.length > 0;
-  const activeCardId = libraryState.active.cardId;
-  const activeInTail = loose.slice(SECTION_PREVIEW_LIMIT).some(c => c.id === activeCardId);
+  const activeInTail = loose.slice(SECTION_PREVIEW_LIMIT).some(c => c.id === props.selectedCloudCardId);
   const canCap = options.capLoose && !query && loose.length > SECTION_PREVIEW_LIMIT;
   const userExpanded = expandedSections.has(machine.id);
   const showAll = !canCap || userExpanded || activeInTail;
@@ -227,17 +206,25 @@ function SectionMachineBody({
   return (
     <div className="ade-section-body">
       {spaceBlocks}
-      {chatsHeading && (
-        <div
-          className="ade-space-row ade-chats-subheading-row"
-          data-placement={spacePlacement}
-          onDragOver={e => e.preventDefault()}
-          onDrop={dropInto(null)}
-        >
-          <div className="ade-chats-subheading">{t('sb.chats')}</div>
-        </div>
-      )}
-      {visibleLoose.map(card => row(card, false))}
+      {options.selectedComputer ? (
+        <SessionGroup name={t('sb.chats')} count={loose.length} searching={!!query}
+          onNewChat={options.onNewChat}
+          headingProps={{ onDragOver: e => e.preventDefault(), onDrop: dropInto(null) }}>
+          {visibleLoose.map(card => row(card, false))}
+        </SessionGroup>
+      ) : <>
+        {chatsHeading && (
+          <div
+            className="ade-space-row ade-chats-subheading-row"
+            data-placement={spacePlacement}
+            onDragOver={e => e.preventDefault()}
+            onDrop={dropInto(null)}
+          >
+            <div className="ade-chats-subheading">{t('sb.chats')}</div>
+          </div>
+        )}
+        {visibleLoose.map(card => row(card, false))}
+      </>}
       {canCap && (
         <ShowMoreRow
           expanded={showAll}
@@ -308,17 +295,33 @@ function useSectionToggles() {
 // ------------------------------------------------------------ Sections & Two-line
 
 /** Rust `build_machine_sections_layout` (Sections and Two-line). */
-export function SidebarSectionsLayout(props: AltSidebarLayoutProps & { twoLine: boolean }) {
+export function HostSection({ host, options, twoLine, compact }: {
+  host: PersonalHost; options: SidebarSessionProps; twoLine?: boolean; compact?: boolean;
+}) {
+  const { target, normalizedQuery, openMenu, onOpenMenu, closeSearch } = options;
+  if (target?.kind !== 'personal' || target.workspace.host.registrationId !== host.registrationId) {
+    return host.name.toLowerCase().includes(normalizedQuery) ? <PersonalComputer host={host} view="row" /> : null;
+  }
+  const { newChat } = target;
+  return <div className="ade-session-list">
+    <ComputerHeader name={target.name} platform={target.platform} offline={target.offline}
+      more={target.menu && { target: target.menu, open: openMenu, onToggle: onOpenMenu }} />
+    <PersonalSessions workspace={target.workspace} query={normalizedQuery} twoLine={twoLine} compact={compact}
+      onNewChat={newChat && (() => { newChat(); closeSearch(); })} />
+  </div>;
+}
+
+export function SidebarSectionsLayout(props: SidebarSessionProps & { twoLine: boolean }) {
   const { machineRows, library, libraryState, homeState } = useAdeRuntime();
   const { leftSidebarHideComputerLogo: hideLogo, leftSidebarSectionPreviewCap: cap } =
     useWorkspacePreferences();
   const [expandedSections, toggleSection] = useSectionToggles();
   const query = props.normalizedQuery;
-  const inHome = overviewEnabled && homeState.view === 'home';
+  const inHome = !props.target && overviewEnabled && homeState.view === 'home';
 
   const shown = machineRows.filter(row => {
     if (!query || row.kind === 'creation') return true;
-    if (row.kind === 'personal') return row.host.name.toLowerCase().includes(query);
+    if (row.kind === 'personal') return props.target?.kind === 'personal' || row.host.name.toLowerCase().includes(query);
     const { machine } = row;
     const spaces = libraryState.spaces.filter(s => s.projectId === machine.id);
     return libraryState.cards.some(
@@ -340,7 +343,8 @@ export function SidebarSectionsLayout(props: AltSidebarLayoutProps & { twoLine: 
   return (
     <div className="ade-sections-layout">
       {shown.map((row, index) => {
-        if (row.kind === 'personal') return <PersonalComputer key={row.key} host={row.host} view="row" />;
+        if (row.kind === 'personal') return <HostSection key={row.key} host={row.host} options={props}
+          twoLine={props.twoLine} compact={options.compactTwoLine} />;
         if (row.kind === 'creation') return <CreatingMachineRow key={row.key} creating={row.creation} />;
         const { machine } = row;
         const hasChats = libraryState.cards.some(c => c.projectId === machine.id && isCardListed(c));
@@ -408,46 +412,11 @@ export function ComputerTile({
   const summary = getMachineSummary(machine.id);
   const led = tileLed(summary, pool.getComputeState(machine.id).status === 'connecting');
   const name = identity.name || machine.name;
-  return (
-    <button
-      type="button"
-      role="tab"
-      aria-selected={selected}
-      aria-label={name}
-      title={[name, machine.spaceLabel].filter(Boolean).join(' · ')}
-      className="ade-computer-tile"
-      data-kind={kind}
-      data-selected={selected ? 'true' : 'false'}
-      data-chat-owner={chatOwner ? 'true' : 'false'}
-      data-screen-focused={screenFocused ? 'true' : 'false'}
-      onClick={onSelect}
-      onContextMenu={
-        onOpenMenu
-          ? e => {
-              e.preventDefault();
-              onOpenMenu({ kind: 'machine', projectId: machine.id, x: e.clientX, y: e.clientY });
-            }
-          : undefined
-      }
-    >
-      <span className="ade-computer-tile-mark">
-        <ComputerMark
-          shape={identity.shape}
-          color={identity.color}
-          size={18}
-          dark={dark}
-          busy={summary.running > 0}
-        />
-      </span>
-      {led && (
-        <span className="ade-tile-led" data-led={led} aria-hidden="true">
-          <span className="ade-tile-led-lamp">
-            <span className="ade-tile-led-core" />
-          </span>
-        </span>
-      )}
-    </button>
-  );
+  return <ComputerTab kind={kind} selected={selected} label={name}
+    hint={[name, machine.spaceLabel].filter(Boolean).join(' · ')}
+    chatOwner={chatOwner} screenFocused={screenFocused} led={led}
+    menu={{ kind: 'machine', projectId: machine.id }} onOpenMenu={onOpenMenu} onSelect={onSelect}
+    mark={<ComputerMark shape={identity.shape} color={identity.color} size={18} dark={dark} busy={summary.running > 0} />} />;
 }
 
 /** A computer still being created: faint logo, breathing blue light. */
@@ -501,26 +470,27 @@ export function ComputerTiles({ kind, onOpenMenu }: {
   kind: 'grid' | 'rail';
   onOpenMenu?: (menu: ContextMenuState) => void;
 }) {
-  const { machineRows, activeMachine, homeState, enterComputer } = useAdeRuntime();
+  const { machineRows, homeState, enterComputer } = useAdeRuntime();
+  const target = useComputerTarget();
   const devicesFirst = machineRows.some(row => row.kind === 'personal');
-  const inHome = overviewEnabled && homeState.view === 'home';
+  const inHome = !target && overviewEnabled && homeState.view === 'home';
   return (
     <>
       {overviewEnabled && !devicesFirst && <HomeNavTile kind={kind} />}
       {machineRows.map(row => {
         if (row.kind === 'creation') return <CreatingComputerTile key={row.key} kind={kind} creatingMachine={row.creation} />;
-        if (row.kind === 'personal') return <PersonalComputer key={row.key} host={row.host} view={kind} />;
+        if (row.kind === 'personal') return <PersonalComputer key={row.key} host={row.host} view={kind} onOpenMenu={onOpenMenu} />;
         return (
-        <ComputerTile
-          key={row.key}
-          machine={row.machine}
-          kind={kind}
-          selected={!inHome && activeMachine?.id === row.machine.id}
-          chatOwner={inHome && homeState.chat?.projectId === row.machine.id}
-          screenFocused={inHome && homeState.focusedProjectId === row.machine.id}
-          onSelect={() => enterComputer(row.machine.id)}
-          onOpenMenu={onOpenMenu}
-        />
+          <ComputerTile
+            key={row.key}
+            machine={row.machine}
+            kind={kind}
+            selected={target?.kind === 'cloud' && target.machine.id === row.machine.id}
+            chatOwner={inHome && homeState.chat?.projectId === row.machine.id}
+            screenFocused={inHome && homeState.focusedProjectId === row.machine.id}
+            onSelect={() => enterComputer(row.machine.id)}
+            onOpenMenu={onOpenMenu}
+          />
         );
       })}
       <UnavailableCloudTiles kind={kind} />
@@ -537,17 +507,19 @@ export interface ChosenLayoutSlots {
   onScroll: () => void;
 }
 
-/** Rust `build_selected_machine_layout`: one computer's chats, no headings above. */
+/** Cloud sessions in the shared single-computer column. */
 function ChosenComputerList({
+  onNewChat,
   machine,
   rowStyle,
   inRail,
   props,
 }: {
+  onNewChat?: () => void;
   machine: CloudMachineCatalogItem;
   rowStyle: CardRowStyle;
   inRail: boolean;
-  props: AltSidebarLayoutProps;
+  props: SidebarSessionProps;
 }) {
   const { t } = useAdeI18n();
   const { libraryState } = useAdeRuntime();
@@ -570,6 +542,8 @@ function ChosenComputerList({
           compactTwoLine: inRail,
           inRail,
           capLoose: false,
+          selectedComputer: true,
+          onNewChat,
           emptyInset: inRail ? 'none' : 'aligned',
         }}
         expandedSections={expandedSections}
@@ -589,7 +563,7 @@ function HomeCrossComputerList({
 }: {
   rowStyle: CardRowStyle;
   inRail: boolean;
-  props: AltSidebarLayoutProps;
+  props: SidebarSessionProps;
 }) {
   const { t } = useAdeI18n();
   const { machines, libraryState, poolState } = useAdeRuntime();
@@ -657,38 +631,31 @@ function HomeCrossComputerList({
   );
 }
 
-type ComputerColumnProps = AltSidebarLayoutProps & ChosenLayoutSlots;
+type ComputerColumnProps = SidebarSessionProps & ChosenLayoutSlots;
 
 /** Only the placement of the picker differs between grid and rail. */
 function ComputerColumn({ inRail, props }: { inRail: boolean; props: ComputerColumnProps }) {
   const { t } = useAdeI18n();
-  const { activeMachine: chosen, homeState, library, openNewChat, getIdentity, poolState } = useAdeRuntime();
+  const { homeState, openNewChat } = useAdeRuntime();
   const { leftSidebarRailTwoLine, leftSidebarGridTwoLine } = useWorkspacePreferences();
-  const { active: personal } = usePersonal();
-  const { openMenu, onOpenMenu } = props;
-  if (personal) return <PersonalSidebar key={personal.host.registrationId} workspace={personal}
-    openMenu={openMenu} onOpenMenu={onOpenMenu} />;
-
+  const { openMenu, onOpenMenu, target } = props;
   const rowStyle = (inRail ? leftSidebarRailTwoLine : leftSidebarGridTwoLine) ? 'twoLine' : 'standard';
-  let header: React.ReactNode;
-  let list: React.ReactNode;
-  if (overviewEnabled && homeState.view === 'home') {
-    header = <ComputerHeader name={t('home.title')} onNewChat={() => openNewChat()} />;
-    list = <HomeCrossComputerList rowStyle={rowStyle} inRail={inRail} props={props} />;
-  } else if (chosen) {
-    const { id } = chosen;
-    const screen = cloudScreenAccess(chosen.canRun, poolState.sandbox[id]);
-    header = <ComputerHeader name={getIdentity(id).name || chosen.name} platform="linux"
-      onInspect={() => library.openDrawerSurface(screen.available ? 'screen' : 'files')}
-      more={{ target: { kind: 'machine', projectId: id }, open: openMenu, onToggle: onOpenMenu }}
-      onNewChat={() => openNewChat(id, null)} />;
-    list = <ChosenComputerList machine={chosen} rowStyle={rowStyle} inRail={inRail} props={props} />;
-  }
+  const inHome = !target && overviewEnabled && homeState.view === 'home';
+  const start = target?.newChat;
+  const onNewChat = start && (() => { start(); props.closeSearch(); });
   return <>
-    {header}
+    {target && <ComputerHeader name={target.name} platform={target.platform} offline={target.offline}
+      onInspect={target.inspect} onNewChat={onNewChat}
+      more={target.menu && { target: target.menu, open: openMenu, onToggle: onOpenMenu }} />}
+    {inHome && <ComputerHeader name={t('home.title')} onNewChat={() => openNewChat()} />}
     {props.search}
-    <div ref={props.scrollRef} className="ade-sidebar-scroll" data-flush="true" onScroll={props.onScroll}>
-      {list}
+    <div key={target?.key ?? 'home'} ref={props.scrollRef}
+      className="ade-sidebar-scroll ade-session-list" onScroll={props.onScroll}>
+      {inHome && <HomeCrossComputerList rowStyle={rowStyle} inRail={inRail} props={props} />}
+      {target?.kind === 'personal' && <PersonalSessions workspace={target.workspace}
+        query={props.normalizedQuery} twoLine={rowStyle === 'twoLine'} compact={inRail} onNewChat={onNewChat} />}
+      {target?.kind === 'cloud' && <ChosenComputerList machine={target.machine}
+        rowStyle={rowStyle} inRail={inRail} props={props} onNewChat={onNewChat} />}
     </div>
   </>;
 }

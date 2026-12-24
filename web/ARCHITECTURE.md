@@ -22,6 +22,19 @@ Desktop / GPUI       iOS / Android                    Web / React
                                              云电脑 Host 与工作区服务
 ```
 
+## Web 工作区
+
+```text
+当前电脑 → useComputerTarget → AdeWorkspaceShell
+                              ├─ AgentSidebar → ComputerTab、SessionGroup、SessionRow
+                              ├─ AgentBench → ChatPane → ChatLauncher 或 Conversation → AdeComposer
+                              └─ DrawerFrame → 文件、屏幕和可用操作
+```
+
+- 两种电脑共用布局、字号、图标、折叠动效和输入框样式。切换电脑时按目标标识重置列表与搜索。个人电脑正在连接或离线时仍然是当前目标，后台的云会话不会因此被标成已读。
+- `features/ade/computer/useComputerTarget.ts` 提供当前电脑和可用操作。个人电脑通过 Host 目录、Chat 和 Files 接入，云电脑通过项目、会话卡片和云服务接入。共用组件只呈现当前目标提供的操作，例如只有支持在指定分组里创建会话时，才在该组显示新建按钮。
+- 两种目标的切换、键盘操作和布局偏好由 `tests/ade/computer-workspace.test.tsx` 覆盖。
+
 ## 个人电脑的访问路径
 
 ```text

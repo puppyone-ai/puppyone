@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ChevronDown, RotateCw, ShieldCheck } from 'lucide-react';
 import { HostSkeleton } from './HostSkeleton';
-import { HostAgentMark } from '../agentMarks';
+import { ProviderMark } from '../agentMarks';
 import { type AdeMessageKey, useAdeI18n } from '../i18n';
 import type { Provider, ProviderModel } from './directory';
 import type { HostWorkspace } from './navigation';
@@ -45,7 +45,7 @@ type Choices = ReturnType<typeof useChoices>;
 function Permissions({ choices }: { choices: Choices }) {
   const { t } = useAdeI18n();
   const { modes, chooseMode, options } = choices;
-  if (!modes.length) return <span className="po-host-policy" title={t('device.permissions')}>
+  if (!modes.length) return <span className="ade-composer-policy" title={t('device.permissions')}>
     <ShieldCheck size={14} />{t('device.hostDefault')}
   </span>;
   const fallback = modes.find(id => id === 'approval:default' || id === 'default') ?? '';
@@ -61,14 +61,14 @@ function Permissions({ choices }: { choices: Choices }) {
 function ModelPicker({ choices, provider }: { choices: Choices; provider: Provider }) {
   const { t } = useAdeI18n();
   const { current, models, setModel, efforts, options, chooseEffort } = choices;
-  return <div className="po-host-model" title={provider.displayName || provider.id}>
-    <HostAgentMark id={provider.iconKey || provider.id} placement="picker" />
+  return <div className="ade-composer-model" title={provider.displayName || provider.id}>
+    <ProviderMark id={provider.iconKey || provider.id} placement="picker" />
     {current ? <label>
       <select aria-label={t('device.model')} value={current.id} onChange={event => setModel(event.target.value)}>
         {models.map(item => <option key={item.id} value={item.id}>{item.displayName || item.id}</option>)}
       </select>{!efforts.length && <ChevronDown size={12} />}
     </label> : <span>{provider.displayName || provider.id}</span>}
-    {efforts.length > 0 && <label className="po-host-effort">
+    {efforts.length > 0 && <label className="ade-composer-effort">
       <select aria-label={t('device.effort')} value={options.effort || current?.defaultReasoningEffort || efforts[0]}
         onChange={event => chooseEffort(event.target.value)}>
         {efforts.map(id => <option key={id} value={id}>{id}</option>)}
@@ -81,8 +81,8 @@ function PendingPicker({ workspace, id }: { workspace: HostWorkspace; id?: strin
   const { t } = useAdeI18n();
   if (workspace.loadingProviders) return <HostSkeleton kind="controls" />;
   const label = (id ? id + ' · ' : '') + t(workspace.providerError ?? 'device.modelsFailed');
-  return <div className="po-host-model" title={label}>
-    {id && <HostAgentMark id={id} placement="picker" />}
+  return <div className="ade-composer-model" title={label}>
+    {id && <ProviderMark id={id} placement="picker" />}
     <span role="status">{label}</span>
     <button type="button" className="ade-row-icon-btn" aria-label={t('device.refreshModels')}
       title={t('device.refreshModels')} onClick={workspace.refreshProviders}><RotateCw size={14} /></button>
@@ -97,7 +97,7 @@ export function useHostPicker(workspace: HostWorkspace, fixed?: string) {
     : providers.find(item => item.id === agent) ?? providers.find(p => modelList(p).length) ?? providers[0];
   const choices = useChoices(provider);
   const resetMode = () => choices.chooseMode('');
-  const picker = <div className="po-host-picker">
+  const picker = <>
     {provider && !fixed && <label>
       <select aria-label={t('device.agent')} value={provider.id} onChange={event => {
         chooseAgent(event.target.value);
@@ -111,6 +111,6 @@ export function useHostPicker(workspace: HostWorkspace, fixed?: string) {
       <Permissions choices={choices} />
       <ModelPicker provider={provider} choices={choices} />
     </> : <PendingPicker workspace={workspace} id={fixed} />}
-  </div>;
+  </>;
   return { picker, providerId: provider?.id, options: choices.options, resetMode, ready: !!provider };
 }

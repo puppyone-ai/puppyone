@@ -19,7 +19,10 @@ export async function checkLayout() {
     const send = checkChatStyles(pane, input, params.get('scale'), check);
     const end = reply.getBoundingClientRect();
     check(reply.textContent === `${name} 完成`, 'wrong reply');
-    check(input.placeholder.includes(params.has('zh') ? '提问' : 'Ask'), 'incorrect locale');
+    check(input.placeholder === (params.has('zh') ? '回复' : 'Reply'), 'incorrect locale');
+    const controls = pane.querySelector('.ade-composer-controls')!.getBoundingClientRect();
+    check(input.rows === 1 && composer.height === 46, 'unexpected reply geometry');
+    check(controls.top >= composer.bottom && controls.right <= bounds.right, 'picker overlaps input');
     check(scroll.scrollHeight > scroll.clientHeight, 'fixture should be scrollable');
     check(scroll.scrollWidth <= scroll.clientWidth + 1, 'code or table overflows chat');
     check(Math.abs(scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight) < 2, 'not pinned to latest');

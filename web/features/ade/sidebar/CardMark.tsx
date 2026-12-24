@@ -4,12 +4,11 @@ import React from 'react';
 import type { AdeSidebarCardMark } from '@/lib/workspacePreferences';
 import type { AdeCard, PaneNode } from '../types';
 import { providerOf } from './sidebarHelpers';
-import { AgentTileGlyph } from '../agentMarks';
+import { ProviderMark } from '../agentMarks';
 
 export interface CardMarkProps {
   card: AdeCard;
   styleMode: AdeSidebarCardMark;
-  dark: boolean;
   selected: boolean;
 }
 
@@ -60,14 +59,14 @@ function renderEqualLayoutNode(
 }
 
 /** Exact port of Rust `agent_sidebar/card_mark.rs` (16px brand mark, Scheme D Minimap & Scheme A Badge). */
-export function CardMark({ card, styleMode, dark, selected }: CardMarkProps) {
+export function CardMark({ card, styleMode, selected }: CardMarkProps) {
   const focused = card.sessions.find(s => s.id === card.focusedSessionId) ?? card.sessions[0];
   const provider = providerOf(focused?.agentId ?? null);
   if (card.sessions.length <= 1) {
     // Every row names its provider: the chat's own Agent logo leads.
     return (
       <span className="ade-card-mark-slot">
-        <AgentTileGlyph brand={provider} dark={dark} size={16} />
+        <ProviderMark id={provider} />
       </span>
     );
   }
@@ -87,7 +86,7 @@ export function CardMark({ card, styleMode, dark, selected }: CardMarkProps) {
             justifyContent: 'center',
           }}
         >
-          <AgentTileGlyph brand={provider} dark={dark} size={15} />
+          <ProviderMark id={provider} size={15} />
         </span>
         <span
           className="ade-card-badge-cutout"

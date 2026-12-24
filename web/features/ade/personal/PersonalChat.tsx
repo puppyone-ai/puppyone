@@ -2,9 +2,8 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode
 import { RotateCw } from 'lucide-react';
 import type { AgentRun, AgentTool } from '@/features/agent/runtime/types';
 import { toolState } from '@/features/agent/runtime/toolState';
-import { HostAgentMark } from '../agentMarks';
+import { ChatPane, ChatLauncher, Conversation as ChatConversation } from '../bench/ChatPane';
 import { AdeComposer } from '../bench/AdeComposer';
-import { AdeTranscript } from '../bench/AdeTranscript';
 import { useAdeI18n } from '../i18n';
 import { useAdeRuntime } from '../store/adeRuntime';
 import { createEmptyTranscript } from '../store/machinePoolHelpers';
@@ -100,7 +99,7 @@ const HostComposer = memo(function HostComposer({ selected, client, workspace, b
   useEffect(() => {
     if (!selected.id) form.current?.querySelector('textarea')?.focus({ preventScroll: true });
   }, [selected]);
-  return <div ref={form} className="po-host-compose">
+  return <div ref={form}>
     {uncertain && <div className="ade-composer-notice" role="alert">{t('device.sentUnknown')}
       <button onClick={() => { warn(false); workspace.refresh(); }}>{t('device.again')}</button>
     </div>}
@@ -110,7 +109,7 @@ const HostComposer = memo(function HostComposer({ selected, client, workspace, b
       onDraftChange={edit} onVisibilityChange={ignore} onAddAttachments={items => attach(old => [...old, ...items])}
       onRemoveAttachment={id => attach(old => old.filter(item => item.id !== id))}
       onSubmit={() => void post()} onStop={stop}
-      hostPicker={picker} />
+      controls={picker} />
   </div>;
 });
 
@@ -144,32 +143,27 @@ function ConversationPane({ selected, client, workspace }: Conversation) {
   const composer = <HostComposer selected={selected} client={client} workspace={workspace}
     busy={running(tail)} disabled={!!workspace.reconnecting || failed || pending || tail?.state === 'waiting_approval'}
     onRun={submitted} stop={stop} stopping={resolving === 'stop'} />;
-  return <div className="ade-conversation-stage">
-    <AdeTranscript projectId="" transcript={transcript} currentUserId={userId} isTeamSpace={false}
+  if (!selected.id) return <ChatLauncher>{composer}</ChatLauncher>;
+  return <ChatConversation projectId="" transcript={transcript} currentUserId={userId} isTeamSpace={false}
       ownerUserId={userId} ownerName={null} visibility="private" canRun
       onLoadEarlier={() => extend(value => value + PAGE_SIZE)} onDismissError={() => { fail(false); refresh(); }}
       onApprove={(id, call, allow) => void control(id, {
         action: 'resolve_approval', call_id: call, decision_id: crypto.randomUUID(), allow,
       }, call)}
       onOpenFile={openFiles} onOpenHtmlArtifact={ignore}
-      loadingPlaceholder={<HostSkeleton kind="chat" />} footerComposer={composer} />
-  </div>;
+      loadingPlaceholder={<HostSkeleton kind="chat" />} footerComposer={composer} />;
 }
 
 export function PersonalChat({ selected, client, workspace, trailing }: Conversation & { trailing: ReactNode }) {
   const { t } = useAdeI18n();
   const provider = workspace.providers.find(item => item.id === selected.providerId);
-  return <>
-    <header className="ade-pane-header" data-multi-pane="false">
-      <div className="ade-pane-identity">
-        {selected.id && <HostAgentMark id={provider?.iconKey || selected.providerId} placement="title" />}
-        <span className="ade-pane-title">{selected.title || t('device.new')}</span>
-        {selected.id && <button className="ade-pane-action-btn po-host-refresh" aria-label={t('device.refresh')}
-          onClick={workspace.refresh}><RotateCw size={13} /></button>}
-      </div>
-      <div className="ade-pane-header-spacer" />
-      {trailing}
-    </header>
+  return <ChatPane blank={!selected.id} header={{
+    title: selected.id ? selected.title || t('device.new') : undefined,
+    provider: provider?.iconKey || selected.providerId || 'unknown',
+    secondary: <button className="ade-pane-action-btn po-host-refresh" aria-label={t('device.refresh')}
+      onClick={workspace.refresh}><RotateCw size={13} /></button>,
+    trailing,
+  }}>
     <ConversationPane key={selected.id} selected={selected} client={client} workspace={workspace} />
-  </>;
+  </ChatPane>;
 }

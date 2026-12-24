@@ -1,0 +1,50 @@
+import { usePersonal, type HostWorkspace } from '../personal/navigation';
+import type { ComputerMenuTarget } from '../sidebar/sidebarHelpers';
+import { useAdeRuntime } from '../store/adeRuntime';
+import { overviewEnabled } from '../store/overview';
+import type { PersonalHost } from '../store/personalHosts';
+import type { CloudMachineCatalogItem } from '../types';
+import { cloudScreenAccess } from './power';
+
+interface ComputerActions {
+  key: string;
+  name: string;
+  platform: PersonalHost['platform'];
+  offline: boolean;
+  menu?: ComputerMenuTarget;
+  newChat?: () => void;
+  inspect?: () => void;
+}
+
+export type ComputerTarget = ComputerActions & (
+  | { kind: 'personal'; workspace: HostWorkspace }
+  | { kind: 'cloud'; machine: CloudMachineCatalogItem }
+);
+
+/** One projection of the current route. Never infer the target from a cached
+ * cloud selection while a Host is connecting, paused or offline. */
+export function useComputerTarget(): ComputerTarget | null {
+  const { active } = usePersonal();
+  const { activeMachine, openNewChat, library, homeState, poolState, getIdentity } = useAdeRuntime();
+  if (active) {
+    const { host } = active;
+    const online = host.status === 'online';
+    return {
+      kind: 'personal', workspace: active, key: 'host/' + host.registrationId,
+      name: host.name, platform: host.platform, offline: host.status === 'offline',
+      menu: host.status === 'loading' ? undefined : { kind: 'host', registrationId: host.registrationId },
+      newChat: online ? () => active.select({ id: '' }) : undefined,
+      inspect: online ? () => active.reveal('files') : undefined,
+    };
+  }
+  if (!activeMachine || (overviewEnabled && homeState.view === 'home')) return null;
+  const { id, name, canRun } = activeMachine;
+  const screen = cloudScreenAccess(canRun, poolState.sandbox[id]);
+  return {
+    kind: 'cloud', machine: activeMachine, key: 'cloud/' + id,
+    name: getIdentity(id).name || name, platform: 'linux', offline: false,
+    menu: { kind: 'machine', projectId: id },
+    newChat: () => openNewChat(id, null),
+    inspect: () => library.openDrawerSurface(screen.available ? 'screen' : 'files'),
+  };
+}

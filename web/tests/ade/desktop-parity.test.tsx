@@ -1,38 +1,36 @@
 import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { AgentLauncherIcon, AgentMonoMark, AgentTileGlyph } from '@/features/ade/agentMarks';
+import { AgentLauncherIcon, ProviderMark } from '@/features/ade/agentMarks';
 import { EmptyFolderOnboardingCard } from '@/features/ade/drawer/DrawerFilesExtras';
 
 const maskOf = (el: Element | null) => (el as HTMLElement | null)?.style.maskImage ?? '';
 
-describe('Agent marks follow the desktop brand specs', () => {
-  it('Codex is the one-colour OpenAI knot everywhere, never the colour picture', () => {
-    const { container: tile } = render(<AgentTileGlyph brand="codex" dark size={16} />);
-    expect(tile.querySelector('img')).toBeNull();
-    expect(maskOf(tile.querySelector('.ade-agent-mask'))).toContain('/icons/agents/chatgpt-mark.svg');
-
-    const { container: header } = render(<AgentMonoMark brand="codex" />);
-    expect(maskOf(header.querySelector('.ade-agent-mask'))).toContain('chatgpt-mark.svg');
-
-    const { container: launcher } = render(<AgentLauncherIcon brand="codex" dark={false} compact />);
-    expect(maskOf(launcher.querySelector('.ade-agent-mask'))).toContain('chatgpt-mark.svg');
+describe('Web provider marks', () => {
+  it.each([
+    ['codex', 'openai', 'chatgpt-mark'],
+    ['hosted', 'puppyone', 'built-in-agent'],
+    ['claude', 'claude-code', 'claude-code'],
+    ['copilot', 'github-copilot', 'github-copilot'],
+    ['agy', 'antigravity', 'antigravity-monochrome'],
+  ])('uses one monochrome asset for %s across adapters', (id, alias, file) => {
+    const { container } = render(<>
+      <ProviderMark id={id} />
+      <ProviderMark id={alias} placement="title" />
+    </>);
+    const [row, title] = container.querySelectorAll<HTMLElement>('.ade-agent-mask');
+    expect(maskOf(row)).toContain('/icons/agents/' + file + '.svg');
+    expect(maskOf(title)).toBe(maskOf(row));
+    expect(row.style.width).toBe('16px');
+    expect(title.style.width).toBe('14px');
+    expect(container.querySelectorAll('[data-navigation]')).toHaveLength(2);
+    expect(container.querySelector('img')).toBeNull();
   });
 
-  it('the Built-in Agent is its colour smiley in rows and the composer, one colour in the chat header', () => {
-    const { container: tile } = render(<AgentTileGlyph brand="hosted" dark size={16} />);
-    const picture = tile.querySelector('img');
-    expect(picture?.getAttribute('src')).toBe('/icons/agents/built-in-agent-dark.svg');
-    // tile_optical_scale 1.19 on a 16px row slot.
-    expect(picture?.style.width).toBe(`${16 * 1.19}px`);
-
-    const { container: launcher } = render(<AgentLauncherIcon brand="hosted" dark={false} compact />);
-    expect(launcher.querySelector('img')?.getAttribute('src')).toBe('/icons/agents/built-in-agent.svg');
-    expect((launcher.firstElementChild as HTMLElement).style.opacity).toBe('1');
-
-    const { container: header } = render(<AgentMonoMark brand="hosted" />);
-    expect(header.querySelector('img')).toBeNull();
-    expect(maskOf(header.querySelector('.ade-agent-mask'))).toContain('built-in-agent.svg');
+  it('keeps brand artwork available in the chooser', () => {
+    const { container } = render(<AgentLauncherIcon brand="hosted" dark={false} compact />);
+    expect(container.querySelector('img')?.getAttribute('src')).toBe('/icons/agents/built-in-agent.svg');
+    expect((container.firstElementChild as HTMLElement).style.opacity).toBe('1');
   });
 });
 

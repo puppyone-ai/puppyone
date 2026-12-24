@@ -5,6 +5,8 @@ import { useAdeI18n } from '../i18n';
 import { HOME_SCREEN_ASPECT } from '../home/homeLayout';
 import { useAdeRuntime } from '../store/adeRuntime';
 import type { PersonalHost } from '../store/personalHosts';
+import { ComputerTab } from './ComputerTab';
+import type { ContextMenuState } from '../sidebar/sidebarHelpers';
 import { ComputerMark } from './ComputerMark';
 
 const platforms = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' };
@@ -30,7 +32,7 @@ export function DirectoryRetry() {
   ) : null;
 }
 
-type Props = { host: PersonalHost } & (
+type Props = { host: PersonalHost; onOpenMenu?: (menu: ContextMenuState) => void } & (
   | { view: 'home' | 'mini'; width: number }
   | { view: 'grid' | 'rail' | 'row' | 'place' }
 );
@@ -77,11 +79,7 @@ export function PersonalComputer(props: Props) {
       </button>
     );
   }
-  return (
-      <button type="button" role="tab" className="ade-computer-tile" data-kind={view}
-        data-offline={host.status === 'offline' || undefined}
-        data-selected={active?.host.deviceId === host.deviceId} aria-selected={active?.host.deviceId === host.deviceId} {...trigger}>
-        <span className="ade-computer-tile-mark">{mark(18)}</span>
-      </button>
-  );
+  return <ComputerTab kind={view} label={label} onSelect={trigger.onClick} mark={mark(18)}
+    selected={active?.host.registrationId === host.registrationId} offline={host.status === 'offline'}
+    menu={{ kind: 'host', registrationId: host.registrationId }} onOpenMenu={props.onOpenMenu} />;
 }

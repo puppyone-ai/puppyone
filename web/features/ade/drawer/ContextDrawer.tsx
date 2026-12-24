@@ -13,7 +13,7 @@ import { ProjectSettingsDialogFrame } from '@/components/project/ProjectSettings
 import { AdeLoadingArea } from '../loading/AdeLoadingMark';
 import { useAdeRuntime } from '../store/adeRuntime';
 import { AdeFilesProvider } from './AdeFilesProvider';
-import { DrawerActionTarget, DrawerAction } from './DrawerHeader';
+import { DrawerFrame, DrawerAction } from './DrawerHeader';
 import { ContextDrawerHeader } from './ContextDrawerHeader';
 import { DrawerFilesBrowser } from './DrawerFilesBrowser';
 import { DrawerPreviewPane } from './DrawerPreviewPane';
@@ -29,7 +29,6 @@ const ProjectSettingsDialog = lazy(() => import('@/components/project/ProjectSet
 export function ContextDrawer() {
   const { t } = useAdeI18n();
   const { library, libraryState, activeMachine, screen } = useAdeRuntime();
-  const [actionTarget, setActionTarget] = useState<HTMLDivElement | null>(null);
   const [projectSettingsOpen, setProjectSettingsOpen] = useState(false);
 
   const surface = libraryState.drawer.surface;
@@ -48,15 +47,13 @@ export function ContextDrawer() {
   const { preview, browserUrl } = libraryState.drawer;
 
   return (
-    <aside className="ade-drawer" aria-label={t('dr.inspector')}>
-      <ContextDrawerHeader key={activeMachine.id} actionRef={setActionTarget} onOpenProjectSettings={() => setProjectSettingsOpen(true)} />
-
-      <DrawerActionTarget.Provider value={actionTarget}>
+    <DrawerFrame label={t('dr.inspector')} header={
+      <ContextDrawerHeader key={activeMachine.id} onOpenProjectSettings={() => setProjectSettingsOpen(true)} />
+    }>
         <ProjectSessionProvider key={`session:${activeMachine.id}`} projectId={activeMachine.id}>
           <ExplorerSessionProvider projectId={activeMachine.id}>
             <AdeFilesProvider key={`files:${activeMachine.id}`} projectId={activeMachine.id}>
               <VersionWebSocketProvider projectId={activeMachine.id}>
-                <div className="ade-drawer-body">
                   {surface === 'files' && (
                     <div key="surface-files" className="ade-drawer-surface-stage">
                       <DrawerFilesBrowser projectId={activeMachine.id} />
@@ -112,12 +109,10 @@ export function ContextDrawer() {
                       <DrawerSettingsPane onOpenProjectSettings={() => setProjectSettingsOpen(true)} />
                     </div>
                   )}
-                </div>
               </VersionWebSocketProvider>
             </AdeFilesProvider>
           </ExplorerSessionProvider>
         </ProjectSessionProvider>
-      </DrawerActionTarget.Provider>
 
       {projectSettingsOpen && (
         <Suspense
@@ -133,7 +128,7 @@ export function ContextDrawer() {
           />
         </Suspense>
       )}
-    </aside>
+    </DrawerFrame>
   );
 }
 
