@@ -322,8 +322,7 @@ fn computer_picker_in_first_turn_passes_a_reference_only_after_selection(cx: &mu
     caps.supported_ops.push("chat_computers".into());
     let (chat, cx) = setup_on(cx, caps, None);
     cx.update(|_,cx| {
-        let (broker,browser) = crate::cloud::auth::account_fixture();
-        account::install_restored_fixture(broker,browser,cx);
+        account::install_signed_in_fixture(cx);
         flags::open_host_devices_rollout(cx);
         let data = json!({"devices":[
             {"id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","name":"Desk","state":"active","online":true,
@@ -432,8 +431,7 @@ fn computer_picker_in_reply_navigates_online_peers_and_keeps_typing(cx: &mut Tes
     use crate::workspace::hosts::computer::cli::CommandAccess;
     let (chat, cx) = history(cx);
     cx.update(|_, cx| {
-        let (broker, browser) = crate::cloud::auth::account_fixture();
-        account::install_restored_fixture(broker, browser, cx);
+        account::install_signed_in_fixture(cx);
         flags::open_host_devices_rollout(cx);
         let data = json!({"devices":[
             {"id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","name":"CNM","state":"active","online":true,
@@ -524,8 +522,7 @@ fn computer_picker_updates_only_the_selected_lease_while_running(cx: &mut TestAp
     caps.supported_ops.push("chat_computers".into());
     let (chat, cx) = history_on(cx, false, caps);
     cx.update(|_, cx| {
-        let (broker, browser) = crate::cloud::auth::account_fixture();
-        account::install_restored_fixture(broker, browser, cx);
+        account::install_signed_in_fixture(cx);
         flags::open_host_devices_rollout(cx);
         let data = json!({"devices":[
             {"id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","name":"CNM","platform":"windows",

@@ -238,32 +238,22 @@ pub fn broker_and_binding(cx: &App) -> Option<(Arc<Broker>, crate::cloud::auth::
     let binding = account.snapshot.as_ref()?.account.as_ref()?.binding.clone();
     Some((account.broker.clone()?, binding))
 }
-/// Tests that start signed in must finish restoration before registering a
-/// GPUI listener. A broker worker cannot wake the single-threaded test scheduler.
+/// Picker tests start with a fully authenticated account. The fixture signs
+/// in synchronously. Starting a second restore here could wake the GPUI test
+/// scheduler from a broker worker while it is publishing the new snapshot.
 #[cfg(test)]
-pub(crate) fn install_restored_fixture(
-    broker: Arc<Broker>,
-    browser: async_channel::Receiver<crate::cloud::auth::BrowserEvent>,
-    cx: &mut App,
-) {
-    let mut updates = broker.subscribe();
-    broker.restore();
-    crate::workspace::hosts::remote::runtime().block_on(async {
-        let _snapshot = tokio::time::timeout(
-            std::time::Duration::from_secs(5),
-            // Restore can publish Refreshing before the worker adopts the
-            // session. Only the signed-in snapshot is ready for a GPUI listener.
-            updates.wait_for(|s| {
-                s.status == crate::cloud::auth::Status::Authenticated && s.account.is_some()
-            }),
-        )
-        .await
-        .expect("fixture account restoration timed out")
-        .expect("fixture account closed");
-    });
+pub(crate) fn install_signed_in_fixture(cx: &mut App) {
+    let (broker, browser) = crate::cloud::auth::account_fixture();
+    let updates = broker.subscribe();
+    {
+        let state = updates.borrow();
+        assert_eq!(state.status, crate::cloud::auth::Status::Authenticated);
+        assert!(state.account.is_some());
+    }
     let account = cx.new(|cx| CloudAccount::observe_broker(broker, browser, updates, cx));
     cx.set_global(CloudAccountService(account));
 }
+
 /// Tests and dev captures: sign this app in through a fixture broker.
 #[cfg(any(test, feature = "dev-capture"))]
 pub fn install_fixture(
