@@ -430,14 +430,9 @@ function NewChatRow({ onNewChat }: { onNewChat: () => void }) {
   );
 }
 
-function useSidebarControls(layout: ReturnType<typeof computerLayout>, openSearch: () => void) {
-  const { library, requestSidebarSearch } = useAdeRuntime();
-  const { active } = usePersonal();
-  const controls = <SidebarTopBar
-    showSearch={layout !== 'computer_rail' && active?.host.status !== 'offline'}
-    onSearch={active ? requestSidebarSearch : openSearch}
-    onCollapse={() => library.setSidebarCollapsed(true)}
-  />;
+function useSidebarControls(layout: ReturnType<typeof computerLayout>) {
+  const { library } = useAdeRuntime();
+  const controls = <SidebarTopBar onCollapse={() => library.setSidebarCollapsed(true)} />;
   return layout === 'computer_grid' ? { inline: controls } : { above: controls };
 }
 
@@ -617,10 +612,6 @@ export function AgentSidebar() {
     onOpenMenu: openMenu,
   };
 
-  const openSearch = () => {
-    setSearchOpen(true);
-    window.setTimeout(() => searchInputRef.current?.focus(), 0);
-  };
   const searchRow = (
     <SidebarSearchRow
       open={searchOpen}
@@ -637,7 +628,7 @@ export function AgentSidebar() {
   );
   // A first computer in progress already has a tile, but no chat list yet.
   const chosenLayout = computerLayout(leftSidebarLayout, machineRows.length + unavailableCloud.length);
-  const controls = useSidebarControls(chosenLayout, openSearch);
+  const controls = useSidebarControls(chosenLayout);
 
   return (
     <aside className="ade-sidebar" data-layout={leftSidebarLayout} aria-label={t('sb.label')}>
@@ -651,7 +642,6 @@ export function AgentSidebar() {
           {...sharedLayoutProps}
           controls={controls.inline}
           search={searchRow}
-          onSearch={openSearch}
           scrollRef={scrollRef}
           onScroll={handleScroll}
         />
@@ -661,7 +651,6 @@ export function AgentSidebar() {
         <SidebarComputerRailLayout
           {...sharedLayoutProps}
           search={searchRow}
-          onSearch={openSearch}
           scrollRef={scrollRef}
           onScroll={handleScroll}
         />

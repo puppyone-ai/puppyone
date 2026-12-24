@@ -190,7 +190,8 @@ export function HostAgentMark({ id, picker = false }: { id?: string; picker?: bo
   const size = picker ? 12 : 16;
   const key = id?.toLowerCase().replace(/^acp[:/.-]/, '') || '';
   const name = Object.hasOwn(hostIcons, key) ? hostIcons[key] : undefined;
-  const src = DIR + name + '.svg';
+  const artwork = !picker && name === 'antigravity' ? 'antigravity-monochrome' : name;
+  const src = DIR + artwork + '.svg';
   return <Slot size={size}>
     {!name && <span aria-hidden>{key.slice(0, 1).toUpperCase() || '·'}</span>}
     {name && picker && name === 'antigravity' && <BrandPicture src={src} size={size} opacity={1} />}

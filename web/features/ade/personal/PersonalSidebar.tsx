@@ -10,9 +10,8 @@ import { warmChat } from './useHostRuns';
 import { OfflineSidebar } from './HostNotice';
 import { ComputerHeader } from '../sidebar/ComputerHeader';
 
-export function PersonalSidebar({ workspace, inRail, openMenu, onOpenMenu }: {
+export function PersonalSidebar({ workspace, openMenu, onOpenMenu }: {
   workspace: HostWorkspace;
-  inRail: boolean;
   openMenu: ContextMenuState;
   onOpenMenu: (menu: ContextMenuState) => void;
 }) {
@@ -43,7 +42,6 @@ export function PersonalSidebar({ workspace, inRail, openMenu, onOpenMenu }: {
     more={loading ? undefined : {
       target: { kind: 'host', registrationId: host.registrationId }, open: openMenu, onToggle: onOpenMenu,
     }}
-    onSearch={inRail && !offline ? () => search('') : undefined}
     onNewChat={loading || offline ? undefined : newChat} />;
   if (offline) return <>
     {heading}
@@ -74,11 +72,9 @@ export function PersonalSidebar({ workspace, inRail, openMenu, onOpenMenu }: {
               <ChevronRight size={15} /><span>{group.name || t('sb.chats')}</span>
               {!!rows.length && <small>{rows.length}</small>}
             </button>
-            {index === 0 && <>
+            {index === 0 && (
               <button className="ade-row-icon-btn" aria-label={t('newChat')} title={t('newChat')} onClick={newChat}><Plus size={14} /></button>
-              <button className="ade-row-icon-btn" aria-label={t('sb.search')} title={t('sb.search')}
-                onClick={() => search(query === null ? '' : null)}><Search size={14} /></button>
-            </>}
+            )}
           </div>
           {!closed && matches.map(row => <button key={row.id} className="ade-card-row" title={row.title}
             onPointerEnter={event => { if (event.pointerType === 'mouse') prepare(row.id); }}

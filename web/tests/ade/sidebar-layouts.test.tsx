@@ -117,10 +117,19 @@ describe('ADE sidebar layouts follow the desktop', () => {
     const sidebar = await renderShell('default');
     const top = sidebar.querySelector('.ade-sidebar-top') as HTMLElement;
     expect(within(top).getByRole('button', { name: 'Hide sidebar' })).toBeTruthy();
-    expect(within(top).getByRole('button', { name: 'Search chats' })).toBeTruthy();
+    expect(within(top).queryByRole('button', { name: 'Search chats' })).toBeNull();
     // New chat is its own row under the bar, never inside it.
     expect(within(top).queryByText('New chat')).toBeNull();
     expect(sidebar.querySelector('.ade-new-chat-wrap .ade-new-chat-btn')).toBeTruthy();
+  });
+
+  it('opens chat search from the keyboard and dismisses it with Escape', async () => {
+    const sidebar = await renderShell('computer_grid');
+    expect(sidebar.querySelector('.ade-sidebar-search-input')).toBeNull();
+    fireEvent.keyDown(document, { key: 'k', ctrlKey: true });
+    const input = await within(sidebar).findByRole('textbox');
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(sidebar.querySelector('.ade-sidebar-search-input')).toBeNull();
   });
 
   it('turns only the chevron glyph, which lives in the computer logo slot', async () => {
@@ -155,13 +164,12 @@ describe('ADE sidebar layouts follow the desktop', () => {
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(more.getAttribute('aria-expanded')).toBe('false');
     expect(within(header).getByRole('button', { name: 'New chat' })).toBeTruthy();
-    // The grid relies on ⌘K / the top bar; its header carries no search.
     expect(within(header).queryByRole('button', { name: 'Search' })).toBeNull();
     // No collapsible computer heading inside the grid's list.
     expect(sidebar.querySelector('.ade-machine-header')).toBeNull();
   });
 
-  it('rail: the logo column beside the chosen computer, search in its header', async () => {
+  it('rail: the chosen computer keeps New chat without a search button', async () => {
     const sidebar = await renderShell('computer_rail');
     expect(sidebar.querySelector('.ade-new-chat-btn')).toBeNull();
     const top = sidebar.querySelector('.ade-sidebar-top') as HTMLElement;
@@ -170,7 +178,7 @@ describe('ADE sidebar layouts follow the desktop', () => {
     expect(within(rail).getAllByRole('tab')).toHaveLength(2);
     const header = sidebar.querySelector('.ade-rail-column .ade-chosen-header') as HTMLElement;
     expect(header.querySelector<HTMLElement>('.ade-computer-system')?.style.maskImage).toContain('os-linux.svg');
-    expect(within(header).getByRole('button', { name: 'Search' })).toBeTruthy();
+    expect(within(header).queryByRole('button', { name: 'Search' })).toBeNull();
     expect(within(header).getByRole('button', { name: 'New chat' })).toBeTruthy();
   });
 
@@ -221,7 +229,7 @@ describe('web chrome: one 48px band, no title-bar stand-ins', () => {
     expect(top.firstElementChild?.classList.contains('ade-sidebar-brand')).toBe(true);
     expect(within(top).getByText('PuppyOne')).toBeTruthy();
     const buttons = within(top).getAllByRole('button').map(b => b.getAttribute('aria-label'));
-    expect(buttons).toEqual(['Search chats', 'Hide sidebar']);
+    expect(buttons).toEqual(['Hide sidebar']);
     const bench = document.querySelector('.ade-bench-main') as HTMLElement;
     expect(within(bench).queryByRole('button', { name: 'Show sidebar' })).toBeNull();
   });

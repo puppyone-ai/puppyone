@@ -1100,7 +1100,6 @@ impl AgentSidebar {
             .child(
                 Icon::new("square-pen")
                     .with_size(px(visuals::sidebar().rail_icon))
-                    .stroke(visuals::sidebar().action_stroke)
                     .color(t.sidebar_text)
                     .group_hover_color(new_btn_group, t.text),
             );

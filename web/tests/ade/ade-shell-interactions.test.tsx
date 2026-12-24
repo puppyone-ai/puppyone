@@ -583,7 +583,9 @@ describe('Web ADE Shell End-to-End Interactions', () => {
     expect(screen.getByRole('tab', { name: /Ding.*Windows.*Online/ }).getAttribute('aria-selected')).toBe('true');
     expect(screen.queryByText('Connect this browser')).toBeNull();
     expect(screen.queryByText('Select a chat')).toBeNull();
-    expect(container.querySelector('.ade-card-row .ade-agent-mask')?.getAttribute('style')).toContain('antigravity.svg');
+    expect(sidebar.querySelector('.lucide-search')).toBeNull();
+    expect(sidebar.querySelector('.po-host-group .lucide-plus')).toBeTruthy();
+    expect(sidebar.querySelector('.ade-card-row .ade-agent-mask')?.getAttribute('style')).toContain('antigravity-monochrome.svg');
     const composer = container.querySelector('.ade-composer-textarea') as HTMLTextAreaElement;
     expect(composer).toBeTruthy();
     expect(composer.rows).toBe(1);

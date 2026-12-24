@@ -153,6 +153,12 @@ fn sidebar_chats_fade_under_fixed_controls_only_while_more_rows_remain(cx: &mut 
     cx.run_until_parked();
     draw(cx);
     assert_eq!(fades(cx), (false, true), "top");
+    // The fade overlap cannot introduce extra space in front of a long list.
+    let chats = cx
+        .debug_bounds("agent-sidebar-heading-rail-chats-local")
+        .unwrap();
+    assert_eq!(chats.top(), frame.top());
+    assert_eq!(chats.center().y - heading.center().y, px(34.));
     let first = cx.debug_bounds("agent-sidebar-row-0").unwrap();
     assert!(first.top() >= frame.top());
     let wheel = |cx: &mut VisualTestContext, dy: Pixels| {
@@ -6576,6 +6582,7 @@ fn left_sidebar_layout_routes_between_grid_tree_rail_sections_and_two_line_via_e
         );
     });
     assert!(cx.debug_bounds("agent-sidebar-computer-rail").is_some());
+    assert!(cx.debug_bounds("agent-sidebar-rail-search-wrap").is_none());
     assert!(cx.debug_bounds("agent-sidebar-rail-all").is_none());
     assert!(cx.debug_bounds("agent-sidebar-rail-header-local").is_some());
     assert!(cx.debug_bounds("agent-sidebar-rail-machine-local").is_some());
@@ -7094,11 +7101,12 @@ fn selected_computer_keeps_home_chats_and_flat_path_and_saved_groups(cx: &mut Te
     assert_eq!(arrow.center().x, first.center().x);
     assert_eq!(arrow.size.height, px(18.));
     assert_eq!(label.left(), machine.left());
-    let search = cx.debug_bounds("agent-sidebar-group-search").unwrap();
+    assert!(cx.debug_bounds("agent-sidebar-group-search").is_none());
+    let add = cx.debug_bounds("agent-sidebar-new-group").unwrap();
     let pencil = cx
         .debug_bounds("agent-sidebar-rail-new-wrap-local")
         .unwrap();
-    assert_eq!(search.center().x, pencil.center().x);
+    assert_eq!(add.center().x, pencil.center().x);
     assert_eq!(
         cx.debug_bounds("agent-sidebar-settings").unwrap().center().x,
         pencil.center().x
@@ -7155,8 +7163,8 @@ fn selected_computer_keeps_home_chats_and_flat_path_and_saved_groups(cx: &mut Te
         cx.debug_bounds("agent-sidebar-heading-rail-chats-local")
             .is_some()
     );
-    let search = cx.debug_bounds("agent-sidebar-group-search").unwrap();
-    cx.simulate_click(search.center(), Modifiers::none());
+    assert!(cx.debug_bounds("agent-sidebar-group-search").is_none());
+    command(&view, cx, Command::SearchSessions);
     cx.run_until_parked();
     draw(cx);
     assert!(cx.debug_bounds("agent-sidebar-search").is_some());

@@ -14,7 +14,7 @@ import { PersonalComputer } from '../computer/PersonalComputer';
  * - Computer grid (Scheme I): icon-only computer tiles on top, a hairline, the
  *   chosen computer's header (system, name, actions), then its chats.
  * - Computer rail (Scheme H): a 48px column of computer logos, and beside it
- *   the chosen computer's header (with search) and its chats.
+ *   the chosen computer's header and its chats.
  * - Sections (Scheme E) and Two-line (E2): one calm section per computer,
  *   no indent guides, three chats then "N more".
  * None of them has the top "New chat" row; grid and rail start a chat from
@@ -530,7 +530,6 @@ export function ComputerTiles({ kind, onOpenMenu }: {
 export interface ChosenLayoutSlots {
   /** The search field, shown under the header while open. */
   search: React.ReactNode;
-  onSearch: () => void;
   scrollRef: React.RefObject<HTMLDivElement>;
   onScroll: () => void;
 }
@@ -665,14 +664,13 @@ function ComputerColumn({ inRail, props }: { inRail: boolean; props: ComputerCol
   const { active: personal } = usePersonal();
   const { openMenu, onOpenMenu } = props;
   if (personal) return <PersonalSidebar key={personal.host.registrationId} workspace={personal}
-    inRail={inRail} openMenu={openMenu} onOpenMenu={onOpenMenu} />;
+    openMenu={openMenu} onOpenMenu={onOpenMenu} />;
 
   const rowStyle = (inRail ? leftSidebarRailTwoLine : leftSidebarGridTwoLine) ? 'twoLine' : 'standard';
-  const search = inRail ? props.onSearch : undefined;
   let header: React.ReactNode;
   let list: React.ReactNode;
   if (overviewEnabled && homeState.view === 'home') {
-    header = <ComputerHeader name={t('home.title')} onSearch={search} onNewChat={() => openNewChat()} />;
+    header = <ComputerHeader name={t('home.title')} onNewChat={() => openNewChat()} />;
     list = <HomeCrossComputerList rowStyle={rowStyle} inRail={inRail} props={props} />;
   } else if (chosen) {
     const { id } = chosen;
@@ -680,7 +678,7 @@ function ComputerColumn({ inRail, props }: { inRail: boolean; props: ComputerCol
     header = <ComputerHeader name={getIdentity(id).name || chosen.name} platform="linux"
       onInspect={() => library.openDrawerSurface(screen.available ? 'screen' : 'files')}
       more={{ target: { kind: 'machine', projectId: id }, open: openMenu, onToggle: onOpenMenu }}
-      onSearch={search} onNewChat={() => openNewChat(id, null)} />;
+      onNewChat={() => openNewChat(id, null)} />;
     list = <ChosenComputerList machine={chosen} rowStyle={rowStyle} inRail={inRail} props={props} />;
   }
   return <>

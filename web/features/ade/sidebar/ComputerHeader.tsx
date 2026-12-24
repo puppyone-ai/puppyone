@@ -1,6 +1,6 @@
 'use client';
 
-import { MoreHorizontal, Search, SquarePen } from 'lucide-react';
+import { MoreHorizontal, SquarePen } from 'lucide-react';
 import { useAdeI18n } from '../i18n';
 import { menuTriggerProps } from '../menu/AdeMenu';
 import type { PersonalHost } from '../store/personalHosts';
@@ -14,7 +14,6 @@ interface HeaderProps {
   offline?: boolean;
   onInspect?: () => void;
   onNewChat?: () => void;
-  onSearch?: () => void;
   more?: {
     target: ComputerMenuTarget;
     open: ContextMenuState;
@@ -23,7 +22,7 @@ interface HeaderProps {
 }
 
 /** Selected computer row shared by the grid and rail, including personal hosts. */
-export function ComputerHeader({ name, platform, offline, onInspect, onNewChat, onSearch, more }: HeaderProps) {
+export function ComputerHeader({ name, platform, offline, onInspect, onNewChat, more }: HeaderProps) {
   const { t } = useAdeI18n();
   const title = <>
     {platform && <span className="ade-computer-system" aria-hidden="true"
@@ -46,10 +45,6 @@ export function ComputerHeader({ name, platform, offline, onInspect, onNewChat, 
       </button>}
     </div>
     <div className="ade-chosen-header-trail">
-      {onSearch && <button type="button" className="ade-row-icon-btn"
-        aria-label={t('sb.search')} onClick={onSearch}>
-        <Search size={14} strokeWidth={1.8} />
-      </button>}
       <button type="button" className="ade-row-icon-btn" aria-label={t('newChat')} title={t('newChat')}
         disabled={!onNewChat} onClick={onNewChat}>
         <SquarePen size={15} strokeWidth={1.8} />

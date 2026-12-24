@@ -543,7 +543,7 @@ fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppCont
             assert!(cx.debug_bounds("agent-sidebar-directory-issue").is_none());
             assert_eq!(peer.flat_reads.load(SeqCst), 0);
             assert_eq!(all.len(), 9);
-            assert!(cx.debug_bounds("agent-sidebar-group-search").is_some());
+            assert!(cx.debug_bounds("agent-sidebar-group-search").is_none());
             const CODE: &str =
                 "agent-sidebar-path-remote-aaaa0000-0000-4111-8111-000000000001-code";
             click(cx, CODE);

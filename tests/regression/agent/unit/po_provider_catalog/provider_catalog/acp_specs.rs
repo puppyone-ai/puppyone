@@ -30,3 +30,18 @@ fn antigravity_offers_local_chat_and_explicit_login_only() {
     assert!(!spec.capabilities.cloud && !spec.capabilities.terminal);
     assert!(spec.remote_sign_in_args.is_empty());
 }
+
+#[test]
+fn antigravity_navigation_has_a_separate_solid_mask() {
+    let spec = builtin_acp_specs()
+        .into_iter()
+        .find(|spec| spec.id.as_str() == "antigravity")
+        .unwrap();
+    let mask = spec.brand.monochrome_svg.as_deref().unwrap();
+    assert_ne!(mask, spec.brand.light_asset.as_ref());
+    let bytes = po_contracts::acp_agents::asset(mask).unwrap();
+    assert_eq!(
+        bytes,
+        include_bytes!("../../../../../../web/public/icons/agents/antigravity-monochrome.svg")
+    );
+}

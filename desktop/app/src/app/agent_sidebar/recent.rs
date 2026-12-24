@@ -558,17 +558,6 @@ impl AgentSidebar {
         let fold = section.key.clone();
         let new = fold.clone();
         let history = fold.clone();
-        // The computer's pencil already starts a home chat. Other groups
-        // retain their own target-specific Add button, including remote roots.
-        let home = matches!(section.key, Group::Chats)
-            || matches!(&section.key, Group::Remote { project, .. } if project == "home");
-        let search = home
-            && self.view.machine_header.as_ref().is_some_and(|header| {
-                use po_ui_templates::sidebar::Button;
-                let buttons = header.after_title.iter().chain(&header.trailing);
-                buttons.clone().any(|b| *b == Button::NewChat)
-                    && !buttons.clone().any(|b| *b == Button::Search)
-            });
         let arrow = format!("agent-sidebar-group-chevron-{id}");
         let label = format!("agent-sidebar-group-label-{id}");
         let count = section.chat_count;
@@ -707,24 +696,6 @@ impl AgentSidebar {
                 matches!(section.key, Group::Chats) && !self.search_open,
                 |d| d.child(self.new_group_button(Machine::Local, cx)),
             )
-            .when(search && !self.search_open, |d| {
-                d.child(
-                    div()
-                        .debug_selector(|| "agent-sidebar-group-search".into())
-                        .child(
-                            RowActionButton::new(
-                                "agent-sidebar-chats-search",
-                                Icon::new("search")
-                                    .small()
-                                    .stroke(visuals::sidebar().action_stroke),
-                            )
-                            .label(tr("puppytwo.sidebar.search"))
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.focus_search(window, cx)),
-                            ),
-                        ),
-                )
-            })
             .when_some(space, |d, space| {
                 d.child(
                     RowActionButton::more(SharedString::from(format!(
@@ -738,45 +709,37 @@ impl AgentSidebar {
                     )),
                 )
             })
-            // A folder label is not an executable grant. Never launch a child
-            // project's new chat in the parent home by mistake.
-            .when(
-                !search
-                    && !matches!(new, Group::Chats)
-                    && (home || !matches!(&new, Group::Remote { .. })),
-                |d| {
-                    d.child(
-                        div().debug_selector(move || new_id.clone()).child(
-                            RowActionButton::new(
-                                SharedString::from(format!("agent-sidebar-group-add-{id}")),
-                                Icon::new("plus")
-                                    .small()
-                                    .stroke(visuals::sidebar().action_stroke),
-                            )
-                            .label(tr("puppytwo.sidebar.newChatHere"))
-                            .on_click(cx.listener(
-                                move |this, _, window, cx| {
-                                    if !this.sessions.read(cx).context().is_current(generation) {
-                                        return;
+            // Home already has the machine pencil. Only local folders and
+            // saved groups have a separate, target-specific chat launcher.
+            .when(matches!(new, Group::Folder(_) | Group::Space(_)), |d| {
+                d.child(
+                    div().debug_selector(move || new_id.clone()).child(
+                        RowActionButton::new(
+                            SharedString::from(format!("agent-sidebar-group-add-{id}")),
+                            Icon::new("plus")
+                                .small()
+                                .stroke(visuals::sidebar().action_stroke),
+                        )
+                        .label(tr("puppytwo.sidebar.newChatHere"))
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                if !this.sessions.read(cx).context().is_current(generation) {
+                                    return;
+                                }
+                                match &new {
+                                    Group::Chats | Group::Remote { .. } => {}
+                                    Group::Folder(root) => this.sessions.update(cx, |s, cx| {
+                                        s.local_launcher_at(root.clone(), window, cx)
+                                    }),
+                                    Group::Space(id) => {
+                                        this.new_session(Some(id.clone()), window, cx)
                                     }
-                                    match &new {
-                                        Group::Remote { device, .. } => {
-                                            this.new_remote_chat(device.clone(), window, cx)
-                                        }
-                                        Group::Chats => this.new_local_chat(window, cx),
-                                        Group::Folder(root) => this.sessions.update(cx, |s, cx| {
-                                            s.local_launcher_at(root.clone(), window, cx)
-                                        }),
-                                        Group::Space(id) => {
-                                            this.new_session(Some(id.clone()), window, cx)
-                                        }
-                                    }
-                                },
-                            )),
-                        ),
-                    )
-                },
-            )
+                                }
+                            },
+                        )),
+                    ),
+                )
+            })
             .into_any_element()
     }
 }

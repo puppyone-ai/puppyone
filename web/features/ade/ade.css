@@ -243,9 +243,8 @@
   position: relative;
 }
 
-/* The sidebar's own 48px band (a browser tab has no title bar): the mark
-   centred over the first computer tile (x 30), search and hide flush with
-   the ✎ below them. */
+/* Centre the mark over the first computer tile (x 30) and align the
+   collapse button with the New chat pencil below it. */
 .ade-sidebar-top {
   height: var(--po-ade-chrome-h);
   padding: 0 16px 0 17px;

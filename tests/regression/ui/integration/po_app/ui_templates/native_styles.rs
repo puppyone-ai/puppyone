@@ -288,6 +288,17 @@ fn native_appearance_rejects_missing_artwork_without_altering_previous_layout() 
 }
 
 #[test]
+fn shipped_grid_keeps_web_group_spacing_and_title_mark_in_both_modes() {
+    let catalog = catalog().unwrap();
+    for dark in [false, true] {
+        let skin = catalog.bundles["default"].appearance(dark);
+        assert_eq!(skin.resolve_path_heading().margin_top, 0.);
+        assert_eq!(skin.resolve_path_heading().height, 32.);
+        assert_eq!(skin.resolve_pane_header().header_mark, 16.);
+    }
+}
+
+#[test]
 fn sparse_and_shipped_styles_have_one_default_for_cards_launcher_and_grid() {
     use po_ui_templates::surface::Region;
     let store = super::super::TemplateStore {
@@ -692,7 +703,10 @@ fn old_component_literals_keep_all_mapped_roles_and_inherit_new_ones() {
         let grouped = legacy.into_styles(&v, dark);
         grouped.validate().unwrap();
         assert_eq!(Components::from(grouped), legacy);
-        assert_eq!(grouped.path_heading.margin_top, 16.);
+        assert_eq!(
+            grouped.path_heading,
+            ComponentStyles::for_mode(&v, dark).path_heading
+        );
         assert_eq!(grouped.computer_tile.size, 40.);
         assert!(grouped.computer_tile.badges);
         assert_eq!(grouped.composer.attachment_padding, 6.);
