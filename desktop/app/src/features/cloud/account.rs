@@ -251,7 +251,11 @@ pub(crate) fn install_restored_fixture(
     crate::workspace::hosts::remote::runtime().block_on(async {
         let _snapshot = tokio::time::timeout(
             std::time::Duration::from_secs(5),
-            updates.wait_for(|s| s.status != crate::cloud::auth::Status::Restoring),
+            // Restore can publish Refreshing before the worker adopts the
+            // session. Only the signed-in snapshot is ready for a GPUI listener.
+            updates.wait_for(|s| {
+                s.status == crate::cloud::auth::Status::Authenticated && s.account.is_some()
+            }),
         )
         .await
         .expect("fixture account restoration timed out")
