@@ -128,10 +128,12 @@ impl Fake {
     pub(crate) fn device_exec(&self, grant: Option<String>) {
         self.host.set_device_grant(grant);
     }
+    #[cfg(unix)]
     pub(crate) fn enforce(&self) {
         self.host.enforce(FOLDER);
     }
 
+    #[cfg(unix)]
     pub(crate) fn disconnect(&self) {
         self.host.close_all();
     }
