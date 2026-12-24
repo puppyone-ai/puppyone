@@ -5,6 +5,7 @@ import { AdeWorkspaceShell } from '@/features/ade/AdeWorkspaceShell';
 import {
   getWorkspacePreferences,
   resetWorkspacePreferencesForTests,
+  setAdeLanguage,
   setWorkspaceViewMode,
   setLeftSidebarLayout,
 } from '@/lib/workspacePreferences';
@@ -273,6 +274,82 @@ async function requestMachineDeletion() {
   return dialog;
 }
 
+function checkOfflineComputer() {
+  it('shows the offline computer and no chat actions, without starting a connection', async () => {
+    mockPersonalComputers();
+    const { container } = render(<AdeWorkspaceShell />);
+    await screen.findByText('Existing response');
+    fireEvent.click(screen.getByRole('tab', { name: /Mac.*Offline/ }));
+    const notice = screen.getByText('Mac is offline').closest('[role=status]')!;
+    expect(notice.querySelector('svg')?.getAttribute('width')).toBe('44');
+    expect(notice.querySelector('button')).toBeNull();
+    expect(container.querySelector('.po-host-heading button:disabled')).toBeTruthy();
+    expect(container.querySelector('.po-host-presence')?.textContent).toBe('Offline');
+    fireEvent.keyDown(window, { key: 'n', altKey: true });
+    fireEvent.keyDown(window, { key: 'k', metaKey: true });
+    expect(container.querySelector('.po-host-group, .ade-sidebar-search, textarea')).toBeNull();
+    act(() => setAdeLanguage('zh'));
+    expect(screen.getByText('Mac 已离线')).toBeTruthy();
+    expect(container.querySelector('.po-host-presence')?.textContent).toBe('离线');
+    expect(host.connect).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps authorized titles during a drop, stops the drawer spinner and restores the active chat', async () => {
+    const id = mockPersonalComputers();
+    const inventory = await mocks.apiRaw('/api/v1/hosts');
+    const device = inventory.devices.find((item: { id: string }) => item.id === id);
+    const capabilities = ['folder.read', 'folder.write', 'folder.agent'];
+    const folders = [{ ...device.folders[0], name: 'Home', is_home: true, capabilities },
+      { ...device.folders[0], id: 'a0000000-0000-4000-8000-000000000007', name: 'Shared' }];
+    const refresh = async (online: boolean, agent = true) => {
+      mocks.apiRaw.mockResolvedValueOnce({ devices: [{ ...device, online, last_seen_at: new Date(Date.now() - 7200000).toISOString(),
+        folders: agent ? folders : [{ ...folders[0], capabilities: ['folder.read'] }],
+      }] });
+      await act(async () => { window.dispatchEvent(new Event('focus')); });
+    };
+    mocks.apiRaw.mockResolvedValueOnce({ devices: [{ ...device, folders }] });
+    const { container } = render(<AdeWorkspaceShell />);
+    await screen.findByText('Existing response');
+    fireEvent.click(screen.getByRole('button', { name: 'Older chat' }));
+    fireEvent.change(container.querySelector('textarea')!, { target: { value: 'Pending local edit' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Files and screen' }));
+    await refresh(false);
+    expect(screen.getByText('Ding is offline')).toBeTruthy();
+    expect(screen.getByText('Offline · Last online 2 hours ago')).toBeTruthy();
+    expect(container.querySelector('.po-host-path')?.textContent).toBe('SharedFiles only');
+    expect(container.querySelector('.po-host-unavailable')?.textContent).toBe('DingFiles');
+    expect(screen.getByText('Older chat').closest('[aria-disabled=true]')).toBeTruthy();
+    expect(screen.queryByText('Existing response')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Search files' })).toBeNull();
+    await refresh(true);
+    await screen.findByText('Existing response');
+    expect(container.querySelector('textarea')?.value).toBe('Pending local edit');
+    await refresh(false);
+    await refresh(false, false);
+    expect(screen.queryByText('Older chat')).toBeNull();
+    await refresh(false);
+    expect(screen.queryByText('Older chat')).toBeNull();
+    await refresh(true);
+    await screen.findByText('Existing response');
+    expect(screen.getByRole('button', { name: 'Older chat' }).getAttribute('aria-pressed')).toBe('true');
+    expect(container.querySelector('textarea')?.value).toBe('');
+    expect(container.querySelector('.po-host-presence, .po-host-notice, .po-host-unavailable')).toBeNull();
+    expect(host.connect).toHaveBeenCalledTimes(3);
+  });
+
+  it('offers retry on connection failure and reconnects instead of reporting offline', async () => {
+    mockPersonalComputers();
+    host.connect.mockRejectedValueOnce(new Error('failed'));
+    const { container } = render(<AdeWorkspaceShell />);
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+    expect(container.querySelector('.po-host-notice strong')?.textContent).toBe('Ding');
+    expect(container.querySelector('.po-host-presence')).toBeNull();
+    fireEvent.click(retry);
+    await screen.findByText('Existing response');
+    expect(host.connect).toHaveBeenCalledTimes(2);
+  });
+}
+
 function checkComputerEntry() {
   it('keeps a cloud retry tile across a gateway outage and drops it on explicit denial', async () => {
     mockPersonalComputers();
@@ -467,6 +544,7 @@ describe('Web ADE Shell End-to-End Interactions', () => {
   );
 
   describe('computer entry and refresh', checkComputerEntry);
+  describe('offline personal computer', checkOfflineComputer);
 
   it('opens the desktop shell on the most recent Host chat without a second authorization screen', async () => {
     const id = mockPersonalComputers();

@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { apiRawRequest } from '@/lib/apiClient';
-import { personalHosts, usePersonalHosts } from '@/features/ade/store/personalHosts';
+import { lastOnlineTime, personalHosts, usePersonalHosts } from '@/features/ade/store/personalHosts';
 
 vi.mock('@/lib/apiClient', () => ({ apiRawRequest: vi.fn() }));
 
@@ -27,6 +27,17 @@ describe('Web personal computer inventory', () => {
     }]);
     expect(personalHosts({ devices: [mac, { ...mac, id: folder, registration_id: folder }] })).toEqual([]);
     expect(() => personalHosts({})).toThrow();
+  });
+
+  it('uses Desktop presence rounding, only with a timestamp from the inventory', () => {
+    const last_seen_at = '2026-12-24T09:00:00.123456+08:00';
+    const seen = personalHosts({ devices: [{ ...mac, online: false, last_seen_at }] })[0].lastSeenAt!;
+    expect(seen).toBe(Date.parse('2026-12-24T01:00:00.123Z'));
+    expect(personalHosts({ devices: [{ ...mac, last_seen_at: '123' }] })[0].lastSeenAt).toBeUndefined();
+    expect(lastOnlineTime('en', seen, seen - 60000)).toBe('now');
+    expect(lastOnlineTime('en', seen, seen + 30000)).toBe('1 minute ago');
+    expect(lastOnlineTime('zh', seen, seen + 60 * 60000)).toBe('1小时前');
+    expect(lastOnlineTime('en', seen, seen + 47.5 * 3600000)).toBe('2 days ago');
   });
 
   it('honors pause even with a live route and only displays active, readable grants', () => {

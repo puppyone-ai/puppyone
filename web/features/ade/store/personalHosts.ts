@@ -7,7 +7,25 @@ export interface PersonalHost {
   name: string;
   platform: 'darwin' | 'win32' | 'linux';
   status: 'online' | 'offline' | 'paused' | 'loading';
-  folders: { id: string; name: string; writable: boolean; terminal: boolean; home?: boolean }[];
+  lastSeenAt?: number;
+  folders: { id: string; name: string; writable: boolean; terminal: boolean; home?: boolean; agent?: boolean }[];
+}
+
+function lastSeenAt(value: unknown) {
+  if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\d[Tt ]\d\d:\d\d:\d\d(?:\.\d+)?(?:[zZ]|[+-]\d\d:\d\d)$/.test(value)) return;
+  const time = Date.parse(value);
+  return Number.isFinite(time) ? time : undefined;
+}
+
+// Desktop's hosts::presence rounds each unit before checking the next boundary.
+export function lastOnlineTime(lang: string, seen: number, now: number) {
+  const minutes = Math.round(Math.max(0, now - seen) / 60_000);
+  const format = new Intl.RelativeTimeFormat(lang, { numeric: minutes ? 'always' : 'auto' });
+  if (!minutes) return format.format(0, 'second');
+  if (minutes < 60) return format.format(-minutes, 'minute');
+  const hours = Math.round(minutes / 60);
+  if (hours < 48) return format.format(-hours, 'hour');
+  return format.format(-Math.round(hours / 24), 'day');
 }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -42,6 +60,7 @@ export function personalHosts(payload: unknown): PersonalHost[] {
       deviceId, registrationId: item.id, name: item.name.trim(),
       platform: item.platform,
       status: hostStatus(item),
+      lastSeenAt: lastSeenAt(item.last_seen_at),
       folders,
     });
   }
@@ -162,6 +181,7 @@ function readFolders(raw: unknown) {
     folders.push({
       id: folder.id, name: folder.name.trim(), home: folder.is_home === true,
       writable: folder.capabilities.includes('folder.write'),
+      agent: folder.capabilities.includes('folder.write') && folder.capabilities.includes('folder.agent'),
       terminal: folder.capabilities.includes('folder.shell'),
     });
   }

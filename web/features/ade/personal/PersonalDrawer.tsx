@@ -28,7 +28,7 @@ function ResourceTabs({ workspace }: { workspace: HostWorkspace }) {
   const [open, toggle] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   useAdeMenuDismiss({ rootRef, open, onDismiss: () => toggle(false) });
-  const multiple = drawer === 'files' && host.folders.length > 1;
+  const multiple = drawer === 'files' && host.status !== 'offline' && host.folders.length > 1;
   return <nav className="ade-drawer-tabs" aria-label={t('dr.surfaces')}>
     <div ref={rootRef}>
       <button type="button" className="ade-drawer-tab" data-selected={drawer === 'files'}
@@ -76,7 +76,7 @@ function DrawerHeader({ workspace, refresh, toggleSearch, searching }: {
         <MoreHorizontal size={15} strokeWidth={1.7} />
       </button>
       {open && <AdeMenu className="ade-drawer-menu" style={{ right: 8 }} label={t('dr.computerActions')}>
-        {drawer === 'files' && <>
+        {drawer === 'files' && host.status !== 'offline' && <>
           <DrawerFileOptions filesView={libraryState.drawer.filesView} onSelectView={mode => {
             library.setFilesView(mode);
             toggle(false);
@@ -100,27 +100,40 @@ function DrawerHeader({ workspace, refresh, toggleSearch, searching }: {
   </header>;
 }
 
+function DrawerPlaceholder({ workspace }: { workspace: HostWorkspace }) {
+  const { t } = useAdeI18n();
+  const { host, drawer, folder, error, caller, client } = workspace;
+  if (!drawer) return null;
+  if (host.status === 'offline') return <div className="po-host-unavailable">
+    <span>{host.name}</span>
+    <span>{t(drawer === 'files' ? 'dr.files' : 'dr.screen')}</span>
+  </div>;
+  if (drawer === 'screen' ? caller : client && folder) return null;
+  if (error || (!folder && drawer === 'files')) {
+    return <div className="ade-drawer-empty" role="status">{t(error ?? 'device.empty')}</div>;
+  }
+  return <HostSkeleton kind={drawer === 'screen' ? 'screen' : 'preview'} />;
+}
+
 export function PersonalDrawer({ workspace }: { workspace: HostWorkspace }) {
   const { t } = useAdeI18n();
-  const { caller, client, host, drawer, folder, error } = workspace;
+  const { caller, client, host, drawer, folder } = workspace;
+  const offline = host.status === 'offline';
   const [visited, setVisited] = useState(false);
   const [query, search] = useState<string | null>(null);
   const [file, select] = useState<NodeInfo>();
   const [revision, refresh] = useState(0);
   useEffect(() => { if (drawer === 'files') setVisited(true); }, [drawer]);
-  return <aside className="ade-drawer po-host-drawer" aria-label={t('device.drawer')}>
+  return <aside className="ade-drawer po-host-drawer" data-offline={offline || undefined} aria-label={t('device.drawer')}>
     {drawer && <DrawerHeader workspace={workspace} refresh={() => refresh(n => n + 1)}
-      searching={query !== null} toggleSearch={file ? undefined : () => search(query === null ? '' : null)} />}
+      searching={query !== null} toggleSearch={file || offline ? undefined : () => search(query === null ? '' : null)} />}
     <div className="ade-drawer-body">
       {visited && folder && client && <div hidden={drawer !== 'files'} className="ade-drawer-surface-stage">
         <PersonalFiles client={client} rootName={folder.name} revision={revision}
           file={file} select={select} query={query} search={search} />
       </div>}
       {drawer === 'screen' && caller && <PersonalScreen caller={caller} registration={host.registrationId} />}
-      {drawer && (drawer === 'screen' ? !caller : !client || !folder) &&
-        (error || (!folder && drawer === 'files')
-          ? <div className="ade-drawer-empty" role="status">{t(error ?? 'device.empty')}</div>
-          : <HostSkeleton kind={drawer === 'screen' ? 'screen' : 'preview'} />)}
+      <DrawerPlaceholder workspace={workspace} />
     </div>
   </aside>;
 }

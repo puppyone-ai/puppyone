@@ -7,12 +7,14 @@ import { useAdeRuntime } from '../store/adeRuntime';
 import { useAdeMenuDismiss } from '../menu/AdeMenu';
 import type { HostWorkspace } from './navigation';
 import { warmChat } from './useHostRuns';
+import { OfflineSidebar } from './HostNotice';
 
 const systemIcon = { darwin: 'apple', win32: 'win', linux: 'linux' };
 
 function MachineMenu({ workspace }: { workspace: HostWorkspace }) {
   const { t } = useAdeI18n();
-  const { library } = useAdeRuntime();
+  const { library, refreshMachines } = useAdeRuntime();
+  const offline = workspace.host.status === 'offline';
   const [open, toggle] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   useAdeMenuDismiss({ rootRef, open, onDismiss: () => toggle(false), autoFocus: false });
@@ -28,10 +30,11 @@ function MachineMenu({ workspace }: { workspace: HostWorkspace }) {
         }}>{t(`device.${target}`)}</button>
       ))}
       <button className="ade-menu-item" role="menuitem" onClick={() => {
-        if (workspace.client) workspace.refresh();
+        if (offline) void refreshMachines();
+        else if (workspace.client) workspace.refresh();
         else workspace.reconnect();
         toggle(false);
-      }}>{t('device.refresh')}</button>
+      }}>{t(offline ? 'device.refreshStatus' : 'device.refresh')}</button>
       {workspace.client && <button className="ade-menu-item" role="menuitem" onClick={() => {
         workspace.refreshProviders();
         toggle(false);
@@ -61,10 +64,11 @@ export function PersonalSidebar({ workspace }: { workspace: HostWorkspace }) {
   const [query, search] = useState<string | null>(null);
   const groups = directory?.projects.length ? directory.projects : [{ id: '', name: t('sb.chats') }];
   const loading = host.status === 'loading';
+  const offline = host.status === 'offline';
   const newChat = () => { select({ id: '' }); search(null); };
   useEffect(() => { if (searchRequestTick) search(''); }, [searchRequestTick]);
-  return <>
-    <div className="ade-chosen-header po-host-heading">
+  const heading = (
+    <div className="ade-chosen-header po-host-heading" data-offline={offline || undefined}>
       <div className="ade-chosen-header-lead">
         <span aria-hidden className="po-host-system" style={{ maskImage: `url(/icons/os-${systemIcon[host.platform]}.svg)` }} />
         <strong title={host.name}>{host.name}</strong>
@@ -72,9 +76,16 @@ export function PersonalSidebar({ workspace }: { workspace: HostWorkspace }) {
       </div>
       <div className="ade-chosen-header-trail">
         <button className="ade-row-icon-btn" aria-label={t('newChat')} title={t('newChat')}
-          disabled={loading} onClick={newChat}><SquarePen size={15} /></button>
+          disabled={loading || offline} onClick={newChat}><SquarePen size={15} /></button>
       </div>
     </div>
+  );
+  if (offline) return <>
+    {heading}
+    <OfflineSidebar host={host} folderId={workspace.folder?.id} sessions={workspace.offlineSessions} />
+  </>;
+  return <>
+    {heading}
     {query !== null && <div className="ade-sidebar-search">
       <Search size={14} />
       <input className="ade-sidebar-search-input" autoFocus placeholder={t('search')} aria-label={t('search')}

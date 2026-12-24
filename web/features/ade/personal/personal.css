@@ -21,6 +21,8 @@
   max-height: 128px;
 }
 .ade-sidebar[data-personal] .ade-computer-grid-tiles { align-items: center; }
+.ade-sidebar .ade-computer-tile[data-offline][data-kind] .ade-computer-tile-mark { opacity: .4; }
+.ade-sidebar .ade-computer-tile[data-offline][data-kind]:hover .ade-computer-tile-mark { opacity: .58; }
 .ade-computer-grid-tiles .ade-sidebar-top { margin-left: auto; padding: 0; height: 28px; }
 .ade-computer-grid-tiles .ade-sidebar-brand { display: none; }
 .po-host-heading.ade-chosen-header { margin: 6px 0 9px; padding-inline: 18px 14px; }
@@ -31,6 +33,12 @@
   overflow: hidden;
 }
 .po-host-heading strong { font-weight: 600; font-size: var(--po-ade-font-text); }
+.po-host-heading[data-offline] { margin-block: 5px 2px; }
+.po-host-heading[data-offline] strong { color: var(--po-text-muted); }
+.po-host-heading[data-offline] .po-host-system { opacity: .5; }
+.po-host-heading[data-offline] .ade-row-icon-btn, .ade-sidebar .ade-collapsed-rail-new:disabled { color: var(--po-text-muted); opacity: .45; }
+.po-host-heading[data-offline] button:enabled:hover { opacity: 1; }
+.po-host-heading[data-offline] button:disabled, .ade-sidebar .ade-collapsed-rail-new:disabled { pointer-events: none; }
 .po-host-system {
   flex: none;
   width: 16px;
@@ -76,6 +84,25 @@
 .po-host-group > button[aria-expanded='true'] > svg { transform: rotate(90deg); }
 .po-host-group > button:hover { color: var(--po-text); }
 .po-host-group small { color: var(--po-ade-ink-tertiary); font-size: var(--po-ade-font-meta); }
+.po-host-presence {
+  padding: 0 8px;
+  height: 34px;
+  line-height: 34px;
+  margin-bottom: 4px;
+  font-size: calc(var(--po-ade-font-text) - 2px);
+  color: var(--po-text-muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.po-host-group.po-host-path {
+  justify-content: space-between;
+  height: 40px;
+  padding-inline: 10px;
+  opacity: .75;
+}
+.po-host-path small { flex: none; color: inherit; }
+.po-host-list .ade-card-row[aria-disabled] { opacity: .65; pointer-events: none; }
 .ade-sidebar[data-personal] .ade-sidebar-footer:not([data-compact]) { padding: 6px 8px; }
 .ade-sidebar[data-personal] .ade-sidebar-footer:not([data-compact]) .ade-account-footer-btn { padding-inline: 8px; }
 .ade-sidebar[data-personal] .ade-sidebar-footer .ade-chrome-toggle-btn { width: 32px; height: 32px; }
@@ -109,6 +136,34 @@
   gap: 14px;
 }
 .personal-center button { width: auto; padding-inline: 10px; }
+/* The Desktop notice uses the compact ADE scale, one step above the shell text. */
+.personal-center.po-host-notice {
+  gap: 12px;
+  padding: 24px;
+  text-align: center;
+  overflow-wrap: anywhere;
+  font-size: calc(var(--po-ade-font-text) + 1px);
+  line-height: 1.4;
+}
+.po-host-notice > svg { opacity: .45; }
+.po-host-notice strong {
+  color: var(--po-text);
+  font-weight: 500;
+  max-width: 100%;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.po-host-reason { max-width: 340px; }
+.po-host-unavailable {
+  display: flex;
+  flex-direction: column;
+  padding: 18px 16px;
+  gap: 11px;
+  overflow-wrap: anywhere;
+  color: var(--po-text);
+}
+.po-host-unavailable > span + span { color: var(--po-text-muted); font-size: calc(var(--po-ade-font-text) - 1px); }
 .po-host-compose .ade-composer-frame { position: relative; flex-direction: column; }
 .po-host-compose .ade-composer-textarea {
   /* 8px inset + 28px button + 4px gap on each side. */
@@ -159,7 +214,9 @@
 }
 .po-host-drawer .ade-drawer-menu { --ade-actions-width: min(192px, 100% - 16px); }
 .po-host-drawer .ade-breadcrumbs { flex: 1; }
-.po-host-drawer .ade-drawer-header::after { display: none; }
+.po-host-drawer:not([data-offline]) .ade-drawer-header::after { display: none; }
+.po-host-drawer[data-offline] .ade-drawer-header { padding-left: 11px; gap: 5px; }
+.po-host-drawer[data-offline] .ade-drawer-tab { font-size: calc(var(--po-ade-font-text) - 1px); }
 .po-host-drawer [hidden] { display: none !important; }
 .po-host-drawer .ade-drawer-header { padding-right: 6px; }
 .po-host-drawer .ade-drawer-tabs { margin-inline-start: 0; }

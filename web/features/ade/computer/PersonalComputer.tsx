@@ -8,11 +8,16 @@ import type { PersonalHost } from '../store/personalHosts';
 import { ComputerMark } from './ComputerMark';
 
 const platforms = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' };
-const shapes = { darwin: 'macbook', win32: 'thinkpad', linux: 'nextcube' } as const;
+// Keep in sync with Desktop's peer_identity, including the offline notice.
+const shapes = { darwin: 'macbook', win32: 'thinkpad', linux: 'imacg4' } as const;
+const colors = { darwin: 0x5f6670, win32: 0x5d7d9c, linux: 0x9c7c57 };
 
-export function PersonalComputerMark({ host, size = 18 }: { host: PersonalHost; size?: number }) {
+export function PersonalComputerMark({ host, size = 18, inkOverride }: {
+  host: PersonalHost; size?: number; inkOverride?: string;
+}) {
   const { dark } = useAdeRuntime();
-  return <ComputerMark shape={shapes[host.platform]} color={host.platform === 'win32' ? 0x5d7d9c : 0x5f6670} dark={dark} size={size} />;
+  return <ComputerMark shape={shapes[host.platform]} color={colors[host.platform]} dark={dark}
+    size={size} inkOverride={inkOverride} />;
 }
 
 export function DirectoryRetry() {
@@ -74,6 +79,7 @@ export function PersonalComputer(props: Props) {
   }
   return (
       <button type="button" role="tab" className="ade-computer-tile" data-kind={view}
+        data-offline={host.status === 'offline' || undefined}
         data-selected={active?.host.deviceId === host.deviceId} aria-selected={active?.host.deviceId === host.deviceId} {...trigger}>
         <span className="ade-computer-tile-mark">{mark(18)}</span>
       </button>

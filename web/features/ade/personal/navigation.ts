@@ -15,6 +15,7 @@ export interface HostWorkspace {
   caller?: Caller;
   error?: AdeMessageKey;
   directory?: Directory;
+  offlineSessions?: Chat[];
   drafts: Map<string, string>;
   listError: boolean;
   providers: Provider[];

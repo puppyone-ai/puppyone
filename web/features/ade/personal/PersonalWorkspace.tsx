@@ -16,6 +16,7 @@ import { warmChat } from './useHostRuns';
 import { useHostProviders } from './useHostProviders';
 import { StartupSidebar, useCloudIcons } from './StartupSidebar';
 import { HostSkeleton } from './HostSkeleton';
+import { HostNotice } from './HostNotice';
 import './personal.css';
 
 type Props = { children: ReactNode };
@@ -115,8 +116,7 @@ function useConnection(idle: IdleLinks, owner: string, host: PersonalHost, folde
   return { ...link, reconnect: () => retry(n => n + 1) };
 }
 
-function useHistory(key: string, client?: HostConnection) {
-  const [drafts] = useState(() => new Map<string, string>());
+function useHistory(key: string, remember: (sessions: Chat[]) => void, client?: HostConnection) {
   const [directory, show] = useState<Directory>();
   const [selected, select] = useState<Chat>();
   const [listError, fail] = useState(false);
@@ -135,6 +135,7 @@ function useHistory(key: string, client?: HostConnection) {
     const apply = (data: Directory) => {
       if (!live) return;
       show(data);
+      remember(data.sessions);
       select(current => {
         if (current && !current.id) return current;
         return data.sessions.find(chat => chat.id === (current?.id ?? restored)) ?? data.sessions[0] ?? { id: '' };
@@ -145,13 +146,13 @@ function useHistory(key: string, client?: HostConnection) {
     void reads.read(key, () => readDirectory(client), revision > 0)
       .then(apply, () => { if (live) fail(true); });
     return () => { live = false; };
-  }, [client, revision, key]);
+  }, [client, revision, key, remember]);
   useEffect(() => {
     if (!selected?.id) return;
     try { sessionStorage.setItem(key, selected.id); } catch { /* Storage optional. */ }
   }, [key, selected?.id]);
   const catalog = useHostProviders(client, selected);
-  return { directory, drafts, ...catalog, selected, select, refresh, listError };
+  return { directory, ...catalog, selected, select, refresh, listError };
 }
 
 function ActiveHost({ idle, owner, host, children }: Props & { idle: IdleLinks; owner: string; host: PersonalHost }) {
@@ -159,31 +160,57 @@ function ActiveHost({ idle, owner, host, children }: Props & { idle: IdleLinks; 
   const [drawer, reveal] = useState<Drawer>(null);
   const folder = host.folders.find(item => item.id === folderId)
     ?? host.folders.find(item => item.home) ?? host.folders[0];
+  // A presence drop may preserve local UI state only while this account,
+  // registration and folder still have the same active agent grant.
+  const scope = folder?.agent && (host.status === 'online' || host.status === 'offline') ? 'agent' : host.status;
   return (
-    <FolderScope idle={idle} key={[folder?.id, host.status].join('/')} owner={owner} host={host}
+    <FolderScope idle={idle} key={[folder?.id, scope].join('/')} owner={owner} host={host}
       folder={folder} chooseFolder={chooseFolder} drawer={drawer} reveal={reveal}>{children}</FolderScope>
   );
 }
 
-function FolderScope({ idle, owner, host, folder, chooseFolder, drawer, reveal, children }: Props &
-  Pick<HostWorkspace, 'host' | 'folder' | 'chooseFolder' | 'drawer' | 'reveal'> & { owner: string; idle: IdleLinks }) {
+type FolderProps = Props & Pick<HostWorkspace, 'host' | 'folder' | 'chooseFolder' | 'drawer' | 'reveal'>
+  & { owner: string; idle: IdleLinks };
+
+function FolderScope(props: FolderProps) {
+  const [drafts] = useState(() => new Map<string, string>());
+  const [sessions, remember] = useState<Chat[]>();
+  // The connection, transcript and file previews never outlive a status change.
+  return <HostLink key={props.host.status} {...props} drafts={drafts} sessions={sessions} remember={remember} />;
+}
+
+function HostLink({ idle, owner, host, folder, chooseFolder, drawer, reveal, drafts, sessions, remember, children }:
+  FolderProps & { drafts: Map<string, string>; sessions?: Chat[]; remember: (sessions: Chat[]) => void }) {
   const parent = usePersonal();
   const link = useConnection(idle, owner, host, folder?.id);
-  const history = useHistory(['puppyone.ade.chat', owner, host.deviceId, host.registrationId, folder?.id].join('/'), link.client);
-  const active = { host, folder, chooseFolder, ...link, ...history, drawer, reveal };
+  const key = ['puppyone.ade.chat', owner, host.deviceId, host.registrationId, folder?.id].join('/');
+  const history = useHistory(key, remember, link.client);
+  const offlineSessions = host.status === 'offline' && folder?.agent ? sessions : undefined;
+  const active = { host, folder, chooseFolder, ...link, ...history, drawer, reveal, drafts, offlineSessions };
   return <PersonalNavigation.Provider value={{ ...parent, active }}>{children}</PersonalNavigation.Provider>;
 }
 
-export function PersonalBench({ workspace }: { workspace: HostWorkspace }) {
+function BenchNotice({ workspace, notice, retry }: {
+  workspace: HostWorkspace; notice?: AdeMessageKey; retry: () => void;
+}) {
   const { t } = useAdeI18n();
+  if (workspace.host.status === 'offline') return <HostNotice host={workspace.host} />;
+  if (!notice) return <HostSkeleton kind="chat" />;
+  if (workspace.error) return <HostNotice host={workspace.host} reason={notice} retry={retry} />;
+  return <div className="personal-center" role="status">
+    {t(notice)}
+    <button className="ade-row-icon-btn" onClick={retry}>{t('device.again')}</button>
+  </div>;
+}
+
+export function PersonalBench({ workspace }: { workspace: HostWorkspace }) {
   const { refreshMachines, personalHostsFailed } = useAdeRuntime();
   const { host, error, folder, client, selected, drawer, reveal, listError } = workspace;
   const online = host.status === 'online';
   const loading = host.status === 'loading';
-  const message = !online && !loading ? host.status : undefined;
   let notice: AdeMessageKey | undefined;
   if (loading) notice = personalHostsFailed ? 'device.loadFailed' : undefined;
-  else if (message) notice = `device.${message}`;
+  else if (host.status === 'paused') notice = 'device.paused';
   else if (error) notice = error;
   else if (!folder) notice = 'device.empty';
   else if (listError) notice = 'device.readError';
@@ -195,13 +222,10 @@ export function PersonalBench({ workspace }: { workspace: HostWorkspace }) {
   const toggle = !drawer && <PersonalDrawerToggle host={host} onClick={() => reveal('files')} />;
   return <div className="po-host-bench" data-drawer={drawer || undefined}>
     <div className="ade-pane" data-focused="true">
-      {selected && (client || (!selected.id && !notice)) ? <PersonalChat workspace={workspace} client={client} selected={selected} trailing={toggle} /> : (
+      {online && selected && (client || (!selected.id && !notice)) ? <PersonalChat workspace={workspace} client={client} selected={selected} trailing={toggle} /> : (
         <>
-          <header className="ade-pane-header"><div className="ade-pane-header-spacer" />{online && toggle}</header>
-          {!notice ? <HostSkeleton kind="chat" /> : <div className="personal-center" role="status">
-            {t(notice)}
-            {notice && <button className="ade-row-icon-btn" onClick={retry}>{t('device.again')}</button>}
-          </div>}
+          <header className="ade-pane-header"><div className="ade-pane-header-spacer" />{(online || host.status === 'offline') && toggle}</header>
+          <BenchNotice workspace={workspace} notice={notice} retry={retry} />
         </>
       )}
     </div>

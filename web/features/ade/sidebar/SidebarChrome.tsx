@@ -36,6 +36,7 @@ export function useNewChat(): () => void {
   const { openNewChat } = useAdeRuntime();
   const { active } = usePersonal();
   return useCallback(() => {
+    if (active?.host.status === 'offline') return;
     if (active) active.select({ id: '' });
     else openNewChat();
   }, [active, openNewChat]);
@@ -91,6 +92,7 @@ export function CollapsedSidebarRail({ onExpand }: { onExpand?: () => void } = {
   const { t } = useAdeI18n();
   const { library, machineRows } = useAdeRuntime();
   const newChat = useNewChat();
+  const { active } = usePersonal();
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
 
   return (
@@ -115,6 +117,7 @@ export function CollapsedSidebarRail({ onExpand }: { onExpand?: () => void } = {
           <button
             type="button"
             className="ade-chrome-toggle-btn ade-collapsed-rail-new"
+            disabled={active?.host.status === 'offline'}
             aria-label={t('newChat')}
             title={`${t('newChat')} (${newChatShortcut()})`}
             onClick={newChat}
