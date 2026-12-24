@@ -81,28 +81,20 @@ describe('ADE UI Components Parity', () => {
 
   it('renders CardMark with built-in-agent SVG for single cards and equal flex cells for multi-pane cards', () => {
     const singleCard = makeTestCard(1);
-    const { container: singleLight } = render(
-      <CardMark card={singleCard} styleMode="minimap" dark={false} selected={false} />,
+    const { container: single } = render(
+      <CardMark card={singleCard} styleMode="minimap" selected={false} />,
     );
-    expect(singleLight.querySelector('img')?.getAttribute('src')).toBe(
-      '/icons/agents/built-in-agent.svg',
-    );
-
-    const { container: singleDark } = render(
-      <CardMark card={singleCard} styleMode="minimap" dark selected={false} />,
-    );
-    expect(singleDark.querySelector('img')?.getAttribute('src')).toBe(
-      '/icons/agents/built-in-agent-dark.svg',
-    );
+    expect(single.querySelector<HTMLElement>('.ade-agent-mask')?.style.maskImage).toContain('built-in-agent.svg');
+    expect(single.querySelector('img')).toBeNull();
 
     const multiCard = makeTestCard(2);
     const { container: mini } = render(
-      <CardMark card={multiCard} styleMode="minimap" dark={false} selected />,
+      <CardMark card={multiCard} styleMode="minimap" selected />,
     );
     expect(mini.querySelector('.ade-card-minimap-frame')).toBeTruthy();
 
     const { container: badge } = render(
-      <CardMark card={multiCard} styleMode="badge" dark={false} selected={false} />,
+      <CardMark card={multiCard} styleMode="badge" selected={false} />,
     );
     expect(badge.querySelector('.ade-card-badge-cutout')).toBeTruthy();
   });

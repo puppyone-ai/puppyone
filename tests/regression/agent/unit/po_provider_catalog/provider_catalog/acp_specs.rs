@@ -42,6 +42,6 @@ fn antigravity_navigation_has_a_separate_solid_mask() {
     let bytes = po_contracts::acp_agents::asset(mask).unwrap();
     assert_eq!(
         bytes,
-        include_bytes!("../../../../../../web/public/icons/agents/antigravity-monochrome.svg")
+        include_bytes!("../../../../../../web/public/icons/agents/acp/antigravity/monochrome.svg")
     );
 }

@@ -1,0 +1,48 @@
+name: Provider artwork
+on:
+  pull_request:
+    branches: [qubits, main]
+    paths: &marks
+      - 'assets/agents/**'
+      - 'core/provider-catalog/**'
+      - 'core/contracts/src/agent/contract/provider_catalog.rs'
+      - 'core/contracts/src/acp_agents/**'
+      - 'desktop/ui/src/assets.rs'
+      - 'desktop/ui/src/ui/agent_brand*.rs'
+      - 'mobile/ios/Shared/Marks.xcassets/**'
+      - 'mobile/ios/Shared/ProviderMark.swift'
+      - 'mobile/android/app/src/main/res/drawable*/agent_*'
+      - 'mobile/android/app/src/main/res/drawable*/ic_stat_puppy.*'
+      - 'mobile/android/**/ProviderMark.kt'
+      - 'tools/generate-providers.mjs'
+      - 'tools/provider-marks/**'
+      - 'tools/generate-assets-rs.py'
+      - 'mobile/tools/gen_assets.py'
+      - 'web/public/**/agents/**'
+      - 'web/generated/provider-*.json'
+      - 'web/packages/desktop-ui/**/rendererAssetCatalog.ts'
+      - 'web/scripts/check-provider-marks.mjs'
+      - 'package*.json'
+      - '.github/workflows/provider-marks.yml'
+  push:
+    branches: [qubits, main]
+    paths: *marks
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run check:providers
+      - run: npm --prefix web run check:providers
+      - run: cargo test --locked -p po-provider-catalog

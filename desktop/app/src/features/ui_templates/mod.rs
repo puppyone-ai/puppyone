@@ -338,7 +338,12 @@ impl TemplateStore {
                 .views("default")
                 .and_then(|views| views.get("computer_grid"))
                 .or_else(|| builtin("computer_grid"))
-                .is_some_and(|grid| Arc::ptr_eq(grid, &self.resolve(prefs)))
+                .is_some_and(|grid| {
+                    // A personal copy re-installs the same view in a new Arc.
+                    // Preserve its title bar until the sidebar itself changes.
+                    let resolved = self.resolve(prefs);
+                    Arc::ptr_eq(grid, &resolved) || grid == &resolved
+                })
     }
 
     pub(crate) fn resolve(&self, prefs: &Preferences) -> Arc<SidebarView> {

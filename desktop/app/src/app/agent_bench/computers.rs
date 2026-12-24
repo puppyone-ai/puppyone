@@ -49,8 +49,7 @@ impl AgentBenchLauncher {
         }
         let text = input.read(cx).current_text(cx);
         let picker = page.computer.picker(
-            &text,
-            &[],
+            (&text, &[]),
             input.clone(),
             local,
             theme,

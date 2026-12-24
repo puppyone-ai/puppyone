@@ -9,6 +9,7 @@ import { PersonalNavigation, usePersonal, type Drawer, type HostWorkspace } from
 import { type Caller, enroll, knownCaller } from './identity';
 import { connectHost, type HostConnection } from './connection';
 import { type Chat, type Directory, readDirectory } from './directory';
+import { ChatPane } from '../bench/ChatPane';
 import { PersonalChat } from './PersonalChat';
 import { PersonalDrawerToggle } from './PersonalDrawer';
 import { historyFor, IdleLinks } from './hostResources';
@@ -203,7 +204,7 @@ function BenchNotice({ workspace, notice, retry }: {
   </div>;
 }
 
-export function PersonalBench({ workspace }: { workspace: HostWorkspace }) {
+export function HostPane({ workspace }: { workspace: HostWorkspace }) {
   const { refreshMachines, personalHostsFailed } = useAdeRuntime();
   const { host, error, folder, client, selected, drawer, reveal, listError } = workspace;
   const online = host.status === 'online';
@@ -220,14 +221,10 @@ export function PersonalBench({ workspace }: { workspace: HostWorkspace }) {
     else workspace.reconnect();
   };
   const toggle = !drawer && <PersonalDrawerToggle host={host} onClick={() => reveal('files')} />;
-  return <div className="po-host-bench" data-drawer={drawer || undefined}>
-    <div className="ade-pane" data-focused="true">
-      {online && selected && (client || (!selected.id && !notice)) ? <PersonalChat workspace={workspace} client={client} selected={selected} trailing={toggle} /> : (
-        <>
-          <header className="ade-pane-header"><div className="ade-pane-header-spacer" />{(online || host.status === 'offline') && toggle}</header>
-          <BenchNotice workspace={workspace} notice={notice} retry={retry} />
-        </>
-      )}
-    </div>
-  </div>;
+  if (online && selected && (client || (!selected.id && !notice))) {
+    return <PersonalChat workspace={workspace} client={client} selected={selected} trailing={toggle} />;
+  }
+  return <ChatPane header={{ trailing: (online || host.status === 'offline') && toggle }}>
+    <BenchNotice workspace={workspace} notice={notice} retry={retry} />
+  </ChatPane>;
 }

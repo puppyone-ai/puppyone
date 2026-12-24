@@ -63,7 +63,7 @@ private struct TimelineRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
             Group {
-                if let agent = e.agent { AgentMark(kind: agent, size: 20) } else { Avatar(name: e.who, size: 20) }
+                if let agent = e.agent { AgentMark(kind: agent, size: 20, role: .navigation) } else { Avatar(name: e.who, size: 20) }
             }
             .background(Circle().fill(PO.canvas).padding(-4))
             .padding(.top, 1)

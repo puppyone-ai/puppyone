@@ -11,7 +11,7 @@ import React, { useCallback, useState } from 'react';
 import { PanelLeft, SquarePen } from 'lucide-react';
 import { useAdeRuntime } from '../store/adeRuntime';
 import { useAdeI18n } from '../i18n';
-import { usePersonal } from '../personal/navigation';
+import { useComputerTarget } from '../computer/useComputerTarget';
 import { ComputerTiles } from './SidebarLayouts';
 import { SidebarAccountFooter } from './SidebarMenus';
 
@@ -34,12 +34,11 @@ export function newChatShortcut(): string {
 /** New chat following L07: active/open chat computer, picker in pure Home grid, or create when empty. */
 export function useNewChat(): () => void {
   const { openNewChat } = useAdeRuntime();
-  const { active } = usePersonal();
+  const target = useComputerTarget();
   return useCallback(() => {
-    if (active?.host.status === 'offline') return;
-    if (active) active.select({ id: '' });
+    if (target) target.newChat?.();
     else openNewChat();
-  }, [active, openNewChat]);
+  }, [target, openNewChat]);
 }
 
 export function SidebarTopBar({ onCollapse }: { onCollapse: () => void }) {
@@ -68,7 +67,7 @@ export function CollapsedSidebarRail({ onExpand }: { onExpand?: () => void } = {
   const { t } = useAdeI18n();
   const { library, machineRows } = useAdeRuntime();
   const newChat = useNewChat();
-  const { active } = usePersonal();
+  const target = useComputerTarget();
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
 
   return (
@@ -93,7 +92,7 @@ export function CollapsedSidebarRail({ onExpand }: { onExpand?: () => void } = {
           <button
             type="button"
             className="ade-chrome-toggle-btn ade-collapsed-rail-new"
-            disabled={active?.host.status === 'offline'}
+            disabled={!!target && !target.newChat}
             aria-label={t('newChat')}
             title={`${t('newChat')} (${newChatShortcut()})`}
             onClick={newChat}

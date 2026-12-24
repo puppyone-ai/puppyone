@@ -275,7 +275,7 @@ impl AgentSessionRuntime {
             .then(|| std::path::PathBuf::from(&workspace_root));
         // Bind the child process to this Chat only. An absent sibling must
         // not prevent ordinary chat startup or enable personal CLI access.
-        let cli = if sandbox_folder_root.is_none() && !cfg!(target_os = "ios") {
+        let cli = if sandbox_folder_root.is_none() && crate::platform::process::supports_chat_cli() {
             po_workspace::workspace::hosts::computer::cli::ChatSession::open(&mut readiness).ok()
         } else {
             None

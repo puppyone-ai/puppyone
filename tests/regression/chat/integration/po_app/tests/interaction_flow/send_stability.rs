@@ -322,8 +322,7 @@ fn computer_picker_in_first_turn_passes_a_reference_only_after_selection(cx: &mu
     caps.supported_ops.push("chat_computers".into());
     let (chat, cx) = setup_on(cx, caps, None);
     cx.update(|_,cx| {
-        let (broker,browser) = crate::cloud::auth::account_fixture();
-        account::install_fixture(broker,browser,cx);
+        account::install_signed_in_fixture(cx);
         flags::open_host_devices_rollout(cx);
         let data = json!({"devices":[
             {"id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","name":"Desk","state":"active","online":true,
@@ -349,7 +348,7 @@ fn computer_picker_in_first_turn_passes_a_reference_only_after_selection(cx: &mu
     assert!(cx.debug_bounds("chat-computer").is_none());
     // Removing the grant does not rewrite the text.
     assert_eq!(chat.text(cx).trim(), "compare @Desk");
-    cx.simulate_keystrokes("cmd-a");
+    cx.simulate_keystrokes("secondary-a");
     cx.simulate_input("compare @Desk");
     draw(cx);
     click(cx, "computer-peer-0");
@@ -432,8 +431,7 @@ fn computer_picker_in_reply_navigates_online_peers_and_keeps_typing(cx: &mut Tes
     use crate::workspace::hosts::computer::cli::CommandAccess;
     let (chat, cx) = history(cx);
     cx.update(|_, cx| {
-        let (broker, browser) = crate::cloud::auth::account_fixture();
-        account::install_fixture(broker, browser, cx);
+        account::install_signed_in_fixture(cx);
         flags::open_host_devices_rollout(cx);
         let data = json!({"devices":[
             {"id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","name":"CNM","state":"active","online":true,
@@ -524,18 +522,7 @@ fn computer_picker_updates_only_the_selected_lease_while_running(cx: &mut TestAp
     caps.supported_ops.push("chat_computers".into());
     let (chat, cx) = history_on(cx, false, caps);
     cx.update(|_, cx| {
-        let (broker, browser) = crate::cloud::auth::account_fixture();
-        let mut restored = broker.subscribe();
-        account::install_fixture(broker, browser, cx);
-        // Finish fixture restoration before the GPUI scheduler starts polling.
-        crate::workspace::hosts::remote::runtime().block_on(async {
-            drop(
-                restored
-                    .wait_for(|s| s.status != crate::cloud::auth::Status::Restoring)
-                    .await
-                    .unwrap(),
-            );
-        });
+        account::install_signed_in_fixture(cx);
         flags::open_host_devices_rollout(cx);
         let data = json!({"devices":[
             {"id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","name":"CNM","platform":"windows",

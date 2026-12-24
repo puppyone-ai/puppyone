@@ -2,9 +2,10 @@
 
 import React, { createContext, useContext, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Maximize2, Minimize2, MoreHorizontal, Search } from 'lucide-react';
+import { Check, LayoutGrid, List, ListTree, Maximize2, Minimize2, MoreHorizontal, Search } from 'lucide-react';
 import { useAdeI18n } from '../i18n';
-import { useAdeMenuDismiss } from '../menu/AdeMenu';
+import { updateWorkspacePreferences, useWorkspacePreferences, type AdeFilesViewMode } from '@/lib/workspacePreferences';
+import { AdeMenu, useAdeMenuDismiss } from '../menu/AdeMenu';
 
 /** Keep the contextual action with its surface's state and file client. */
 export const DrawerActionTarget = createContext<HTMLDivElement | null>(null);
@@ -36,7 +37,90 @@ export function ScreenSizeButton({ expanded, ready, onToggle, label, personal = 
   return inHeader ? <DrawerAction>{button}</DrawerAction> : button;
 }
 
+export function DrawerToggle({ label, hint, live, onClick, children }: {
+  label: string; hint: string; live?: boolean; onClick: () => void; children: React.ReactNode;
+}) {
+  const [hovered, setHovered] = useState(false);
+  return <button type="button" className="ade-drawer-expand-chip ade-chrome-trigger-enter"
+    title={hint} aria-label={label} data-hovered={hovered}
+    onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}
+    onClick={() => { setHovered(false); onClick(); }}>
+    <span className="ade-expand-chip-layer" data-visible={!hovered}>{children}</span>
+    <span className="ade-expand-chip-layer" data-visible={hovered}><DrawerExpandIcon /></span>
+    {live && <span className="ade-expand-corner-dot" data-hidden={hovered} />}
+  </button>;
+}
+
+const DrawerActionRef = createContext<React.Ref<HTMLDivElement>>(null);
+
+export function DrawerFrame({ label, offline, header, children }: {
+  label: string; offline?: boolean; header: React.ReactNode; children: React.ReactNode;
+}) {
+  const [target, setTarget] = useState<HTMLDivElement | null>(null);
+  return <aside className="ade-drawer" aria-label={label} data-offline={offline || undefined}>
+    <DrawerActionRef.Provider value={setTarget}>{header}</DrawerActionRef.Provider>
+    <DrawerActionTarget.Provider value={target}>
+      <div className="ade-drawer-body">{children}</div>
+    </DrawerActionTarget.Provider>
+  </aside>;
+}
+
+function DrawerFileOptions({ filesView, onSelectView }: {
+  filesView: AdeFilesViewMode;
+  onSelectView: (mode: AdeFilesViewMode) => void;
+}) {
+  const { t } = useAdeI18n();
+  const { adeShowHiddenFiles } = useWorkspacePreferences();
+  return <>
+    <button
+      type="button"
+      role="menuitemradio"
+      aria-checked={filesView === 'icons'}
+      className="ade-menu-item"
+      onClick={() => onSelectView('icons')}
+    >
+      <LayoutGrid size={14} strokeWidth={1.7} />
+      <span className="ade-menu-item-label">{t('dr.icons')}</span>
+      {filesView === 'icons' && <Check size={13} strokeWidth={2} />}
+    </button>
+    <button
+      type="button"
+      role="menuitemradio"
+      aria-checked={filesView === 'list'}
+      className="ade-menu-item"
+      onClick={() => onSelectView('list')}
+    >
+      <List size={14} strokeWidth={1.7} />
+      <span className="ade-menu-item-label">{t('dr.list')}</span>
+      {filesView === 'list' && <Check size={13} strokeWidth={2} />}
+    </button>
+    <button
+      type="button"
+      role="menuitemradio"
+      aria-checked={filesView === 'outline'}
+      className="ade-menu-item"
+      onClick={() => onSelectView('outline')}
+    >
+      <ListTree size={14} strokeWidth={1.7} />
+      <span className="ade-menu-item-label">{t('dr.outline')}</span>
+      {filesView === 'outline' && <Check size={13} strokeWidth={2} />}
+    </button>
+    <button
+      type="button"
+      role="menuitemcheckbox"
+      aria-checked={adeShowHiddenFiles}
+      className="ade-menu-item"
+      onClick={() => updateWorkspacePreferences({ adeShowHiddenFiles: !adeShowHiddenFiles })}
+    >
+      <span className="ade-menu-item-label">{t('dr.showHidden')}</span>
+      {adeShowHiddenFiles && <Check size={13} strokeWidth={2} />}
+    </button>
+    <div className="ade-menu-divider" />
+  </>;
+}
+
 interface DrawerHeaderProps {
+  fileMenu?: { view: AdeFilesViewMode; select: (mode: AdeFilesViewMode) => void };
   filesActive: boolean;
   screenActive: boolean;
   onFiles: () => void;
@@ -52,10 +136,11 @@ interface DrawerHeaderProps {
 
 /** Desktop context_drawer/header.rs. Both computer types share the same tab and action order. */
 export function DrawerHeader({
-  filesActive, screenActive, onFiles, onScreen, folderPicker, primary, menu, closeHint, onCollapse, mark, running,
+  fileMenu, filesActive, screenActive, onFiles, onScreen, folderPicker, primary, menu, closeHint, onCollapse, mark, running,
 }: DrawerHeaderProps) {
   const { t } = useAdeI18n();
   const [open, setOpen] = useState(false);
+  const actionRef = useContext(DrawerActionRef);
   const menuRef = useRef<HTMLDivElement>(null);
   const close = () => setOpen(false);
   useAdeMenuDismiss({ rootRef: menuRef, open, onDismiss: close });
@@ -67,13 +152,22 @@ export function DrawerHeader({
         aria-pressed={screenActive} onClick={onScreen}>{t('dr.screen')}</button>}
     </nav>
     <div className="ade-pane-header-spacer" />
-    {primary}
+    {primary ?? <div className="ade-drawer-primary" ref={actionRef} />}
     <div className="ade-drawer-menu-anchor" ref={menuRef}>
       <button type="button" className="ade-drawer-more-btn" data-active={open || (!filesActive && !screenActive)}
         aria-label={t('dr.computerActions')} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
         <MoreHorizontal size={15} strokeWidth={1.7} />
       </button>
-      {open && menu(close)}
+      {open && <AdeMenu className="ade-drawer-menu" label={t('dr.computerActions')}>
+        {fileMenu && <DrawerFileOptions filesView={fileMenu.view} onSelectView={mode => {
+          fileMenu.select(mode);
+          close();
+        }} />}
+        {menu(close)}
+        <button type="button" className="ade-menu-item" role="menuitem" onClick={() => { close(); onCollapse(); }}>
+          <DrawerCollapseIcon size={14} /><span className="ade-menu-item-label">{t('dr.hideRight')}</span>
+        </button>
+      </AdeMenu>}
     </div>
     <button type="button" className="ade-drawer-computer-chip" aria-label={t('dr.hideRight')}
       title={closeHint} onClick={onCollapse}>

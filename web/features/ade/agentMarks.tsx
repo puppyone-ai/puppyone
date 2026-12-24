@@ -1,208 +1,86 @@
 'use client';
 
-/**
- * Agent marks, drawn the way the desktop draws them
- * (`desktop/ui/src/ui/agent_brand_mark.rs` over each provider's
- * `ProviderBrandSpec`). Three places, three treatments:
- *
- * - Sidebar rows (`tile_glyph_at`): a brand with a launcher drawing (Codex's
- *   OpenAI knot, Copilot) is that drawing in the muted ink; the others are
- *   their colour picture at 85%.
- * - Chat header (`monochrome_mark`): every brand's one-colour drawing in the
- *   title's ink.
- * - Composer and Agent menu (`launcher_icon`): the launcher drawing in the
- *   control's ink, else the colour picture, at the brand's opacity.
- *
- * A one-colour drawing is the SVG used as a mask over `currentColor`, which is
- * what GPUI's `svg()` does with `text_color`.
- */
 import React from 'react';
-import type { CardProvider } from './sidebar/sidebarHelpers';
+import { Terminal } from 'lucide-react';
+import { providerMark } from '@/lib/providerMarks';
 
-interface BrandSpec {
-  light: string;
-  dark: string;
-  monochrome: string;
-  launcherSvg: string | null;
-  launcherSvgScale: number;
-  tileSvgScale: number;
-  opticalScale: number;
-  tileOpticalScale: number;
-  launcherRadius: number | null;
-  launcherOpacity: number | null;
-}
-
-const DIR = '/icons/agents/';
-const PANE_MARK_SIZE = 14;
-
-const BRANDS: Record<CardProvider, BrandSpec> = {
-  hosted: {
-    light: `${DIR}built-in-agent.svg`,
-    dark: `${DIR}built-in-agent-dark.svg`,
-    monochrome: `${DIR}built-in-agent.svg`,
-    launcherSvg: null,
-    launcherSvgScale: 1,
-    tileSvgScale: 1,
-    opticalScale: 1,
-    tileOpticalScale: 1.19,
-    launcherRadius: 5,
-    launcherOpacity: 1,
-  },
-  codex: {
-    light: `${DIR}codex-light.png`,
-    dark: `${DIR}codex-dark.png`,
-    monochrome: `${DIR}chatgpt-mark.svg`,
-    launcherSvg: `${DIR}chatgpt-mark.svg`,
-    launcherSvgScale: 1,
-    tileSvgScale: 11 / 12,
-    opticalScale: 1,
-    tileOpticalScale: 1.19,
-    launcherRadius: 4,
-    launcherOpacity: 0.9,
-  },
-  claude: {
-    light: `${DIR}claude-code.svg`,
-    dark: `${DIR}claude-code.svg`,
-    monochrome: `${DIR}claude-code.svg`,
-    launcherSvg: null,
-    launcherSvgScale: 1,
-    tileSvgScale: 1,
-    opticalScale: 0.84,
-    tileOpticalScale: 1,
-    launcherRadius: null,
-    launcherOpacity: null,
-  },
-  copilot: {
-    light: `${DIR}github-copilot.svg`,
-    dark: `${DIR}github-copilot-dark.svg`,
-    monochrome: `${DIR}github-copilot.svg`,
-    launcherSvg: `${DIR}github-copilot.svg`,
-    launcherSvgScale: 0.92,
-    tileSvgScale: 1,
-    opticalScale: 1,
-    tileOpticalScale: 1.19,
-    launcherRadius: null,
-    launcherOpacity: 0.9,
-  },
-};
-
-/** One-colour drawing: the SVG's shape filled with `color`. */
-function MaskGlyph({ src, size, color }: { src: string; size: number; color: string }) {
-  const url = `url("${src}")`;
-  return (
-    <span
-      aria-hidden="true"
-      className="ade-agent-mask"
-      style={{ width: size, height: size, backgroundColor: color, WebkitMaskImage: url, maskImage: url }}
-    />
-  );
-}
-
-function BrandPicture({ src, size, opacity }: { src: string; size: number; opacity?: number }) {
-  return (
-    <img
-      src={src}
-      alt=""
-      aria-hidden="true"
-      draggable={false}
-      width={size}
-      height={size}
-      className="ade-agent-picture"
-      style={{ width: size, height: size, opacity }}
-    />
-  );
-}
-
-function Slot({ size, children }: { size: number; children: React.ReactNode }) {
-  return (
-    <span className="ade-agent-slot" style={{ width: size, height: size }}>
-      {children}
-    </span>
-  );
-}
-
-/** Sidebar rows and two-line meta (`card_mark::row_glyph` → `tile_glyph_at`). */
-export function AgentTileGlyph({ brand, dark, size }: { brand: CardProvider; dark: boolean; size: number }) {
-  const spec = BRANDS[brand];
-  return (
-    <Slot size={size}>
-      {spec.launcherSvg ? (
-        <MaskGlyph src={spec.launcherSvg} size={size * spec.tileSvgScale} color="var(--po-text-muted)" />
-      ) : (
-        <BrandPicture src={dark ? spec.dark : spec.light} size={size * spec.tileOpticalScale} opacity={0.85} />
-      )}
-    </Slot>
-  );
-}
-
-/** Chat header (`agent_bench::pane::agent_mark` → `monochrome_mark`), in the surrounding ink. */
-export function AgentMonoMark({ brand, size = PANE_MARK_SIZE }: { brand: CardProvider; size?: number }) {
-  return (
-    <Slot size={size}>
-      <MaskGlyph src={BRANDS[brand].monochrome} size={size} color="currentColor" />
-    </Slot>
-  );
-}
-
-/**
- * Composer trigger (`compact`, 14px) and Agent menu rows (18px): `launcher_icon`.
- * `lit` (menu open, row chosen) shows the mark at full strength.
- */
-export function AgentLauncherIcon({
-  brand,
-  dark,
-  compact,
-  lit = false,
-}: {
-  brand: CardProvider;
-  dark: boolean;
-  compact: boolean;
+type MarkProps = {
+  brand: string;
+  dark?: boolean;
+  size: number;
+  variant: 'navigation' | 'launcher' | 'brand';
+  compact?: boolean;
   lit?: boolean;
-}) {
-  const spec = BRANDS[brand];
-  const size = compact ? 14 : 18;
-  const radius = spec.launcherRadius ?? (compact ? 3 : 4);
-  const opacity = lit ? 1 : (spec.launcherOpacity ?? (compact ? 0.78 : 0.72));
+  color?: string;
+  slotSize?: number;
+};
+
+export function ProviderLogo({
+  brand, dark = false, size, variant, compact = false, lit = false, color = 'currentColor', slotSize = size,
+}: MarkProps) {
+  const mark = providerMark(brand);
+  if (!mark) return <Terminal aria-hidden="true" size={size} />;
+  const launcher = mark.launcher;
+  const launch = variant === 'launcher';
+  const src = mark[variant][dark ? 'dark' : 'light'];
+  const scale = launch ? (compact ? launcher.compactScale : launcher.scale)
+    : variant === 'navigation' ? mark.navigation.scale : 1;
+  const pixels = size * scale;
+  const masked = variant === 'navigation' || (launch && launcher.template);
+  const mask = `url("${src}")`;
+  const style = launch ? {
+    borderRadius: launcher.radius ?? (compact ? 3 : 4),
+    opacity: lit ? 1 : launcher.opacity ?? (compact ? 0.78 : 0.72),
+    backgroundColor: launcher.backing ?? undefined,
+  } : {};
+
   return (
-    <span
-      className="ade-agent-launcher"
-      style={{ width: size, height: size, borderRadius: radius, opacity }}
-    >
-      {spec.launcherSvg ? (
-        <MaskGlyph src={spec.launcherSvg} size={size * spec.launcherSvgScale} color="currentColor" />
+    <span className={launch ? 'ade-agent-launcher' : 'ade-agent-slot'}
+      data-navigation={variant === 'navigation' || undefined}
+      style={{ width: slotSize, height: slotSize, ...style }} aria-hidden="true">
+      {masked ? (
+        <span className="ade-agent-mask" style={{
+          width: pixels, height: pixels, backgroundColor: color, WebkitMaskImage: mask, maskImage: mask,
+        }} />
       ) : (
-        <BrandPicture src={dark ? spec.dark : spec.light} size={size * spec.opticalScale} />
+        <img src={src} alt="" draggable={false} width={pixels} height={pixels}
+          className="ade-agent-picture" style={{ width: pixels, height: pixels }} />
       )}
     </span>
   );
 }
 
-const hostIcons: Record<string, string> = {
-  'antigravity': 'antigravity', 'agy': 'antigravity', 'gemini': 'gemini', 'gemini-cli': 'gemini',
-  'pi': 'pi-monochrome', 'cursor': 'cursor-monochrome', 'opencode': 'opencode',
-  'claude': 'claude-code', 'claude-code': 'claude-code', 'codex': 'chatgpt-mark', 'openai': 'chatgpt-mark',
-  'copilot': 'github-copilot', 'github-copilot': 'github-copilot',
-  'puppyone': 'built-in-agent', 'puppyone-agent': 'built-in-agent', 'hosted': 'built-in-agent',
-  'built-in-agent': 'built-in-agent',
-};
+export function AgentTileGlyph(props: Pick<MarkProps, 'brand' | 'dark' | 'size'>) {
+  return <ProviderLogo {...props} variant="navigation" color="var(--po-text-muted)" />;
+}
 
-/** Desktop sidebar and title marks use one ink. Keep full colour for the picker. */
-export function HostAgentMark({ id, placement = 'sidebar' }: {
+export function AgentMonoMark({ brand, size = 14 }: { brand: string; size?: number }) {
+  return <ProviderLogo brand={brand} variant="navigation" size={size} />;
+}
+
+export function AgentLauncherIcon(props: Pick<MarkProps, 'brand' | 'dark' | 'compact' | 'lit'>) {
+  return <ProviderLogo {...props} variant="launcher" size={props.compact ? 14 : 18} />;
+}
+
+/** The workspace reserves a full slot for the smaller pane title glyph. */
+export function ProviderMark({ id, placement = 'sidebar', size }: {
   id?: string;
+  size?: number;
   placement?: 'sidebar' | 'title' | 'picker';
 }) {
   const picker = placement === 'picker';
-  // Keep the title aligned while drawing the smaller pane mark in its slot.
-  const slot = picker ? 12 : 16;
-  const size = placement === 'title' ? PANE_MARK_SIZE : slot;
-  const key = id?.toLowerCase().replace(/^acp[:/.-]/, '') || '';
-  const name = Object.hasOwn(hostIcons, key) ? hostIcons[key] : undefined;
-  const artwork = !picker && name === 'antigravity' ? 'antigravity-monochrome' : name;
-  const src = DIR + artwork + '.svg';
-  return <Slot size={slot}>
-    {!name && <span aria-hidden>{key.slice(0, 1).toUpperCase() || '·'}</span>}
-    {name && picker && name === 'antigravity' && <BrandPicture src={src} size={size} opacity={1} />}
-    {name && (!picker || name !== 'antigravity') &&
-      <MaskGlyph src={src} size={size} color={picker ? 'currentColor' : 'var(--po-text-muted)'} />}
-  </Slot>;
+  const slot = size ?? (picker ? 12 : 16);
+  const brand = id?.trim().toLowerCase().replace(/^acp[:/.-]/, '') ?? '';
+  if (!providerMark(brand)) {
+    return (
+      <span className="ade-agent-slot" data-navigation={!picker || undefined}
+        style={{ width: slot, height: slot }} aria-hidden="true">
+        {brand.slice(0, 1).toUpperCase() || '·'}
+      </span>
+    );
+  }
+  return (
+    <ProviderLogo brand={brand} variant={picker ? 'brand' : 'navigation'}
+      size={placement === 'title' ? 14 : slot} slotSize={slot} color="var(--po-text-muted)" />
+  );
 }

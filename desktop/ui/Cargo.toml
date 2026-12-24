@@ -9,6 +9,7 @@ publish = false
 doctest = false
 
 [dependencies]
+po-provider-catalog = { path = "../../core/provider-catalog" }
 po-theme = { path = "../../core/theme" }
 po-contracts = { path = "../../core/contracts" }
 po-platform = { path = "../../core/platform" }

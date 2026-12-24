@@ -188,15 +188,31 @@ jobs:
         with:
           profile: ${{ matrix.section }}
           directory: ${{ matrix.section == 'release' && 'target/release' || 'target/debug' }}
+      # Keep the native capture wheels independent of the macOS image's default Python.
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+        if: matrix.section == 'native'
+        with:
+          python-version: '3.12'
       - name: Install reviewed Rust toolchain and Python verification deps
         run: |
           rustup toolchain install 1.97.1 --profile minimal --component clippy
           rustup override set 1.97.1
+          # Native styles compile in an isolated temporary profile. The
+          # checkout override does not apply there, and the compiler launcher
+          # deliberately clears RUSTUP_TOOLCHAIN. Use the same SDK compiler.
+          if [[ "${{ matrix.section }}" == "native" ]]; then
+            rustup default 1.97.1
+            test "$(rustc -vV)" = "$(cd "$RUNNER_TEMP" && env -u RUSTUP_TOOLCHAIN rustc -vV)"
+          fi
           cargo fetch --locked
           cargo fetch --locked --manifest-path tools/source-index/Cargo.toml
           python3 -m venv "$RUNNER_TEMP/rust-verification-python"
           "$RUNNER_TEMP/rust-verification-python/bin/python" -m pip install -r tools/requirements-verification.txt
           echo "$RUNNER_TEMP/rust-verification-python/bin" >> "$GITHUB_PATH"
+      - name: Check native capture dependencies before compiling
+        if: matrix.section == 'native' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full))
+        run: |
+          python3 -m pip install --only-binary=:all: Pillow==12.2.0
       - name: Install pinned native engines and WebView dependencies
         run: |
           python3 -B tools/fetch-pdfium.py
@@ -235,7 +251,6 @@ jobs:
         env:
           CARGO_NET_OFFLINE: "true"
         run: |
-          python3 -m pip install --only-binary=:all: Pillow==12.2.0
           cargo build --locked --offline -p po-app --bin puppy-one-rust --features dev-capture
           python3 -B tools/release/native_ui.py target/debug --capture
           python3 -B tools/capture-preset-views.py --verify-inheritance --output artifacts/style-inheritance

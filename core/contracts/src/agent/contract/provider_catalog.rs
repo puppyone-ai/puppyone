@@ -121,6 +121,8 @@ pub struct CliVersionRange {
 /// Visual branding metadata for one Agent product.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProviderBrandSpec {
+    /// Presentation aliases only. Do not use these to select a runtime.
+    pub icon_aliases: Cow<'static, [Cow<'static, str>]>,
     /// Default asset filename under `assets/agents/` (light theme).
     pub light_asset: Cow<'static, str>,
     /// Optional dark-theme asset filename under `assets/agents/`.
@@ -174,9 +176,45 @@ pub struct ProviderBrandSpec {
     pub disc_monochrome: bool,
 }
 
+impl ProviderBrandSpec {
+    pub fn artwork(&self, dark: bool) -> &str {
+        if dark {
+            self.dark_asset.as_deref().unwrap_or(&self.light_asset)
+        } else {
+            &self.light_asset
+        }
+    }
+
+    pub fn navigation_svg(&self, dark: bool) -> Option<&str> {
+        let source = self.artwork(dark);
+        self.monochrome_svg
+            .as_deref()
+            .or_else(|| (source.ends_with(".svg") && !self.monochrome_on_canvas).then_some(source))
+    }
+
+    pub fn navigation_scale(&self) -> f32 {
+        if self.tile_full_bleed {
+            self.optical_scale
+        } else {
+            1.0
+        }
+    }
+
+    pub fn launcher_scale(&self, compact: bool) -> f32 {
+        if self.launcher_svg.is_some() {
+            self.launcher_svg_scale
+        } else if compact {
+            self.compact_optical_scale.unwrap_or(self.optical_scale)
+        } else {
+            self.optical_scale
+        }
+    }
+}
+
 impl Default for ProviderBrandSpec {
     fn default() -> Self {
         Self {
+            icon_aliases: Cow::Borrowed(&[]),
             light_asset: Cow::Borrowed(""),
             dark_asset: None,
             brand_light_asset: None,
@@ -328,21 +366,33 @@ impl ProviderSpec {
         }
     }
 
+    fn runtime_keys(&self) -> impl Iterator<Item = &str> {
+        [self.id.as_str(), self.icon_key.as_ref()]
+            .into_iter()
+            .chain(self.aliases.iter().map(AsRef::as_ref))
+            .chain(
+                self.chat_variants
+                    .iter()
+                    .flat_map(|v| [v.runtime_id.as_ref(), v.local_agent_id.as_ref()]),
+            )
+    }
+
+    /// All presentation keys shared by desktop and the Web/mobile exporter.
+    /// Never use this set to decide whether a provider can run.
+    pub fn icon_keys(&self) -> impl Iterator<Item = &str> {
+        self.runtime_keys()
+            .chain([self.brand_id()])
+            .chain(self.brand.icon_aliases.iter().map(AsRef::as_ref))
+            .chain(self.brand.brand_aliases.iter().map(AsRef::as_ref))
+            .filter(|key| !key.is_empty())
+    }
+
     pub fn matches_key(&self, needle: &str) -> bool {
         let needle = needle.trim();
-        if needle.is_empty() {
-            return false;
-        }
-        self.id.as_str().eq_ignore_ascii_case(needle)
-            || self.icon_key.eq_ignore_ascii_case(needle)
-            || self
-                .aliases
-                .iter()
-                .any(|alias| alias.eq_ignore_ascii_case(needle))
-            || self.chat_variants.iter().any(|variant| {
-                variant.runtime_id.eq_ignore_ascii_case(needle)
-                    || variant.local_agent_id.eq_ignore_ascii_case(needle)
-            })
+        !needle.is_empty()
+            && self
+                .runtime_keys()
+                .any(|key| key.eq_ignore_ascii_case(needle))
     }
 }
 
@@ -422,16 +472,32 @@ pub fn all_providers() -> Vec<ProviderSpec> {
 /// Resolves any canonical ID, icon key, chat variant ID, or legacy alias to its
 /// registered [`ProviderSpec`].
 pub fn lookup_provider(id_or_alias: &str) -> Option<ProviderSpec> {
-    let needle = id_or_alias.trim();
-    if needle.is_empty() {
+    lookup(id_or_alias, false)
+}
+
+/// Resolve presentation aliases only for artwork. A runtime key always takes precedence.
+pub fn lookup_provider_mark(key: &str) -> Option<ProviderSpec> {
+    lookup(key, true)
+}
+
+fn lookup(key: &str, include_marks: bool) -> Option<ProviderSpec> {
+    let key = key.trim();
+    if key.is_empty() {
         return None;
     }
     ensure_loaded();
-    PROVIDER_SPECS
-        .read()
-        .ok()?
+    let specs = PROVIDER_SPECS.read().ok()?;
+    let direct = specs.iter().find(|entry| entry.matches_key(key));
+    if direct.is_some() || !include_marks {
+        return direct.cloned();
+    }
+    specs
         .iter()
-        .find(|entry| entry.matches_key(needle))
+        .find(|entry| {
+            entry
+                .icon_keys()
+                .any(|alias| alias.eq_ignore_ascii_case(key))
+        })
         .cloned()
 }
 

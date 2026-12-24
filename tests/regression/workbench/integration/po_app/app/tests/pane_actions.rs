@@ -126,9 +126,11 @@ fn closing_either_pane_from_its_menu_keeps_the_survivor_and_its_history(cx: &mut
             let survivor = editor_of(&view, cx, &survivor_key);
             let original = text(&survivor, cx);
             focus_pane(&view, cx, &survivor_pane);
-            cx.simulate_input("edited ");
+            // One input event gives exactly one undo step even if a busy
+            // runner would split a burst of typing across the grouping timeout.
+            cx.simulate_input("x");
             let edited = text(&survivor, cx);
-            assert_ne!(edited, original, "{case}");
+            assert_eq!(edited.len(), original.len() + 1, "{case}");
             focus_pane(&view, cx, &panes[initially_active].0);
 
             let target_editor = editor_of(&view, cx, &panes[target].1);

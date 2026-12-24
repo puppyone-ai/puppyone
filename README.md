@@ -44,7 +44,7 @@ It depends on which agent you use and where your folder is.
 | --- | --- | --- |
 | <img src="assets/readme/agents/chatgpt.png" alt="" height="24" align="absmiddle"> ChatGPT Web | / | ✅ In app |
 | <img src="assets/readme/agents/claude.png" alt="" height="24" align="absmiddle"> Claude | ✅ In app & in puppyone | ✅ In app |
-| <img src="assets/readme/agents/codex.png" alt="" height="24" align="absmiddle"> Codex | ✅ In app & in puppyone | ✅ In app |
+| <img src="assets/readme/agents/chatgpt.png" alt="" height="24" align="absmiddle"> Codex | ✅ In app & in puppyone | ✅ In app |
 | <img src="assets/readme/agents/cursor.png" alt="" height="24" align="absmiddle"> Cursor | ✅ In app & in puppyone | ✅ In app |
 | <img src="assets/readme/agents/grok.png" alt="" height="24" align="absmiddle"> Grok Bot | / | ✅ In app |
 | <img src="assets/readme/agents/hermes.png" alt="" height="24" align="absmiddle"> Hermes | ✅ In app & in puppyone | ✅ In app |

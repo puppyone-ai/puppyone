@@ -32,7 +32,12 @@ fn every_brand_has_one_id_a_name_a_scale_and_themed_assets() {
     }
     let codex = get("codex").unwrap();
     let chatgpt = get("chatgpt").unwrap();
-    assert_eq!((codex.light, codex.dark), (chatgpt.light, chatgpt.dark));
+    // The external ChatGPT tile retains its background. Codex uses the knot
+    // generated from that tile with a different foreground for each theme.
+    assert_eq!(chatgpt.light, "chatgpt.png");
+    assert_eq!(chatgpt.dark, None);
+    assert_eq!(codex.light, "chatgpt-light.png");
+    assert_eq!(codex.dark.as_deref(), Some("chatgpt-dark.png"));
 }
 
 /// `renders Pi's normalized monochrome mark without the source asset's

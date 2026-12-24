@@ -262,7 +262,7 @@ pub(crate) fn draw(
                 .debug_selector(move || match target {
                     Action::OpenChat(_) => "template-open-chat".into(),
                     Action::Toggle(_) => "template-toggle".into(),
-                    Action::WindowToggle(bit) => format!("template-window-toggle-{bit}").into(),
+                    Action::WindowToggle(bit) => format!("template-window-toggle-{bit}"),
                 })
                 .focus(move |s| s.border_1().border_color(accent))
                 .on_key_down(move |event, window, cx| {

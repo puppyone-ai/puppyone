@@ -1,7 +1,7 @@
 import type { HostConnection } from './connection';
 
-export interface Chat { id: string; title?: string; projectId?: string; providerId?: string; archived?: boolean; historyOnly?: boolean }
-interface Project { id: string; name: string }
+export interface Chat { id: string; title?: string; projectId?: string; providerId?: string; updatedAt?: string; archived?: boolean; historyOnly?: boolean }
+interface Project { id: string; name: string; kind?: 'chats' | 'workspace' | 'custom' }
 export interface Directory { sessions: Chat[]; projects: Project[] }
 interface Page { next: number; directory: Directory & { revision: string } }
 export interface ProviderModel {

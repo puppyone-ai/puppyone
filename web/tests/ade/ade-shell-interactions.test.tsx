@@ -1,6 +1,7 @@
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { mocks, host, mockPersonalComputers } from './shellFixtures';
 import { AdeWorkspaceShell } from '@/features/ade/AdeWorkspaceShell';
 import {
   getWorkspacePreferences,
@@ -9,143 +10,6 @@ import {
   setWorkspaceViewMode,
   setLeftSidebarLayout,
 } from '@/lib/workspacePreferences';
-
-const mocks = vi.hoisted(() => ({
-  apiRaw: vi.fn(),
-  apiStream: vi.fn(),
-  deleteProject: vi.fn(),
-  publishedListDir: vi.fn(),
-  publishedReadFile: vi.fn(),
-  projectsLoading: false,
-  teamWorkspace: false,
-  projectsError: null as { status: number } | null,
-  projects: [
-    {
-      id: 'proj-alpha',
-      org_id: 'org-1',
-      name: 'Alpha Machine',
-      description: 'Test cloud computer',
-      visibility: 'private',
-      updated_at: '2026-12-05T10:00:00Z',
-      capabilities: ['project.read', 'content.write', 'agent.run', 'project.settings.manage', 'project.delete'],
-    },
-  ],
-}));
-
-vi.mock('next-themes', () => ({ useTheme: () => ({ resolvedTheme: 'light', setTheme: vi.fn() }) }));
-vi.mock('@/contexts/SupabaseAuthProvider', () => ({
-  useAuth: () => ({
-    session: { access_token: 'tok-1', user: { id: 'user-1', email: 'dev@puppyone.ai', user_metadata: { name: 'Dev' } } },
-    userId: 'user-1',
-    isAuthReady: true,
-  }),
-}));
-vi.mock('@/contexts/OrganizationContext', () => ({
-  useOrganization: () => ({
-    orgs: mocks.teamWorkspace ? [
-      { id: 'org-1', name: 'Design', type: 'team', member_count: 3 },
-      { id: 'org-2', name: 'Second', type: 'personal', member_count: 1 },
-    ] : [{ id: 'org-1', name: 'Personal', type: 'personal', member_count: 1 }],
-    currentOrg: { id: 'org-1', name: 'Personal', type: 'personal', member_count: 1 },
-    switchOrg: vi.fn(),
-    refreshOrgs: vi.fn(),
-    isLoading: false,
-    error: null,
-  }),
-}));
-vi.mock('@/lib/hooks/useData', () => ({
-  useProjects: () => ({
-    projects: mocks.projectsError ? [] : mocks.projects,
-    isLoading: mocks.projectsLoading,
-    error: mocks.projectsError,
-    refresh: vi.fn(),
-  }),
-  refreshProjects: vi.fn(),
-  refreshAllContentNodes: vi.fn(),
-  refreshProjectHistory: vi.fn(),
-}));
-vi.mock('@/lib/apiClient', async importOriginal => {
-  const actual = await importOriginal<typeof import('@/lib/apiClient')>();
-  return {
-    ...actual,
-    apiRawRequest: mocks.apiRaw,
-    apiStreamRequest: mocks.apiStream,
-  };
-});
-vi.mock('@/lib/projectsApi', async importOriginal => ({
-  ...(await importOriginal<typeof import('@/lib/projectsApi')>()),
-  deleteProject: mocks.deleteProject,
-}));
-vi.mock('@/lib/contentTreeApi', async importOriginal => {
-  const actual = await importOriginal<typeof import('@/lib/contentTreeApi')>();
-  return {
-    ...actual,
-    listDir: (...args: unknown[]) => mocks.publishedListDir(...args),
-    readFile: (...args: unknown[]) => mocks.publishedReadFile(...args),
-  };
-});
-// jsdom has no canvas; the banner is decorative, not part of the interaction under test.
-vi.mock('@/features/ade/livery/LiveryBanner', () => ({ LiveryBanner: () => null }));
-vi.mock('@/components/UserMenuPanel', () => ({
-  default: () => null,
-}));
-
-const host = vi.hoisted(() => ({
-  enroll: vi.fn(), connect: vi.fn(), chat: vi.fn(), files: vi.fn(),
-}));
-vi.mock('@/features/ade/personal/identity', () => ({ knownCaller: async () => null, enroll: host.enroll }));
-vi.mock('@/features/ade/personal/connection', () => ({ connectHost: host.connect }));
-
-function mockPersonalComputers() {
-  host.connect.mockClear();
-  host.chat.mockClear();
-  vi.stubGlobal('isSecureContext', true);
-  vi.stubGlobal('indexedDB', {});
-  vi.stubGlobal('crypto', { ...crypto, subtle: {}, randomUUID: crypto.randomUUID.bind(crypto) });
-  const id = 'a0000000-0000-4000-8000-000000000001';
-  const offline = 'a0000000-0000-4000-8000-000000000002';
-  setLeftSidebarLayout('computer_grid');
-  mocks.apiRaw.mockImplementation(async (path: string) => path === '/api/v1/hosts' ? { devices: [{
-    id: offline, name: 'Mac', platform: 'darwin', state: 'active', online: false, folders: [],
-  }, {
-    id, name: 'Ding', platform: 'win32', state: 'active', online: true,
-    folders: [{ id, name: 'Notes', state: 'active', capabilities: ['folder.read'] }],
-  }] } : []);
-  host.files.mockClear();
-  host.enroll.mockResolvedValue({ clientId: 'web' });
-  host.connect.mockResolvedValue({ chat: host.chat, files: host.files });
-  host.files.mockImplementation(async ({ action, path }) => {
-    if (action === 'read' && path === 'Guide/Intro.md') return { content_base64: btoa('# Personal document') };
-    if (path === 'Guide') return { entries: [{ kind: 'file', name: 'Intro.md', size: 20 }] };
-    return { entries: [
-      { kind: 'file', name: 'README.md', size: 20 },
-      { kind: 'directory', name: 'Guide', size: 0 },
-      { kind: 'file', name: '.hidden', size: 8 },
-    ] };
-  });
-  host.chat.mockImplementation(async ({ op, session_id }: { op: string; session_id?: string }) => {
-    if (op === 'project_directory') return { next: 0, directory: {
-      revision: 'v1', projects: [{ id: 'p', name: 'Chats' }],
-      sessions: [
-        { id: 's', title: 'Steam', providerId: 'antigravity', projectId: 'p' },
-        { id: 'other', title: 'Older chat', providerId: 'puppyone', projectId: 'p' },
-      ],
-    } };
-    if (op === 'capabilities') return { capabilities: { providers: [
-      { id: 'antigravity', displayName: 'Antigravity', modes: ['approval:default', 'approval:on-request'],
-        modelInfos: [
-          { id: 'quick' },
-          { id: 'neon', isDefault: true, reasoningEfforts: ['low', 'high'], defaultReasoningEffort: 'high' },
-        ] },
-      { id: 'puppyone', displayName: 'Built-in Agent', iconKey: 'built-in-agent' },
-    ] } };
-    if (op === 'get_runs') return { runs: [{
-      id: 'r', sessionId: session_id, requestId: 'key', state: 'succeeded', prompt: 'Existing question', assistantText: 'Existing response',
-    }] };
-    throw new Error(op);
-  });
-  return id;
-}
 
 async function checkPersonalDrawer(container: HTMLElement) {
   expect(container.querySelector('.ade-chosen-header .lucide-panel-left')).toBeNull();
@@ -197,7 +61,7 @@ async function checkHostModelSelection() {
   const model = await screen.findByRole('combobox', { name: 'Model' }) as HTMLSelectElement;
   expect(model.value).toBe('neon');
   expect(model.options).toHaveLength(2);
-  const picker = model.closest('.po-host-model')!;
+  const picker = model.closest('.ade-composer-model')!;
   expect(picker.querySelectorAll('svg')).toHaveLength(1);
   expect((screen.getByRole('combobox', { name: 'Reasoning effort' }) as HTMLSelectElement).value).toBe('high');
   expect((screen.getByRole('combobox', { name: 'Mode' }) as HTMLSelectElement).value).toBe('approval:default');
@@ -310,7 +174,7 @@ function checkOfflineComputer() {
     expect(container.querySelector('.po-host-presence')?.textContent).toBe('Offline');
     fireEvent.keyDown(window, { key: 'n', altKey: true });
     fireEvent.keyDown(window, { key: 'k', metaKey: true });
-    expect(container.querySelector('.po-host-group, .ade-sidebar-search, textarea')).toBeNull();
+    expect(container.querySelector('.ade-space-row, .ade-sidebar-search, textarea')).toBeNull();
     act(() => setAdeLanguage('zh'));
     expect(screen.getByText('Mac 已离线')).toBeTruthy();
     expect(container.querySelector('.po-host-presence')?.textContent).toBe('离线');
@@ -521,27 +385,6 @@ function checkComputerEntry() {
 }
 
 describe('Web ADE Shell End-to-End Interactions', () => {
-  beforeEach(() => {
-    window.localStorage.clear();
-    window.sessionStorage.clear();
-    resetWorkspacePreferencesForTests();
-    mocks.apiRaw.mockReset();
-    mocks.projectsLoading = false;
-    mocks.projectsError = null;
-    mocks.teamWorkspace = false;
-    mocks.apiStream.mockReset();
-    mocks.deleteProject.mockReset();
-    mocks.publishedListDir.mockReset();
-    mocks.publishedReadFile.mockReset();
-    Element.prototype.scrollIntoView = vi.fn();
-    Element.prototype.scrollTo = vi.fn();
-    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
-  });
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
   it.each(['editor', 'terminal', 'input', 'composer', 'dialog', 'menu', 'remote screen', 'handled', 'repeat', 'IME', 'Safari IME', 'workspace'])(
     'respects keyboard ownership: %s', async surface => {
       mocks.apiRaw.mockResolvedValue([]);
@@ -584,10 +427,10 @@ describe('Web ADE Shell End-to-End Interactions', () => {
     expect(screen.queryByText('Connect this browser')).toBeNull();
     expect(screen.queryByText('Select a chat')).toBeNull();
     expect(sidebar.querySelector('.lucide-search')).toBeNull();
-    expect(sidebar.querySelector('.po-host-group .po-host-group-add .lucide-plus')).toBeTruthy();
+    expect(sidebar.querySelector('.ade-space-row .ade-space-hover-actions .lucide-plus')).toBeTruthy();
     const rowMark = sidebar.querySelector<HTMLElement>('.ade-card-row .ade-agent-mask')!;
-    const titleMark = container.querySelector<HTMLElement>('.po-host-bench .ade-pane-identity .ade-agent-mask')!;
-    expect(rowMark.style.maskImage).toContain('antigravity-monochrome.svg');
+    const titleMark = container.querySelector<HTMLElement>('.ade-bench-main .ade-pane-identity .ade-agent-mask')!;
+    expect(rowMark.style.maskImage).toContain('acp/antigravity/monochrome.svg');
     expect(titleMark.style.maskImage).toBe(rowMark.style.maskImage);
     expect(rowMark.style.width).toBe('16px');
     expect(titleMark.style.width).toBe('14px');
@@ -621,7 +464,7 @@ describe('Web ADE Shell End-to-End Interactions', () => {
     expect(host.chat.mock.calls.some(([request]) => request.op === 'submit')).toBe(false);
     expect(mocks.apiRaw.mock.calls.some(([path]) => path.includes(id))).toBe(false);
     expect(container.querySelector('[data-home-nav], [data-home-view]')).toBeNull();
-    expect(container.querySelector('.po-host-bench')).toBeTruthy();
+    expect(container.querySelector('.ade-bench-main')).toBeTruthy();
     expect(container.querySelector('.ade-computer-tile')?.getAttribute('aria-label')).toMatch(/Mac/);
   });
 

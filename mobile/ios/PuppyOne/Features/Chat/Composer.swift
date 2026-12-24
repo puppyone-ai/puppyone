@@ -45,7 +45,7 @@ struct Composer: View {
     private var leadingControls: some View {
         HStack(spacing: 0) {
             if computer.isPersonalHost {
-                Button(action: pickModel) { ChatAgentMark(kind: chat.agent) }
+                Button(action: pickModel) { AgentMark(kind: chat.agent) }
                     .accessibilityLabel("Switch model")
                     .accessibilityValue(chat.replyModelLabel ?? chat.model ?? chat.agent.name)
                     .accessibilityIdentifier("chat-model")

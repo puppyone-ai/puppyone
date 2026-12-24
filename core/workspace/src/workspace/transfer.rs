@@ -110,10 +110,10 @@ impl File {
             ws.check_identity(id)?;
             let caps = ws.capabilities();
             ws.admit(caps.create && caps.write)?;
-            if let Endpoint::Workspace(_, src) = &self.0 {
-                if src == id || (moving && src.storage == id.storage) {
-                    return Err(Error::from("Use a different destination"));
-                }
+            if let Endpoint::Workspace(_, src) = &self.0
+                && (src == id || (moving && src.storage == id.storage))
+            {
+                return Err(Error::from("Use a different destination"));
             }
         }
         let bytes = self.read()?;

@@ -3,24 +3,19 @@ import { Check, ChevronDown, RotateCw } from 'lucide-react';
 import type { NodeInfo } from '@/lib/contentTreeApi';
 import { HostSkeleton } from './HostSkeleton';
 import { PersonalComputerMark } from '../computer/PersonalComputer';
-import { DrawerActionTarget, DrawerHeader, DrawerSearchButton, DrawerCollapseIcon, DrawerExpandIcon } from '../drawer/DrawerHeader';
-import { DrawerFileOptions } from '../drawer/ContextDrawerHeader';
+import { DrawerFrame, DrawerHeader, DrawerSearchButton, DrawerToggle } from '../drawer/DrawerHeader';
 import { useAdeI18n } from '../i18n';
-import { AdeMenu, useAdeMenuDismiss } from '../menu/AdeMenu';
 import { useAdeRuntime } from '../store/adeRuntime';
+import { AdeMenu, useAdeMenuDismiss } from '../menu/AdeMenu';
 import type { HostWorkspace } from './navigation';
 import { PersonalFiles } from './PersonalFiles';
 import { PersonalScreen } from './PersonalScreen';
 
 export function PersonalDrawerToggle({ host, onClick }: Pick<HostWorkspace, 'host'> & { onClick: () => void }) {
   const { t } = useAdeI18n();
-  const [hover, setHover] = useState(false);
-  return <button type="button" className="ade-drawer-expand-chip ade-chrome-trigger-enter"
-    title={host.name + ' · ' + t('device.drawer')} aria-label={t('device.drawer')}
-    onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)} onClick={onClick}>
-    <span className="ade-expand-chip-layer" data-visible={!hover}><PersonalComputerMark host={host} /></span>
-    <span className="ade-expand-chip-layer" data-visible={hover}><DrawerExpandIcon /></span>
-  </button>;
+  return <DrawerToggle label={t('device.drawer')} hint={host.name + ' · ' + t('device.drawer')} onClick={onClick}>
+    <PersonalComputerMark host={host} />
+  </DrawerToggle>;
 }
 
 function FolderPicker({ workspace }: { workspace: HostWorkspace }) {
@@ -47,8 +42,8 @@ function FolderPicker({ workspace }: { workspace: HostWorkspace }) {
   </div>;
 }
 
-function PersonalDrawerHeader({ workspace, actionRef, refresh, toggleSearch, searching }: {
-  workspace: HostWorkspace; actionRef: React.Ref<HTMLDivElement>; refresh: () => void; toggleSearch?: () => void; searching: boolean;
+function PersonalDrawerHeader({ workspace, refresh, toggleSearch, searching }: {
+  workspace: HostWorkspace; refresh: () => void; toggleSearch?: () => void; searching: boolean;
 }) {
   const { t } = useAdeI18n();
   const { library, libraryState } = useAdeRuntime();
@@ -61,25 +56,15 @@ function PersonalDrawerHeader({ workspace, actionRef, refresh, toggleSearch, sea
     onFiles={() => reveal('files')}
     onScreen={() => reveal('screen')}
     folderPicker={files && host.folders.length > 1 ? <FolderPicker workspace={workspace} /> : null}
-    primary={files && toggleSearch ? <DrawerSearchButton active={searching} onClick={toggleSearch} />
-      : <div className="ade-drawer-primary" ref={actionRef} />}
+    fileMenu={files ? { view: libraryState.drawer.filesView, select: mode => library.setFilesView(mode) } : undefined}
+    primary={files && toggleSearch ? <DrawerSearchButton active={searching} onClick={toggleSearch} /> : null}
     closeHint={host.name + ' · ' + t('dr.hideRightShortcut')}
     onCollapse={close}
     mark={<PersonalComputerMark host={host} />}
-    menu={dismiss => <AdeMenu className="ade-drawer-menu" label={t('dr.computerActions')}>
-      {files && <>
-        <DrawerFileOptions filesView={libraryState.drawer.filesView} onSelectView={mode => {
-          library.setFilesView(mode);
-          dismiss();
-        }} />
-        <button type="button" className="ade-menu-item" role="menuitem" onClick={() => { dismiss(); refresh(); }}>
-          <RotateCw size={14} /><span className="ade-menu-item-label">{t('dr.refresh')}</span>
-        </button>
-      </>}
-      <button type="button" className="ade-menu-item" role="menuitem" onClick={close}>
-        <DrawerCollapseIcon size={14} /><span className="ade-menu-item-label">{t('dr.hideRight')}</span>
-      </button>
-    </AdeMenu>}
+    menu={dismiss => files && <button type="button" className="ade-menu-item" role="menuitem"
+      onClick={() => { dismiss(); refresh(); }}>
+      <RotateCw size={14} /><span className="ade-menu-item-label">{t('dr.refresh')}</span>
+    </button>}
   />;
 }
 
@@ -102,24 +87,19 @@ export function PersonalDrawer({ workspace }: { workspace: HostWorkspace }) {
   const { t } = useAdeI18n();
   const { caller, client, host, drawer, folder } = workspace;
   const offline = host.status === 'offline';
-  const [actionTarget, setActionTarget] = useState<HTMLDivElement | null>(null);
   const [visited, setVisited] = useState(false);
   const [query, search] = useState<string | null>(null);
   const [file, select] = useState<NodeInfo>();
   const [revision, refresh] = useState(0);
   useEffect(() => { if (drawer === 'files') setVisited(true); }, [drawer]);
-  return <aside className="ade-drawer po-host-drawer" data-offline={offline || undefined} aria-label={t('device.drawer')}>
-    {drawer && <PersonalDrawerHeader actionRef={setActionTarget} workspace={workspace} refresh={() => refresh(n => n + 1)}
-      searching={query !== null} toggleSearch={file || offline ? undefined : () => search(query === null ? '' : null)} />}
-    <div className="ade-drawer-body">
+  return <DrawerFrame label={t('device.drawer')} offline={offline}
+    header={drawer && <PersonalDrawerHeader workspace={workspace} refresh={() => refresh(n => n + 1)}
+      searching={query !== null} toggleSearch={file || offline ? undefined : () => search(query === null ? '' : null)} />}>
       {visited && folder && client && <div hidden={drawer !== 'files'} className="ade-drawer-surface-stage">
         <PersonalFiles client={client} rootName={folder.name} revision={revision}
           file={file} select={select} query={query} search={search} />
       </div>}
-      {drawer === 'screen' && caller && <DrawerActionTarget.Provider value={actionTarget}>
-        <PersonalScreen caller={caller} registration={host.registrationId} />
-      </DrawerActionTarget.Provider>}
+      {drawer === 'screen' && caller && <PersonalScreen caller={caller} registration={host.registrationId} />}
       <DrawerPlaceholder workspace={workspace} />
-    </div>
-  </aside>;
+  </DrawerFrame>;
 }

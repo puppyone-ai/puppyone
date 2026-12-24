@@ -3,6 +3,11 @@ dist/
 .*.puppyone-leases/
 /release/
 generated/
+# Keep the standalone Web build's provider catalog and integrity manifest.
+!/web/generated/
+/web/generated/*
+!/web/generated/provider-marks.json
+!/web/generated/provider-files.json
 .vite/
 .vite-temp/
 .wrangler/

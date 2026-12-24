@@ -6,6 +6,7 @@ import { Plus, X } from 'lucide-react';
 import { computeSubtreeMinSize, countLeaves } from '../store/paneTree';
 import { useAdeRuntime } from '../store/adeRuntime';
 import { DrawerToggleChip } from '../drawer/ContextDrawerHeader';
+import { ChatHeader } from './ChatPane';
 import { AdePane } from './AdePane';
 import type { AdeCard, PaneNode } from '../types';
 import { useAdeI18n } from '../i18n';
@@ -160,7 +161,13 @@ function SplitTreeView({
 }
 
 /** Center column: renders the active Card's binary split tree + the drawer toggle. */
-export function AgentBench() {
+export function AgentBench({ children }: { children?: React.ReactNode }) {
+  return <main className="ade-bench-main">
+    {children ?? <ProjectPanes />}
+  </main>;
+}
+
+export function ProjectPanes() {
   const { t } = useAdeI18n();
   const runtime = useAdeRuntime();
   const { libraryState, machineRows, machinesLoading, activeMachine, activeCard, setNewMachineOpen } = runtime;
@@ -187,11 +194,8 @@ export function AgentBench() {
 
   if (!activeCard) {
     return (
-      <main className="ade-bench-main">
-        <header className="ade-pane-header" data-has-trailing={trailingChrome ? 'true' : 'false'}>
-          <div className="ade-pane-header-spacer" />
-          {trailingChrome}
-        </header>
+      <>
+        <ChatHeader trailing={trailingChrome} />
         <div className="ade-launcher-stage">
           {/* Desktop's launcher leads with its headline at once; the computer list loading
               behind it is not a connection, so nothing here says "Connecting". */}
@@ -211,20 +215,18 @@ export function AgentBench() {
           </div>
           <div className="ade-launcher-spacer" />
         </div>
-      </main>
+      </>
     );
   }
 
   return (
-    <main className="ade-bench-main">
-      <SplitTreeView
+    <SplitTreeView
         card={activeCard}
         node={activeCard.layout}
         path={[]}
         paneCount={countLeaves(activeCard.layout)}
         isTopRight
         trailingChrome={trailingChrome}
-      />
-    </main>
+    />
   );
 }

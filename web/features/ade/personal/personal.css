@@ -1,45 +1,15 @@
-.ade-sidebar .ade-computer-tile[data-offline][data-kind] .ade-computer-tile-mark { opacity: .4; }
-.ade-sidebar .ade-computer-tile[data-offline][data-kind]:hover .ade-computer-tile-mark { opacity: .58; }
-.po-host-group span, .po-host-picker select {
+.po-host-path span {
   text-overflow: ellipsis;
   white-space: nowrap;
   overflow: hidden;
 }
-.po-host-list svg, .po-host-picker svg { flex-shrink: 0; }
-.ade-sidebar-scroll.po-host-list { padding: 0 8px; }
-.po-host-list .ade-card-row {
-  width: 100%;
-  padding-inline: 10px;
-  text-align: left;
-  height: 34px;
-  gap: 10px;
-  border-radius: 8px;
-  cursor: pointer;
-}
-.po-host-list .ade-card-row:hover { padding-right: 10px; }
-.po-host-list .ade-card-row .ade-agent-mask, .po-host-bench .ade-pane-identity .ade-agent-mask { opacity: .5; }
-.po-host-group, .po-host-group > button:first-child, .po-host-picker, .po-host-picker label {
+.po-host-path {
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
   color: var(--po-text-muted);
 }
-.po-host-group { padding: 0 4px 0 10px; height: 32px; }
-.po-host-group > button:first-child { flex: 1; gap: 11px; font-size: var(--po-ade-font-text); }
-.po-host-group > button:hover { color: var(--po-text); }
-/* Keep the action's width as the pointer crosses the heading. */
-.po-host-group-add { flex: none; }
-@media (hover: hover) and (pointer: fine) {
-  .po-host-group:not(:hover) > .po-host-group-add:not(:focus-visible) {
-    opacity: 0;
-    pointer-events: none;
-  }
-}
-@media (prefers-reduced-motion: no-preference) {
-  .po-host-group-add { transition: opacity 120ms ease; }
-}
-.po-host-group small { color: var(--po-ade-ink-tertiary); font-size: var(--po-ade-font-meta); }
 .po-host-presence {
   padding: 0 8px;
   height: 34px;
@@ -51,27 +21,21 @@
   text-overflow: ellipsis;
   overflow: hidden;
 }
-.po-host-group.po-host-path {
+.po-host-path {
   justify-content: space-between;
   height: 40px;
   padding-inline: 10px;
   opacity: .75;
 }
 .po-host-path small { flex: none; color: inherit; }
-.po-host-list .ade-card-row[aria-disabled] { opacity: .65; pointer-events: none; }
-.po-host-bench, .personal-center, .personal-video {
+.personal-center, .personal-video {
   display: flex;
   min-height: 0;
   min-width: 0;
   flex: 1;
 }
-/* conversation/shell.rs overrides the page's 20px dock inset for inline replies. */
-.po-host-bench { position: relative; --po-ade-dock-bottom: 8px; }
-.po-host-bench .ade-pane-identity { gap: 8px; padding-left: 6px; }
-.po-host-bench .ade-pane-title { padding-left: 0; }
-.po-host-bench .po-host-refresh { opacity: 0; }
-.po-host-bench .ade-pane-identity:hover .po-host-refresh, .po-host-bench .po-host-refresh:focus-visible { opacity: 1; }
-.po-host-bench [hidden] { display: none !important; }
+.po-host-refresh { opacity: 0; }
+.ade-pane-identity:hover .po-host-refresh, .po-host-refresh:focus-visible { opacity: 1; }
 .personal-center {
   flex-direction: column;
   align-items: center;
@@ -109,57 +73,8 @@
   color: var(--po-text);
 }
 .po-host-unavailable > span + span { color: var(--po-text-muted); font-size: calc(var(--po-ade-font-text) - 1px); }
-.po-host-compose .ade-composer-frame { position: relative; flex-direction: column; }
-.po-host-compose .ade-composer-textarea {
-  /* 8px inset + 28px button + 4px gap on each side. */
-  padding: calc((44px - 1lh) / 2) 40px;
-  min-height: 44px;
-  max-height: calc(44px + 6lh);
-  field-sizing: content;
-}
-.po-host-compose .ade-composer-toolbar { position: absolute; inset: auto 0 0; padding: 8px; pointer-events: none; }
-.po-host-compose .ade-composer-toolbar :is(button, input) { pointer-events: auto; }
-.po-host-compose .ade-composer-shelf { padding-inline: 12px; }
-.po-host-picker {
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-top: 6px;
-  min-height: 24px;
-  font-size: var(--po-ade-font-meta);
-  line-height: 1.5;
-  color: var(--po-ade-sidebar-text);
-}
-.po-host-picker > :is(label, .po-host-model, .po-host-policy) {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  max-width: 100%;
-  min-height: 24px;
-  gap: 4px;
-  padding-inline: 8px;
-  border-radius: 6px;
-  color: inherit;
-}
-.po-host-picker > :is(label, .po-host-model:has(select)):hover { background: var(--po-hover); }
-.po-host-model { margin-left: auto; }
-.po-host-model label { gap: 4px; color: inherit; }
-.po-host-model .po-host-effort { color: var(--po-ade-ink-tertiary); flex-shrink: 0; }
-.po-host-effort select { text-transform: capitalize; }
-.po-host-effort svg { color: var(--po-ade-sidebar-text); }
-.po-host-picker select, .po-host-drawer select { color: inherit; background: transparent; min-width: 0; cursor: pointer; }
-.po-host-picker select { appearance: none; field-sizing: content; max-width: 240px; }
-.po-host-picker label:hover { color: var(--po-text); }
-.po-host-picker option, .po-host-drawer option { background: var(--po-canvas); }
-/* styles/default/drawer.rs. A 360px inspector fits exactly four 82px tiles.
-   Paint the divider inside the pane so the grid keeps the full width. */
-.ade-drawer.po-host-drawer {
-  --po-ade-subbar-h: 44px;
-  border-left: 0;
-  box-shadow: inset 1px 0 var(--po-divider);
-}
-.po-host-drawer .ade-drawer-menu { --ade-actions-width: min(192px, 100% - 16px); }
-.po-host-drawer [hidden] { display: none !important; }
-.po-host-drawer .ade-drawer-tab { font-size: calc(var(--po-ade-font-text) - 1px); }
+.personal-video select { color: inherit; background: transparent; min-width: 0; cursor: pointer; }
+.personal-video option { background: var(--po-canvas); }
 .po-host-partial { color: var(--po-text-muted); font-size: var(--po-ade-font-meta); padding: 8px 14px; }
 .personal-video { flex-direction: column; }
 .personal-video .ade-drawer-subbar { justify-content: space-between; color: var(--po-text-muted); padding-inline: 12px; }
@@ -173,9 +88,6 @@
 .personal-scroll article ol { list-style: decimal; padding-left: 18px; }
 .personal-video video { min-height: 0; width: 100%; flex: 1; object-fit: contain; background: #000; }
 
-.po-host-policy { white-space: nowrap; }
-.po-host-model span[role="status"] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.po-host-picker .ade-row-icon-btn { flex: none; }
 .po-host-skeleton {
   width: 100%; min-width: 0; display: flex; flex-direction: column; gap: 13px;
   padding: 20px 16px; pointer-events: none;

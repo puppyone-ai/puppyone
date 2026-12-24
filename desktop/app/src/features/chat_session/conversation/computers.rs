@@ -372,8 +372,7 @@ impl UnifiedChatConversation {
             return None;
         }
         self.computer.picker(
-            &state.draft,
-            &state.chat_computers,
+            (&state.draft, &state.chat_computers),
             self.composer.read(cx).editor(),
             local(state),
             a,

@@ -27,13 +27,13 @@ impl Dock {
         if self.selected.as_ref() != Some(active) {
             let previous = self.selected.replace(active.clone());
             self.slide = None;
-            if let Some(to) = index(active) {
-                if let Some(from) = previous.as_ref().and_then(index) {
-                    self.slide = Some((
-                        Timeline::start(Duration::from_millis(190)),
-                        if to > from { 1. } else { -1. },
-                    ));
-                }
+            if let Some(to) = index(active)
+                && let Some(from) = previous.as_ref().and_then(index)
+            {
+                self.slide = Some((
+                    Timeline::start(Duration::from_millis(190)),
+                    if to > from { 1. } else { -1. },
+                ));
             }
         }
         if cx.reduce_motion() {

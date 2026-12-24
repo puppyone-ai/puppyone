@@ -246,14 +246,14 @@ struct ChatStarter: View {
                                     if agent == k && (model ?? k.models.first) == m { Label(m, systemImage: "checkmark") } else { Text(m) }
                                 }
                             }
-                        } label: { Label(k.name, image: k.asset) }
+                        } label: { Label { Text(k.name) } icon: { AgentMark(kind: k) } }
                     } else {
                         Button {
                             agent = k
                             model = nil
                             effort = nil
                         } label: {
-                            if k.hasAsset { Label(k.name, image: k.asset) } else { Label(k.name, systemImage: "terminal") }
+                            Label { Text(k.name) } icon: { AgentMark(kind: k) }
                         }
                     }
                 }
@@ -318,8 +318,7 @@ struct ChatStarter: View {
                 chooseCli(kind, cliId: cli.id, model: cli.selectedModel, effort: cli.selectedEffort)
             } label: {
                 if agent == kind { Label(cli.label, systemImage: "checkmark") }
-                else if kind.hasAsset { Label(cli.label, image: kind.asset) }
-                else { Text(cli.label) }
+                else { Label { Text(cli.label) } icon: { AgentMark(kind: kind) } }
             }
         }
     }

@@ -135,7 +135,7 @@ struct MobileSessionContractTests {
     @Test func providerIdentityDoesNotDependOnTheBundledMarks() {
         let custom = AgentKind(agentId: "acp-claude-experimental")
         #expect(custom.rawValue == "acp-claude-experimental")
-        #expect(!custom.hasAsset)
+        #expect(custom.artwork == nil)
         #expect(custom != .claude && custom != .puppy)
         #expect(AgentKind(agentId: "github-copilot").rawValue == "github-copilot")
     }
@@ -143,12 +143,12 @@ struct MobileSessionContractTests {
     @Test func chatMarksResolveDesktopAssetsWithoutChangingTheBinding() {
         for key in ["antigravity", "google-antigravity", "copilot", "github-copilot", "gemini", "cursor", "opencode-native", "workbuddy-china", "pi", "hermes"] {
             let kind = AgentKind(agentId: key)
-            #expect(kind.hasAsset, "Missing mark: \(key)")
+            #expect(kind.artwork != nil, "Missing mark: \(key)")
             #expect(kind.rawValue == key)
         }
         let agy = AgentKind(agentId: "antigravity")
         #expect(agy.name == "Antigravity")
-        #expect(agy.mark(iconKey: "unknown").asset == "agent-antigravity")
+        #expect(agy.mark(iconKey: "unknown").artwork?.launcher == "agent-antigravity")
         #expect(AgentKind(agentId: "custom").mark(iconKey: "antigravity") == agy)
     }
 

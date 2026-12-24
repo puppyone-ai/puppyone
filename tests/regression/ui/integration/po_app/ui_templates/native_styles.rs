@@ -288,6 +288,33 @@ fn native_appearance_rejects_missing_artwork_without_altering_previous_layout() 
 }
 
 #[test]
+fn a_renamed_default_grid_keeps_titlebar_placement_unless_explicitly_overridden() {
+    let mut store = super::super::TemplateStore {
+        catalog: catalog().unwrap(),
+        ..Default::default()
+    };
+    let mut copy = preset_default::style();
+    copy.id = "personal-grid";
+    install_with_regions(
+        &mut store.catalog,
+        &copy,
+        &Default::default(),
+        preset_default::regions,
+    )
+    .unwrap();
+    for dark in [false, true] {
+        store.dark = dark;
+        let mut prefs = super::super::Preferences::default();
+        let builtin = store.resolve(&prefs);
+        prefs.experimental.workbench_template = Some(copy.id.into());
+        assert!(!std::sync::Arc::ptr_eq(&builtin, &store.resolve(&prefs)));
+        assert!(store.uses_default_grid(&prefs));
+        prefs.experimental.left_sidebar_template = Some((copy.id.into(), "computer_grid".into()));
+        assert!(!store.uses_default_grid(&prefs));
+    }
+}
+
+#[test]
 fn shipped_grid_keeps_web_group_spacing_and_title_mark_in_both_modes() {
     let catalog = catalog().unwrap();
     for dark in [false, true] {
