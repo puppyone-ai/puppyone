@@ -11,7 +11,7 @@ import { LiveryBanner } from '../livery/LiveryBanner';
 import { resolveBannerStyle } from '../livery/liveryHelpers';
 import { memberAvatarColor, memberAvatarInitial } from '../livery/liveryEngine';
 import { useAdeRuntime } from '../store/adeRuntime';
-import type { WorkbenchMemberPresence } from '../types';
+import type { ComputeState, WorkbenchMemberPresence } from '../types';
 import { useAdeI18n } from '../i18n';
 import { useAdeMenuDismiss, walkAdeMenu } from '../menu/AdeMenu';
 
@@ -34,6 +34,7 @@ function PlacePickerMenu({
     machineRows,
     getIdentity,
     pool,
+    poolState,
     dark,
     setNewMachineOpen,
   } = useAdeRuntime();
@@ -65,7 +66,7 @@ function PlacePickerMenu({
         }
         const m = row.machine;
         const mId = getIdentity(m.id);
-        const mState = pool.getComputeState(m.id);
+        const mState = poolState.agentCompute?.[m.id] ?? pool.getComputeState(m.id);
         const selected = m.id === effectiveId;
         return (
           <button
@@ -231,10 +232,20 @@ function PresenceBareFaces({
   );
 }
 
+function CloudStatus({ compute, color }: { compute: ComputeState; color: string }) {
+  const { t } = useAdeI18n();
+  if (compute.status === 'connecting') return <span style={{ color, display: 'inline-flex' }}>
+    <AdeSpinner size={11} ariaLabel={t('place.connecting')} />
+  </span>;
+  if (compute.status === 'failed') return <span className="ade-failed-dot" title={compute.message} />;
+  if (compute.status === 'live') return <span className="ade-live-dot" title={t('place.running')} />;
+  return <span className="ade-sleeping-dot" title={t('pc.asleep')} />;
+}
+
 /** Exact port of Rust `app/agent_bench/{view.rs, place.rs}` 48px tucked banner tray. */
 export function PlaceTray({ projectId, onSelectProject }: PlaceTrayProps) {
   const { t } = useAdeI18n();
-  const { machines, activeMachine, getIdentity, getPresence, pool, dark, enterComputer, userId } = useAdeRuntime();
+  const { machines, activeMachine, getIdentity, getPresence, pool, poolState, dark, enterComputer, userId } = useAdeRuntime();
   const [menuOpen, setMenuOpen] = useState(false);
   const [presenceOpen, setPresenceOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -247,8 +258,8 @@ export function PlaceTray({ projectId, onSelectProject }: PlaceTrayProps) {
   const machine = machines.find(m => m.id === projectId) ?? activeMachine;
   const effectiveId = machine?.id ?? projectId;
   const identity = getIdentity(effectiveId);
-  const displayName = [identity.name || machine?.name || t('place.cloudComputer'), machine?.spaceLabel].filter(Boolean).join(' · ');
-  const compute = pool.getComputeState(effectiveId);
+  const displayName = identity.name || machine?.name || t('place.cloudComputer');
+  const compute = poolState.agentCompute?.[effectiveId] ?? pool.getComputeState(effectiveId);
   const presence = getPresence(effectiveId);
   const allMembers = presence?.members ?? [];
   const onlineMembers = allMembers.filter(m => m.here);
@@ -272,6 +283,9 @@ export function PlaceTray({ projectId, onSelectProject }: PlaceTrayProps) {
           <button
             type="button"
             className="ade-place-trigger"
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            title={machine?.spaceLabel ? [displayName, machine.spaceLabel].join(' · ') : displayName}
             data-open={menuOpen ? 'true' : 'false'}
             style={{
               color: style.fgColor,
@@ -296,12 +310,7 @@ export function PlaceTray({ projectId, onSelectProject }: PlaceTrayProps) {
               />
             </span>
             <span className="ade-place-trigger-name">{displayName}</span>
-            {compute.status === 'live' && <span className="ade-live-dot" title={t('place.running')} />}
-            {compute.status === 'connecting' && (
-              <span style={{ color: style.mutedColor, display: 'inline-flex' }}>
-                <AdeSpinner size={11} ariaLabel={t('place.connecting')} />
-              </span>
-            )}
+            <CloudStatus compute={compute} color={style.mutedColor} />
             <ChevronDown size={12} strokeWidth={1.9} style={{ color: style.mutedColor, flexShrink: 0 }} />
           </button>
 

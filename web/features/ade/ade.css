@@ -1640,8 +1640,54 @@
 .ade-launcher-column {
   width: 100%;
   max-width: var(--po-ade-column-max);
+  flex: none;
+  min-width: 0;
   display: flex;
   flex-direction: column;
+}
+
+/* Desktop agent_bench/view.rs. Keep the heading and tray in the same
+   column as the prompt, including when a drawer or split pane is open. */
+.ade-launcher-column .ade-launcher-heading {
+  font-weight: 400;
+  letter-spacing: -0.002em;
+}
+
+.ade-launcher-column .ade-composer-textarea {
+  padding-inline: 14px;
+  line-height: calc(var(--po-ade-font-line) + 2px);
+  min-height: calc(2lh + 18px);
+}
+
+.ade-launcher-column .ade-composer-textarea::placeholder {
+  color: var(--po-text-subtle);
+  opacity: .45;
+}
+
+/* The launcher has a muted well. A conversation's idle arrow is bare. */
+.ade-launcher-column .ade-composer-primary-btn:disabled:not([data-active='true']) {
+  background: var(--po-ade-disabled-surface);
+  color: var(--po-ade-disabled-text);
+}
+
+.ade-launcher-column :is(.ade-composer-toolbar-right, .ade-session-menu-anchor, .ade-session-trigger) {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.ade-launcher-column .ade-session-menu-anchor { display: flex; }
+.ade-launcher-column .ade-session-trigger { gap: 5px; }
+.ade-launcher-column .ade-session-trigger-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ade-launcher-column .ade-session-trigger-model {
+  font-size: inherit;
+  flex-shrink: 0;
+}
+.ade-launcher-column :is(.ade-composer-primary-btn, .ade-session-trigger > svg, .ade-live-dot) {
+  flex-shrink: 0;
 }
 
 .ade-empty-bench {
@@ -1666,24 +1712,6 @@
 .ade-place-tray-wrap {
   position: relative;
   margin: 0 14px;
-}
-
-/* ── Web first scene: the computer, named and lit by whether it's awake ── */
-.ade-launcher-intro {
-  margin: 0 0 44px;
-  text-align: center;
-}
-
-.ade-launcher-intro .ade-launcher-heading {
-  margin: 0;
-}
-
-.ade-launcher-sub {
-  margin: 10px auto 0;
-  max-width: 440px;
-  font-size: 14px;
-  line-height: 21px;
-  color: var(--po-text-muted);
 }
 
 .ade-icon-tile[data-fresh='true'] {
@@ -1800,6 +1828,15 @@
   border-radius: 999px;
   background: var(--po-success);
   flex-shrink: 0;
+}
+
+.ade-sleeping-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border: 1px solid currentColor;
+  opacity: .65;
+  border-radius: 100%;
 }
 
 .ade-place-menu {
@@ -7244,6 +7281,90 @@ body.ade-pane-resizing {
   color: var(--po-text);
   font-weight: 500;
 }
+
+/* Desktop SessionMenu: 48px agent rail, scrollable choices, fixed effort row. */
+.ade-session-popover.ade-launcher-choices {
+  position: fixed;
+  inset: auto;
+  width: min(356px, 100vw - 16px);
+  height: min(340px, 100dvh - 16px);
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  overflow: hidden;
+  padding: 0;
+  z-index: 60;
+}
+
+.ade-launcher-agents {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 8px 0;
+  gap: 4px;
+  overflow-y: auto;
+  border-right: 1px solid var(--po-divider);
+}
+
+.ade-launcher-agents button {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+}
+
+.ade-launcher-agents button:hover { background: var(--po-hover); }
+.ade-launcher-agents button[aria-checked='true'] { background: var(--po-selected); }
+.ade-launcher-options { display: flex; flex-direction: column; min-height: 0; }
+.ade-launcher-account {
+  display: flex;
+  flex: none;
+  height: 38px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px 0 12px;
+  font-size: var(--po-ade-font-meta);
+  color: var(--po-text-subtle);
+}
+.ade-launcher-options .ade-session-model-chips {
+  flex: 1;
+  min-height: 0;
+  display: block;
+  overflow-y: auto;
+  padding: 0 6px;
+}
+.ade-launcher-options .ade-session-chip-btn {
+  width: 100%;
+  height: 32px;
+  padding-inline: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border: none;
+  font: inherit;
+  background: transparent;
+}
+.ade-launcher-options .ade-session-chip-btn:hover { background: var(--po-hover); }
+.ade-launcher-model-status {
+  padding: 8px 12px;
+  color: var(--po-text-muted);
+  font-size: var(--po-ade-font-meta);
+  border-top: 1px solid var(--po-divider);
+  max-height: 40%;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.ade-launcher-options .ade-session-chip-btn svg { flex: none; }
+.ade-launcher-options :is(.ade-session-chip-btn, .ade-launcher-account) span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ade-launcher-options .ade-reasoning-bar { display: flex; flex-wrap: wrap; }
+.ade-launcher-options .ade-reasoning-seg { flex: 1; padding-inline: 3px; }
 
 .ade-reasoning-bar {
   margin: 4px 8px 6px;

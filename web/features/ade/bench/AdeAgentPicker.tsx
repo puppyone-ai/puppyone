@@ -13,6 +13,7 @@ import React from 'react';
 import { Check, ChevronDown, RefreshCw, X } from 'lucide-react';
 import { AdeSpinner } from '../loading/AdeLoadingMark';
 import { useAdeI18n } from '../i18n';
+import { walkAdeMenu } from '../menu/AdeMenu';
 import { CLI_CATALOG, cliEntry, type CliProviderId, type CloudCliModel, type DiscoveredCli } from '../byo/api';
 import { useByoStore, useByoProject } from '../byo/byoStore';
 import { byoErrorText } from '../byo/errors';
@@ -170,6 +171,7 @@ interface ModelChoice {
 }
 
 function MenuModelAndEffort({
+  launcher = false,
   models,
   selectedModel,
   efforts,
@@ -177,6 +179,7 @@ function MenuModelAndEffort({
   onSelectModel,
   onSelectEffort,
 }: {
+  launcher?: boolean;
   models: readonly ModelChoice[];
   selectedModel: string | null;
   efforts: readonly string[];
@@ -187,24 +190,27 @@ function MenuModelAndEffort({
   const { t } = useAdeI18n();
   return (
     <>
-      <div className="ade-session-popover-caption">{t('picker.model')}</div>
+      {!launcher && <div className="ade-session-popover-caption">{t('picker.model')}</div>}
       <div className="ade-session-model-chips">
         {models.map(model => (
           <button
             key={model.id ?? 'auto'}
             type="button"
             className="ade-session-chip-btn"
+            role={launcher ? 'menuitemradio' : undefined}
+            aria-checked={launcher ? model.id === selectedModel : undefined}
             data-active={(model.id ?? null) === selectedModel ? 'true' : 'false'}
             onClick={() => onSelectModel(model.id)}
           >
-            {model.label}
+            <span>{launcher ? cleanModelLabel(model.label) : model.label}</span>
+            {launcher && model.id === selectedModel && <Check size={14} aria-hidden />}
           </button>
         ))}
       </div>
       {efforts.length > 0 && (
         <>
           <div className="ade-menu-divider" />
-          <div className="ade-session-popover-caption">{t('picker.reasoning')}</div>
+          {!launcher && <div className="ade-session-popover-caption">{t('picker.reasoning')}</div>}
           <div
             className="ade-reasoning-bar"
             role="group"
@@ -266,6 +272,7 @@ export function pickerChoices(opts: {
 /** What the trigger and menu show for the current pick. */
 function sessionMenuView(opts: {
   project: ByoProjectState;
+  launcher: boolean;
   hostedAgents: readonly ProjectAgentConfig[];
   byo: CliProviderId | null;
   selectedAgentId: string | null;
@@ -278,7 +285,9 @@ function sessionMenuView(opts: {
   const choices = pickerChoices({
     providerKind: byo ? 'byo' : 'hosted',
     cli: byo ? project.clis[byo] : undefined,
-    hostedModels: project.hostedModels,
+    // A sleeping computer has not offered any models yet. The launcher
+    // can still send with Auto, but must not present speculative model IDs.
+    hostedModels: opts.launcher ? project.hostedModels ?? [] : project.hostedModels,
     selectedModel: opts.selectedModel,
     reasoningEffort: opts.reasoningEffort,
     autoLabel: t('picker.auto'),
@@ -304,7 +313,101 @@ function sessionMenuView(opts: {
   };
 }
 
+type MenuView = ReturnType<typeof sessionMenuView>;
+
+function cleanModelLabel(value: string) {
+  return value.replace(/ \((recommended|default)\)$/i, '').trim();
+}
+
+function pickerSummary(view: MenuView, launcher: boolean, t: Translate) {
+  const { triggerLabel, modelHint, choices } = view;
+  if (!launcher) return { label: triggerLabel, detail: modelHint };
+  const model = cleanModelLabel(modelHint ?? '');
+  const label = model && model.toLowerCase() !== 'default' ? model : triggerLabel;
+  const effort = view.showModels && model && choices.effort;
+  const detail = effort && t(`effort.${effort}` as Parameters<Translate>[0]);
+  const title = [triggerLabel, label !== triggerLabel && label, detail].filter(Boolean).join(' · ');
+  return { label, detail, title };
+}
+
+type LauncherProps = {
+  view: MenuView;
+  project: ByoProjectState;
+  hostedAgents: readonly ProjectAgentConfig[];
+  dark: boolean;
+  selectedModel: string | null;
+  onSelectHosted: (id: string | null) => void;
+  onSelectCli: (cli: CliProviderId) => void;
+  onSelectModel: (id: string | null) => void;
+  onSelectEffort: (effort: string) => void;
+  onRefresh: () => void;
+  onClose: () => void;
+};
+
+function LauncherAgentRail({ view, project, hostedAgents, dark, onSelectHosted, onSelectCli }: LauncherProps) {
+  const { t } = useAdeI18n();
+  const hosted = hostedAgents.length ? hostedAgents : [{ id: null, name: t('picker.puppyoneAgent') }];
+  const clis = CLI_CATALOG.filter(entry => !project.discovered || project.catalog.includes(entry.id));
+  return <div className="ade-launcher-agents">
+    {hosted.map(agent => {
+      const active = !view.byo && agent.id === (view.activeHosted?.id ?? null);
+      return <button type="button" key={agent.id ?? 'default'} role="menuitemradio" aria-checked={active}
+        title={agent.name} aria-label={agent.name} onClick={() => { if (!active) onSelectHosted(agent.id); }}>
+        <AgentLauncherIcon brand="hosted" dark={dark} compact={false} lit={active} />
+      </button>;
+    })}
+    {clis.map(entry => {
+      const ready = cliReadiness(project, entry.id);
+      const active = entry.id === view.byo;
+      const label = [entry.label, pillText(ready, t)].join(' · ');
+      return <button type="button" key={entry.id} role="menuitemradio" aria-checked={active}
+        aria-label={label} title={label} disabled={ready.kind === 'not_offered'}
+        onClick={() => { if (!active) onSelectCli(entry.id); }}>
+        <AgentLauncherIcon brand={entry.id} dark={dark} compact={false} lit={active} />
+      </button>;
+    })}
+  </div>;
+}
+
+function LauncherChoices(props: LauncherProps) {
+  const { t, lang } = useAdeI18n();
+  const { view, project, selectedModel, onSelectModel, onSelectEffort, onRefresh, onClose } = props;
+  const { byo, showModels, choices } = view;
+  const menu = React.useRef<HTMLDivElement>(null);
+  // A centered prompt has little room above it. Desktop anchors on the
+  // trigger's right edge, then slides the menu back inside the viewport.
+  React.useLayoutEffect(() => {
+    const el = menu.current;
+    const anchor = el?.parentElement?.getBoundingClientRect();
+    if (!el || !anchor) return;
+    const clamp = (value: number, max: number) => Math.max(8, Math.min(value, max - 8));
+    el.style.left = clamp(anchor.right - el.offsetWidth, window.innerWidth - el.offsetWidth) + 'px';
+    el.style.top = clamp(anchor.bottom + 6, window.innerHeight - el.offsetHeight) + 'px';
+  }, []);
+  const caption = byo ? cliSubtitle(byo, project, t) : t('picker.puppyoneAgentSub');
+  return <div className="ade-session-popover ade-launcher-choices" role="menu" aria-label={t('picker.model')}
+    onKeyDown={walkAdeMenu} ref={menu}>
+    <LauncherAgentRail {...props} />
+    <div className="ade-launcher-options">
+      <div className="ade-launcher-account">
+        <span title={caption}>{caption}</span>
+        <button type="button" className="ade-row-icon-btn" aria-label={t('picker.refresh')}
+          title={t('picker.refresh')} onClick={onRefresh} disabled={project.loading}>
+          <RefreshCw size={12} className={project.loading ? 'ade-spin' : undefined} />
+        </button>
+      </div>
+      {showModels ? <MenuModelAndEffort {...choices} selectedModel={selectedModel} launcher
+        onSelectModel={id => { onSelectModel(id); onClose(); }} onSelectEffort={onSelectEffort} />
+        : byo && <div className="ade-session-popover-caption">{pillText(cliReadiness(project, byo), t)}</div>}
+      {project.lastError && <div className="ade-launcher-model-status" role="status">
+        {byoErrorText(project.lastError, lang)}
+      </div>}
+    </div>
+  </div>;
+}
+
 export function ComposerSessionMenu({
+  launcher = false,
   projectId,
   dark,
   open,
@@ -321,6 +424,7 @@ export function ComposerSessionMenu({
   onSelectModel,
   onSelectReasoningEffort,
 }: {
+  launcher?: boolean;
   projectId: string | undefined;
   dark: boolean;
   open: boolean;
@@ -342,6 +446,7 @@ export function ComposerSessionMenu({
   const project = useByoProject(projectId, open || providerKind === 'byo');
   const view = sessionMenuView({
     project,
+    launcher,
     hostedAgents,
     byo: providerKind === 'byo' ? selectedCli : null,
     selectedAgentId,
@@ -349,23 +454,37 @@ export function ComposerSessionMenu({
     reasoningEffort,
     t,
   });
-  const { byo, activeHosted, choices, triggerLabel, modelHint, showModels } = view;
+  const { byo, activeHosted, choices, showModels } = view;
+  const { label, detail, title } = pickerSummary(view, launcher, t);
+  const refresh = () => { if (projectId) void byoStore.refresh(projectId, { force: true }); };
+  const chooseCli = (next: CliProviderId) => {
+    onSelectCli(next);
+    if (cliReadiness(project, next).kind !== 'ready') onClose();
+  };
 
   return (
     <div className="ade-session-menu-anchor">
       <button
         type="button"
         className="ade-session-trigger"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        title={title}
         data-open={open ? 'true' : 'false'}
         onClick={onToggle}
       >
         <AgentLauncherIcon brand={byo ?? 'hosted'} dark={dark} compact lit={open} />
-        <span className="ade-session-trigger-label">{triggerLabel}</span>
-        {modelHint && <span className="ade-session-trigger-model">{modelHint}</span>}
+        <span className="ade-session-trigger-label">{label}</span>
+        {detail && <span className="ade-session-trigger-model">{detail}</span>}
         <ChevronDown size={12} strokeWidth={2} />
       </button>
 
-      {open && (
+      {open && launcher && (
+        <LauncherChoices view={view} project={project} hostedAgents={hostedAgents} dark={dark}
+          selectedModel={selectedModel} onSelectHosted={onSelectHosted} onSelectCli={chooseCli}
+          onSelectModel={onSelectModel} onSelectEffort={onSelectReasoningEffort} onRefresh={refresh} onClose={onClose} />
+      )}
+      {open && !launcher && (
         <div className="ade-session-popover ade-session-popover-wide" role="menu">
           <MenuHostedRows
             hostedAgents={hostedAgents}
@@ -382,13 +501,8 @@ export function ComposerSessionMenu({
             project={project}
             dark={dark}
             activeCli={byo}
-            onSelect={next => {
-              onSelectCli(next);
-              if (cliReadiness(project, next).kind !== 'ready') onClose();
-            }}
-            onRefresh={() => {
-              if (projectId) void byoStore.refresh(projectId, { force: true });
-            }}
+            onSelect={chooseCli}
+            onRefresh={refresh}
           />
           {showModels && (
             <>

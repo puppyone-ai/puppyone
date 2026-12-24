@@ -6,7 +6,7 @@ import { AdeSpinner } from '../loading/AdeLoadingMark';
 import type { ImageAttachmentMime, SessionVisibility } from '@/features/agent/runtime/types';
 import type { StagedImageAttachment } from '../types';
 import { useAdeI18n, adeT } from '../i18n';
-import type { CliProviderId } from '../byo/api';
+import { cliEntry, type CliProviderId } from '../byo/api';
 import { listProjectAgentConfigs, type ProjectAgentConfig } from './hostedAgents';
 import { ByoStatusStrip, ComposerSessionMenu } from './AdeAgentPicker';
 import { deleteMention, extractFileMentions, insertMention, removeMention } from './fileMentions';
@@ -285,6 +285,7 @@ function shouldSubmitTextarea(e: React.KeyboardEvent<HTMLTextAreaElement>): bool
 
 function ComposerToolbarRow({
   host,
+  launcher,
   fileInputRef,
   menuRef,
   disabled,
@@ -316,6 +317,7 @@ function ComposerToolbarRow({
   onStop,
 }: {
   host: boolean;
+  launcher: boolean;
   fileInputRef: React.RefObject<HTMLInputElement>;
   menuRef: React.RefObject<HTMLDivElement>;
   disabled: boolean;
@@ -383,6 +385,7 @@ function ComposerToolbarRow({
 
       <div className="ade-composer-toolbar-right" ref={menuRef}>
         {!host && <ComposerSessionMenu
+          launcher={launcher}
           projectId={projectId}
           dark={dark}
           open={sessionMenuOpen}
@@ -419,13 +422,21 @@ function normalizeComposerProps(props: AdeComposerProps) {
     disabled: props.disabled ?? false,
     tucked: props.tucked ?? false,
     hideInlineNotice: props.hideInlineNotice ?? false,
-    placeholder: props.placeholder ?? null,
     selectedAgentId: props.selectedAgentId ?? null,
     providerKind: props.providerKind ?? ('hosted' as const),
     selectedPersonalAgentId: props.selectedPersonalAgentId ?? null,
     selectedModel: props.selectedModel ?? null,
     reasoningEffort: props.reasoningEffort ?? null,
   };
+}
+
+function composerPlaceholder(props: AdeComposerProps, agents: ProjectAgentConfig[], t: ReturnType<typeof useAdeI18n>['t']) {
+  if (props.placeholder != null) return props.placeholder;
+  if (!props.tucked) return t('askPlaceholder');
+  const agent = props.providerKind === 'byo' && props.selectedPersonalAgentId
+    ? cliEntry(props.selectedPersonalAgentId).label
+    : agents.find(item => item.id === props.selectedAgentId)?.name || t('picker.puppyoneAgent');
+  return t('launcher.ask', { agent });
 }
 
 /** Exact port of Rust `composer_frame` + `composer_prompt` + `composer_toolbar`. */
@@ -460,7 +471,6 @@ export function AdeComposer(props: AdeComposerProps) {
     disabled,
     tucked,
     hideInlineNotice,
-    placeholder,
     selectedAgentId,
     providerKind,
     selectedPersonalAgentId,
@@ -479,7 +489,7 @@ export function AdeComposer(props: AdeComposerProps) {
   const [notice, setNotice] = useState<string | null>(null);
   const hostedAgents = useHostedAgents(projectId, sessionMenuOpen);
   const closeSessionMenu = useCallback(() => setSessionMenuOpen(false), []);
-  useAdeMenuDismiss({ rootRef: menuRef, open: sessionMenuOpen, onDismiss: closeSessionMenu, autoFocus: false });
+  useAdeMenuDismiss({ rootRef: menuRef, open: sessionMenuOpen, onDismiss: closeSessionMenu, autoFocus: tucked });
 
   const mentions = useMemo(() => extractFileMentions(draft), [draft]);
 
@@ -542,7 +552,6 @@ export function AdeComposer(props: AdeComposerProps) {
 
   const canSend = !disabled && !props.sendBlocked && !isBusy && !isRunning && (draft.trim().length > 0 || attachments.length > 0);
   const hasShelfItems = attachments.length > 0 || mentions.length > 0;
-
   return (
     <div className="ade-composer-outer" data-tucked={tucked ? 'true' : 'false'}>
       {providerKind === 'byo' && selectedPersonalAgentId && projectId && (
@@ -580,7 +589,7 @@ export function AdeComposer(props: AdeComposerProps) {
           data-has-attachments={hasShelfItems ? 'true' : 'false'}
           value={draft}
           disabled={disabled}
-          placeholder={placeholder ?? t('askPlaceholder')}
+          placeholder={composerPlaceholder(props, hostedAgents, t)}
           onChange={e => onDraftChange(e.target.value)}
           onPaste={handlePaste}
           onKeyDown={e => {
@@ -593,6 +602,7 @@ export function AdeComposer(props: AdeComposerProps) {
 
         <ComposerToolbarRow
           host={inlineComposer}
+          launcher={tucked}
           fileInputRef={fileInputRef}
           menuRef={menuRef}
           disabled={disabled}

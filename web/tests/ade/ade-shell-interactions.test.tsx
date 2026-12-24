@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   publishedListDir: vi.fn(),
   publishedReadFile: vi.fn(),
   projectsLoading: false,
+  teamWorkspace: false,
   projectsError: null as { status: number } | null,
   projects: [
     {
@@ -41,7 +42,10 @@ vi.mock('@/contexts/SupabaseAuthProvider', () => ({
 }));
 vi.mock('@/contexts/OrganizationContext', () => ({
   useOrganization: () => ({
-    orgs: [{ id: 'org-1', name: 'Personal', type: 'personal', member_count: 1 }],
+    orgs: mocks.teamWorkspace ? [
+      { id: 'org-1', name: 'Design', type: 'team', member_count: 3 },
+      { id: 'org-2', name: 'Second', type: 'personal', member_count: 1 },
+    ] : [{ id: 'org-1', name: 'Personal', type: 'personal', member_count: 1 }],
     currentOrg: { id: 'org-1', name: 'Personal', type: 'personal', member_count: 1 },
     switchOrg: vi.fn(),
     refreshOrgs: vi.fn(),
@@ -272,6 +276,25 @@ async function requestMachineDeletion() {
   expect(dialog.textContent).toContain('permanently removed');
   expect(mocks.deleteProject).not.toHaveBeenCalled();
   return dialog;
+}
+
+function checkCloudLauncher() {
+  mocks.teamWorkspace = true;
+  mocks.apiRaw.mockResolvedValue([]);
+  mocks.publishedListDir.mockResolvedValue({ nodes: [] });
+  const { container } = render(<AdeWorkspaceShell initialProjectId="proj-alpha" />);
+  const stage = container.querySelector<HTMLElement>('.ade-launcher-column')!;
+  expect(within(stage).getByRole('heading').textContent).toBe('What do you want to do today?');
+  expect(stage.querySelector('.ade-place-trigger-name')?.textContent).toBe('Alpha Machine');
+  expect(stage.querySelector('.ade-place-trigger')?.getAttribute('title')).toContain('Design');
+  expect(stage.querySelector('p, .ade-visibility-toggle')).toBeNull();
+  const input = within(stage).getByPlaceholderText('Ask PuppyOne Agent…');
+  fireEvent.change(input, { target: { value: 'Local draft' } });
+  expect(stage.querySelector('.ade-composer-primary-btn')?.hasAttribute('disabled')).toBe(false);
+  act(() => setAdeLanguage('zh'));
+  expect(within(stage).getByPlaceholderText('向 PuppyOne Agent 提问…')).toBe(input);
+  expect(within(stage).getByDisplayValue('Local draft')).toBeTruthy();
+  expect(mocks.apiStream).not.toHaveBeenCalled();
 }
 
 function checkOfflineComputer() {
@@ -505,6 +528,7 @@ describe('Web ADE Shell End-to-End Interactions', () => {
     mocks.apiRaw.mockReset();
     mocks.projectsLoading = false;
     mocks.projectsError = null;
+    mocks.teamWorkspace = false;
     mocks.apiStream.mockReset();
     mocks.deleteProject.mockReset();
     mocks.publishedListDir.mockReset();
@@ -545,6 +569,8 @@ describe('Web ADE Shell End-to-End Interactions', () => {
 
   describe('computer entry and refresh', checkComputerEntry);
   describe('offline personal computer', checkOfflineComputer);
+
+  it('keeps just the title, computer and personal prompt in a team cloud launcher', checkCloudLauncher);
 
   it('opens the desktop shell on the most recent Host chat without a second authorization screen', async () => {
     const id = mockPersonalComputers();

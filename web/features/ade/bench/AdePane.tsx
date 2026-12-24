@@ -169,23 +169,8 @@ function usePaneDimensions(paneRef: React.RefObject<HTMLElement>) {
   return size;
 }
 
-/** What this pane talks to: the asker's own computer, named, before the first message. */
-function LauncherHeading({ projectId }: { projectId: string }) {
-  const { t } = useAdeI18n();
-  const { getIdentity, machines } = useAdeRuntime();
-  const name = getIdentity(projectId).name || machines.find(m => m.id === projectId)?.name || '';
-  return (
-    <div className="ade-launcher-intro">
-      <h1 className="ade-launcher-heading">{t('whatDoYouWant')}</h1>
-      {name && <p className="ade-launcher-sub">{t('pc.intro', { computer: name })}</p>}
-    </div>
-  );
-}
-
 function PaneLauncherStage({
   projectId,
-  isTeamSpace,
-  visibility,
   error,
   notice,
   composerProps,
@@ -198,8 +183,6 @@ function PaneLauncherStage({
   /** The focused pane's composer takes the caret when it appears (Desktop `focus_active`). */
   sessionId: string;
   focused: boolean;
-  isTeamSpace: boolean;
-  visibility: React.ComponentProps<typeof AdeComposer>['visibility'];
   error: string | null;
   notice: string | null;
   composerProps: Omit<
@@ -214,13 +197,13 @@ function PaneLauncherStage({
     <div className="ade-launcher-stage">
       <div className="ade-launcher-spacer" />
       <div className="ade-launcher-column">
-        <LauncherHeading projectId={projectId} />
+        <h1 className="ade-launcher-heading">{t('whatDoYouWant')}</h1>
         <PlaceTray projectId={projectId} onSelectProject={onSelectProject} />
         <AdeComposer
           {...composerProps}
           focusKey={focused ? sessionId : null}
-          isEmptyTeamDraft={isTeamSpace}
-          visibility={visibility}
+          isEmptyTeamDraft={false}
+          visibility="private"
           tucked
           hideInlineNotice
           onNoticeChange={onNoticeChange}
@@ -725,8 +708,6 @@ export function AdePane({
       {isBlank ? (
         <PaneLauncherStage
           projectId={session.projectId}
-          isTeamSpace={isTeamSpace}
-          visibility={transcript.draftVisibility}
           error={transcript.error}
           notice={launcherNotice}
           composerProps={{ ...composerCommon, disabled: !canRun }}
