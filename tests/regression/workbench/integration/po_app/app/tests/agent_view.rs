@@ -4826,7 +4826,6 @@ fn agent_sidebar_renders_vertical_guides_and_animates_disclosure_like_ide_view(
     let started = std::time::Instant::now();
     cx.simulate_click(space_heading.center(), Modifiers::none());
     draw(cx);
-    assert!(cx.debug_bounds(space_guide_selector).is_none());
     if started.elapsed() < std::time::Duration::from_millis(180) {
         let space_key = format!("space:{work}");
         sidebar.read_with(cx, |s, _| {
@@ -4837,8 +4836,13 @@ fn agent_sidebar_renders_vertical_guides_and_animates_disclosure_like_ide_view(
         });
     }
 
-    // 5. Reduced motion lands immediately without running a timeline.
+    // Closing rows retain their guides while clipped. Settle the transition
+    // before checking the folded tree.
     cx.update(|_, cx| cx.set_reduce_motion(true));
+    draw(cx);
+    assert!(cx.debug_bounds(space_guide_selector).is_none());
+
+    // 5. Reduced motion lands immediately without running a timeline.
     let local_chevron = cx
         .debug_bounds("agent-sidebar-machine-chevron-local")
         .unwrap();

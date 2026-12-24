@@ -47,8 +47,17 @@ impl CloudAccount {
         browser: async_channel::Receiver<crate::cloud::auth::BrowserEvent>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut updates = broker.subscribe();
+        let updates = broker.subscribe();
         broker.restore();
+        Self::observe_broker(broker, browser, updates, cx)
+    }
+
+    fn observe_broker(
+        broker: Arc<Broker>,
+        browser: async_channel::Receiver<crate::cloud::auth::BrowserEvent>,
+        mut updates: tokio::sync::watch::Receiver<Snapshot>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let snapshot = Some(updates.borrow_and_update().clone());
         cx.spawn(async move |this, cx| {
             while updates.changed().await.is_ok() {
@@ -228,6 +237,28 @@ pub fn broker_and_binding(cx: &App) -> Option<(Arc<Broker>, crate::cloud::auth::
     let account = cx.try_global::<CloudAccountService>()?.0.read(cx);
     let binding = account.snapshot.as_ref()?.account.as_ref()?.binding.clone();
     Some((account.broker.clone()?, binding))
+}
+/// Tests that start signed in must finish restoration before registering a
+/// GPUI listener. A broker worker cannot wake the single-threaded test scheduler.
+#[cfg(test)]
+pub(crate) fn install_restored_fixture(
+    broker: Arc<Broker>,
+    browser: async_channel::Receiver<crate::cloud::auth::BrowserEvent>,
+    cx: &mut App,
+) {
+    let mut updates = broker.subscribe();
+    broker.restore();
+    crate::workspace::hosts::remote::runtime().block_on(async {
+        let _snapshot = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            updates.wait_for(|s| s.status != crate::cloud::auth::Status::Restoring),
+        )
+        .await
+        .expect("fixture account restoration timed out")
+        .expect("fixture account closed");
+    });
+    let account = cx.new(|cx| CloudAccount::observe_broker(broker, browser, updates, cx));
+    cx.set_global(CloudAccountService(account));
 }
 /// Tests and dev captures: sign this app in through a fixture broker.
 #[cfg(any(test, feature = "dev-capture"))]
