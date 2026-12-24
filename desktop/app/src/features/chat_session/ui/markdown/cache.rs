@@ -216,6 +216,9 @@ pub(super) fn cached_prepared_inline(
         .as_deref()
         .unwrap_or_else(|| crate::theme::sans());
     let mut hasher = blake3::Hasher::new();
+    let (generation, language) = crate::ui::fonts::content_font_key();
+    hasher.update(&generation.to_le_bytes());
+    hasher.update(language.unwrap_or_default().as_bytes());
     hasher.update(&[u8::from(preserve), u8::from(face.italic)]);
     hasher.update(body.as_bytes());
     hasher.update(&[0]);

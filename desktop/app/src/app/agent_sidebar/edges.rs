@@ -3,10 +3,10 @@
 use super::*;
 use crate::ui::scroll_edge::{self, Edge};
 
-// Reach the centre of each fixed row. Only the last 12 points of the
-// gradient sit inside the reading area.
-pub(super) const TOP: f32 = 20.;
-pub(super) const BOTTOM: f32 = 26.;
+// Feather into the fixed rows' inner padding, keeping scrolled titles
+// clear of the machine name and account text.
+pub(super) const TOP: f32 = 8.;
+pub(super) const BOTTOM: f32 = 10.;
 const FEATHER: f32 = 12.;
 
 impl AgentSidebar {

@@ -41,6 +41,54 @@ fn headings_keep_their_level_and_stand_clear_of_the_text_before() {
 }
 
 #[test]
+fn tight_list_keeps_a_space_between_code_and_emphasis() {
+    let mut out = Flattened::default();
+    flatten(
+        &[
+            Inline::Code("@CNM".into()),
+            Inline::Text("  ".into()),
+            Inline::Strong(vec![Inline::Text("的现状".into())]),
+        ],
+        false,
+        inline_palette(&crate::theme::Theme::new(false), None),
+        &mut out,
+        (FontWeight::MEDIUM, false, false, None),
+        crate::theme::sans(),
+    );
+    assert_eq!(
+        crate::ui::rich_text::strip_inline_spacers(&out.text),
+        "@CNM 的现状"
+    );
+}
+
+#[test]
+fn chat_cached_prose_distinguishes_the_language_of_identical_text() {
+    let inlines = [Inline::Text("中文".into())];
+    let palette = inline_palette(&crate::theme::Theme::new(false), None);
+    for streaming in [false, true] {
+        let prepare = |lang: &str| {
+            crate::ui::fonts::with_content_language(
+                Some(&SharedString::from(lang.to_owned())),
+                || {
+                    super::cache::cached_prepared_inline(
+                        &inlines,
+                        false,
+                        palette,
+                        FontWeight::MEDIUM,
+                        &super::Face::default(),
+                        streaming,
+                    )
+                },
+            )
+        };
+        let simplified = prepare("zh-Hans");
+        let traditional = prepare("zh-Hant");
+        assert!(!std::sync::Arc::ptr_eq(&simplified, &traditional));
+        assert!(std::sync::Arc::ptr_eq(&simplified, &prepare("zh-Hans")));
+    }
+}
+
+#[test]
 fn inline_code_and_links_flatten_into_runs_and_targets() {
     let blocks = parse("Use `pad` and [docs](https://example.com) or [x](javascript:alert(1)).");
     let Block::Paragraph { inlines, .. } = &blocks[0] else {
@@ -78,15 +126,19 @@ fn inline_code_and_links_flatten_into_runs_and_targets() {
         .expect("inline code run");
     assert_eq!(code.1.font.family.as_ref(), crate::theme::mono());
     assert!(code.1.background_color.is_none());
-    // The pill wraps the code and one thin space in the text face on each
-    // side (a monospace thin space is a whole cell wide).
-    let thin = '\u{2009}'.len_utf8();
+    // Padding takes space in the proportional face and is absent on copy.
+    let padding = "\u{2009}\u{2009}";
+    let thin = padding.len();
+    assert_eq!(
+        crate::ui::rich_text::strip_inline_spacers(&out.text[out.code_pills[0].clone()]),
+        "pad"
+    );
     assert_eq!(out.code_pills, vec![code.0.start - thin..code.0.end + thin]);
     for pad in [
         code.0.start - thin..code.0.start,
         code.0.end..code.0.end + thin,
     ] {
-        assert_eq!(&out.text[pad.clone()], "\u{2009}");
+        assert_eq!(&out.text[pad.clone()], padding);
         let run = out
             .runs
             .iter()

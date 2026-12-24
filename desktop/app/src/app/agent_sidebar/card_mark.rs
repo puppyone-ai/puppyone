@@ -237,7 +237,7 @@ pub(super) fn inline_agent_glyph(key: Option<&str>, size: f32, t: &Theme) -> Div
 }
 
 /// A row's Agent glyph at `size`, without a tile: the Agent's one-colour mark
-/// in the tertiary ink, a quiet step below the title beside it.
+/// in the same muted ink as the pane title.
 fn row_glyph(key: Option<&str>, size: f32, t: &Theme) -> Div {
     let ink = t.ink_tertiary();
     let stroke = if size < 12. { 2. } else { 1.6 };

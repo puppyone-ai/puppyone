@@ -590,7 +590,7 @@ impl AgentSidebar {
             .pl(px(metrics.padding))
             .pr(px(visuals::spacing().tight))
             .items_center()
-            .gap(px(visuals::spacing().tight))
+            .gap(px(visuals::spacing().normal))
             .when_some(space.clone(), |d, space| {
                 d.on_mouse_down(
                     MouseButton::Right,
@@ -640,9 +640,9 @@ impl AgentSidebar {
                                         } else {
                                             std::f32::consts::FRAC_PI_2
                                         })
-                                        .with_size(px(visuals::sidebar().mark_size))
+                                        .with_size(px(15.))
                                         .stroke(visuals::sidebar().disclosure_stroke)
-                                        .color(theme::location_ink(t)),
+                                        .color(t.muted),
                                 )
                             }),
                     )
@@ -673,7 +673,8 @@ impl AgentSidebar {
                                 .h_full()
                                 .flex_shrink_0()
                                 .items_center()
-                                .px(px(visuals::spacing().tight))
+                                .pl(px(visuals::spacing().control))
+                                .pr(px(visuals::spacing().tight))
                                 .rounded(px(visuals::corners().button))
                                 .hover(move |d| d.bg(hover))
                                 .text_color(ink)
@@ -717,7 +718,6 @@ impl AgentSidebar {
                                     .small()
                                     .stroke(visuals::sidebar().action_stroke),
                             )
-                            .quiet()
                             .label(tr("puppytwo.sidebar.search"))
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.focus_search(window, cx)),
@@ -730,7 +730,6 @@ impl AgentSidebar {
                     RowActionButton::more(SharedString::from(format!(
                         "agent-sidebar-space-more-{space}"
                     )))
-                    .quiet()
                     .label(tr("puppytwo.sidebar.more"))
                     .on_click(cx.listener(
                         move |this, e: &ClickEvent, _, cx| {
@@ -754,7 +753,6 @@ impl AgentSidebar {
                                     .small()
                                     .stroke(visuals::sidebar().action_stroke),
                             )
-                            .quiet()
                             .label(tr("puppytwo.sidebar.newChatHere"))
                             .on_click(cx.listener(
                                 move |this, _, window, cx| {

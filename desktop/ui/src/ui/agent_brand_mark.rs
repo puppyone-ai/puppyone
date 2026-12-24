@@ -79,7 +79,9 @@ pub fn svg_path(runtime: AgentMark, dark: bool) -> Option<String> {
 /// Sidebar and pane marks use one theme ink, even when the catalogue only
 /// supplies colour artwork. Keep the original assets for launchers and menus.
 pub fn navigation_mark(runtime: AgentMark, size: f32, theme: &crate::theme::Theme) -> Div {
-    navigation_mark_with_ink(runtime, size, theme, theme.ink_tertiary())
+    // Match the Web host list and pane title: a 50% muted mask over the
+    // actual surface, including selected rows in both colour schemes.
+    navigation_mark_with_ink(runtime, size, theme, crate::theme::alpha(theme.muted, 0.5))
 }
 
 /// The same mask and metrics as the sidebar, with an explicit SDK tint.

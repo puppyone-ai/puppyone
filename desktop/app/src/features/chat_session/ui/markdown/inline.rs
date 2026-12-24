@@ -51,13 +51,11 @@ pub(super) fn flatten(
         } else {
             FontStyle::Normal
         },
-        fallbacks: Some(crate::ui::fonts::fallbacks(
-            if family == crate::theme::mono() {
-                crate::typography::fonts::Category::Monospace
-            } else {
-                crate::typography::fonts::Category::Sans
-            },
-        )),
+        fallbacks: Some(if family == crate::theme::mono() {
+            crate::ui::fonts::fallbacks(crate::typography::fonts::Category::Monospace)
+        } else {
+            crate::ui::fonts::chat_sans_fallbacks(family)
+        }),
         ..Font::default()
     };
     let push = |out: &mut Flattened, text: &str, f: Font, color: Rgba, bg: Option<Rgba>| {
@@ -125,23 +123,28 @@ pub(super) fn flatten(
     for inline in inlines {
         match inline {
             Inline::Text(t) => {
+                // CSS collapses a standalone space between styled runs to
+                // one space. Dropping it joins inline code to the next word.
+                let collapsed;
                 let text = if preserve {
-                    t.clone()
+                    t.as_str()
                 } else {
-                    t.split_whitespace().collect::<Vec<_>>().join(" ")
-                        + if t.ends_with(char::is_whitespace) && !t.trim().is_empty() {
-                            " "
-                        } else {
-                            ""
-                        }
+                    let mut space = false;
+                    collapsed = t
+                        .chars()
+                        .filter_map(|c| {
+                            let previous = space;
+                            space = c.is_ascii_whitespace();
+                            if space {
+                                (!previous).then_some(' ')
+                            } else {
+                                Some(c)
+                            }
+                        })
+                        .collect::<String>();
+                    &collapsed
                 };
-                let text =
-                    if !preserve && t.starts_with(char::is_whitespace) && !t.trim().is_empty() {
-                        format!(" {text}")
-                    } else {
-                        text
-                    };
-                push(out, &text, font(body, weight), color, None)
+                push(out, text, font(body, weight), color, None)
             }
             // Inline code: upgrade unambiguous file path mentions into clickable
             // inline chips; render ordinary code identifiers as soft rounded pills.
@@ -151,12 +154,13 @@ pub(super) fn flatten(
                 {
                     push_chip(out, &chip);
                 } else if !code.is_empty() {
-                    // The pill's breathing room is a thin space in the text
-                    // face on each side: a monospace face draws it a whole
-                    // cell wide, which made `a` a pill four letters wide.
+                    // Reserve most of Web's 5px inset in the line layout so
+                    // the painted pill doesn't crowd adjacent CJK glyphs.
+                    // These text-face spacers are omitted on copy.
+                    const PAD: &str = "\u{2009}\u{2009}";
                     let start = out.text.len();
                     let pad = font(body, FontWeight::NORMAL);
-                    push(out, "\u{2009}", pad.clone(), color, None);
+                    push(out, PAD, pad.clone(), color, None);
                     push(
                         out,
                         code,
@@ -164,7 +168,7 @@ pub(super) fn flatten(
                         color,
                         None,
                     );
-                    push(out, "\u{2009}", pad, color, None);
+                    push(out, PAD, pad, color, None);
                     out.code_pills.push(start..out.text.len());
                 }
             }

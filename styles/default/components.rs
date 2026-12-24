@@ -45,7 +45,7 @@ pub fn components(v: &Visuals, _dark: bool) -> ComponentStyles {
         },
         path_heading: PathHeading {
             height: 32.,
-            margin_top: v.spacing.normal,
+            margin_top: 0.,
             inset: v.spacing.normal,
             padding: v.sidebar.row_inset,
         },

@@ -643,8 +643,8 @@ impl Element for RichText {
                     .filter(|(left, _, right)| *right > *left)
                     .map(|(left, top, right)| {
                         Bounds::from_corners(
-                            point(left - px(2.), top + inset_y),
-                            point(right + px(2.), top + line - inset_y),
+                            point(left - px(1.), top + inset_y),
+                            point(right + px(1.), top + line - inset_y),
                         )
                     })
                     .collect();

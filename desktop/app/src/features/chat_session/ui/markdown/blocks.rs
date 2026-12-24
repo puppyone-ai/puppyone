@@ -279,16 +279,14 @@ fn scale_rgba_alpha(mut color: Rgba, alpha: f32) -> Rgba {
 }
 
 fn text_style(size: f32, line_height: f32, color: Rgba, face: &super::Face) -> TextStyleRefinement {
+    let family = face
+        .family
+        .clone()
+        .unwrap_or_else(|| crate::theme::sans().into());
     TextStyleRefinement {
-        font_family: Some(
-            face.family
-                .clone()
-                .unwrap_or_else(|| crate::theme::sans().into()),
-        ),
+        font_fallbacks: Some(crate::ui::fonts::chat_sans_fallbacks(&family)),
+        font_family: Some(family),
         font_style: face.italic.then_some(FontStyle::Italic),
-        font_fallbacks: Some(crate::ui::fonts::fallbacks(
-            crate::typography::fonts::Category::Sans,
-        )),
         font_size: Some(px(size).into()),
         line_height: Some(px(line_height).into()),
         color: Some(color.into()),
@@ -598,11 +596,7 @@ fn native_block(
                 .child(content)
                 .into_any_element()
         }
-        Block::List {
-            start,
-            items,
-            depth,
-        } => render_list(*start, items, *depth, size, line, cx, path),
+        Block::List { start, items, .. } => render_list(*start, items, size, line, cx, path),
         Block::Code { language, text }
             if language == "math" && !(is_trailing_root && cx.streaming_open_fence) =>
         {
@@ -658,7 +652,6 @@ fn native_block(
 fn render_list(
     start: Option<u64>,
     items: &[Item],
-    depth: usize,
     size: f32,
     line: f32,
     cx: &mut Context<'_>,
@@ -696,8 +689,8 @@ fn render_list(
                 .child(checkbox(checked, &t).mt(px(em(0.28) + top)))
                 .child(div().flex_1().min_w_0().child(content))
         } else {
-            // Chromium draws disc/circle/square markers as shapes ≈ 0.32em wide,
-            // centred 0.3em above the baseline and 0.75em before the content;
+            // Web uses a solid disc in the text colour at every nesting level,
+            // centred 0.3em above the baseline and 0.85em before the content;
             // ordered markers are the text "N. " ending at the content edge.
             let baseline = (line - 1.3 * size) / 2. + 1.005 * size;
             let marker: AnyElement = match start {
@@ -724,17 +717,14 @@ fn render_list(
                 }
                 None => {
                     let diameter = 0.32 * size;
-                    let shape = div()
+                    div()
                         .absolute()
                         .top(px(top + baseline - 0.3 * size - diameter / 2.))
                         .left(px(-0.85 * size - diameter / 2.))
-                        .size(px(diameter));
-                    match depth {
-                        1 => shape.rounded_full().bg(a.text_subtle),
-                        2 => shape.rounded_full().border_1().border_color(a.text_subtle),
-                        _ => shape.bg(a.text_subtle),
-                    }
-                    .into_any_element()
+                        .size(px(diameter))
+                        .rounded_full()
+                        .bg(a.prose_ink())
+                        .into_any_element()
                 }
             };
             let outer = cx.width;

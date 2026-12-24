@@ -9449,15 +9449,15 @@ fn user_width_survives_a_style_switch_even_at_the_old_default(cx: &mut TestAppCo
 #[gpui::test]
 fn path_and_saved_headings_remeasure_together_when_only_spacing_changes(cx: &mut TestAppContext) {
     use crate::features::{settings::LeftSidebarLayout, ui_templates::install_native_for_test};
-    use po_ui_templates::{native::Style, visuals::Visuals};
+    use po_ui_templates::{native::GroupedStyle, visuals::ComponentStyles};
     let (view, cx) = setup_agent_view(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     cx.simulate_resize(size(px(1260.), px(860.)));
-    let mut style = Style::new("spaced", |_| Ok(()));
-    style.visuals = Some(|dark| {
-        let mut v = Visuals::for_mode(dark);
-        v.spacing.normal = 16.;
-        v
+    let mut style = GroupedStyle::with_component_type("spaced", |_| Ok(()));
+    style.components = Some(|v, dark| {
+        let mut c = ComponentStyles::for_mode(v, dark);
+        c.path_heading.margin_top = 8.;
+        c
     });
     cx.update(|_, cx| install_native_for_test(cx, &style));
     let sessions = view.read_with(cx, |s, _| s.agent.sessions.clone());

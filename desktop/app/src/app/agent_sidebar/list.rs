@@ -594,8 +594,8 @@ impl AgentSidebar {
             .truncate()
             .when(self.layout.mode.group_heading.is_some(), |d| {
                 d.text_size(px(theme::conversation_size()))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme::location_ink(t))
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(t.muted)
             })
             .child(name)
     }
@@ -611,7 +611,6 @@ impl AgentSidebar {
                         .small()
                         .stroke(visuals::sidebar().action_stroke),
                 )
-                .quiet()
                 .label(tr("puppytwo.sidebar.newSpace"))
                 .on_click(cx.listener(move |s, _, window, cx| {
                     cx.stop_propagation();
