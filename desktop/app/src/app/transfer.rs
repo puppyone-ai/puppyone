@@ -85,7 +85,7 @@ struct Panel {
 }
 
 enum Stage {
-    Choose(Picker),
+    Choose(Box<Picker>),
     Native,
     Running,
     Done(Option<PathBuf>, Task<()>),
@@ -187,7 +187,7 @@ impl Transfers {
             action == Action::UploadFolder || (!action.uploading() && session.is_folder(&path));
         let stage = match action {
             Action::Download | Action::Upload | Action::UploadFolder => Stage::Native,
-            Action::Copy | Action::Move => Stage::Choose(Picker::new(
+            Action::Copy | Action::Move => Stage::Choose(Box::new(Picker::new(
                 self.sidebar.read(cx).transfer_machines(cx),
                 self.browser.read(cx).view_mode(cx),
                 &ws,
@@ -195,7 +195,7 @@ impl Transfers {
                 too_large,
                 folder,
                 cx,
-            )),
+            ))),
         };
         self.transfer = Some(Panel {
             cancel: Cancellation::default(),

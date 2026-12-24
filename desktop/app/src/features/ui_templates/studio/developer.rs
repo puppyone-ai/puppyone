@@ -251,7 +251,7 @@ pub(crate) fn capture(id: &str) -> Result<(), String> {
                 .find(|s| s.id == id && s.native)
                 .ok_or("Missing saved style")?;
             match Release::new(id, &item.generation)?.launch(None, &flag)? {
-                Launch::Ready(window) => window,
+                Launch::Ready(window) => *window,
                 Launch::Confirm(_) => return Err("Saved build requires approval".into()),
             }
         }

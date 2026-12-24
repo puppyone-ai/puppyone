@@ -756,26 +756,26 @@ impl Painter<'_> {
     }
 }
 
+const CHIP_SIZE: f32 = 24.;
+
 fn agent_chip(
     p: SignInPalette,
     brand: Chip,
-    cx: f32,
-    cy: f32,
-    chip_size: f32,
+    [cx, cy]: XY,
     scale: f32,
     opacity: f32,
     hop_y: f32,
 ) -> Div {
-    let s = chip_size * scale;
-    let icon_s = chip_size * 0.66 * scale;
-    let left = (cx - chip_size * 0.5) * scale;
-    let top = (cy - chip_size * 0.5 + hop_y) * scale;
+    let s = CHIP_SIZE * scale;
+    let icon_s = CHIP_SIZE * 0.66 * scale;
+    let left = (cx - CHIP_SIZE * 0.5) * scale;
+    let top = (cy - CHIP_SIZE * 0.5 + hop_y) * scale;
     div()
         .absolute()
         .left(px(left))
         .top(px(top))
         .size(px(s))
-        .rounded(px(chip_size * 0.27 * scale))
+        .rounded(px(CHIP_SIZE * 0.27 * scale))
         .bg(p.chip)
         .border_1()
         .border_color(theme::alpha(theme::brand_backing(brand.border), 0.6))
@@ -792,16 +792,14 @@ fn agent_chip(
 
 fn chip_row(
     p: SignInPalette,
-    cx: f32,
-    cy: f32,
+    [cx, cy]: XY,
     brands: &[Chip],
-    chip_size: f32,
     delay: f32,
     scale: f32,
     moment: Option<f32>,
     motion: Option<f32>,
 ) -> Vec<Div> {
-    let step = chip_size + 6.;
+    let step = CHIP_SIZE + 6.;
     brands
         .iter()
         .enumerate()
@@ -809,7 +807,7 @@ fn chip_row(
             let x = cx + (i as f32 - (brands.len() - 1) as f32 * 0.5) * step;
             let op = fade_opacity(moment, delay + i as f32 * 0.1);
             let hop = chip_hop(motion, i);
-            agent_chip(p, brand, x, cy, chip_size, scale, op, hop)
+            agent_chip(p, brand, [x, cy], scale, op, hop)
         })
         .collect()
 }
@@ -850,10 +848,8 @@ pub(super) fn render_slide(
             root = root
                 .children(chip_row(
                     p,
-                    84.,
-                    74.,
+                    [84., 74.],
                     illustration::DEVICE_LEFT,
-                    24.,
                     1.0,
                     scale,
                     moment,
@@ -861,10 +857,8 @@ pub(super) fn render_slide(
                 ))
                 .children(chip_row(
                     p,
-                    287.,
-                    96.,
+                    [287., 96.],
                     illustration::DEVICE_RIGHT,
-                    24.,
                     1.2,
                     scale,
                     moment,
@@ -890,10 +884,8 @@ pub(super) fn render_slide(
         Slide::Team => {
             root = root.children(chip_row(
                 p,
-                190.,
-                66.,
+                [190., 66.],
                 illustration::TEAM,
-                24.,
                 0.9,
                 scale,
                 moment,

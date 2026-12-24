@@ -98,8 +98,7 @@ impl DraftComputer {
 
     pub(crate) fn picker<V: 'static>(
         &self,
-        text: &str,
-        saved: &[ChatComputer],
+        (text, saved): (&str, &[ChatComputer]),
         input: Entity<TextInput>,
         local: bool,
         a: &AgentTheme,

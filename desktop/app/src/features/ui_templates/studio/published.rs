@@ -113,7 +113,7 @@ pub(in crate::features::ui_templates) struct Release {
 }
 pub(in crate::features::ui_templates) enum Launch {
     Confirm(blake3::Hash),
-    Ready(developer::Window),
+    Ready(Box<developer::Window>),
 }
 impl Release {
     pub fn new(id: &str, generation: &str) -> Result<Self> {
@@ -214,7 +214,7 @@ impl Release {
         if approval.is_some() && !cancel.load(Ordering::Acquire) {
             self.approve(&window, inputs)?;
         }
-        Ok(Launch::Ready(window))
+        Ok(Launch::Ready(Box::new(window)))
     }
 }
 
